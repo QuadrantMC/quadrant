@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 27 November 2026 (Quadrant 26.11.2 and later)
+**Effective date:** 13 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -21,7 +21,8 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 
 - The app works without an account. Mods, modpacks and settings are stored on your computer.
 - Basic **usage statistics** are on by default. You can turn them off in Settings at any time, and turning them off deletes them from our servers.
-- A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, plus whatever you choose to sync or share.
+- A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub or Discord account you connect, plus whatever you choose to sync or share.
+- You can choose to sign in to Quadrant ID with **GitHub** or **Discord**. We then store which GitHub or Discord account is connected to your Quadrant ID (its ID and username). If you create your account this way, you can also use the email address the provider has verified as your account's email address.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
 ## 2. Usage statistics
@@ -76,15 +77,32 @@ Quadrant Share creates a short code that other people can use to import your mod
 
 To create an account, we collect:
 
-- **an email address:** to verify that you control it, to reset your password, and to send security notices such as new sign-ins or email address changes;
+- **an email address:** to verify that you control it (or, if you sign up with GitHub or Discord, to rely on their verification), to reset your password, and to send security notices such as new sign-ins or email address changes;
 - **a username:** public to other Quadrant users. Other people use it to invite you to a Quadrant Sync modpack;
 - **a display name:** shown in your account and to the people you sync modpacks with;
 - **a password:** stored only as an Argon2id hash. We never store or see your password in readable form.
 
+### Signing in with GitHub or Discord
+
+You can create a Quadrant ID, or sign in to one, with a GitHub or Discord account. This is optional: every Quadrant ID still has its own password and email address, and you can connect or disconnect a provider at any time in the **Connected accounts** section of your account page.
+
+When you choose a provider, your browser is sent to GitHub or Discord, which asks you to approve the request (GitHub only asks the first time) and then tells us who you are.
+
+- **What we ask the provider for:** your profile and your email addresses on GitHub (the `read:user` and `user:email` permissions), or your account identity and email address on Discord (the `identify` and `email` permissions). We ask for nothing else, and we cannot act on your behalf, post, or read your repositories, servers or messages.
+- **What we read:** your account ID at the provider, your username, your display name, and your email address together with whether the provider has verified it. On GitHub we use only your primary email address, and only if it is verified.
+- **What we store:** the provider's name, your account ID at that provider, your username there, and the date you connected it. We keep this to recognise you the next time you sign in that way.
+- **What we do not store:** the access token the provider gives us. It is used only to read the details above, straight after you approve, and is then discarded. The provider's answer contains more than we use (for example a link to your profile picture and, on GitHub, all of your email addresses). We do not keep or use any of it.
+- **Your email address:** if the provider reports your email address as verified, you can use it for your new Quadrant ID without receiving a verification code from us. It then becomes your account's email address, as described under "Account information". You can choose a different address instead, which we verify by emailing you a code. The email address of a provider you connect to an existing Quadrant ID is not stored.
+- **Your display name at the provider** is only used to suggest a display name when you create your account. **Your username at the provider** is used to suggest a username, and is stored as it was when you connected, so we can show you which account is connected. You can change both suggestions before the account is created.
+
+If your provider account's verified email address already belongs to a Quadrant ID that has not connected that provider, we do not sign you in. Sign in with your password and connect the provider from your account page instead.
+
+Because your browser is sent to the provider, GitHub or Discord receives your IP address and browser details directly, as on any visit to it, and learns that you signed in to Quadrant ID and when. We do not send them any of your Quadrant data. Their handling of your data is covered by the [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) and the [Discord Privacy Policy](https://discord.com/privacy). Disconnecting a provider deletes our record of the connection. To also withdraw the permission you gave, remove Quadrant ID from the authorized apps in your GitHub or Discord settings.
+
 ### Security features
 
 - **Passkeys:** we store your passkey's public key, the label you give it, and when it was created and last used. Your private key never leaves your device. We do not collect information about your device or authenticator.
-- **Two-factor authentication (TOTP):** we store the secret your authenticator app uses to generate codes.
+- **Two-factor authentication (TOTP):** we store the secret your authenticator app uses to generate codes. If it is turned on, it is also required when you sign in with GitHub or Discord.
 - **Verification codes:** codes we email you (for registration, password resets and email changes) expire after 5 to 15 minutes.
 
 ### Sign-ins
@@ -101,6 +119,10 @@ If email notifications are turned off, security notices (the sign-in method and 
 ### Cookies and local storage
 
 The account pages keep your session token in your browser's local storage. The API may also set one strictly necessary cookie, `quadrant_id_token`, to keep you signed in. We do not use advertising or tracking cookies.
+
+When you start signing in with GitHub or Discord, the account pages set one more strictly necessary cookie, `qid_social_state`. It holds a random value that lets us check that the answer from the provider belongs to the sign-in your browser started. It expires after 10 minutes and is removed as soon as you come back from the provider. If you cancel at the provider or do not come back, it expires by itself. It is not set when you connect a provider from your account page.
+
+For the same round trip, and also when you connect a provider from your account page, the page keeps the provider you chose, whether you are signing in or connecting, the page to return to and your "remember me" choice in your browser's session storage. It is removed when you return from the provider, or, if you still have to enter a two-factor code or finish creating your account, once you are signed in. If you do not finish, it is cleared when you close the tab.
 
 In the app, your sign-in tokens are stored in your operating system's secure credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). They are removed and revoked when you sign out.
 
@@ -132,8 +154,9 @@ Resetting your password revokes access for every app at once. To revoke a single
 From your account page you can:
 
 - **view and edit** your username, display name, email address and notification preferences;
-- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), app grants and shares;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, two-factor settings, notifications, app grants, synced settings, account shares, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
+- **connect or disconnect** a GitHub or Discord account;
+- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub and Discord accounts (provider, username and date, without the provider's account ID), app grants and shares;
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub and Discord accounts, two-factor settings, notifications, app grants, synced settings, account shares, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
 
 Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts.
 
@@ -146,10 +169,11 @@ We share data only as described in this policy:
 - **Email delivery:** our email provider receives your email address and the content of the messages we send you.
 - **Cloudflare:** our API is served through Cloudflare, which processes requests to it (including your IP address) to deliver and protect the service.
 - **ipinfo.io:** may receive the IP address of a sign-in to look up its country, as described in section 4.
+- **GitHub and Discord:** only if you choose to sign in with or connect one of them. Your browser is sent to the provider, so the provider receives your IP address and browser details directly, as on any visit to it. Our server then exchanges a one-time code with the provider to read the details listed in section 4. That request comes from our server and contains our app's ID and secret, the code and our return address. The provider learns that you signed in to Quadrant ID and when; we send it none of your Quadrant data.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
 - **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for.
-- **Quadrant administrators:** can view and manage account details (email address, username, display name, sign-in methods and group membership) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show the contents of your synced modpacks or settings.
+- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, and group membership) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub or Discord accounts, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
 ## 9. Third-party services the app connects to
@@ -187,10 +211,12 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 
 ## 13. Retention
 
-- **Account data, synced settings and notifications:** kept until you delete your account. Notifications can include the country of a past sign-in.
+- **Account data, synced settings and notifications:** kept until you delete your account. Notifications can include the country and the sign-in method (for example password, passkey, GitHub or Discord) of a past sign-in.
 - **Synced modpacks:** kept until you delete them, or until you delete your account and no administrator is left.
 - **Usage statistics:** one record per installation, kept until you turn data collection off or delete it.
 - **Share codes:** kept until all uses are spent, the share is replaced, or the data it is linked to is deleted.
+- **Connected GitHub and Discord accounts:** kept until you disconnect them or delete your account.
+- **Unfinished GitHub or Discord sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.
 - **Access tokens:** expire after one hour.
 - **Refresh tokens:** deleted after 30 days.
