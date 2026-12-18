@@ -181,7 +181,7 @@ enum FileAction {
         reference_existing: bool,
     },
     /// Registers the provider's project that publishes this exact file.
-    AddFrom(InstalledMod),
+    AddFrom(Box<InstalledMod>),
 }
 
 impl FileAction {
@@ -199,7 +199,7 @@ impl FileAction {
                 Ok(FileState::after(&outcome))
             }
             FileAction::AddFrom(found) => {
-                host.register_mod(found, modpack).await?;
+                host.register_mod(*found, modpack).await?;
                 Ok(FileState::Done)
             }
         }
@@ -250,7 +250,7 @@ impl UnknownModUploads {
                 .any(|state| *state == FileState::Working)
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let modpack = self.modpack.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
             let (unknown, uploads) =
@@ -494,7 +494,7 @@ impl UnknownModUploads {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.run(
                                 file_name.clone(),
-                                FileAction::AddFrom(found.clone()),
+                                FileAction::AddFrom(Box::new(found.clone())),
                                 window,
                                 cx,
                             )

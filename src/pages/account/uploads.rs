@@ -2,8 +2,8 @@
 //! its usage against its limits, and each file with a way to delete it.
 
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task,
-    Window, div, rems,
+    Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
+    rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
@@ -190,7 +190,7 @@ impl Render for UploadsSection {
                     .text_center()
                     .text_lg()
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(SharedString::from(t("uploadedModsTitle"))),
+                    .child(t("uploadedModsTitle")),
             )
             .child(body)
     }

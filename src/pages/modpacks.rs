@@ -1073,12 +1073,12 @@ impl ModpacksPage {
         }
         let left = std::mem::replace(&mut self.view, view);
         if let View::Details { view, .. } = &left
-            && view.read(cx).busy()
+            && view.read(cx).busy(cx)
         {
             let events = cx.subscribe(view, |this, _, event, cx| {
                 if matches!(event, ModpackViewEvent::Changed) {
                     this.refresh(cx);
-                    this.finishing.retain(|(view, _)| view.read(cx).busy());
+                    this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
                 }
             });
             self.finishing.push((view.clone(), events));

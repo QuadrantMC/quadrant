@@ -25,6 +25,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    account::id::AccountInfo,
     mc_mod::{GetModArgs, Mod, ModType, UniversalModFile},
     models::{InstalledMod, LocalModpack, ModSource},
 };
@@ -41,8 +42,10 @@ use crate::{
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, waiting},
+        mod_uploads::{PackChanged, UnknownModUploads},
     },
     prefs::Prefs,
+    session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
 };
@@ -133,6 +136,8 @@ enum Mode {
     Mods,
     Updates,
     Identify,
+    /// The unknown jars, to upload to Quadrant.
+    Uploads,
 }
 
 /// An unknown file and the mods it may be.
@@ -183,6 +188,13 @@ pub fn installed_card(installed: &InstalledMod, modpack: &str) -> Mod {
         modpack: Some(modpack.to_string()),
         select_url: None,
     }
+}
+
+/// Whether the header offers to upload `modpack`'s unknown jars: to an
+/// account that may upload, while there are some, and while the panel is
+/// open, so it stays closable once the last one is uploaded.
+pub fn offers_uploads(modpack: &LocalModpack, account: Option<&AccountInfo>, open: bool) -> bool {
+    open || (modpack.unknown_mods && account.is_some_and(|account| account.can_upload_mods))
 }
 
 /// Whether the pages may offer to update, identify, share or sync `modpack`.
@@ -596,6 +608,11 @@ pub struct ModpackView {
     _prefs_changed: Option<Subscription>,
     catalog: Entity<ModCatalog>,
     _catalog_changed: Subscription,
+    /// Who is signed in, which decides whether uploads are offered.
+    session: Entity<Session>,
+    _session_changed: Subscription,
+    /// The upload panel, kept once opened so uploads it runs report back.
+    uploads: Option<(Entity<UnknownModUploads>, Subscription)>,
     _progress: Task<()>,
 }
 
@@ -616,6 +633,8 @@ impl ModpackView {
                 cx.notify();
             }
         });
+        let session = Session::global(cx);
+        let session_changed = cx.observe(&session, |_, _, cx| cx.notify());
         let cards = installed_cards(&modpack);
         let keys = catalog_keys(&cards);
         catalog.update(cx, |catalog, cx| catalog.want(keys, cx));
@@ -642,6 +661,9 @@ impl ModpackView {
             _prefs_changed: None,
             catalog,
             _catalog_changed: catalog_changed,
+            session,
+            _session_changed: session_changed,
+            uploads: None,
             _progress: progress,
         }
     }
@@ -681,7 +703,7 @@ impl ModpackView {
 
     /// Focuses the mod search box when the pack has mods to search.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cards.is_empty() && self.mode != Mode::Identify {
+        if self.mode == Mode::Uploads || (self.cards.is_empty() && self.mode != Mode::Identify) {
             return;
         }
         self.ensure_search(window, cx);
@@ -719,6 +741,10 @@ impl ModpackView {
     pub fn set_modpack(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
         if self.modpack.name != modpack.name {
             self.clear_search = true;
+            self.uploads = None;
+            if self.mode == Mode::Uploads {
+                self.mode = Mode::Mods;
+            }
         }
         self.cards = installed_cards(&modpack);
         self.merged = None;
@@ -791,10 +817,41 @@ impl ModpackView {
         cx.notify();
     }
 
+    /// The upload button: opens the panel, or goes back to the list.
+    pub fn toggle_uploads(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Uploads {
+            self.mode = Mode::Mods;
+            self.entrance.restart();
+            cx.notify();
+            return;
+        }
+        self.mode = Mode::Uploads;
+        match &self.uploads {
+            Some((panel, _)) => panel.update(cx, |panel, cx| {
+                if !panel.busy() {
+                    panel.refresh(cx);
+                }
+            }),
+            None => {
+                let name = self.modpack.name.clone();
+                let panel = cx.new(|cx| UnknownModUploads::new(name, cx));
+                let changed = cx.subscribe(&panel, |_, _, _: &PackChanged, cx| {
+                    cx.emit(ModpackViewEvent::Changed);
+                });
+                self.uploads = Some((panel, changed));
+            }
+        }
+        cx.notify();
+    }
+
     /// Whether a change is running. The page that closed this view keeps it
     /// alive until the change ends, so its result is still reported.
-    pub fn busy(&self) -> bool {
+    pub fn busy(&self, cx: &App) -> bool {
         !self.running.is_empty()
+            || self
+                .uploads
+                .as_ref()
+                .is_some_and(|(panel, _)| panel.read(cx).busy())
     }
 
     fn running_on(&self, id: &str) -> bool {
@@ -939,6 +996,11 @@ impl ModpackView {
             _ => self.modpack.mods.len(),
         };
         let readable = changeable(&self.modpack);
+        let uploads = offers_uploads(
+            &self.modpack,
+            self.session.read(cx).signed_in(),
+            self.mode == Mode::Uploads,
+        );
         let back = self.back.then(|| {
             theme::cancel_button("back", t("cancel"), cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ModpackViewEvent::Back)))
@@ -963,14 +1025,28 @@ impl ModpackView {
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx)))
         });
+        let upload = (readable && uploads).then(|| {
+            theme::pill_button(
+                "upload-unknown",
+                Tone::Inset,
+                t("uploadUnknownMods"),
+                Some(MdIcon::CloudUpload),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_uploads(cx)))
+        });
         let header = header_bar(
             back,
             summary(&self.modpack, count),
-            update.into_iter().chain(identify),
+            update.into_iter().chain(identify).chain(upload),
         );
         let query = self.query(cx);
         let match_count = self.match_count(&query);
-        let show_search = !self.cards.is_empty() || self.mode == Mode::Identify;
+        let show_search = match self.mode {
+            Mode::Identify => true,
+            Mode::Uploads => false,
+            Mode::Mods | Mode::Updates => !self.cards.is_empty(),
+        };
         v_flex()
             .w_full()
             .child(header)
@@ -1011,6 +1087,7 @@ impl ModpackView {
                 }
                 _ => None,
             },
+            Mode::Uploads => None,
         }
     }
 
@@ -1093,6 +1170,15 @@ impl ModpackView {
                 }
                 Loadable::Failed(error) => waiting(error.clone().into_any_element()),
                 Loadable::Idle | Loadable::Loading => waiting(spinner()),
+            },
+            Mode::Uploads => match &self.uploads {
+                Some((panel, _)) => div()
+                    .ml_2()
+                    .mr_4()
+                    .mb_12()
+                    .child(panel.clone())
+                    .into_any_element(),
+                None => waiting(spinner()),
             },
         }
     }
@@ -1217,7 +1303,7 @@ impl Render for ModpackView {
             Some(cards) => {
                 let columns = match self.mode {
                     Mode::Updates => mod_grid::update_columns(width),
-                    Mode::Mods | Mode::Identify => mod_grid::modpack_columns(width),
+                    Mode::Mods | Mode::Identify | Mode::Uploads => mod_grid::modpack_columns(width),
                 };
                 let total = unfinished(cards, self.mode, &self.finished).len();
                 let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
@@ -1264,6 +1350,35 @@ mod tests {
             format!("https://cdn.modrinth.com/data/{id}/{id}.jar"),
         );
         installed_card(&installed, "pack")
+    }
+
+    #[test]
+    fn uploads_are_offered_only_to_an_account_that_may_upload() {
+        let mut modpack = crate::pages::search::logic::tests::modpack(
+            "Pack",
+            "1.21.1",
+            quadrant_core::models::ModLoader::Fabric,
+        );
+        modpack.unknown_mods = true;
+        let account = |can_upload_mods| AccountInfo {
+            id: "1".into(),
+            name: "Alex".into(),
+            email: String::new(),
+            quadrant_sync_limit: 1,
+            quadrant_share_limit: 1,
+            login: "alex".into(),
+            notifications: Vec::new(),
+            can_upload_mods,
+        };
+
+        // Signed out, or the account couldn't be read.
+        assert!(!offers_uploads(&modpack, None, false));
+        assert!(!offers_uploads(&modpack, Some(&account(false)), false));
+        assert!(offers_uploads(&modpack, Some(&account(true)), false));
+        modpack.unknown_mods = false;
+        assert!(!offers_uploads(&modpack, Some(&account(true)), false));
+        // The open panel stays closable after its last file is uploaded.
+        assert!(offers_uploads(&modpack, Some(&account(true)), true));
     }
 
     #[test]
