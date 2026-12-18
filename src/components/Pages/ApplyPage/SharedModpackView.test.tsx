@@ -282,4 +282,55 @@ describe("SharedModpackView", () => {
       await waitFor(() => expect(installModpack).toHaveBeenCalledWith(pack));
     });
   });
+
+  describe("searching mods in a shared modpack", () => {
+    it("filters mods as they load and shows an empty state only once loading finishes", async () => {
+      const first = deferredMod();
+      const second = deferredMod();
+      getMod
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      render(<SharedModpackView modpack={pack} />);
+
+      const search = screen.getByRole("searchbox", {
+        name: /search mods in this modpack/i,
+      });
+      await userEvent.type(search, "iris");
+
+      await act(async () =>
+        first.resolve({
+          id: "sodium",
+          name: "Sodium",
+          slug: "sodium",
+          description: "Rendering engine",
+          source: ModSource.Modrinth,
+        }),
+      );
+      // Still loading the rest, so don't flash the empty state yet.
+      expect(screen.queryByText("Sodium")).toBeNull();
+      expect(screen.queryByText(/No mods match/i)).toBeNull();
+
+      await act(async () =>
+        second.resolve({
+          id: "iris",
+          name: "Iris Shaders",
+          slug: "iris",
+          description: "Shader mod",
+          source: ModSource.Modrinth,
+        }),
+      );
+      expect(screen.getByText("Iris Shaders")).toBeVisible();
+      expect(screen.getByText("1 of 2")).toBeVisible();
+
+      await userEvent.clear(search);
+      await userEvent.type(search, "backpacks");
+      expect(screen.getByText('No mods match "backpacks"')).toBeVisible();
+
+      await userEvent.click(
+        screen.getAllByRole("button", { name: /clear search/i })[1],
+      );
+      expect(screen.getByText("Sodium")).toBeVisible();
+      expect(screen.getByText("Iris Shaders")).toBeVisible();
+    });
+  });
 });

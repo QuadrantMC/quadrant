@@ -10,7 +10,12 @@ import Mod from "../../shared/Mod";
 import { ContentContext } from "../../../intefaces";
 import { MdDownload } from "react-icons/md";
 import { hasWarnings, reviewMods } from "../../../modpackReview";
+import { filterMods } from "../../../modpackModSearch";
 import ModpackReviewWarnings from "../../shared/ModpackReviewWarnings";
+import {
+  ModpackEmptySearch,
+  ModpackSearchBar,
+} from "../../shared/ModpackSearchBar";
 import { ModpackSyncTarget } from "./useModpackInstall";
 import { useReviewedModpackInstall } from "./useReviewedModpackInstall";
 
@@ -25,6 +30,7 @@ export default function SharedModpackView({
 }: SharedModpackViewProps) {
   const [mods, setMods] = useState<IMod[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
   const { t } = useTranslation();
   const context = useContext(ContentContext);
   const { install, progress, reviewDialog } = useReviewedModpackInstall(
@@ -43,6 +49,7 @@ export default function SharedModpackView({
     let cancelled = false;
     const effect = async () => {
       setMods([]);
+      setSearchQuery("");
       setIsLoading(true);
 
       const fetchMods = async () => {
@@ -83,6 +90,8 @@ export default function SharedModpackView({
       cancelled = true;
     };
   }, [modpack, providerMods]);
+
+  const filteredMods = filterMods(mods, searchQuery);
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-3 px-4 pt-2 pb-5">
@@ -128,9 +137,20 @@ export default function SharedModpackView({
         )}
       </section>
       {reviewDialog}
-      {mods.length > 0 && (
+      {providerMods.length > 0 && (
+        <ModpackSearchBar
+          value={searchQuery}
+          onChange={setSearchQuery}
+          matchCount={
+            mods.length > 0
+              ? { shown: filteredMods.length, total: mods.length }
+              : undefined
+          }
+        />
+      )}
+      {filteredMods.length > 0 ? (
         <div className="grid min-w-0 grid-cols-1 gap-4 rounded-4xl bg-slate-800 p-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {mods.map((mod) => (
+          {filteredMods.map((mod) => (
             <Mod
               key={mod.source + mod.id}
               mod={mod}
@@ -139,6 +159,15 @@ export default function SharedModpackView({
             />
           ))}
         </div>
+      ) : (
+        !isLoading &&
+        mods.length > 0 &&
+        searchQuery.trim().length > 0 && (
+          <ModpackEmptySearch
+            query={searchQuery}
+            onClear={() => setSearchQuery("")}
+          />
+        )
       )}
     </div>
   );

@@ -296,4 +296,212 @@ describe("ModpackView", () => {
       expect(screen.queryByText("sodium")).not.toBeInTheDocument();
     });
   });
+
+  describe("searching mods in the modpack", () => {
+    const base = {
+      name: "Pack",
+      version: "1.20.1",
+      modLoader: ModLoader.Fabric,
+      isApplied: false,
+      lastSynced: 0,
+      unknownMods: false,
+    };
+
+    const catalog: Record<string, IMod> = {
+      sodium: {
+        ...fetched("sodium"),
+        name: "Sodium",
+        slug: "sodium",
+        description: "Modern rendering engine for Minecraft",
+      },
+      iris: {
+        ...fetched("iris"),
+        name: "Iris Shaders",
+        slug: "iris",
+        description: "Modern shaders mod compatible with Sodium",
+      },
+      jei: {
+        ...fetched("jei"),
+        name: "Just Enough Items",
+        slug: "jei",
+        description: "View Items and Recipes",
+      },
+    };
+
+    beforeEach(() => {
+      getMod.mockImplementation(
+        async (args: { id: string }) => catalog[args.id] ?? fetched(args.id),
+      );
+    });
+
+    it("filters installed mods by name, description, slug, or id and shows the match count", async () => {
+      render(
+        <ModpackView
+          {...base}
+          mods={[
+            { id: "sodium", downloadUrl: "", source: ModSource.Modrinth },
+            { id: "iris", downloadUrl: "", source: ModSource.Modrinth },
+            { id: "jei", downloadUrl: "", source: ModSource.CurseForge },
+          ]}
+        />,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("mod")).toHaveLength(3));
+
+      const search = screen.getByRole("searchbox", {
+        name: /search mods in this modpack/i,
+      });
+      await userEvent.type(search, "recipes");
+
+      expect(screen.getAllByTestId("mod")).toHaveLength(1);
+      expect(screen.getByText("Just Enough Items")).toBeInTheDocument();
+      expect(screen.getByText("1 of 3")).toBeInTheDocument();
+
+      // Multi-word query across name and description narrows down further
+      await userEvent.clear(search);
+      await userEvent.type(search, "sodium shaders");
+      expect(screen.getAllByTestId("mod")).toHaveLength(1);
+      expect(screen.getByText("Iris Shaders")).toBeInTheDocument();
+    });
+
+    it("shows an empty state when nothing matches and lets the user clear the search", async () => {
+      render(
+        <ModpackView
+          {...base}
+          mods={[
+            { id: "sodium", downloadUrl: "", source: ModSource.Modrinth },
+            { id: "iris", downloadUrl: "", source: ModSource.Modrinth },
+          ]}
+        />,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("mod")).toHaveLength(2));
+
+      const search = screen.getByRole("searchbox");
+      await userEvent.type(search, "create");
+
+      expect(screen.queryAllByTestId("mod")).toHaveLength(0);
+      expect(screen.getByText('No mods match "create"')).toBeInTheDocument();
+      expect(screen.getByText("0 of 2")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getAllByRole("button", { name: /clear search/i })[1],
+      );
+      expect(search).toHaveValue("");
+      expect(screen.getAllByTestId("mod")).toHaveLength(2);
+    });
+
+    it("clears the search on Escape and focuses it on Ctrl+F", async () => {
+      render(
+        <ModpackView
+          {...base}
+          mods={[{ id: "sodium", downloadUrl: "", source: ModSource.Modrinth }]}
+        />,
+      );
+      await screen.findByTestId("mod");
+
+      const search = screen.getByRole("searchbox");
+      expect(search).not.toHaveFocus();
+      await userEvent.keyboard("{Control>}f{/Control}");
+      expect(search).toHaveFocus();
+
+      await userEvent.type(search, "iris");
+      expect(screen.queryByTestId("mod")).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      expect(search).toHaveValue("");
+      expect(screen.getByTestId("mod")).toBeInTheDocument();
+    });
+
+    it("keeps the search when a mod is removed from the same pack and resets when switching packs", async () => {
+      const { rerender } = render(
+        <ModpackView
+          {...base}
+          mods={[
+            { id: "sodium", downloadUrl: "", source: ModSource.Modrinth },
+            { id: "iris", downloadUrl: "", source: ModSource.Modrinth },
+          ]}
+        />,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("mod")).toHaveLength(2));
+
+      const search = screen.getByRole("searchbox");
+      await userEvent.type(search, "sodium");
+      expect(screen.getAllByTestId("mod")).toHaveLength(2);
+
+      rerender(
+        <ModpackView
+          {...base}
+          mods={[{ id: "iris", downloadUrl: "", source: ModSource.Modrinth }]}
+        />,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("mod")).toHaveLength(1));
+      expect(search).toHaveValue("sodium");
+
+      rerender(
+        <ModpackView
+          {...base}
+          name="OtherPack"
+          mods={[{ id: "jei", downloadUrl: "", source: ModSource.CurseForge }]}
+        />,
+      );
+      expect(await screen.findByText("Just Enough Items")).toBeInTheDocument();
+      expect(search).toHaveValue("");
+    });
+
+    it("filters available updates and identified unknown mods too", async () => {
+      getModUpdate.mockImplementation(async (mod: IMod) => ({
+        ...mod,
+        downloadable: true,
+      }));
+      identifyUnknownMods.mockResolvedValue([
+        {
+          file_name: "sodium-0.5.11.jar",
+          installed_mod: {
+            id: "sodium",
+            downloadUrl: "https://cdn.modrinth.com/sodium.jar",
+            source: ModSource.Modrinth,
+          },
+        },
+        {
+          file_name: "jei-15.jar",
+          installed_mod: {
+            id: "jei",
+            downloadUrl: "https://edge.forgecdn.net/jei.jar",
+            source: ModSource.CurseForge,
+          },
+        },
+      ]);
+
+      render(
+        <ModpackView
+          {...base}
+          unknownMods={true}
+          mods={[
+            { id: "sodium", downloadUrl: "", source: ModSource.Modrinth },
+            { id: "jei", downloadUrl: "", source: ModSource.CurseForge },
+          ]}
+        />,
+      );
+      await waitFor(() => expect(screen.getAllByTestId("mod")).toHaveLength(2));
+
+      const search = screen.getByRole("searchbox");
+      await userEvent.type(search, "jei");
+
+      await userEvent.click(screen.getByRole("button", { name: /update/i }));
+      await waitFor(() =>
+        expect(screen.getByText("Just Enough Items")).toBeInTheDocument(),
+      );
+      expect(screen.getAllByTestId("mod")).toHaveLength(1);
+      expect(screen.getByText("1 of 2")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: /identify/i }));
+      await waitFor(() =>
+        expect(screen.getByText("jei-15.jar ->")).toBeInTheDocument(),
+      );
+      expect(screen.queryByText("sodium-0.5.11.jar ->")).toBeNull();
+    });
+
+    it("hides the search bar for an empty modpack", () => {
+      render(<ModpackView {...base} mods={[]} />);
+      expect(screen.queryByRole("searchbox")).toBeNull();
+    });
+  });
 });

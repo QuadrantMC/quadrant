@@ -12,8 +12,10 @@ import {
 } from "../../../intefaces";
 import { useContext, useEffect, useRef, useState } from "react";
 import { mapLimit } from "../../../mapLimit";
+import { filterIdentifiedMods, filterMods } from "../../../modpackModSearch";
 import { getMod, getModUpdate, identifyUnknownMods } from "../../../tools";
 import Mod from "../Mod";
+import { ModpackEmptySearch, ModpackSearchBar } from "../ModpackSearchBar";
 import { useTranslation } from "react-i18next";
 import CircularProgress from "../../core/CircularProgress";
 
@@ -64,6 +66,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
   const [toIdentify, setToIdentify] = useState<FetchedIdentifiedMod[]>([]);
   const [showUpdates, setShowUpdates] = useState(false);
   const [showIdentify, setShowIdentify] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const updatesRequest = useRef(0);
   const loadMods = async (isCancelled: () => boolean) => {
     if (!localMods || localMods.length === 0) {
@@ -226,18 +229,40 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
   }, [modpack.name, showIdentify]);
 
   useEffect(() => {
+    setSearchQuery("");
+  }, [modpack.name]);
+
+  useEffect(() => {
     if (!showUpdates) {
       updatesRequest.current++;
       setUpdates([]);
     }
   }, [showUpdates]);
 
+  const hasLocalMods = (localMods?.length ?? 0) > 0;
+  const isPlaceholderOnly = mods.length === 1 && mods[0] === PLACEHOLDER_MOD;
+  const realMods = isPlaceholderOnly ? [] : mods;
+  const isSearching = searchQuery.trim().length > 0;
+  const filteredMods = filterMods(realMods, searchQuery);
+  const filteredUpdates = filterMods(updates, searchQuery);
+  const filteredToIdentify = filterIdentifiedMods(toIdentify, searchQuery);
+
+  const matchCount = showIdentify
+    ? toIdentify.length > 0
+      ? { shown: filteredToIdentify.length, total: toIdentify.length }
+      : undefined
+    : showUpdates
+      ? updates.length > 0
+        ? { shown: filteredUpdates.length, total: updates.length }
+        : undefined
+      : realMods.length > 0
+        ? { shown: filteredMods.length, total: realMods.length }
+        : undefined;
+
   const modCount =
     showUpdates && updates.length > 0
       ? updates.filter((mod) => mod.downloadable === true).length
-      : mods.length === 1 && mods[0] === PLACEHOLDER_MOD
-        ? 0
-        : mods.length;
+      : realMods.length;
 
   return (
     <div className="w-auto p-4 rounded-4xl flex flex-1 flex-col">
@@ -320,14 +345,28 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
         {modpack.manifestError && (
           <BrokenModpackNotice error={modpack.manifestError} />
         )}
+        {(hasLocalMods || showIdentify) && (
+          <ModpackSearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            matchCount={matchCount}
+            className="mb-4 ml-2 mr-4"
+          />
+        )}
         {showIdentify ? (
           toIdentify.length == 0 ? (
             <div className="bg-slate-800 w-full center h-min p-4 rounded-4xl">
               <CircularProgress></CircularProgress>
             </div>
+          ) : filteredToIdentify.length === 0 && isSearching ? (
+            <ModpackEmptySearch
+              query={searchQuery}
+              onClear={() => setSearchQuery("")}
+              className="mr-4 ml-2 mb-12"
+            />
           ) : (
             <>
-              {toIdentify.map((mod) => {
+              {filteredToIdentify.map((mod) => {
                 return (
                   <div
                     key={mod.fileName}
@@ -356,9 +395,15 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
             <div className="bg-slate-800 w-full center h-min p-4 rounded-4xl">
               <CircularProgress></CircularProgress>
             </div>
+          ) : !isPlaceholderOnly && filteredMods.length === 0 && isSearching ? (
+            <ModpackEmptySearch
+              query={searchQuery}
+              onClear={() => setSearchQuery("")}
+              className="mr-4 ml-2 mb-12"
+            />
           ) : (
             <div className="bg-slate-800 p-4 rounded-4xl mr-4 ml-2 mb-12 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-              {mods.map((mod) => {
+              {(isPlaceholderOnly ? mods : filteredMods).map((mod) => {
                 return (
                   <Mod
                     key={mod.source + mod.id}
@@ -374,9 +419,15 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
           <div className="bg-slate-800 w-full center h-min p-4 rounded-4xl">
             <CircularProgress></CircularProgress>
           </div>
+        ) : filteredUpdates.length === 0 && isSearching ? (
+          <ModpackEmptySearch
+            query={searchQuery}
+            onClear={() => setSearchQuery("")}
+            className="mr-4 ml-2 mb-12"
+          />
         ) : (
           <div className="bg-slate-800 p-4 rounded-4xl mr-4 ml-2 mb-12 grid grid-cols-3 2xl:grid-cols-4 gap-6">
-            {updates.map((mod) => {
+            {filteredUpdates.map((mod) => {
               return (
                 <Mod
                   key={mod.source + mod.id}

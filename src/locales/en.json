@@ -259,5 +259,9 @@
   "reviewInstallAnyway": "Install anyway",
   "modpackSyncNeedsReview": "An update to {{name}} needs your review",
   "modpackSyncUnverified": "{{name}} was updated, but Quadrant couldn't verify {{amount}} of its files.",
-  "modpackUnreadable": "Quadrant can't read this modpack's modConfigV2.json ({{error}}). Fix or remove it before changing or syncing this modpack."
+  "modpackUnreadable": "Quadrant can't read this modpack's modConfigV2.json ({{error}}). Fix or remove it before changing or syncing this modpack.",
+  "searchModsInModpack": "Search mods in this modpack…",
+  "clearSearch": "Clear search",
+  "modSearchCount": "{{shown}} of {{total}}",
+  "noMatchingMods": "No mods match \"{{query}}\""
 }
