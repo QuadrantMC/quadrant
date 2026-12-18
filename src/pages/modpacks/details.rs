@@ -5,7 +5,7 @@
 //! [`ModCatalog`](crate::mod_catalog::ModCatalog). The header warns about the
 //! files Quadrant can't verify and the mods that download from links.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
@@ -73,7 +73,7 @@ impl SharedPack {
         let cards = cards(&modpack);
         let keys = catalog_keys(&cards);
         Self {
-            review: Review::of(&modpack.mods),
+            review: Review::of(&modpack.mods, &HashSet::new()),
             modpack: Rc::new(modpack),
             sync,
             cards,
@@ -91,6 +91,11 @@ impl SharedPack {
 
     pub fn keys(&self) -> &[ModKey] {
         &self.keys
+    }
+
+    /// Reviews the pack again knowing which uploads are the account's own.
+    pub fn trust_uploads(&mut self, own_uploads: &HashSet<String>) {
+        self.review = Review::of(&self.modpack.mods, own_uploads);
     }
 
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<ModpacksPage>) {

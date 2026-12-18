@@ -40,7 +40,7 @@ impl ModKey {
         let curseforge = match source {
             ModSource::CurseForge => true,
             ModSource::Modrinth => false,
-            ModSource::Online => return None,
+            ModSource::Online | ModSource::Quadrant => return None,
         };
         Some(Self {
             curseforge,

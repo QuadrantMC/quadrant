@@ -483,6 +483,8 @@ pub struct ModpacksPage {
     /// result is shown and the list refreshes when they finish.
     finishing: Vec<(Entity<ModpackView>, Subscription)>,
     leaving_done: Task<()>,
+    /// The open shared pack's read of the account's own uploads.
+    trusting: Task<()>,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
     shared_entrance: motion::CardEntrance,
@@ -572,6 +574,7 @@ impl ModpacksPage {
             leaving: None,
             finishing: Vec::new(),
             leaving_done: Task::ready(()),
+            trusting: Task::ready(()),
             shared_entrance: motion::CardEntrance::Rest,
             shared_frame: None,
             prism,
@@ -1046,11 +1049,27 @@ impl ModpacksPage {
     }
 
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
+        self.trusting = Task::ready(());
         if let View::Shared(shared) = &mut view {
             let keys = shared.keys().to_vec();
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
             shared.retally(cx);
             self.shared_entrance.restart();
+            if review::has_uploaded_mods(&shared.modpack.mods) {
+                let modpack = shared.modpack.clone();
+                let task = Backend::global(cx).run(cx, review::own_upload_hashes);
+                self.trusting = cx.spawn(async move |this, cx| {
+                    let own_uploads = task.await.unwrap_or_default();
+                    let _ = this.update(cx, |this, cx| {
+                        if let View::Shared(shared) = &mut this.view
+                            && Rc::ptr_eq(&shared.modpack, &modpack)
+                        {
+                            shared.trust_uploads(&own_uploads);
+                            cx.notify();
+                        }
+                    });
+                });
+            }
         }
         let left = std::mem::replace(&mut self.view, view);
         if let View::Details { view, .. } = &left
@@ -1113,7 +1132,7 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         let modpack = cloud::installable(synced, &synced.name);
-        let review = review::Review::of(&modpack.mods);
+        let review = review::Review::of(&modpack.mods, &Default::default());
         let op = Op::Install {
             modpack: Box::new(modpack),
             sync: Some(SyncTarget::of(synced)),
@@ -1664,6 +1683,7 @@ mod tests {
             quadrant_share_limit: 50,
             login: "alex".into(),
             notifications: Vec::new(),
+            can_upload_mods: false,
         };
         assert!(sync_account(None).is_none());
         assert!(sync_account(Some(&account(0))).is_none());

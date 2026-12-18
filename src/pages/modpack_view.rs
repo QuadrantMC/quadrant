@@ -151,7 +151,7 @@ pub fn installed_card(installed: &InstalledMod, modpack: &str) -> Mod {
     } else {
         mod_type
     };
-    let url = if installed.slug.is_empty() || installed.source == ModSource::Online {
+    let url = if installed.slug.is_empty() || !installed.source.is_provider() {
         String::new()
     } else {
         get_mod_url(installed.slug.clone(), mod_type, installed.source.clone())
@@ -741,9 +741,11 @@ impl ModpackView {
         self.updates = Loadable::Loading;
         self.finished.clear();
         let catalog = self.catalog.read(cx);
+        // Only provider mods have newer versions to look for.
         let cards: Vec<Mod> = self
             .cards
             .iter()
+            .filter(|card| card.source.is_provider())
             .map(|card| with_record(card, catalog.get(&card.source, &card.id)))
             .collect();
         let modpack = self.modpack.clone();
@@ -1262,6 +1264,29 @@ mod tests {
             format!("https://cdn.modrinth.com/data/{id}/{id}.jar"),
         );
         installed_card(&installed, "pack")
+    }
+
+    #[test]
+    fn an_uploaded_file_is_a_card_from_its_manifest_entry_alone() {
+        let mut installed = InstalledMod::minimal(
+            "abc".into(),
+            ModSource::Quadrant,
+            "https://api.usequadrant.dev/api/v3/quadrant/uploads/files/abc/Mine.jar".into(),
+        );
+        installed.name = "Mine.jar".into();
+        installed.slug = "mine".into();
+        let uploaded = installed_card(&installed, "pack");
+
+        assert_eq!(uploaded.name, "Mine.jar");
+        assert_eq!(uploaded.url, "");
+        assert!(uploaded.deleteable);
+        assert!(catalog_keys(std::slice::from_ref(&uploaded)).is_empty());
+        crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
+            assert_eq!(
+                crate::pages::mod_ui::source_label(&uploaded.source),
+                "Uploaded"
+            );
+        });
     }
 
     #[test]

@@ -24,6 +24,8 @@ use gpui_component::{
     dialog::Dialog,
 };
 
+use quadrant_core::models::ModSource;
+
 use crate::{assets::MdIcon, motion, route::Route, snackbar::SnackbarKind};
 
 pub const FONT_FAMILY: &str = "Inter";
@@ -198,6 +200,9 @@ palette! {
     /// emerald-500 at 15% and emerald-400: the Modrinth and Installed pills.
     modrinth_pill_fill: hexa(0x10b98126),
     modrinth_pill_text: hex(0x34d399),
+    /// sky-500 at 15% and sky-400: the Uploaded pill on a mod card.
+    uploaded_pill_fill: hexa(0x0ea5e926),
+    uploaded_pill_text: hex(0x38bdf8),
     /// The rail's hover accents, one per page; Settings takes `text_muted`.
     rail_modpacks: hex(0x34d399),
     rail_current_modpack: hex(0x60a5fa),
@@ -723,25 +728,27 @@ pub fn warning_note(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
-/// The provider pill on a mod card: orange for CurseForge, green otherwise.
-pub fn source_pill(label: impl Into<SharedString>, curseforge: bool) -> gpui::Div {
-    meta_pill(curseforge).child(label.into())
+/// The source pill on a mod card: orange for CurseForge, sky for a file
+/// uploaded to Quadrant, green otherwise.
+pub fn source_pill(label: impl Into<SharedString>, source: &ModSource) -> gpui::Div {
+    let p = palette();
+    let (fill, text) = match source {
+        ModSource::CurseForge => (p.curseforge_pill_fill, p.curseforge_pill_text),
+        ModSource::Quadrant => (p.uploaded_pill_fill, p.uploaded_pill_text),
+        ModSource::Modrinth | ModSource::Online => (p.modrinth_pill_fill, p.modrinth_pill_text),
+    };
+    meta_pill(fill, text).child(label.into())
 }
 
 /// The green "Installed" pill on a mod card, its check before the label.
 pub fn installed_pill(label: impl Into<SharedString>) -> gpui::Div {
-    meta_pill(false)
+    let p = palette();
+    meta_pill(p.modrinth_pill_fill, p.modrinth_pill_text)
         .child(Icon::new(MdIcon::Check).size_3())
         .child(label.into())
 }
 
-fn meta_pill(curseforge: bool) -> gpui::Div {
-    let p = palette();
-    let (fill, text) = if curseforge {
-        (p.curseforge_pill_fill, p.curseforge_pill_text)
-    } else {
-        (p.modrinth_pill_fill, p.modrinth_pill_text)
-    };
+fn meta_pill(fill: Rgba, text: Rgba) -> gpui::Div {
     div()
         .flex()
         .gap_1()

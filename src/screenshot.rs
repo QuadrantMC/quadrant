@@ -920,6 +920,7 @@ fn sample_account() -> AccountInfo {
         quadrant_share_limit: 50,
         login: "alex".into(),
         notifications: Vec::new(),
+        can_upload_mods: false,
     }
 }
 

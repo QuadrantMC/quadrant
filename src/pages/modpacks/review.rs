@@ -1,14 +1,21 @@
 //! What a shared or synced pack deserves a warning for before it is
 //! installed, after the desktop app's `modpackReview.ts` and
-//! `ModpackReviewWarnings`: files Quadrant has no hash for, and mods that
-//! download from a link instead of a provider's CDN.
+//! `ModpackReviewWarnings`: files Quadrant has no hash for, mods that
+//! download from a link instead of a provider's CDN, and files someone else
+//! uploaded to Quadrant.
+
+use std::collections::HashSet;
 
 use gpui::{
     ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, rems,
 };
 use gpui_component::v_flex;
-use quadrant_core::{models::InstalledMod, modpacks::review_incoming_mods};
+use quadrant_core::{
+    models::{InstalledMod, ModSource},
+    modpacks::review_incoming_mods,
+};
+use quadrant_host::QuadrantHost;
 
 use crate::{i18n::t, theme};
 
@@ -26,23 +33,44 @@ pub struct Review {
     pub online: Vec<Reviewed>,
     /// Mods without a file hash, so their files can't be verified.
     pub unverified: Vec<Reviewed>,
+    /// Files an account other than this one uploaded to Quadrant.
+    pub uploaded: Vec<Reviewed>,
 }
 
 impl Review {
     /// Reviews a whole pack, as nothing of it is installed yet. An Online mod
-    /// without a hash is in both lists.
-    pub fn of(mods: &[InstalledMod]) -> Self {
-        let found = review_incoming_mods(&[], mods);
+    /// without a hash is in both lists. `own_uploads` holds the SHA-512s of
+    /// the signed-in account's uploads, which need no warning.
+    pub fn of(mods: &[InstalledMod], own_uploads: &HashSet<String>) -> Self {
+        let found = review_incoming_mods(&[], mods, own_uploads);
         let reviewed = |mods: Vec<InstalledMod>| mods.iter().map(reviewed).collect();
         Self {
             online: reviewed(found.online),
             unverified: reviewed(found.unverified),
+            uploaded: reviewed(found.uploaded_by_others),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.online.is_empty() && self.unverified.is_empty()
+        self.online.is_empty() && self.unverified.is_empty() && self.uploaded.is_empty()
     }
+}
+
+/// Whether a review of `mods` depends on whose uploads they are.
+pub fn has_uploaded_mods(mods: &[InstalledMod]) -> bool {
+    mods.iter().any(|mod_| mod_.source == ModSource::Quadrant)
+}
+
+/// The SHA-512s of the signed-in account's uploads. Empty when signed out or
+/// when they can't be read, so a review then names every uploaded file.
+pub async fn own_upload_hashes(host: QuadrantHost) -> anyhow::Result<HashSet<String>> {
+    Ok(match host.get_mod_uploads().await {
+        Ok(uploads) => uploads.files.into_iter().map(|file| file.sha512).collect(),
+        Err(error) => {
+            log::info!("No uploads of this account to trust: {error:#}");
+            HashSet::new()
+        }
+    })
 }
 
 fn reviewed(installed: &InstalledMod) -> Reviewed {
@@ -110,12 +138,16 @@ pub fn warnings(id: &str, review: &Review) -> impl IntoElement {
             &review.online,
             true,
         ))
+        .children(section(
+            "uploaded",
+            t("reviewUploadedWarning"),
+            &review.uploaded,
+            false,
+        ))
 }
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::models::ModSource;
-
     use super::*;
 
     fn entry(id: &str, source: ModSource, url: &str, sha512: Option<&str>) -> InstalledMod {
@@ -133,21 +165,24 @@ mod tests {
             None,
         );
         named.name = "Linked".into();
-        let review = Review::of(&[
-            entry(
-                "sodium",
-                ModSource::Modrinth,
-                "https://cdn.modrinth.com/data/s/sodium.jar",
-                Some("ab"),
-            ),
-            entry(
-                "old",
-                ModSource::CurseForge,
-                "https://edge.forgecdn.net/files/1/2/old.jar",
-                None,
-            ),
-            named,
-        ]);
+        let review = Review::of(
+            &[
+                entry(
+                    "sodium",
+                    ModSource::Modrinth,
+                    "https://cdn.modrinth.com/data/s/sodium.jar",
+                    Some("ab"),
+                ),
+                entry(
+                    "old",
+                    ModSource::CurseForge,
+                    "https://edge.forgecdn.net/files/1/2/old.jar",
+                    None,
+                ),
+                named,
+            ],
+            &HashSet::new(),
+        );
         let linked = Reviewed {
             name: "Linked".into(),
             host: "files.example.com".into(),
@@ -169,13 +204,50 @@ mod tests {
 
     #[test]
     fn a_pack_of_hashed_provider_files_needs_no_review() {
-        let review = Review::of(&[entry(
-            "sodium",
-            ModSource::Modrinth,
-            "https://cdn.modrinth.com/data/s/sodium.jar",
-            Some("ab"),
-        )]);
+        let review = Review::of(
+            &[entry(
+                "sodium",
+                ModSource::Modrinth,
+                "https://cdn.modrinth.com/data/s/sodium.jar",
+                Some("ab"),
+            )],
+            &HashSet::new(),
+        );
         assert!(review.is_empty());
-        assert!(Review::of(&[]).is_empty());
+        assert!(Review::of(&[], &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn uploaded_files_are_reviewed_unless_this_account_uploaded_them() {
+        let upload = |name: &str, sha512: &str| {
+            let mut installed = entry(
+                sha512,
+                ModSource::Quadrant,
+                &format!(
+                    "https://api.usequadrant.dev/api/v3/quadrant/uploads/files/{sha512}/{name}"
+                ),
+                Some(sha512),
+            );
+            installed.name = name.into();
+            installed
+        };
+        let mods = [upload("Mine.jar", "aa"), upload("Theirs.jar", "bb")];
+        let names = |review: Review| {
+            review
+                .uploaded
+                .into_iter()
+                .map(|reviewed| reviewed.name)
+                .collect::<Vec<_>>()
+        };
+        assert!(has_uploaded_mods(&mods));
+
+        let own = HashSet::from(["aa".to_string()]);
+        assert_eq!(names(Review::of(&mods, &own)), ["Theirs.jar"]);
+        // Signed out, or the account's uploads couldn't be read.
+        assert_eq!(
+            names(Review::of(&mods, &HashSet::new())),
+            ["Mine.jar", "Theirs.jar"]
+        );
+        assert!(Review::of(&mods[..1], &own).is_empty());
     }
 }

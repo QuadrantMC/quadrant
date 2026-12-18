@@ -53,6 +53,8 @@
     "curseforgePillText": "#ffb86c",
     "modrinthPillFill": "#50fa7b26",
     "modrinthPillText": "#50fa7b",
+    "uploadedPillFill": "#8be9fd33",
+    "uploadedPillText": "#8be9fd",
     "railModpacks": "#50fa7b",
     "railCurrentModpack": "#ff79c6",
     "railSearch": "#8be9fd",

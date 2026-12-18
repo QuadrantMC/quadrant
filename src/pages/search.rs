@@ -1288,9 +1288,13 @@ impl SearchPage {
                     .child(category.name.clone()),
             )
             .when_some(category.only_on(), |this, provider| {
-                let curseforge = provider == Provider::CurseForge;
+                let label = if provider == Provider::CurseForge {
+                    "CF"
+                } else {
+                    "MR"
+                };
                 this.child(
-                    theme::source_pill(if curseforge { "CF" } else { "MR" }, curseforge)
+                    theme::source_pill(label, &provider.source())
                         .text_size(px(9.5))
                         .px_1p5()
                         .rounded_md(),

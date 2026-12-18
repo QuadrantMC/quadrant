@@ -147,11 +147,12 @@ pub struct CardStatus {
     pub progress: Option<i32>,
 }
 
-pub fn source_label(source: &ModSource) -> &'static str {
+pub fn source_label(source: &ModSource) -> SharedString {
     match source {
-        ModSource::CurseForge => "CurseForge",
-        ModSource::Modrinth => "Modrinth",
-        ModSource::Online => "",
+        ModSource::CurseForge => "CurseForge".into(),
+        ModSource::Modrinth => "Modrinth".into(),
+        ModSource::Quadrant => t("uploadedModSource"),
+        ModSource::Online => SharedString::default(),
     }
 }
 
@@ -319,13 +320,18 @@ pub fn mod_card<P: 'static>(
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme::palette().text_muted)
-                                .child(Icon::new(MdIcon::Download).size(rems(0.8125)))
-                                .child(compact_count(item.download_count))
+                                // No provider counts an uploaded file's downloads.
+                                .when(item.source != ModSource::Quadrant, |this| {
+                                    this.child(Icon::new(MdIcon::Download).size(rems(0.8125)))
+                                        .child(compact_count(item.download_count))
+                                })
                                 .when(!source.is_empty(), |this| {
-                                    this.child(dotted(theme::source_pill(
-                                        source,
-                                        item.source == ModSource::CurseForge,
-                                    )))
+                                    let pill = theme::source_pill(source, &item.source);
+                                    if item.source == ModSource::Quadrant {
+                                        this.child(pill)
+                                    } else {
+                                        this.child(dotted(pill))
+                                    }
                                 })
                                 .when(status.installed, |this| {
                                     this.child(dotted(theme::installed_pill(t("installed"))))

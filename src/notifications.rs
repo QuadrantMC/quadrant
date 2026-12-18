@@ -1080,6 +1080,7 @@ mod tests {
             quadrant_share_limit: 0,
             login: "alex99".into(),
             notifications: Vec::new(),
+            can_upload_mods: false,
         };
         assert_eq!(
             Identity::of(&Loadable::Ready(Some(info))),

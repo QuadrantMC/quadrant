@@ -459,7 +459,7 @@ impl ModInstallView {
         let providers = match self.item.source {
             ModSource::CurseForge => vec![Provider::CurseForge],
             ModSource::Modrinth => vec![Provider::Modrinth],
-            ModSource::Online => Vec::new(),
+            ModSource::Online | ModSource::Quadrant => Vec::new(),
         };
         let mut loaders = loader_options(&providers);
         if !loaders.contains(&targets.loader) {
@@ -753,8 +753,8 @@ impl ModInstallView {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::palette().text_muted)
                                     .child(theme::source_pill(
-                                        t_with(type_key, &[("source", source)]),
-                                        item.source == ModSource::CurseForge,
+                                        t_with(type_key, &[("source", &source)]),
+                                        &item.source,
                                     ))
                                     .child(
                                         h_flex()
@@ -922,7 +922,7 @@ impl ModInstallView {
                     "alreadyInstalledOtherProvider",
                     &[
                         ("modpack", &modpack),
-                        ("source", source_label(&installed_from)),
+                        ("source", &source_label(&installed_from)),
                     ],
                 )
             }

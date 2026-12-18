@@ -2,7 +2,7 @@
 //! `mergeModpacks`, `syncDates`, `SyncedModpack`, `CloudMembersPanel` and the
 //! share code banner. All of it needs a signed-in Quadrant ID.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
@@ -29,6 +29,7 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
+    backend::Backend,
     i18n::{t, t_with},
     theme::{self, Tone},
 };
@@ -231,14 +232,50 @@ impl ModpacksPage {
                     }),
                     sync: sync.clone(),
                 };
-                let review = Review::of(&modpack.mods);
-                if review.is_empty() {
-                    this.run(op, cx)
-                } else {
-                    this.confirm_install(op, &name, review, window, cx)
-                }
+                this.review_then_install(op, name.clone(), modpack.clone(), window, cx);
             },
         ))
+    }
+
+    /// Installs `modpack` as `op`, or first asks when it has files Quadrant
+    /// can't verify, mods from links, or files someone else uploaded. Which
+    /// uploads are the account's own is read first, when it matters.
+    fn review_then_install(
+        &mut self,
+        op: Op,
+        name: String,
+        modpack: Rc<InstalledModpack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !review::has_uploaded_mods(&modpack.mods) {
+            let review = Review::of(&modpack.mods, &HashSet::new());
+            return self.decide_install(op, &name, review, window, cx);
+        }
+        let task = Backend::global(cx).run(cx, review::own_upload_hashes);
+        cx.spawn_in(window, async move |this, cx| {
+            let own_uploads = task.await.unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let review = Review::of(&modpack.mods, &own_uploads);
+                this.decide_install(op, &name, review, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn decide_install(
+        &mut self,
+        op: Op,
+        name: &str,
+        review: Review,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if review.is_empty() {
+            self.run(op, cx)
+        } else {
+            self.confirm_install(op, name, review, window, cx)
+        }
     }
 
     /// `useReviewedModpackInstall`'s question before installing a pack with
@@ -810,6 +847,7 @@ mod tests {
             quadrant_share_limit: 1,
             login: login.into(),
             notifications: Vec::new(),
+            can_upload_mods: false,
         };
         assert!(can_kick(&pack, &account("alex"), "sam"));
         assert!(!can_kick(&pack, &account("alex"), "alex"));
