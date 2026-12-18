@@ -63,7 +63,7 @@ export function ModpackSearchBar({
               onChange("");
             }
           }}
-          className="input h-10 w-full rounded-full bg-slate-700 pl-10 pr-10 text-sm font-bold text-slate-100 placeholder:font-normal placeholder:text-slate-400 outline-none focus:bg-slate-600 focus:shadow-[0_0_0_2px_var(--color-blue-600)]"
+          className="h-10 w-full rounded-full border-none bg-slate-700 pl-10 pr-10 text-sm font-bold text-slate-100 placeholder:font-normal placeholder:text-slate-400 outline-none transition-colors hover:bg-slate-600/80 focus:bg-slate-600 focus:shadow-[0_0_0_2px_var(--color-blue-600)]"
         />
         {value.length > 0 && (
           <button
