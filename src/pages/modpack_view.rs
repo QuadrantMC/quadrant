@@ -10,11 +10,18 @@ use std::{collections::HashMap, rc::Rc};
 use chrono::{Local, TimeZone as _};
 use futures::{StreamExt as _, stream};
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Subscription, Task, Window, div, list,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    Icon, h_flex,
+    input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _,
+    tooltip::Tooltip,
+    v_flex,
+};
 use quadrant_core::{
     mc_mod::{GetModArgs, Mod, ModType, UniversalModFile},
     models::{InstalledMod, LocalModpack, ModSource},
@@ -33,6 +40,7 @@ use crate::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, waiting},
     },
+    prefs::Prefs,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
 };
@@ -190,6 +198,177 @@ pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + us
         "modpackUnreadable",
         &[("error", error)],
     )))
+}
+
+/// Splits a user search query into lowercase whitespace-separated tokens.
+pub fn tokenize_mod_query(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Whether every search token matches at least one searchable field of `item`
+/// (name, slug, description, or id). Deliberately skips `source` so queries
+/// like "mod" or "forge" don't match every Modrinth or CurseForge mod.
+pub fn matches_mod_search(item: &Mod, tokens: &[String]) -> bool {
+    if tokens.is_empty() {
+        return true;
+    }
+    let fields = [
+        item.name.to_lowercase(),
+        item.slug.to_lowercase(),
+        item.description.to_lowercase(),
+        item.id.to_lowercase(),
+    ];
+    tokens
+        .iter()
+        .all(|token| fields.iter().any(|field| field.contains(token.as_str())))
+}
+
+/// Whether an unknown file group matches every token via its file name or any
+/// of its proposed mods.
+pub fn matches_unknown_search(unknown: &Unknown, tokens: &[String]) -> bool {
+    if tokens.is_empty() {
+        return true;
+    }
+    let file_name = unknown.file_name.to_lowercase();
+    tokens.iter().all(|token| {
+        file_name.contains(token.as_str())
+            || unknown
+                .proposals
+                .iter()
+                .any(|proposal| matches_mod_search(proposal, std::slice::from_ref(token)))
+    })
+}
+
+/// The indices into `cards` matching `query`, in their original order.
+pub fn filtered_indices(cards: &[Rc<Mod>], query: &str) -> Vec<usize> {
+    let tokens = tokenize_mod_query(query);
+    if tokens.is_empty() {
+        return (0..cards.len()).collect();
+    }
+    cards
+        .iter()
+        .enumerate()
+        .filter(|(_, card)| matches_mod_search(card, &tokens))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// The search bar shared by local modpacks (`ModpackView`) and shared/cloud
+/// modpacks (`SharedPack`), after the desktop app's `ModpackSearchBar`.
+pub fn mod_search_bar(
+    search: &Entity<InputState>,
+    query: &str,
+    match_count: Option<(usize, usize)>,
+) -> impl IntoElement {
+    let has_text = !query.is_empty();
+    let has_query = !query.trim().is_empty();
+    let clear_search = search.clone();
+    let input = Input::new(search)
+        .appearance(false)
+        .aria_label(t("searchModsInModpack"))
+        .prefix(
+            Icon::new(MdIcon::Search)
+                .size_4()
+                .text_color(theme::palette().text_muted),
+        )
+        .when(has_text, |this| {
+            this.suffix(
+                div()
+                    .id("clear-mod-search-icon")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size_7()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_color(theme::palette().text_muted)
+                    .hover(|this| {
+                        this.bg(theme::palette().control_hover)
+                            .text_color(theme::palette().text_bright)
+                    })
+                    .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
+                    .child(Icon::new(MdIcon::Close).size_4())
+                    .on_click(move |_, window, cx| {
+                        clear_search.update(cx, |input, cx| {
+                            input.set_value(String::new(), window, cx);
+                            input.focus(window, cx);
+                        });
+                    }),
+            )
+        })
+        .h_10()
+        .pl_3p5()
+        .pr_3()
+        .rounded_full()
+        .bg(theme::palette().control)
+        .text_sm()
+        .font_weight(FontWeight::BOLD);
+
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap_3()
+        .child(div().flex_1().min_w_0().child(input))
+        .when(has_query, |this| {
+            this.when_some(match_count, |this, (shown, total)| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::palette().text_muted)
+                        .child(t_with(
+                            "modSearchCount",
+                            &[("shown", &shown.to_string()), ("total", &total.to_string())],
+                        )),
+                )
+            })
+        })
+}
+
+/// Empty state when a mod search matches nothing, with a button to clear it.
+pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &App) -> AnyElement {
+    let trimmed = query.trim();
+    v_flex()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .px_5()
+        .py_12()
+        .rounded(theme::radius_card())
+        .bg(theme::palette().surface)
+        .text_color(theme::palette().text_muted)
+        .child(
+            Icon::new(MdIcon::Search)
+                .size_12()
+                .text_color(theme::palette().text_disabled),
+        )
+        .child(
+            div()
+                .mt_4()
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_color(theme::palette().text_soft)
+                .child(t_with("noMatchingMods", &[("query", trimmed)])),
+        )
+        .when_some(search, |this, search| {
+            this.child(
+                theme::pill_button(
+                    "clear-mod-search",
+                    Tone::Control,
+                    t("clearSearch"),
+                    None,
+                    cx,
+                )
+                .mt_4()
+                .on_click(move |_, window, cx| {
+                    search.update(cx, |input, cx| {
+                        input.set_value(String::new(), window, cx);
+                        input.focus(window, cx);
+                    });
+                }),
+            )
+        })
+        .into_any_element()
 }
 
 /// The modpack's mods as cards, most downloaded first.
@@ -370,6 +549,14 @@ pub struct ModpackView {
     /// The cards' `Mod.tsx` entrance, and where it puts them this frame.
     entrance: CardEntrance,
     card_frame: Option<(Pixels, f32)>,
+    /// Filter input for searching mods in this pack; created on first render
+    /// since `InputState` needs a `Window`.
+    search: Option<Entity<InputState>>,
+    /// Set when `set_modpack` receives a different pack name so the input
+    /// clears on the next render.
+    clear_search: bool,
+    _search_changed: Option<Subscription>,
+    _prefs_changed: Option<Subscription>,
     catalog: Entity<ModCatalog>,
     _catalog_changed: Subscription,
     _progress: Task<()>,
@@ -412,10 +599,65 @@ impl ModpackView {
             merged: None,
             entrance: CardEntrance::Pending,
             card_frame: None,
+            search: None,
+            clear_search: false,
+            _search_changed: None,
+            _prefs_changed: None,
             catalog,
             _catalog_changed: catalog_changed,
             _progress: progress,
         }
+    }
+
+    /// Creates the search input once a `Window` is available, subscribing to
+    /// changes and language switches.
+    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_none() {
+            let search = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(t("searchModsInModpack"))
+                    .clean_on_escape()
+            });
+            let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+                if let Some(search) = &this.search {
+                    search.update(cx, |input, cx| {
+                        input.set_placeholder(t("searchModsInModpack"), window, cx);
+                    });
+                }
+            });
+            self.search = Some(search);
+            self._search_changed = Some(changed);
+            self._prefs_changed = Some(prefs);
+        }
+        if self.clear_search {
+            self.clear_search = false;
+            if let Some(search) = &self.search {
+                search.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+            }
+        }
+    }
+
+    /// Focuses the mod search box when the pack has mods to search.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cards.is_empty() && self.mode != Mode::Identify {
+            return;
+        }
+        self.ensure_search(window, cx);
+        if let Some(search) = &self.search {
+            search.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn query(&self, cx: &App) -> SharedString {
+        self.search
+            .as_ref()
+            .map(|search| search.read(cx).value())
+            .unwrap_or_default()
     }
 
     pub fn modpack(&self) -> &LocalModpack {
@@ -438,6 +680,9 @@ impl ModpackView {
 
     /// Shows the re-read manifest of the same modpack.
     pub fn set_modpack(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
+        if self.modpack.name != modpack.name {
+            self.clear_search = true;
+        }
         self.cards = installed_cards(&modpack);
         self.merged = None;
         self.modpack = modpack;
@@ -702,25 +947,103 @@ impl ModpackView {
                         )
                     }),
             );
+        let query = self.query(cx);
+        let match_count = self.match_count(&query);
+        let show_search = !self.cards.is_empty() || self.mode == Mode::Identify;
         v_flex()
             .w_full()
             .child(header)
             .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
+            .when(show_search, |this| {
+                this.when_some(self.search.as_ref(), |this, search| {
+                    this.child(div().mb_4().ml_2().mr_4().child(mod_search_bar(
+                        search,
+                        &query,
+                        match_count,
+                    )))
+                })
+            })
     }
 
-    /// The body when it isn't a grid: a waiting panel or the identification.
-    fn render_single(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `(shown, total)` for the active mode once its list has loaded.
+    fn match_count(&self, query: &str) -> Option<(usize, usize)> {
         match self.mode {
-            Mode::Mods => waiting("-".into_any_element()),
+            Mode::Mods => {
+                let total = self.cards.len();
+                (total > 0).then_some((self.shown.len(), total))
+            }
             Mode::Updates => match &self.updates {
+                Loadable::Ready(updates) => {
+                    let total = unfinished(updates, Mode::Updates, &self.finished).len();
+                    (total > 0).then_some((self.shown.len(), total))
+                }
+                _ => None,
+            },
+            Mode::Identify => match &self.unknowns {
+                Loadable::Ready(unknowns) if !unknowns.is_empty() => {
+                    let tokens = tokenize_mod_query(query);
+                    let shown = unknowns
+                        .iter()
+                        .filter(|unknown| matches_unknown_search(unknown, &tokens))
+                        .count();
+                    Some((shown, unknowns.len()))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// The body when it isn't a grid: a waiting panel, an empty search state,
+    /// or the identification.
+    fn render_single(&self, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.query(cx);
+        let searching = !query.trim().is_empty();
+        match self.mode {
+            Mode::Mods => {
+                if !self.cards.is_empty() && searching {
+                    div()
+                        .ml_2()
+                        .mr_4()
+                        .mb_12()
+                        .child(empty_mod_search(&query, self.search.clone(), cx))
+                        .into_any_element()
+                } else {
+                    waiting("-".into_any_element())
+                }
+            }
+            Mode::Updates => match &self.updates {
+                Loadable::Ready(updates)
+                    if searching
+                        && !unfinished(updates, Mode::Updates, &self.finished).is_empty() =>
+                {
+                    div()
+                        .ml_2()
+                        .mr_4()
+                        .mb_12()
+                        .child(empty_mod_search(&query, self.search.clone(), cx))
+                        .into_any_element()
+                }
                 Loadable::Failed(error) => waiting(error.clone().into_any_element()),
                 _ => waiting(spinner()),
             },
             Mode::Identify => match &self.unknowns {
                 Loadable::Ready(unknowns) => {
-                    let mut offset = 0;
-                    let groups: Vec<AnyElement> = unknowns
+                    let tokens = tokenize_mod_query(&query);
+                    let matched: Vec<&Unknown> = unknowns
                         .iter()
+                        .filter(|unknown| matches_unknown_search(unknown, &tokens))
+                        .collect();
+                    if matched.is_empty() && searching && !unknowns.is_empty() {
+                        return div()
+                            .ml_2()
+                            .mr_4()
+                            .mb_12()
+                            .child(empty_mod_search(&query, self.search.clone(), cx))
+                            .into_any_element();
+                    }
+                    let mut offset = 0;
+                    let groups: Vec<AnyElement> = matched
+                        .into_iter()
                         .map(|unknown| {
                             let cards: Vec<AnyElement> = unknown
                                 .proposals
@@ -809,6 +1132,19 @@ impl ModpackView {
     }
 }
 
+/// The indices of the merged cards to draw: skipping updates already installed
+/// and mods that don't match `query`.
+fn shown_cards(cards: &[Rc<Mod>], mode: Mode, finished: &[String], query: &str) -> Vec<usize> {
+    let tokens = tokenize_mod_query(query);
+    cards
+        .iter()
+        .enumerate()
+        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.id))
+        .filter(|(_, card)| matches_mod_search(card, &tokens))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// The indices of the cards to draw. Updated mods leave the update list,
 /// which is a stale check result; in the installed list they stay.
 fn unfinished(cards: &[Mod], mode: Mode, finished: &[String]) -> Vec<usize> {
@@ -850,35 +1186,35 @@ fn spinner() -> AnyElement {
 
 impl Render for ModpackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_search(window, cx);
         let width = window.viewport_size().width;
         self.row_heights.next_frame(width);
         self.card_frame = self.entrance.frame(window);
         self.merge(cx);
-        let grid = self.grid_cards().map(|cards| {
-            let columns = match self.mode {
-                Mode::Updates => mod_grid::update_columns(width),
-                Mode::Mods | Mode::Identify => mod_grid::modpack_columns(width),
-            };
-            let shown = unfinished(cards, self.mode, &self.finished);
-            (Rows::new(shown.len(), columns), shown)
-        });
-        let shape = match grid {
-            Some((rows, shown)) => {
-                self.shown = shown;
-                Shape {
-                    headers: 1,
-                    rows,
-                    trailers: 0,
-                }
+        let query = self.query(cx);
+        let (rows, shown, trailers) = match self.grid_cards() {
+            Some(cards) => {
+                let columns = match self.mode {
+                    Mode::Updates => mod_grid::update_columns(width),
+                    Mode::Mods | Mode::Identify => mod_grid::modpack_columns(width),
+                };
+                let total = unfinished(cards, self.mode, &self.finished).len();
+                let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
+                let shown = shown_cards(merged, self.mode, &self.finished, &query);
+                let empty_search = shown.is_empty() && !query.trim().is_empty() && total > 0;
+                (
+                    Rows::new(shown.len(), columns),
+                    shown,
+                    usize::from(empty_search),
+                )
             }
-            None => {
-                self.shown.clear();
-                Shape {
-                    headers: 1,
-                    rows: Rows::default(),
-                    trailers: 1,
-                }
-            }
+            None => (Rows::default(), Vec::new(), 1),
+        };
+        self.shown = shown;
+        let shape = Shape {
+            headers: 1,
+            rows,
+            trailers,
         };
         self.list.set_shape(shape);
         div()
@@ -929,5 +1265,89 @@ mod tests {
         modpack.manifest_error = Some("expected value at line 1".into());
         assert!(!changeable(&modpack));
         assert!(unreadable_notice(&modpack).is_some());
+    }
+
+    #[test]
+    fn mod_search_matches_name_slug_description_and_id_across_tokens() {
+        let mut sodium = card("AANobbMI");
+        sodium.name = "Sodium".into();
+        sodium.slug = "sodium".into();
+        sodium.description = "Modern rendering engine for Minecraft".into();
+
+        let mut iris = card("YL57xq9U");
+        iris.name = "Iris Shaders".into();
+        iris.slug = "iris".into();
+        iris.description = "Modern shaders mod compatible with Sodium".into();
+
+        let mut jei = card("238222");
+        jei.name = "Just Enough Items".into();
+        jei.slug = "jei".into();
+        jei.description = "View Items and Recipes".into();
+        jei.source = ModSource::CurseForge;
+
+        let merged: Vec<Rc<Mod>> = [sodium, iris, jei].into_iter().map(Rc::new).collect();
+
+        assert_eq!(filtered_indices(&merged, ""), [0, 1, 2]);
+        assert_eq!(filtered_indices(&merged, "   "), [0, 1, 2]);
+        assert_eq!(filtered_indices(&merged, "JEI"), [2]);
+        assert_eq!(filtered_indices(&merged, "recipes"), [2]);
+        assert_eq!(filtered_indices(&merged, "aanobbmi"), [0]);
+        assert_eq!(filtered_indices(&merged, "238222"), [2]);
+        assert_eq!(filtered_indices(&merged, "sodium shaders"), [1]);
+        assert_eq!(filtered_indices(&merged, "just recipes"), [2]);
+        assert!(filtered_indices(&merged, "sodium backpacks").is_empty());
+        // Source names are not matched, so searching "mod" doesn't match every Modrinth mod.
+        assert!(filtered_indices(&merged, "modrinth").is_empty());
+        assert!(filtered_indices(&merged, "curseforge").is_empty());
+    }
+
+    #[test]
+    fn shown_cards_combines_update_completion_and_search() {
+        let mut sodium = card("sodium");
+        sodium.name = "Sodium".into();
+        let mut iris = card("iris");
+        iris.name = "Iris Shaders".into();
+        iris.description = "Compatible with Sodium".into();
+        let merged: Vec<Rc<Mod>> = [sodium, iris].into_iter().map(Rc::new).collect();
+        let finished = ["sodium".to_string()];
+
+        assert_eq!(
+            shown_cards(&merged, Mode::Updates, &finished, "sodium"),
+            [1]
+        );
+        assert_eq!(
+            shown_cards(&merged, Mode::Mods, &finished, "sodium"),
+            [0, 1]
+        );
+    }
+
+    #[test]
+    fn unknown_mod_search_matches_file_name_and_proposals() {
+        let mut lithium = card("gvQqBUqZ");
+        lithium.name = "Lithium".into();
+        lithium.slug = "lithium".into();
+        lithium.description = "General-purpose optimization mod".into();
+
+        let unknown = Unknown {
+            file_name: "lithium-fabric-0.12.7.jar".into(),
+            proposals: vec![lithium],
+        };
+
+        assert!(matches_unknown_search(
+            &unknown,
+            &tokenize_mod_query("0.12.7")
+        ));
+        assert!(matches_unknown_search(
+            &unknown,
+            &tokenize_mod_query("optimization")
+        ));
+        assert!(matches_unknown_search(
+            &unknown,
+            &tokenize_mod_query("fabric lithium")
+        ));
+        assert!(!matches_unknown_search(
+            &unknown,
+            &tokenize_mod_query("sodium")
+        ));
     }
 }

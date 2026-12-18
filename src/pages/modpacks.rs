@@ -1150,6 +1150,18 @@ impl ModpacksPage {
         true
     }
 
+    /// Focuses the active view's search box (mod search in Details/Shared, or
+    /// modpack search on the list).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.view {
+            View::List => self.search.update(cx, |input, cx| input.focus(window, cx)),
+            View::Details { view, .. } => {
+                view.update(cx, |view, cx| view.focus_search(window, cx));
+            }
+            View::Shared(shared) => shared.focus_search(window, cx),
+        }
+    }
+
     fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
@@ -1549,10 +1561,10 @@ impl Render for ModpacksPage {
         }
         self.sync_list(cx);
         if let View::Shared(shared) = &mut self.view {
-            shared.prepare(window);
+            shared.prepare(false, window, cx);
         }
         if let Some((View::Shared(shared), _)) = &mut self.leaving {
-            shared.prepare(window);
+            shared.prepare(true, window, cx);
         }
         let current = self.render_view(&self.view, false, cx);
         let Some((leaving, crossfade)) = &self.leaving else {

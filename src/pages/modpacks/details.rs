@@ -8,10 +8,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    Pixels, SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{
+    h_flex,
+    input::{InputEvent, InputState},
+    scroll::ScrollableElement as _,
+    v_flex,
+};
 use quadrant_core::{mc_mod::Mod, models::InstalledModpack};
 
 use super::{
@@ -25,8 +30,12 @@ use crate::{
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardStatus, OnCardPress, card_key, mod_card},
-        modpack_view::{catalog_keys, grid_row, installed_card, with_record},
+        modpack_view::{
+            catalog_keys, empty_mod_search, filtered_indices, grid_row, installed_card,
+            mod_search_bar, with_record,
+        },
     },
+    prefs::Prefs,
     theme,
 };
 
@@ -47,9 +56,14 @@ pub struct SharedPack {
     cards: Vec<Mod>,
     /// `cards` as their providers know them, kept as the catalog notifies.
     merged: Vec<Rc<Mod>>,
+    /// The indices into `merged` matching the current search query.
+    shown: Vec<usize>,
     keys: Vec<ModKey>,
     /// How many of `keys` the catalog has answered, kept as it notifies.
     tally: Tally,
+    search: Option<Entity<InputState>>,
+    _search_changed: Option<Subscription>,
+    _prefs_changed: Option<Subscription>,
     list: GridList,
     row_heights: RowHeights,
 }
@@ -64,8 +78,12 @@ impl SharedPack {
             sync,
             cards,
             merged: Vec::new(),
+            shown: Vec::new(),
             keys,
             tally: Tally::default(),
+            search: None,
+            _search_changed: None,
+            _prefs_changed: None,
             list: GridList::new(ROW_HINT),
             row_heights: RowHeights::default(),
         }
@@ -73,6 +91,52 @@ impl SharedPack {
 
     pub fn keys(&self) -> &[ModKey] {
         &self.keys
+    }
+
+    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<ModpacksPage>) {
+        if self.search.is_some() {
+            return;
+        }
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t("searchModsInModpack"))
+                .clean_on_escape()
+        });
+        let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            if let View::Shared(shared) = &this.view
+                && let Some(search) = &shared.search
+            {
+                search.update(cx, |input, cx| {
+                    input.set_placeholder(t("searchModsInModpack"), window, cx);
+                });
+            }
+        });
+        self.search = Some(search);
+        self._search_changed = Some(changed);
+        self._prefs_changed = Some(prefs);
+    }
+
+    /// Focuses the mod search box when the pack has mods to search.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<ModpacksPage>) {
+        if self.cards.is_empty() {
+            return;
+        }
+        self.ensure_search(window, cx);
+        if let Some(search) = &self.search {
+            search.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn query(&self, cx: &App) -> SharedString {
+        self.search
+            .as_ref()
+            .map(|search| search.read(cx).value())
+            .unwrap_or_default()
     }
 
     /// Takes in the catalog's answers, after it changed.
@@ -87,14 +151,23 @@ impl SharedPack {
             .collect();
     }
 
-    /// Lays the list out for this frame's width.
-    pub fn prepare(&mut self, window: &Window) {
+    /// Lays the list out for this frame's width and current search query.
+    pub fn prepare(&mut self, leaving: bool, window: &mut Window, cx: &mut Context<ModpacksPage>) {
+        if !leaving {
+            self.ensure_search(window, cx);
+        }
         let width = window.viewport_size().width;
         self.row_heights.next_frame(width);
+        let query = self.query(cx);
+        self.shown = filtered_indices(&self.merged, &query);
+        let empty_search = self.shown.is_empty()
+            && !self.cards.is_empty()
+            && !query.trim().is_empty()
+            && self.tally.pending == 0;
         self.list.set_shape(Shape {
             headers: 1,
-            rows: Rows::new(self.cards.len(), mod_grid::modpack_columns(width)),
-            trailers: 0,
+            rows: Rows::new(self.shown.len(), mod_grid::modpack_columns(width)),
+            trailers: usize::from(empty_search),
         });
     }
 }
@@ -169,7 +242,10 @@ impl ModpacksPage {
                 .child(self.render_shared_header(shared, cx))
                 .into_any_element(),
             Item::Row { row, cards } => {
-                let shown = shared.merged.get(cards.clone()).unwrap_or_default();
+                let shown: Vec<&Rc<Mod>> = shared.shown[cards.clone()]
+                    .iter()
+                    .filter_map(|&card| shared.merged.get(card))
+                    .collect();
                 let status = CardStatus::default();
                 let key = shared.row_heights.key(
                     shape.rows.columns,
@@ -202,7 +278,19 @@ impl ModpacksPage {
                     mod_grid::row(shape.rows.columns, gap(), elements),
                 )
             }
-            Item::Trailer(_) => div().into_any_element(),
+            Item::Trailer(_) => {
+                let query = shared.query(cx);
+                v_flex()
+                    .w_full()
+                    .px_4()
+                    .pb_4()
+                    .child(div().ml_2().mr_4().mb_12().child(empty_mod_search(
+                        &query,
+                        shared.search.clone(),
+                        cx,
+                    )))
+                    .into_any_element()
+            }
         }
     }
 
@@ -228,7 +316,7 @@ impl ModpacksPage {
             shared.sync.clone(),
             cx,
         );
-        v_flex()
+        let header = v_flex()
             .mt_2()
             .mb_5()
             .p_4()
@@ -263,6 +351,21 @@ impl ModpacksPage {
                         .font_weight(FontWeight::NORMAL)
                         .child(review::warnings("shared-review", &shared.review)),
                 )
+            });
+        let query = shared.query(cx);
+        let match_count =
+            (!shared.merged.is_empty()).then_some((shared.shown.len(), shared.merged.len()));
+        v_flex()
+            .w_full()
+            .child(header)
+            .when(!shared.cards.is_empty(), |this| {
+                this.when_some(shared.search.as_ref(), |this, search| {
+                    this.child(div().mb_4().ml_2().mr_4().child(mod_search_bar(
+                        search,
+                        &query,
+                        match_count,
+                    )))
+                })
             })
     }
 }
@@ -316,5 +419,42 @@ mod tests {
         assert_eq!(shared.cards.len(), 2);
         assert!(shared.cards.iter().all(|card| !card.deleteable));
         assert_eq!(shared.keys().len(), 2);
+    }
+
+    #[test]
+    fn shared_pack_cards_filter_across_manifest_metadata_including_online_mods() {
+        let mut sodium = InstalledMod::minimal(
+            "AANobbMI".into(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/data/AANobbMI/sodium.jar".into(),
+        );
+        sodium.name = "Sodium".into();
+        sodium.slug = "sodium".into();
+        sodium.description = "Modern rendering engine".into();
+
+        let mut custom = InstalledMod::minimal(
+            "custom-pack-tweaks".into(),
+            ModSource::Online,
+            "https://example.com/tweaks.jar".into(),
+        );
+        custom.name = "Custom Tweaks".into();
+        custom.description = "Server balance adjustments".into();
+
+        let shared = SharedPack::new(
+            InstalledModpack {
+                mod_config_version: "2".into(),
+                quadrant_version: String::new(),
+                name: "Alpha".into(),
+                version: "1.21.1".into(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![sodium, custom],
+            },
+            None,
+        );
+        let merged: Vec<_> = shared.cards.iter().cloned().map(std::rc::Rc::new).collect();
+        assert_eq!(super::filtered_indices(&merged, "rendering"), [0]);
+        assert_eq!(super::filtered_indices(&merged, "server tweaks"), [1]);
+        assert_eq!(super::filtered_indices(&merged, "aanobbmi"), [0]);
+        assert!(super::filtered_indices(&merged, "backpacks").is_empty());
     }
 }

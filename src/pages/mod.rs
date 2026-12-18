@@ -47,6 +47,15 @@ pub fn back(page: &AnyView, cx: &mut App) -> bool {
     false
 }
 
+/// Focuses the open page's search input, when it has one (`Ctrl/Cmd+F`).
+pub fn focus_search(page: &AnyView, window: &mut Window, cx: &mut App) {
+    if let Ok(modpacks) = page.clone().downcast::<ModpacksPage>() {
+        modpacks.update(cx, |page, cx| page.focus_search(window, cx));
+    } else if let Ok(current) = page.clone().downcast::<CurrentModpackPage>() {
+        current.update(cx, |page, cx| page.focus_search(window, cx));
+    }
+}
+
 /// Re-reads the host data `page` shows, now that its route is shown again:
 /// the desktop app remounts a page on every visit, so its data reloads.
 /// What the page shows stays until the answers replace it.

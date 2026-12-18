@@ -96,10 +96,11 @@ pub fn open_links(
     .detach();
 }
 
-actions!(quadrant, [ZoomIn, ZoomOut, ResetZoom]);
+actions!(quadrant, [ZoomIn, ZoomOut, ResetZoom, FocusSearch]);
 
-/// The desktop app's zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`.
-/// Ctrl with the wheel is [`QuadrantApp::zoom_wheel`].
+/// The desktop app's zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`, plus
+/// `Ctrl/Cmd+F` to focus the active modpack search box. Ctrl with the wheel is
+/// [`QuadrantApp::zoom_wheel`].
 pub fn bind_zoom_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-=", ZoomIn, None),
@@ -107,6 +108,7 @@ pub fn bind_zoom_keys(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-_", ZoomOut, None),
         KeyBinding::new("ctrl-0", ResetZoom, None),
+        KeyBinding::new("ctrl-f", FocusSearch, None),
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
@@ -115,11 +117,23 @@ pub fn bind_zoom_keys(cx: &mut App) {
         KeyBinding::new("cmd--", ZoomOut, None),
         KeyBinding::new("cmd-_", ZoomOut, None),
         KeyBinding::new("cmd-0", ResetZoom, None),
+        KeyBinding::new("cmd-f", FocusSearch, None),
     ]);
     cx.on_action(|_: &ZoomIn, cx| Prefs::zoom(1, cx));
     cx.on_action(|_: &ZoomOut, cx| Prefs::zoom(-1, cx));
     cx.on_action(|_: &ResetZoom, cx| {
         Prefs::set_ui_scale(crate::prefs::DEFAULT_UI_SCALE.into(), cx)
+    });
+    cx.on_action(|_: &FocusSearch, cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |root, window, cx| {
+                if let Ok(root) = root.downcast::<Root>()
+                    && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
+                {
+                    app.update(cx, |app, cx| app.focus_search(window, cx));
+                }
+            });
+        }
     });
 }
 
@@ -223,6 +237,13 @@ impl QuadrantApp {
         let left = self.history.current();
         if self.history.navigate(route) {
             self.entered(left, window, cx);
+        }
+    }
+
+    /// Focuses the open page's search box, when it has one.
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.pages.get(&self.history.current()).cloned() {
+            pages::focus_search(&page, window, cx);
         }
     }
 
