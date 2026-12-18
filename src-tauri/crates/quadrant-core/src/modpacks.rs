@@ -175,35 +175,51 @@ fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
     validate_new_modpack_name(name)
 }
 
-/// Whether a manifest entry from `source` may download from `host`. Provider
-/// entries come only from that provider's CDN, and uploaded files only from
-/// the Quadrant API this build talks to, so a shared or synced pack can not
-/// dress up another host as one of them.
-pub fn is_trusted_download_host(source: &ModSource, host: &str) -> bool {
-    match source {
+/// Whether a manifest entry from `source` may download from `url`. Provider
+/// entries come only from that provider's CDN over HTTPS, and uploaded files
+/// only from the files route of the Quadrant API this build talks to, so a
+/// shared or synced pack can not dress up another server as one of them.
+pub fn is_trusted_download_url(source: &ModSource, url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let test_server = cfg!(test) && host == "127.0.0.1";
+    let host_trusted = match source {
         ModSource::Modrinth => host == "cdn.modrinth.com",
-        ModSource::CurseForge => matches!(host, "edge.forgecdn.net" | "mediafilez.forgecdn.net"),
+        ModSource::CurseForge => {
+            matches!(
+                host.as_str(),
+                "edge.forgecdn.net" | "mediafilez.forgecdn.net"
+            )
+        }
         // Online mods are links the user added, so any HTTPS host is theirs to
         // pick. Frontends name the host before such a pack is installed.
         ModSource::Online => true,
-        ModSource::Quadrant => reqwest::Url::parse(&crate::account::backend_base_url())
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-            .is_some_and(|api_host| api_host == host),
-    }
+        ModSource::Quadrant => return is_upload_file_url(url),
+    };
+    (url.scheme() == "https" || test_server && url.scheme() == "http")
+        && (host_trusted || test_server)
+}
+
+/// Whether `url` is under the configured API's `/quadrant/uploads/files/`,
+/// on its scheme, host and port. The API base already only allows plain HTTP
+/// to this machine, so a development API works here exactly when the app
+/// talks to one.
+fn is_upload_file_url(url: &reqwest::Url) -> bool {
+    let Ok(base) = reqwest::Url::parse(&crate::account::backend_base_url()) else {
+        return false;
+    };
+    let files = format!(
+        "{}/quadrant/uploads/files/",
+        base.path().trim_end_matches('/')
+    );
+    url.scheme() == base.scheme()
+        && url.host() == base.host()
+        && url.port_or_known_default() == base.port_or_known_default()
+        && url.path().starts_with(&files)
 }
 
 pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) -> Result<String> {
     let url = reqwest::Url::parse(download_url)?;
-    let scheme_allowed = url.scheme() == "https"
-        || cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
-    if !scheme_allowed {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload));
-    }
-
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let trusted = is_trusted_download_host(source, &host) || cfg!(test) && host == "127.0.0.1";
-    if !trusted {
+    if !is_trusted_download_url(source, &url) {
         return Err(anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload));
     }
 
@@ -1676,6 +1692,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn an_uploaded_file_served_gzipped_installs_as_the_original_jar() {
         use std::io::Write;
         let jar = b"PK\x03\x04uploaded jar bytes".to_vec();
@@ -1683,6 +1700,7 @@ mod tests {
         encoder.write_all(&jar).unwrap();
         let gzipped = encoder.finish().unwrap();
         let server = MockServer::start();
+        let _base = ApiBase::set(&server.base_url());
         let redirect = server.mock(|when, then| {
             when.method(GET).path("/quadrant/uploads/files/abc/up.jar");
             then.status(302)
@@ -1732,10 +1750,13 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn a_deleted_upload_is_reported_as_deleted() {
         let server = MockServer::start();
+        let _base = ApiBase::set(&server.base_url());
         server.mock(|when, then| {
-            when.method(GET).path("/uploads/files/abc/gone.jar");
+            when.method(GET)
+                .path("/quadrant/uploads/files/abc/gone.jar");
             then.status(404).body("File not found");
         });
         let (_dir, mc_folder) = setup_mc_folder();
@@ -1755,7 +1776,7 @@ mod tests {
                     ..InstalledMod::minimal(
                         "abc".to_string(),
                         ModSource::Quadrant,
-                        format!("{}/uploads/files/abc/gone.jar", server.base_url()),
+                        server.url("/quadrant/uploads/files/abc/gone.jar"),
                     )
                 }],
             },
@@ -2444,29 +2465,83 @@ mod tests {
         );
     }
 
-    #[test]
-    fn uploaded_entries_download_only_from_the_api_host() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        crate::account::set_backend_base_url_override(Some("https://api.example.test/api/v3"))
-            .unwrap();
-        let api = is_trusted_download_host(&ModSource::Quadrant, "api.example.test");
-        let other = is_trusted_download_host(&ModSource::Quadrant, "files.evil.example");
-        let provider = is_trusted_download_host(&ModSource::Quadrant, "cdn.modrinth.com");
-        let named = safe_download_file_name(
-            "https://api.example.test/api/v3/quadrant/uploads/files/abc/My%20Mod%20%C3%A7.jar",
-            &ModSource::Quadrant,
-        );
-        let elsewhere = safe_download_file_name(
-            "https://files.evil.example/quadrant/uploads/files/abc/mod.jar",
-            &ModSource::Quadrant,
-        );
-        crate::account::set_backend_base_url_override(None).unwrap();
+    /// Points the client at `base` until dropped, holding the lock every test
+    /// that reads the API base takes.
+    struct ApiBase(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
-        assert!(api);
-        assert!(!other);
-        assert!(!provider);
-        assert_eq!(named.unwrap(), "My Mod ç.jar");
-        assert!(elsewhere.is_err());
+    impl ApiBase {
+        fn set(base: &str) -> Self {
+            let guard = crate::account::ACCOUNT_ENV_TEST_MUTEX
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::account::set_backend_base_url_override(Some(base)).unwrap();
+            Self(guard)
+        }
+    }
+
+    impl Drop for ApiBase {
+        fn drop(&mut self) {
+            crate::account::set_backend_base_url_override(None).unwrap();
+        }
+    }
+
+    fn upload_file_name(base: &str, url: &str) -> Option<String> {
+        let _base = ApiBase::set(base);
+        safe_download_file_name(url, &ModSource::Quadrant).ok()
+    }
+
+    #[test]
+    fn uploaded_entries_download_only_from_the_api_files_route() {
+        let https = "https://api.example.test/api/v3";
+        assert_eq!(
+            upload_file_name(
+                https,
+                "https://api.example.test/api/v3/quadrant/uploads/files/abc/My%20Mod%20%C3%A7.jar"
+            )
+            .as_deref(),
+            Some("My Mod ç.jar")
+        );
+        for refused in [
+            "https://files.evil.example/api/v3/quadrant/uploads/files/abc/mod.jar",
+            "https://cdn.modrinth.com/api/v3/quadrant/uploads/files/abc/mod.jar",
+            "https://api.example.test:8443/api/v3/quadrant/uploads/files/abc/mod.jar",
+            "http://api.example.test/api/v3/quadrant/uploads/files/abc/mod.jar",
+            "https://api.example.test/quadrant/uploads/files/abc/mod.jar",
+            "https://api.example.test/api/v3/quadrant/uploads/files-evil/abc/mod.jar",
+            "https://api.example.test/api/v3/quadrant/uploads/files/../../../other/mod.jar",
+            "https://api.example.test/api/v3/sync/abc/mod.jar",
+        ] {
+            assert_eq!(upload_file_name(https, refused), None, "{refused}");
+        }
+
+        for (base, other_host) in [
+            ("http://localhost:4100", "127.0.0.1"),
+            ("http://127.0.0.1:4100/api/v3/", "localhost"),
+        ] {
+            let host = reqwest::Url::parse(base)
+                .unwrap()
+                .host_str()
+                .unwrap()
+                .to_string();
+            let files = format!("{}/quadrant/uploads/files", base.trim_end_matches('/'));
+            assert_eq!(
+                upload_file_name(base, &format!("{files}/abc/mod.jar")).as_deref(),
+                Some("mod.jar"),
+                "{base}"
+            );
+            for refused in [
+                files.replace(":4100", ":4101"),
+                files.replace("http:", "https:"),
+                files.replace("/quadrant/uploads/files", "/elsewhere"),
+                files.replace(&host, other_host),
+            ] {
+                assert_eq!(
+                    upload_file_name(base, &format!("{refused}/abc/mod.jar")),
+                    None,
+                    "{refused}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2477,8 +2552,12 @@ mod tests {
             (ModSource::CurseForge, "mediafilez.forgecdn.net"),
             (ModSource::Online, "example.com"),
         ];
+        let url = |host: &str| reqwest::Url::parse(&format!("https://{host}/mod.jar")).unwrap();
         for (source, host) in trusted {
-            assert!(is_trusted_download_host(&source, host), "{source:?} {host}");
+            assert!(
+                is_trusted_download_url(&source, &url(host)),
+                "{source:?} {host}"
+            );
         }
         let untrusted = [
             (ModSource::Modrinth, "evil.example"),
@@ -2489,7 +2568,7 @@ mod tests {
         ];
         for (source, host) in untrusted {
             assert!(
-                !is_trusted_download_host(&source, host),
+                !is_trusted_download_url(&source, &url(host)),
                 "{source:?} {host}"
             );
         }
