@@ -358,12 +358,9 @@ pub async fn check_mod_updates(
 
     new_mod.show_previous_version = true;
     new_mod.deleteable = false;
-    // Online mods cannot be re-downloaded through a provider, so never offer
-    // one-click install for them.
-    new_mod.autoinstallable = matches!(
-        mod_to_update.source,
-        ModSource::CurseForge | ModSource::Modrinth
-    );
+    // Online and uploaded mods cannot be re-downloaded through a provider, so
+    // never offer one-click install for them.
+    new_mod.autoinstallable = mod_to_update.source.is_provider();
 
     match mod_to_update.source {
         ModSource::CurseForge => {
