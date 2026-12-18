@@ -243,6 +243,19 @@ pub mod tests {
     }
 
     #[test]
+    fn every_error_code_has_a_translation_in_every_language() {
+        for locale in Locale::ALL {
+            for code in ErrorCode::ALL {
+                assert!(
+                    lookup_in(locale, code.key()).is_some(),
+                    "{locale:?} has no {}",
+                    code.key()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unclassified_errors_pass_through() {
         in_locale(Locale::English, || {
             assert_eq!(
