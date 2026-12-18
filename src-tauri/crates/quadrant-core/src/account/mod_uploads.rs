@@ -143,9 +143,10 @@ fn uploads_url() -> String {
 
 /// Whether `file_name` may be uploaded: a portable `.jar` name.
 fn is_uploadable_name(file_name: &str) -> bool {
+    let bytes = file_name.as_bytes();
     is_portable_file_name(file_name)
-        && file_name.len() > 4
-        && file_name[file_name.len() - 4..].eq_ignore_ascii_case(".jar")
+        && bytes.len() > 4
+        && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
 fn upload_blocker(file_name: &str, is_zip: bool) -> Option<UploadBlocker> {
@@ -1100,5 +1101,12 @@ mod tests {
         assert!(upload_blocker("CON.jar", true) == Some(UploadBlocker::BadName));
         assert!(upload_blocker("mod.zip", true) == Some(UploadBlocker::BadName));
         assert!(upload_blocker("Mod.JAR", true).is_none());
+    }
+
+    #[test]
+    fn a_name_ending_inside_a_character_is_not_uploadable() {
+        assert!(!is_uploadable_name("a€€"));
+        assert!(!is_uploadable_name("€.jar€"));
+        assert!(is_uploadable_name("€.jar"));
     }
 }
