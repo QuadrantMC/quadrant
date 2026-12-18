@@ -250,7 +250,17 @@ impl UnknownModUploads {
                 .any(|state| *state == FileState::Working)
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Lists the pack again as the panel opens again, forgetting how the
+    /// last uploads went, unless one still runs.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.states.clear();
+        self.refresh(cx);
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         let modpack = self.modpack.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
             let (unknown, uploads) =

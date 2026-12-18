@@ -827,11 +827,7 @@ impl ModpackView {
         }
         self.mode = Mode::Uploads;
         match &self.uploads {
-            Some((panel, _)) => panel.update(cx, |panel, cx| {
-                if !panel.busy() {
-                    panel.refresh(cx);
-                }
-            }),
+            Some((panel, _)) => panel.update(cx, |panel, cx| panel.reopen(cx)),
             None => {
                 let name = self.modpack.name.clone();
                 let panel = cx.new(|cx| UnknownModUploads::new(name, cx));
