@@ -83,6 +83,7 @@ interface ModpackSyncWarningPayload {
   applied: boolean;
   onlineMods: string[];
   unverifiedMods: string[];
+  uploadedMods: string[];
 }
 
 function App() {

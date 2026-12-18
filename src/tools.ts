@@ -12,6 +12,7 @@ import {
   LocalMod,
   LocalModpack,
   MinecraftVersion,
+  ModUploads,
   ModLoader,
   ModSource,
   ModType,
@@ -20,6 +21,8 @@ import {
   SearchCategory,
   SyncedModpack,
   UniversalModFile,
+  UnknownModFiles,
+  UploadOutcome,
 } from "./intefaces";
 import {
   createDesktopStore,
@@ -419,6 +422,51 @@ export const identifyUnknownMods = async (
 export const registerMod = async (mod: LocalMod, modpack: string) => {
   await invoke("register_mod", { mod: mod, modpack: modpack });
 };
+
+/** The pack's jars no manifest entry names, each with its provider matches. */
+export async function listUnknownMods(
+  modpack: string,
+): Promise<UnknownModFiles> {
+  return await invoke<UnknownModFiles>("list_unknown_mods", { modpack });
+}
+
+/** The signed-in account's uploads; throws when signed out. */
+export async function getModUploads(): Promise<ModUploads> {
+  return await invoke<ModUploads>("get_mod_uploads");
+}
+
+export async function deleteModUpload(id: string) {
+  await invoke("delete_mod_upload", { id });
+}
+
+/**
+ * Uploads one unknown jar and adds it to the pack. Over a limit, pass
+ * `referenceExisting` once the user agreed to use a copy others keep.
+ */
+export async function uploadUnknownMod(
+  modpack: string,
+  fileName: string,
+  referenceExisting = false,
+): Promise<UploadOutcome> {
+  return await invoke<UploadOutcome>("upload_unknown_mod", {
+    modpack,
+    fileName,
+    referenceExisting,
+  });
+}
+
+/**
+ * The SHA-512s of the signed-in account's uploads. Empty when signed out or
+ * when they can't be read, so a review then names every uploaded file.
+ */
+export async function ownUploadHashes(): Promise<Set<string>> {
+  try {
+    const uploads = await getModUploads();
+    return new Set(uploads.files.map((file) => file.sha512));
+  } catch {
+    return new Set();
+  }
+}
 
 /** Empty unless experimental features are on and Prism Launcher is installed. */
 export async function getPrismInstances(): Promise<PrismInstance[]> {

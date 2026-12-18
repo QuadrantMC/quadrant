@@ -22,7 +22,7 @@ import {
   openContentFolder,
 } from "../../../tools";
 import { locationTitle, sectionTitle } from "../../../contentLocations";
-import quadrantLocale from "../../../i18n";
+import { formatDate, formatSize } from "../../../format";
 import Button from "../../core/Button";
 import CircularProgress from "../../core/CircularProgress";
 import BulkCopyMenu from "./BulkCopyMenu";
@@ -54,80 +54,12 @@ const actionClass =
 /** How long an armed delete waits for its confirming click. */
 const ARM_TIMEOUT_MS = 4000;
 
-interface SizeUnit {
-  /** An `Intl.NumberFormat` unit identifier. */
-  unit: string;
-  bytes: number;
-}
-
-const SIZE_UNITS: SizeUnit[] = [
-  { unit: "byte", bytes: 1 },
-  { unit: "kilobyte", bytes: 1024 },
-  { unit: "megabyte", bytes: 1024 ** 2 },
-  { unit: "gigabyte", bytes: 1024 ** 3 },
-];
-
-// Building an `Intl` formatter is expensive and every row needs one, so they
-// are kept per locale — the language can change while the app runs.
-const sizeFormatters = new Map<string, Intl.NumberFormat>();
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function cached<T>(cache: Map<string, T>, key: string, build: () => T): T {
-  const hit = cache.get(key);
-  if (hit !== undefined) {
-    return hit;
-  }
-  const built = build();
-  cache.set(key, built);
-  return built;
-}
-
-function formatSize(bytes: number): string {
-  let chosen = SIZE_UNITS[0];
-  for (const candidate of SIZE_UNITS) {
-    if (bytes >= candidate.bytes) {
-      chosen = candidate;
-    }
-  }
-  const locale = quadrantLocale.language;
-  const formatter = cached(
-    sizeFormatters,
-    `${locale}|${chosen.unit}`,
-    () =>
-      new Intl.NumberFormat(locale, {
-        style: "unit",
-        unit: chosen.unit,
-        unitDisplay: "narrow",
-        maximumFractionDigits: 1,
-      }),
-  );
-  return formatter.format(bytes / chosen.bytes);
-}
-
-function formatModified(modified: number): string {
-  const locale = quadrantLocale.language;
-  const formatter = cached(
-    dateFormatters,
-    locale,
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        day: "2-digit",
-        month: "2-digit",
-        year: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }),
-  );
-  return formatter.format(new Date(modified));
-}
-
 function describeFile(file: ContentFile, t: TFunction): string {
   const parts = [
     file.isDirectory ? t("installedContentFolderEntry") : formatSize(file.size),
   ];
   if (file.modified !== 0) {
-    parts.push(formatModified(file.modified));
+    parts.push(formatDate(file.modified));
   }
   return parts.join(" · ");
 }

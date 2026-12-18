@@ -13,6 +13,7 @@ import {
 import { useContext, useEffect, useRef, useState } from "react";
 import { mapLimit } from "../../../mapLimit";
 import { filterIdentifiedMods, filterMods } from "../../../modpackModSearch";
+import { uploadedModCard } from "../../../uploadedMods";
 import { getMod, getModUpdate, identifyUnknownMods } from "../../../tools";
 import Mod from "../Mod";
 import { ModpackEmptySearch, ModpackSearchBar } from "../ModpackSearchBar";
@@ -22,7 +23,9 @@ import CircularProgress from "../../core/CircularProgress";
 import Button from "../../core/Button";
 import CancelButton from "../../core/CancelButton";
 import BrokenModpackNotice from "../BrokenModpackNotice";
-import { MdPermIdentity, MdUpdate } from "react-icons/md";
+import UnknownModUploads from "../UnknownModUploads";
+import { useAccountInfo } from "../../../useAccountInfo";
+import { MdCloudUpload, MdPermIdentity, MdUpdate } from "react-icons/md";
 
 type ModpackViewProps = LocalModpack & {
   /** Set by openers that pushed this view, so there is a page to return to. */
@@ -67,6 +70,10 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
   const [showUpdates, setShowUpdates] = useState(false);
   const [showIdentify, setShowIdentify] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showUploads, setShowUploads] = useState(false);
+  // Read only for a pack with something to upload.
+  const canUploadMods =
+    useAccountInfo(modpack.unknownMods)?.can_upload_mods === true;
   const updatesRequest = useRef(0);
   const loadMods = async (isCancelled: () => boolean) => {
     if (!localMods || localMods.length === 0) {
@@ -80,6 +87,9 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
       async (mod) => {
         if (isCancelled()) {
           return null;
+        }
+        if (mod.source === ModSource.Quadrant) {
+          return uploadedModCard(mod, modpack.name, true);
         }
         try {
           return await getMod(
@@ -120,7 +130,10 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
   const checkForUpdates = async () => {
     const request = ++updatesRequest.current;
     setUpdates([]);
-    const normalMods: IMod[] = JSON.parse(JSON.stringify(mods));
+    // Only provider mods have newer versions to look for.
+    const normalMods: IMod[] = JSON.parse(
+      JSON.stringify(mods.filter((mod) => mod.source !== ModSource.Quadrant)),
+    );
     const fetchedUpdates = await mapLimit(
       normalMods,
       FETCH_CONCURRENCY,
@@ -332,11 +345,27 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                   // The [showIdentify] effect runs identification; calling it
                   // here too fingerprinted every unknown jar twice.
                   setShowIdentify(!showIdentify);
+                  setShowUploads(false);
                 }}
                 className="bg-slate-800 px-4 hover:bg-slate-600 mx-2 w-fit flex items-center "
               >
                 {t("identifyUnknownMods")}
                 <MdPermIdentity className="w-6 ml-2 h-6"></MdPermIdentity>
+              </Button>
+            )}
+            {/* Kept while the panel is open: uploading the last file clears
+                the pack's unknown flag, and the panel must stay closable. */}
+            {((modpack.unknownMods && canUploadMods) || showUploads) && (
+              <Button
+                disabled={!!modpack.manifestError}
+                onClick={() => {
+                  setShowUploads(!showUploads);
+                  setShowIdentify(false);
+                }}
+                className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center "
+              >
+                {t("uploadUnknownMods")}
+                <MdCloudUpload className="w-6 ml-2 h-6"></MdCloudUpload>
               </Button>
             )}
           </div>
@@ -345,7 +374,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
         {modpack.manifestError && (
           <BrokenModpackNotice error={modpack.manifestError} />
         )}
-        {(hasLocalMods || showIdentify) && (
+        {!showUploads && (hasLocalMods || showIdentify) && (
           <ModpackSearchBar
             value={searchQuery}
             onChange={setSearchQuery}
@@ -353,7 +382,9 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
             className="mb-4 ml-2 mr-4"
           />
         )}
-        {showIdentify ? (
+        {showUploads ? (
+          <UnknownModUploads modpack={modpack.name} />
+        ) : showIdentify ? (
           toIdentify.length == 0 ? (
             <div className="bg-slate-800 w-full center h-min p-4 rounded-4xl">
               <CircularProgress></CircularProgress>

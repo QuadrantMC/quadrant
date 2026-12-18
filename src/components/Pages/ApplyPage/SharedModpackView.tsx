@@ -9,8 +9,14 @@ import { getMod } from "../../../tools";
 import Mod from "../../shared/Mod";
 import { ContentContext } from "../../../intefaces";
 import { MdDownload } from "react-icons/md";
-import { hasWarnings, reviewMods } from "../../../modpackReview";
+import {
+  hasUploadedMods,
+  hasWarnings,
+  reviewMods,
+} from "../../../modpackReview";
 import { filterMods } from "../../../modpackModSearch";
+import { uploadedModCard } from "../../../uploadedMods";
+import { useOwnUploadHashes } from "../../../useOwnUploadHashes";
 import ModpackReviewWarnings from "../../shared/ModpackReviewWarnings";
 import {
   ModpackEmptySearch,
@@ -37,13 +43,23 @@ export default function SharedModpackView({
     modpack,
     syncTarget,
   );
+  const ownUploads = useOwnUploadHashes(hasUploadedMods(modpack.mods));
   // Online mods have no provider page, so the cards below can't show them;
-  // the warnings list them with their hosts.
-  const review = useMemo(() => reviewMods(modpack.mods), [modpack.mods]);
+  // the warnings list them with their hosts. Uploaded files get a card built
+  // from the manifest.
+  const review = reviewMods(modpack.mods, ownUploads);
   const providerMods = useMemo(
-    () => modpack.mods.filter((mod) => mod.source !== ModSource.Online),
+    () =>
+      modpack.mods.filter(
+        (mod) =>
+          mod.source !== ModSource.Online && mod.source !== ModSource.Quadrant,
+      ),
     [modpack.mods],
   );
+  const uploadedCards = modpack.mods
+    .filter((mod) => mod.source === ModSource.Quadrant)
+    .map((mod) => uploadedModCard(mod, modpack.name, false));
+  const cards = [...mods, ...uploadedCards];
 
   useEffect(() => {
     let cancelled = false;
@@ -91,7 +107,7 @@ export default function SharedModpackView({
     };
   }, [modpack, providerMods]);
 
-  const filteredMods = filterMods(mods, searchQuery);
+  const filteredMods = filterMods(cards, searchQuery);
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-3 px-4 pt-2 pb-5">
@@ -137,13 +153,13 @@ export default function SharedModpackView({
         )}
       </section>
       {reviewDialog}
-      {providerMods.length > 0 && (
+      {(providerMods.length > 0 || uploadedCards.length > 0) && (
         <ModpackSearchBar
           value={searchQuery}
           onChange={setSearchQuery}
           matchCount={
-            mods.length > 0
-              ? { shown: filteredMods.length, total: mods.length }
+            cards.length > 0
+              ? { shown: filteredMods.length, total: cards.length }
               : undefined
           }
         />
@@ -161,7 +177,7 @@ export default function SharedModpackView({
         </div>
       ) : (
         !isLoading &&
-        mods.length > 0 &&
+        cards.length > 0 &&
         searchQuery.trim().length > 0 && (
           <ModpackEmptySearch
             query={searchQuery}

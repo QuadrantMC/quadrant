@@ -121,6 +121,8 @@ export enum ModSource {
   CurseForge = "ModSource.curseForge",
   Modrinth = "ModSource.modRinth",
   Online = "ModSource.online",
+  /** A file uploaded to Quadrant; the entry's id is the file's SHA-512. */
+  Quadrant = "ModSource.quadrant",
 }
 
 export interface LocalMod {
@@ -285,7 +287,64 @@ export interface AccountInfo {
   quadrant_share_limit: number;
   login: string;
   notifications: AccountNotification[];
+  can_upload_mods: boolean;
 }
+
+export interface UploadLimits {
+  max_file_size: number;
+  max_file_count: number;
+  max_total_size: number;
+}
+
+export interface UploadUsage {
+  file_count: number;
+  total_size: number;
+}
+
+export interface ModUpload {
+  id: string;
+  sha512: string;
+  size: number;
+  file_name: string;
+  created_at: string;
+  download_url: string;
+}
+
+export interface ModUploads {
+  can_upload: boolean;
+  limits: UploadLimits;
+  usage: UploadUsage;
+  files: ModUpload[];
+}
+
+/** Why a jar can't be uploaded at all. */
+export type UploadBlocker = "badName" | "notAJar";
+
+/** The limit an upload would break. */
+export type LimitReason = "tooLarge" | "fileCount" | "storage";
+
+export interface UnknownModFile {
+  file_name: string;
+  size: number;
+  sha512: string;
+  blocker: UploadBlocker | null;
+  /** Provider projects that publish this exact file. */
+  matches: LocalMod[];
+}
+
+export interface UnknownModFiles {
+  files: UnknownModFile[];
+  /** A provider couldn't be asked, so a file may still be published. */
+  provider_check_failed: boolean;
+}
+
+/** What uploading a jar did; see `quadrant_core::account::mod_uploads`. */
+export type UploadOutcome =
+  | { kind: "uploaded"; upload: ModUpload }
+  | { kind: "alreadyOwned"; upload: ModUpload }
+  | { kind: "referencedExisting"; download_url: string }
+  | { kind: "existingCopyAvailable"; reason: LimitReason }
+  | { kind: "refused"; reason: LimitReason };
 
 export interface AccountNotification {
   notification_id: string;

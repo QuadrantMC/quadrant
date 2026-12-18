@@ -28,6 +28,11 @@ vi.mock("../../../tools", () => ({
   openIn: (...a: unknown[]) => openIn(...a),
 }));
 
+// The section loads the account's uploads itself; its own test covers it.
+vi.mock("./ModUploadsSection", () => ({
+  default: () => <div data-testid="uploaded-mods" />,
+}));
+
 vi.mock("../../../desktop", () => ({
   cancelOAuthServer: (...a: unknown[]) => cancelOAuthServer(...a),
   createDesktopStore: () => ({
@@ -239,6 +244,25 @@ describe("AccountPage", () => {
     getAccountInfo.mockResolvedValue({ ...account, email: "me@example.com" });
     render(<AccountPage />);
     expect(await screen.findByText("email: me@example.com")).toBeTruthy();
+  });
+
+  it("shows uploaded mods only to an account that can upload", async () => {
+    const account = {
+      name: "Me",
+      login: "me",
+      email: "",
+      quadrant_sync_limit: 1,
+      quadrant_share_limit: 1,
+    };
+    getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: false });
+    const { unmount } = render(<AccountPage />);
+    expect(await screen.findByText("username: me")).toBeTruthy();
+    expect(screen.queryByTestId("uploaded-mods")).toBeNull();
+    unmount();
+
+    getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: true });
+    render(<AccountPage />);
+    expect(await screen.findByTestId("uploaded-mods")).toBeTruthy();
   });
 
   it("tells the rest of the app when the user signs out", async () => {

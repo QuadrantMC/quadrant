@@ -13,6 +13,8 @@ export interface ModpackReview {
   online: ReviewedMod[];
   /** Mods Quadrant has no file hash for, so it can't verify their files. */
   unverified: ReviewedMod[];
+  /** Files someone other than this account uploaded to Quadrant. */
+  uploaded: ReviewedMod[];
 }
 
 function reviewed(mod: LocalMod): ReviewedMod {
@@ -27,16 +29,34 @@ function reviewed(mod: LocalMod): ReviewedMod {
 
 /**
  * Sorts out the mods of a pack that deserve a warning before it is installed.
- * An Online mod without a hash is in both lists. The same rule as
- * `quadrant_core::modpacks::review_incoming_mods` with nothing installed yet.
+ * An Online mod without a hash is in both lists. `ownUploads` holds the
+ * SHA-512s of the signed-in account's uploads, which need no warning. The
+ * same rule as `quadrant_core::modpacks::review_incoming_mods` with nothing
+ * installed yet.
  */
-export function reviewMods(mods: LocalMod[]): ModpackReview {
+export function reviewMods(
+  mods: LocalMod[],
+  ownUploads: ReadonlySet<string>,
+): ModpackReview {
   return {
     online: mods.filter((mod) => mod.source === ModSource.Online).map(reviewed),
     unverified: mods.filter((mod) => !mod.sha512).map(reviewed),
+    uploaded: mods
+      .filter(
+        (mod) => mod.source === ModSource.Quadrant && !ownUploads.has(mod.id),
+      )
+      .map(reviewed),
   };
 }
 
+export function hasUploadedMods(mods: LocalMod[]): boolean {
+  return mods.some((mod) => mod.source === ModSource.Quadrant);
+}
+
 export function hasWarnings(review: ModpackReview): boolean {
-  return review.online.length > 0 || review.unverified.length > 0;
+  return (
+    review.online.length > 0 ||
+    review.unverified.length > 0 ||
+    review.uploaded.length > 0
+  );
 }

@@ -1,0 +1,115 @@
+/** @format */
+
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { MdDelete } from "react-icons/md";
+import { describeError } from "../../../errors";
+import { formatDate, formatSize } from "../../../format";
+import { ModUpload, ModUploads } from "../../../intefaces";
+import { deleteModUpload, getModUploads } from "../../../tools";
+import { useReportError } from "../../../useReportError";
+import Button from "../../core/Button";
+import CircularProgress from "../../core/CircularProgress";
+import ConfirmDialog from "../../core/ConfirmDialog";
+
+/** The account's uploaded mods, with its limits and a way to delete them. */
+export default function ModUploadsSection() {
+  const { t } = useTranslation();
+  const reportError = useReportError();
+  const [uploads, setUploads] = useState<ModUploads | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<ModUpload | null>(null);
+
+  const refresh = async () => {
+    try {
+      setUploads(await getModUploads());
+      setLoadError(null);
+    } catch (error) {
+      console.error(error);
+      setLoadError(describeError(error, t));
+    }
+  };
+
+  useEffect(() => {
+    refresh().catch(console.error);
+  }, []);
+
+  return (
+    <section
+      aria-label={t("uploadedModsTitle")}
+      className="w-full bg-slate-800 rounded-4xl p-4 my-4 text-left"
+    >
+      <h2 className="font-extrabold text-lg text-center">
+        {t("uploadedModsTitle")}
+      </h2>
+      {loadError !== null ? (
+        <p role="alert" className="mt-2 text-center font-normal">
+          {loadError}
+        </p>
+      ) : uploads === null ? (
+        <div className="center mt-2">
+          <CircularProgress />
+        </div>
+      ) : (
+        <>
+          <p className="mt-1 text-center text-sm font-normal text-slate-400">
+            {t("uploadUsage", {
+              files: uploads.usage.file_count,
+              maxFiles: uploads.limits.max_file_count,
+              size: formatSize(uploads.usage.total_size),
+              maxSize: formatSize(uploads.limits.max_total_size),
+              maxFileSize: formatSize(uploads.limits.max_file_size),
+            })}
+          </p>
+          {uploads.files.length === 0 ? (
+            <p className="mt-3 text-center font-normal">
+              {t("uploadedModsEmpty")}
+            </p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2 font-normal">
+              {uploads.files.map((file) => (
+                <li
+                  key={file.id}
+                  className="flex items-center gap-3 rounded-3xl bg-slate-900 p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold break-words">{file.file_name}</p>
+                    <p className="text-xs text-slate-400">
+                      {formatSize(file.size)} ·{" "}
+                      {formatDate(Date.parse(file.created_at))}
+                    </p>
+                  </div>
+                  <Button
+                    onClick={() => setToDelete(file)}
+                    className="bg-slate-800 hover:bg-red-700 h-9 px-4 text-sm flex items-center"
+                  >
+                    {t("delete")}
+                    <MdDelete aria-hidden="true" className="ml-2 h-5 w-5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <ConfirmDialog
+        open={toDelete !== null}
+        title={t("uploadedModDeleteTitle", { name: toDelete?.file_name ?? "" })}
+        message={t("uploadedModDeleteText")}
+        confirmLabel={t("delete")}
+        onCancel={() => setToDelete(null)}
+        onConfirm={async () => {
+          if (toDelete === null) {
+            return;
+          }
+          try {
+            await deleteModUpload(toDelete.id);
+          } catch (error) {
+            reportError(error);
+          }
+          await refresh();
+        }}
+      />
+    </section>
+  );
+}

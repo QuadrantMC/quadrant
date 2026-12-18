@@ -3,8 +3,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { InstalledModpack } from "../../../intefaces";
-import { hasWarnings, ModpackReview, reviewMods } from "../../../modpackReview";
-import { getModpacks } from "../../../tools";
+import {
+  hasUploadedMods,
+  hasWarnings,
+  ModpackReview,
+  reviewMods,
+} from "../../../modpackReview";
+import { getModpacks, ownUploadHashes } from "../../../tools";
 import ConfirmDialog from "../../core/ConfirmDialog";
 import ModpackReviewWarnings from "../../shared/ModpackReviewWarnings";
 import {
@@ -21,7 +26,8 @@ export interface ReviewedModpackInstall extends ModpackInstallState {
 /**
  * {@link useModpackInstall}, except that it asks first before replacing a
  * same-named local pack, and before installing a pack with files Quadrant
- * can't verify or with mods from arbitrary links.
+ * can't verify, with mods from arbitrary links, or with files someone else
+ * uploaded to Quadrant.
  */
 export function useReviewedModpackInstall(
   modpack: InstalledModpack,
@@ -36,7 +42,10 @@ export function useReviewedModpackInstall(
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
 
   const reviewThenInstall = async () => {
-    const found = reviewMods(modpack.mods);
+    const ownUploads = hasUploadedMods(modpack.mods)
+      ? await ownUploadHashes()
+      : new Set<string>();
+    const found = reviewMods(modpack.mods, ownUploads);
     if (hasWarnings(found)) {
       setReview(found);
       return;

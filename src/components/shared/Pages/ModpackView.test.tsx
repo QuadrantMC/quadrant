@@ -14,11 +14,24 @@ import {
 const getMod = vi.fn();
 const identifyUnknownMods = vi.fn();
 const getModUpdate = vi.fn();
+const getAccountInfo = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getMod: (...a: unknown[]) => getMod(...a),
   getModUpdate: (...a: unknown[]) => getModUpdate(...a),
   identifyUnknownMods: (...a: unknown[]) => identifyUnknownMods(...a),
+  getAccountInfo: (...a: unknown[]) => getAccountInfo(...a),
+}));
+
+vi.mock("../../../desktop", () => ({
+  listen: async () => () => {},
+}));
+
+// The upload panel has its own test; here only whether it is offered matters.
+vi.mock("../UnknownModUploads", () => ({
+  default: ({ modpack }: { modpack: string }) => (
+    <div data-testid="upload-panel">{modpack}</div>
+  ),
 }));
 
 // The Mod card pulls in the desktop store and install flow; a marker is enough
@@ -59,6 +72,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   getMod.mockImplementation(async (args: { id: string }) => fetched(args.id));
   identifyUnknownMods.mockResolvedValue([]);
+  // Signed out unless a test signs in.
+  getAccountInfo.mockRejectedValue(new Error("errorSignedOut"));
 });
 
 afterEach(() => {
@@ -502,6 +517,91 @@ describe("ModpackView", () => {
     it("hides the search bar for an empty modpack", () => {
       render(<ModpackView {...base} mods={[]} />);
       expect(screen.queryByRole("searchbox")).toBeNull();
+    });
+  });
+
+  it("shows an uploaded file from its manifest entry, without a provider", async () => {
+    render(
+      <ModpackView
+        name="Pack"
+        version="1.20.1"
+        modLoader={ModLoader.Fabric}
+        isApplied={false}
+        lastSynced={0}
+        unknownMods={false}
+        mods={[
+          {
+            id: "a".repeat(128),
+            name: "Custom.jar",
+            downloadUrl: "https://api.usequadrant.dev/files/Custom.jar",
+            source: ModSource.Quadrant,
+          },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByText("Custom.jar")).toBeInTheDocument();
+    expect(getMod).not.toHaveBeenCalled();
+  });
+
+  describe("uploading unknown mods", () => {
+    const account = {
+      id: "user-1",
+      name: "Me",
+      login: "me",
+      email: "",
+      quadrant_sync_limit: 1,
+      quadrant_share_limit: 1,
+      notifications: [],
+    };
+    function renderPack(unknownMods = true) {
+      return render(
+        <ModpackView
+          name="Pack"
+          version="1.20.1"
+          modLoader={ModLoader.Fabric}
+          isApplied={false}
+          lastSynced={0}
+          unknownMods={unknownMods}
+          mods={[]}
+        />,
+      );
+    }
+    const uploadButton = () =>
+      screen.queryByRole("button", { name: /upload/i });
+
+    it("is not offered while signed out", async () => {
+      renderPack();
+      await waitFor(() => expect(getAccountInfo).toHaveBeenCalled());
+      await act(async () => {});
+      expect(uploadButton()).not.toBeInTheDocument();
+    });
+
+    it("is not offered to an account without the upload privilege", async () => {
+      getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: false });
+      renderPack();
+      await waitFor(() => expect(getAccountInfo).toHaveBeenCalled());
+      await act(async () => {});
+      expect(uploadButton()).not.toBeInTheDocument();
+    });
+
+    it("is not offered, nor the account read, for a pack with no unknown files", async () => {
+      getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: true });
+      renderPack(false);
+      await act(async () => {});
+      expect(getAccountInfo).not.toHaveBeenCalled();
+      expect(uploadButton()).not.toBeInTheDocument();
+    });
+
+    it("opens the upload panel for an account that may upload", async () => {
+      getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: true });
+      renderPack();
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /upload/i }),
+      );
+
+      expect(screen.getByTestId("upload-panel")).toHaveTextContent("Pack");
     });
   });
 });

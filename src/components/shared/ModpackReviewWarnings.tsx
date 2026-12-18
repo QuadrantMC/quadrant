@@ -44,6 +44,15 @@ export default function ModpackReviewWarnings({
           <ModList mods={review.online} withHost />
         </div>
       )}
+      {review.uploaded.length > 0 && (
+        <div className="rounded-3xl bg-amber-900/60 p-3">
+          <p className="flex items-center font-bold">
+            <MdWarning aria-hidden="true" className="mr-2 h-5 w-5 shrink-0" />
+            {t("reviewUploadedWarning")}
+          </p>
+          <ModList mods={review.uploaded} withHost={false} />
+        </div>
+      )}
     </div>
   );
 }

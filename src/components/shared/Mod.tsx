@@ -67,11 +67,14 @@ export default function Mod(props: IModProps) {
   const reportError = useReportError();
   const isCurseForge = mod.source === ModSource.CurseForge;
   const isModrinth = mod.source === ModSource.Modrinth;
+  const isUploaded = mod.source === ModSource.Quadrant;
   const sourceLabel = isCurseForge
     ? "CurseForge"
     : isModrinth
       ? "Modrinth"
-      : "";
+      : isUploaded
+        ? t("uploadedModSource")
+        : "";
   // Modpacks and data packs are browsable but not one-click installable; the
   // card surfaces "open in web" for them instead of a download action.
   const installable = isInstallable(mod.modType);
@@ -236,17 +239,23 @@ export default function Mod(props: IModProps) {
                 {mod.name}
               </span>
               <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold">
-                <MdDownload className="w-3.25 h-3.25" />
-                {downloadCount}
+                {!isUploaded && (
+                  <>
+                    <MdDownload className="w-3.25 h-3.25" />
+                    {downloadCount}
+                  </>
+                )}
                 {sourceLabel && (
                   <>
-                    <span className="text-slate-600">·</span>
+                    {!isUploaded && <span className="text-slate-600">·</span>}
                     <span
                       className={
                         "px-2 py-0.5 rounded-full text-[11px] font-extrabold " +
                         (isCurseForge
                           ? "bg-orange-500/20 text-orange-400"
-                          : "bg-emerald-500/15 text-emerald-400")
+                          : isUploaded
+                            ? "bg-sky-500/15 text-sky-400"
+                            : "bg-emerald-500/15 text-emerald-400")
                       }
                     >
                       {sourceLabel}

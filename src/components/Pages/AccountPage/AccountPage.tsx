@@ -5,6 +5,7 @@ import { AccountInfo } from "../../../intefaces";
 import { clearAccountToken, getAccountInfo, openIn } from "../../../tools";
 import Button from "../../core/Button";
 import CircularProgress from "../../core/CircularProgress";
+import ModUploadsSection from "./ModUploadsSection";
 import { useTranslation } from "react-i18next";
 import { codeChallengeS256, createCodeVerifier } from "../../../pkce";
 import { MdOpenInBrowser } from "react-icons/md";
@@ -136,6 +137,7 @@ export default function AccountPage() {
           <h2 className="bg-slate-800 p-2 rounded-4xl my-4">
             {t("shareLimit")}: {accountInfo.quadrant_share_limit}
           </h2>
+          {accountInfo.can_upload_mods && <ModUploadsSection />}
         </div>
         <div className="flex flex-row w-[75%] items-center justify-center mt-4">
           <Button
