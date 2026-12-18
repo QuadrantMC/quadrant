@@ -49,6 +49,12 @@
 
   <releases>
 
+    <release date="2026-12-18" version="27.1.0-preview.1" type="development">
+      <description>
+        <p>You can now search across mods inside local, shared, and synced modpacks</p>
+      </description>
+    </release>
+
     <release date="2026-11-27" version="26.12.0">
       <description>
         <p>The usage statistics links in Settings open the new usage page on usequadrant.dev</p>
