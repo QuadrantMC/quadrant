@@ -56,6 +56,7 @@ pub fn source_name(source: &ModSource) -> &'static str {
         ModSource::CurseForge => "curseforge",
         ModSource::Modrinth => "modrinth",
         ModSource::Online => "online",
+        ModSource::Quadrant => "quadrant",
     }
 }
 

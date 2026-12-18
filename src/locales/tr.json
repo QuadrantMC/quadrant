@@ -263,5 +263,12 @@
   "searchModsInModpack": "Bu modpack'teki modları ara…",
   "clearSearch": "Aramayı temizle",
   "modSearchCount": "{{shown}} / {{total}}",
-  "noMatchingMods": "\"{{query}}\" ile eşleşen mod yok"
+  "noMatchingMods": "\"{{query}}\" ile eşleşen mod yok",
+  "errorUploadsUnavailable": "Bu Quadrant sunucusunda mod yükleme kullanılamıyor.",
+  "errorUploadsNotEnabled": "Hesabın mod yükleyemiyor.",
+  "errorUploadTooLarge": "Bu dosya, hesabının yükleyebileceğinden daha büyük.",
+  "errorUploadFileCountLimit": "Hesabının izin verdiği kadar dosya yükledin. Yer açmak için yüklemelerinden birini sil.",
+  "errorUploadStorageLimit": "Yüklemelerin, hesabının izin verdiğinden fazla yer kaplayacak. Yer açmak için yüklemelerinden birini sil.",
+  "errorUploadRejected": "Quadrant bu dosyayı reddetti. Yalnızca her sistemde kullanılabilen bir ada sahip .jar dosyaları yüklenebilir.",
+  "errorUploadDeleted": "Bu modpack'teki bir dosya Quadrant'a yüklenmişti ve o zamandan beri onu yükleyen herkes tarafından silindi."
 }

@@ -181,6 +181,7 @@ mod tests {
             quadrant_share_limit: 5,
             login: "me".to_string(),
             notifications: Vec::new(),
+            can_upload_mods: false,
         }
     }
 

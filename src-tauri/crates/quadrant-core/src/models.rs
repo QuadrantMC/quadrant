@@ -32,6 +32,18 @@ pub enum ModSource {
     Modrinth,
     #[serde(rename = "ModSource.online")]
     Online,
+    /// A file uploaded to the Quadrant API. The entry's `id` is the file's
+    /// SHA-512, which is the API's id for it.
+    #[serde(rename = "ModSource.quadrant")]
+    Quadrant,
+}
+
+impl ModSource {
+    /// Whether the entry names a Modrinth or CurseForge project, which the
+    /// provider can describe and resolve files for.
+    pub fn is_provider(&self) -> bool {
+        matches!(self, Self::CurseForge | Self::Modrinth)
+    }
 }
 
 /// Persisted representation of an installed mod entry.
@@ -607,6 +619,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ModSource::Online).unwrap(),
             json!("ModSource.online")
+        );
+        assert_eq!(
+            serde_json::to_value(ModSource::Quadrant).unwrap(),
+            json!("ModSource.quadrant")
+        );
+        assert_eq!(
+            serde_json::from_value::<ModSource>(json!("ModSource.quadrant")).unwrap(),
+            ModSource::Quadrant
         );
         assert_eq!(
             serde_json::from_value::<ModSource>(json!("ModSource.curseForge")).unwrap(),

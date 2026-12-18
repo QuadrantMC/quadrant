@@ -46,6 +46,10 @@ pub struct AccountInfo {
     /// a notifications scope.
     #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     pub notifications: Vec<Notification>,
+    /// Whether the account may upload mods. Servers from before uploads
+    /// don't send it.
+    #[serde(default)]
+    pub can_upload_mods: bool,
 }
 
 fn deserialize_null_as_empty<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
@@ -829,6 +833,22 @@ mod tests {
         .unwrap();
         assert!(info.notifications.is_empty());
         assert_eq!(info.email, "");
+        assert!(!info.can_upload_mods);
+    }
+
+    #[test]
+    fn account_info_reads_the_upload_privilege() {
+        let info: AccountInfo = serde_json::from_value(serde_json::json!({
+            "id": "user-1",
+            "name": "Me",
+            "login": "me",
+            "email": "",
+            "quadrant_sync_limit": 3,
+            "quadrant_share_limit": 5,
+            "can_upload_mods": true
+        }))
+        .unwrap();
+        assert!(info.can_upload_mods);
     }
 
     #[tokio::test]

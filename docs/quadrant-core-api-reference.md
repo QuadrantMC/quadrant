@@ -427,6 +427,21 @@ Important types:
 - `QuadrantShareSubmission`
 - `QuadrantShareResponse`
 
+### `account::mod_uploads`
+
+- `list_unknown_mods`
+- `get_mod_uploads`
+- `delete_mod_upload`
+- `lookup_upload`
+- `upload_unknown_mod`
+- `own_upload_hashes`
+
+Important types:
+
+- `ModUploads`
+- `UnknownModFiles`
+- `UploadOutcome`
+
 ### `account::quadrant_settings_sync`
 
 - `get_quadrant_settings`

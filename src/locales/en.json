@@ -263,5 +263,12 @@
   "searchModsInModpack": "Search mods in this modpack…",
   "clearSearch": "Clear search",
   "modSearchCount": "{{shown}} of {{total}}",
-  "noMatchingMods": "No mods match \"{{query}}\""
+  "noMatchingMods": "No mods match \"{{query}}\"",
+  "errorUploadsUnavailable": "Mod uploads aren't available on this Quadrant server.",
+  "errorUploadsNotEnabled": "Your account can't upload mods.",
+  "errorUploadTooLarge": "This file is larger than your account may upload.",
+  "errorUploadFileCountLimit": "You've uploaded as many files as your account allows. Delete one of your uploads to make room.",
+  "errorUploadStorageLimit": "Your uploads would take more space than your account allows. Delete one of your uploads to make room.",
+  "errorUploadRejected": "Quadrant refused this file. Only .jar files with a name every system can use can be uploaded.",
+  "errorUploadDeleted": "A file in this modpack was uploaded to Quadrant and has since been deleted by everyone who uploaded it."
 }

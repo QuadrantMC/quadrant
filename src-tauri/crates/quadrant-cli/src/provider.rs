@@ -16,7 +16,7 @@ pub async fn get_mod(host: &QuadrantHost, source: &ModSource, args: GetModArgs) 
         ModSource::CurseForge => host.get_mod_curseforge(args).await,
         #[cfg(not(feature = "curseforge"))]
         ModSource::CurseForge => Err(ErrorCode::CurseforgeDisabled.into()),
-        ModSource::Online => Err(ErrorCode::NotFound.into()),
+        ModSource::Online | ModSource::Quadrant => Err(ErrorCode::NotFound.into()),
     }
 }
 
@@ -27,7 +27,7 @@ pub async fn get_deps(host: &QuadrantHost, source: &ModSource, id: String) -> Re
         ModSource::CurseForge => host.get_mod_deps_curseforge(id).await,
         #[cfg(not(feature = "curseforge"))]
         ModSource::CurseForge => Err(ErrorCode::CurseforgeDisabled.into()),
-        ModSource::Online => Ok(Vec::new()),
+        ModSource::Online | ModSource::Quadrant => Ok(Vec::new()),
     }
 }
 
@@ -42,7 +42,7 @@ pub async fn get_owners(
         ModSource::CurseForge => host.get_mod_owners_curseforge(id).await,
         #[cfg(not(feature = "curseforge"))]
         ModSource::CurseForge => Err(ErrorCode::CurseforgeDisabled.into()),
-        ModSource::Online => Ok(Vec::new()),
+        ModSource::Online | ModSource::Quadrant => Ok(Vec::new()),
     }
 }
 

@@ -577,7 +577,9 @@ fn shell_quote_for(arg: &str, powershell: bool) -> String {
 }
 
 /// Asks before installing a pack whose files Quadrant can't vouch for: mods
-/// without a hash, and Online mods that download from any host.
+/// without a hash, Online mods that download from any host, and files someone
+/// uploaded to Quadrant. The CLI does not read the account's own uploads, so
+/// it names every uploaded file.
 pub fn confirm_unverifiable_files(ctx: &Ctx, mods: &[InstalledMod], yes: bool) -> Result<()> {
     if let Some(warning) = unverifiable_files_warning(mods) {
         ctx.out.note(warning);
@@ -587,7 +589,7 @@ pub fn confirm_unverifiable_files(ctx: &Ctx, mods: &[InstalledMod], yes: bool) -
 }
 
 fn unverifiable_files_warning(mods: &[InstalledMod]) -> Option<String> {
-    let review = review_incoming_mods(&[], mods);
+    let review = review_incoming_mods(&[], mods, &Default::default());
     let list = |lines: Vec<String>| {
         lines
             .iter()
@@ -616,6 +618,18 @@ fn unverifiable_files_warning(mods: &[InstalledMod]) -> Option<String> {
                             .unwrap_or_else(|| mod_.download_url.clone());
                         format!("{} ({host})", mod_.display_name())
                     })
+                    .collect()
+            )
+        ));
+    }
+    if !review.uploaded_by_others.is_empty() {
+        paragraphs.push(format!(
+            "These files were uploaded to Quadrant by someone, and are not published on Modrinth or CurseForge:\n{}",
+            list(
+                review
+                    .uploaded_by_others
+                    .iter()
+                    .map(|mod_| mod_.display_name().to_string())
                     .collect()
             )
         ));

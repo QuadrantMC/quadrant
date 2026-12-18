@@ -23,6 +23,10 @@ use quadrant_core::{
             get_account_info_with_refresh, get_notification_history_all_since_with_refresh,
             oauth2_login, read_notification, revoke_session, try_refresh_token,
         },
+        mod_uploads::{
+            self, ModUploads, UnknownModFiles, UploadOutcome, delete_mod_upload, get_mod_uploads,
+            list_unknown_mods, upload_unknown_mod,
+        },
         quadrant_settings_sync::{self, SettingsPull},
         quadrant_share::{
             QuadrantShareSubmissionResponse, get_quadrant_share_modpack, share_modpack_raw,
@@ -491,6 +495,7 @@ impl EventSink for HostEventBridge {
                 applied,
                 online_mods,
                 unverified_mods,
+                uploaded_mods,
             } => self.emit(
                 MODPACK_SYNC_WARNING_EVENT,
                 serde_json::json!({
@@ -499,6 +504,7 @@ impl EventSink for HostEventBridge {
                     "applied": applied,
                     "onlineMods": online_mods,
                     "unverifiedMods": unverified_mods,
+                    "uploadedMods": uploaded_mods,
                 }),
             ),
         }
@@ -1429,6 +1435,70 @@ impl QuadrantHost {
         .await
     }
 
+    /// The pack's unknown jars, with what blocks their upload and the provider
+    /// projects that publish them.
+    pub async fn list_unknown_mods(&self, modpack: String) -> Result<UnknownModFiles> {
+        let config = &self.inner.config_store;
+        list_unknown_mods(
+            &self.get_minecraft_folder()?,
+            &modpack,
+            config.get_bool("curseforge")?.unwrap_or(false),
+            config.get_bool("modrinth")?.unwrap_or(false),
+        )
+        .await
+    }
+
+    pub async fn get_mod_uploads(&self) -> Result<ModUploads> {
+        get_mod_uploads(
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+        )
+        .await
+    }
+
+    pub async fn delete_mod_upload(&self, id: String) -> Result<()> {
+        delete_mod_upload(
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+            &id,
+        )
+        .await
+    }
+
+    pub async fn upload_unknown_mod(
+        &self,
+        modpack: String,
+        file_name: String,
+        reference_existing: bool,
+    ) -> Result<UploadOutcome> {
+        upload_unknown_mod(
+            &self.get_minecraft_folder()?,
+            &self.modpack_listing(&modpack).await?,
+            &modpack,
+            &file_name,
+            reference_existing,
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+        )
+        .await
+    }
+
+    async fn own_upload_hashes(&self) -> std::collections::HashSet<String> {
+        mod_uploads::own_upload_hashes(
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+        )
+        .await
+    }
+
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {
         quadrant_settings_sync::get_quadrant_settings(
             &self.inner.config_store,
@@ -1536,6 +1606,10 @@ impl QuadrantHost {
             "share_modpack",
             "share_modpack_raw",
             "get_quadrant_share_modpack",
+            "list_unknown_mods",
+            "get_mod_uploads",
+            "delete_mod_upload",
+            "upload_unknown_mod",
             "get_quadrant_settings",
             "submit_quadrant_settings",
             "send_telemetry",
@@ -1810,6 +1884,23 @@ impl QuadrantHost {
             "get_quadrant_share_modpack" => {
                 let args: CodeArgs = from_value(payload)?;
                 to_value(self.get_quadrant_share_modpack(args.code).await?)
+            }
+            "list_unknown_mods" => {
+                let args: ModpackOnlyArgs = from_value(payload)?;
+                to_value(self.list_unknown_mods(args.modpack).await?)
+            }
+            "get_mod_uploads" => to_value(self.get_mod_uploads().await?),
+            "delete_mod_upload" => {
+                let args: IdArgs = from_value(payload)?;
+                self.delete_mod_upload(args.id).await?;
+                Ok(Value::Null)
+            }
+            "upload_unknown_mod" => {
+                let args: UploadUnknownModArgs = from_value(payload)?;
+                to_value(
+                    self.upload_unknown_mod(args.modpack, args.file_name, args.reference_existing)
+                        .await?,
+                )
             }
             "get_quadrant_settings" => {
                 self.get_quadrant_settings().await?;
@@ -2251,8 +2342,17 @@ impl QuadrantHost {
         local_modpack.ensure_manifest_readable()?;
         let remote_mods: Vec<InstalledMod> = serde_json::from_str(&synced_modpack.mods)?;
         // Whoever can push to a pack decides which files its members run, so
-        // a link to an arbitrary host waits for the user to apply it.
-        let review = review_incoming_mods(&local_modpack.mods, &remote_mods);
+        // a link to an arbitrary host, or a file someone else uploaded, waits
+        // for the user to apply it.
+        let own_uploads = if remote_mods
+            .iter()
+            .any(|mod_| mod_.source == ModSource::Quadrant)
+        {
+            self.own_upload_hashes().await
+        } else {
+            Default::default()
+        };
+        let review = review_incoming_mods(&local_modpack.mods, &remote_mods, &own_uploads);
         let warning = |applied| {
             let names = |mods: &[InstalledMod]| {
                 mods.iter()
@@ -2265,11 +2365,12 @@ impl QuadrantHost {
                 applied,
                 online_mods: names(&review.online),
                 unverified_mods: names(&review.unverified),
+                uploaded_mods: names(&review.uploaded_by_others),
             }
         };
-        if !review.online.is_empty() {
+        if !review.online.is_empty() || !review.uploaded_by_others.is_empty() {
             log::warn!(
-                "Held back a synced update of \"{}\": it adds or changes Online mods",
+                "Held back a synced update of \"{}\": it adds or changes Online or uploaded mods",
                 local_modpack.name
             );
             return self.inner.event_sink.publish(warning(false));
@@ -2815,6 +2916,15 @@ struct DeleteContentArgs {
 #[derive(Deserialize)]
 struct ModpackOnlyArgs {
     modpack: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadUnknownModArgs {
+    modpack: String,
+    file_name: String,
+    #[serde(default)]
+    reference_existing: bool,
 }
 
 #[derive(Deserialize)]
@@ -3401,6 +3511,7 @@ mod tests {
                 "applied": false,
                 "onlineMods": ["Sodium"],
                 "unverifiedMods": ["Sodium"],
+                "uploadedMods": [],
             })
         );
         assert_eq!(
@@ -3409,6 +3520,39 @@ mod tests {
         );
         let listed = host.get_modpacks(false).await.unwrap();
         assert_eq!(listed[0].last_synced, 1_762_000_000_000);
+    }
+
+    #[tokio::test]
+    async fn an_automatic_update_with_someone_elses_upload_waits_for_the_user() {
+        let temp_dir = tempdir().unwrap();
+        let (host, mc_folder) = sync_host(temp_dir.path());
+        let kept = named_modrinth_mod("kept");
+        let manifest = seed_synced_pack(&host, &mc_folder, vec![kept.clone()]);
+        let mut events = host.subscribe_events();
+        let local = host.get_modpacks(false).await.unwrap().remove(0);
+        // Signed out, so no upload counts as this account's own.
+        let uploaded = InstalledMod {
+            name: "Shared.jar".to_string(),
+            sha512: Some("abc".to_string()),
+            ..InstalledMod::minimal(
+                "abc".to_string(),
+                ModSource::Quadrant,
+                "https://api.usequadrant.dev/api/v3/quadrant/uploads/files/abc/Shared.jar"
+                    .to_string(),
+            )
+        };
+
+        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[kept, uploaded]))
+            .await
+            .unwrap();
+
+        let envelope = events.recv().await.unwrap();
+        assert_eq!(envelope.payload["applied"], json!(false));
+        assert_eq!(envelope.payload["uploadedMods"], json!(["Shared.jar"]));
+        assert_eq!(
+            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
+            manifest
+        );
     }
 
     #[tokio::test]
@@ -3443,6 +3587,7 @@ mod tests {
                 "applied": true,
                 "onlineMods": [],
                 "unverifiedMods": ["added"],
+                "uploadedMods": [],
             })
         );
         let listed = host.get_modpacks(false).await.unwrap();
@@ -3479,6 +3624,8 @@ mod tests {
         let commands = QuadrantHost::supported_commands();
         assert!(commands.contains(&"get_quadrant_settings"));
         assert!(commands.contains(&"submit_quadrant_settings"));
+        assert!(commands.contains(&"upload_unknown_mod"));
+        assert!(commands.contains(&"get_mod_uploads"));
         assert!(commands.contains(&"get_config_value"));
         assert!(commands.contains(&"set_config_value"));
         assert!(!commands.contains(&"open_modpacks_folder"));
@@ -4240,6 +4387,7 @@ mod tests {
                 applied: true,
                 online_mods: Vec::new(),
                 unverified_mods: vec!["Sodium".to_string(), "Lithium".to_string()],
+                uploaded_mods: vec!["Shared.jar".to_string()],
             })
             .unwrap();
 
@@ -4253,6 +4401,7 @@ mod tests {
                 "applied": true,
                 "onlineMods": [],
                 "unverifiedMods": ["Sodium", "Lithium"],
+                "uploadedMods": ["Shared.jar"],
             })
         );
     }

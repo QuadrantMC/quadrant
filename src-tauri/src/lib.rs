@@ -607,6 +607,14 @@ pub async fn run(launch: Launch) {
             #[cfg(feature = "quadrant_id")]
             account::quadrant_share::get_quadrant_share_modpack,
             #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::list_unknown_mods,
+            #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::get_mod_uploads,
+            #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::delete_mod_upload,
+            #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::upload_unknown_mod,
+            #[cfg(feature = "quadrant_id")]
             account::quadrant_settings_sync::get_quadrant_settings,
             #[cfg(feature = "quadrant_id")]
             account::quadrant_settings_sync::submit_quadrant_settings,

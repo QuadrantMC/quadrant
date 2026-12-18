@@ -176,8 +176,9 @@ fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
 }
 
 /// Whether a manifest entry from `source` may download from `host`. Provider
-/// entries come only from that provider's CDN, so a shared or synced pack can
-/// not dress up another host as Modrinth or CurseForge.
+/// entries come only from that provider's CDN, and uploaded files only from
+/// the Quadrant API this build talks to, so a shared or synced pack can not
+/// dress up another host as one of them.
 pub fn is_trusted_download_host(source: &ModSource, host: &str) -> bool {
     match source {
         ModSource::Modrinth => host == "cdn.modrinth.com",
@@ -185,6 +186,10 @@ pub fn is_trusted_download_host(source: &ModSource, host: &str) -> bool {
         // Online mods are links the user added, so any HTTPS host is theirs to
         // pick. Frontends name the host before such a pack is installed.
         ModSource::Online => true,
+        ModSource::Quadrant => reqwest::Url::parse(&crate::account::backend_base_url())
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .is_some_and(|api_host| api_host == host),
     }
 }
 
@@ -381,7 +386,7 @@ async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool {
             .mods
             .iter()
             .enumerate()
-            .filter(|(_, mod_)| mod_.name.is_empty() && mod_.source != ModSource::Online)
+            .filter(|(_, mod_)| mod_.name.is_empty() && mod_.source.is_provider())
             .filter(|(_, mod_)| {
                 failures
                     .get(&enrich_key(mod_))
@@ -726,7 +731,7 @@ pub async fn register_mod(
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
     modpack.ensure_manifest_readable()?;
 
-    if mod_.name.is_empty() && mod_.source != ModSource::Online {
+    if mod_.name.is_empty() && mod_.source.is_provider() {
         match enrich_installed_mod(mod_.clone()).await {
             Ok(enriched) => mod_ = enriched,
             Err(e) => log::warn!(
@@ -933,14 +938,19 @@ pub struct IncomingModsReview {
     /// New or changed entries with no `sha512`, so their files can not be
     /// verified. Packs shared from older versions have none at all.
     pub unverified: Vec<InstalledMod>,
+    /// New or changed files uploaded to Quadrant by an account other than
+    /// this one, which no provider published.
+    pub uploaded_by_others: Vec<InstalledMod>,
 }
 
 /// Sorts out the incoming entries that are new or changed against `current`
 /// (same id, source and download). Pass an empty `current` to review a whole
-/// shared pack.
+/// shared pack. `own_uploads` holds the SHA-512s of the signed-in account's
+/// uploads; pass none when signed out, so every uploaded file is reviewed.
 pub fn review_incoming_mods(
     current: &[InstalledMod],
     incoming: &[InstalledMod],
+    own_uploads: &std::collections::HashSet<String>,
 ) -> IncomingModsReview {
     let mut review = IncomingModsReview::default();
     let changed = incoming.iter().filter(|mod_| {
@@ -953,6 +963,9 @@ pub fn review_incoming_mods(
     for mod_ in changed {
         if mod_.source == ModSource::Online {
             review.online.push(mod_.clone());
+        }
+        if mod_.source == ModSource::Quadrant && !own_uploads.contains(&mod_.id) {
+            review.uploaded_by_others.push(mod_.clone());
         }
         if mod_.sha512.is_none() {
             review.unverified.push(mod_.clone());
@@ -1204,7 +1217,7 @@ async fn download_missing_files(
         match mods[index].source {
             ModSource::Modrinth => modrinth += 1,
             ModSource::CurseForge => curseforge += 1,
-            ModSource::Online => {}
+            ModSource::Online | ModSource::Quadrant => {}
         }
         mods[index].sha512 = Some(hash);
         downloaded += 1;
@@ -1233,9 +1246,11 @@ async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
     let response = crate::mc_mod::http::provider_http_client()
         .get(&mod_.download_url)
         .send()
-        .await?
-        .error_for_status()?;
-    let mut bytes = response.bytes_stream();
+        .await?;
+    if mod_.source == ModSource::Quadrant && response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(anyhow::Error::from(crate::error::ErrorCode::UploadDeleted));
+    }
+    let mut bytes = response.error_for_status()?.bytes_stream();
     let mut file = tokio::fs::File::create(file).await?;
     let mut hasher = sha2::Sha512::new();
     while let Some(item) = bytes.next().await {
@@ -1651,6 +1666,102 @@ mod tests {
                 .events
                 .borrow()
                 .contains(&BackendEvent::ModpackDownloadProgress(1.0))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_file_served_gzipped_installs_as_the_original_jar() {
+        use std::io::Write;
+        let jar = b"PK\x03\x04uploaded jar bytes".to_vec();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&jar).unwrap();
+        let gzipped = encoder.finish().unwrap();
+        let server = MockServer::start();
+        let redirect = server.mock(|when, then| {
+            when.method(GET).path("/quadrant/uploads/files/abc/up.jar");
+            then.status(302)
+                .header("location", server.url("/bucket/abc"))
+                .header("cache-control", "no-store");
+        });
+        let bucket = server.mock(|when, then| {
+            when.method(GET).path("/bucket/abc");
+            then.status(200)
+                .header("content-encoding", "gzip")
+                .header("content-type", "application/java-archive")
+                .body(gzipped);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemoryStore::default();
+        ensure_default_app_config(&store).unwrap();
+
+        install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod {
+                    sha512: Some(crate::mc_mod::cache::sha512_hex(&jar)),
+                    ..InstalledMod::minimal(
+                        "abc".to_string(),
+                        ModSource::Quadrant,
+                        server.url("/quadrant/uploads/files/abc/up.jar"),
+                    )
+                }],
+            },
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        redirect.assert();
+        bucket.assert();
+        assert_eq!(
+            std::fs::read(modpack_path(&mc_folder, "alpha").join("up.jar")).unwrap(),
+            jar
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_upload_is_reported_as_deleted() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/uploads/files/abc/gone.jar");
+            then.status(404).body("File not found");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemoryStore::default();
+        ensure_default_app_config(&store).unwrap();
+
+        let error = install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod {
+                    sha512: Some("abc".to_string()),
+                    ..InstalledMod::minimal(
+                        "abc".to_string(),
+                        ModSource::Quadrant,
+                        format!("{}/uploads/files/abc/gone.jar", server.base_url()),
+                    )
+                }],
+            },
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorUploadDeleted"
         );
     }
 
@@ -2273,7 +2384,7 @@ mod tests {
         let names =
             |mods: &[InstalledMod]| mods.iter().map(|mod_| mod_.id.clone()).collect::<Vec<_>>();
         // Unchanged entries need no review, even without a hash.
-        let review = review_incoming_mods(&current, &current);
+        let review = review_incoming_mods(&current, &current, &Default::default());
         assert!(review.online.is_empty() && review.unverified.is_empty());
 
         let incoming = vec![
@@ -2283,14 +2394,67 @@ mod tests {
             provider("added", "https://cdn.modrinth.com/added.jar"),
             online_mod("new-link", "https://example.com/new.jar".to_string()),
         ];
-        let review = review_incoming_mods(&current, &incoming);
+        let review = review_incoming_mods(&current, &incoming, &Default::default());
         assert_eq!(names(&review.online), ["link", "new-link"]);
         assert_eq!(names(&review.unverified), ["bumped", "new-link"]);
 
         // A whole shared pack is reviewed against nothing.
-        let review = review_incoming_mods(&[], &current);
+        let review = review_incoming_mods(&[], &current, &Default::default());
         assert_eq!(names(&review.online), ["link"]);
         assert_eq!(names(&review.unverified), ["kept"]);
+    }
+
+    #[test]
+    fn review_names_uploaded_files_unless_this_account_uploaded_them() {
+        let uploaded = |sha512: &str| InstalledMod {
+            sha512: Some(sha512.to_string()),
+            ..InstalledMod::minimal(
+                sha512.to_string(),
+                ModSource::Quadrant,
+                format!("https://api.example.test/files/{sha512}/mod.jar"),
+            )
+        };
+        let incoming = vec![uploaded("mine"), uploaded("theirs")];
+        let ids = |review: IncomingModsReview| {
+            review
+                .uploaded_by_others
+                .into_iter()
+                .map(|mod_| mod_.id)
+                .collect::<Vec<_>>()
+        };
+
+        let own = std::collections::HashSet::from(["mine".to_string()]);
+        assert_eq!(ids(review_incoming_mods(&[], &incoming, &own)), ["theirs"]);
+        // Signed out, or the account's uploads could not be read.
+        assert_eq!(
+            ids(review_incoming_mods(&[], &incoming, &Default::default())),
+            ["mine", "theirs"]
+        );
+    }
+
+    #[test]
+    fn uploaded_entries_download_only_from_the_api_host() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        crate::account::set_backend_base_url_override(Some("https://api.example.test/api/v3"))
+            .unwrap();
+        let api = is_trusted_download_host(&ModSource::Quadrant, "api.example.test");
+        let other = is_trusted_download_host(&ModSource::Quadrant, "files.evil.example");
+        let provider = is_trusted_download_host(&ModSource::Quadrant, "cdn.modrinth.com");
+        let named = safe_download_file_name(
+            "https://api.example.test/api/v3/quadrant/uploads/files/abc/My%20Mod%20%C3%A7.jar",
+            &ModSource::Quadrant,
+        );
+        let elsewhere = safe_download_file_name(
+            "https://files.evil.example/quadrant/uploads/files/abc/mod.jar",
+            &ModSource::Quadrant,
+        );
+        crate::account::set_backend_base_url_override(None).unwrap();
+
+        assert!(api);
+        assert!(!other);
+        assert!(!provider);
+        assert_eq!(named.unwrap(), "My Mod ç.jar");
+        assert!(elsewhere.is_err());
     }
 
     #[test]

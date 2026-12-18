@@ -37,10 +37,17 @@ pub enum ErrorCode {
     PrismLoaderVersionRequired,
     PrismLoaderVersionNotFound,
     CloudSyncNewer,
+    UploadsUnavailable,
+    UploadsNotEnabled,
+    UploadTooLarge,
+    UploadFileCountLimit,
+    UploadStorageLimit,
+    UploadRejected,
+    UploadDeleted,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 29] = [
+    pub const ALL: [ErrorCode; 36] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -70,6 +77,13 @@ impl ErrorCode {
         Self::PrismLoaderVersionRequired,
         Self::PrismLoaderVersionNotFound,
         Self::CloudSyncNewer,
+        Self::UploadsUnavailable,
+        Self::UploadsNotEnabled,
+        Self::UploadTooLarge,
+        Self::UploadFileCountLimit,
+        Self::UploadStorageLimit,
+        Self::UploadRejected,
+        Self::UploadDeleted,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -103,6 +117,13 @@ impl ErrorCode {
             Self::PrismLoaderVersionRequired => "errorPrismLoaderVersionRequired",
             Self::PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
             Self::CloudSyncNewer => "errorCloudSyncNewer",
+            Self::UploadsUnavailable => "errorUploadsUnavailable",
+            Self::UploadsNotEnabled => "errorUploadsNotEnabled",
+            Self::UploadTooLarge => "errorUploadTooLarge",
+            Self::UploadFileCountLimit => "errorUploadFileCountLimit",
+            Self::UploadStorageLimit => "errorUploadStorageLimit",
+            Self::UploadRejected => "errorUploadRejected",
+            Self::UploadDeleted => "errorUploadDeleted",
         }
     }
 

@@ -45,6 +45,10 @@ This document freezes the backend-facing surface while the Rust backend is extra
 - `share_modpack`
 - `share_modpack_raw`
 - `get_quadrant_share_modpack`
+- `list_unknown_mods`
+- `get_mod_uploads`
+- `delete_mod_upload`
+- `upload_unknown_mod`
 - `get_quadrant_settings`
 - `submit_quadrant_settings`
 - `send_telemetry`

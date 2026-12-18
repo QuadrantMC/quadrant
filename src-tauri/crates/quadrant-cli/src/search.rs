@@ -28,7 +28,7 @@ impl MergedCategory {
         match source {
             ModSource::CurseForge => self.cf_id.as_deref(),
             ModSource::Modrinth => self.mr_id.as_deref(),
-            ModSource::Online => None,
+            ModSource::Online | ModSource::Quadrant => None,
         }
     }
 

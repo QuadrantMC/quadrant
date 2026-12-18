@@ -24,9 +24,15 @@ pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// "runtime dropped the dispatch task". Production runs one runtime per
 /// process, so it keeps the pool.
 pub(crate) fn shared_client_builder() -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT);
+    client_builder_without_read_timeout().read_timeout(READ_TIMEOUT)
+}
+
+/// [`shared_client_builder`] without its read timeout, for a request whose
+/// response may take longer than that to start: reqwest arms the read timeout
+/// when the request is sent, so it also bounds sending a large body, and a
+/// per-request `timeout` does not lift it.
+pub(crate) fn client_builder_without_read_timeout() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
     if cfg!(test) {
         builder.pool_max_idle_per_host(0)
     } else {

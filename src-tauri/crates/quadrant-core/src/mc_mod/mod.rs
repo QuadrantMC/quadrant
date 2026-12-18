@@ -360,7 +360,10 @@ pub async fn check_mod_updates(
     new_mod.deleteable = false;
     // Online mods cannot be re-downloaded through a provider, so never offer
     // one-click install for them.
-    new_mod.autoinstallable = mod_to_update.source != ModSource::Online;
+    new_mod.autoinstallable = matches!(
+        mod_to_update.source,
+        ModSource::CurseForge | ModSource::Modrinth
+    );
 
     match mod_to_update.source {
         ModSource::CurseForge => {
@@ -401,7 +404,7 @@ pub async fn check_mod_updates(
                 new_mod.new_version = Some(latest_file.into());
             }
         }
-        ModSource::Online => {}
+        ModSource::Online | ModSource::Quadrant => {}
     }
 
     if let (Some(existing_mod), Some(new_file)) = (existing_mod, new_mod.new_version.clone()) {
@@ -442,7 +445,7 @@ pub async fn search_mods(args: GlobalSearchModsArgs) -> Result<Vec<Mod>> {
             }
         }
         ModSource::Modrinth => search_mods_modrinth(search_args).await?,
-        ModSource::Online => Vec::new(),
+        ModSource::Online | ModSource::Quadrant => Vec::new(),
     };
 
     // Final ordering is applied client-side across the merged provider results,
@@ -466,7 +469,7 @@ pub async fn get_categories(source: ModSource, mod_type: String) -> Result<Vec<S
             }
         }
         ModSource::Modrinth => modrinth::get_categories_modrinth(ModType::from(mod_type)).await,
-        ModSource::Online => Ok(Vec::new()),
+        ModSource::Online | ModSource::Quadrant => Ok(Vec::new()),
     }
 }
 
@@ -475,7 +478,7 @@ pub fn get_mod_url(slug: String, mod_type: ModType, source: ModSource) -> String
     let base_url = match source {
         ModSource::CurseForge => "https://curseforge.com/minecraft",
         ModSource::Modrinth => "https://modrinth.com",
-        ModSource::Online => "",
+        ModSource::Online | ModSource::Quadrant => "",
     };
 
     let mod_type = match source {
@@ -495,7 +498,7 @@ pub fn get_mod_url(slug: String, mod_type: ModType, source: ModSource) -> String
             ModType::DataPack => "datapack",
             ModType::Unknown => "unknown",
         },
-        ModSource::Online => "",
+        ModSource::Online | ModSource::Quadrant => "",
     };
 
     format!("{}/{}/{}", base_url, mod_type, slug)
@@ -506,7 +509,7 @@ pub fn get_user_url(username: String, source: ModSource) -> String {
     let base_url = match source {
         ModSource::CurseForge => "https://curseforge.com/members",
         ModSource::Modrinth => "https://modrinth.com/user",
-        ModSource::Online => "",
+        ModSource::Online | ModSource::Quadrant => "",
     };
 
     format!("{}/{}", base_url, username)
@@ -541,7 +544,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
                 return Ok(mod_);
             }
         }
-        ModSource::Online => return Ok(mod_),
+        ModSource::Online | ModSource::Quadrant => return Ok(mod_),
     }?;
     let mod_type_str = match details.mod_type {
         ModType::Mod => "Mod",
@@ -625,7 +628,7 @@ pub async fn install_mod(
         }
         // Online mods have no provider to resolve a file from. Fail cleanly so
         // the caller's promise settles instead of panicking the command task.
-        ModSource::Online => return Err(anyhow!("unsupportedDownload")),
+        ModSource::Online | ModSource::Quadrant => return Err(anyhow!("unsupportedDownload")),
     };
 
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
@@ -969,7 +972,7 @@ pub async fn install_remote_file(
     if install_roots.is_empty() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
-    if source == ModSource::Online {
+    if !source.is_provider() {
         return Err(anyhow!("unsupportedDownload"));
     }
     ensure_downloadable(&file)?;
@@ -1006,22 +1009,7 @@ pub async fn identify_modpack(
         "Identifying mods in modpack \"{modpack}\" (curseforge={curseforge_enabled}, modrinth={modrinth_enabled})"
     );
     let jars = unknown_jars(mc_folder, &modpack).await?;
-    let mut mods = Vec::new();
-    if jars.is_empty() {
-        return Ok(mods);
-    }
-    if curseforge_enabled {
-        #[cfg(feature = "curseforge")]
-        {
-            if let Ok(mut curse_mods) = curseforge::identify_modpack_curseforge(&jars).await {
-                mods.append(&mut curse_mods);
-            }
-        }
-    }
-    if modrinth_enabled {
-        let mut modrinth_mods = modrinth::identify_modpack_modrinth(&jars).await?;
-        mods.append(&mut modrinth_mods);
-    }
+    let (mods, _) = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await?;
     log::info!("Identified {} mod(s)", mods.len());
     Ok(mods)
 }
@@ -1046,10 +1034,52 @@ pub(crate) fn unlisted(mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<Stri
     jars
 }
 
+/// Looks `jars` up on each enabled provider. A failed CurseForge lookup is
+/// skipped and reported by the second value; a failed Modrinth one is the
+/// error.
+pub(crate) async fn identify_jars(
+    jars: &[UnknownJar],
+    curseforge_enabled: bool,
+    modrinth_enabled: bool,
+) -> Result<(Vec<IdentifiedMod>, bool)> {
+    let mut mods = Vec::new();
+    if jars.is_empty() {
+        return Ok((mods, false));
+    }
+    #[cfg(feature = "curseforge")]
+    let curseforge_failed = curseforge_enabled
+        && match curseforge::identify_modpack_curseforge(jars).await {
+            Ok(mut curse_mods) => {
+                mods.append(&mut curse_mods);
+                false
+            }
+            Err(error) => {
+                log::warn!("CurseForge could not identify the unknown mods: {error}");
+                true
+            }
+        };
+    #[cfg(not(feature = "curseforge"))]
+    let curseforge_failed = {
+        let _ = curseforge_enabled;
+        false
+    };
+    if modrinth_enabled {
+        let mut modrinth_mods = modrinth::identify_modpack_modrinth(jars).await?;
+        mods.append(&mut modrinth_mods);
+    }
+    Ok((mods, curseforge_failed))
+}
+
+/// The local file header every zip archive, and so every jar, starts with.
+pub(crate) const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+
 /// A `.jar` in a pack folder that no manifest entry names, with the hashes the
 /// providers identify files by.
 pub(crate) struct UnknownJar {
     pub file_name: String,
+    pub size: u64,
+    /// Whether the file starts like a zip archive, as every jar does.
+    pub is_zip: bool,
     pub sha1: String,
     pub sha512: String,
     #[cfg(feature = "curseforge")]
@@ -1076,6 +1106,8 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
                 }
             };
             jars.push(UnknownJar {
+                size: contents.len() as u64,
+                is_zip: contents.starts_with(ZIP_MAGIC),
                 sha1: hex::encode(sha1::Sha1::digest(&contents)),
                 sha512: sha512_hex(&contents),
                 #[cfg(feature = "curseforge")]
