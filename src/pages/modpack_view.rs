@@ -767,11 +767,11 @@ impl ModpackView {
         self.updates = Loadable::Loading;
         self.finished.clear();
         let catalog = self.catalog.read(cx);
-        // Only provider mods have newer versions to look for.
+        // An uploaded file has no newer versions to look for.
         let cards: Vec<Mod> = self
             .cards
             .iter()
-            .filter(|card| card.source.is_provider())
+            .filter(|card| card.source != ModSource::Quadrant)
             .map(|card| with_record(card, catalog.get(&card.source, &card.id)))
             .collect();
         let modpack = self.modpack.clone();
@@ -826,6 +826,9 @@ impl ModpackView {
             return;
         }
         self.mode = Mode::Uploads;
+        // An update check or identification still running would switch the
+        // view back to the list when it lands.
+        self.checking = Task::ready(());
         match &self.uploads {
             Some((panel, _)) => panel.update(cx, |panel, cx| panel.reopen(cx)),
             None => {
@@ -894,7 +897,7 @@ impl ModpackView {
                     unknowns.retain(|unknown| {
                         !unknown.proposals.iter().any(|proposal| &proposal.id == id)
                     });
-                    if unknowns.is_empty() {
+                    if unknowns.is_empty() && self.mode == Mode::Identify {
                         self.mode = Mode::Mods;
                     }
                 }

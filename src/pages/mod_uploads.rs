@@ -341,6 +341,15 @@ impl UnknownModUploads {
         cx.notify();
     }
 
+    /// What "Upload all" sends: the plain uploads no single press is
+    /// already sending.
+    fn batch_queue(&self, listing: &Listing) -> Vec<String> {
+        plain_uploads(&listing.unknown.files, &listing.uploads.limits)
+            .into_iter()
+            .filter(|file_name| self.state(file_name) != FileState::Working)
+            .collect()
+    }
+
     /// Uploads every file with nothing to ask about, one after another.
     fn upload_all(&mut self, cx: &mut Context<Self>) {
         let Loadable::Ready(listing) = &self.listing else {
@@ -349,7 +358,7 @@ impl UnknownModUploads {
         if self.batch.is_some() {
             return;
         }
-        let queue = plain_uploads(&listing.unknown.files, &listing.uploads.limits);
+        let queue = self.batch_queue(listing);
         if queue.is_empty() {
             return;
         }
@@ -657,7 +666,7 @@ impl Render for UnknownModUploads {
             }
         };
         let limits = &listing.uploads.limits;
-        let plain = plain_uploads(&listing.unknown.files, limits).len();
+        let plain = self.batch_queue(listing).len();
         let upload_all_label = match self.batch {
             Some((current, total)) => t_with(
                 "uploadAllProgress",
