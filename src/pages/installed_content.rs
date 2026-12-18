@@ -368,12 +368,19 @@ pub fn describe_file(file: &ContentFile) -> String {
         format_size(file.size)
     };
     if file.modified != 0
-        && let Some(date) = Local.timestamp_millis_opt(file.modified).single()
+        && let Some(date) = format_date(file.modified)
     {
         line.push_str(" · ");
-        line.push_str(&date.format("%m/%d/%y, %H:%M").to_string());
+        line.push_str(&date);
     }
     line
+}
+
+/// "09/19/26, 14:46": a unix time in milliseconds as local time, as the
+/// desktop app's short `Intl.DateTimeFormat` prints it.
+pub fn format_date(millis: i64) -> Option<String> {
+    let date = Local.timestamp_millis_opt(millis).single()?;
+    Some(date.format("%m/%d/%y, %H:%M").to_string())
 }
 
 /// A copy or delete. At most one runs at a time.

@@ -7,6 +7,7 @@ mod installed_content;
 mod mod_grid;
 mod mod_install;
 mod mod_ui;
+mod mod_uploads;
 mod modpack_view;
 mod modpacks;
 mod search;

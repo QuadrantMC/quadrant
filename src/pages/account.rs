@@ -2,8 +2,8 @@
 //! `AccountPage` in the desktop app.
 
 use gpui::{
-    Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, relative, rems,
 };
 use gpui_component::{Disableable as _, h_flex, v_flex};
@@ -21,6 +21,8 @@ use crate::{
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
 };
+
+mod uploads;
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
@@ -49,27 +51,55 @@ pub struct AccountPage {
     starting: bool,
     /// Why the last sign-in failed, shown until the next one starts.
     login_warning: Option<SharedString>,
+    /// The account's uploaded mods, while it may upload.
+    uploads: Option<Entity<uploads::UploadsSection>>,
     _session_changed: Subscription,
 }
 
 impl AccountPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let session_changed = cx.observe(&session, |_, _, cx| cx.notify());
-        Self {
+        let session_changed = cx.observe(&session, |this, _, cx| {
+            this.match_uploads(cx);
+            cx.notify();
+        });
+        let mut page = Self {
             session,
             running: None,
             signing_in: None,
             starting: false,
             login_warning: None,
+            uploads: None,
             _session_changed: session_changed,
-        }
+        };
+        page.match_uploads(cx);
+        page
     }
 
     /// Asks who is signed in again as the page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.session
             .update(cx, |session, cx| session.revalidate(cx));
+        if let Some(uploads) = &self.uploads {
+            uploads.update(cx, |uploads, cx| uploads.refresh(cx));
+        }
+    }
+
+    /// Shows the uploads section exactly while the signed-in account may
+    /// upload.
+    fn match_uploads(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let may_upload = match session.account() {
+            Loadable::Ready(Some(info)) => info.can_upload_mods,
+            Loadable::Ready(None) | Loadable::Failed(_) => false,
+            // A re-check keeps what is shown until it answers.
+            Loadable::Idle | Loadable::Loading => return,
+        };
+        match (may_upload, &self.uploads) {
+            (true, None) => self.uploads = Some(cx.new(uploads::UploadsSection::new)),
+            (false, Some(_)) => self.uploads = None,
+            _ => {}
+        }
     }
 
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
@@ -190,11 +220,16 @@ impl AccountPage {
                     .child(t_with("hello", &[("name", &info.name)])),
             )
             .child(
-                v_flex().w(relative(0.5)).children(
-                    account_lines(info)
-                        .into_iter()
-                        .map(|(label, value)| line(label, value)),
-                ),
+                v_flex()
+                    .w(relative(0.5))
+                    .children(
+                        account_lines(info)
+                            .into_iter()
+                            .map(|(label, value)| line(label, value)),
+                    )
+                    .when(info.can_upload_mods, |this| {
+                        this.children(self.uploads.clone())
+                    }),
             )
             .child(
                 h_flex()

@@ -71,6 +71,10 @@ md_icons! {
     Cloud => "cloud",
     CloudDone => "cloud-done",
     PersonAdd => "person-add",
+    // Mod uploads
+    CloudUpload => "cloud-upload",
+    InfoOutline => "info-outline",
+    Warning => "warning",
     // Prism Launcher menu
     ViewList => "view-list",
     // Title bar

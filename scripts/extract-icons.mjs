@@ -55,6 +55,10 @@ const icons = {
   cloud: "MdCloud",
   "cloud-done": "MdCloudDone",
   "person-add": "MdPersonAdd",
+  // Mod uploads
+  "cloud-upload": "MdCloudUpload",
+  "info-outline": "MdInfoOutline",
+  warning: "MdWarning",
   // Prism Launcher menu
   "view-list": "MdViewList",
   // Title bar
