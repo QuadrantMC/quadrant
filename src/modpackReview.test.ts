@@ -92,6 +92,11 @@ describe("reviewMods", () => {
     expect(signedIn.uploaded.map((m) => m.name)).toEqual(["Theirs.jar"]);
     expect(hasWarnings(signedIn)).toBe(true);
 
+    const disguised = { ...uploaded("mine", "Fake.jar"), sha512: "theirs" };
+    expect(
+      reviewMods([disguised], new Set(["mine"])).uploaded.map((m) => m.name),
+    ).toEqual(["Fake.jar"]);
+
     const signedOut = reviewMods(pack, new Set());
     expect(signedOut.uploaded.map((m) => m.name)).toEqual([
       "Mine.jar",

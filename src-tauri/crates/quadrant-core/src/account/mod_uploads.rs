@@ -430,26 +430,34 @@ pub async fn list_unknown_mods(
 struct ReadJar {
     sha512: String,
     size: u64,
-    gzipped: Bytes,
+    contents: Vec<u8>,
 }
 
-/// Reads, hashes and gzips a jar on the blocking pool.
+/// Reads and hashes a jar on the blocking pool.
 async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar> {
     tokio::task::spawn_blocking(move || {
         let contents = std::fs::read(&path)?;
         if upload_blocker(&file_name, contents.starts_with(crate::mc_mod::ZIP_MAGIC)).is_some() {
             return Err(anyhow::Error::from(ErrorCode::UploadRejected));
         }
+        Ok(ReadJar {
+            sha512: crate::mc_mod::cache::sha512_hex(&contents),
+            size: contents.len() as u64,
+            contents,
+        })
+    })
+    .await?
+}
+
+/// Gzips a jar on the blocking pool, only once it is going to be sent.
+async fn gzip(contents: Vec<u8>) -> Result<Bytes> {
+    tokio::task::spawn_blocking(move || {
         // One encoder run makes the single gzip member the server requires.
         // The server stores these bytes as they are, and a jar is already
         // deflated, so a slower level would gain little.
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
         encoder.write_all(&contents)?;
-        Ok(ReadJar {
-            sha512: crate::mc_mod::cache::sha512_hex(&contents),
-            size: contents.len() as u64,
-            gzipped: Bytes::from(encoder.finish()?),
-        })
+        Ok(Bytes::from(encoder.finish()?))
     })
     .await?
 }
@@ -547,7 +555,7 @@ pub async fn upload_unknown_mod(
             client_secret,
             &jar.sha512,
             file_name,
-            jar.gzipped,
+            gzip(jar.contents).await?,
             jar.size,
         )
         .await?

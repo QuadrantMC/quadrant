@@ -43,7 +43,11 @@ export function reviewMods(
     unverified: mods.filter((mod) => !mod.sha512).map(reviewed),
     uploaded: mods
       .filter(
-        (mod) => mod.source === ModSource.Quadrant && !ownUploads.has(mod.id),
+        // By the hash the download is checked against, not an id a shared
+        // pack could copy from one of this account's uploads.
+        (mod) =>
+          mod.source === ModSource.Quadrant &&
+          !(mod.sha512 && ownUploads.has(mod.sha512)),
       )
       .map(reviewed),
   };

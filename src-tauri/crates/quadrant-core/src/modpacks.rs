@@ -964,7 +964,13 @@ pub fn review_incoming_mods(
         if mod_.source == ModSource::Online {
             review.online.push(mod_.clone());
         }
-        if mod_.source == ModSource::Quadrant && !own_uploads.contains(&mod_.id) {
+        // Judged by the hash the download is checked against, not the id a
+        // shared manifest could copy from one of this account's uploads.
+        let own = mod_
+            .sha512
+            .as_ref()
+            .is_some_and(|hash| own_uploads.contains(hash));
+        if mod_.source == ModSource::Quadrant && !own {
             review.uploaded_by_others.push(mod_.clone());
         }
         if mod_.sha512.is_none() {
@@ -2414,6 +2420,10 @@ mod tests {
                 format!("https://api.example.test/files/{sha512}/mod.jar"),
             )
         };
+        let disguised = InstalledMod {
+            sha512: Some("theirs".to_string()),
+            ..uploaded("mine")
+        };
         let incoming = vec![uploaded("mine"), uploaded("theirs")];
         let ids = |review: IncomingModsReview| {
             review
@@ -2425,6 +2435,8 @@ mod tests {
 
         let own = std::collections::HashSet::from(["mine".to_string()]);
         assert_eq!(ids(review_incoming_mods(&[], &incoming, &own)), ["theirs"]);
+        // Someone else's file under the id of one of this account's uploads.
+        assert_eq!(ids(review_incoming_mods(&[], &[disguised], &own)), ["mine"]);
         // Signed out, or the account's uploads could not be read.
         assert_eq!(
             ids(review_incoming_mods(&[], &incoming, &Default::default())),
