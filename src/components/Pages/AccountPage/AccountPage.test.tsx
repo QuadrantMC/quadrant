@@ -133,12 +133,16 @@ describe("AccountPage", () => {
   describe("leaving the page during sign-in", () => {
     async function startLogin(port: number) {
       startOAuthServer.mockResolvedValue(port);
+      // An earlier sign-in also called it; one left running would leak into the next test.
+      const earlier = onOAuthUrl.mock.calls.length;
       const view = render(<AccountPage />);
       const signIn = await screen.findByRole("button", {
         name: /sign ?in ?with/i,
       });
       fireEvent.click(signIn);
-      await waitFor(() => expect(onOAuthUrl).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(onOAuthUrl).toHaveBeenCalledTimes(earlier + 1),
+      );
       return view;
     }
 

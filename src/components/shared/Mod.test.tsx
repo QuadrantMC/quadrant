@@ -390,7 +390,10 @@ describe("Mod", () => {
       renderDeletable("Pack");
       await userEvent.click(screen.getByRole("button", { name: /delete/i }));
       await waitFor(() => expect(context.setSnackbar).toHaveBeenCalled());
-      expect(screen.getByText("Example")).toBeVisible();
+      // The card may still be fading in when the delete fails.
+      await waitFor(() =>
+        expect(screen.getByText("Example")).toBeVisible(),
+      );
     });
 
     it("never offers to delete from a modpack it was not given", () => {
