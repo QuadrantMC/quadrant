@@ -1489,7 +1489,10 @@ impl QuadrantHost {
         .await
     }
 
-    async fn own_upload_hashes(&self) -> std::collections::HashSet<String> {
+    /// The SHA-512s of the signed-in account's uploads. Empty when signed
+    /// out or when the uploads can't be read, so a review then names every
+    /// uploaded file as someone else's.
+    pub async fn own_upload_hashes(&self) -> std::collections::HashSet<String> {
         mod_uploads::own_upload_hashes(
             &self.inner.secret_store,
             &self.inner.options.user_agent,
