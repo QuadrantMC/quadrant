@@ -272,6 +272,7 @@
   "errorUploadRejected": "Quadrant refused this file. Only .jar files with a name every system can use can be uploaded.",
   "errorUploadDeleted": "A file in this modpack was uploaded to Quadrant and has since been deleted by everyone who uploaded it.",
   "errorUploadFileChanged": "The file changed while it was uploading, so it wasn't added to the modpack. Upload it again.",
+  "errorUploadBlockedBySize": "Quadrant's server refused this file because of its size, although your account allows it. This is a problem with the server, not with your file.",
   "uploadUnknownMods": "Upload unknown mods",
   "uploadPublicNotice": "Anyone who has the link can download a file you upload. Uploaded files are included when you share or sync this modpack.",
   "uploadUsage": "{{files}} of {{maxFiles}} files · {{size}} of {{maxSize}} used · up to {{maxFileSize}} per file",

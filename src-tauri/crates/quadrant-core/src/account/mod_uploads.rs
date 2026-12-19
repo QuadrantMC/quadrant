@@ -180,6 +180,9 @@ fn name_in_pack(mods: &[InstalledMod], sha512: &str) -> Option<String> {
     })
 }
 
+/// The body of the server's own 413. Any other 413 comes from a proxy.
+const FILE_TOO_LARGE: &str = "The file is too large";
+
 /// The error a failed uploads request becomes. The server answers in plain
 /// text, and a status can mean more than one thing, so the body decides.
 fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
@@ -193,7 +196,10 @@ fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
         (404, _) => Some(ErrorCode::UploadsUnavailable),
         (409, "File count limit reached") => Some(ErrorCode::UploadFileCountLimit),
         (409, _) => Some(ErrorCode::UploadStorageLimit),
-        (413, _) => Some(ErrorCode::UploadTooLarge),
+        (413, FILE_TOO_LARGE) => Some(ErrorCode::UploadTooLarge),
+        // A proxy in front of the server caps request bodies below the
+        // account's limit, so the answer says nothing about that limit.
+        (413, _) => Some(ErrorCode::UploadBlockedBySize),
         // Only a client that didn't gzip its body gets this.
         (415, _) => Some(ErrorCode::UploadRejected),
         _ => ErrorCode::from_status(status),
@@ -378,7 +384,14 @@ async fn put_upload(
             created: status == StatusCode::CREATED,
         }),
         // The limits can change after the client checked them.
-        StatusCode::PAYLOAD_TOO_LARGE => Ok(PutResult::OverLimit(LimitReason::TooLarge)),
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            let body = response.text().await?;
+            if body.trim() == FILE_TOO_LARGE {
+                Ok(PutResult::OverLimit(LimitReason::TooLarge))
+            } else {
+                Err(request_error(status, &body))
+            }
+        }
         StatusCode::CONFLICT => {
             let body = response.text().await?;
             Ok(PutResult::OverLimit(
@@ -1024,6 +1037,11 @@ mod tests {
                 "errorRateLimited",
             ),
             (502, "Could not store the file", "errorServer"),
+            (
+                413,
+                "<html><head><title>413 Request Entity Too Large</title></head></html>",
+                "errorUploadBlockedBySize",
+            ),
         ] {
             let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
             let server = start_server();

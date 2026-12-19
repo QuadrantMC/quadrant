@@ -272,6 +272,7 @@
   "errorUploadRejected": "Quadrant bu dosyayı reddetti. Yalnızca her sistemde kullanılabilen bir ada sahip .jar dosyaları yüklenebilir.",
   "errorUploadDeleted": "Bu modpack'teki bir dosya Quadrant'a yüklenmişti ve o zamandan beri onu yükleyen herkes tarafından silindi.",
   "errorUploadFileChanged": "Dosya yüklenirken değişti, bu yüzden modpack'e eklenmedi. Tekrar yükle.",
+  "errorUploadBlockedBySize": "Hesabın izin verdiği halde Quadrant sunucusu bu dosyayı boyutu nedeniyle reddetti. Sorun dosyanda değil, sunucuda.",
   "uploadUnknownMods": "Bilinmeyen modları yükle",
   "uploadPublicNotice": "Bağlantıya sahip olan herkes yüklediğin bir dosyayı indirebilir. Yüklenen dosyalar, bu modpack'i paylaştığında veya eşitlediğinde dahil edilir.",
   "uploadUsage": "{{files}} / {{maxFiles}} dosya · {{size}} / {{maxSize}} kullanıldı · dosya başına en fazla {{maxFileSize}}",
