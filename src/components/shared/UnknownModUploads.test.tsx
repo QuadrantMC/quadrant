@@ -163,9 +163,132 @@ describe("UnknownModUploads", () => {
     await waitFor(() =>
       expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "sodium.jar", false),
     );
+  });
 
-    await userEvent.click(addFrom);
-    await waitFor(() => expect(registerMod).toHaveBeenCalledWith(match, "Pack"));
+  it("offers nothing more for a file once it was added from its provider", async () => {
+    const match = {
+      id: "AANobbMI",
+      source: ModSource.Modrinth,
+      downloadUrl: "https://cdn.modrinth.com/data/sodium-0.6.jar",
+    };
+    listUnknownMods
+      .mockResolvedValueOnce(
+        listing(jar("sodium.jar", { matches: [match] }), jar("Custom.jar")),
+      )
+      .mockResolvedValue(
+        listing(
+          jar("sodium.jar", {
+            matches: [match],
+            blocker: { kind: "alreadyInPack", name: "Sodium" },
+          }),
+          jar("Custom.jar"),
+        ),
+      );
+    registerMod.mockResolvedValue(undefined);
+    uploadUnknownMod.mockResolvedValue({ kind: "uploaded", upload: {} });
+    render(<UnknownModUploads modpack="Pack" />);
+
+    await userEvent.click(
+      within(await row("sodium.jar")).getByRole("button", {
+        name: /add from modrinth/i,
+      }),
+    );
+
+    const sodium = await row("sodium.jar");
+    expect(
+      await within(sodium).findByText("Added to the modpack from Modrinth."),
+    ).toBeInTheDocument();
+    expect(within(sodium).queryByRole("button")).not.toBeInTheDocument();
+    expect(registerMod).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: /upload all \(1\)/i }));
+    await waitFor(() => expect(uploadUnknownMod).toHaveBeenCalledTimes(1));
+    expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "Custom.jar", false);
+  });
+
+  it("asks about every file a batch could only reference, after the batch", async () => {
+    listUnknownMods.mockResolvedValue(listing(jar("A.jar"), jar("B.jar")));
+    uploadUnknownMod.mockImplementation(
+      async (_pack: string, _name: string, reference: boolean) =>
+        reference
+          ? { kind: "referencedExisting", download_url: "x" }
+          : { kind: "existingCopyAvailable", reason: "fileCount" },
+    );
+    render(<UnknownModUploads modpack="Pack" />);
+    await row("A.jar");
+
+    await userEvent.click(screen.getByRole("button", { name: /upload all/i }));
+
+    const first = await screen.findByRole("dialog");
+    expect(within(first).getByText(/A\.jar/)).toBeInTheDocument();
+    expect(uploadUnknownMod).toHaveBeenCalledTimes(2);
+    await userEvent.click(
+      within(first).getByRole("button", { name: /use their copy/i }),
+    );
+    await waitFor(() =>
+      expect(uploadUnknownMod).toHaveBeenLastCalledWith("Pack", "A.jar", true),
+    );
+
+    const second = await screen.findByRole("dialog");
+    expect(within(second).getByText(/B\.jar/)).toBeInTheDocument();
+    await userEvent.click(within(second).getByRole("button", { name: /cancel/i }));
+
+    expect(
+      await within(await row("B.jar")).findByText(
+        /You chose not to use someone else's copy/,
+      ),
+    ).toBeInTheDocument();
+    expect(uploadUnknownMod).not.toHaveBeenCalledWith("Pack", "B.jar", true);
+  });
+
+  it("allows one operation at a time", async () => {
+    listUnknownMods.mockResolvedValue(listing(jar("A.jar"), jar("B.jar")));
+    uploadUnknownMod.mockReturnValue(new Promise(() => {}));
+    render(<UnknownModUploads modpack="Pack" />);
+
+    await userEvent.click(
+      within(await row("A.jar")).getByRole("button", { name: /^upload$/i }),
+    );
+
+    expect(screen.getByRole("button", { name: /upload all/i })).toBeDisabled();
+    expect(
+      within(await row("B.jar")).getByRole("button", { name: /^upload$/i }),
+    ).toBeDisabled();
+  });
+
+  it("stops a batch after the file in flight when the panel closes", async () => {
+    listUnknownMods.mockResolvedValue(listing(jar("A.jar"), jar("B.jar")));
+    let finish: (value: unknown) => void = () => {};
+    uploadUnknownMod.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { unmount } = render(<UnknownModUploads modpack="Pack" />);
+    await row("A.jar");
+    await userEvent.click(screen.getByRole("button", { name: /upload all/i }));
+    await waitFor(() => expect(uploadUnknownMod).toHaveBeenCalledTimes(1));
+
+    unmount();
+    finish({ kind: "uploaded", upload: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(uploadUnknownMod).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed refresh instead of keeping the old list silently", async () => {
+    listUnknownMods
+      .mockResolvedValueOnce(listing(jar("Custom.jar")))
+      .mockRejectedValueOnce(new Error("offline"));
+    uploadUnknownMod.mockResolvedValue({ kind: "uploaded", upload: {} });
+    render(<UnknownModUploads modpack="Pack" />);
+
+    await userEvent.click(
+      within(await row("Custom.jar")).getByRole("button", { name: /^upload$/i }),
+    );
+
+    expect(
+      await screen.findByText(/Couldn't refresh this list/),
+    ).toBeInTheDocument();
   });
 
   it("explains why a file can't be uploaded at all", async () => {

@@ -383,7 +383,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
           />
         )}
         {showUploads ? (
-          <UnknownModUploads modpack={modpack.name} />
+          <UnknownModUploads key={modpack.name} modpack={modpack.name} />
         ) : showIdentify ? (
           toIdentify.length == 0 ? (
             <div className="bg-slate-800 w-full center h-min p-4 rounded-4xl">
