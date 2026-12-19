@@ -4,8 +4,7 @@
 
 use gpui::{
     ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, rems,
+    Render, Styled as _, Task, Window, div, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
@@ -30,8 +29,6 @@ pub struct UploadsSection {
     uploads: Loadable<ModUploads>,
     /// Uploads being deleted, by id.
     deleting: Vec<String>,
-    /// Uploads whose tag is being changed, by id.
-    tagging: Vec<String>,
     /// The newest listing; replacing it drops a stale answer.
     listing: Task<()>,
 }
@@ -41,7 +38,6 @@ impl UploadsSection {
         let mut section = Self {
             uploads: Loadable::Loading,
             deleting: Vec::new(),
-            tagging: Vec::new(),
             listing: Task::ready(()),
         };
         section.refresh(cx);
@@ -84,73 +80,6 @@ impl UploadsSection {
         cx.notify();
     }
 
-    /// Tags or untags an upload as adult content.
-    fn tag(&mut self, id: String, nsfw: bool, cx: &mut Context<Self>) {
-        if self.tagging.contains(&id) {
-            return;
-        }
-        self.tagging.push(id.clone());
-        let task = Backend::global(cx).run(cx, {
-            let id = id.clone();
-            move |host| async move { host.tag_mod_upload(id, nsfw).await }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.tagging.retain(|tagging| *tagging != id);
-                match result {
-                    Ok(tagged) => {
-                        if let Loadable::Ready(uploads) = &mut this.uploads
-                            && let Some(upload) =
-                                uploads.files.iter_mut().find(|upload| upload.id == id)
-                        {
-                            *upload = tagged;
-                        }
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn render_tag(
-        &self,
-        index: usize,
-        upload: &ModUpload,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let nsfw = upload.nsfw;
-        let id = upload.id.clone();
-        h_flex()
-            .id(("upload-nsfw-row", index))
-            .mt_2()
-            .gap_2()
-            .items_center()
-            .text_sm()
-            .cursor_pointer()
-            .when(self.tagging.contains(&upload.id), |this| this.opacity(0.5))
-            .on_click(cx.listener(move |this, _, _, cx| this.tag(id.clone(), !nsfw, cx)))
-            .child(theme::checkbox(("upload-nsfw", index), nsfw))
-            .child(t("uploadNsfw"))
-    }
-
-    /// Opens an upload in the browser, through a link that needs no session.
-    fn download(&mut self, id: String, cx: &mut Context<Self>) {
-        let task =
-            Backend::global(cx).run(cx, |host| async move { host.mod_upload_link(id).await });
-        cx.spawn(async move |_, cx| {
-            let result = task.await;
-            cx.update(|cx| match result {
-                Ok(link) => web::open_external(&link, cx),
-                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-            });
-        })
-        .detach();
-    }
-
     fn confirm_delete(&mut self, upload: &ModUpload, window: &mut Window, cx: &mut Context<Self>) {
         let section = cx.entity();
         let id = upload.id.clone();
@@ -163,23 +92,6 @@ impl UploadsSection {
             window,
             cx,
         );
-    }
-}
-
-/// Who decided against or above the owner's own tag, if anyone did: an
-/// admin, or the majority of the file's uploaders.
-fn decision_key(upload: &ModUpload) -> Option<&'static str> {
-    if let Some(nsfw) = upload.nsfw_override {
-        return Some(if nsfw {
-            "uploadedModAdminNsfw"
-        } else {
-            "uploadedModAdminNotNsfw"
-        });
-    }
-    match (upload.nsfw, upload.file_nsfw?) {
-        (false, true) => Some("uploadedModOutvotedNsfw"),
-        (true, false) => Some("uploadedModOutvotedNotNsfw"),
-        _ => None,
     }
 }
 
@@ -212,7 +124,7 @@ impl Render for UploadsSection {
                     let deleting = self.deleting.contains(&upload.id);
                     let pressed = upload.clone();
                     let link = upload.download_url.clone();
-                    let download = upload.id.clone();
+                    let download = upload.download_url.clone();
                     h_flex()
                         .debug_selector(|| format!("upload-{index}"))
                         .flex_wrap()
@@ -237,17 +149,7 @@ impl Render for UploadsSection {
                                         .text_xs()
                                         .text_color(p.text_muted)
                                         .child(describe_upload(upload)),
-                                )
-                                .child(self.render_tag(index, upload, cx))
-                                .when_some(decision_key(upload), |this, key| {
-                                    this.child(
-                                        div()
-                                            .mt_1()
-                                            .text_xs()
-                                            .text_color(p.text_muted)
-                                            .child(t(key)),
-                                    )
-                                }),
+                                ),
                         )
                         .child(
                             h_flex()
@@ -284,9 +186,7 @@ impl Render for UploadsSection {
                                         cx,
                                     )
                                     .h_9()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| this.download(download.clone(), cx),
-                                    )),
+                                    .on_click(move |_, _, cx| web::open_external(&download, cx)),
                                 )
                                 .child(
                                     theme::small_pill_button(
@@ -362,7 +262,6 @@ impl UploadsSection {
                 files,
             }),
             deleting: Vec::new(),
-            tagging: Vec::new(),
             listing: Task::ready(()),
         }
     }
@@ -379,9 +278,6 @@ mod tests {
             size: 3 << 20,
             file_name: "Mine.jar".into(),
             created_at: "not a date".into(),
-            nsfw: false,
-            file_nsfw: None,
-            nsfw_override: None,
             download_url: String::new(),
         }
     }
@@ -389,36 +285,5 @@ mod tests {
     #[test]
     fn an_upload_reads_as_its_size_and_date() {
         assert_eq!(describe_upload(&upload()), "3MB · not a date");
-    }
-
-    #[test]
-    fn only_an_outvoted_owner_is_told_so() {
-        let told = |nsfw, file_nsfw| {
-            decision_key(&ModUpload {
-                nsfw,
-                file_nsfw,
-                ..upload()
-            })
-        };
-        assert_eq!(told(false, Some(true)), Some("uploadedModOutvotedNsfw"));
-        assert_eq!(told(true, Some(false)), Some("uploadedModOutvotedNotNsfw"));
-        assert_eq!(told(true, Some(true)), None);
-        assert_eq!(told(false, Some(false)), None);
-        assert_eq!(told(true, None), None);
-    }
-
-    #[test]
-    fn an_admins_decision_is_named_whatever_the_tag() {
-        for (nsfw_override, key) in [
-            (true, "uploadedModAdminNsfw"),
-            (false, "uploadedModAdminNotNsfw"),
-        ] {
-            let upload = ModUpload {
-                file_nsfw: Some(nsfw_override),
-                nsfw_override: Some(nsfw_override),
-                ..upload()
-            };
-            assert_eq!(decision_key(&upload), Some(key));
-        }
     }
 }

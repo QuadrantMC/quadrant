@@ -51,13 +51,12 @@ pub enum Toggle {
     ModpackUpdateNotifications,
     SyncSettings,
     ShowUnupgradeableMods,
-    ShowAdultContent,
     ExperimentalFeatures,
     DevMode,
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 12] = [
+    pub const ALL: [Toggle; 11] = [
         Toggle::CollectData,
         Toggle::ClipIcons,
         Toggle::CurseForge,
@@ -67,7 +66,6 @@ impl Toggle {
         Toggle::ModpackUpdateNotifications,
         Toggle::SyncSettings,
         Toggle::ShowUnupgradeableMods,
-        Toggle::ShowAdultContent,
         Toggle::ExperimentalFeatures,
         Toggle::DevMode,
     ];
@@ -84,7 +82,6 @@ impl Toggle {
             Toggle::ModpackUpdateNotifications => "showModpackUpdateNotifications",
             Toggle::SyncSettings => "syncSettings",
             Toggle::ShowUnupgradeableMods => "showUnupgradeableMods",
-            Toggle::ShowAdultContent => "showAdultContent",
             Toggle::ExperimentalFeatures => "experimentalFeatures",
             Toggle::DevMode => "devMode",
         }
@@ -743,7 +740,6 @@ impl SettingsPage {
                     Toggle::ModpackUpdateNotifications,
                     Toggle::SyncSettings,
                     Toggle::ShowUnupgradeableMods,
-                    Toggle::ShowAdultContent,
                     Toggle::ExperimentalFeatures,
                 ]
                 .map(|each| toggle(self, each, cx)),
