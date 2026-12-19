@@ -58,43 +58,124 @@ pub fn row_action<'a>(file: &'a UnknownModFile, limits: &UploadLimits) -> RowAct
     }
 }
 
-/// The files "Upload all" sends: those with nothing to ask about.
-pub fn plain_uploads(files: &[UnknownModFile], limits: &UploadLimits) -> Vec<String> {
-    files
-        .iter()
-        .filter(|file| matches!(row_action(file, limits), RowAction::Upload))
-        .map(|file| file.file_name.clone())
-        .collect()
+/// Why a file the user acted on did not end up in the pack.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotAdded {
+    Refused(LimitReason),
+    DeclinedExisting,
+    AlreadyInPack { name: String },
 }
 
-/// Where one jar stands.
+/// Where one jar is in this opening of the panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum FileState {
     #[default]
     Idle,
     Working,
-    /// In the pack now; the row leaves once the pack is listed again.
-    Done,
-    /// Over a limit, and someone else keeps a copy the pack could use.
-    Offer(LimitReason),
+    /// In the pack now, from Quadrant or from the provider it was added from.
+    Added(ModSource),
+    /// Over a limit, and someone else keeps a copy the pack could use once
+    /// the user agrees.
+    NeedsAgreement(LimitReason),
+    Blocked(NotAdded),
     Failed(SharedString),
 }
 
 impl FileState {
     /// What an upload's outcome leaves the file at.
-    pub fn after(outcome: &UploadOutcome) -> Self {
+    pub fn after(outcome: UploadOutcome) -> Self {
         match outcome {
             UploadOutcome::Uploaded { .. }
             | UploadOutcome::AlreadyOwned { .. }
-            | UploadOutcome::ReferencedExisting { .. } => Self::Done,
-            UploadOutcome::ExistingCopyAvailable { reason } => Self::Offer(*reason),
-            UploadOutcome::Refused { reason } => {
-                Self::Failed(t_with("uploadRefused", &[("reason", &limit_text(*reason))]))
-            }
+            | UploadOutcome::ReferencedExisting { .. } => Self::Added(ModSource::Quadrant),
+            UploadOutcome::ExistingCopyAvailable { reason } => Self::NeedsAgreement(reason),
+            UploadOutcome::Refused { reason } => Self::Blocked(NotAdded::Refused(reason)),
             UploadOutcome::AlreadyInPack { name } => {
-                Self::Failed(t_with("uploadBlockedAlreadyInPack", &[("name", name)]))
+                Self::Blocked(NotAdded::AlreadyInPack { name })
             }
         }
+    }
+}
+
+/// Each listed jar's state, by file name; a file with no entry is idle.
+#[derive(Debug, Default)]
+pub struct FileStates(HashMap<String, FileState>);
+
+impl FileStates {
+    pub fn get(&self, file_name: &str) -> &FileState {
+        const IDLE: &FileState = &FileState::Idle;
+        self.0.get(file_name).unwrap_or(IDLE)
+    }
+
+    pub fn set(&mut self, file_name: &str, state: FileState) {
+        self.0.insert(file_name.to_string(), state);
+    }
+
+    pub fn any_working(&self) -> bool {
+        self.0.values().any(|state| *state == FileState::Working)
+    }
+
+    /// Not tried yet, or tried and failed: what "Upload all" may send.
+    fn untried(&self, file: &UnknownModFile) -> bool {
+        file.blocker.is_none()
+            && matches!(
+                self.get(&file.file_name),
+                FileState::Idle | FileState::Failed(_)
+            )
+    }
+
+    /// Whether the row offers its buttons. A file the user declined or a
+    /// limit refused can still be tried again by hand.
+    pub fn offers_actions(&self, file: &UnknownModFile) -> bool {
+        self.untried(file)
+            || (file.blocker.is_none()
+                && matches!(
+                    self.get(&file.file_name),
+                    FileState::Blocked(NotAdded::Refused(_) | NotAdded::DeclinedExisting)
+                ))
+    }
+
+    /// The files "Upload all" sends: untried ones with nothing to ask about.
+    pub fn plain_uploads(&self, files: &[UnknownModFile], limits: &UploadLimits) -> Vec<String> {
+        files
+            .iter()
+            .filter(|file| {
+                self.untried(file) && matches!(row_action(file, limits), RowAction::Upload)
+            })
+            .map(|file| file.file_name.clone())
+            .collect()
+    }
+
+    /// The file to ask about using someone else's copy, one at a time and
+    /// only once nothing runs, so no question is lost to a running batch.
+    pub fn next_question<'a>(
+        &self,
+        files: &'a [UnknownModFile],
+        busy: bool,
+    ) -> Option<(&'a UnknownModFile, LimitReason)> {
+        if busy {
+            return None;
+        }
+        files
+            .iter()
+            .find_map(|file| match self.get(&file.file_name) {
+                FileState::NeedsAgreement(reason) => Some((file, *reason)),
+                _ => None,
+            })
+    }
+
+    /// The user said no to someone else's copy. Only a file still waiting
+    /// for that answer changes, so a late cancel can't undo a confirm.
+    pub fn decline(&mut self, file_name: &str) {
+        if matches!(self.get(file_name), FileState::NeedsAgreement(_)) {
+            self.set(file_name, FileState::Blocked(NotAdded::DeclinedExisting));
+        }
+    }
+
+    /// Forgets files the pack no longer lists.
+    fn keep_listed(&mut self, files: &[UnknownModFile]) {
+        self.0
+            .retain(|name, _| files.iter().any(|file| file.file_name == *name));
     }
 }
 
@@ -113,6 +194,14 @@ fn describe_blocker(blocker: &UploadBlocker) -> SharedString {
         UploadBlocker::AlreadyInPack { name } => {
             t_with("uploadBlockedAlreadyInPack", &[("name", name)])
         }
+    }
+}
+
+fn describe_not_added(why: &NotAdded) -> SharedString {
+    match why {
+        NotAdded::Refused(reason) => t_with("uploadRefused", &[("reason", &limit_text(*reason))]),
+        NotAdded::DeclinedExisting => t("uploadDeclinedExisting"),
+        NotAdded::AlreadyInPack { name } => t_with("uploadBlockedAlreadyInPack", &[("name", name)]),
     }
 }
 
@@ -151,22 +240,28 @@ pub fn usage_line(uploads: &ModUploads) -> SharedString {
 }
 
 /// The desktop app's `ConfirmDialog`: a question before an action that
-/// can't be undone, its red confirm button beside Cancel.
+/// can't be undone, its red confirm button beside Cancel. `on_cancel` runs
+/// for Cancel, Escape and a press outside the dialog.
 pub fn confirm(
     title: SharedString,
     message: SharedString,
     confirm_label: SharedString,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let on_confirm = std::rc::Rc::new(on_confirm);
+    let on_cancel = std::rc::Rc::new(on_cancel);
     window.open_dialog(cx, move |dialog, _, cx| {
         let on_confirm = on_confirm.clone();
+        let cancel_pressed = on_cancel.clone();
+        let dismissed = on_cancel.clone();
         theme::dialog_surface(dialog)
             .w(px(560.))
             .title(theme::dialog_title(title.clone()))
             .child(message.clone())
+            .on_close(move |_, window, cx| dismissed(window, cx))
             .footer(
                 DialogFooter::new()
                     .w_full()
@@ -181,7 +276,10 @@ pub fn confirm(
                     .child(
                         theme::cancel_button("cancel", t("cancel"), cx)
                             .flex_1()
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                cancel_pressed(window, cx);
+                            }),
                     ),
             )
     });
@@ -209,11 +307,12 @@ impl FileAction {
                 let outcome = host
                     .upload_unknown_mod(modpack, file_name, reference_existing)
                     .await?;
-                Ok(FileState::after(&outcome))
+                Ok(FileState::after(outcome))
             }
             FileAction::AddFrom(found) => {
+                let source = found.source.clone();
                 host.register_mod(*found, modpack).await?;
-                Ok(FileState::Done)
+                Ok(FileState::Added(source))
             }
         }
     }
@@ -230,10 +329,19 @@ pub struct PackChanged;
 pub struct UnknownModUploads {
     modpack: String,
     listing: Loadable<Listing>,
-    /// By file name; a file with no entry is idle.
-    states: HashMap<String, FileState>,
+    /// Why the last listing after the first one failed; the list it would
+    /// have replaced stays.
+    refresh_failed: Option<SharedString>,
+    states: FileStates,
     /// "Upload all" as it runs: the file it is at, from one, and how many.
     batch: Option<(usize, usize)>,
+    /// Counts the panel's openings. Work started in an earlier one leaves
+    /// this one's state alone, and a batch stops after its file in flight.
+    opening: u64,
+    /// The file whose "use their copy?" question is open.
+    asking: Option<String>,
+    /// Actions still running, those of closed openings included.
+    in_flight: usize,
     /// The newest listing; replacing it drops a stale answer.
     listing_task: Task<()>,
 }
@@ -245,31 +353,45 @@ impl UnknownModUploads {
         let mut panel = Self {
             modpack,
             listing: Loadable::Loading,
-            states: HashMap::new(),
+            refresh_failed: None,
+            states: FileStates::default(),
             batch: None,
+            opening: 0,
+            asking: None,
+            in_flight: 0,
             listing_task: Task::ready(()),
         };
         panel.refresh(cx);
         panel
     }
 
-    /// Whether an upload is running, which the view waits for before it
-    /// lets this go.
-    pub fn busy(&self) -> bool {
-        self.batch.is_some()
-            || self
-                .states
-                .values()
-                .any(|state| *state == FileState::Working)
+    /// Whether an action still runs, even one the closed panel started.
+    /// The view waits for it before it lets this go, so the pack it changed
+    /// is read again.
+    pub fn working(&self) -> bool {
+        self.in_flight > 0
     }
 
-    /// Lists the pack again as the panel opens again, forgetting how the
-    /// last uploads went, unless one still runs.
+    /// One panel operation at a time: while any runs, every action waits.
+    fn busy(&self) -> bool {
+        self.batch.is_some() || self.states.any_working()
+    }
+
+    /// Closing the panel: what this opening knew is dropped, and work still
+    /// running finishes without touching it.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.opening += 1;
+        self.listing = Loadable::Loading;
+        self.refresh_failed = None;
+        self.states = FileStates::default();
+        self.batch = None;
+        self.asking = None;
+        self.listing_task = Task::ready(());
+        cx.notify();
+    }
+
+    /// Opening the panel again lists the pack afresh.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
-        self.states.clear();
         self.refresh(cx);
     }
 
@@ -285,31 +407,61 @@ impl UnknownModUploads {
             let _ = this.update(cx, |this, cx| {
                 match (result, &this.listing) {
                     (Err(error), Loadable::Ready(_)) => {
-                        log::warn!("Couldn't list the pack's unknown mods again: {error:#}");
+                        this.refresh_failed = Some(t_with(
+                            "uploadRefreshFailed",
+                            &[("error", &describe(error))],
+                        ));
                     }
-                    (result, _) => this.listing = Loadable::from_result(result),
+                    (result, _) => {
+                        this.listing = Loadable::from_result(result);
+                        this.refresh_failed = None;
+                    }
                 }
                 if let Loadable::Ready(listing) = &this.listing {
-                    let listed: Vec<&str> = listing
-                        .unknown
-                        .files
-                        .iter()
-                        .map(|file| file.file_name.as_str())
-                        .collect();
-                    this.states.retain(|name, state| {
-                        listed.contains(&name.as_str()) && *state != FileState::Done
-                    });
+                    this.states.keep_listed(&listing.unknown.files);
                 }
                 cx.notify();
             });
         });
+        cx.notify();
     }
 
-    fn state(&self, file_name: &str) -> FileState {
-        self.states.get(file_name).cloned().unwrap_or_default()
+    /// Starts `action` on one file and settles the state it leaves.
+    fn start(
+        &mut self,
+        file_name: String,
+        action: FileAction,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<FileState>> {
+        self.states.set(&file_name, FileState::Working);
+        self.in_flight += 1;
+        cx.notify();
+        let modpack = self.modpack.clone();
+        Backend::global(cx).run(cx, move |host| action.perform(host, modpack, file_name))
     }
 
-    /// Runs `action` on one file, unless something already runs on it.
+    /// Ends an action `start` began. Answers whether it happened in this
+    /// opening, which alone it may change.
+    fn finish(
+        &mut self,
+        opening: u64,
+        file_name: &str,
+        state: &FileState,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.in_flight -= 1;
+        if matches!(state, FileState::Added(_)) {
+            cx.emit(PackChanged);
+        }
+        if opening != self.opening {
+            return false;
+        }
+        self.states.set(file_name, state.clone());
+        cx.notify();
+        true
+    }
+
+    /// Runs `action` on one file, unless something already runs.
     fn run(
         &mut self,
         file_name: String,
@@ -317,92 +469,77 @@ impl UnknownModUploads {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.batch.is_some() || self.state(&file_name) == FileState::Working {
+        if self.busy() {
             return;
         }
-        self.states.insert(file_name.clone(), FileState::Working);
-        let modpack = self.modpack.clone();
-        let task = Backend::global(cx).run(cx, {
-            let file_name = file_name.clone();
-            move |host| action.perform(host, modpack, file_name)
-        });
+        let opening = self.opening;
+        let task = self.start(file_name.clone(), action, cx);
         cx.spawn_in(window, async move |this, cx| {
             let state = task
                 .await
                 .unwrap_or_else(|error| FileState::Failed(describe(error)));
             let _ = this.update_in(cx, |this, window, cx| {
-                match &state {
-                    FileState::Done => {
-                        snackbar::show(
-                            cx,
-                            SnackbarKind::Success,
-                            t_with("uploadAdded", &[("name", &file_name)]),
-                        );
-                        cx.emit(PackChanged);
-                        this.refresh(cx);
-                    }
-                    FileState::Offer(reason) => {
-                        this.offer_existing(file_name.clone(), *reason, window, cx);
-                    }
-                    _ => {}
+                if !this.finish(opening, &file_name, &state, cx) {
+                    return;
                 }
-                this.states.insert(file_name, state);
-                cx.notify();
+                if matches!(state, FileState::Added(_)) {
+                    snackbar::show(
+                        cx,
+                        SnackbarKind::Success,
+                        t_with("uploadAdded", &[("name", &file_name)]),
+                    );
+                    this.refresh(cx);
+                }
+                this.ask_next(window, cx);
             });
         })
         .detach();
-        cx.notify();
     }
 
-    /// What "Upload all" sends: the plain uploads no single press is
-    /// already sending.
-    fn batch_queue(&self, listing: &Listing) -> Vec<String> {
-        plain_uploads(&listing.unknown.files, &listing.uploads.limits)
-            .into_iter()
-            .filter(|file_name| self.state(file_name) != FileState::Working)
-            .collect()
-    }
-
-    /// Uploads every file with nothing to ask about, one after another.
-    fn upload_all(&mut self, cx: &mut Context<Self>) {
+    /// Uploads every untried file with nothing to ask about, one after
+    /// another, then asks about those only someone else's copy could add.
+    fn upload_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Loadable::Ready(listing) = &self.listing else {
             return;
         };
-        if self.batch.is_some() {
+        if self.busy() {
             return;
         }
-        let queue = self.batch_queue(listing);
+        let queue = self
+            .states
+            .plain_uploads(&listing.unknown.files, &listing.uploads.limits);
         if queue.is_empty() {
             return;
         }
+        let opening = self.opening;
         self.batch = Some((1, queue.len()));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let mut added = 0;
             for (index, file_name) in queue.iter().enumerate() {
                 let task = this.update(cx, |this, cx| {
-                    this.batch = Some((index + 1, queue.len()));
-                    this.states.insert(file_name.clone(), FileState::Working);
-                    cx.notify();
-                    let modpack = this.modpack.clone();
-                    let file_name = file_name.clone();
-                    Backend::global(cx).run(cx, move |host| {
-                        FileAction::Upload {
+                    (this.opening == opening).then(|| {
+                        this.batch = Some((index + 1, queue.len()));
+                        let action = FileAction::Upload {
                             reference_existing: false,
-                        }
-                        .perform(host, modpack, file_name)
+                        };
+                        this.start(file_name.clone(), action, cx)
                     })
                 });
-                let Ok(task) = task else { return };
+                let Ok(Some(task)) = task else { break };
                 let state = task
                     .await
                     .unwrap_or_else(|error| FileState::Failed(describe(error)));
-                added += usize::from(state == FileState::Done);
-                let _ = this.update(cx, |this, cx| {
-                    this.states.insert(file_name.clone(), state);
-                    cx.notify();
-                });
+                added += usize::from(matches!(state, FileState::Added(_)));
+                let current =
+                    this.update(cx, |this, cx| this.finish(opening, file_name, &state, cx));
+                if !matches!(current, Ok(true)) {
+                    break;
+                }
             }
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.opening != opening {
+                    return;
+                }
                 this.batch = None;
                 if added > 0 {
                     snackbar::show(
@@ -410,36 +547,58 @@ impl UnknownModUploads {
                         SnackbarKind::Success,
                         t_with("uploadAllDone", &[("amount", &added.to_string())]),
                     );
-                    cx.emit(PackChanged);
                 }
                 this.refresh(cx);
+                this.ask_next(window, cx);
             });
         })
         .detach();
         cx.notify();
     }
 
-    fn offer_existing(
-        &mut self,
-        file_name: String,
-        reason: LimitReason,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Asks about the next file only someone else's copy could add, unless
+    /// a question is open or something runs.
+    fn ask_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Loadable::Ready(listing) = &self.listing else {
+            return;
+        };
+        if self.asking.is_some() {
+            return;
+        }
+        let Some((file, reason)) = self
+            .states
+            .next_question(&listing.unknown.files, self.busy())
+        else {
+            return;
+        };
+        let file_name = file.file_name.clone();
+        self.asking = Some(file_name.clone());
         let panel = cx.entity();
-        let title = t_with("uploadUseExistingTitle", &[("name", &file_name)]);
-        let message = t_with("uploadUseExistingText", &[("reason", &limit_text(reason))]);
         confirm(
-            title,
-            message,
+            t_with("uploadUseExistingTitle", &[("name", &file_name)]),
+            t_with("uploadUseExistingText", &[("reason", &limit_text(reason))]),
             t("uploadUseExistingConfirm"),
+            {
+                let (panel, file_name) = (panel.clone(), file_name.clone());
+                move |window, cx| {
+                    panel.update(cx, |panel, cx| {
+                        if panel.asking.take_if(|asked| *asked == file_name).is_some() {
+                            let action = FileAction::Upload {
+                                reference_existing: true,
+                            };
+                            panel.run(file_name.clone(), action, window, cx);
+                        }
+                    })
+                }
+            },
             move |window, cx| {
                 panel.update(cx, |panel, cx| {
-                    let action = FileAction::Upload {
-                        reference_existing: true,
-                    };
-                    panel.run(file_name.clone(), action, window, cx);
-                });
+                    if panel.asking.take_if(|asked| *asked == file_name).is_some() {
+                        panel.states.decline(&file_name);
+                        cx.notify();
+                        panel.ask_next(window, cx);
+                    }
+                })
             },
             window,
             cx,
@@ -467,9 +626,96 @@ impl UnknownModUploads {
                     panel.run(file_name.clone(), action, window, cx);
                 });
             },
+            |_, _| {},
             window,
             cx,
         );
+    }
+
+    fn render_buttons(
+        &self,
+        index: usize,
+        file: &UnknownModFile,
+        action: &RowAction,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !self.states.offers_actions(file) {
+            return Vec::new();
+        }
+        let busy = self.busy();
+        let button =
+            |id: (&'static str, usize), tone: Tone, label: SharedString, icon, cx: &App| {
+                theme::small_pill_button(id, tone, label, icon, cx)
+                    .h_9()
+                    .disabled(busy)
+            };
+        let upload = |id, tone, label, icon, cx: &mut Context<Self>| {
+            let file_name = file.file_name.clone();
+            button((id, index), tone, label, icon, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let action = FileAction::Upload {
+                        reference_existing: false,
+                    };
+                    this.run(file_name.clone(), action, window, cx)
+                }))
+                .into_any_element()
+        };
+        match action {
+            RowAction::Blocked(_) => Vec::new(),
+            RowAction::Published(matches) => {
+                let mut buttons: Vec<AnyElement> = matches
+                    .iter()
+                    .enumerate()
+                    .map(|(which, found)| {
+                        let (file_name, found) = (file.file_name.clone(), found.clone());
+                        button(
+                            ("add-from", index * 8 + which),
+                            Tone::Primary,
+                            t_with(
+                                "uploadAddFrom",
+                                &[("provider", provider_name(&found.source))],
+                            ),
+                            None,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let action = FileAction::AddFrom(Box::new(found.clone()));
+                            this.run(file_name.clone(), action, window, cx)
+                        }))
+                        .into_any_element()
+                    })
+                    .collect();
+                let file = file.clone();
+                buttons.push(
+                    button(
+                        ("upload-anyway", index),
+                        Tone::Control,
+                        t("uploadAnyway"),
+                        None,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_upload_published(&file, window, cx)
+                    }))
+                    .into_any_element(),
+                );
+                buttons
+            }
+            RowAction::UseExisting => vec![upload(
+                "use-existing",
+                Tone::Control,
+                t("uploadUseExisting"),
+                None,
+                cx,
+            )],
+            RowAction::Upload => vec![upload(
+                "upload",
+                Tone::Primary,
+                t("uploadFile"),
+                Some(MdIcon::CloudUpload),
+                cx,
+            )],
+        }
     }
 
     fn render_file(
@@ -480,109 +726,10 @@ impl UnknownModUploads {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
-        let state = self.state(&file.file_name);
-        let working = self.batch.is_some() || state == FileState::Working;
+        let state = self.states.get(&file.file_name);
         let action = row_action(file, limits);
-        let button = |id: &'static str, tone: Tone, label: SharedString, icon, cx: &App| {
-            theme::small_pill_button((id, index), tone, label, icon, cx)
-                .h_9()
-                .disabled(working)
-        };
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        match (&action, &state) {
-            (RowAction::Blocked(_), _) | (_, FileState::Done) => {}
-            (_, FileState::Offer(reason)) => {
-                let (file_name, reason) = (file.file_name.clone(), *reason);
-                buttons.push(
-                    button(
-                        "use-existing",
-                        Tone::Control,
-                        t("uploadUseExisting"),
-                        None,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.offer_existing(file_name.clone(), reason, window, cx)
-                    }))
-                    .into_any_element(),
-                );
-            }
-            (RowAction::Published(matches), _) => {
-                for (which, found) in matches.iter().enumerate() {
-                    let (file_name, found) = (file.file_name.clone(), found.clone());
-                    buttons.push(
-                        theme::small_pill_button(
-                            ("add-from", index * 8 + which),
-                            Tone::Primary,
-                            t_with(
-                                "uploadAddFrom",
-                                &[("provider", provider_name(&found.source))],
-                            ),
-                            None,
-                            cx,
-                        )
-                        .h_9()
-                        .disabled(working)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.run(
-                                file_name.clone(),
-                                FileAction::AddFrom(Box::new(found.clone())),
-                                window,
-                                cx,
-                            )
-                        }))
-                        .into_any_element(),
-                    );
-                }
-                let file = file.clone();
-                buttons.push(
-                    button("upload-anyway", Tone::Control, t("uploadAnyway"), None, cx)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.confirm_upload_published(&file, window, cx)
-                        }))
-                        .into_any_element(),
-                );
-            }
-            (RowAction::UseExisting, _) => {
-                let file_name = file.file_name.clone();
-                buttons.push(
-                    button(
-                        "use-existing",
-                        Tone::Control,
-                        t("uploadUseExisting"),
-                        None,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let action = FileAction::Upload {
-                            reference_existing: false,
-                        };
-                        this.run(file_name.clone(), action, window, cx)
-                    }))
-                    .into_any_element(),
-                );
-            }
-            (RowAction::Upload, _) => {
-                let file_name = file.file_name.clone();
-                buttons.push(
-                    button(
-                        "upload",
-                        Tone::Primary,
-                        t("uploadFile"),
-                        Some(MdIcon::CloudUpload),
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let action = FileAction::Upload {
-                            reference_existing: false,
-                        };
-                        this.run(file_name.clone(), action, window, cx)
-                    }))
-                    .into_any_element(),
-                );
-            }
-        }
-        let note = |text: SharedString| div().text_sm().text_color(p.text_muted).child(text);
+        let buttons = self.render_buttons(index, file, &action, cx);
+        let text = |color, text: SharedString| div().text_sm().text_color(color).child(text);
         let warning = |text: SharedString| {
             h_flex()
                 .gap_2()
@@ -618,34 +765,40 @@ impl UnknownModUploads {
                                     .child(format_size(file.size)),
                             ),
                     )
-                    .when(state == FileState::Working, |this| {
+                    .when(*state == FileState::Working, |this| {
                         this.child(theme::spinner(("upload-working", index)))
-                    })
-                    .when(state == FileState::Done, |this| {
-                        this.child(Icon::new(MdIcon::Check).size_6().text_color(p.spinner_arc))
                     })
                     .children(buttons),
             )
-            .map(|this| match (&action, &state) {
-                (_, FileState::Done) => this,
-                (RowAction::Blocked(blocker), _) => this.child(note(describe_blocker(blocker))),
-                (_, FileState::Offer(reason)) => this.child(note(limit_text(*reason))),
-                (RowAction::Published(matches), _) => this.child(warning(t_with(
+            .map(|this| match (state, &action) {
+                (FileState::Added(from), _) => this.child(text(
+                    p.text_success,
+                    if *from == ModSource::Quadrant {
+                        t_with("uploadAdded", &[("name", &file.file_name)])
+                    } else {
+                        t_with("uploadAddedFrom", &[("provider", provider_name(from))])
+                    },
+                )),
+                (_, RowAction::Blocked(blocker)) => {
+                    this.child(text(p.text_muted, describe_blocker(blocker)))
+                }
+                (_, RowAction::Published(matches)) => this.child(warning(t_with(
                     "uploadPublishedOn",
                     &[("providers", &provider_names(matches))],
                 ))),
-                (RowAction::UseExisting, _) => this.child(note(t("uploadOverLimitTooLarge"))),
-                (RowAction::Upload, _) => this,
+                (_, RowAction::UseExisting) => {
+                    this.child(text(p.text_muted, t("uploadOverLimitTooLarge")))
+                }
+                (_, RowAction::Upload) => this,
             })
-            .when_some(
-                match &state {
-                    FileState::Failed(message) => Some(message.clone()),
-                    _ => None,
-                },
-                |this, message| {
-                    this.child(div().text_sm().text_color(p.text_danger).child(message))
-                },
-            )
+            .map(|this| match state {
+                FileState::NeedsAgreement(_) => {
+                    this.child(text(p.warning_text, t("uploadAwaitingAgreement")))
+                }
+                FileState::Blocked(why) => this.child(text(p.text_danger, describe_not_added(why))),
+                FileState::Failed(message) => this.child(text(p.text_danger, message.clone())),
+                FileState::Idle | FileState::Working | FileState::Added(_) => this,
+            })
             .into_any_element()
     }
 }
@@ -676,7 +829,10 @@ impl Render for UnknownModUploads {
             }
         };
         let limits = &listing.uploads.limits;
-        let plain = self.batch_queue(listing).len();
+        let plain = self
+            .states
+            .plain_uploads(&listing.unknown.files, limits)
+            .len();
         let upload_all_label = match self.batch {
             Some((current, total)) => t_with(
                 "uploadAllProgress",
@@ -708,6 +864,9 @@ impl Render for UnknownModUploads {
                     .child(Icon::new(MdIcon::InfoOutline).size_5().flex_shrink_0())
                     .child(t("uploadPublicNotice")),
             )
+            .when_some(self.refresh_failed.clone(), |this, message| {
+                this.child(div().text_sm().text_color(p.text_danger).child(message))
+            })
             .child(
                 h_flex()
                     .flex_wrap()
@@ -729,8 +888,8 @@ impl Render for UnknownModUploads {
                             cx,
                         )
                         .h_9()
-                        .disabled(self.batch.is_some() || plain == 0)
-                        .on_click(cx.listener(|this, _, _, cx| this.upload_all(cx))),
+                        .disabled(self.busy() || plain == 0)
+                        .on_click(cx.listener(|this, _, window, cx| this.upload_all(window, cx))),
                     ),
             )
             .when(listing.unknown.provider_check_failed, |this| {
@@ -783,6 +942,17 @@ mod tests {
         InstalledMod::minimal("p".into(), source, "https://cdn.modrinth.com/p.jar".into())
     }
 
+    fn upload() -> quadrant_core::account::mod_uploads::ModUpload {
+        quadrant_core::account::mod_uploads::ModUpload {
+            id: "1".into(),
+            sha512: "h".into(),
+            size: 1,
+            file_name: "a.jar".into(),
+            created_at: "2026-12-01T10:00:00Z".into(),
+            download_url: "https://api.usequadrant.dev/a.jar".into(),
+        }
+    }
+
     #[test]
     fn a_row_offers_what_its_file_allows() {
         let blocked = file(
@@ -809,53 +979,198 @@ mod tests {
         ));
         assert!(matches!(row_action(&plain, &limits()), RowAction::Upload));
         assert_eq!(
-            plain_uploads(&[blocked, published, large, plain], &limits()),
+            FileStates::default().plain_uploads(&[blocked, published, large, plain], &limits()),
             ["d.jar"]
         );
     }
 
     #[test]
-    fn an_outcome_leaves_the_file_done_offered_or_failed() {
-        let upload = quadrant_core::account::mod_uploads::ModUpload {
-            id: "1".into(),
-            sha512: "h".into(),
-            size: 1,
-            file_name: "a.jar".into(),
-            created_at: "2026-12-01T10:00:00Z".into(),
-            download_url: "https://api.usequadrant.dev/a.jar".into(),
-        };
+    fn an_outcome_leaves_the_file_added_waiting_or_blocked() {
         assert_eq!(
-            FileState::after(&UploadOutcome::Uploaded {
-                upload: upload.clone()
-            }),
-            FileState::Done
+            FileState::after(UploadOutcome::Uploaded { upload: upload() }),
+            FileState::Added(ModSource::Quadrant)
         );
         assert_eq!(
-            FileState::after(&UploadOutcome::AlreadyOwned { upload }),
-            FileState::Done
+            FileState::after(UploadOutcome::AlreadyOwned { upload: upload() }),
+            FileState::Added(ModSource::Quadrant)
         );
         assert_eq!(
-            FileState::after(&UploadOutcome::ReferencedExisting {
+            FileState::after(UploadOutcome::ReferencedExisting {
                 download_url: "https://api.usequadrant.dev/a.jar".into()
             }),
-            FileState::Done
+            FileState::Added(ModSource::Quadrant)
         );
         assert_eq!(
-            FileState::after(&UploadOutcome::ExistingCopyAvailable {
+            FileState::after(UploadOutcome::ExistingCopyAvailable {
                 reason: LimitReason::Storage
             }),
-            FileState::Offer(LimitReason::Storage)
+            FileState::NeedsAgreement(LimitReason::Storage)
         );
+        assert_eq!(
+            FileState::after(UploadOutcome::Refused {
+                reason: LimitReason::FileCount
+            }),
+            FileState::Blocked(NotAdded::Refused(LimitReason::FileCount))
+        );
+        assert_eq!(
+            FileState::after(UploadOutcome::AlreadyInPack {
+                name: "Sodium".into()
+            }),
+            FileState::Blocked(NotAdded::AlreadyInPack {
+                name: "Sodium".into()
+            })
+        );
+    }
+
+    #[test]
+    fn refused_and_already_in_pack_name_why() {
         crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
             assert_eq!(
-                FileState::after(&UploadOutcome::Refused {
-                    reason: LimitReason::FileCount
+                describe_not_added(&NotAdded::Refused(LimitReason::FileCount)),
+                "You've reached your file limit. Nobody else has uploaded this file."
+            );
+            assert_eq!(
+                describe_not_added(&NotAdded::AlreadyInPack {
+                    name: "Sodium".into()
                 }),
-                FileState::Failed(
-                    "You've reached your file limit. Nobody else has uploaded this file.".into()
-                )
+                describe_blocker(&UploadBlocker::AlreadyInPack {
+                    name: "Sodium".into()
+                })
+            );
+            assert!(
+                describe_blocker(&UploadBlocker::AlreadyInPack {
+                    name: "Sodium".into()
+                })
+                .contains("Sodium")
             );
         });
+    }
+
+    #[test]
+    fn a_file_already_in_the_pack_cannot_be_uploaded() {
+        let listed = file(
+            "copy.jar",
+            10,
+            Some(UploadBlocker::AlreadyInPack {
+                name: "Sodium".into(),
+            }),
+            Vec::new(),
+        );
+        let answered = file("again.jar", 10, None, Vec::new());
+        let mut states = FileStates::default();
+        states.set(
+            "again.jar",
+            FileState::Blocked(NotAdded::AlreadyInPack {
+                name: "Sodium".into(),
+            }),
+        );
+
+        assert!(!states.offers_actions(&listed));
+        assert!(!states.offers_actions(&answered));
+        assert!(
+            states
+                .plain_uploads(&[listed, answered], &limits())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_file_added_from_its_provider_offers_nothing_more() {
+        let published = file("b.jar", 10, None, vec![found(ModSource::CurseForge)]);
+        let plain = file("d.jar", 10, None, Vec::new());
+        let mut states = FileStates::default();
+        states.set("b.jar", FileState::Added(ModSource::CurseForge));
+        states.set("d.jar", FileState::Added(ModSource::Quadrant));
+
+        assert!(!states.offers_actions(&published));
+        assert!(!states.offers_actions(&plain));
+        assert!(
+            states
+                .plain_uploads(&[published, plain], &limits())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_declined_or_refused_file_keeps_its_button_outside_upload_all() {
+        let declined = file("a.jar", 10, None, Vec::new());
+        let refused = file("b.jar", 10, None, Vec::new());
+        let failed = file("c.jar", 10, None, Vec::new());
+        let mut states = FileStates::default();
+        states.set("a.jar", FileState::NeedsAgreement(LimitReason::Storage));
+        states.decline("a.jar");
+        states.set(
+            "b.jar",
+            FileState::Blocked(NotAdded::Refused(LimitReason::FileCount)),
+        );
+        states.set("c.jar", FileState::Failed("offline".into()));
+
+        assert_eq!(
+            *states.get("a.jar"),
+            FileState::Blocked(NotAdded::DeclinedExisting)
+        );
+        assert!(states.offers_actions(&declined));
+        assert!(states.offers_actions(&refused));
+        assert!(states.offers_actions(&failed));
+        assert_eq!(
+            states.plain_uploads(&[declined, refused, failed], &limits()),
+            ["c.jar"]
+        );
+    }
+
+    #[test]
+    fn a_late_cancel_does_not_undo_an_answer() {
+        let mut states = FileStates::default();
+        states.set("a.jar", FileState::Working);
+        states.decline("a.jar");
+        states.decline("idle.jar");
+
+        assert_eq!(*states.get("a.jar"), FileState::Working);
+        assert_eq!(*states.get("idle.jar"), FileState::Idle);
+    }
+
+    #[test]
+    fn questions_wait_for_nothing_to_run_and_come_one_at_a_time() {
+        let files = [
+            file("a.jar", 500, None, Vec::new()),
+            file("b.jar", 500, None, Vec::new()),
+            file("c.jar", 10, None, Vec::new()),
+        ];
+        let mut states = FileStates::default();
+        states.set("b.jar", FileState::NeedsAgreement(LimitReason::TooLarge));
+        states.set("a.jar", FileState::NeedsAgreement(LimitReason::Storage));
+        states.set("c.jar", FileState::Working);
+
+        assert!(states.any_working());
+        assert!(states.next_question(&files, states.any_working()).is_none());
+
+        states.set("c.jar", FileState::Added(ModSource::Quadrant));
+        let (asked, reason) = states.next_question(&files, false).unwrap();
+        assert_eq!(
+            (asked.file_name.as_str(), reason),
+            ("a.jar", LimitReason::Storage)
+        );
+
+        states.decline("a.jar");
+        let (asked, reason) = states.next_question(&files, false).unwrap();
+        assert_eq!(
+            (asked.file_name.as_str(), reason),
+            ("b.jar", LimitReason::TooLarge)
+        );
+    }
+
+    #[test]
+    fn files_the_pack_no_longer_lists_are_forgotten() {
+        let mut states = FileStates::default();
+        states.set("gone.jar", FileState::Added(ModSource::Quadrant));
+        states.set("kept.jar", FileState::Added(ModSource::Modrinth));
+        states.keep_listed(&[file("kept.jar", 10, None, Vec::new())]);
+
+        assert_eq!(*states.get("gone.jar"), FileState::Idle);
+        assert_eq!(
+            *states.get("kept.jar"),
+            FileState::Added(ModSource::Modrinth)
+        );
     }
 
     #[test]

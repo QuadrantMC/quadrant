@@ -84,6 +84,7 @@ impl UploadsSection {
             t("uploadedModDeleteText"),
             t("delete"),
             move |_, cx| section.update(cx, |section, cx| section.delete(id.clone(), cx)),
+            |_, _| {},
             window,
             cx,
         );

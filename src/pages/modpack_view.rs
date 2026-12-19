@@ -763,6 +763,7 @@ impl ModpackView {
 
     /// The Update button: checks every mod, or goes back to the list.
     pub fn toggle_updates(&mut self, cx: &mut Context<Self>) {
+        self.close_uploads(cx);
         if self.mode == Mode::Updates {
             self.mode = Mode::Mods;
             self.entrance.restart();
@@ -799,6 +800,7 @@ impl ModpackView {
     }
 
     pub fn toggle_identify(&mut self, cx: &mut Context<Self>) {
+        self.close_uploads(cx);
         if self.mode == Mode::Identify {
             self.mode = Mode::Mods;
             self.entrance.restart();
@@ -826,6 +828,7 @@ impl ModpackView {
     /// The upload button: opens the panel, or goes back to the list.
     pub fn toggle_uploads(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Uploads {
+            self.close_uploads(cx);
             self.mode = Mode::Mods;
             self.entrance.restart();
             cx.notify();
@@ -849,6 +852,16 @@ impl ModpackView {
         cx.notify();
     }
 
+    /// Leaving the upload panel closes it, as the desktop app unmounts it:
+    /// a batch stops after its file in flight.
+    fn close_uploads(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Uploads
+            && let Some((panel, _)) = &self.uploads
+        {
+            panel.update(cx, |panel, cx| panel.close(cx));
+        }
+    }
+
     /// Whether a change is running. The page that closed this view keeps it
     /// alive until the change ends, so its result is still reported.
     pub fn busy(&self, cx: &App) -> bool {
@@ -856,7 +869,7 @@ impl ModpackView {
             || self
                 .uploads
                 .as_ref()
-                .is_some_and(|(panel, _)| panel.read(cx).busy())
+                .is_some_and(|(panel, _)| panel.read(cx).working())
     }
 
     fn running_on(&self, id: &str) -> bool {
