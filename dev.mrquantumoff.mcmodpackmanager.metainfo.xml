@@ -49,6 +49,13 @@
 
   <releases>
 
+    <release date="2026-12-19" version="27.1.0-preview.4" type="development">
+      <description>
+        <p>Uploaded mods have their own page, opened from Account, where each file can be downloaded, linked to or deleted</p>
+        <p>Fixes live notifications, which stopped working because the connection crashed before it opened</p>
+      </description>
+    </release>
+
     <release date="2026-12-19" version="27.1.0-preview.3" type="development">
       <description>
         <p>Accounts with upload access can now upload mod files that Modrinth and CurseForge don't know to Quadrant, so shared and synced modpacks can include them</p>
