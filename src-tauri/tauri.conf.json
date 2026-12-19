@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Quadrant",
-  "version": "27.1.0-preview.1",
+  "version": "27.1.0-preview.2",
   "identifier": "dev.mrquantumoff.mcmodpackmanager",
   "build": {
     "beforeDevCommand": "bun dev",

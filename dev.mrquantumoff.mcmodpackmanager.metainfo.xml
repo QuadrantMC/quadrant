@@ -49,6 +49,12 @@
 
   <releases>
 
+    <release date="2026-12-19" version="27.1.0-preview.2" type="development">
+      <description>
+        <p>Identify unknown mods is now only offered for modpacks that hold mod files Quadrant doesn't know</p>
+      </description>
+    </release>
+
     <release date="2026-12-18" version="27.1.0-preview.1" type="development">
       <description>
         <p>You can now search across mods inside local, shared, and synced modpacks</p>
