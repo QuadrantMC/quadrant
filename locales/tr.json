@@ -376,6 +376,8 @@
   "uploadedModLinkCopied": "Bağlantı kopyalandı",
   "uploadedModDeleteTitle": "{{name}} silinsin mi?",
   "uploadedModDeleteText": "Bu dosyayı kullanan modpack'ler, başka biri de yüklemediyse onu artık indiremeyecek.",
+  "uploadedModAdminNsfw": "Bir Quadrant yöneticisi bu dosyayı yetişkin içeriği olarak işaretledi.",
+  "uploadedModAdminNotNsfw": "Bir Quadrant yöneticisi bu dosyanın yetişkin içeriği olmadığına karar verdi.",
   "uploadedModOutvotedNsfw": "Bu dosyayı yükleyenlerin en az yarısı onu etiketledi, bu yüzden yetişkin içeriği sayılıyor.",
   "uploadedModOutvotedNotNsfw": "Bu dosyayı yükleyenlerin çoğu onu etiketlemedi, bu yüzden yetişkin içeriği sayılmıyor.",
   "reviewUploadedWarning": "Bu dosyalar Quadrant'a başka biri tarafından yüklendi ve Modrinth veya CurseForge'da yayımlanmadı:"

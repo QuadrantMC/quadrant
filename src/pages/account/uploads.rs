@@ -164,8 +164,16 @@ impl UploadsSection {
     }
 }
 
-/// What to tell an owner whose tag the file's other uploaders outvoted.
-fn outvoted_key(upload: &ModUpload) -> Option<&'static str> {
+/// Who decided against or above the owner's own tag, if anyone did: an
+/// admin, or the majority of the file's uploaders.
+fn decision_key(upload: &ModUpload) -> Option<&'static str> {
+    if let Some(nsfw) = upload.nsfw_override {
+        return Some(if nsfw {
+            "uploadedModAdminNsfw"
+        } else {
+            "uploadedModAdminNotNsfw"
+        });
+    }
     match (upload.nsfw, upload.file_nsfw?) {
         (false, true) => Some("uploadedModOutvotedNsfw"),
         (true, false) => Some("uploadedModOutvotedNotNsfw"),
@@ -228,7 +236,7 @@ impl Render for UploadsSection {
                                         .child(describe_upload(upload)),
                                 )
                                 .child(self.render_tag(index, upload, cx))
-                                .when_some(outvoted_key(upload), |this, key| {
+                                .when_some(decision_key(upload), |this, key| {
                                     this.child(
                                         div()
                                             .mt_1()
@@ -339,6 +347,7 @@ mod tests {
             created_at: "not a date".into(),
             nsfw: false,
             file_nsfw: None,
+            nsfw_override: None,
             download_url: String::new(),
         }
     }
@@ -351,7 +360,7 @@ mod tests {
     #[test]
     fn only_an_outvoted_owner_is_told_so() {
         let told = |nsfw, file_nsfw| {
-            outvoted_key(&ModUpload {
+            decision_key(&ModUpload {
                 nsfw,
                 file_nsfw,
                 ..upload()
@@ -362,5 +371,20 @@ mod tests {
         assert_eq!(told(true, Some(true)), None);
         assert_eq!(told(false, Some(false)), None);
         assert_eq!(told(true, None), None);
+    }
+
+    #[test]
+    fn an_admins_decision_is_named_whatever_the_tag() {
+        for (nsfw_override, key) in [
+            (true, "uploadedModAdminNsfw"),
+            (false, "uploadedModAdminNotNsfw"),
+        ] {
+            let upload = ModUpload {
+                file_nsfw: Some(nsfw_override),
+                nsfw_override: Some(nsfw_override),
+                ..upload()
+            };
+            assert_eq!(decision_key(&upload), Some(key));
+        }
     }
 }

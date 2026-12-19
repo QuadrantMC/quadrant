@@ -1048,6 +1048,7 @@ mod tests {
             created_at: "2026-12-01T10:00:00Z".into(),
             nsfw: false,
             file_nsfw: None,
+            nsfw_override: None,
             download_url: "https://api.usequadrant.dev/a.jar".into(),
         }
     }
