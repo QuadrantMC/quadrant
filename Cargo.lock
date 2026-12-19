@@ -6049,8 +6049,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.0-preview.4"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=a7c6f713c07e1c8776bdb3ea0aa5310bb4875809#a7c6f713c07e1c8776bdb3ea0aa5310bb4875809"
+version = "27.1.0-preview.5"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=16a925d9f2fa8fe0531519ccd16d3060b1626b5d#16a925d9f2fa8fe0531519ccd16d3060b1626b5d"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6080,8 +6080,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.0-preview.4"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=a7c6f713c07e1c8776bdb3ea0aa5310bb4875809#a7c6f713c07e1c8776bdb3ea0aa5310bb4875809"
+version = "27.1.0-preview.5"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=16a925d9f2fa8fe0531519ccd16d3060b1626b5d#16a925d9f2fa8fe0531519ccd16d3060b1626b5d"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6109,7 +6109,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-native"
-version = "27.1.0-gpui-experimental.4"
+version = "27.1.0-gpui-experimental.5"
 dependencies = [
  "anyhow",
  "auto-launch",
