@@ -98,6 +98,18 @@ describe("filterMods", () => {
     expect(filterMods([sodium, iris, jei], "curseforge")).toEqual([]);
   });
 
+  it("does not match an uploaded mod by its hash", () => {
+    const uploaded = makeMod({
+      name: "Custom.jar",
+      id: "ab12".repeat(32),
+      source: ModSource.Quadrant,
+      slug: "",
+      description: "",
+    });
+    expect(filterMods([uploaded], "ab12")).toEqual([]);
+    expect(filterMods([uploaded], "custom")).toEqual([uploaded]);
+  });
+
   it("matchesModSearch handles empty tokens", () => {
     expect(matchesModSearch(sodium, [])).toBe(true);
   });

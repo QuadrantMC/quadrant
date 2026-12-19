@@ -1,6 +1,10 @@
 /** @format */
 
-import type { FetchedIdentifiedMod, IMod } from "./intefaces";
+import { type FetchedIdentifiedMod, type IMod, ModSource } from "./intefaces";
+
+type SearchableMod = Partial<
+  Pick<IMod, "name" | "slug" | "description" | "id" | "source">
+>;
 
 /** Splits a user query into normalized lowercase search tokens. */
 export function tokenizeModQuery(query: string): string[] {
@@ -12,9 +16,10 @@ export function tokenizeModQuery(query: string): string[] {
  * Returns whether every query token matches at least one searchable field of
  * `mod` (name, slug, description, or id). Deliberately excludes `source` so
  * queries like "mod" or "forge" don't match every Modrinth or CurseForge mod.
+ * An uploaded mod's id is its file's hash, which no one searches for.
  */
 export function matchesModSearch(
-  mod: Partial<Pick<IMod, "name" | "slug" | "description" | "id">>,
+  mod: SearchableMod,
   tokens: readonly string[],
 ): boolean {
   if (tokens.length === 0) {
@@ -24,7 +29,7 @@ export function matchesModSearch(
     (mod.name ?? "").toLowerCase(),
     (mod.slug ?? "").toLowerCase(),
     (mod.description ?? "").toLowerCase(),
-    (mod.id ?? "").toLowerCase(),
+    mod.source === ModSource.Quadrant ? "" : (mod.id ?? "").toLowerCase(),
   ];
   return tokens.every((token) =>
     fields.some((field) => field.includes(token)),
@@ -32,9 +37,7 @@ export function matchesModSearch(
 }
 
 /** Filters a list of mods by `query`, preserving their original order. */
-export function filterMods<
-  T extends Partial<Pick<IMod, "name" | "slug" | "description" | "id">>,
->(mods: readonly T[], query: string): T[] {
+export function filterMods<T extends SearchableMod>(mods: readonly T[], query: string): T[] {
   const tokens = tokenizeModQuery(query);
   if (tokens.length === 0) {
     return [...mods];
