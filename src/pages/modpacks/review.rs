@@ -15,7 +15,6 @@ use quadrant_core::{
     models::{InstalledMod, ModSource},
     modpacks::review_incoming_mods,
 };
-use quadrant_host::QuadrantHost;
 
 use crate::{i18n::t, theme};
 
@@ -59,18 +58,6 @@ impl Review {
 /// Whether a review of `mods` depends on whose uploads they are.
 pub fn has_uploaded_mods(mods: &[InstalledMod]) -> bool {
     mods.iter().any(|mod_| mod_.source == ModSource::Quadrant)
-}
-
-/// The SHA-512s of the signed-in account's uploads. Empty when signed out or
-/// when they can't be read, so a review then names every uploaded file.
-pub async fn own_upload_hashes(host: QuadrantHost) -> anyhow::Result<HashSet<String>> {
-    Ok(match host.get_mod_uploads().await {
-        Ok(uploads) => uploads.files.into_iter().map(|file| file.sha512).collect(),
-        Err(error) => {
-            log::info!("No uploads of this account to trust: {error:#}");
-            HashSet::new()
-        }
-    })
 }
 
 fn reviewed(installed: &InstalledMod) -> Reviewed {

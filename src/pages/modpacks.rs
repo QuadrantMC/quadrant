@@ -1057,7 +1057,8 @@ impl ModpacksPage {
             self.shared_entrance.restart();
             if review::has_uploaded_mods(&shared.modpack.mods) {
                 let modpack = shared.modpack.clone();
-                let task = Backend::global(cx).run(cx, review::own_upload_hashes);
+                let task = Backend::global(cx)
+                    .run(cx, |host| async move { Ok(host.own_upload_hashes().await) });
                 self.trusting = cx.spawn(async move |this, cx| {
                     let own_uploads = task.await.unwrap_or_default();
                     let _ = this.update(cx, |this, cx| {

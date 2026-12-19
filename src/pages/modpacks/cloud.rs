@@ -252,7 +252,8 @@ impl ModpacksPage {
             let review = Review::of(&modpack.mods, &HashSet::new());
             return self.decide_install(op, &name, review, window, cx);
         }
-        let task = Backend::global(cx).run(cx, review::own_upload_hashes);
+        let task =
+            Backend::global(cx).run(cx, |host| async move { Ok(host.own_upload_hashes().await) });
         cx.spawn_in(window, async move |this, cx| {
             let own_uploads = task.await.unwrap_or_default();
             let _ = this.update_in(cx, |this, window, cx| {
