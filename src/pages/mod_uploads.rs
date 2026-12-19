@@ -935,11 +935,11 @@ impl Render for UnknownModUploads {
                     .bg(p.control)
                     .text_sm()
                     .child(Icon::new(MdIcon::InfoOutline).size_5().flex_shrink_0())
-                    .child(format!(
+                    .child(div().flex_1().min_w_0().child(format!(
                         "{} {}",
                         t("uploadPublicNotice"),
                         t("uploadNsfwNotice")
-                    )),
+                    ))),
             )
             .when_some(self.refresh_failed.clone(), |this, message| {
                 this.child(div().text_sm().text_color(p.text_danger).child(message))
@@ -977,7 +977,12 @@ impl Render for UnknownModUploads {
                         .text_sm()
                         .text_color(p.warning_text)
                         .child(Icon::new(MdIcon::Warning).size_5().flex_shrink_0())
-                        .child(t("uploadProviderCheckFailed")),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(t("uploadProviderCheckFailed")),
+                        ),
                 )
             })
             .when(listing.unknown.files.is_empty(), |this| {
