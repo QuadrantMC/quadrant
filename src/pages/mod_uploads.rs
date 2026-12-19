@@ -37,9 +37,9 @@ use crate::{
 pub enum RowAction<'a> {
     /// Nothing: the file can't be uploaded at all.
     Blocked(&'a UploadBlocker),
-    /// Adding it from the providers that publish this exact file, or
-    /// uploading it anyway once the user confirms. There is nothing to add
-    /// from a provider whose author bars other apps from downloading it.
+    /// Adding it from the providers that publish this exact file, which is
+    /// why it can't be uploaded. There is nothing to add from a provider
+    /// whose author bars other apps from downloading it.
     Published(&'a [InstalledMod]),
     /// Larger than the account may upload, so only a copy someone else
     /// keeps can be used.
@@ -223,14 +223,13 @@ pub fn provider_names<'a>(sources: impl IntoIterator<Item = &'a ModSource>) -> S
     names.join(", ")
 }
 
-/// Why a published file shouldn't just be uploaded: the text of `addable_key`
-/// when it can be added from its provider.
-fn describe_published(file: &UnknownModFile, addable_key: &str) -> SharedString {
+/// Why a published file can't be uploaded.
+fn describe_published(file: &UnknownModFile) -> SharedString {
     let (key, providers) = if file.matches.is_empty() {
         ("uploadPublishedNotAddable", provider_names(&file.barred_on))
     } else {
         let sources = file.matches.iter().map(|found| &found.source);
-        (addable_key, provider_names(sources))
+        ("uploadPublishedOn", provider_names(sources))
     };
     t_with(key, &[("providers", &providers)])
 }
@@ -637,32 +636,6 @@ impl UnknownModUploads {
         );
     }
 
-    fn confirm_upload_published(
-        &mut self,
-        file: &UnknownModFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = cx.entity();
-        let file_name = file.file_name.clone();
-        confirm(
-            t_with("uploadAnywayTitle", &[("name", &file_name)]),
-            describe_published(file, "uploadAnywayText"),
-            t("uploadAnyway"),
-            move |window, cx| {
-                panel.update(cx, |panel, cx| {
-                    let action = FileAction::Upload {
-                        reference_existing: false,
-                    };
-                    panel.run(file_name.clone(), action, window, cx);
-                });
-            },
-            |_, _| {},
-            window,
-            cx,
-        );
-    }
-
     fn render_buttons(
         &self,
         index: usize,
@@ -693,46 +666,29 @@ impl UnknownModUploads {
         };
         match action {
             RowAction::Blocked(_) => Vec::new(),
-            RowAction::Published(matches) => {
-                let mut buttons: Vec<AnyElement> = matches
-                    .iter()
-                    .enumerate()
-                    .map(|(which, found)| {
-                        let (file_name, found) = (file.file_name.clone(), found.clone());
-                        button(
-                            ("add-from", index * 8 + which),
-                            Tone::Primary,
-                            t_with(
-                                "uploadAddFrom",
-                                &[("provider", provider_name(&found.source))],
-                            ),
-                            None,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let action = FileAction::AddFrom(Box::new(found.clone()));
-                            this.run(file_name.clone(), action, window, cx)
-                        }))
-                        .into_any_element()
-                    })
-                    .collect();
-                let file = file.clone();
-                buttons.push(
+            RowAction::Published(matches) => matches
+                .iter()
+                .enumerate()
+                .map(|(which, found)| {
+                    let (file_name, found) = (file.file_name.clone(), found.clone());
                     button(
-                        ("upload-anyway", index),
-                        Tone::Control,
-                        t("uploadAnyway"),
+                        ("add-from", index * 8 + which),
+                        Tone::Primary,
+                        t_with(
+                            "uploadAddFrom",
+                            &[("provider", provider_name(&found.source))],
+                        ),
                         None,
                         cx,
                     )
-                    .debug_selector(|| format!("upload-anyway-{index}"))
+                    .debug_selector(|| format!("add-from-{index}-{which}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm_upload_published(&file, window, cx)
+                        let action = FileAction::AddFrom(Box::new(found.clone()));
+                        this.run(file_name.clone(), action, window, cx)
                     }))
-                    .into_any_element(),
-                );
-                buttons
-            }
+                    .into_any_element()
+                })
+                .collect(),
             RowAction::UseExisting => vec![upload(
                 "use-existing",
                 Tone::Control,
@@ -825,9 +781,7 @@ impl UnknownModUploads {
                 (_, RowAction::Blocked(blocker)) => {
                     this.child(text(p.text_muted, describe_blocker(blocker)))
                 }
-                (_, RowAction::Published(_)) => {
-                    this.child(warning(describe_published(file, "uploadPublishedOn")))
-                }
+                (_, RowAction::Published(_)) => this.child(warning(describe_published(file))),
                 (_, RowAction::UseExisting) => {
                     this.child(text(p.text_muted, t("uploadOverLimitTooLarge")))
                 }
@@ -1243,7 +1197,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_its_author_bars_apps_from_is_only_uploaded_after_a_warning() {
+    fn a_file_its_author_bars_apps_from_offers_nothing() {
         let barred = UnknownModFile {
             barred_on: vec![ModSource::CurseForge],
             ..file("barred.jar", 10, None, Vec::new())
@@ -1257,7 +1211,7 @@ mod tests {
                 .plain_uploads(std::slice::from_ref(&barred), &limits())
                 .is_empty()
         );
-        let warning = describe_published(&barred, "uploadPublishedOn");
+        let warning = describe_published(&barred);
         let expected = t_with("uploadPublishedNotAddable", &[("providers", "CurseForge")]);
         assert_eq!(warning, expected);
     }
@@ -1419,7 +1373,7 @@ mod tests {
             });
             cx.run_until_parked();
             let [row, name, warning, button] =
-                ["file-0", "file-name-0", "file-warning-0", "upload-anyway-0"]
+                ["file-0", "file-name-0", "file-warning-0", "add-from-0-1"]
                     .map(|part| cx.debug_bounds(part).expect(part));
             assert!(name.size.width >= px(240.), "{locale:?} {page}: {name:?}");
             for part in [name, warning, button] {
