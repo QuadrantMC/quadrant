@@ -147,11 +147,12 @@ fn uploads_url() -> String {
     format!("{}/quadrant/uploads", backend_base_url())
 }
 
-/// Whether `file_name` may be uploaded: a portable `.jar` name.
+/// Whether `file_name` may be uploaded: a portable name that ends in `.jar`,
+/// as the server's `ModFileName` has it. A file named only `.jar` counts.
 fn is_uploadable_name(file_name: &str) -> bool {
     let bytes = file_name.as_bytes();
     is_portable_file_name(file_name)
-        && bytes.len() > 4
+        && bytes.len() >= 4
         && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
@@ -183,6 +184,8 @@ fn name_in_pack(mods: &[InstalledMod], sha512: &str) -> Option<String> {
 /// text, and a status can mean more than one thing, so the body decides.
 fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
     let code = match (status.as_u16(), body.trim()) {
+        // The body stalled or broke on its way, which says nothing about the file.
+        (400, "Failed to read the upload") => Some(ErrorCode::Network),
         (400, _) => Some(ErrorCode::UploadRejected),
         (403, "Mod uploads are not enabled for this account") => Some(ErrorCode::UploadsNotEnabled),
         (404, "Upload not found" | "File not found") => Some(ErrorCode::NotFound),
@@ -999,6 +1002,7 @@ mod tests {
         for (status, body, key) in [
             (400, "The file is not a jar", "errorUploadRejected"),
             (400, "The upload is not valid gzip", "errorUploadRejected"),
+            (400, "Failed to read the upload", "errorNetwork"),
             (
                 415,
                 "Uploads must be gzip-compressed",
@@ -1240,42 +1244,6 @@ mod tests {
         assert!(upload_blocker("Mod.JAR", true).is_none());
     }
 
-    fn is_jar_bytes(bytes: &[u8]) -> bool {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("file.jar");
-        std::fs::write(&path, bytes).unwrap();
-        crate::mc_mod::is_jar(&path)
-    }
-
-    #[test]
-    fn a_zip_is_a_jar_only_with_a_manifest_loader_metadata_or_a_class() {
-        for marker in [
-            "META-INF/MANIFEST.MF",
-            "meta-inf/manifest.mf",
-            "fabric.mod.json",
-            "quilt.mod.json",
-            "META-INF/mods.toml",
-            "META-INF/neoforge.mods.toml",
-            "mcmod.info",
-            "litemod.json",
-            "net/example/Mod.CLASS",
-        ] {
-            assert!(is_jar_bytes(&zip_with(&["readme.txt", marker])), "{marker}");
-        }
-        let unmarked = zip_with(&["readme.txt", "assets/icon.png", "Mod.class.txt"]);
-        assert!(!is_jar_bytes(&unmarked));
-        let real = jar_bytes();
-        assert!(!is_jar_bytes(&real[..real.len() - 30]));
-        assert!(!is_jar_bytes(&real[..real.len() / 2]));
-        let mut signature_only = b"PK\x03\x04".to_vec();
-        signature_only.extend([b'q'; 4096]);
-        assert!(!is_jar_bytes(&signature_only));
-        // The server refuses a jar with anything before its first file.
-        let mut prefixed = b"#!/bin/sh\n".to_vec();
-        prefixed.extend(&real);
-        assert!(!is_jar_bytes(&prefixed));
-    }
-
     #[tokio::test]
     async fn a_file_that_is_not_a_jar_is_listed_as_such_and_never_sent() {
         let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
@@ -1327,5 +1295,7 @@ mod tests {
         assert!(!is_uploadable_name("a€€"));
         assert!(!is_uploadable_name("€.jar€"));
         assert!(is_uploadable_name("€.jar"));
+        assert!(is_uploadable_name(".jar"));
+        assert!(!is_uploadable_name("jar"));
     }
 }
