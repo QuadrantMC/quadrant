@@ -24,8 +24,9 @@ use quadrant_core::{
             oauth2_login, read_notification, revoke_session, try_refresh_token,
         },
         mod_uploads::{
-            self, ModUploads, NsfwFiles, UnknownModFiles, UploadDownloads, UploadOutcome,
-            delete_mod_upload, get_mod_uploads, list_unknown_mods, upload_unknown_mod,
+            self, ModUpload, ModUploads, NsfwFiles, UnknownModFiles, UploadDownloads,
+            UploadOutcome, delete_mod_upload, get_mod_uploads, list_unknown_mods,
+            upload_unknown_mod,
         },
         quadrant_settings_sync::{self, SettingsPull},
         quadrant_share::{
@@ -1476,6 +1477,19 @@ impl QuadrantHost {
         .await
     }
 
+    /// Tags or untags one of the account's uploads as adult content.
+    pub async fn tag_mod_upload(&self, id: String, nsfw: bool) -> Result<ModUpload> {
+        mod_uploads::tag_mod_upload(
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+            &id,
+            nsfw,
+        )
+        .await
+    }
+
     pub async fn upload_unknown_mod(
         &self,
         modpack: String,
@@ -1639,6 +1653,7 @@ impl QuadrantHost {
             "list_unknown_mods",
             "get_mod_uploads",
             "delete_mod_upload",
+            "tag_mod_upload",
             "mod_upload_link",
             "is_store_build",
             "upload_unknown_mod",
@@ -1931,6 +1946,10 @@ impl QuadrantHost {
                 let args: IdArgs = from_value(payload)?;
                 self.delete_mod_upload(args.id).await?;
                 Ok(Value::Null)
+            }
+            "tag_mod_upload" => {
+                let args: TagModUploadArgs = from_value(payload)?;
+                to_value(self.tag_mod_upload(args.id, args.nsfw).await?)
             }
             "upload_unknown_mod" => {
                 let args: UploadUnknownModArgs = from_value(payload)?;
@@ -2951,6 +2970,12 @@ struct DeleteContentArgs {
 #[derive(Deserialize)]
 struct ModpackOnlyArgs {
     modpack: String,
+}
+
+#[derive(Deserialize)]
+struct TagModUploadArgs {
+    id: String,
+    nsfw: bool,
 }
 
 #[derive(Deserialize)]

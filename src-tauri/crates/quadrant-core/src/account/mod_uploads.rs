@@ -48,6 +48,10 @@ pub struct ModUpload {
     /// Whether the account tagged the file as adult content.
     #[serde(default)]
     pub nsfw: bool,
+    /// Whether the file counts as adult content, which the majority of the
+    /// accounts that uploaded it decides. Only listings and tag changes say.
+    #[serde(default)]
+    pub file_nsfw: Option<bool>,
     pub download_url: String,
 }
 
@@ -309,6 +313,34 @@ pub async fn delete_mod_upload(
     }
     let body = response.text().await?;
     Err(request_error(status, &body))
+}
+
+/// Tags or untags one of the account's uploads as adult content.
+pub async fn tag_mod_upload(
+    secret_store: &impl SecretStore,
+    user_agent: &str,
+    client_id: &str,
+    client_secret: &str,
+    id: &str,
+    nsfw: bool,
+) -> Result<ModUpload> {
+    let url = format!("{}/{}", uploads_url(), urlencoding::encode(id));
+    let response = send_with_token_refresh(
+        secret_store,
+        user_agent,
+        client_id,
+        client_secret,
+        |token| {
+            crate::account::account_http_client()
+                .patch(&url)
+                .header("User-Agent", user_agent)
+                .bearer_auth(token)
+                .json(&serde_json::json!({ "nsfw": nsfw }))
+                .send()
+        },
+    )
+    .await?;
+    read_json(response).await
 }
 
 #[derive(Deserialize)]
@@ -1246,6 +1278,40 @@ mod tests {
             crate::error::user_facing(error).to_string(),
             "errorNotFound"
         );
+    }
+
+    #[tokio::test]
+    async fn changing_a_tag_reports_what_the_uploaders_decided() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = start_server();
+        server.mock(|when, then| {
+            when.method("PATCH")
+                .path("/quadrant/uploads/upload-1")
+                .json_body(serde_json::json!({ "nsfw": false }));
+            then.status(200).json_body(serde_json::json!({
+                "id": "upload-1",
+                "sha512": jar_sha512(),
+                "size": 3,
+                "file_name": "Mine.jar",
+                "created_at": "2026-12-18T10:00:00Z",
+                "nsfw": false,
+                "file_nsfw": true,
+                "download_url": download_url(&server),
+            }));
+        });
+
+        let upload = tag_mod_upload(
+            &signed_in(),
+            "test-agent",
+            "id",
+            "secret",
+            "upload-1",
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!((upload.nsfw, upload.file_nsfw), (false, Some(true)));
     }
 
     #[tokio::test]

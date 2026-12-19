@@ -287,7 +287,7 @@
   "uploadUnknownMods": "Upload unknown mods",
   "uploadPublicNotice": "Anyone who has the link can download a file you upload. Uploaded files are included when you share or sync this modpack.",
   "uploadNsfw": "Adult content (NSFW)",
-  "uploadNsfwNotice": "Tag files with adult content before you upload them. Only signed-in users can download tagged files. The Microsoft Store version of Quadrant can't download them unless they're your own, which is a Microsoft Store limitation.",
+  "uploadNsfwNotice": "Tag files with adult content before you upload them. You can change the tag later under \"Uploaded mods\". Only signed-in users can download tagged files. The Microsoft Store version of Quadrant can't download them unless they're your own, which is a Microsoft Store limitation.",
   "uploadUsage": "{{files}} of {{maxFiles}} files · {{size}} of {{maxSize}} used · up to {{maxFileSize}} per file",
   "uploadAll": "Upload all ({{amount}})",
   "uploadAllProgress": "Uploading {{current}} of {{total}}",
@@ -326,5 +326,7 @@
   "uploadedModLinkCopied": "Link copied",
   "uploadedModDeleteTitle": "Delete {{name}}?",
   "uploadedModDeleteText": "Modpacks that use this file won't be able to download it anymore, unless someone else uploaded it too.",
+  "uploadedModOutvotedNsfw": "At least half of the people who uploaded this file tagged it, so it's treated as adult content.",
+  "uploadedModOutvotedNotNsfw": "Most people who uploaded this file didn't tag it, so it isn't treated as adult content.",
   "reviewUploadedWarning": "These files were uploaded to Quadrant by someone else and are not published on Modrinth or CurseForge:"
 }

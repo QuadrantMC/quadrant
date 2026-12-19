@@ -287,7 +287,7 @@
   "uploadUnknownMods": "Bilinmeyen modları yükle",
   "uploadPublicNotice": "Bağlantıya sahip olan herkes yüklediğin bir dosyayı indirebilir. Yüklenen dosyalar, bu modpack'i paylaştığında veya eşitlediğinde dahil edilir.",
   "uploadNsfw": "Yetişkin içeriği (NSFW)",
-  "uploadNsfwNotice": "Yetişkin içeriği barındıran dosyaları yüklemeden önce etiketle. Etiketli dosyaları yalnızca giriş yapmış kullanıcılar indirebilir. Quadrant'ın Microsoft Store sürümü, kendi yüklemelerin dışında bunları indiremez. Bu bir Microsoft Store sınırlamasıdır.",
+  "uploadNsfwNotice": "Yetişkin içeriği barındıran dosyaları yüklemeden önce etiketle. Etiketi daha sonra \"Yüklenen modlar\" bölümünden değiştirebilirsin. Etiketli dosyaları yalnızca giriş yapmış kullanıcılar indirebilir. Quadrant'ın Microsoft Store sürümü, kendi yüklemelerin dışında bunları indiremez. Bu bir Microsoft Store sınırlamasıdır.",
   "uploadUsage": "{{files}} / {{maxFiles}} dosya · {{size}} / {{maxSize}} kullanıldı · dosya başına en fazla {{maxFileSize}}",
   "uploadAll": "Tümünü yükle ({{amount}})",
   "uploadAllProgress": "Yükleniyor: {{current}} / {{total}}",
@@ -326,5 +326,7 @@
   "uploadedModLinkCopied": "Bağlantı kopyalandı",
   "uploadedModDeleteTitle": "{{name}} silinsin mi?",
   "uploadedModDeleteText": "Bu dosyayı kullanan modpack'ler, başka biri de yüklemediyse onu artık indiremeyecek.",
+  "uploadedModOutvotedNsfw": "Bu dosyayı yükleyenlerin en az yarısı onu etiketledi, bu yüzden yetişkin içeriği sayılıyor.",
+  "uploadedModOutvotedNotNsfw": "Bu dosyayı yükleyenlerin çoğu onu etiketlemedi, bu yüzden yetişkin içeriği sayılmıyor.",
   "reviewUploadedWarning": "Bu dosyalar Quadrant'a başka biri tarafından yüklendi ve Modrinth veya CurseForge'da yayımlanmadı:"
 }

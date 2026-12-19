@@ -12,6 +12,7 @@ import {
   LocalMod,
   LocalModpack,
   MinecraftVersion,
+  ModUpload,
   ModUploads,
   ModLoader,
   ModSource,
@@ -437,6 +438,14 @@ export async function getModUploads(): Promise<ModUploads> {
 
 export async function deleteModUpload(id: string) {
   await invoke("delete_mod_upload", { id });
+}
+
+/** Tags or untags one of the account's uploads as adult content. */
+export async function tagModUpload(
+  id: string,
+  nsfw: boolean,
+): Promise<ModUpload> {
+  return await invoke<ModUpload>("tag_mod_upload", { id, nsfw });
 }
 
 /** A short-lived link to one of the account's own uploads. */

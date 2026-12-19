@@ -309,6 +309,8 @@ export interface ModUpload {
   created_at: string;
   /** Left out by servers from before the tag. */
   nsfw?: boolean;
+  /** Whether the majority of the file's uploaders tagged it. */
+  file_nsfw?: boolean | null;
   download_url: string;
 }
 

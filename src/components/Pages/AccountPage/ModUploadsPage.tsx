@@ -12,6 +12,7 @@ import {
   getModUploads,
   modUploadLink,
   openIn,
+  tagModUpload,
 } from "../../../tools";
 import { useReportError } from "../../../useReportError";
 import { useReportSuccess } from "../../../useReportSuccess";
@@ -28,6 +29,7 @@ export default function ModUploadsPage() {
   const reportSuccess = useReportSuccess();
   const [uploads, setUploads] = useState<ModUploads | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
+  const [tagging, setTagging] = useState<string[]>([]);
   const [toDelete, setToDelete] = useState<ModUpload | null>(null);
 
   useEffect(() => {
@@ -68,6 +70,25 @@ export default function ModUploadsPage() {
     } catch (error) {
       reportError(error);
     }
+  };
+
+  const tag = async (file: ModUpload, nsfw: boolean) => {
+    setTagging((current) => [...current, file.id]);
+    try {
+      const tagged = await tagModUpload(file.id, nsfw);
+      setUploads(
+        (current) =>
+          current && {
+            ...current,
+            files: current.files.map((each) =>
+              each.id === tagged.id ? tagged : each,
+            ),
+          },
+      );
+    } catch (error) {
+      reportError(error);
+    }
+    setTagging((current) => current.filter((id) => id !== file.id));
   };
 
   const download = async (file: ModUpload) => {
@@ -120,8 +141,29 @@ export default function ModUploadsPage() {
                       <p className="text-xs text-slate-400">
                         {formatSize(file.size)} ·{" "}
                         {formatDate(Date.parse(file.created_at))}
-                        {file.nsfw && <> · {t("uploadNsfw")}</>}
                       </p>
+                      <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={file.nsfw ?? false}
+                          disabled={tagging.includes(file.id)}
+                          onChange={(event) =>
+                            void tag(file, event.target.checked)
+                          }
+                          className="size-5 accent-emerald-600"
+                        />
+                        {t("uploadNsfw")}
+                      </label>
+                      {typeof file.file_nsfw === "boolean" &&
+                        file.file_nsfw !== (file.nsfw ?? false) && (
+                          <p className="mt-1 text-xs text-slate-400">
+                            {t(
+                              file.file_nsfw
+                                ? "uploadedModOutvotedNsfw"
+                                : "uploadedModOutvotedNotNsfw",
+                            )}
+                          </p>
+                        )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button

@@ -432,6 +432,7 @@ Important types:
 - `list_unknown_mods`
 - `get_mod_uploads`
 - `delete_mod_upload`
+- `tag_mod_upload`
 - `lookup_upload`
 - `upload_unknown_mod`
 - `own_upload_hashes`
