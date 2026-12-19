@@ -3,11 +3,11 @@
 //! accounts that may upload see it. The host decides what an upload does
 //! (`upload_unknown_mod`'s outcome); this module shows it.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+    AnyElement, App, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
@@ -241,8 +241,9 @@ pub fn usage_line(uploads: &ModUploads) -> SharedString {
 }
 
 /// The desktop app's `ConfirmDialog`: a question before an action that
-/// can't be undone, its red confirm button beside Cancel. `on_cancel` runs
-/// for Cancel, Escape and a press outside the dialog.
+/// can't be undone, its red confirm button beside Cancel. Enter confirms,
+/// unless Cancel has the focus. `on_cancel` runs for Cancel, Escape and a
+/// press outside the dialog.
 pub fn confirm(
     title: SharedString,
     message: SharedString,
@@ -252,16 +253,38 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let on_confirm = std::rc::Rc::new(on_confirm);
-    let on_cancel = std::rc::Rc::new(on_cancel);
+    let confirm = Rc::new(move |window: &mut Window, cx: &mut App| {
+        window.close_dialog(cx);
+        on_confirm(window, cx);
+    });
+    let on_cancel = Rc::new(on_cancel);
+    let cancel = {
+        let on_cancel = on_cancel.clone();
+        Rc::new(move |window: &mut Window, cx: &mut App| {
+            window.close_dialog(cx);
+            on_cancel(window, cx);
+        })
+    };
+    let cancel_focus = cx.focus_handle();
     window.open_dialog(cx, move |dialog, _, cx| {
-        let on_confirm = on_confirm.clone();
-        let cancel_pressed = on_cancel.clone();
+        let (confirm_entered, confirm_pressed) = (confirm.clone(), confirm.clone());
+        let (cancel_entered, cancel_pressed) = (cancel.clone(), cancel.clone());
         let dismissed = on_cancel.clone();
+        let focus = cancel_focus.clone();
         theme::dialog_surface(dialog)
             .w(px(560.))
             .title(theme::dialog_title(title.clone()))
             .child(message.clone())
+            // Enter, whichever button has the focus. `true` would go on to
+            // `on_close`, the cancel.
+            .on_ok(move |_, window, cx| {
+                if focus.is_focused(window) {
+                    cancel_entered(window, cx);
+                } else {
+                    confirm_entered(window, cx);
+                }
+                false
+            })
             .on_close(move |_, window, cx| dismissed(window, cx))
             .footer(
                 DialogFooter::new()
@@ -270,18 +293,13 @@ pub fn confirm(
                         theme::pill_button("confirm", Tone::Alert, confirm_label.clone(), None, cx)
                             .debug_selector(|| "confirm".into())
                             .flex_1()
-                            .on_click(move |_: &ClickEvent, window, cx| {
-                                window.close_dialog(cx);
-                                on_confirm(window, cx);
-                            }),
+                            .on_click(move |_, window, cx| confirm_pressed(window, cx)),
                     )
                     .child(
                         theme::cancel_button("cancel", t("cancel"), cx)
+                            .track_focus(&cancel_focus)
                             .flex_1()
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                cancel_pressed(window, cx);
-                            }),
+                            .on_click(move |_, window, cx| cancel_pressed(window, cx)),
                     ),
             )
     });
@@ -1248,6 +1266,48 @@ mod tests {
         )
         .unwrap();
         crate::test_app::open(dir, cx, |_, cx| UnknownModUploads::new("Pack".into(), cx))
+    }
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn enter_confirms_unless_cancel_has_the_focus(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        for (keys, answer) in [
+            ("enter", "confirmed"),
+            ("tab enter", "confirmed"),
+            ("tab tab enter", "cancelled"),
+            ("escape", "cancelled"),
+        ] {
+            let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
+            cx.update(|window, cx| {
+                window.activate_window();
+                let (confirmed, cancelled) = (answers.clone(), answers.clone());
+                confirm(
+                    "Delete?".into(),
+                    "For good.".into(),
+                    "Delete".into(),
+                    move |_, _| confirmed.borrow_mut().push("confirmed"),
+                    move |_, _| cancelled.borrow_mut().push("cancelled"),
+                    window,
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            for key in keys.split(' ') {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            assert_eq!(*answers.borrow(), [answer], "{keys}");
+            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        }
     }
 
     #[cfg(target_os = "linux")]
