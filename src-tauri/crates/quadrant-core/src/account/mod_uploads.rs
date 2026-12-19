@@ -1116,6 +1116,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_jar_that_changes_during_its_upload_is_not_added() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = start_server();
+        mock_uploads(&server, (0, 0), 52428800);
+        let pack = pack_with_jar();
+        let jar_path = modpack_path(&pack.mc_folder, "alpha").join(FILE_NAME);
+        server.mock(|when, then| {
+            when.method(PUT).is_true(move |_| {
+                std::fs::write(&jar_path, b"PK\x03\x04edited while uploading").unwrap();
+                true
+            });
+            then.status(201).json_body(upload_json(&server));
+        });
+
+        let error = pack.upload(&signed_in(), false).await.unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorUploadFileChanged"
+        );
+        assert!(pack.manifest().mods.is_empty());
+    }
+
+    #[tokio::test]
     async fn the_same_bytes_under_another_name_are_not_sent_again() {
         let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
         let server = start_server();

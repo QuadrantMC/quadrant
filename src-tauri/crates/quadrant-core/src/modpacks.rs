@@ -766,7 +766,16 @@ pub async fn register_mod(
         .map(|file_name| modpack_folder.join(file_name))
         .filter(|path| path.is_file());
     if let Some(path) = installed_file {
-        mod_.sha512 = Some(tokio::task::spawn_blocking(move || file_sha512(&path)).await??);
+        let sha512 = tokio::task::spawn_blocking(move || file_sha512(&path)).await??;
+        // An uploaded file is named by its hash, so an entry whose file no
+        // longer hashes to its id would install something else than the jar
+        // the server keeps.
+        if mod_.source == ModSource::Quadrant && sha512 != mod_.id {
+            return Err(anyhow::Error::from(
+                crate::error::ErrorCode::UploadFileChanged,
+            ));
+        }
+        mod_.sha512 = Some(sha512);
     }
 
     let _lock = lock_manifests(mc_folder)?;
