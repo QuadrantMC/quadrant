@@ -11,7 +11,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui::{
@@ -47,16 +47,6 @@ const PACKAGE: &str = "quadrant-native";
 /// Debug builds only: an update server to ask instead of Quadrant's, for
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
-
-/// How many times the wait after a failed download doubles at most: five
-/// minutes become a little over five hours.
-const MAX_DOUBLINGS: u32 = 6;
-
-/// How long the timer leaves a release alone after `failures` downloads in a
-/// row came to nothing. Each starts from zero and takes the whole installer.
-fn retry_after(failures: u32) -> Duration {
-    updates::RECHECK_EVERY * 2_u32.pow(failures.min(MAX_DOUBLINGS))
-}
 
 /// What the title bar shows. Checking and failures show nothing, as in the
 /// desktop app; they are logged.
@@ -251,7 +241,7 @@ impl Updater {
                 let downloaded = matches!(this.status, Status::Downloading(_));
                 if result.is_err() && downloaded {
                     this.failed_downloads += 1;
-                    let wait = retry_after(this.failed_downloads);
+                    let wait = updates::recheck_after(this.failed_downloads);
                     this.retry_at = Some(cx.background_executor().now() + wait);
                 } else if result.is_ok() {
                     this.forget_failures();
@@ -509,13 +499,6 @@ mod tests {
         assert!(Status::Downloading(0.4).restarts_on_channel_change());
         assert!(Status::Ready(update()).restarts_on_channel_change());
         assert!(!Status::Installing(update()).restarts_on_channel_change());
-    }
-
-    #[test]
-    fn each_failed_download_doubles_the_wait_up_to_a_limit() {
-        let minutes = |failures| retry_after(failures).as_secs() / 60;
-        assert_eq!([1, 2, 3].map(minutes), [10, 20, 40]);
-        assert_eq!(minutes(60), minutes(MAX_DOUBLINGS));
     }
 
     /// Serves a newer release whose installer breaks off half way, and counts

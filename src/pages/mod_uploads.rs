@@ -38,7 +38,8 @@ pub enum RowAction<'a> {
     /// Nothing: the file can't be uploaded at all.
     Blocked(&'a UploadBlocker),
     /// Adding it from the providers that publish this exact file, or
-    /// uploading it anyway once the user confirms.
+    /// uploading it anyway once the user confirms. There is nothing to add
+    /// from a provider whose author bars other apps from downloading it.
     Published(&'a [InstalledMod]),
     /// Larger than the account may upload, so only a copy someone else
     /// keeps can be used.
@@ -49,7 +50,7 @@ pub enum RowAction<'a> {
 pub fn row_action<'a>(file: &'a UnknownModFile, limits: &UploadLimits) -> RowAction<'a> {
     if let Some(blocker) = &file.blocker {
         RowAction::Blocked(blocker)
-    } else if !file.matches.is_empty() {
+    } else if !file.matches.is_empty() || !file.barred_on.is_empty() {
         RowAction::Published(&file.matches)
     } else if file.size > limits.max_file_size {
         RowAction::UseExisting
@@ -211,15 +212,27 @@ fn provider_name(source: &ModSource) -> &'static str {
 }
 
 /// "Modrinth, CurseForge": each provider that publishes a file, once.
-pub fn provider_names(matches: &[InstalledMod]) -> String {
+pub fn provider_names<'a>(sources: impl IntoIterator<Item = &'a ModSource>) -> String {
     let mut names: Vec<&str> = Vec::new();
-    for found in matches {
-        let name = provider_name(&found.source);
+    for source in sources {
+        let name = provider_name(source);
         if !names.contains(&name) {
             names.push(name);
         }
     }
     names.join(", ")
+}
+
+/// Why a published file shouldn't just be uploaded: the text of `addable_key`
+/// when it can be added from its provider.
+fn describe_published(file: &UnknownModFile, addable_key: &str) -> SharedString {
+    let (key, providers) = if file.matches.is_empty() {
+        ("uploadPublishedNotAddable", provider_names(&file.barred_on))
+    } else {
+        let sources = file.matches.iter().map(|found| &found.source);
+        (addable_key, provider_names(sources))
+    };
+    t_with(key, &[("providers", &providers)])
 }
 
 /// "2 of 20 files · 3MB of 100MB used · up to 50MB per file".
@@ -632,10 +645,9 @@ impl UnknownModUploads {
     ) {
         let panel = cx.entity();
         let file_name = file.file_name.clone();
-        let providers = provider_names(&file.matches);
         confirm(
             t_with("uploadAnywayTitle", &[("name", &file_name)]),
-            t_with("uploadAnywayText", &[("providers", &providers)]),
+            describe_published(file, "uploadAnywayText"),
             t("uploadAnyway"),
             move |window, cx| {
                 panel.update(cx, |panel, cx| {
@@ -813,10 +825,9 @@ impl UnknownModUploads {
                 (_, RowAction::Blocked(blocker)) => {
                     this.child(text(p.text_muted, describe_blocker(blocker)))
                 }
-                (_, RowAction::Published(matches)) => this.child(warning(t_with(
-                    "uploadPublishedOn",
-                    &[("providers", &provider_names(matches))],
-                ))),
+                (_, RowAction::Published(_)) => {
+                    this.child(warning(describe_published(file, "uploadPublishedOn")))
+                }
                 (_, RowAction::UseExisting) => {
                     this.child(text(p.text_muted, t("uploadOverLimitTooLarge")))
                 }
@@ -974,6 +985,7 @@ mod tests {
             sha512: format!("{name}-hash"),
             blocker,
             matches,
+            barred_on: Vec::new(),
         }
     }
 
@@ -1226,7 +1238,28 @@ mod tests {
             found(ModSource::CurseForge),
             found(ModSource::Modrinth),
         ];
-        assert_eq!(provider_names(&matches), "Modrinth, CurseForge");
+        let sources = matches.iter().map(|found| &found.source);
+        assert_eq!(provider_names(sources), "Modrinth, CurseForge");
+    }
+
+    #[test]
+    fn a_file_its_author_bars_apps_from_is_only_uploaded_after_a_warning() {
+        let barred = UnknownModFile {
+            barred_on: vec![ModSource::CurseForge],
+            ..file("barred.jar", 10, None, Vec::new())
+        };
+        assert!(matches!(
+            row_action(&barred, &limits()),
+            RowAction::Published([])
+        ));
+        assert!(
+            FileStates::default()
+                .plain_uploads(std::slice::from_ref(&barred), &limits())
+                .is_empty()
+        );
+        let warning = describe_published(&barred, "uploadPublishedOn");
+        let expected = t_with("uploadPublishedNotAddable", &[("providers", "CurseForge")]);
+        assert_eq!(warning, expected);
     }
 
     /// Shows `files` in an open panel, as a listing would.
