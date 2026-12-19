@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 13 December 2026
+**Effective date:** 19 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -10,7 +10,7 @@ This policy explains what information Quadrant collects, why, how long it is kep
 
 - the **Quadrant** desktop app and **Quadrant-Native**, together with the `quadrantmc` command-line tool (the "app");
 - **Quadrant ID** accounts and the account pages at [mrquantumoff.dev/account](https://mrquantumoff.dev/account);
-- the Quadrant API at `api.usequadrant.dev`, including Quadrant Share, Quadrant Sync and settings sync;
+- the Quadrant API at `api.usequadrant.dev`, including Quadrant Share, Quadrant Sync, settings sync and mod uploads;
 - the website [usequadrant.dev](https://usequadrant.dev).
 
 Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy question or request, email [help@usequadrant.dev](mailto:help@usequadrant.dev).
@@ -22,6 +22,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - The app works without an account. Mods, modpacks and settings are stored on your computer.
 - Basic **usage statistics** are on by default. You can turn them off in Settings at any time, and turning them off deletes them from our servers.
 - A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub or Discord account you connect, plus whatever you choose to sync or share.
+- Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub** or **Discord**. We then store which GitHub or Discord account is connected to your Quadrant ID (its ID and username). If you create your account this way, you can also use the email address the provider has verified as your account's email address.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
@@ -66,7 +67,7 @@ Each installation has one record, which is overwritten every time new data is se
 
 Quadrant Share creates a short code that other people can use to import your modpack.
 
-- **What is stored:** the modpack manifest (its name, Minecraft version, mod loader and the list of mods with their download links), the share code, and how many times the code can still be used.
+- **What is stored:** the modpack manifest (its name, Minecraft version, mod loader and the list of mods with their download links, including links to uploaded mod files), the share code, and how many times the code can still be used.
 - **Who can see it:** anyone who has the code. They can view the modpack on usequadrant.dev or import it in the app.
 - **What it requires:** Quadrant Share requires usage statistics to be on, because each share is tied to your installation ID. When you are signed in, the share is tied to both your account and your installation ID.
 - **Retention:** a share is deleted once all of its uses are spent, when you create a new share (which replaces the old one), or when you delete your usage data (for anonymous shares) or your account (for account shares).
@@ -126,7 +127,7 @@ For the same round trip, and also when you connect a provider from your account 
 
 In the app, your sign-in tokens are stored in your operating system's secure credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). They are removed and revoked when you sign out.
 
-## 5. Quadrant Sync and settings sync
+## 5. Quadrant Sync, settings sync and mod uploads
 
 These features require a Quadrant ID.
 
@@ -138,6 +139,17 @@ These features require a Quadrant ID.
   - It never includes your installation ID, file paths or Minecraft folder location.
   - You can turn it off in Settings.
 
+### Mod uploads
+
+Some accounts can upload mod files (`.jar`) that aren't available on Modrinth or CurseForge, so that shared and synced modpacks can include them. Nothing is uploaded unless you choose to upload it.
+
+- **What is stored:** the file, its size and its SHA-512 hash, the file name, the date you uploaded it, and which account uploaded it. If several accounts upload the same file, we store the file once and keep a separate record for each account.
+- **Who can see it:** anyone who has the download link can download the file, without an account. The link contains the file's name and hash, and is included in the modpacks you share or sync. We don't show people who download a file which account uploaded it. Don't upload a file that contains personal information.
+- **Checking for existing copies:** before an upload, the app checks whether the file is on Modrinth or CurseForge, as described in section 9. When the file doesn't fit your account's limits, the app sends its hash to the Quadrant API to find out whether someone else has uploaded the same file. A signed-in user who has a file can learn this way that it was uploaded, but not by whom.
+- **Downloading:** files are served from our file storage at `s3.usequadrant.dev`, through Cloudflare. They receive the IP address of whoever downloads a file, as with any download.
+- **What we check:** our server checks that a file is a valid `.jar` and matches its hash. We don't scan files for malware or review them before they become available. Administrators may examine a file after a report.
+- **Deleting:** you can delete your uploads at any time from your account page or the app. The file itself is deleted once no account has it uploaded. Copies that other people already downloaded are not affected.
+
 ## 6. Signing in to other apps with Quadrant ID
 
 Other applications can let you sign in with Quadrant ID. Before an app gets access, you are shown which permissions it is asking for. Depending on what you approve, the app may receive:
@@ -145,7 +157,7 @@ Other applications can let you sign in with Quadrant ID. Before an app gets acce
 - your account ID;
 - your display name and username;
 - your email address;
-- your Quadrant Sync modpacks, shares, synced settings and notifications.
+- your Quadrant Sync modpacks, shares, uploaded mods, synced settings and notifications. An app that may change your synced modpacks or shares may also upload and delete mod files on your behalf.
 
 Resetting your password revokes access for every app at once. To revoke a single app, sign out of it if it offers that option, or ask us to revoke it. Approved access tokens expire after one hour. Refresh tokens expire after 30 days and are then deleted. Once an app has received your data, its use of that data is governed by that app's own privacy policy.
 
@@ -155,10 +167,10 @@ From your account page you can:
 
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub or Discord account;
-- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub and Discord accounts (provider, username and date, without the provider's account ID), app grants and shares;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub and Discord accounts, two-factor settings, notifications, app grants, synced settings, account shares, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
+- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub and Discord accounts (provider, username and date, without the provider's account ID), app grants, shares, and the list of mods you uploaded;
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub and Discord accounts, two-factor settings, notifications, app grants, synced settings, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
 
-Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts.
+Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts. A mod file you uploaded stays available if another account uploaded the same file.
 
 Depending on where you live, you may have additional rights, such as the right to object to or restrict processing, or to lodge a complaint with your local data protection authority. To exercise any right that the account page doesn't cover, email [help@usequadrant.dev](mailto:help@usequadrant.dev).
 
@@ -167,13 +179,13 @@ Depending on where you live, you may have additional rights, such as the right t
 We share data only as described in this policy:
 
 - **Email delivery:** our email provider receives your email address and the content of the messages we send you.
-- **Cloudflare:** our API is served through Cloudflare, which processes requests to it (including your IP address) to deliver and protect the service.
+- **Cloudflare:** our API and file storage are served through Cloudflare, which processes requests to them (including your IP address) to deliver and protect the service.
 - **ipinfo.io:** may receive the IP address of a sign-in to look up its country, as described in section 4.
 - **GitHub and Discord:** only if you choose to sign in with or connect one of them. Your browser is sent to the provider, so the provider receives your IP address and browser details directly, as on any visit to it. Our server then exchanges a one-time code with the provider to read the details listed in section 4. That request comes from our server and contains our app's ID and secret, the code and our return address. The provider learns that you signed in to Quadrant ID and when; we send it none of your Quadrant data.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
-- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for.
-- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, and group membership) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub or Discord accounts, or the contents of your synced modpacks or settings.
+- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload.
+- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, group membership, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub or Discord accounts, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
 ## 9. Third-party services the app connects to
@@ -215,6 +227,7 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Synced modpacks:** kept until you delete them, or until you delete your account and no administrator is left.
 - **Usage statistics:** one record per installation, kept until you turn data collection off or delete it.
 - **Share codes:** kept until all uses are spent, the share is replaced, or the data it is linked to is deleted.
+- **Uploaded mod files:** kept until you delete them, an administrator removes them, or you delete your account. The file itself is deleted once no account has it uploaded, usually straight away and otherwise within hours.
 - **Connected GitHub and Discord accounts:** kept until you disconnect them or delete your account.
 - **Unfinished GitHub or Discord sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.

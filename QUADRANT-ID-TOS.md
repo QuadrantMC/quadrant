@@ -2,6 +2,8 @@
 
 ## Quadrant ID Terms of Service
 
+**Last updated:** 19 December 2026
+
 ### 1. Acceptance of Terms
 
 By accessing or using Quadrant ID, you agree to comply with and be bound by these Terms of Service ("Terms"). If you do not agree to these Terms, please do not use Quadrant ID.
@@ -20,15 +22,39 @@ By accessing or using Quadrant ID, you agree to comply with and be bound by thes
 
 1. **Inappropriate Names**: Users must not use inappropriate, offensive, or otherwise unacceptable names within Quadrant ID. Any names deemed inappropriate by Quadrant ID administrators will require immediate change, and failure to comply may result in account termination.
 
-### 5. Termination
+### 5. User Content
+
+"User Content" is anything you upload, share or sync through Quadrant ID, including mod files, modpacks and names.
+
+1. **Your Responsibility**: You keep the rights you have in your User Content, and you are responsible for it. Other users create User Content. We do not review it before it becomes available, and its presence on the service does not mean we endorse it.
+2. **Permission to Host It**: You allow us to store, copy, compress and distribute your User Content for as long as it is on the service, only to operate Quadrant ID and make the content available to the people you share it with. Anyone who has the link to an uploaded mod file can download it.
+3. **Rights to What You Upload**: Upload or share a file only if you made it, if its license allows you to redistribute it, or if you have its author's permission. Being able to download a mod for free does not by itself allow you to redistribute it. If a mod is available on Modrinth or CurseForge, reference it there instead of uploading it.
+4. **Prohibited Content**: You must not upload, share or sync content that:
+   - contains malware, or is designed to damage a device, steal data or accounts, or act without the knowledge of the person who runs it;
+   - infringes someone else's copyright or other rights, including paid or leaked mods shared without permission;
+   - is illegal, or sexualizes or exploits minors;
+   - is sexually explicit, or promotes hatred, violence or harassment;
+   - reveals someone else's personal information without their permission;
+   - is not a Minecraft mod or modpack, or uses the service as general file storage.
+5. **Running Files From Other Users**: Mod files are programs that run on your computer. We check that an uploaded file is a valid `.jar`, but we do not scan it for malware. Install files only from people you trust. To the extent the law allows, you use them at your own risk.
+6. **Availability**: We may limit who can upload, and how much. An uploaded file can be deleted at any time by the accounts that uploaded it or by us. Keep your own copies.
+
+### 6. Reporting Content
+
+1. **How to Report**: Anyone can report User Content that is illegal, infringes their rights or breaks these Terms by emailing help@usequadrant.dev. You do not need an account. Include the link, share code or file name, explain what is wrong with it, and tell us how to reach you. If you report a copyright infringement, also name the original work and state that you are its owner or may act for its owner.
+2. **What We Do**: A person reviews each report. We confirm that we received it and tell you what we decided.
+3. **Removal**: We may remove User Content, withdraw upload access, or suspend or terminate an account when content is illegal or breaks these Terms. We terminate accounts that repeatedly infringe the rights of others.
+4. **If Your Content Is Removed**: We tell you what we removed and why, unless the law prevents us. If you think we made a mistake, reply or email help@usequadrant.dev, and we will review the decision.
+
+### 7. Termination
 
 Quadrant ID reserves the right to terminate or suspend your account, without prior notice or liability, for any reason, including but not limited to, breach of these Terms.
 
-### 6. Changes to Terms
+### 8. Changes to Terms
 
 Quadrant ID reserves the right to modify or replace these Terms at any time. It is your responsibility to review these Terms periodically. Your continued use of Quadrant ID following the posting of any changes to these Terms constitutes acceptance of those changes.
 
-### 7. Contact Information
+### 9. Contact Information
 
 If you have any questions about these Terms, please contact us at help@usequadrant.dev.
 
