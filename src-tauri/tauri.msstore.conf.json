@@ -1,6 +1,6 @@
 {
   "identifier": "dev.mrquantumoff.mcmodpackmanager",
-  "version": "27.1.0-preview.4-msstore",
+  "version": "27.1.0-preview.5-msstore",
   "bundle": {
     "active": false,
     "createUpdaterArtifacts": false
