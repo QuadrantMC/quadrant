@@ -613,6 +613,9 @@ pub async fn run(launch: Launch) {
             #[cfg(feature = "quadrant_id")]
             account::mod_uploads::delete_mod_upload,
             #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::mod_upload_link,
+            is_store_build,
+            #[cfg(feature = "quadrant_id")]
             account::mod_uploads::upload_unknown_mod,
             #[cfg(feature = "quadrant_id")]
             account::quadrant_settings_sync::get_quadrant_settings,
@@ -837,6 +840,12 @@ async fn check_switch(
     state.switch = Some(update);
     app.emit("updateDownloadProgress", 1)?;
     Ok(())
+}
+
+/// Whether the Microsoft Store installed this copy.
+#[tauri::command]
+fn is_store_build() -> bool {
+    quadrant_core::models::is_store_build()
 }
 
 #[tauri::command]

@@ -52,6 +52,8 @@ export const HOST_COMMANDS = [
   "list_unknown_mods",
   "get_mod_uploads",
   "delete_mod_upload",
+  "mod_upload_link",
+  "is_store_build",
   "upload_unknown_mod",
   "get_quadrant_settings",
   "submit_quadrant_settings",

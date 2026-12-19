@@ -307,6 +307,8 @@ export interface ModUpload {
   size: number;
   file_name: string;
   created_at: string;
+  /** Left out by servers from before the tag. */
+  nsfw?: boolean;
   download_url: string;
 }
 

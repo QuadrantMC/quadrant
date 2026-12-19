@@ -19,7 +19,7 @@ use crate::{
     mc_mod::{IdentifiedMod, download_file_name, identify_jars, unknown_jars},
     models::{InstalledMod, LocalModpack, ModSource, is_portable_file_name, modpack_path},
     modpacks::{register_mod, safe_download_file_name, validate_modpack_name},
-    ports::SecretStore,
+    ports::{SecretStore, SettingsStore},
 };
 
 /// The limits that apply to an account, in bytes and files.
@@ -45,6 +45,9 @@ pub struct ModUpload {
     pub size: u64,
     pub file_name: String,
     pub created_at: String,
+    /// Whether the account tagged the file as adult content.
+    #[serde(default)]
+    pub nsfw: bool,
     pub download_url: String,
 }
 
@@ -308,6 +311,121 @@ pub async fn delete_mod_upload(
     Err(request_error(status, &body))
 }
 
+#[derive(Deserialize)]
+struct UploadLink {
+    url: String,
+}
+
+/// A short-lived link to one of the account's own uploads. It needs no
+/// session, so a browser can open it whatever the file's tag.
+pub async fn mod_upload_link(
+    secret_store: &impl SecretStore,
+    user_agent: &str,
+    client_id: &str,
+    client_secret: &str,
+    id: &str,
+) -> Result<String> {
+    let url = format!("{}/{}/link", uploads_url(), urlencoding::encode(id));
+    let response = send_with_token_refresh(
+        secret_store,
+        user_agent,
+        client_id,
+        client_secret,
+        |token| {
+            crate::account::account_http_client()
+                .get(&url)
+                .header("User-Agent", user_agent)
+                .bearer_auth(token)
+                .send()
+        },
+    )
+    .await?;
+    Ok(read_json::<UploadLink>(response).await?.url)
+}
+
+/// Which uploaded files tagged as adult content this copy may download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NsfwFiles {
+    /// Every one, for a signed-in account.
+    All,
+    /// The account's own only, until the user turns adult content on.
+    Hidden,
+    /// The account's own only, whatever the user picked.
+    MsStore,
+}
+
+impl NsfwFiles {
+    fn new(store_build: bool, show: bool) -> Self {
+        match (store_build, show) {
+            (true, _) => Self::MsStore,
+            (false, true) => Self::All,
+            (false, false) => Self::Hidden,
+        }
+    }
+
+    pub fn from_settings(settings: &impl SettingsStore) -> Result<Self> {
+        Ok(Self::new(
+            crate::models::is_store_build(),
+            settings.get_bool("showAdultContent")?.unwrap_or(false),
+        ))
+    }
+
+    /// Why a file of another account is refused, if it is.
+    fn refusal(self) -> Option<ErrorCode> {
+        match self {
+            Self::All => None,
+            Self::Hidden => Some(ErrorCode::NsfwHidden),
+            Self::MsStore => Some(ErrorCode::NsfwMsStore),
+        }
+    }
+}
+
+/// Who downloads uploaded files, and which of the tagged ones they may have.
+pub struct UploadDownloads<'a, S> {
+    pub secret_store: &'a S,
+    pub user_agent: &'a str,
+    pub client_id: &'a str,
+    pub client_secret: &'a str,
+    pub nsfw: NsfwFiles,
+}
+
+impl<S: SecretStore> UploadDownloads<'_, S> {
+    /// Requests an uploaded file. `url` must already be known to be one of
+    /// the API's. The account is only named once the server says the file
+    /// is adult content, by answering 401.
+    pub(crate) async fn fetch(&self, url: &str) -> Result<reqwest::Response> {
+        let client = crate::mc_mod::http::provider_http_client();
+        let mut response = client.get(url).send().await?;
+        let refusal = self.nsfw.refusal();
+        if response.status() == StatusCode::UNAUTHORIZED {
+            if self.secret_store.get_secret("accountToken")?.is_none() {
+                return Err(refusal.unwrap_or(ErrorCode::NsfwSignIn).into());
+            }
+            response = send_with_token_refresh(
+                self.secret_store,
+                self.user_agent,
+                self.client_id,
+                self.client_secret,
+                |token| {
+                    let request = client.get(url).bearer_auth(token);
+                    match refusal {
+                        Some(_) => request.header("X-Quadrant-Nsfw", "own"),
+                        None => request,
+                    }
+                    .send()
+                },
+            )
+            .await?;
+        }
+        match (response.status(), refusal) {
+            (StatusCode::NOT_FOUND, _) => Err(ErrorCode::UploadDeleted.into()),
+            (StatusCode::UNAUTHORIZED, _) => Err(ErrorCode::NsfwSignIn.into()),
+            (StatusCode::FORBIDDEN, Some(refusal)) => Err(refusal.into()),
+            _ => Ok(response),
+        }
+    }
+}
+
 /// The copy of a file other accounts keep, if any does.
 pub async fn lookup_upload(
     secret_store: &impl SecretStore,
@@ -357,6 +475,7 @@ async fn put_upload(
     client_secret: &str,
     sha512: &str,
     file_name: &str,
+    nsfw: bool,
     gzipped: Bytes,
     size: u64,
 ) -> Result<PutResult> {
@@ -370,6 +489,7 @@ async fn put_upload(
             UPLOAD_HTTP_CLIENT
                 .put(&url)
                 .query(&[("file_name", file_name)])
+                .query(&[("nsfw", nsfw)])
                 .header("User-Agent", user_agent)
                 .header("Content-Type", "application/octet-stream")
                 .header("Content-Encoding", "gzip")
@@ -553,7 +673,8 @@ async fn register_upload(
 /// Uploads one of a pack's unknown jars and adds it to the pack as a
 /// `ModSource::Quadrant` entry. Over a limit it falls back to a copy other
 /// accounts keep, which is only used once the user agreed, by calling again
-/// with `reference_existing`. Retrying after a failure is safe: the server
+/// with `reference_existing`. `nsfw` tags the upload as adult content; a copy
+/// other accounts keep has their tag instead. Retrying after a failure is safe: the server
 /// answers a file the account owns with 200.
 #[allow(clippy::too_many_arguments)]
 pub async fn upload_unknown_mod(
@@ -562,6 +683,7 @@ pub async fn upload_unknown_mod(
     modpack: &str,
     file_name: &str,
     reference_existing: bool,
+    nsfw: bool,
     secret_store: &impl SecretStore,
     user_agent: &str,
     client_id: &str,
@@ -607,6 +729,7 @@ pub async fn upload_unknown_mod(
             client_secret,
             &jar.sha512,
             file_name,
+            nsfw,
             gzip(jar.contents).await?,
             jar.size,
         )
@@ -679,6 +802,14 @@ mod tests {
 
     const FILE_NAME: &str = "My Mod ç.jar";
     const ENCODED_NAME: &str = "My%20Mod%20%C3%A7.jar";
+
+    #[test]
+    fn a_store_build_never_shows_other_accounts_adult_files() {
+        assert_eq!(NsfwFiles::new(false, false), NsfwFiles::Hidden);
+        assert_eq!(NsfwFiles::new(false, true), NsfwFiles::All);
+        assert_eq!(NsfwFiles::new(true, true), NsfwFiles::MsStore);
+        assert_eq!(NsfwFiles::new(true, false), NsfwFiles::MsStore);
+    }
 
     #[derive(Default)]
     struct MemorySecretStore {
@@ -775,6 +906,7 @@ mod tests {
                 "alpha",
                 file_name,
                 reference_existing,
+                true,
                 store,
                 "test-agent",
                 "client-id",
@@ -860,6 +992,7 @@ mod tests {
             when.method(PUT)
                 .path(format!("/quadrant/uploads/{}", jar_sha512()))
                 .query_param("file_name", FILE_NAME)
+                .query_param("nsfw", "true")
                 .header("content-encoding", "gzip")
                 .header("authorization", "Bearer access")
                 .is_true(|request| single_gzip_member(request.body_ref()) == Some(jar_bytes()));

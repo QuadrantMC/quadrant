@@ -3,13 +3,14 @@
 use crate::mc_mod::cache::file_sha512;
 use crate::{
     Result,
+    account::mod_uploads::UploadDownloads,
     events::BackendEvent,
     mc_mod::enrich_installed_mod,
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
         is_portable_file_name, is_single_path_component, modpack_path,
     },
-    ports::{EventSink, SettingsStore},
+    ports::{EventSink, SecretStore, SettingsStore},
 };
 use anyhow::anyhow;
 use chrono::Utc;
@@ -1013,6 +1014,7 @@ pub async fn install_modpack(
     mut mod_config: InstalledModpack,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
+    uploads: &UploadDownloads<'_, impl SecretStore>,
 ) -> Result<()> {
     validate_install_modpack_name(mc_folder, &mod_config.name)?;
     log::info!(
@@ -1064,6 +1066,7 @@ pub async fn install_modpack(
         old_mod_config.as_ref(),
         settings,
         event_sink,
+        uploads,
     )
     .await?;
 
@@ -1201,6 +1204,7 @@ const DOWNLOAD_CONCURRENCY: usize = 6;
 /// Fills `staging` with every entry's file that the pack folder does not
 /// already hold, and records each entry's `sha512`. An entry that carries one
 /// must match it, or nothing is installed.
+#[allow(clippy::too_many_arguments)]
 async fn download_missing_files(
     mods: &mut [InstalledMod],
     file_names: &[String],
@@ -1209,6 +1213,7 @@ async fn download_missing_files(
     old_mod_config: Option<&InstalledModpack>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
+    uploads: &UploadDownloads<'_, impl SecretStore>,
 ) -> Result<()> {
     let total_mods = mods.len();
     let mut downloads = Vec::new();
@@ -1235,7 +1240,7 @@ async fn download_missing_files(
             }
         }
 
-        let download = download_mod(mod_.clone(), staging.join(file_name));
+        let download = download_mod(mod_.clone(), staging.join(file_name), uploads);
         downloads.push(async move { download.await.map(|hash| (index, hash)) });
     }
 
@@ -1270,17 +1275,22 @@ async fn download_missing_files(
 /// Streams one entry's file to `file` and returns its SHA-512, failing with
 /// [`ErrorCode::Checksum`](crate::error::ErrorCode::Checksum) when the entry
 /// records a different one.
-async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
+async fn download_mod(
+    mod_: InstalledMod,
+    file: PathBuf,
+    uploads: &UploadDownloads<'_, impl SecretStore>,
+) -> Result<String> {
     use tokio::io::AsyncWriteExt;
 
     safe_download_file_name(&mod_.download_url, &mod_.source)?;
-    let response = crate::mc_mod::http::provider_http_client()
-        .get(&mod_.download_url)
-        .send()
-        .await?;
-    if mod_.source == ModSource::Quadrant && response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::UploadDeleted));
-    }
+    let response = if mod_.source == ModSource::Quadrant {
+        uploads.fetch(&mod_.download_url).await?
+    } else {
+        crate::mc_mod::http::provider_http_client()
+            .get(&mod_.download_url)
+            .send()
+            .await?
+    };
     let mut bytes = response.error_for_status()?.bytes_stream();
     let mut file = tokio::fs::File::create(file).await?;
     let mut hasher = sha2::Sha512::new();
@@ -1314,11 +1324,58 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::ensure_default_app_config, ports::SettingsStore};
+    use crate::{
+        account::mod_uploads::NsfwFiles, config::ensure_default_app_config, ports::SettingsStore,
+    };
     use httpmock::prelude::*;
     use serde_json::Value;
     use std::{cell::RefCell, collections::HashMap, io::Read};
     use tempfile::tempdir;
+
+    #[derive(Default)]
+    struct MemorySecrets(std::sync::Mutex<HashMap<String, String>>);
+
+    impl SecretStore for MemorySecrets {
+        fn get_secret(&self, key: &str) -> Result<Option<String>> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+
+        fn set_secret(&self, key: &str, value: &str) -> Result<()> {
+            let mut values = self.0.lock().unwrap();
+            values.insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+
+        fn delete_secret(&self, key: &str) -> Result<()> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    fn downloads(
+        secret_store: &MemorySecrets,
+        nsfw: NsfwFiles,
+    ) -> UploadDownloads<'_, MemorySecrets> {
+        UploadDownloads {
+            secret_store,
+            user_agent: "test-agent",
+            client_id: "id",
+            client_secret: "secret",
+            nsfw,
+        }
+    }
+
+    /// An install by someone who is not signed in.
+    async fn install_modpack(
+        mc_folder: &Path,
+        mod_config: InstalledModpack,
+        settings: &MemoryStore,
+        event_sink: &impl EventSink,
+    ) -> Result<()> {
+        let secrets = MemorySecrets::default();
+        let uploads = downloads(&secrets, NsfwFiles::All);
+        super::install_modpack(mc_folder, mod_config, settings, event_sink, &uploads).await
+    }
 
     #[derive(Default)]
     struct MemoryStore {
@@ -1799,6 +1856,107 @@ mod tests {
             crate::error::user_facing(error).to_string(),
             "errorUploadDeleted"
         );
+    }
+
+    /// Installs a pack whose one file is adult content: the API answers 401
+    /// without a session, and `with_session` with one. Answers the error.
+    #[allow(clippy::await_holding_lock)]
+    async fn install_nsfw_file(
+        signed_in: bool,
+        nsfw: NsfwFiles,
+        with_session: u16,
+    ) -> Option<String> {
+        const FILE: &str = "/quadrant/uploads/files/abc/adult.jar";
+        let api = MockServer::start();
+        let bucket = MockServer::start();
+        let _base = ApiBase::set(&api.base_url());
+        // Anything the API must not pass on to the bucket fails the download.
+        bucket.mock(|when, then| {
+            when.method(GET)
+                .path("/signed")
+                .is_true(|request| !request.headers().contains_key("authorization"));
+            then.status(200).body("adult bytes");
+        });
+        let own_only = nsfw != NsfwFiles::All;
+        let authorized = api.mock(|when, then| {
+            when.method(GET)
+                .path(FILE)
+                .header("authorization", "Bearer access")
+                .is_true(move |request| {
+                    request.headers().contains_key("x-quadrant-nsfw") == own_only
+                });
+            then.status(with_session)
+                .header("location", bucket.url("/signed"));
+        });
+        let anonymous = api.mock(|when, then| {
+            when.method(GET)
+                .path(FILE)
+                .is_true(|request| !request.headers().contains_key("authorization"));
+            then.status(401).body("Sign in to download adult content");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemoryStore::default();
+        ensure_default_app_config(&store).unwrap();
+        let secrets = MemorySecrets::default();
+        if signed_in {
+            secrets.set_secret("accountToken", "access").unwrap();
+        }
+        let result = super::install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod::minimal(
+                    "abc".to_string(),
+                    ModSource::Quadrant,
+                    api.url(FILE),
+                )],
+            },
+            &store,
+            &CollectingEvents::default(),
+            &downloads(&secrets, nsfw),
+        )
+        .await;
+        anonymous.assert_calls(1);
+        authorized.assert_calls(usize::from(signed_in));
+        let installed = modpack_path(&mc_folder, "alpha").join("adult.jar").exists();
+        assert_eq!(installed, result.is_ok());
+        result
+            .err()
+            .map(|error| crate::error::user_facing(error).to_string())
+    }
+
+    #[tokio::test]
+    async fn an_adult_file_needs_a_session_and_the_users_consent() {
+        let installs = async |signed_in, nsfw, with_session| {
+            install_nsfw_file(signed_in, nsfw, with_session).await
+        };
+        let error = |key: &str| Some(key.to_string());
+        assert_eq!(installs(true, NsfwFiles::All, 302).await, None);
+        assert_eq!(
+            installs(false, NsfwFiles::All, 302).await,
+            error("errorNsfwSignIn")
+        );
+        // The server lets an own-only client have the account's own files.
+        assert_eq!(installs(true, NsfwFiles::Hidden, 302).await, None);
+        assert_eq!(
+            installs(true, NsfwFiles::Hidden, 403).await,
+            error("errorNsfwHidden")
+        );
+        assert_eq!(
+            installs(false, NsfwFiles::Hidden, 302).await,
+            error("errorNsfwHidden")
+        );
+        assert_eq!(installs(true, NsfwFiles::MsStore, 302).await, None);
+        for signed_in in [true, false] {
+            assert_eq!(
+                installs(signed_in, NsfwFiles::MsStore, 403).await,
+                error("errorNsfwMsStore")
+            );
+        }
     }
 
     #[tokio::test]

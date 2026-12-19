@@ -5,10 +5,11 @@ import Button from "../../core/Button";
 import {
   getDefaultMinecraftFolder,
   getMinecraftFolder,
+  isStoreBuild,
   openIn,
   requestCheckForUpdates,
 } from "../../../tools";
-import { Field, Label, Select, Switch } from "@headlessui/react";
+import { Description, Field, Label, Select, Switch } from "@headlessui/react";
 import quadrantLocale from "../../../i18n";
 import { useEffect, useRef, useState } from "react";
 import "./SettingsPage.css";
@@ -62,6 +63,8 @@ export default function SettingsPage() {
   const [showModpackUpdateNotifications, setShowModpackUpdateNotifications] =
     useState(true);
   const [showUnupgradeableMods, setShowUnupgradeableMods] = useState(false);
+  const [showAdultContent, setShowAdultContent] = useState(false);
+  const [storeBuild, setStoreBuild] = useState(false);
   const [experimentalFeatures, setExperimentalFeatures] = useState(false);
   const [syncSettings, setSyncSettings] = useState(false);
   const [mcFolder, setMcFolder] = useState("");
@@ -113,6 +116,7 @@ export default function SettingsPage() {
       setShowUnupgradeableMods(
         (await box.get("showUnupgradeableMods")) ?? false,
       );
+      setShowAdultContent((await box.get("showAdultContent")) || false);
       setExperimentalFeatures((await box.get("experimentalFeatures")) || false);
       setPrismFolder((await box.get<string>("prismLauncherFolder")) ?? null);
       console.log("Minecraft folder: " + (await getMinecraftFolder(false)));
@@ -125,6 +129,7 @@ export default function SettingsPage() {
         (await box.get<boolean>("nativeDecorations")) ?? false,
       );
       setShowUpdateSettings(await isAutoupdateEnabled());
+      setStoreBuild(await isStoreBuild());
       setUiScaleState(clampUiScale(await box.get<number>(UI_SCALE_KEY)));
     };
 
@@ -524,6 +529,35 @@ export default function SettingsPage() {
           />
         </Switch>
         <Label className="ml-4">{t("showUnupgradeableMods")}</Label>
+      </Field>
+      <Field
+        disabled={storeBuild}
+        className="flex items-center font-bold my-4 data-disabled:opacity-60"
+      >
+        <Switch
+          className={
+            "group inline-flex h-8 align-middle w-16 shrink-0 rounded-full bg-slate-700 transition data-checked:bg-emerald-800 hover:bg-slate-600 hover:data-checked:bg-emerald-700 "
+          }
+          checked={showAdultContent && !storeBuild}
+          onChange={async (newValue) => {
+            setShowAdultContent(newValue);
+            await box.set("showAdultContent", newValue);
+            await box.save();
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none inline-block size-8 translate-x-0 rounded-full bg-slate-300 ring-0 shadow-lg transition duration-200 ease-in-out group-data-checked:translate-x-8"
+          />
+        </Switch>
+        <div className="ml-4">
+          <Label>{t("showAdultContent")}</Label>
+          {storeBuild && (
+            <Description className="text-sm font-normal">
+              {t("showAdultContentMsStore")}
+            </Description>
+          )}
+        </div>
       </Field>
       <Field className="flex items-center font-bold my-4">
         <Switch

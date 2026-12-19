@@ -123,6 +123,8 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
   } | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [states, setStates] = useState<Record<string, FileState>>({});
+  // The tags changed in this session, by file name.
+  const [tags, setTags] = useState<Record<string, boolean>>({});
   const [confirmPublished, setConfirmPublished] =
     useState<UnknownModFile | null>(null);
   const [batch, setBatch] = useState<{ current: number; total: number } | null>(
@@ -185,6 +187,13 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
     );
   const stateOf = (file: UnknownModFile) => states[file.file_name] ?? IDLE;
 
+  /** A file uploaded before keeps its tag until the user changes it here. */
+  const isNsfw = (file: UnknownModFile) =>
+    tags[file.file_name] ??
+    loaded?.uploads.files.find((upload) => upload.sha512 === file.sha512)
+      ?.nsfw ??
+    false;
+
   /** Runs one action on a file and answers the state it left the file in. */
   const run = async (
     file: UnknownModFile,
@@ -205,7 +214,12 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
   const upload = async (file: UnknownModFile, referenceExisting = false) => {
     const next = await run(file, async () =>
       stateAfter(
-        await uploadUnknownMod(modpack, file.file_name, referenceExisting),
+        await uploadUnknownMod(
+          modpack,
+          file.file_name,
+          isNsfw(file),
+          referenceExisting,
+        ),
       ),
     );
     if (next.kind === "added") {
@@ -284,7 +298,9 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
       }
       setBatch({ current: index + 1, total: queue.length });
       const next = await run(file, async () =>
-        stateAfter(await uploadUnknownMod(modpack, file.file_name, false)),
+        stateAfter(
+          await uploadUnknownMod(modpack, file.file_name, isNsfw(file)),
+        ),
       );
       if (next.kind === "added") {
         succeeded++;
@@ -317,7 +333,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
     <div className="bg-slate-800 rounded-4xl p-4 my-2 flex flex-col gap-3">
       <p className="flex items-start gap-2 rounded-3xl bg-slate-700 p-3 text-sm">
         <MdInfoOutline aria-hidden="true" className="h-5 w-5 shrink-0" />
-        {t("uploadPublicNotice")}
+        {t("uploadPublicNotice")} {t("uploadNsfwNotice")}
       </p>
       {loadError !== null && (
         <p role="alert" className="text-sm text-red-300">
@@ -425,6 +441,24 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                     </Button>
                   ))}
               </div>
+              {offered && !tooLarge(file) && (
+                <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-normal">
+                  <input
+                    type="checkbox"
+                    checked={isNsfw(file)}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const nsfw = event.target.checked;
+                      setTags((current) => ({
+                        ...current,
+                        [file.file_name]: nsfw,
+                      }));
+                    }}
+                    className="size-5 accent-emerald-600"
+                  />
+                  {t("uploadNsfw")}
+                </label>
+              )}
               {state.kind === "added" ? (
                 <p className="text-sm text-emerald-300">
                   {state.from === ModSource.Quadrant

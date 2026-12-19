@@ -439,18 +439,31 @@ export async function deleteModUpload(id: string) {
   await invoke("delete_mod_upload", { id });
 }
 
+/** A short-lived link to one of the account's own uploads. */
+export async function modUploadLink(id: string): Promise<string> {
+  return await invoke<string>("mod_upload_link", { id });
+}
+
+/** Whether the Microsoft Store installed this copy. */
+export async function isStoreBuild(): Promise<boolean> {
+  return await invoke<boolean>("is_store_build");
+}
+
 /**
  * Uploads one unknown jar and adds it to the pack. Over a limit, pass
- * `referenceExisting` once the user agreed to use a copy others keep.
+ * `referenceExisting` once the user agreed to use a copy others keep. `nsfw`
+ * tags the file as adult content.
  */
 export async function uploadUnknownMod(
   modpack: string,
   fileName: string,
+  nsfw: boolean,
   referenceExisting = false,
 ): Promise<UploadOutcome> {
   return await invoke<UploadOutcome>("upload_unknown_mod", {
     modpack,
     fileName,
+    nsfw,
     referenceExisting,
   });
 }

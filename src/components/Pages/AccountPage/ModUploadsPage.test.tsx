@@ -6,12 +6,14 @@ import userEvent from "@testing-library/user-event";
 
 const getModUploads = vi.fn();
 const deleteModUpload = vi.fn();
+const modUploadLink = vi.fn();
 const openIn = vi.fn();
 const writeClipboardText = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getModUploads: (...a: unknown[]) => getModUploads(...a),
   deleteModUpload: (...a: unknown[]) => deleteModUpload(...a),
+  modUploadLink: (...a: unknown[]) => modUploadLink(...a),
   openIn: (...a: unknown[]) => openIn(...a),
 }));
 
@@ -21,7 +23,7 @@ vi.mock("../../../desktop", () => ({
 
 import ModUploadsPage from "./ModUploadsPage";
 
-function uploads(files: { id: string; file_name: string }[]) {
+function uploads(files: { id: string; file_name: string; nsfw?: boolean }[]) {
   return {
     can_upload: true,
     limits: {
@@ -63,14 +65,26 @@ describe("ModUploadsPage", () => {
     );
   });
 
-  it("downloads an upload in the browser", async () => {
+  it("names an upload tagged as adult content", async () => {
+    getModUploads.mockResolvedValue(
+      uploads([
+        { id: "u1", file_name: "Mine.jar", nsfw: true },
+        { id: "u2", file_name: "Plain.jar", nsfw: false },
+      ]),
+    );
+    render(<ModUploadsPage />);
+
+    expect(await screen.findAllByText(/Adult content/)).toHaveLength(1);
+  });
+
+  it("downloads an upload in the browser through a link that needs no session", async () => {
+    modUploadLink.mockResolvedValue("https://bucket.example/signed");
     getModUploads.mockResolvedValue(uploads([{ id: "u1", file_name: "Mine.jar" }]));
     render(<ModUploadsPage />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Download" }));
-    expect(openIn).toHaveBeenCalledWith(
-      "https://api.usequadrant.dev/files/Mine.jar",
-    );
+    expect(modUploadLink).toHaveBeenCalledWith("u1");
+    expect(openIn).toHaveBeenCalledWith("https://bucket.example/signed");
   });
 
   it("deletes an upload only after the user confirms, then refreshes", async () => {

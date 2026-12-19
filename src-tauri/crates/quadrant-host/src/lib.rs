@@ -24,8 +24,8 @@ use quadrant_core::{
             oauth2_login, read_notification, revoke_session, try_refresh_token,
         },
         mod_uploads::{
-            self, ModUploads, UnknownModFiles, UploadOutcome, delete_mod_upload, get_mod_uploads,
-            list_unknown_mods, upload_unknown_mod,
+            self, ModUploads, NsfwFiles, UnknownModFiles, UploadDownloads, UploadOutcome,
+            delete_mod_upload, get_mod_uploads, list_unknown_mods, upload_unknown_mod,
         },
         quadrant_settings_sync::{self, SettingsPull},
         quadrant_share::{
@@ -1034,6 +1034,13 @@ impl QuadrantHost {
             mod_config,
             &self.inner.config_store,
             &self.inner.event_sink,
+            &UploadDownloads {
+                secret_store: &self.inner.secret_store,
+                user_agent: &self.inner.options.user_agent,
+                client_id: &self.inner.options.oauth_client_id,
+                client_secret: &self.inner.options.oauth_client_secret,
+                nsfw: NsfwFiles::from_settings(&self.inner.config_store)?,
+            },
         )
         .await
     }
@@ -1474,6 +1481,7 @@ impl QuadrantHost {
         modpack: String,
         file_name: String,
         reference_existing: bool,
+        nsfw: bool,
     ) -> Result<UploadOutcome> {
         upload_unknown_mod(
             &self.get_minecraft_folder()?,
@@ -1481,12 +1489,31 @@ impl QuadrantHost {
             &modpack,
             &file_name,
             reference_existing,
+            nsfw,
             &self.inner.secret_store,
             &self.inner.options.user_agent,
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
         )
         .await
+    }
+
+    /// A short-lived link to one of the account's own uploads.
+    pub async fn mod_upload_link(&self, id: String) -> Result<String> {
+        mod_uploads::mod_upload_link(
+            &self.inner.secret_store,
+            &self.inner.options.user_agent,
+            &self.inner.options.oauth_client_id,
+            &self.inner.options.oauth_client_secret,
+            &id,
+        )
+        .await
+    }
+
+    /// Whether the Microsoft Store installed this copy, which then only
+    /// downloads the account's own adult content.
+    pub fn is_store_build(&self) -> bool {
+        quadrant_core::models::is_store_build()
     }
 
     /// The SHA-512s of the signed-in account's uploads. Empty when signed
@@ -1612,6 +1639,8 @@ impl QuadrantHost {
             "list_unknown_mods",
             "get_mod_uploads",
             "delete_mod_upload",
+            "mod_upload_link",
+            "is_store_build",
             "upload_unknown_mod",
             "get_quadrant_settings",
             "submit_quadrant_settings",
@@ -1893,6 +1922,11 @@ impl QuadrantHost {
                 to_value(self.list_unknown_mods(args.modpack).await?)
             }
             "get_mod_uploads" => to_value(self.get_mod_uploads().await?),
+            "mod_upload_link" => {
+                let args: IdArgs = from_value(payload)?;
+                to_value(self.mod_upload_link(args.id).await?)
+            }
+            "is_store_build" => to_value(self.is_store_build()),
             "delete_mod_upload" => {
                 let args: IdArgs = from_value(payload)?;
                 self.delete_mod_upload(args.id).await?;
@@ -1901,8 +1935,13 @@ impl QuadrantHost {
             "upload_unknown_mod" => {
                 let args: UploadUnknownModArgs = from_value(payload)?;
                 to_value(
-                    self.upload_unknown_mod(args.modpack, args.file_name, args.reference_existing)
-                        .await?,
+                    self.upload_unknown_mod(
+                        args.modpack,
+                        args.file_name,
+                        args.reference_existing,
+                        args.nsfw,
+                    )
+                    .await?,
                 )
             }
             "get_quadrant_settings" => {
@@ -2921,6 +2960,8 @@ struct UploadUnknownModArgs {
     file_name: String,
     #[serde(default)]
     reference_existing: bool,
+    #[serde(default)]
+    nsfw: bool,
 }
 
 #[derive(Deserialize)]

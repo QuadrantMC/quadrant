@@ -7,7 +7,12 @@ import { writeClipboardText } from "../../../desktop";
 import { describeError } from "../../../errors";
 import { formatDate, formatSize } from "../../../format";
 import { ContentContext, ModUpload, ModUploads } from "../../../intefaces";
-import { deleteModUpload, getModUploads, openIn } from "../../../tools";
+import {
+  deleteModUpload,
+  getModUploads,
+  modUploadLink,
+  openIn,
+} from "../../../tools";
 import { useReportError } from "../../../useReportError";
 import { useReportSuccess } from "../../../useReportSuccess";
 import Button from "../../core/Button";
@@ -67,7 +72,7 @@ export default function ModUploadsPage() {
 
   const download = async (file: ModUpload) => {
     try {
-      await openIn(file.download_url);
+      await openIn(await modUploadLink(file.id));
     } catch (error) {
       reportError(error);
     }
@@ -115,6 +120,7 @@ export default function ModUploadsPage() {
                       <p className="text-xs text-slate-400">
                         {formatSize(file.size)} ·{" "}
                         {formatDate(Date.parse(file.created_at))}
+                        {file.nsfw && <> · {t("uploadNsfw")}</>}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
