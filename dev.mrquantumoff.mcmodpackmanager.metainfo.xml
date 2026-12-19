@@ -49,6 +49,17 @@
 
   <releases>
 
+    <release date="2026-12-19" version="27.1.0-preview.7" type="development">
+      <description>
+        <p>Adult content is no longer allowed in uploaded mods, and its tag and setting are gone</p>
+        <p>Files that are already published on Modrinth or CurseForge can no longer be uploaded</p>
+        <p>An account that may no longer upload mods can still reach the files it uploaded</p>
+        <p>Dialogs, long names and lists of updates and identified mods fit into small windows</p>
+        <p>A failed modpack install no longer leaves an empty folder, and replacing a synced modpack drops its Quadrant Sync link</p>
+        <p>Download and Upload have different names in Ukrainian and Turkish</p>
+      </description>
+    </release>
+
     <release date="2026-12-19" version="27.1.0-preview.6" type="development">
       <description>
         <p>The adult content tag of an uploaded mod can be changed after the upload, and the majority decides when several users uploaded the same file</p>
