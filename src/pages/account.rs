@@ -27,7 +27,7 @@ mod uploads;
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
-const TERMS_URL: &str = "https://usequadrant.dev/terms";
+pub const TERMS_URL: &str = "https://usequadrant.dev/terms";
 
 /// A change to the sign-in. At most one runs at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

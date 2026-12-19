@@ -58,6 +58,7 @@ const icons = {
   // Mod uploads
   "cloud-upload": "MdCloudUpload",
   "info-outline": "MdInfoOutline",
+  flag: "MdFlag",
   warning: "MdWarning",
   // Prism Launcher menu
   "view-list": "MdViewList",

@@ -24,6 +24,7 @@ use super::{
     review::{self, Review},
 };
 use crate::{
+    assets::MdIcon,
     i18n::{t, t_with},
     mod_catalog::{ModCatalog, ModKey, Tally},
     motion,
@@ -36,7 +37,9 @@ use crate::{
         },
     },
     prefs::Prefs,
-    theme,
+    report::{PackOrigin, REPORT_EMAIL, report_link},
+    snackbar::{self, SnackbarKind},
+    theme::{self, Tone},
 };
 
 /// About one row of cards, for the scrollbar until rows are measured.
@@ -51,6 +54,8 @@ fn gap() -> gpui::Rems {
 pub struct SharedPack {
     pub modpack: Rc<InstalledModpack>,
     pub sync: Option<SyncTarget>,
+    /// The Quadrant Share code the pack was opened with.
+    share_code: Option<String>,
     review: Review,
     /// The pack's mods as cards that only open in the web.
     cards: Vec<Mod>,
@@ -76,6 +81,7 @@ impl SharedPack {
             review: Review::of(&modpack.mods, &HashSet::new()),
             modpack: Rc::new(modpack),
             sync,
+            share_code: None,
             cards,
             merged: Vec::new(),
             shown: Vec::new(),
@@ -86,6 +92,14 @@ impl SharedPack {
             _prefs_changed: None,
             list: GridList::new(ROW_HINT),
             row_heights: RowHeights::default(),
+        }
+    }
+
+    /// The pack a Quadrant Share `code` stands for.
+    pub fn from_share(modpack: InstalledModpack, code: String) -> Self {
+        Self {
+            share_code: Some(code),
+            ..Self::new(modpack, None)
         }
     }
 
@@ -321,6 +335,29 @@ impl ModpacksPage {
             shared.sync.clone(),
             cx,
         );
+        let draft = report_link(
+            modpack,
+            PackOrigin {
+                share_code: shared.share_code.as_deref(),
+                sync_id: shared.sync.as_ref().map(|sync| sync.modpack_id.as_str()),
+            },
+        );
+        let report = theme::pill_button(
+            "shared-report",
+            Tone::Neutral,
+            t("reportContent"),
+            Some(MdIcon::Flag),
+            cx,
+        )
+        .on_click(move |_, _, cx| {
+            cx.open_url(&draft);
+            // Named on screen too: without an email app the link opens nothing.
+            snackbar::show(
+                cx,
+                SnackbarKind::Neutral,
+                t_with("reportContentSent", &[("email", REPORT_EMAIL)]),
+            );
+        });
         let header = v_flex()
             .mt_2()
             .mb_5()
@@ -342,7 +379,8 @@ impl ModpacksPage {
                             .items_center()
                             .gap_4()
                             .child(div().text_center().child(summary))
-                            .child(download),
+                            .child(download)
+                            .child(report),
                     ),
             )
             .when(shared.tally.pending > 0, |this| {

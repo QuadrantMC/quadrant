@@ -21,6 +21,7 @@ mod pages;
 mod perf;
 mod prefs;
 mod remote_images;
+mod report;
 mod route;
 #[cfg(feature = "screenshot")]
 mod screenshot;

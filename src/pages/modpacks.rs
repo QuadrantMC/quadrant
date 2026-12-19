@@ -180,7 +180,10 @@ pub enum Outcome {
     /// A Quadrant Share link for the clipboard.
     Copy(String),
     /// The modpack a share code stands for.
-    Shared(Box<InstalledModpack>),
+    Shared {
+        modpack: Box<InstalledModpack>,
+        code: String,
+    },
 }
 
 impl Op {
@@ -243,8 +246,11 @@ impl Op {
             } => host.invite_member(modpack_id, username, admin).await?,
             Op::DeleteSynced(modpack_id) => host.delete_synced_modpack(modpack_id).await?,
             Op::ResolveShare(code) => {
-                let modpack = host.get_quadrant_share_modpack(code).await?;
-                return Ok(Outcome::Shared(Box::new(modpack)));
+                let modpack = host.get_quadrant_share_modpack(code.clone()).await?;
+                return Ok(Outcome::Shared {
+                    modpack: Box::new(modpack),
+                    code,
+                });
             }
         }
         Ok(Outcome::Done)
@@ -773,8 +779,10 @@ impl ModpacksPage {
                             Outcome::Copy(link) => {
                                 cx.write_to_clipboard(ClipboardItem::new_string(link))
                             }
-                            Outcome::Shared(modpack) => this.show(
-                                View::Shared(Box::new(details::SharedPack::new(*modpack, None))),
+                            Outcome::Shared { modpack, code } => this.show(
+                                View::Shared(Box::new(details::SharedPack::from_share(
+                                    *modpack, code,
+                                ))),
                                 cx,
                             ),
                         }

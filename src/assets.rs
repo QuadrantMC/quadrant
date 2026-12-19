@@ -75,6 +75,8 @@ md_icons! {
     CloudUpload => "cloud-upload",
     InfoOutline => "info-outline",
     Warning => "warning",
+    // Shared modpacks
+    Flag => "flag",
     // Prism Launcher menu
     ViewList => "view-list",
     // Title bar

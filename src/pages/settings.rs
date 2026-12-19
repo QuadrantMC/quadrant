@@ -28,12 +28,14 @@ use crate::{
     config, events,
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
+    pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
+const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 /// The runtime the version line names, as the desktop app names Tauri's.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.14");
 
@@ -637,7 +639,7 @@ impl SettingsPage {
             this.render_toggle(toggle, settings.get(toggle), cx)
                 .into_any_element()
         };
-        let usage_button = |id: &'static str, tone, label: SharedString, cx: &mut Context<Self>| {
+        let link_button = |id: &'static str, tone, label: SharedString, cx: &mut Context<Self>| {
             theme::pill_button(id, tone, label, None, cx).px_2().my_4()
         };
         v_flex()
@@ -697,14 +699,14 @@ impl SettingsPage {
                 v_flex()
                     .items_start()
                     .child(
-                        usage_button("collect-data", Tone::Neutral, t("collectData"), cx).on_click(
+                        link_button("collect-data", Tone::Neutral, t("collectData"), cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.run(Op::Set(Toggle::CollectData, true), cx)
                             }),
                         ),
                     )
                     .child(
-                        usage_button(
+                        link_button(
                             "public-usage",
                             Tone::Neutral,
                             t_with("viewPublicUsage", &[("productName", &t("productName"))]),
@@ -713,11 +715,11 @@ impl SettingsPage {
                         .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL)),
                     )
                     .child(
-                        usage_button("own-usage", Tone::Neutral, t("viewYourUsageData"), cx)
+                        link_button("own-usage", Tone::Neutral, t("viewYourUsageData"), cx)
                             .on_click(cx.listener(|this, _, _, cx| this.open_own_usage(cx))),
                     )
                     .child(
-                        usage_button(
+                        link_button(
                             "delete-usage",
                             Tone::Destructive,
                             t("deleteYourUsageData"),
@@ -747,6 +749,18 @@ impl SettingsPage {
             })
             .children(self.autostart.map(|on| self.render_autostart(on, cx)))
             .child(toggle(self, Toggle::DevMode, cx))
+            .child(
+                v_flex()
+                    .items_start()
+                    .child(
+                        link_button("terms", Tone::Neutral, t("termsOfService"), cx)
+                            .on_click(|_, _, cx| cx.open_url(TERMS_URL)),
+                    )
+                    .child(
+                        link_button("privacy", Tone::Neutral, t("privacyPolicy"), cx)
+                            .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
+                    ),
+            )
     }
 
     fn render_prism_folder(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
