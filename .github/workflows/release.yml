@@ -170,10 +170,10 @@ jobs:
           QUADRANT_OAUTH2_CLIENT_SECRET: ${{ secrets.QUADRANT_OAUTH2_CLIENT_SECRET }}
           ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN }}
         run: |
-          features=updater
-          # CurseForge needs the API token at compile time, as in Quadrant's release.
-          if [ -n "$ETERNAL_API_TOKEN" ]; then features="$features,curseforge"; fi
-          cargo build --release --locked --features "$features"
+          # CurseForge, on by default, needs the API token at compile time.
+          defaults=
+          if [ -z "$ETERNAL_API_TOKEN" ]; then defaults=--no-default-features; fi
+          cargo build --release --locked $defaults --features updater
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

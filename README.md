@@ -18,7 +18,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs no credentials. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report, as the desktop app does. Only an interactive run on the desktop app's data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -26,7 +26,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 
 | Feature | What it adds |
 |---|---|
-| `curseforge` | CurseForge support in the backend. Needs `ETERNAL_API_TOKEN` at compile time, so it is off by default. |
+| `curseforge` | CurseForge support in the backend, on by default as in the desktop app. Needs `ETERNAL_API_TOKEN` at compile time. |
 | `screenshot` | `--screenshot <dir>`: renders every page and its main states to PNGs and quits. The window stays hidden, so clicks can't reach it, and it runs without the Quadrant ID client and API key, so it never signs in, syncs or shares. It reads GPUI's scene, not the screen. |
 | `updater` | The self-updater (see "Updates"). Release builds turn it on; dev builds leave it off. |
 | `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, runs without credentials, and ignores real mouse and keyboard input. Windows only so far. |
@@ -143,7 +143,7 @@ Secrets:
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Quadrant's updater key; the same secret signs both apps |
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
-| `ETERNAL_API_TOKEN` | CurseForge; the build adds the `curseforge` feature when it is set |
+| `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features` |
 | `RELEASES_REPO_TOKEN` | write access to `RELEASES_REPO`, when that is another repository |
 
 Variables:

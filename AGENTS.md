@@ -6,8 +6,8 @@ Quadrant-Native, a native GPUI frontend for Quadrant. The Tauri app in `../quadr
 
 | Task | Command |
 |---|---|
-| Build, test | `cargo build`, `cargo test` |
-| Lint, format | `cargo clippy --all-targets` with no features, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt` |
+| Build, test | `cargo build`, `cargo test` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
+| Lint, format | `cargo clippy --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt` |
 | Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |

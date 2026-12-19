@@ -19,6 +19,8 @@ env:
   # Bump on purpose, in release.yml too: a new compiler's lints must not turn
   # a build red on their own.
   RUST_TOOLCHAIN: "1.99.0"
+  # CurseForge support compiles the token in. Nothing here calls CurseForge.
+  ETERNAL_API_TOKEN: placeholder
 
 jobs:
   validate:
@@ -54,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          combos=("" "--features updater" "--features screenshot" "--features screenshot,updater")
+          combos=("" "--no-default-features" "--features updater" "--features screenshot" "--features screenshot,updater")
           # Perf mode times frames from the Windows window procedure.
           if [ "$RUNNER_OS" = "Windows" ]; then combos+=("--features perf"); fi
           for features in "${combos[@]}"; do

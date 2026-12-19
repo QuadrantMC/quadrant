@@ -11,7 +11,8 @@ license = "MPL-2.0"
 publish = false
 
 [features]
-default = []
+default = ["curseforge"]
+# Needs ETERNAL_API_TOKEN at compile time, as the desktop app's default build does.
 curseforge = ["quadrant-host/curseforge"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
