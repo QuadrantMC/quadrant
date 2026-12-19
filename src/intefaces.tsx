@@ -334,6 +334,8 @@ export interface UnknownModFile {
   blocker: UploadBlocker | null;
   /** Provider projects that publish this exact file. */
   matches: LocalMod[];
+  /** Providers that publish this exact file but don't let other apps download it. */
+  barred_on: ModSource[];
 }
 
 export interface UnknownModFiles {

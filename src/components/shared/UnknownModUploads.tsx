@@ -54,10 +54,26 @@ function providerName(source: ModSource): string {
   return source === ModSource.CurseForge ? "CurseForge" : "Modrinth";
 }
 
-function providerNames(matches: LocalMod[]): string {
-  return [...new Set(matches.map((match) => providerName(match.source)))].join(
-    ", ",
-  );
+function providerNames(sources: ModSource[]): string {
+  return [...new Set(sources.map(providerName))].join(", ");
+}
+
+/** Why a published file shouldn't just be uploaded; null for any other file. */
+function describePublished(
+  file: UnknownModFile,
+  addableKey: string,
+  t: TFunction,
+) {
+  if (file.matches.length > 0) {
+    return t(addableKey, {
+      providers: providerNames(file.matches.map((match) => match.source)),
+    });
+  }
+  return file.barred_on.length > 0
+    ? t("uploadPublishedNotAddable", {
+        providers: providerNames(file.barred_on),
+      })
+    : null;
 }
 
 function stateAfter(outcome: UploadOutcome): FileState {
@@ -245,6 +261,8 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
     );
 
   const files = loaded?.unknown.files ?? [];
+  const isPublished = (file: UnknownModFile) =>
+    file.matches.length > 0 || file.barred_on.length > 0;
   const tooLarge = (file: UnknownModFile) =>
     loaded !== null && file.size > loaded.uploads.limits.max_file_size;
   const untried = (file: UnknownModFile) => {
@@ -263,7 +281,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
     );
   };
   const plainUploads = files.filter(
-    (file) => untried(file) && file.matches.length === 0 && !tooLarge(file),
+    (file) => untried(file) && !isPublished(file) && !tooLarge(file),
   );
   const busy =
     batch !== null ||
@@ -360,6 +378,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
         {unknown.files.map((file) => {
           const state = stateOf(file);
           const offered = actionable(file);
+          const published = describePublished(file, "uploadPublishedOn", t);
           return (
             <li
               key={file.file_name}
@@ -381,7 +400,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                   />
                 )}
                 {offered &&
-                  (file.matches.length > 0 ? (
+                  (isPublished(file) ? (
                     <>
                       {file.matches.map((match) => (
                         <Button
@@ -439,18 +458,16 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                 </p>
               ) : (
                 <>
-                  {file.matches.length > 0 && (
+                  {published !== null && (
                     <p className="flex items-center gap-2 text-sm text-amber-300">
                       <MdWarning
                         aria-hidden="true"
                         className="h-5 w-5 shrink-0"
                       />
-                      {t("uploadPublishedOn", {
-                        providers: providerNames(file.matches),
-                      })}
+                      {published}
                     </p>
                   )}
-                  {file.matches.length === 0 && tooLarge(file) && (
+                  {published === null && tooLarge(file) && (
                     <p className="text-sm text-slate-400">
                       {t("uploadOverLimitTooLarge")}
                     </p>
@@ -482,11 +499,11 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
         title={t("uploadAnywayTitle", {
           name: confirmPublished?.file_name ?? "",
         })}
-        message={t("uploadAnywayText", {
-          providers: confirmPublished
-            ? providerNames(confirmPublished.matches)
-            : "",
-        })}
+        message={
+          (confirmPublished &&
+            describePublished(confirmPublished, "uploadAnywayText", t)) ??
+          ""
+        }
         confirmLabel={t("uploadAnyway")}
         onCancel={() => setConfirmPublished(null)}
         onConfirm={async () => {

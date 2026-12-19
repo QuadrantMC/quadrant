@@ -1009,68 +1009,125 @@ pub async fn identify_modpack(
         "Identifying mods in modpack \"{modpack}\" (curseforge={curseforge_enabled}, modrinth={modrinth_enabled})"
     );
     let jars = unknown_jars(mc_folder, &modpack).await?;
-    let (mods, _) = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await?;
-    log::info!("Identified {} mod(s)", mods.len());
-    Ok(mods)
+    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
+    if let Some(error) = found.modrinth_error {
+        return Err(error);
+    }
+    log::info!("Identified {} mod(s)", found.mods.len());
+    Ok(found.mods)
+}
+
+/// Whether `file_name` ends in `.jar`, in any case.
+pub(crate) fn has_jar_extension(file_name: &str) -> bool {
+    let bytes = file_name.as_bytes();
+    bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
 /// The names of the `.jar` files in a pack's folder.
 pub(crate) fn jar_names(folder: &Path) -> std::io::Result<Vec<String>> {
     Ok(std::fs::read_dir(folder)?
         .flatten()
+        .filter(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| name.ends_with(".jar"))
+        .filter(|name| has_jar_extension(name))
         .collect())
 }
 
-/// The `jars` none of `mods` put there: a pack's unknown mods, which a
-/// listing announces and identification looks up.
-pub(crate) fn unlisted(mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<String> {
-    let listed: std::collections::HashSet<String> = mods
+/// The `jars` in `folder` none of `mods` put there: a pack's unknown mods,
+/// which a listing announces and identification looks up. An uploaded entry is
+/// named by its file's hash, so a jar rebuilt over an uploaded one is unknown
+/// again: the entry would install the old build.
+pub(crate) fn unlisted(folder: &Path, mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<String> {
+    let listed: std::collections::HashMap<String, &InstalledMod> = mods
         .iter()
-        .filter_map(|mod_| download_file_name(&mod_.download_url))
+        .filter_map(|mod_| Some((download_file_name(&mod_.download_url)?, mod_)))
         .collect();
-    jars.retain(|jar| !listed.contains(jar));
+    jars.retain(|jar| {
+        listed
+            .get(jar)
+            .is_none_or(|entry| is_changed_upload(entry, &folder.join(jar)))
+    });
     jars
 }
 
-/// Looks `jars` up on each enabled provider. A failed CurseForge lookup is
-/// skipped and reported by the second value; a failed Modrinth one is the
-/// error.
+/// Whether `file`, the jar of `entry`, is another build than the one uploaded.
+fn is_changed_upload(entry: &InstalledMod, file: &Path) -> bool {
+    entry.source == ModSource::Quadrant
+        && cached_sha512(file).is_ok_and(|sha512| sha512 != entry.id)
+}
+
+/// [`cache::file_sha512`], remembered until the file's size or modification
+/// time changes: every listing of a pack asks for its uploaded jars.
+fn cached_sha512(file: &Path) -> std::io::Result<String> {
+    type Hashed = (u64, std::time::SystemTime, String);
+    static HASHES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, Hashed>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let hashes = || {
+        HASHES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+
+    let metadata = std::fs::metadata(file)?;
+    let (size, modified) = (metadata.len(), metadata.modified()?);
+    if let Some((known_size, known_modified, sha512)) = hashes().get(file)
+        && (*known_size, *known_modified) == (size, modified)
+    {
+        return Ok(sha512.clone());
+    }
+    let sha512 = cache::file_sha512(file)?;
+    hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
+    Ok(sha512)
+}
+
+/// What the providers know about a set of jars.
+#[derive(Default)]
+pub(crate) struct IdentifiedJars {
+    pub mods: Vec<IdentifiedMod>,
+    /// File names of jars CurseForge publishes but whose author doesn't let
+    /// other apps download them, so no entry could install them.
+    pub barred_on_curseforge: Vec<String>,
+    pub curseforge_failed: bool,
+    pub modrinth_error: Option<anyhow::Error>,
+}
+
+/// Looks `jars` up on each enabled provider. A provider that fails leaves the
+/// other's answers standing.
 pub(crate) async fn identify_jars(
     jars: &[UnknownJar],
     curseforge_enabled: bool,
     modrinth_enabled: bool,
-) -> Result<(Vec<IdentifiedMod>, bool)> {
-    let mut mods = Vec::new();
+) -> IdentifiedJars {
+    let mut found = IdentifiedJars::default();
     if jars.is_empty() {
-        return Ok((mods, false));
+        return found;
     }
     #[cfg(feature = "curseforge")]
-    let curseforge_failed = curseforge_enabled
-        && match curseforge::identify_modpack_curseforge(jars).await {
-            Ok(mut curse_mods) => {
-                mods.append(&mut curse_mods);
-                false
+    if curseforge_enabled {
+        match curseforge::identify_modpack_curseforge(jars).await {
+            Ok((mods, barred)) => {
+                found.mods = mods;
+                found.barred_on_curseforge = barred;
             }
             Err(error) => {
                 log::warn!("CurseForge could not identify the unknown mods: {error}");
-                true
+                found.curseforge_failed = true;
             }
-        };
-    #[cfg(not(feature = "curseforge"))]
-    let curseforge_failed = {
-        let _ = curseforge_enabled;
-        false
-    };
-    if modrinth_enabled {
-        let mut modrinth_mods = modrinth::identify_modpack_modrinth(jars).await?;
-        mods.append(&mut modrinth_mods);
+        }
     }
-    Ok((mods, curseforge_failed))
+    #[cfg(not(feature = "curseforge"))]
+    let _ = curseforge_enabled;
+    if modrinth_enabled {
+        match modrinth::identify_modpack_modrinth(jars).await {
+            Ok(mut mods) => found.mods.append(&mut mods),
+            Err(error) => found.modrinth_error = Some(error),
+        }
+    }
+    found
 }
 
-/// A `.jar` in a pack folder that no manifest entry names, with the hashes the
+/// A `.jar` in a pack folder that no manifest entry installs, with the hashes the
 /// providers identify files by.
 pub(crate) struct UnknownJar {
     pub file_name: String,
@@ -1094,7 +1151,7 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
     let modpack_folder = crate::models::modpack_path(mc_folder, modpack);
     tokio::task::spawn_blocking(move || {
         let mut jars = Vec::new();
-        for file_name in unlisted(jar_names(&modpack_folder)?, &listed.mods) {
+        for file_name in unlisted(&modpack_folder, jar_names(&modpack_folder)?, &listed.mods) {
             let contents = match std::fs::read(modpack_folder.join(&file_name)) {
                 Ok(contents) => contents,
                 Err(error) => {

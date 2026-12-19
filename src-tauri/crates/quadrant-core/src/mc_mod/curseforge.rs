@@ -526,8 +526,12 @@ pub async fn download_mod_curseforge(
     get_file(file, id, event_sink).await
 }
 
-/// Looks every jar up in one fingerprint request.
-pub(crate) async fn identify_modpack_curseforge(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
+/// Looks every jar up in one fingerprint request. The second list names the
+/// jars that are published, but whose author bars other apps from downloading
+/// them.
+pub(crate) async fn identify_modpack_curseforge(
+    jars: &[UnknownJar],
+) -> Result<(Vec<IdentifiedMod>, Vec<String>)> {
     log::info!("Identifying {} file(s) on CurseForge", jars.len());
     let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
     let cache_key = fingerprint_cache_key(&fingerprints);
@@ -558,30 +562,36 @@ pub(crate) async fn identify_modpack_curseforge(jars: &[UnknownJar]) -> Result<V
     let matches = response.data.exact_matches;
 
     let mut mods = Vec::new();
+    let mut barred = Vec::new();
     for match_ in matches {
         let file = match_.file;
         let Some(hash) = file.hashes.iter().find(|hash| hash.algo == 1) else {
             continue;
         };
-        let Some(jar) = jars.iter().find(|jar| jar.sha1 == hash.value) else {
-            continue;
-        };
-        let Some(download_url) = file.download_url else {
-            continue;
-        };
-        mods.push(IdentifiedMod {
-            installed_mod: InstalledMod {
-                sha512: Some(jar.sha512.clone()),
-                ..InstalledMod::minimal(
-                    file.mod_id.to_string(),
-                    ModSource::CurseForge,
-                    download_url,
-                )
-            },
-            file_name: jar.file_name.clone(),
-        });
+        let download_url = file
+            .download_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty());
+        // Copies of one file under several names share a single match.
+        for jar in jars.iter().filter(|jar| jar.sha1 == hash.value) {
+            let Some(download_url) = download_url else {
+                barred.push(jar.file_name.clone());
+                continue;
+            };
+            mods.push(IdentifiedMod {
+                installed_mod: InstalledMod {
+                    sha512: Some(jar.sha512.clone()),
+                    ..InstalledMod::minimal(
+                        file.mod_id.to_string(),
+                        ModSource::CurseForge,
+                        download_url.to_string(),
+                    )
+                },
+                file_name: jar.file_name.clone(),
+            });
+        }
     }
-    Ok(mods)
+    Ok((mods, barred))
 }
 
 #[cfg(test)]
@@ -793,12 +803,90 @@ mod tests {
         let first = identify_modpack_curseforge(&jars).await.unwrap();
         let second = identify_modpack_curseforge(&jars).await.unwrap();
 
-        assert_eq!(first.len(), 1);
-        assert_eq!(second.len(), 1);
+        assert_eq!(first.0.len(), 1);
+        assert_eq!(second.0.len(), 1);
         fingerprint.assert_calls(1);
 
         unsafe {
             std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
+        }
+        clear_curseforge_fingerprint_cache().await;
+        clear_provider_http_cache().await;
+    }
+
+    #[tokio::test]
+    async fn every_file_curseforge_publishes_is_reported_as_published() {
+        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
+        clear_provider_http_cache().await;
+        clear_curseforge_fingerprint_cache().await;
+        let server = MockServer::start();
+        unsafe {
+            std::env::set_var("QUADRANT_TEST_CURSEFORGE_API_BASE", server.base_url());
+            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
+        }
+        let temp_dir = tempdir().unwrap();
+        let mc_folder = temp_dir.path().join(".minecraft");
+        let modpack_dir = mc_folder.join("modpacks").join("alpha");
+        setup_modpack(&mc_folder, "alpha");
+        for (name, bytes) in [
+            ("twice.jar", "published"),
+            ("twice (1).jar", "published"),
+            ("barred.jar", "author says no"),
+            ("mine.jar", "my own"),
+        ] {
+            std::fs::write(modpack_dir.join(name), bytes).unwrap();
+        }
+        let published = |bytes: &str, mod_id: i64, download_url: Option<&str>| {
+            json!({ "file": {
+                "id": 1,
+                "gameId": 432,
+                "modId": mod_id,
+                "isAvailable": true,
+                "fileName": "published.jar",
+                "hashes": [{ "value": hex::encode(sha1::Sha1::digest(bytes)), "algo": 1 }],
+                "fileDate": "2024-01-01T00:00:00+00:00",
+                "fileLength": 9,
+                "downloadUrl": download_url,
+            }})
+        };
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/fingerprints/432");
+            then.status(200)
+                .json_body(json!({ "data": { "exactMatches": [
+                    published("published", 1, Some("https://example.invalid/published.jar")),
+                    published("author says no", 2, None),
+                ]}}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v2/version_files");
+            then.status(503);
+        });
+
+        let listed =
+            crate::account::mod_uploads::list_unknown_mods(&mc_folder, "alpha", true, true)
+                .await
+                .unwrap();
+
+        // Modrinth being down doesn't hide what CurseForge answered.
+        assert!(listed.provider_check_failed);
+        let file = |name: &str| {
+            let file = listed.files.iter().find(|file| file.file_name == name);
+            let file = file.unwrap();
+            let matches: Vec<_> = file.matches.iter().map(|mod_| mod_.id.as_str()).collect();
+            (matches, file.barred_on.clone())
+        };
+        assert_eq!(file("twice.jar"), (vec!["1"], vec![]));
+        assert_eq!(file("twice (1).jar"), (vec!["1"], vec![]));
+        assert_eq!(file("barred.jar"), (vec![], vec![ModSource::CurseForge]));
+        assert_eq!(file("mine.jar"), (vec![], vec![]));
+        // Identifying can't offer less than both providers were asked for.
+        let identified =
+            crate::mc_mod::identify_modpack(&mc_folder, "alpha".to_string(), true, true).await;
+        assert!(identified.is_err());
+
+        unsafe {
+            std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
+            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
         }
         clear_curseforge_fingerprint_cache().await;
         clear_provider_http_cache().await;

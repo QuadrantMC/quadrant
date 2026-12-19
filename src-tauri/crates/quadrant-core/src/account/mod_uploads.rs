@@ -16,7 +16,7 @@ use crate::{
         send_with_token_refresh,
     },
     error::ErrorCode,
-    mc_mod::{IdentifiedMod, download_file_name, identify_jars, unknown_jars},
+    mc_mod::{IdentifiedMod, download_file_name, has_jar_extension, identify_jars, unknown_jars},
     models::{InstalledMod, LocalModpack, ModSource, is_portable_file_name, modpack_path},
     modpacks::{register_mod, safe_download_file_name, validate_modpack_name},
     ports::SecretStore,
@@ -88,7 +88,8 @@ pub enum LimitReason {
     Storage,
 }
 
-/// A jar in a pack that no manifest entry names.
+/// A jar in a pack that no manifest entry installs: one nothing names, or a new
+/// build saved over an uploaded file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnknownModFile {
     pub file_name: String,
@@ -97,6 +98,10 @@ pub struct UnknownModFile {
     pub blocker: Option<UploadBlocker>,
     /// Provider projects that publish this exact file, ready to register.
     pub matches: Vec<InstalledMod>,
+    /// Providers that publish this exact file too, but whose author doesn't
+    /// let other apps download it, so it can't be registered from there.
+    #[serde(default)]
+    pub barred_on: Vec<ModSource>,
 }
 
 /// A pack's unknown jars, and whether the providers could be asked about them.
@@ -150,10 +155,7 @@ fn uploads_url() -> String {
 /// Whether `file_name` may be uploaded: a portable name that ends in `.jar`,
 /// as the server's `ModFileName` has it. A file named only `.jar` counts.
 fn is_uploadable_name(file_name: &str) -> bool {
-    let bytes = file_name.as_bytes();
-    is_portable_file_name(file_name)
-        && bytes.len() >= 4
-        && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
+    is_portable_file_name(file_name) && has_jar_extension(file_name)
 }
 
 fn upload_blocker(file_name: &str, is_jar: bool) -> Option<UploadBlocker> {
@@ -443,27 +445,30 @@ pub async fn list_unknown_mods(
         .await?
         .map(|listed| listed.mods)
         .unwrap_or_default();
-    let (identified, provider_check_failed) =
-        match identify_jars(&jars, curseforge_enabled, modrinth_enabled).await {
-            Ok(found) => found,
-            Err(error) => {
-                log::warn!("Couldn't look the unknown mods up on the providers: {error:#}");
-                (Vec::new(), true)
-            }
-        };
+    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
+    if let Some(error) = &found.modrinth_error {
+        log::warn!("Modrinth could not identify the unknown mods: {error:#}");
+    }
     let files = jars
         .into_iter()
         .map(|jar| {
-            let matches: Vec<InstalledMod> = identified
+            let matches: Vec<InstalledMod> = found
+                .mods
                 .iter()
                 .filter(|found: &&IdentifiedMod| found.file_name == jar.file_name)
                 .map(|found| found.installed_mod.clone())
                 .collect();
+            let barred_on = if found.barred_on_curseforge.contains(&jar.file_name) {
+                vec![ModSource::CurseForge]
+            } else {
+                Vec::new()
+            };
             UnknownModFile {
                 blocker: name_in_pack(&in_pack, &jar.sha512)
                     .map(|name| UploadBlocker::AlreadyInPack { name })
                     .or_else(|| upload_blocker(&jar.file_name, jar.is_jar)),
                 matches,
+                barred_on,
                 file_name: jar.file_name,
                 size: jar.size,
                 sha512: jar.sha512,
@@ -472,7 +477,7 @@ pub async fn list_unknown_mods(
         .collect();
     Ok(UnknownModFiles {
         files,
-        provider_check_failed,
+        provider_check_failed: found.curseforge_failed || found.modrinth_error.is_some(),
     })
 }
 
@@ -576,13 +581,6 @@ pub async fn upload_unknown_mod(
         .find(|listed| listed.name == modpack)
         .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
     listed.ensure_manifest_readable()?;
-    if listed
-        .mods
-        .iter()
-        .any(|entry| download_file_name(&entry.download_url).as_deref() == Some(file_name))
-    {
-        return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
-    }
 
     log::info!("Uploading {file_name} from modpack \"{modpack}\"");
     let jar = read_jar(
@@ -590,6 +588,13 @@ pub async fn upload_unknown_mod(
         file_name.to_string(),
     )
     .await?;
+    // A new build saved over an uploaded file takes that entry's place.
+    if listed.mods.iter().any(|entry| {
+        download_file_name(&entry.download_url).as_deref() == Some(file_name)
+            && (entry.source != ModSource::Quadrant || entry.id == jar.sha512)
+    }) {
+        return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
+    }
     if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
         return Ok(UploadOutcome::AlreadyInPack { name });
     }
@@ -1176,6 +1181,53 @@ mod tests {
             "errorUploadFileChanged"
         );
         assert!(pack.manifest().mods.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_jar_rebuilt_over_an_uploaded_one_is_offered_and_replaces_it() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = start_server();
+        mock_uploads(&server, (0, 0), 52428800);
+        let mut first = server.mock(|when, then| {
+            when.method(PUT);
+            then.status(201).json_body(upload_json(&server));
+        });
+        let pack = pack_with_jar();
+        let store = signed_in();
+        pack.upload(&store, false).await.unwrap();
+        assert!(!pack.listing().await[0].unknown_mods);
+        first.delete();
+
+        let rebuilt = zip_with(&["fabric.mod.json", "com/example/NewMod.class"]);
+        let rebuilt_sha512 = crate::mc_mod::cache::sha512_hex(&rebuilt);
+        std::fs::write(
+            modpack_path(&pack.mc_folder, "alpha").join(FILE_NAME),
+            &rebuilt,
+        )
+        .unwrap();
+        assert!(pack.listing().await[0].unknown_mods);
+        let listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
+            .await
+            .unwrap();
+        assert_eq!(listed.files.len(), 1);
+        assert_eq!(listed.files[0].sha512, rebuilt_sha512);
+        assert_eq!(listed.files[0].blocker, None);
+
+        let mut stored = upload_json(&server);
+        stored["sha512"] = rebuilt_sha512.clone().into();
+        stored["download_url"] = download_url(&server)
+            .replace(&jar_sha512(), &rebuilt_sha512)
+            .into();
+        server.mock(|when, then| {
+            when.method(PUT);
+            then.status(201).json_body(stored);
+        });
+        pack.upload(&store, false).await.unwrap();
+
+        let mods = pack.manifest().mods;
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].id, rebuilt_sha512);
+        assert!(!pack.listing().await[0].unknown_mods);
     }
 
     #[tokio::test]

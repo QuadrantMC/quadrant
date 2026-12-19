@@ -371,8 +371,19 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
 
     let mut modpack = LocalModpack::from((modpack, is_applied, last_synced));
     modpack.modpack_id = modpack_id;
-    modpack.unknown_mods = !crate::mc_mod::unlisted(jars, &modpack.mods).is_empty();
+    modpack.unknown_mods = has_unknown_mods(path, jars, &modpack.mods).await?;
     Ok(Some(modpack))
+}
+
+/// Whether any of `jars` is an unknown mod. Uploaded jars are hashed for it, on
+/// a blocking thread.
+async fn has_unknown_mods(folder: &Path, jars: Vec<String>, mods: &[InstalledMod]) -> Result<bool> {
+    if mods.iter().all(|mod_| mod_.source != ModSource::Quadrant) {
+        return Ok(!crate::mc_mod::unlisted(folder, jars, mods).is_empty());
+    }
+    let (folder, mods) = (folder.to_path_buf(), mods.to_vec());
+    let check = move || !crate::mc_mod::unlisted(&folder, jars, &mods).is_empty();
+    Ok(tokio::task::spawn_blocking(check).await?)
 }
 
 /// How long an entry whose details could not be fetched is left alone, so an
@@ -762,9 +773,12 @@ pub async fn register_mod(
     // The file already in the pack is what this entry installs. A hash sent
     // along (from identifying a renamed file) only stands in when it is absent.
     let modpack_folder = modpack_path(mc_folder, modpack_name);
-    let installed_file = crate::mc_mod::download_file_name(&mod_.download_url)
+    let file_name = crate::mc_mod::download_file_name(&mod_.download_url);
+    let installed_file = file_name
+        .as_ref()
         .map(|file_name| modpack_folder.join(file_name))
         .filter(|path| path.is_file());
+    let mut installed_sha512 = None;
     if let Some(path) = installed_file {
         let sha512 = tokio::task::spawn_blocking(move || file_sha512(&path)).await??;
         // An uploaded file is named by its hash, so an entry whose file no
@@ -775,6 +789,7 @@ pub async fn register_mod(
                 crate::error::ErrorCode::UploadFileChanged,
             ));
         }
+        installed_sha512 = Some(sha512.clone());
         mod_.sha512 = Some(sha512);
     }
 
@@ -785,6 +800,15 @@ pub async fn register_mod(
         return Err(anyhow::Error::from(
             crate::error::ErrorCode::ModAlreadyRegistered,
         ));
+    }
+    // An uploaded entry is named by its file's hash. One whose file has been
+    // replaced by another build would install the old one over it.
+    if let Some(sha512) = installed_sha512 {
+        manifest.mods.retain(|existing| {
+            existing.source != ModSource::Quadrant
+                || existing.id == sha512
+                || crate::mc_mod::download_file_name(&existing.download_url) != file_name
+        });
     }
     manifest.mods.push(mod_);
     write_manifest(&modpack_folder, &manifest)
@@ -2210,6 +2234,7 @@ mod tests {
             // A listed jar that is gone makes room for nothing.
             (&[("notes.txt", "note")][..], false),
             (&[("loose.jar", "jar")][..], true),
+            (&[("first.jar", "jar"), ("LOOSE.JAR", "jar")][..], true),
         ] {
             let (_dir, mc_folder) = setup_mc_folder();
             seed_pack(
@@ -2223,6 +2248,17 @@ mod tests {
             let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
             assert_eq!(pack.unknown_mods, unknown, "{files:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_folder_named_like_a_jar_is_no_unknown_mod() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        std::fs::create_dir(modpack_path(&mc_folder, "alpha").join("folder.jar")).unwrap();
+
+        let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+
+        assert!(!pack.unknown_mods);
     }
 
     #[test]

@@ -31,6 +31,7 @@ function jar(
     sha512: "a".repeat(128),
     blocker: null,
     matches: [],
+    barred_on: [],
     ...over,
   };
 }
@@ -193,6 +194,35 @@ describe("UnknownModUploads", () => {
         false,
       ),
     );
+  });
+
+  it("leaves a published file it can't add out of Upload all, and asks before uploading it", async () => {
+    listUnknownMods.mockResolvedValue(
+      listing(
+        jar("barred.jar", { barred_on: [ModSource.CurseForge] }),
+        jar("Custom.jar"),
+      ),
+    );
+    uploadUnknownMod.mockResolvedValue({ kind: "uploaded", upload: {} });
+    render(<UnknownModUploads modpack="Pack" />);
+
+    const barred = await row("barred.jar");
+    expect(
+      within(barred).getByText(/published on CurseForge, but its author/),
+    ).toBeInTheDocument();
+    expect(
+      within(barred).getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Upload anyway"]);
+    expect(
+      screen.getByRole("button", { name: /upload all \(1\)/i }),
+    ).toBeEnabled();
+
+    await userEvent.click(within(barred).getByRole("button"));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(/only if you're allowed to share it/),
+    ).toBeInTheDocument();
+    expect(uploadUnknownMod).not.toHaveBeenCalled();
   });
 
   it("offers nothing more for a file once it was added from its provider", async () => {
