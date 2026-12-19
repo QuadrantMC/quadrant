@@ -32,6 +32,9 @@ type ModpackViewProps = LocalModpack & {
   showBack?: boolean;
 };
 
+/** What is shown below the header: the installed mods, or one of the tools. */
+type PackView = "mods" | "updates" | "identify" | "uploads";
+
 const PLACEHOLDER_MOD: IMod = {
   autoinstallable: false,
   deleteable: false,
@@ -67,10 +70,13 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
   const [mods, setMods] = useState<IMod[]>([]);
   const [updates, setUpdates] = useState<IMod[]>([]);
   const [toIdentify, setToIdentify] = useState<FetchedIdentifiedMod[]>([]);
-  const [showUpdates, setShowUpdates] = useState(false);
-  const [showIdentify, setShowIdentify] = useState(false);
+  const [view, setView] = useState<PackView>("mods");
+  const showUpdates = view === "updates";
+  const showIdentify = view === "identify";
+  const showUploads = view === "uploads";
+  const closeView = (closed: PackView) =>
+    setView((current) => (current === closed ? "mods" : current));
   const [searchQuery, setSearchQuery] = useState("");
-  const [showUploads, setShowUploads] = useState(false);
   // Read only for a pack with something to upload.
   const canUploadMods =
     useAccountInfo(modpack.unknownMods)?.can_upload_mods === true;
@@ -165,7 +171,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
 
     setUpdates(newUpdates);
     if (newUpdates.length === 0) {
-      setShowUpdates(false);
+      closeView("updates");
     }
   };
 
@@ -206,7 +212,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
       return;
     }
     if (newFetchedMods.length === 0) {
-      setShowIdentify(false);
+      closeView("identify");
     }
     setToIdentify(newFetchedMods);
   };
@@ -289,7 +295,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
             );
             setToIdentify(newToIdentify);
             if (newToIdentify.length === 0) {
-              setShowIdentify(false);
+              closeView("identify");
             }
           },
         }}
@@ -326,10 +332,10 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
               disabled={!!modpack.manifestError}
               onClick={() => {
                 if (showUpdates) {
-                  setShowUpdates(false);
+                  setView("mods");
                   return;
                 }
-                setShowUpdates(true);
+                setView("updates");
                 // Not awaited: a pending button ignores clicks, and the user
                 // must be able to hide the view while the checks still run.
                 checkForUpdates().catch(console.error);
@@ -344,8 +350,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                 onClick={async () => {
                   // The [showIdentify] effect runs identification; calling it
                   // here too fingerprinted every unknown jar twice.
-                  setShowIdentify(!showIdentify);
-                  setShowUploads(false);
+                  setView(showIdentify ? "mods" : "identify");
                 }}
                 className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center shrink-0 whitespace-nowrap"
               >
@@ -359,8 +364,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
               <Button
                 disabled={!!modpack.manifestError}
                 onClick={() => {
-                  setShowUploads(!showUploads);
-                  setShowIdentify(false);
+                  setView(showUploads ? "mods" : "uploads");
                 }}
                 className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center shrink-0 whitespace-nowrap"
               >

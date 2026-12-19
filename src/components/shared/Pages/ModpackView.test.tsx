@@ -626,5 +626,39 @@ describe("ModpackView", () => {
 
       expect(screen.getByTestId("upload-panel")).toHaveTextContent("Pack");
     });
+
+    it("shows one tool at a time", async () => {
+      getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: true });
+      getModUpdate.mockImplementation(async (mod: IMod) => ({
+        ...mod,
+        name: "Newer Sodium",
+        downloadable: true,
+      }));
+      render(
+        <ModpackView
+          name="Pack"
+          version="1.20.1"
+          modLoader={ModLoader.Fabric}
+          isApplied={false}
+          lastSynced={0}
+          unknownMods
+          mods={[{ id: "sodium", downloadUrl: "", source: ModSource.Modrinth }]}
+        />,
+      );
+      await screen.findByText("sodium");
+      const upload = await screen.findByRole("button", { name: /upload/i });
+      const update = screen.getByRole("button", { name: /^update$/i });
+
+      await userEvent.click(upload);
+      await userEvent.click(update);
+      expect(await screen.findByText("Newer Sodium")).toBeInTheDocument();
+      expect(screen.queryByTestId("upload-panel")).not.toBeInTheDocument();
+
+      await userEvent.click(upload);
+      expect(screen.getByTestId("upload-panel")).toBeInTheDocument();
+      await userEvent.click(upload);
+      expect(await screen.findByText("sodium")).toBeInTheDocument();
+      expect(screen.queryByText("Newer Sodium")).not.toBeInTheDocument();
+    });
   });
 });
