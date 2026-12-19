@@ -4,7 +4,7 @@
 
 use gpui::{
     ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Task, Window, div, rems,
+    Render, SharedString, Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
@@ -27,6 +27,9 @@ use crate::{
 
 pub struct UploadsSection {
     uploads: Loadable<ModUploads>,
+    /// Why the last listing after the first one failed; the list it would
+    /// have replaced stays.
+    refresh_failed: Option<SharedString>,
     /// Uploads being deleted, by id.
     deleting: Vec<String>,
     /// The newest listing; replacing it drops a stale answer.
@@ -37,6 +40,7 @@ impl UploadsSection {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut section = Self {
             uploads: Loadable::Loading,
+            refresh_failed: None,
             deleting: Vec::new(),
             listing: Task::ready(()),
         };
@@ -54,11 +58,22 @@ impl UploadsSection {
         self.listing = cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.uploads = Loadable::from_result(result);
+                this.show(result);
                 cx.notify();
             });
         });
         cx.notify();
+    }
+
+    fn show(&mut self, result: anyhow::Result<ModUploads>) {
+        self.refresh_failed = None;
+        match (result, &self.uploads) {
+            (Err(error), Loadable::Ready(_)) => {
+                let message = t_with("uploadRefreshFailed", &[("error", &describe(error))]);
+                self.refresh_failed = Some(message);
+            }
+            (result, _) => self.uploads = Loadable::from_result(result),
+        }
     }
 
     fn delete(&mut self, id: String, cx: &mut Context<Self>) {
@@ -220,6 +235,17 @@ impl Render for UploadsSection {
                             .text_color(p.text_muted)
                             .child(usage_line(uploads)),
                     )
+                    .when_some(self.refresh_failed.clone(), |this, message| {
+                        this.child(
+                            div()
+                                .mt_3()
+                                .text_center()
+                                .text_sm()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(p.text_danger)
+                                .child(message),
+                        )
+                    })
                     .child(if uploads.files.is_empty() {
                         div()
                             .mt_3()
@@ -265,6 +291,7 @@ impl UploadsSection {
                 },
                 files,
             }),
+            refresh_failed: None,
             deleting: Vec::new(),
             listing: Task::ready(()),
         }
@@ -274,6 +301,21 @@ impl UploadsSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_refresh_keeps_the_list() {
+        let mut section = UploadsSection::with_uploads(2);
+        section.show(Err(anyhow::anyhow!("offline")));
+        assert!(section.has_files());
+        assert!(section.refresh_failed.is_some());
+
+        let Loadable::Ready(uploads) = UploadsSection::with_uploads(0).uploads else {
+            unreachable!()
+        };
+        section.show(Ok(uploads));
+        assert!(!section.has_files());
+        assert!(section.refresh_failed.is_none());
+    }
 
     pub fn upload() -> ModUpload {
         ModUpload {
