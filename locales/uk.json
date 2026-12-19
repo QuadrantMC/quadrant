@@ -366,6 +366,9 @@
   "uploadedModsTitle": "Завантажені моди",
   "uploadedModsManage": "Керувати завантаженими модами",
   "uploadedModsEmpty": "Ви ще не завантажили жодного мода.",
+  "uploadedModDownload": "Завантажити",
+  "uploadedModCopyLink": "Копіювати посилання",
+  "uploadedModLinkCopied": "Посилання скопійовано",
   "uploadedModDeleteTitle": "Видалити {{name}}?",
   "uploadedModDeleteText": "Модпаки, що використовують цей файл, більше не зможуть його завантажити, якщо тільки хтось інший теж його не завантажив.",
   "reviewUploadedWarning": "Ці файли завантажив у Quadrant хтось інший, і їх не опубліковано на Modrinth або CurseForge:"

@@ -360,6 +360,9 @@
   "uploadedModsTitle": "Uploaded mods",
   "uploadedModsManage": "Manage uploaded mods",
   "uploadedModsEmpty": "You haven't uploaded any mods.",
+  "uploadedModDownload": "Download",
+  "uploadedModCopyLink": "Copy link",
+  "uploadedModLinkCopied": "Link copied",
   "uploadedModDeleteTitle": "Delete {{name}}?",
   "uploadedModDeleteText": "Modpacks that use this file won't be able to download it anymore, unless someone else uploaded it too.",
   "reviewUploadedWarning": "These files were uploaded to Quadrant by someone else and are not published on Modrinth or CurseForge:"

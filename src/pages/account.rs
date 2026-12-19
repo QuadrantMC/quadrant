@@ -2,7 +2,7 @@
 //! `AccountPage` in the desktop app.
 
 use gpui::{
-    AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, relative, rems,
 };
@@ -16,6 +16,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t, t_with},
     loadable::Loadable,
+    motion,
     oauth::{self, Outcome},
     session::Session,
     snackbar::{self, SnackbarKind},
@@ -55,6 +56,9 @@ pub struct AccountPage {
     uploads: Option<Entity<uploads::UploadsSection>>,
     /// Whether the uploaded mods are shown in place of the account.
     managing_uploads: bool,
+    /// Times the uploaded mods were opened or left since the page was shown.
+    /// Each plays the entrance a page switch does.
+    entrances: usize,
     _session_changed: Subscription,
 }
 
@@ -73,6 +77,7 @@ impl AccountPage {
             login_warning: None,
             uploads: None,
             managing_uploads: false,
+            entrances: 0,
             _session_changed: session_changed,
         };
         page.match_uploads(cx);
@@ -81,6 +86,8 @@ impl AccountPage {
 
     /// Asks who is signed in again as the page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        // The app plays the entrance of a page it shows again.
+        self.entrances = 0;
         self.session
             .update(cx, |session, cx| session.revalidate(cx));
         if let Some(uploads) = &self.uploads {
@@ -103,6 +110,7 @@ impl AccountPage {
         let open = self.open_uploads().is_some();
         self.managing_uploads = false;
         if open {
+            self.entrances += 1;
             cx.notify();
         }
         open
@@ -110,6 +118,7 @@ impl AccountPage {
 
     fn manage_uploads(&mut self, cx: &mut Context<Self>) {
         self.managing_uploads = true;
+        self.entrances += 1;
         if let Some(uploads) = &self.uploads {
             uploads.update(cx, |uploads, cx| uploads.refresh(cx));
         }
@@ -361,6 +370,16 @@ impl AccountPage {
 
 impl Render for AccountPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.render_content(cx).relative();
+        if self.entrances == 0 {
+            return content.into_any_element();
+        }
+        motion::entering(content, ("account-entrance", self.entrances), false).into_any_element()
+    }
+}
+
+impl AccountPage {
+    fn render_content(&mut self, cx: &mut Context<Self>) -> Div {
         if let Some(uploads) = self.open_uploads().cloned() {
             return v_flex()
                 .w_full()

@@ -1,9 +1,10 @@
 //! The account's uploaded mods, after the desktop app's `ModUploadsPage`:
-//! its usage against its limits, and each file with a way to delete it.
+//! its usage against its limits, and each file with its download link and a
+//! way to delete it.
 
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
-    rems,
+    ClipboardItem, Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task,
+    Window, div, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
@@ -19,6 +20,7 @@ use crate::{
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    web,
 };
 
 pub struct UploadsSection {
@@ -119,15 +121,20 @@ impl Render for UploadsSection {
                 let rows = uploads.files.iter().enumerate().map(|(index, upload)| {
                     let deleting = self.deleting.contains(&upload.id);
                     let pressed = upload.clone();
+                    let link = upload.download_url.clone();
+                    let download = upload.download_url.clone();
                     h_flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap_3()
+                        .gap_x_3()
+                        .gap_y_2()
                         .p_3()
                         .rounded(rems(1.5))
                         .bg(p.page)
                         .child(
                             v_flex()
                                 .flex_1()
+                                .flex_basis(rems(15.))
                                 .min_w_0()
                                 .child(
                                     div()
@@ -142,20 +149,58 @@ impl Render for UploadsSection {
                                 ),
                         )
                         .child(
-                            theme::small_pill_button(
-                                ("delete-upload", index),
-                                Tone::Destructive,
-                                t("delete"),
-                                Some(MdIcon::Delete),
-                                cx,
-                            )
-                            .h_9()
-                            .loading(deleting)
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.confirm_delete(&pressed, window, cx)
-                                },
-                            )),
+                            h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    theme::small_pill_button(
+                                        ("copy-upload-link", index),
+                                        Tone::Neutral,
+                                        t("uploadedModCopyLink"),
+                                        Some(MdIcon::ContentCopy),
+                                        cx,
+                                    )
+                                    .h_9()
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                link.clone(),
+                                            ));
+                                            snackbar::show(
+                                                cx,
+                                                SnackbarKind::Success,
+                                                t("uploadedModLinkCopied"),
+                                            );
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    theme::small_pill_button(
+                                        ("download-upload", index),
+                                        Tone::Neutral,
+                                        t("uploadedModDownload"),
+                                        Some(MdIcon::Download),
+                                        cx,
+                                    )
+                                    .h_9()
+                                    .on_click(move |_, _, cx| web::open_external(&download, cx)),
+                                )
+                                .child(
+                                    theme::small_pill_button(
+                                        ("delete-upload", index),
+                                        Tone::Destructive,
+                                        t("delete"),
+                                        Some(MdIcon::Delete),
+                                        cx,
+                                    )
+                                    .h_9()
+                                    .loading(deleting)
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.confirm_delete(&pressed, window, cx)
+                                        },
+                                    )),
+                                ),
                         )
                 });
                 v_flex()

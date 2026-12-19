@@ -360,6 +360,9 @@
   "uploadedModsTitle": "Yüklenen modlar",
   "uploadedModsManage": "Yüklenen modları yönet",
   "uploadedModsEmpty": "Henüz hiç mod yüklemedin.",
+  "uploadedModDownload": "İndir",
+  "uploadedModCopyLink": "Bağlantıyı kopyala",
+  "uploadedModLinkCopied": "Bağlantı kopyalandı",
   "uploadedModDeleteTitle": "{{name}} silinsin mi?",
   "uploadedModDeleteText": "Bu dosyayı kullanan modpack'ler, başka biri de yüklemediyse onu artık indiremeyecek.",
   "reviewUploadedWarning": "Bu dosyalar Quadrant'a başka biri tarafından yüklendi ve Modrinth veya CurseForge'da yayımlanmadı:"
