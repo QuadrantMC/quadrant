@@ -93,8 +93,8 @@ impl CurrentModpackPage {
         self.folders = Some(watch::folders(cx, Self::folder_changed));
     }
 
-    /// The page is no longer shown: it stops watching the folders, and the
-    /// pack's upload panel closes.
+    /// Once the page is hidden it stops watching the folders, and the pack's
+    /// upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.folders = None;
         if let Some((view, _)) = &self.view {

@@ -115,7 +115,8 @@ impl FileStates {
         self.0.values().any(|state| *state == FileState::Working)
     }
 
-    /// Not tried yet, or tried and failed: what "Upload all" may send.
+    /// Whether "Upload all" may send the file, which it hasn't tried yet or
+    /// which failed.
     fn untried(&self, file: &UnknownModFile) -> bool {
         file.blocker.is_none()
             && matches!(
@@ -135,7 +136,7 @@ impl FileStates {
                 ))
     }
 
-    /// The files "Upload all" sends: untried ones with nothing to ask about.
+    /// The untried files with nothing to ask about, which "Upload all" sends.
     pub fn plain_uploads(&self, files: &[UnknownModFile], limits: &UploadLimits) -> Vec<String> {
         files
             .iter()
@@ -372,13 +373,14 @@ impl UnknownModUploads {
         self.in_flight > 0
     }
 
-    /// One panel operation at a time: while any runs, every action waits.
+    /// Whether an operation runs. The panel runs one at a time, so every
+    /// action waits for it.
     fn busy(&self) -> bool {
         self.batch.is_some() || self.states.any_working()
     }
 
-    /// Closing the panel: what this opening knew is dropped, and work still
-    /// running finishes without touching it.
+    /// Closing the panel drops what this opening knew. Work still running
+    /// finishes without touching it.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.opening += 1;
         self.listing = Loadable::Loading;
