@@ -290,6 +290,7 @@
   "uploadProviderCheckFailed": "Quadrant не зміг перевірити, чи є ці файли на Modrinth або CurseForge.",
   "uploadBlockedBadName": "Ця назва працює не в усіх системах. Перейменуйте файл, щоб завантажити його.",
   "uploadBlockedNotAJar": "Це не jar-файл, тому його не можна завантажити.",
+  "uploadBlockedAlreadyInPack": "Цей файл уже є в модпаці як {{name}}.",
   "uploadPublishedOn": "Точно такий самий файл опубліковано на {{providers}}. Додайте його звідти, щоб усі отримували його від автора.",
   "uploadAddFrom": "Додати з {{provider}}",
   "uploadAnyway": "Усе одно завантажити",

@@ -170,13 +170,35 @@ describe("UnknownModUploads", () => {
 
   it("explains why a file can't be uploaded at all", async () => {
     listUnknownMods.mockResolvedValue(
-      listing(jar("readme.jar", { blocker: "notAJar" })),
+      listing(
+        jar("readme.jar", { blocker: { kind: "notAJar" } }),
+        jar("Copy.jar", { blocker: { kind: "alreadyInPack", name: "Sodium" } }),
+      ),
     );
     render(<UnknownModUploads modpack="Pack" />);
 
     const readme = await row("readme.jar");
     expect(within(readme).getByText(/isn't a jar file/)).toBeInTheDocument();
     expect(within(readme).queryByRole("button")).not.toBeInTheDocument();
+    const copy = await row("Copy.jar");
+    expect(
+      within(copy).getByText("This file is already in the modpack as Sodium."),
+    ).toBeInTheDocument();
+    expect(within(copy).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says a file is already in the pack instead of uploading it", async () => {
+    listUnknownMods.mockResolvedValue(listing(jar("Copy.jar")));
+    uploadUnknownMod.mockResolvedValue({ kind: "alreadyInPack", name: "Mine.jar" });
+    render(<UnknownModUploads modpack="Pack" />);
+
+    await userEvent.click(
+      within(await row("Copy.jar")).getByRole("button", { name: /^upload$/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This file is already in the modpack as Mine.jar.",
+    );
   });
 
   it("still allows uploads when the providers couldn't be asked", async () => {

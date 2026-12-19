@@ -284,6 +284,7 @@
   "uploadProviderCheckFailed": "Quadrant bu dosyaların Modrinth veya CurseForge'da olup olmadığını kontrol edemedi.",
   "uploadBlockedBadName": "Bu ad her sistemde çalışmıyor. Yüklemek için dosyayı yeniden adlandır.",
   "uploadBlockedNotAJar": "Bu bir jar dosyası değil, bu yüzden yüklenemez.",
+  "uploadBlockedAlreadyInPack": "Bu dosya modpack'te zaten {{name}} olarak var.",
   "uploadPublishedOn": "Bu dosyanın aynısı {{providers}} üzerinde yayımlanmış. Herkesin dosyayı yazarından alması için onu oradan ekle.",
   "uploadAddFrom": "{{provider}} üzerinden ekle",
   "uploadAnyway": "Yine de yükle",

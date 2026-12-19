@@ -284,6 +284,7 @@
   "uploadProviderCheckFailed": "Quadrant couldn't check whether these files are on Modrinth or CurseForge.",
   "uploadBlockedBadName": "This name doesn't work on every system. Rename the file to upload it.",
   "uploadBlockedNotAJar": "This isn't a jar file, so it can't be uploaded.",
+  "uploadBlockedAlreadyInPack": "This file is already in the modpack as {{name}}.",
   "uploadPublishedOn": "This exact file is published on {{providers}}. Add it from there instead, so everyone gets it from its author.",
   "uploadAddFrom": "Add from {{provider}}",
   "uploadAnyway": "Upload anyway",

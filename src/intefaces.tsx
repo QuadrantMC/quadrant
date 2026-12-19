@@ -318,7 +318,11 @@ export interface ModUploads {
 }
 
 /** Why a jar can't be uploaded at all. */
-export type UploadBlocker = "badName" | "notAJar";
+export type UploadBlocker =
+  | { kind: "badName" }
+  | { kind: "notAJar" }
+  /** The pack already installs this file, or its provider project, as `name`. */
+  | { kind: "alreadyInPack"; name: string };
 
 /** The limit an upload would break. */
 export type LimitReason = "tooLarge" | "fileCount" | "storage";
@@ -344,7 +348,8 @@ export type UploadOutcome =
   | { kind: "alreadyOwned"; upload: ModUpload }
   | { kind: "referencedExisting"; download_url: string }
   | { kind: "existingCopyAvailable"; reason: LimitReason }
-  | { kind: "refused"; reason: LimitReason };
+  | { kind: "refused"; reason: LimitReason }
+  | { kind: "alreadyInPack"; name: string };
 
 export interface AccountNotification {
   notification_id: string;

@@ -67,13 +67,16 @@ pub struct UploadLookup {
 }
 
 /// Why a jar can't be uploaded at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UploadBlocker {
     /// The name breaks the file rules every client must be able to install.
     BadName,
     /// The file is not a zip archive, which every jar is.
     NotAJar,
+    /// The pack already installs this file, or the provider project that
+    /// publishes it, under another file name.
+    AlreadyInPack { name: String },
 }
 
 /// The limit an upload would break.
@@ -120,6 +123,9 @@ pub enum UploadOutcome {
     ExistingCopyAvailable { reason: LimitReason },
     /// Over a limit, and nobody else keeps a copy.
     Refused { reason: LimitReason },
+    /// The pack already installs this file under another name, so nothing
+    /// was sent.
+    AlreadyInPack { name: String },
 }
 
 const EMPTY_BODY: &str = "Mod upload request returned an empty body";
@@ -157,6 +163,23 @@ fn upload_blocker(file_name: &str, is_zip: bool) -> Option<UploadBlocker> {
     } else {
         None
     }
+}
+
+/// The entry of `mods` that already installs a jar hashing to `sha512` or
+/// one of its provider `matches`, named the way the user knows it.
+fn name_in_pack(mods: &[InstalledMod], sha512: &str, matches: &[InstalledMod]) -> Option<String> {
+    let entry = mods.iter().find(|entry| {
+        entry.id == sha512
+            || entry.sha512.as_deref() == Some(sha512)
+            || matches
+                .iter()
+                .any(|found| found.source == entry.source && found.id == entry.id)
+    })?;
+    Some(if !entry.name.is_empty() {
+        entry.name.clone()
+    } else {
+        download_file_name(&entry.download_url).unwrap_or_else(|| entry.id.clone())
+    })
 }
 
 /// The error a failed uploads request becomes. The server answers in plain
@@ -400,6 +423,10 @@ pub async fn list_unknown_mods(
     modrinth_enabled: bool,
 ) -> Result<UnknownModFiles> {
     let jars = unknown_jars(mc_folder, modpack).await?;
+    let in_pack = crate::modpacks::get_modpack(mc_folder, modpack)
+        .await?
+        .map(|listed| listed.mods)
+        .unwrap_or_default();
     let (identified, provider_check_failed) =
         match identify_jars(&jars, curseforge_enabled, modrinth_enabled).await {
             Ok(found) => found,
@@ -410,16 +437,21 @@ pub async fn list_unknown_mods(
         };
     let files = jars
         .into_iter()
-        .map(|jar| UnknownModFile {
-            blocker: upload_blocker(&jar.file_name, jar.is_zip),
-            matches: identified
+        .map(|jar| {
+            let matches: Vec<InstalledMod> = identified
                 .iter()
                 .filter(|found: &&IdentifiedMod| found.file_name == jar.file_name)
                 .map(|found| found.installed_mod.clone())
-                .collect(),
-            file_name: jar.file_name,
-            size: jar.size,
-            sha512: jar.sha512,
+                .collect();
+            UnknownModFile {
+                blocker: name_in_pack(&in_pack, &jar.sha512, &matches)
+                    .map(|name| UploadBlocker::AlreadyInPack { name })
+                    .or_else(|| upload_blocker(&jar.file_name, jar.is_zip)),
+                matches,
+                file_name: jar.file_name,
+                size: jar.size,
+                sha512: jar.sha512,
+            }
         })
         .collect();
     Ok(UnknownModFiles {
@@ -542,6 +574,9 @@ pub async fn upload_unknown_mod(
         file_name.to_string(),
     )
     .await?;
+    if let Some(name) = name_in_pack(&listed.mods, &jar.sha512, &[]) {
+        return Ok(UploadOutcome::AlreadyInPack { name });
+    }
     let uploads = get_mod_uploads(secret_store, user_agent, client_id, client_secret).await?;
     if !uploads.can_upload {
         return Err(anyhow::Error::from(ErrorCode::UploadsNotEnabled));
@@ -697,11 +732,21 @@ mod tests {
             store: &MemorySecretStore,
             reference_existing: bool,
         ) -> Result<UploadOutcome> {
+            self.upload_named(store, FILE_NAME, reference_existing)
+                .await
+        }
+
+        async fn upload_named(
+            &self,
+            store: &MemorySecretStore,
+            file_name: &str,
+            reference_existing: bool,
+        ) -> Result<UploadOutcome> {
             upload_unknown_mod(
                 &self.mc_folder,
                 &self.listing().await,
                 "alpha",
-                FILE_NAME,
+                file_name,
                 reference_existing,
                 store,
                 "test-agent",
@@ -1071,6 +1116,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_same_bytes_under_another_name_are_not_sent_again() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = start_server();
+        mock_uploads(&server, (0, 0), 52428800);
+        let put = server.mock(|when, then| {
+            when.method(PUT);
+            then.status(201).json_body(upload_json(&server));
+        });
+        let pack = pack_with_jar();
+        let store = signed_in();
+        pack.upload(&store, false).await.unwrap();
+        std::fs::write(
+            modpack_path(&pack.mc_folder, "alpha").join("Copy.jar"),
+            jar_bytes(),
+        )
+        .unwrap();
+
+        let listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
+            .await
+            .unwrap();
+        let outcome = pack.upload_named(&store, "Copy.jar", false).await.unwrap();
+
+        let in_pack = UploadBlocker::AlreadyInPack {
+            name: FILE_NAME.to_string(),
+        };
+        assert_eq!(listed.files.len(), 1);
+        assert_eq!(listed.files[0].blocker, Some(in_pack));
+        assert_eq!(
+            outcome,
+            UploadOutcome::AlreadyInPack {
+                name: FILE_NAME.to_string()
+            }
+        );
+        put.assert_calls(1);
+        assert_eq!(pack.manifest().mods.len(), 1);
+    }
+
+    #[test]
+    fn a_jar_whose_provider_project_is_in_the_pack_is_named_by_its_entry() {
+        let sodium = InstalledMod::minimal(
+            "AANobbMI".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/data/AANobbMI/versions/x/sodium-0.6.jar".to_string(),
+        );
+        let mods = [sodium.clone()];
+
+        assert_eq!(
+            name_in_pack(&mods, &jar_sha512(), std::slice::from_ref(&sodium)).as_deref(),
+            Some("sodium-0.6.jar")
+        );
+        assert_eq!(name_in_pack(&mods, &jar_sha512(), &[]), None);
+    }
+
+    #[tokio::test]
     async fn listed_unknown_jars_name_what_blocks_their_upload() {
         let pack = pack_with_jar();
         let folder = modpack_path(&pack.mc_folder, "alpha");
@@ -1085,14 +1184,14 @@ mod tests {
         let blockers: Vec<_> = listed
             .files
             .iter()
-            .map(|file| (file.file_name.as_str(), file.blocker))
+            .map(|file| (file.file_name.as_str(), file.blocker.as_ref()))
             .collect();
         assert_eq!(
             blockers,
             [
                 ("My Mod ç.jar", None),
-                ("NUL.jar", Some(UploadBlocker::BadName)),
-                ("readme.jar", Some(UploadBlocker::NotAJar)),
+                ("NUL.jar", Some(&UploadBlocker::BadName)),
+                ("readme.jar", Some(&UploadBlocker::NotAJar)),
             ]
         );
         assert_eq!(listed.files[0].size, jar_bytes().len() as u64);

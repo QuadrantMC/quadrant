@@ -13,6 +13,7 @@ import {
   ModUploads,
   UnknownModFile,
   UnknownModFiles,
+  UploadBlocker,
   UploadOutcome,
 } from "../../intefaces";
 import {
@@ -51,9 +52,25 @@ function providerNames(matches: LocalMod[]): string {
 }
 
 function describeOutcomeFailure(outcome: UploadOutcome, t: TFunction) {
-  return outcome.kind === "refused"
-    ? t("uploadRefused", { reason: t(LIMIT_KEYS[outcome.reason]) })
-    : null;
+  switch (outcome.kind) {
+    case "refused":
+      return t("uploadRefused", { reason: t(LIMIT_KEYS[outcome.reason]) });
+    case "alreadyInPack":
+      return describeBlocker(outcome, t);
+    default:
+      return null;
+  }
+}
+
+function describeBlocker(blocker: UploadBlocker, t: TFunction) {
+  switch (blocker.kind) {
+    case "badName":
+      return t("uploadBlockedBadName");
+    case "notAJar":
+      return t("uploadBlockedNotAJar");
+    case "alreadyInPack":
+      return t("uploadBlockedAlreadyInPack", { name: blocker.name });
+  }
 }
 
 const secondaryButton =
@@ -312,11 +329,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
               </div>
               {file.blocker !== null && (
                 <p className="text-sm text-slate-400">
-                  {t(
-                    file.blocker === "badName"
-                      ? "uploadBlockedBadName"
-                      : "uploadBlockedNotAJar",
-                  )}
+                  {describeBlocker(file.blocker, t)}
                 </p>
               )}
               {file.blocker === null && file.matches.length > 0 && (
