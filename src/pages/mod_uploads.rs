@@ -1047,6 +1047,7 @@ mod tests {
             file_name: "a.jar".into(),
             created_at: "2026-12-01T10:00:00Z".into(),
             nsfw: false,
+            file_nsfw: None,
             download_url: "https://api.usequadrant.dev/a.jar".into(),
         }
     }

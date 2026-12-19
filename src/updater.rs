@@ -6,12 +6,9 @@
 //! signature in the background, and the title bar then offers to install
 //! it, which starts the installed app and quits this one.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 use gpui::{
@@ -47,9 +44,6 @@ const PACKAGE: &str = "quadrant-native";
 /// Debug builds only: an update server to ask instead of Quadrant's, for
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
-/// How often an idle updater looks for a release again. Closing the window
-/// hides the app into the tray, where it can run for days.
-const RECHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// What the title bar shows. Checking and failures show nothing, as in the
 /// desktop app; they are logged.
@@ -103,7 +97,7 @@ pub struct Updater {
     check: Arc<updates::Updater>,
     status: Status,
     work: Task<()>,
-    /// Asks for a release again every [`RECHECK_EVERY`].
+    /// Asks for a release again every [`updates::RECHECK_EVERY`].
     timer: Task<()>,
     /// The `channel` setting; `None` until read.
     channel: Option<Channel>,
@@ -184,7 +178,7 @@ impl Updater {
     fn recheck_on_a_timer(&mut self, cx: &mut Context<Self>) {
         self.timer = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(RECHECK_EVERY).await;
+                cx.background_executor().timer(updates::RECHECK_EVERY).await;
                 let rechecked = this.update(cx, |this, cx| {
                     if this.status.rechecks() {
                         this.check(cx);

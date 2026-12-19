@@ -3,8 +3,9 @@
 //! way to delete it.
 
 use gpui::{
-    ClipboardItem, Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task,
-    Window, div, rems,
+    ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
@@ -27,6 +28,8 @@ pub struct UploadsSection {
     uploads: Loadable<ModUploads>,
     /// Uploads being deleted, by id.
     deleting: Vec<String>,
+    /// Uploads whose tag is being changed, by id.
+    tagging: Vec<String>,
     /// The newest listing; replacing it drops a stale answer.
     listing: Task<()>,
 }
@@ -36,6 +39,7 @@ impl UploadsSection {
         let mut section = Self {
             uploads: Loadable::Loading,
             deleting: Vec::new(),
+            tagging: Vec::new(),
             listing: Task::ready(()),
         };
         section.refresh(cx);
@@ -78,6 +82,59 @@ impl UploadsSection {
         cx.notify();
     }
 
+    /// Tags or untags an upload as adult content.
+    fn tag(&mut self, id: String, nsfw: bool, cx: &mut Context<Self>) {
+        if self.tagging.contains(&id) {
+            return;
+        }
+        self.tagging.push(id.clone());
+        let task = Backend::global(cx).run(cx, {
+            let id = id.clone();
+            move |host| async move { host.tag_mod_upload(id, nsfw).await }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.tagging.retain(|tagging| *tagging != id);
+                match result {
+                    Ok(tagged) => {
+                        if let Loadable::Ready(uploads) = &mut this.uploads
+                            && let Some(upload) =
+                                uploads.files.iter_mut().find(|upload| upload.id == id)
+                        {
+                            *upload = tagged;
+                        }
+                    }
+                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_tag(
+        &self,
+        index: usize,
+        upload: &ModUpload,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let nsfw = upload.nsfw;
+        let id = upload.id.clone();
+        h_flex()
+            .id(("upload-nsfw-row", index))
+            .mt_2()
+            .gap_2()
+            .items_center()
+            .text_sm()
+            .cursor_pointer()
+            .when(self.tagging.contains(&upload.id), |this| this.opacity(0.5))
+            .on_click(cx.listener(move |this, _, _, cx| this.tag(id.clone(), !nsfw, cx)))
+            .child(theme::checkbox(("upload-nsfw", index), nsfw))
+            .child(t("uploadNsfw"))
+    }
+
     /// Opens an upload in the browser, through a link that needs no session.
     fn download(&mut self, id: String, cx: &mut Context<Self>) {
         let task =
@@ -107,19 +164,22 @@ impl UploadsSection {
     }
 }
 
-/// "3MB · 12/01/26, 10:00": an upload's size and when it was made, and its
-/// adult content tag.
+/// What to tell an owner whose tag the file's other uploaders outvoted.
+fn outvoted_key(upload: &ModUpload) -> Option<&'static str> {
+    match (upload.nsfw, upload.file_nsfw?) {
+        (false, true) => Some("uploadedModOutvotedNsfw"),
+        (true, false) => Some("uploadedModOutvotedNotNsfw"),
+        _ => None,
+    }
+}
+
+/// "3MB · 12/01/26, 10:00": an upload's size and when it was made.
 fn describe_upload(upload: &ModUpload) -> String {
     let created = chrono::DateTime::parse_from_rfc3339(&upload.created_at)
         .ok()
         .and_then(|date| format_date(date.timestamp_millis()))
         .unwrap_or_else(|| upload.created_at.clone());
-    let described = format!("{} · {created}", format_size(upload.size));
-    if upload.nsfw {
-        format!("{described} · {}", t("uploadNsfw"))
-    } else {
-        described
-    }
+    format!("{} · {created}", format_size(upload.size))
 }
 
 impl Render for UploadsSection {
@@ -166,7 +226,17 @@ impl Render for UploadsSection {
                                         .text_xs()
                                         .text_color(p.text_muted)
                                         .child(describe_upload(upload)),
-                                ),
+                                )
+                                .child(self.render_tag(index, upload, cx))
+                                .when_some(outvoted_key(upload), |this, key| {
+                                    this.child(
+                                        div()
+                                            .mt_1()
+                                            .text_xs()
+                                            .text_color(p.text_muted)
+                                            .child(t(key)),
+                                    )
+                                }),
                         )
                         .child(
                             h_flex()
@@ -260,22 +330,37 @@ impl Render for UploadsSection {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_upload_reads_as_its_size_and_date() {
-        let mut upload = ModUpload {
+    fn upload() -> ModUpload {
+        ModUpload {
             id: "1".into(),
             sha512: "h".into(),
             size: 3 << 20,
             file_name: "Mine.jar".into(),
             created_at: "not a date".into(),
             nsfw: false,
+            file_nsfw: None,
             download_url: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_upload_reads_as_its_size_and_date() {
+        assert_eq!(describe_upload(&upload()), "3MB · not a date");
+    }
+
+    #[test]
+    fn only_an_outvoted_owner_is_told_so() {
+        let told = |nsfw, file_nsfw| {
+            outvoted_key(&ModUpload {
+                nsfw,
+                file_nsfw,
+                ..upload()
+            })
         };
-        assert_eq!(describe_upload(&upload), "3MB · not a date");
-        upload.nsfw = true;
-        assert_eq!(
-            describe_upload(&upload),
-            "3MB · not a date · Adult content (NSFW)"
-        );
+        assert_eq!(told(false, Some(true)), Some("uploadedModOutvotedNsfw"));
+        assert_eq!(told(true, Some(false)), Some("uploadedModOutvotedNotNsfw"));
+        assert_eq!(told(true, Some(true)), None);
+        assert_eq!(told(false, Some(false)), None);
+        assert_eq!(told(true, None), None);
     }
 }
