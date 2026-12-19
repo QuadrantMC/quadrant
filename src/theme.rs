@@ -132,6 +132,8 @@ palette! {
     text_bright: hex(0xf1f5f9),
     /// red-400: a hovered "Clear all".
     text_danger: hex(0xf87171),
+    /// emerald-300: a file the upload panel added to the pack.
+    text_success: hex(0x6ee7b7),
     /// slate-50: labels on the colored fills (primary, positive, danger), which
     /// a light theme keeps light while its `text` turns dark.
     on_accent: hex(0xf8fafc),

@@ -14,6 +14,7 @@
     "textDisabled": "#6c7086",
     "textBright": "#cdd6f4",
     "textDanger": "#f38ba8",
+    "textSuccess": "#a6e3a1",
     "onAccent": "#11111b",
     "primary": "#cba6f7",
     "primaryHover": "#b4befe",
