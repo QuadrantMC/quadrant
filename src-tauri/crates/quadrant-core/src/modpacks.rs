@@ -1007,8 +1007,11 @@ pub fn review_incoming_mods(
 
 /// Downloads the files declared by a modpack manifest into its local folder.
 ///
-/// A failed install leaves an existing pack alone, and removes the folder it
-/// made for a new one.
+/// Whatever pack had the name is replaced, so its Quadrant Sync link goes too:
+/// the next sync would push the new contents over the cloud copy of the old
+/// pack. Installing a cloud pack calls [`set_modpack_sync_date`] afterwards.
+/// A failed install leaves an existing pack and its link alone, and removes the
+/// folder it made for a new one.
 ///
 /// Progress is emitted through [`BackendEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
@@ -1085,6 +1088,11 @@ pub async fn install_modpack(
         .filter(|old_name| !expected_lowercase.contains(&old_name.to_lowercase()))
         .map(|old_name| modpack_folder.join(old_name))
         .collect();
+
+    match std::fs::remove_file(modpack_folder.join("quadrantSync.json")) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
 
     for entry in std::fs::read_dir(&staging.0)? {
         let entry = entry?;
@@ -2854,6 +2862,32 @@ mod tests {
 
         assert!(!folder.join("placed.jar").exists());
         assert!(folder.join("notes.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn replacing_a_synced_pack_drops_its_cloud_link() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud-1")).unwrap();
+        let linked_to = async || {
+            let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+            (pack.modpack_id, pack.last_synced)
+        };
+        assert_eq!(linked_to().await, (Some("cloud-1".to_string()), 42_000));
+
+        install_modpack(
+            &mc_folder,
+            incoming(Vec::new()),
+            &MemoryStore::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(linked_to().await, (None, 0));
+
+        // What every install of a cloud pack does next.
+        set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud-1")).unwrap();
+        assert_eq!(linked_to().await, (Some("cloud-1".to_string()), 43_000));
     }
 
     #[tokio::test]
