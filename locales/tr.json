@@ -324,6 +324,7 @@
   "errorUploadDeleted": "Bu modpack'teki bir dosya Quadrant'a yüklenmişti ve o zamandan beri onu yükleyen herkes tarafından silindi.",
   "errorUploadFileChanged": "Dosya yüklenirken değişti, bu yüzden modpack'e eklenmedi. Tekrar yükle.",
   "errorUploadBlockedBySize": "Hesabın izin verdiği halde Quadrant sunucusu bu dosyayı boyutu nedeniyle reddetti. Sorun dosyanda değil, sunucuda.",
+  "errorUploadNotStored": "Quadrant bu dosyayı depolama alanına kaydedemedi. Lütfen daha sonra tekrar dene.",
   "uploadUnknownMods": "Bilinmeyen modları yükle",
   "uploadPublicNotice": "Bağlantıya sahip olan herkes yüklediğin bir dosyayı indirebilir. Yüklenen dosyalar, bu modpack'i paylaştığında veya eşitlediğinde dahil edilir.",
   "uploadUsage": "{{files}} / {{maxFiles}} dosya · {{size}} / {{maxSize}} kullanıldı · dosya başına en fazla {{maxFileSize}}",
