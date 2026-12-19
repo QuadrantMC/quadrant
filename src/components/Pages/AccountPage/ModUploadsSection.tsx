@@ -17,8 +17,29 @@ export default function ModUploadsSection() {
   const { t } = useTranslation();
   const reportError = useReportError();
   const [uploads, setUploads] = useState<ModUploads | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [toDelete, setToDelete] = useState<ModUpload | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    getModUploads().then(
+      (next) => {
+        if (current) {
+          setUploads(next);
+          setLoadError(null);
+        }
+      },
+      (error: unknown) => {
+        console.error(error);
+        if (current) {
+          setLoadError({ error });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
 
   const refresh = async () => {
     try {
@@ -26,13 +47,9 @@ export default function ModUploadsSection() {
       setLoadError(null);
     } catch (error) {
       console.error(error);
-      setLoadError(describeError(error, t));
+      setLoadError({ error });
     }
   };
-
-  useEffect(() => {
-    refresh().catch(console.error);
-  }, []);
 
   return (
     <section
@@ -44,7 +61,7 @@ export default function ModUploadsSection() {
       </h2>
       {loadError !== null ? (
         <p role="alert" className="mt-2 text-center font-normal">
-          {loadError}
+          {describeError(loadError.error, t)}
         </p>
       ) : uploads === null ? (
         <div className="center mt-2">
