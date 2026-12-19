@@ -116,7 +116,7 @@ export default function AccountPage() {
 
   return accountInfo !== null ? (
     <>
-      <div className="flex flex-col items-center justify-center align-middle flex-1 h-full">
+      <div className="page-entrance flex flex-col items-center justify-center align-middle flex-1 h-full">
         <h1 className="font-extrabold text-2xl">
           {t("hello", { name: accountInfo.name })}
         </h1>
@@ -148,6 +148,7 @@ export default function AccountPage() {
                   main: false,
                   icon: <></>,
                   content: <ModUploadsPage />,
+                  ownTransition: true,
                 })
               }
             >

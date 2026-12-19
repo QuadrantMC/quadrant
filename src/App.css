@@ -75,3 +75,23 @@ textarea,
 a {
   -webkit-app-region: no-drag;
 }
+
+/* A page entering from below as it fades in. The shell hides a main page under
+   a sub-page instead of unmounting it, and an animation in CSS plays again when
+   the page is shown, where one on mount would not. */
+.page-entrance {
+  animation: page-entrance 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes page-entrance {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-entrance {
+    animation: none;
+  }
+}

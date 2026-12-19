@@ -6,10 +6,17 @@ import userEvent from "@testing-library/user-event";
 
 const getModUploads = vi.fn();
 const deleteModUpload = vi.fn();
+const openIn = vi.fn();
+const writeClipboardText = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getModUploads: (...a: unknown[]) => getModUploads(...a),
   deleteModUpload: (...a: unknown[]) => deleteModUpload(...a),
+  openIn: (...a: unknown[]) => openIn(...a),
+}));
+
+vi.mock("../../../desktop", () => ({
+  writeClipboardText: (...a: unknown[]) => writeClipboardText(...a),
 }));
 
 import ModUploadsPage from "./ModUploadsPage";
@@ -44,6 +51,26 @@ describe("ModUploadsPage", () => {
 
     expect(await screen.findByText("Mine.jar")).toBeInTheDocument();
     expect(screen.getByText(/1 of 25 files/)).toBeInTheDocument();
+  });
+
+  it("copies an upload's download link", async () => {
+    getModUploads.mockResolvedValue(uploads([{ id: "u1", file_name: "Mine.jar" }]));
+    render(<ModUploadsPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+    expect(writeClipboardText).toHaveBeenCalledWith(
+      "https://api.usequadrant.dev/files/Mine.jar",
+    );
+  });
+
+  it("downloads an upload in the browser", async () => {
+    getModUploads.mockResolvedValue(uploads([{ id: "u1", file_name: "Mine.jar" }]));
+    render(<ModUploadsPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Download" }));
+    expect(openIn).toHaveBeenCalledWith(
+      "https://api.usequadrant.dev/files/Mine.jar",
+    );
   });
 
   it("deletes an upload only after the user confirms, then refreshes", async () => {

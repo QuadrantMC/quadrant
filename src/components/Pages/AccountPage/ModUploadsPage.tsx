@@ -2,22 +2,25 @@
 
 import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MdDelete } from "react-icons/md";
+import { MdContentCopy, MdDelete, MdDownload } from "react-icons/md";
+import { writeClipboardText } from "../../../desktop";
 import { describeError } from "../../../errors";
 import { formatDate, formatSize } from "../../../format";
 import { ContentContext, ModUpload, ModUploads } from "../../../intefaces";
-import { deleteModUpload, getModUploads } from "../../../tools";
+import { deleteModUpload, getModUploads, openIn } from "../../../tools";
 import { useReportError } from "../../../useReportError";
+import { useReportSuccess } from "../../../useReportSuccess";
 import Button from "../../core/Button";
 import CancelButton from "../../core/CancelButton";
 import CircularProgress from "../../core/CircularProgress";
 import ConfirmDialog from "../../core/ConfirmDialog";
 
-/** The account's uploaded mods, with its limits and a way to delete them. */
+/** The account's uploaded mods, with its limits and what can be done with each. */
 export default function ModUploadsPage() {
   const { t } = useTranslation();
   const context = useContext(ContentContext);
   const reportError = useReportError();
+  const reportSuccess = useReportSuccess();
   const [uploads, setUploads] = useState<ModUploads | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [toDelete, setToDelete] = useState<ModUpload | null>(null);
@@ -53,8 +56,25 @@ export default function ModUploadsPage() {
     }
   };
 
+  const copyLink = async (file: ModUpload) => {
+    try {
+      await writeClipboardText(file.download_url);
+      reportSuccess(t("uploadedModLinkCopied"));
+    } catch (error) {
+      reportError(error);
+    }
+  };
+
+  const download = async (file: ModUpload) => {
+    try {
+      await openIn(file.download_url);
+    } catch (error) {
+      reportError(error);
+    }
+  };
+
   return (
-    <div className="flex w-full min-w-0 flex-col gap-3 px-4 pt-2 pb-5">
+    <div className="page-entrance flex w-full min-w-0 flex-col gap-3 px-4 pt-2 pb-5">
       <CancelButton onClick={() => void context.back()} />
       <section
         aria-label={t("uploadedModsTitle")}
@@ -88,22 +108,44 @@ export default function ModUploadsPage() {
                 {uploads.files.map((file) => (
                   <li
                     key={file.id}
-                    className="flex items-center gap-3 rounded-3xl bg-slate-900 p-3"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-3xl bg-slate-900 p-3"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-60">
                       <p className="font-bold break-words">{file.file_name}</p>
                       <p className="text-xs text-slate-400">
                         {formatSize(file.size)} ·{" "}
                         {formatDate(Date.parse(file.created_at))}
                       </p>
                     </div>
-                    <Button
-                      onClick={() => setToDelete(file)}
-                      className="bg-slate-800 hover:bg-red-700 h-9 px-4 text-sm flex items-center"
-                    >
-                      {t("delete")}
-                      <MdDelete aria-hidden="true" className="ml-2 h-5 w-5" />
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        onClick={() => copyLink(file)}
+                        className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
+                      >
+                        {t("uploadedModCopyLink")}
+                        <MdContentCopy
+                          aria-hidden="true"
+                          className="ml-2 h-5 w-5"
+                        />
+                      </Button>
+                      <Button
+                        onClick={() => download(file)}
+                        className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
+                      >
+                        {t("uploadedModDownload")}
+                        <MdDownload
+                          aria-hidden="true"
+                          className="ml-2 h-5 w-5"
+                        />
+                      </Button>
+                      <Button
+                        onClick={() => setToDelete(file)}
+                        className="bg-slate-800 hover:bg-red-700 h-9 px-4 text-sm flex items-center"
+                      >
+                        {t("delete")}
+                        <MdDelete aria-hidden="true" className="ml-2 h-5 w-5" />
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
