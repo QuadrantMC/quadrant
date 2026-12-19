@@ -72,7 +72,8 @@ pub struct UploadLookup {
 pub enum UploadBlocker {
     /// The name breaks the file rules every client must be able to install.
     BadName,
-    /// The file is not a zip archive, which every jar is.
+    /// The file is not a jar: not a complete zip archive, or one with no
+    /// manifest, mod loader metadata or class in it.
     NotAJar,
     /// The pack already installs this exact file under another file name.
     AlreadyInPack { name: String },
@@ -154,10 +155,10 @@ fn is_uploadable_name(file_name: &str) -> bool {
         && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
-fn upload_blocker(file_name: &str, is_zip: bool) -> Option<UploadBlocker> {
+fn upload_blocker(file_name: &str, is_jar: bool) -> Option<UploadBlocker> {
     if !is_uploadable_name(file_name) {
         Some(UploadBlocker::BadName)
-    } else if !is_zip {
+    } else if !is_jar {
         Some(UploadBlocker::NotAJar)
     } else {
         None
@@ -442,7 +443,7 @@ pub async fn list_unknown_mods(
             UnknownModFile {
                 blocker: name_in_pack(&in_pack, &jar.sha512)
                     .map(|name| UploadBlocker::AlreadyInPack { name })
-                    .or_else(|| upload_blocker(&jar.file_name, jar.is_zip)),
+                    .or_else(|| upload_blocker(&jar.file_name, jar.is_jar)),
                 matches,
                 file_name: jar.file_name,
                 size: jar.size,
@@ -465,10 +466,10 @@ struct ReadJar {
 /// Reads and hashes a jar on the blocking pool.
 async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar> {
     tokio::task::spawn_blocking(move || {
-        let contents = std::fs::read(&path)?;
-        if upload_blocker(&file_name, contents.starts_with(crate::mc_mod::ZIP_MAGIC)).is_some() {
+        if upload_blocker(&file_name, crate::mc_mod::is_jar(&path)).is_some() {
             return Err(anyhow::Error::from(ErrorCode::UploadRejected));
         }
+        let contents = std::fs::read(&path)?;
         Ok(ReadJar {
             sha512: crate::mc_mod::cache::sha512_hex(&contents),
             size: contents.len() as u64,
@@ -691,10 +692,21 @@ mod tests {
         store
     }
 
+    /// A zip archive with one stored entry per name.
+    fn zip_with(names: &[&str]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
+        for name in names {
+            zip.start_file(*name, options).unwrap();
+            std::io::Write::write_all(&mut zip, &[b'q'; 2048]).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
     fn jar_bytes() -> Vec<u8> {
-        let mut bytes = b"PK\x03\x04".to_vec();
-        bytes.extend(std::iter::repeat_n(b'q', 4096));
-        bytes
+        zip_with(&["fabric.mod.json", "com/example/Mod.class"])
     }
 
     fn jar_sha512() -> String {
@@ -1226,6 +1238,84 @@ mod tests {
         assert!(upload_blocker("CON.jar", true) == Some(UploadBlocker::BadName));
         assert!(upload_blocker("mod.zip", true) == Some(UploadBlocker::BadName));
         assert!(upload_blocker("Mod.JAR", true).is_none());
+    }
+
+    fn is_jar_bytes(bytes: &[u8]) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.jar");
+        std::fs::write(&path, bytes).unwrap();
+        crate::mc_mod::is_jar(&path)
+    }
+
+    #[test]
+    fn a_zip_is_a_jar_only_with_a_manifest_loader_metadata_or_a_class() {
+        for marker in [
+            "META-INF/MANIFEST.MF",
+            "meta-inf/manifest.mf",
+            "fabric.mod.json",
+            "quilt.mod.json",
+            "META-INF/mods.toml",
+            "META-INF/neoforge.mods.toml",
+            "mcmod.info",
+            "litemod.json",
+            "net/example/Mod.CLASS",
+        ] {
+            assert!(is_jar_bytes(&zip_with(&["readme.txt", marker])), "{marker}");
+        }
+        let unmarked = zip_with(&["readme.txt", "assets/icon.png", "Mod.class.txt"]);
+        assert!(!is_jar_bytes(&unmarked));
+        let real = jar_bytes();
+        assert!(!is_jar_bytes(&real[..real.len() - 30]));
+        assert!(!is_jar_bytes(&real[..real.len() / 2]));
+        let mut signature_only = b"PK\x03\x04".to_vec();
+        signature_only.extend([b'q'; 4096]);
+        assert!(!is_jar_bytes(&signature_only));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_a_jar_is_listed_as_such_and_never_sent() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = start_server();
+        let any_request = server.mock(|_, then| {
+            then.status(500);
+        });
+        let pack = pack_with_jar();
+        let folder = modpack_path(&pack.mc_folder, "alpha");
+        let real = jar_bytes();
+        let mut signature_only = b"PK\x03\x04".to_vec();
+        signature_only.extend([b'q'; 4096]);
+        let not_jars = [
+            ("Unmarked.jar", zip_with(&["readme.txt"])),
+            ("Truncated.jar", real[..real.len() - 30].to_vec()),
+            ("Signature.jar", signature_only),
+        ];
+        for (name, bytes) in &not_jars {
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+
+        let listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
+            .await
+            .unwrap();
+        for (name, _) in &not_jars {
+            let file = listed
+                .files
+                .iter()
+                .find(|file| file.file_name == *name)
+                .unwrap();
+            assert_eq!(file.blocker, Some(UploadBlocker::NotAJar), "{name}");
+            let error = pack
+                .upload_named(&signed_in(), name, false)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                crate::error::user_facing(error).to_string(),
+                "errorUploadRejected",
+                "{name}"
+            );
+        }
+        let real_jar = listed.files.iter().find(|file| file.file_name == FILE_NAME);
+        assert_eq!(real_jar.unwrap().blocker, None);
+        any_request.assert_calls(0);
     }
 
     #[test]

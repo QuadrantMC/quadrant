@@ -1067,16 +1067,45 @@ pub(crate) async fn identify_jars(
     Ok((mods, curseforge_failed))
 }
 
-/// The local file header every zip archive, and so every jar, starts with.
-pub(crate) const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+/// Entries only a jar Minecraft or a mod loader reads has. Any `.class`
+/// entry counts too.
+const JAR_MARKERS: [&str; 7] = [
+    "META-INF/MANIFEST.MF",
+    "fabric.mod.json",
+    "quilt.mod.json",
+    "META-INF/mods.toml",
+    "META-INF/neoforge.mods.toml",
+    "mcmod.info",
+    "litemod.json",
+];
+
+/// Whether the file at `path` is a jar: a zip archive whose central
+/// directory (zip64 included) parses completely inside the file and names a
+/// manifest, a mod loader's metadata file or a class. The server applies the
+/// same rule. Only the central directory is read, not the entries.
+pub(crate) fn is_jar(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
+        return false;
+    };
+    archive.file_names().filter_map(Result::ok).any(|name| {
+        let name = name.as_bytes();
+        JAR_MARKERS
+            .iter()
+            .any(|marker| name.eq_ignore_ascii_case(marker.as_bytes()))
+            || name.len() >= 6 && name[name.len() - 6..].eq_ignore_ascii_case(b".class")
+    })
+}
 
 /// A `.jar` in a pack folder that no manifest entry names, with the hashes the
 /// providers identify files by.
 pub(crate) struct UnknownJar {
     pub file_name: String,
     pub size: u64,
-    /// Whether the file starts like a zip archive, as every jar does.
-    pub is_zip: bool,
+    /// Whether the file is a jar by [`is_jar`].
+    pub is_jar: bool,
     pub sha1: String,
     pub sha512: String,
     #[cfg(feature = "curseforge")]
@@ -1104,7 +1133,7 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
             };
             jars.push(UnknownJar {
                 size: contents.len() as u64,
-                is_zip: contents.starts_with(ZIP_MAGIC),
+                is_jar: is_jar(&modpack_folder.join(&file_name)),
                 sha1: hex::encode(sha1::Sha1::digest(&contents)),
                 sha512: sha512_hex(&contents),
                 #[cfg(feature = "curseforge")]
