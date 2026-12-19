@@ -6,9 +6,12 @@
 //! signature in the background, and the title bar then offers to install
 //! it, which starts the installed app and quits this one.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -44,6 +47,16 @@ const PACKAGE: &str = "quadrant-native";
 /// Debug builds only: an update server to ask instead of Quadrant's, for
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
+
+/// How many times the wait after a failed download doubles at most: five
+/// minutes become a little over five hours.
+const MAX_DOUBLINGS: u32 = 6;
+
+/// How long the timer leaves a release alone after `failures` downloads in a
+/// row came to nothing. Each starts from zero and takes the whole installer.
+fn retry_after(failures: u32) -> Duration {
+    updates::RECHECK_EVERY * 2_u32.pow(failures.min(MAX_DOUBLINGS))
+}
 
 /// What the title bar shows. Checking and failures show nothing, as in the
 /// desktop app; they are logged.
@@ -97,8 +110,13 @@ pub struct Updater {
     check: Arc<updates::Updater>,
     status: Status,
     work: Task<()>,
-    /// Asks for a release again every [`updates::RECHECK_EVERY`].
+    /// Asks for a release again every [`updates::RECHECK_EVERY`], but not
+    /// before `retry_at`.
     timer: Task<()>,
+    /// Downloads that failed in a row, on this channel.
+    failed_downloads: u32,
+    /// When the timer may download again after one failed.
+    retry_at: Option<Instant>,
     /// The `channel` setting; `None` until read.
     channel: Option<Channel>,
     /// The settings page's picker, built on its first render.
@@ -149,6 +167,8 @@ impl Updater {
             status,
             work: Task::ready(()),
             timer: Task::ready(()),
+            failed_downloads: 0,
+            retry_at: None,
             channel: None,
             channel_select: None,
             _channel_picked: None,
@@ -180,7 +200,10 @@ impl Updater {
             loop {
                 cx.background_executor().timer(updates::RECHECK_EVERY).await;
                 let rechecked = this.update(cx, |this, cx| {
-                    if this.status.rechecks() {
+                    let waits = this
+                        .retry_at
+                        .is_some_and(|at| cx.background_executor().now() < at);
+                    if this.status.rechecks() && !waits {
                         this.check(cx);
                     }
                 });
@@ -225,6 +248,14 @@ impl Updater {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 taskbar::clear(cx, Job::Update);
+                let downloaded = matches!(this.status, Status::Downloading(_));
+                if result.is_err() && downloaded {
+                    this.failed_downloads += 1;
+                    let wait = retry_after(this.failed_downloads);
+                    this.retry_at = Some(cx.background_executor().now() + wait);
+                } else if result.is_ok() {
+                    this.forget_failures();
+                }
                 this.status = match result {
                     Ok(Some(update)) => Status::Ready(Arc::new(update)),
                     Ok(None) => Status::Idle,
@@ -236,6 +267,11 @@ impl Updater {
                 cx.notify();
             });
         });
+    }
+
+    fn forget_failures(&mut self) {
+        self.failed_downloads = 0;
+        self.retry_at = None;
     }
 
     fn load_channel(&mut self, cx: &mut Context<Self>) {
@@ -258,6 +294,7 @@ impl Updater {
         if restarts {
             // What was found or is downloading belongs to the old channel.
             self.work = Task::ready(());
+            self.forget_failures();
             taskbar::clear(cx, Job::Update);
             self.status = Status::Idle;
             cx.notify();
@@ -450,6 +487,8 @@ pub fn channel_setting(window: &mut Window, cx: &mut App) -> Option<AnyElement> 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     fn update() -> Arc<Update> {
@@ -470,5 +509,89 @@ mod tests {
         assert!(Status::Downloading(0.4).restarts_on_channel_change());
         assert!(Status::Ready(update()).restarts_on_channel_change());
         assert!(!Status::Installing(update()).restarts_on_channel_change());
+    }
+
+    #[test]
+    fn each_failed_download_doubles_the_wait_up_to_a_limit() {
+        let minutes = |failures| retry_after(failures).as_secs() / 60;
+        assert_eq!([1, 2, 3].map(minutes), [10, 20, 40]);
+        assert_eq!(minutes(60), minutes(MAX_DOUBLINGS));
+    }
+
+    /// Serves a newer release whose installer breaks off half way, and counts
+    /// how often it is downloaded.
+    fn broken_release() -> (String, Arc<AtomicUsize>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let downloads = Arc::new(AtomicUsize::new(0));
+        let (counted, url) = (downloads.clone(), format!("{server}/installer"));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0; 4096];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let answer = if request[..read].starts_with(b"GET /installer ") {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhalf".into()
+                } else {
+                    let body = format!(r#"{{"version":"99.1.0","url":"{url}","signature":"x"}}"#);
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        (server, downloads)
+    }
+
+    struct Blank;
+
+    impl gpui::Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn a_failed_download_waits_longer_than_the_next_check(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        let (server, downloads) = broken_release();
+        let check = updates::Updater {
+            server,
+            allow_http: true,
+            ..check_for(updates::Bundle::Nsis)
+        };
+        let updater = cx.update(|_, cx| {
+            cx.new(|cx| {
+                let mut updater = Updater::new(check, Status::Idle);
+                updater.check(cx);
+                updater.recheck_on_a_timer(cx);
+                updater
+            })
+        });
+        let failures = |cx: &mut gpui::VisualTestContext, count| {
+            crate::test_app::wait_for(cx, "the failed download", |cx| {
+                updater.read_with(cx, |updater, _| {
+                    updater.failed_downloads == count && matches!(updater.status, Status::Idle)
+                })
+            });
+        };
+        failures(&mut cx, 1);
+        assert_eq!(downloads.load(Ordering::SeqCst), 1);
+
+        cx.executor().advance_clock(updates::RECHECK_EVERY);
+        cx.run_until_parked();
+        assert!(
+            updater.read_with(&cx, |updater, _| updater.work.is_ready()),
+            "the next check downloads the installer again"
+        );
+
+        cx.executor().advance_clock(updates::RECHECK_EVERY);
+        failures(&mut cx, 2);
+        assert_eq!(downloads.load(Ordering::SeqCst), 2);
     }
 }
