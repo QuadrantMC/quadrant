@@ -407,13 +407,13 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                     key={mod.fileName}
                     className="bg-slate-800 rounded-4xl p-4 my-2"
                   >
-                    <h1 className="font-bold">{mod.fileName} -&gt;</h1>
-                    <div className="flex flex-row w-full mt-8">
+                    <h1 className="font-bold wrap-anywhere">{mod.fileName} -&gt;</h1>
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 w-full mt-8">
                       {mod.proposedMods.map((proposed) => {
                         return (
                           <Mod
                             key={proposed.source + proposed.id}
-                            className="w-max mx-2"
+                            className=""
                             mod={proposed}
                             modpack={modpack.name}
                           ></Mod>
@@ -461,7 +461,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
             className="mr-4 ml-2 mb-12"
           />
         ) : (
-          <div className="bg-slate-800 p-4 rounded-4xl mr-4 ml-2 mb-12 grid grid-cols-3 2xl:grid-cols-4 gap-6">
+          <div className="bg-slate-800 p-4 rounded-4xl mr-4 ml-2 mb-12 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
             {filteredUpdates.map((mod) => {
               return (
                 <Mod
