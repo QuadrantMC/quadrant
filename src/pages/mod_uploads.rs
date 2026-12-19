@@ -36,7 +36,7 @@ use crate::{
 #[derive(Debug)]
 pub enum RowAction<'a> {
     /// Nothing: the file can't be uploaded at all.
-    Blocked(UploadBlocker),
+    Blocked(&'a UploadBlocker),
     /// Adding it from the providers that publish this exact file, or
     /// uploading it anyway once the user confirms.
     Published(&'a [InstalledMod]),
@@ -47,7 +47,7 @@ pub enum RowAction<'a> {
 }
 
 pub fn row_action<'a>(file: &'a UnknownModFile, limits: &UploadLimits) -> RowAction<'a> {
-    if let Some(blocker) = file.blocker {
+    if let Some(blocker) = &file.blocker {
         RowAction::Blocked(blocker)
     } else if !file.matches.is_empty() {
         RowAction::Published(&file.matches)
@@ -91,6 +91,9 @@ impl FileState {
             UploadOutcome::Refused { reason } => {
                 Self::Failed(t_with("uploadRefused", &[("reason", &limit_text(*reason))]))
             }
+            UploadOutcome::AlreadyInPack { name } => {
+                Self::Failed(t_with("uploadBlockedAlreadyInPack", &[("name", name)]))
+            }
         }
     }
 }
@@ -101,6 +104,16 @@ fn limit_text(reason: LimitReason) -> SharedString {
         LimitReason::FileCount => "uploadOverLimitFileCount",
         LimitReason::Storage => "uploadOverLimitStorage",
     })
+}
+
+fn describe_blocker(blocker: &UploadBlocker) -> SharedString {
+    match blocker {
+        UploadBlocker::BadName => t("uploadBlockedBadName"),
+        UploadBlocker::NotAJar => t("uploadBlockedNotAJar"),
+        UploadBlocker::AlreadyInPack { name } => {
+            t_with("uploadBlockedAlreadyInPack", &[("name", name)])
+        }
+    }
 }
 
 fn provider_name(source: &ModSource) -> &'static str {
@@ -615,10 +628,7 @@ impl UnknownModUploads {
             )
             .map(|this| match (&action, &state) {
                 (_, FileState::Done) => this,
-                (RowAction::Blocked(blocker), _) => this.child(note(t(match blocker {
-                    UploadBlocker::BadName => "uploadBlockedBadName",
-                    UploadBlocker::NotAJar => "uploadBlockedNotAJar",
-                }))),
+                (RowAction::Blocked(blocker), _) => this.child(note(describe_blocker(blocker))),
                 (_, FileState::Offer(reason)) => this.child(note(limit_text(*reason))),
                 (RowAction::Published(matches), _) => this.child(warning(t_with(
                     "uploadPublishedOn",
