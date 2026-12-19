@@ -10,13 +10,15 @@ use std::{collections::HashMap, rc::Rc};
 use chrono::{Local, TimeZone as _};
 use futures::{StreamExt as _, stream};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, h_flex,
+    Icon,
+    button::Button,
+    h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
@@ -428,6 +430,38 @@ pub fn summary(modpack: &LocalModpack, count: usize) -> String {
         line.push_str(&t_with("localSyncDate", &[("date", &date)]));
     }
     line
+}
+
+/// The header's bar: the way back, then the summary and the pack's actions
+/// centred in what is left.
+fn header_bar(
+    back: Option<Button>,
+    summary: String,
+    actions: impl IntoIterator<Item = Button>,
+) -> Div {
+    h_flex()
+        .w_full()
+        .mt_2()
+        .mb_5()
+        .p_4()
+        .items_center()
+        .rounded(theme::radius_card())
+        .bg(theme::palette().control)
+        .font_weight(FontWeight::BOLD)
+        .children(back)
+        .child(
+            // A flex item is as wide as its content unless it may be
+            // narrower: the summary gives way and wraps, and the buttons,
+            // which never shrink, stay inside the bar.
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .items_center()
+                .gap_4()
+                .child(div().min_w_0().text_center().child(summary))
+                .children(actions),
+        )
 }
 
 /// Asks about [`CONCURRENCY`] mods at a time, in the cards' order.
@@ -900,53 +934,35 @@ impl ModpackView {
             _ => self.modpack.mods.len(),
         };
         let readable = changeable(&self.modpack);
-        let header = h_flex()
-            .w_full()
-            .mt_2()
-            .mb_5()
-            .p_4()
-            .items_center()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().control)
-            .font_weight(FontWeight::BOLD)
-            .when(self.back, |this| {
-                this.child(
-                    theme::cancel_button("back", t("cancel"), cx)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ModpackViewEvent::Back))),
-                )
-            })
-            .child(
-                h_flex()
-                    .flex_1()
-                    .justify_center()
-                    .items_center()
-                    .gap_4()
-                    .child(div().text_center().child(summary(&self.modpack, count)))
-                    .when(readable, |this| {
-                        this.child(
-                            theme::pill_button(
-                                "updates",
-                                Tone::Primary,
-                                t("update"),
-                                Some(MdIcon::Update),
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx))),
-                        )
-                    })
-                    .when(readable && self.modpack.unknown_mods, |this| {
-                        this.child(
-                            theme::pill_button(
-                                "identify",
-                                Tone::Neutral,
-                                t("identifyUnknownMods"),
-                                Some(MdIcon::PermIdentity),
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx))),
-                        )
-                    }),
-            );
+        let back = self.back.then(|| {
+            theme::cancel_button("back", t("cancel"), cx)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ModpackViewEvent::Back)))
+        });
+        let update = readable.then(|| {
+            theme::pill_button(
+                "updates",
+                Tone::Primary,
+                t("update"),
+                Some(MdIcon::Update),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)))
+        });
+        let identify = (readable && self.modpack.unknown_mods).then(|| {
+            theme::pill_button(
+                "identify",
+                Tone::Neutral,
+                t("identifyUnknownMods"),
+                Some(MdIcon::PermIdentity),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx)))
+        });
+        let header = header_bar(
+            back,
+            summary(&self.modpack, count),
+            update.into_iter().chain(identify),
+        );
         let query = self.query(cx);
         let match_count = self.match_count(&query);
         let show_search = !self.cards.is_empty() || self.mode == Mode::Identify;
@@ -1349,5 +1365,78 @@ mod tests {
             &unknown,
             &tokenize_mod_query("sodium")
         ));
+    }
+
+    /// The header's bar in a real gpui window, with the actions a pack with
+    /// unknown mods has.
+    mod header {
+        use gpui::{Bounds, Context, Render, TestAppContext, VisualTestContext, size};
+
+        use super::super::*;
+
+        const SUMMARY: &str = "A Modpack With A Long Name | NeoForge | 1.21.1 | 128 Mod(s) \
+            | Last synced: Thu, 12/18/26, 09:14";
+
+        struct Header;
+
+        impl Render for Header {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let action = |id: &'static str, label: &'static str, cx: &App| {
+                    theme::pill_button(id, Tone::Neutral, label, None, cx)
+                        .debug_selector(|| id.into())
+                };
+                // The root fills the window; the bar inside keeps its own height.
+                div().child(
+                    header_bar(
+                        Some(action("back", "Cancel", cx)),
+                        SUMMARY.into(),
+                        [
+                            action("update", "Update", cx),
+                            action("identify", "Identify unknown mods", cx),
+                        ],
+                    )
+                    .debug_selector(|| "header".into()),
+                )
+            }
+        }
+
+        fn drawn(
+            cx: &mut TestAppContext,
+            width: f32,
+        ) -> impl FnMut(&'static str) -> Bounds<Pixels> {
+            cx.update(|cx| {
+                gpui_component::init(cx);
+                theme::install(cx);
+            });
+            let (_, cx): (_, &mut VisualTestContext) = cx.add_window_view(|_, _| Header);
+            cx.simulate_resize(size(px(width), px(300.)));
+            cx.run_until_parked();
+            move |selector| cx.debug_bounds(selector).expect(selector)
+        }
+
+        #[gpui::test]
+        fn the_actions_stay_inside_a_narrow_header(cx: &mut TestAppContext) {
+            let mut bounds = drawn(cx, 700.);
+            let header = bounds("header");
+            assert!(header.right() <= px(700.), "{header:?}");
+            // The summary made room by wrapping, not by running under them.
+            assert!(header.size.height > px(72.), "{header:?}");
+            for action in ["back", "update", "identify"] {
+                let action = bounds(action);
+                assert!(
+                    header.left() <= action.left() && action.right() <= header.right(),
+                    "{action:?} leaves {header:?}"
+                );
+            }
+        }
+
+        #[gpui::test]
+        fn a_wide_header_keeps_the_summary_on_one_line(cx: &mut TestAppContext) {
+            let mut bounds = drawn(cx, 2000.);
+            assert_eq!(
+                bounds("header").size.height,
+                bounds("update").size.height + rems(2.).to_pixels(px(16.))
+            );
+        }
     }
 }
