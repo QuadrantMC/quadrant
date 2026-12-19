@@ -301,7 +301,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
               className="self-center!"
             />
           )}
-          <div className="flex items-center justify-center mx-auto">
+          <div className="flex flex-1 min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-2">
             <p className="text-center ">
               {modpack.name} | {modpack.modLoader} | {modpack.version} |{" "}
               {t("modCount", { amount: modCount })}{" "}
@@ -334,7 +334,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                 // must be able to hide the view while the checks still run.
                 checkForUpdates().catch(console.error);
               }}
-              className="bg-blue-600 hover:bg-blue-700 ml-4 w-fit px-4 flex items-center "
+              className="bg-blue-600 hover:bg-blue-700 w-fit px-4 flex items-center shrink-0 whitespace-nowrap"
             >
               {t("update")}
               <MdUpdate className="w-6 ml-2 h-6"></MdUpdate>
@@ -347,7 +347,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                   setShowIdentify(!showIdentify);
                   setShowUploads(false);
                 }}
-                className="bg-slate-800 px-4 hover:bg-slate-600 mx-2 w-fit flex items-center "
+                className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center shrink-0 whitespace-nowrap"
               >
                 {t("identifyUnknownMods")}
                 <MdPermIdentity className="w-6 ml-2 h-6"></MdPermIdentity>
@@ -362,7 +362,7 @@ export default function ModpackView({ showBack, ...modpack }: ModpackViewProps) 
                   setShowUploads(!showUploads);
                   setShowIdentify(false);
                 }}
-                className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center "
+                className="bg-slate-800 px-4 hover:bg-slate-600 w-fit flex items-center shrink-0 whitespace-nowrap"
               >
                 {t("uploadUnknownMods")}
                 <MdCloudUpload className="w-6 ml-2 h-6"></MdCloudUpload>
