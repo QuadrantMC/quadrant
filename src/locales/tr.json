@@ -50,7 +50,7 @@
   "setModpackSuccess": "Modpack başarıyla tanımlandı",
   "openModpacksFolder": "Modpacks klasörünü aç",
   "name": "İsim",
-  "download": "Yükle",
+  "download": "İndir",
   "downloadSuccess": "Mod(lar) başarıyla yüklendi",
   "cloudSyncNewerQuestion": "Buluttaki kopya daha yeni",
   "cloudSyncNewerQuestionText": "{{name}} modpack'inin buluttaki kopyası, bu bilgisayardakinden sonra güncellenmiş. Şimdi eşitlerseniz üzerine yazılır.",

@@ -58,4 +58,11 @@ describe("locale files", () => {
       .map(([key]) => key);
     expect(empty).toEqual([]);
   });
+
+  it.each(Object.keys(locales))("%s tells Download and Upload apart", (locale) => {
+    const strings = locales[locale as keyof typeof locales];
+    expect([strings.download, strings.uploadedModDownload]).not.toContain(
+      strings.uploadFile,
+    );
+  });
 });
