@@ -128,8 +128,8 @@ impl Session {
     }
 
     /// Shows `info` as signed in without asking the host or starting the
-    /// workers, for screenshots of the signed-in pages.
-    #[cfg(feature = "screenshot")]
+    /// workers, for screenshots and tests of the signed-in pages.
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview_signed_in(&mut self, info: AccountInfo, cx: &mut Context<Self>) {
         self.checking = Reload::default();
         self.account = Loadable::Ready(Some(info));

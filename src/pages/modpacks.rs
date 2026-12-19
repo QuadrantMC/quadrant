@@ -37,6 +37,7 @@ use crate::{
     motion,
     pages::{
         mod_grid::HintedList,
+        mod_uploads::confirm,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
     },
     prefs::Prefs,
@@ -829,6 +830,31 @@ impl ModpacksPage {
         cx.notify();
     }
 
+    /// Asks before `op`, which can't be undone, as the desktop app does.
+    fn confirm_run(
+        &mut self,
+        op: Op,
+        title: SharedString,
+        message: SharedString,
+        confirm_label: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.waits(&op) {
+            return;
+        }
+        let page = cx.entity();
+        confirm(
+            title,
+            message,
+            confirm_label,
+            move |_, cx| page.update(cx, |page, cx| page.run(op.clone(), cx)),
+            |_, _| {},
+            window,
+            cx,
+        );
+    }
+
     /// Looks a share code up and shows its pack, as a Quadrant Share link
     /// does.
     pub fn import_share(&mut self, code: String, cx: &mut Context<Self>) {
@@ -1343,8 +1369,17 @@ impl ModpacksPage {
                 cx,
             )
             .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Delete(_))))
-            // As in the desktop app, at once and without asking.
-            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Delete(name.to_string()), cx)))
+            .debug_selector(move || format!("delete-{index}"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.confirm_run(
+                    Op::Delete(name.to_string()),
+                    t_with("confirmDeleteModpack", &[("name", &name)]),
+                    t("confirmDeleteModpackText"),
+                    t("delete"),
+                    window,
+                    cx,
+                )
+            }))
         };
         let update = {
             let modpack = modpack.clone();

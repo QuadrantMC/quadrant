@@ -532,17 +532,31 @@ impl ModpacksPage {
                     owner.username.clone().into()
                 };
                 let kick = can_kick(synced, account, &owner.username).then(|| {
-                    let op = Op::Kick {
-                        modpack_id: id.clone(),
-                        username: owner.username.clone(),
-                    };
+                    let (id, username) = (id.clone(), owner.username.clone());
+                    let name = synced.name.clone();
                     theme::kick_button(
                         element_id(&format!("kick-{}", owner.username)),
                         t("kick"),
                         cx,
                     )
                     .mr_4()
-                    .on_click(cx.listener(move |this, _, _, cx| this.run(op.clone(), cx)))
+                    .debug_selector(|| format!("kick-{}", owner.username))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_run(
+                            Op::Kick {
+                                modpack_id: id.clone(),
+                                username: username.clone(),
+                            },
+                            t_with("confirmKickMember", &[("username", &username)]),
+                            t_with(
+                                "confirmKickMemberText",
+                                &[("username", &username), ("name", &name)],
+                            ),
+                            t("kick"),
+                            window,
+                            cx,
+                        )
+                    }))
                 });
                 h_flex()
                     .my_3()
@@ -569,7 +583,7 @@ impl ModpacksPage {
                 .flex_1()
             });
             let delete = {
-                let op = Op::DeleteSynced(id.clone());
+                let (id, name) = (id.clone(), synced.name.clone());
                 theme::pill_button(
                     element_id("delete-synced"),
                     Tone::Destructive,
@@ -578,7 +592,17 @@ impl ModpacksPage {
                     cx,
                 )
                 .flex_1()
-                .on_click(cx.listener(move |this, _, _, cx| this.run(op.clone(), cx)))
+                .debug_selector(|| "delete-synced".into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.confirm_run(
+                        Op::DeleteSynced(id.clone()),
+                        t_with("confirmDeleteSyncedModpack", &[("name", &name)]),
+                        t("confirmDeleteSyncedModpackText"),
+                        t("delete"),
+                        window,
+                        cx,
+                    )
+                }))
             };
             let invite = {
                 let id = id.clone();
@@ -1016,6 +1040,149 @@ mod tests {
         let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
         crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
         assert!(!asks(&mut cx));
+    }
+
+    /// An open page that shows the local modpack "Pack", with the cloud pack
+    /// `synced` beside it when there is one.
+    fn open_list(
+        synced: Option<SyncedModpack>,
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpacksPage>, gpui::VisualTestContext) {
+        let folder = dir.join("mc/modpacks/Pack");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Pack","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
+        cx.simulate_resize(gpui::size(px(1082.), px(900.)));
+        crate::test_app::wait_for(&mut cx, "the list", |cx| {
+            cx.debug_bounds("delete-0").is_some()
+        });
+        if let Some(synced) = synced {
+            page.update(&mut cx, |page, cx| {
+                let account = AccountInfo {
+                    id: String::new(),
+                    name: String::new(),
+                    email: String::new(),
+                    quadrant_sync_limit: 1,
+                    quadrant_share_limit: 1,
+                    login: "alex".into(),
+                    notifications: Vec::new(),
+                    can_upload_mods: false,
+                };
+                page.session
+                    .update(cx, |session, cx| session.preview_signed_in(account, cx));
+            });
+            cx.run_until_parked();
+            page.update(&mut cx, |page, cx| {
+                page.synced_listing = Default::default();
+                page.open_panels.push(synced.modpack_id.clone());
+                page.synced = crate::loadable::Loadable::Ready(SyncedList::new(vec![synced]));
+                page.rows_stale = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        (page, cx)
+    }
+
+    fn press(button: &'static str, cx: &mut gpui::VisualTestContext) {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Pack");
+        let (page, mut cx) = open_list(None, dir.path(), cx);
+        press("delete-0", &mut cx);
+        assert!(asks(&mut cx));
+        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!asks(&mut cx));
+        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        assert!(pack.exists());
+
+        press("delete-0", &mut cx);
+        press("confirm", &mut cx);
+        crate::test_app::wait_for(&mut cx, "the deletion", |_| !pack.exists());
+    }
+
+    #[gpui::test]
+    fn deleting_a_synced_pack_and_kicking_a_member_ask_first(cx: &mut gpui::TestAppContext) {
+        for (button, op) in [
+            ("delete-synced", "DeleteSynced(\"one\")"),
+            (
+                "kick-sam",
+                "Kick { modpack_id: \"one\", username: \"sam\" }",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+            press(button, &mut cx);
+            assert!(asks(&mut cx), "{button}");
+            assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+            // Pressed without parking, so the op is still running.
+            let at = cx.debug_bounds("confirm").unwrap().center();
+            cx.update(|window, cx| {
+                for event in [
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: at,
+                        button: gpui::MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position: at,
+                        button: gpui::MouseButton::Left,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                    }),
+                ] {
+                    window.dispatch_event(event, cx);
+                }
+                let running = format!("{:?}", page.read(cx).running);
+                assert_eq!(running, format!("[{op}]"));
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn pressing_download_twice_asks_once(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                let modpack = InstalledModpack {
+                    mod_config_version: "2".into(),
+                    quadrant_version: String::new(),
+                    name: "Pack".into(),
+                    version: "1.21.1".into(),
+                    mod_loader: ModLoader::Fabric,
+                    mods: Vec::new(),
+                };
+                let op = Op::Install {
+                    modpack: Box::new(modpack.clone()),
+                    sync: None,
+                };
+                page.review_then_install(op, "Pack".into(), Rc::new(modpack), window, cx);
+            })
+        });
+        crate::test_app::wait_for(&mut cx, "the question", asks);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!asks(&mut cx), "a second question was behind the first");
     }
 
     fn press_replace(cx: &mut gpui::VisualTestContext) {
