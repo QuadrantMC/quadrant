@@ -404,6 +404,29 @@ describe("ModpackView", () => {
       expect(screen.getAllByTestId("mod")).toHaveLength(2);
     });
 
+    it("leaves Ctrl+F alone while a subpage covers the page", async () => {
+      render(
+        <div className="content-main hidden">
+          <ModpackView
+            {...base}
+            mods={[
+              { id: "sodium", downloadUrl: "", source: ModSource.Modrinth },
+            ]}
+          />
+        </div>,
+      );
+      await screen.findByTestId("mod");
+
+      const pressed = new KeyboardEvent("keydown", {
+        key: "f",
+        ctrlKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(pressed);
+
+      expect(pressed.defaultPrevented).toBe(false);
+    });
+
     it("clears the search on Escape and focuses it on Ctrl+F", async () => {
       render(
         <ModpackView

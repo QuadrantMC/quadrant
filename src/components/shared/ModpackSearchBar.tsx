@@ -27,7 +27,9 @@ export function ModpackSearchBar({
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
-        event.key.toLowerCase() === "f"
+        event.key.toLowerCase() === "f" &&
+        // A page stays mounted, hidden, under the subpage opened from it.
+        !inputRef.current?.closest(".hidden")
       ) {
         event.preventDefault();
         inputRef.current?.focus();
