@@ -326,6 +326,8 @@
   "uploadedModLinkCopied": "Link copied",
   "uploadedModDeleteTitle": "Delete {{name}}?",
   "uploadedModDeleteText": "Modpacks that use this file won't be able to download it anymore, unless someone else uploaded it too.",
+  "uploadedModAdminNsfw": "A Quadrant admin marked this file as adult content.",
+  "uploadedModAdminNotNsfw": "A Quadrant admin decided this file isn't adult content.",
   "uploadedModOutvotedNsfw": "At least half of the people who uploaded this file tagged it, so it's treated as adult content.",
   "uploadedModOutvotedNotNsfw": "Most people who uploaded this file didn't tag it, so it isn't treated as adult content.",
   "reviewUploadedWarning": "These files were uploaded to Quadrant by someone else and are not published on Modrinth or CurseForge:"

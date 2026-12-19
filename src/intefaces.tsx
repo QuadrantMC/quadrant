@@ -309,8 +309,10 @@ export interface ModUpload {
   created_at: string;
   /** Left out by servers from before the tag. */
   nsfw?: boolean;
-  /** Whether the majority of the file's uploaders tagged it. */
+  /** Whether the file counts as adult content, whoever decided that. */
   file_nsfw?: boolean | null;
+  /** What an admin decided about the file, if one did. */
+  nsfw_override?: boolean | null;
   download_url: string;
 }
 

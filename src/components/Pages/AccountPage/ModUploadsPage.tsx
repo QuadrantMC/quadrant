@@ -21,6 +21,24 @@ import CancelButton from "../../core/CancelButton";
 import CircularProgress from "../../core/CircularProgress";
 import ConfirmDialog from "../../core/ConfirmDialog";
 
+/** Who decided against or above the account's own tag, if anyone did. */
+function decisionKey(file: ModUpload) {
+  if (typeof file.nsfw_override === "boolean") {
+    return file.nsfw_override
+      ? "uploadedModAdminNsfw"
+      : "uploadedModAdminNotNsfw";
+  }
+  if (
+    typeof file.file_nsfw !== "boolean" ||
+    file.file_nsfw === (file.nsfw ?? false)
+  ) {
+    return null;
+  }
+  return file.file_nsfw
+    ? "uploadedModOutvotedNsfw"
+    : "uploadedModOutvotedNotNsfw";
+}
+
 /** The account's uploaded mods, with its limits and what can be done with each. */
 export default function ModUploadsPage() {
   const { t } = useTranslation();
@@ -131,71 +149,74 @@ export default function ModUploadsPage() {
               </p>
             ) : (
               <ul className="mt-3 flex flex-col gap-2 font-normal">
-                {uploads.files.map((file) => (
-                  <li
-                    key={file.id}
-                    className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-3xl bg-slate-900 p-3"
-                  >
-                    <div className="min-w-0 flex-1 basis-60">
-                      <p className="font-bold break-words">{file.file_name}</p>
-                      <p className="text-xs text-slate-400">
-                        {formatSize(file.size)} ·{" "}
-                        {formatDate(Date.parse(file.created_at))}
-                      </p>
-                      <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={file.nsfw ?? false}
-                          disabled={tagging.includes(file.id)}
-                          onChange={(event) =>
-                            void tag(file, event.target.checked)
-                          }
-                          className="size-5 accent-emerald-600"
-                        />
-                        {t("uploadNsfw")}
-                      </label>
-                      {typeof file.file_nsfw === "boolean" &&
-                        file.file_nsfw !== (file.nsfw ?? false) && (
+                {uploads.files.map((file) => {
+                  const decision = decisionKey(file);
+                  return (
+                    <li
+                      key={file.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-3xl bg-slate-900 p-3"
+                    >
+                      <div className="min-w-0 flex-1 basis-60">
+                        <p className="font-bold break-words">
+                          {file.file_name}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {formatSize(file.size)} ·{" "}
+                          {formatDate(Date.parse(file.created_at))}
+                        </p>
+                        <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={file.nsfw ?? false}
+                            disabled={tagging.includes(file.id)}
+                            onChange={(event) =>
+                              void tag(file, event.target.checked)
+                            }
+                            className="size-5 accent-emerald-600"
+                          />
+                          {t("uploadNsfw")}
+                        </label>
+                        {decision !== null && (
                           <p className="mt-1 text-xs text-slate-400">
-                            {t(
-                              file.file_nsfw
-                                ? "uploadedModOutvotedNsfw"
-                                : "uploadedModOutvotedNotNsfw",
-                            )}
+                            {t(decision)}
                           </p>
                         )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        onClick={() => copyLink(file)}
-                        className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
-                      >
-                        {t("uploadedModCopyLink")}
-                        <MdContentCopy
-                          aria-hidden="true"
-                          className="ml-2 h-5 w-5"
-                        />
-                      </Button>
-                      <Button
-                        onClick={() => download(file)}
-                        className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
-                      >
-                        {t("uploadedModDownload")}
-                        <MdDownload
-                          aria-hidden="true"
-                          className="ml-2 h-5 w-5"
-                        />
-                      </Button>
-                      <Button
-                        onClick={() => setToDelete(file)}
-                        className="bg-slate-800 hover:bg-red-700 h-9 px-4 text-sm flex items-center"
-                      >
-                        {t("delete")}
-                        <MdDelete aria-hidden="true" className="ml-2 h-5 w-5" />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          onClick={() => copyLink(file)}
+                          className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
+                        >
+                          {t("uploadedModCopyLink")}
+                          <MdContentCopy
+                            aria-hidden="true"
+                            className="ml-2 h-5 w-5"
+                          />
+                        </Button>
+                        <Button
+                          onClick={() => download(file)}
+                          className="bg-slate-800 hover:bg-slate-600 h-9 px-4 text-sm flex items-center"
+                        >
+                          {t("uploadedModDownload")}
+                          <MdDownload
+                            aria-hidden="true"
+                            className="ml-2 h-5 w-5"
+                          />
+                        </Button>
+                        <Button
+                          onClick={() => setToDelete(file)}
+                          className="bg-slate-800 hover:bg-red-700 h-9 px-4 text-sm flex items-center"
+                        >
+                          {t("delete")}
+                          <MdDelete
+                            aria-hidden="true"
+                            className="ml-2 h-5 w-5"
+                          />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </>

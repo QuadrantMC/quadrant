@@ -89,6 +89,19 @@ describe("ModUploadsPage", () => {
     expect(boxes[0]).not.toBeChecked();
   });
 
+  it("says when an admin decided", async () => {
+    const [file] = uploads([
+      { id: "u1", file_name: "Mine.jar", nsfw: true, file_nsfw: true },
+    ]).files;
+    getModUploads.mockResolvedValue({
+      ...uploads([]),
+      files: [{ ...file, nsfw_override: true }],
+    });
+    render(<ModUploadsPage />);
+
+    expect(await screen.findByText(/admin marked/)).toBeInTheDocument();
+  });
+
   it("keeps the tag when changing it fails", async () => {
     getModUploads.mockResolvedValue(
       uploads([{ id: "u1", file_name: "Mine.jar", nsfw: true }]),

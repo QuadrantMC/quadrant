@@ -48,10 +48,14 @@ pub struct ModUpload {
     /// Whether the account tagged the file as adult content.
     #[serde(default)]
     pub nsfw: bool,
-    /// Whether the file counts as adult content, which the majority of the
-    /// accounts that uploaded it decides. Only listings and tag changes say.
+    /// Whether the file counts as adult content, which an admin or else the
+    /// majority of the accounts that uploaded it decides. Only listings and
+    /// tag changes say.
     #[serde(default)]
     pub file_nsfw: Option<bool>,
+    /// What an admin decided about the file, if one did.
+    #[serde(default)]
+    pub nsfw_override: Option<bool>,
     pub download_url: String,
 }
 
