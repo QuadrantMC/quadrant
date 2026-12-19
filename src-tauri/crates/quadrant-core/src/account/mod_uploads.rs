@@ -200,6 +200,8 @@ fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
         // A proxy in front of the server caps request bodies below the
         // account's limit, so the answer says nothing about that limit.
         (413, _) => Some(ErrorCode::UploadBlockedBySize),
+        // The bucket behind the server, not the server, failed.
+        (502, "Could not store the file") => Some(ErrorCode::UploadNotStored),
         // Only a client that didn't gzip its body gets this.
         (415, _) => Some(ErrorCode::UploadRejected),
         _ => ErrorCode::from_status(status),
@@ -1036,7 +1038,8 @@ mod tests {
                 "Too many requests. Try again later.",
                 "errorRateLimited",
             ),
-            (502, "Could not store the file", "errorServer"),
+            (502, "Could not store the file", "errorUploadNotStored"),
+            (502, "<html>Bad Gateway</html>", "errorServer"),
             (
                 413,
                 "<html><head><title>413 Request Entity Too Large</title></head></html>",

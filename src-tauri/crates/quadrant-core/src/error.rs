@@ -46,10 +46,11 @@ pub enum ErrorCode {
     UploadDeleted,
     UploadFileChanged,
     UploadBlockedBySize,
+    UploadNotStored,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 38] = [
+    pub const ALL: [ErrorCode; 39] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -88,6 +89,7 @@ impl ErrorCode {
         Self::UploadDeleted,
         Self::UploadFileChanged,
         Self::UploadBlockedBySize,
+        Self::UploadNotStored,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -130,6 +132,7 @@ impl ErrorCode {
             Self::UploadDeleted => "errorUploadDeleted",
             Self::UploadFileChanged => "errorUploadFileChanged",
             Self::UploadBlockedBySize => "errorUploadBlockedBySize",
+            Self::UploadNotStored => "errorUploadNotStored",
         }
     }
 
