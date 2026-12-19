@@ -29,7 +29,10 @@ pub mod curseforge;
 #[cfg(feature = "curseforge")]
 pub mod curseforge_fingerprint;
 pub(crate) mod http;
+mod jar;
 pub mod modrinth;
+
+pub(crate) use jar::is_jar;
 
 /// Broad category of downloadable Minecraft content.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy)]
@@ -1065,50 +1068,6 @@ pub(crate) async fn identify_jars(
         mods.append(&mut modrinth_mods);
     }
     Ok((mods, curseforge_failed))
-}
-
-/// Entries only a jar Minecraft or a mod loader reads has. Any `.class`
-/// entry counts too.
-const JAR_MARKERS: [&str; 7] = [
-    "META-INF/MANIFEST.MF",
-    "fabric.mod.json",
-    "quilt.mod.json",
-    "META-INF/mods.toml",
-    "META-INF/neoforge.mods.toml",
-    "mcmod.info",
-    "litemod.json",
-];
-
-/// Whether the file at `path` is a jar: a zip archive that starts with its
-/// first file, whose central directory (zip64 included) parses completely
-/// inside the file and names a manifest, a mod loader's metadata file or a
-/// class. The server applies the same rule. Only the first four bytes and
-/// the central directory are read, not the entries.
-pub(crate) fn is_jar(path: &Path) -> bool {
-    use std::io::{Read, Seek};
-
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    // The server refuses an archive with anything before its first file (a
-    // launcher script, for example), so it is refused here before it is sent.
-    let mut signature = [0; 4];
-    if file.read_exact(&mut signature).is_err() || signature != *b"PK\x03\x04" {
-        return false;
-    }
-    if file.rewind().is_err() {
-        return false;
-    }
-    let Ok(archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
-        return false;
-    };
-    archive.file_names().filter_map(Result::ok).any(|name| {
-        let name = name.as_bytes();
-        JAR_MARKERS
-            .iter()
-            .any(|marker| name.eq_ignore_ascii_case(marker.as_bytes()))
-            || name.len() >= 6 && name[name.len() - 6..].eq_ignore_ascii_case(b".class")
-    })
 }
 
 /// A `.jar` in a pack folder that no manifest entry names, with the hashes the
