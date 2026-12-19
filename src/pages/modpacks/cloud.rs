@@ -354,15 +354,16 @@ impl ModpacksPage {
     ) {
         let page = cx.entity();
         let title = t_with("reviewInstallTitle", &[("name", name)]);
+        let cancel = cx.focus_handle();
         window.open_dialog(cx, move |dialog, _, cx| {
             let install = {
                 let (page, op) = (page.clone(), op.clone());
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |window: &mut Window, cx: &mut App| {
                     page.update(cx, |page, cx| page.run(op.clone(), cx));
                     window.close_dialog(cx);
                 }
             };
-            theme::dialog_surface(dialog)
+            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, install.clone())
                 .w(px(560.))
                 .title(theme::dialog_title(title.clone()))
                 .child(review::warnings("install-review", &review))
@@ -377,10 +378,11 @@ impl ModpacksPage {
                                 None,
                                 cx,
                             )
-                            .on_click(install),
+                            .on_click(move |_, window, cx| install(window, cx)),
                         )
                         .child(
                             theme::cancel_button("cancel", t("cancel"), cx)
+                                .track_focus(&cancel)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         ),
                 )
@@ -646,6 +648,7 @@ impl ModpacksPage {
         let username = cx.new(|cx| InputState::new(window, cx).placeholder(t("username")));
         let admin: Entity<bool> = cx.new(|_| false);
         let page = cx.entity();
+        let cancel = cx.focus_handle();
         window.open_dialog(cx, move |dialog, _, cx| {
             let invite = {
                 let (username, admin, page, modpack_id) = (
@@ -654,7 +657,7 @@ impl ModpacksPage {
                     page.clone(),
                     modpack_id.clone(),
                 );
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |window: &mut Window, cx: &mut App| {
                     let op = Op::Invite {
                         modpack_id: modpack_id.clone(),
                         username: username.read(cx).value().trim().to_string(),
@@ -671,7 +674,7 @@ impl ModpacksPage {
                     window.refresh();
                 }
             };
-            theme::dialog_surface(dialog)
+            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, invite.clone())
                 .w(px(560.))
                 .title(theme::dialog_title(t("invite")))
                 .child(
@@ -704,10 +707,11 @@ impl ModpacksPage {
                                 None,
                                 cx,
                             )
-                            .on_click(invite),
+                            .on_click(move |_, window, cx| invite(window, cx)),
                         )
                         .child(
                             theme::cancel_button("cancel", t("cancel"), cx)
+                                .track_focus(&cancel)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         ),
                 )
@@ -722,10 +726,11 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         let page = cx.entity();
+        let cancel = cx.focus_handle();
         window.open_dialog(cx, move |dialog, _, cx| {
             let sync = {
                 let (page, modpack) = (page.clone(), modpack.clone());
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |window: &mut Window, cx: &mut App| {
                     let op = Op::Sync {
                         modpack: Box::new(modpack.clone()),
                         overwrite: true,
@@ -734,7 +739,7 @@ impl ModpacksPage {
                     window.close_dialog(cx);
                 }
             };
-            theme::dialog_surface(dialog)
+            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, sync.clone())
                 .w(px(560.))
                 .title(theme::dialog_title(t("cloudSyncNewerQuestion")))
                 .child(t_with(
@@ -752,10 +757,11 @@ impl ModpacksPage {
                                 None,
                                 cx,
                             )
-                            .on_click(sync),
+                            .on_click(move |_, window, cx| sync(window, cx)),
                         )
                         .child(
                             theme::cancel_button("cancel", t("cancel"), cx)
+                                .track_focus(&cancel)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         ),
                 )
@@ -1266,5 +1272,72 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!asks(&mut cx));
+    }
+
+    type OpenDialog = fn(&mut ModpacksPage, &mut Window, &mut Context<ModpacksPage>);
+
+    /// Types `keys` into the dialog `open` shows, presses Enter, and returns
+    /// what then runs.
+    fn enter_runs(open: OpenDialog, keys: &str, cx: &mut gpui::TestAppContext) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_list(None, dir.path(), cx);
+        cx.update(|window, cx| {
+            window.activate_window();
+            page.update(cx, |page, cx| open(page, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(asks(&mut cx));
+        for key in keys.split_whitespace() {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+        }
+        // Pressed without parking, so the op is still running.
+        let running = cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+            let running = &page.read(cx).running;
+            running.iter().map(|op| format!("{op:?}")).collect()
+        });
+        assert!(!asks(&mut cx), "the dialog stayed open");
+        running
+    }
+
+    const INSTALL: OpenDialog = |page, window, cx| {
+        let op = Op::Delete("the install".into());
+        page.confirm_install(op, "Pack", Review::default(), window, cx)
+    };
+    const SYNC: OpenDialog =
+        |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
+    const INVITE: OpenDialog = |page, window, cx| page.open_invite_dialog("one".into(), window, cx);
+    const CREATE: OpenDialog = |page, window, cx| page.open_create_dialog(window, cx);
+    const EDIT: OpenDialog =
+        |page, window, cx| page.open_update_dialog(local("Pack", None), window, cx);
+
+    #[gpui::test]
+    fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {
+        assert_eq!(enter_runs(INSTALL, "", cx), ["Delete(\"the install\")"]);
+        let sync = enter_runs(SYNC, "", cx);
+        assert!(sync[0].starts_with("Sync {"), "{sync:?}");
+        assert!(sync[0].ends_with("overwrite: true }"), "{sync:?}");
+        assert_eq!(
+            enter_runs(INVITE, "tab b o b", cx),
+            ["Invite { modpack_id: \"one\", username: \"bob\", admin: false }"]
+        );
+        let edit = enter_runs(EDIT, "", cx);
+        assert!(edit[0].starts_with("Update { from: \"Pack\""), "{edit:?}");
+    }
+
+    #[gpui::test]
+    fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
+        for (name, open, stops) in [
+            ("install", INSTALL, 2),
+            ("sync", SYNC, 2),
+            ("invite", INVITE, 3),
+            ("create", CREATE, 5),
+            ("edit", EDIT, 5),
+        ] {
+            let keys = vec!["tab"; stops].join(" ");
+            let running = enter_runs(open, &keys, cx);
+            assert!(running.is_empty(), "{name}: {running:?}");
+        }
     }
 }

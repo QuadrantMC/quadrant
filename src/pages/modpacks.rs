@@ -10,10 +10,9 @@ use quadrant_host::ErrorCode;
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem,
-    Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, list, prelude::FluentBuilder as _,
-    px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, IndexPath, WindowExt as _,
@@ -947,6 +946,7 @@ impl ModpacksPage {
         };
         let original = editing.map(|modpack| modpack.name);
         let page = cx.entity();
+        let cancel = cx.focus_handle();
         window.open_dialog(cx, move |dialog, _, cx| {
             let version_field = match &form.version {
                 VersionField::Pick(select) => {
@@ -960,7 +960,7 @@ impl ModpacksPage {
                 let form = form.clone();
                 let page = page.clone();
                 let original = original.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |window: &mut Window, cx: &mut App| {
                     match (form.submit(cx), &original) {
                         (Some(new), Some(from)) => {
                             let op = Op::Update {
@@ -986,7 +986,7 @@ impl ModpacksPage {
                 Some(_) => (t("update"), t("chooseModpack")),
                 None => (t("createModpack"), t("name")),
             };
-            theme::dialog_surface(dialog)
+            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, submit.clone())
                 .w(px(560.))
                 .title(theme::dialog_title(title.clone()))
                 .child(
@@ -1010,10 +1010,11 @@ impl ModpacksPage {
                         .justify_start()
                         .child(
                             theme::pill_button("create", Tone::Positive, title, None, cx)
-                                .on_click(submit),
+                                .on_click(move |_, window, cx| submit(window, cx)),
                         )
                         .child(
                             theme::cancel_button("cancel", t("cancel"), cx)
+                                .track_focus(&cancel)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         ),
                 )

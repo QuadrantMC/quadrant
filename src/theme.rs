@@ -15,8 +15,9 @@ use std::{
 };
 
 use gpui::{
-    App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Rgba, SharedString, Styled, div, prelude::FluentBuilder as _, px, rems, rgb,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rgba, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
+    rems, rgb,
 };
 use gpui_component::{
     Icon, Theme, ThemeMode,
@@ -512,6 +513,24 @@ pub fn dialog_title(title: impl Into<SharedString>) -> impl IntoElement {
 /// The desktop app's dialog panel: `rounded-4xl bg-slate-800 p-8`, no border.
 pub fn dialog_surface(dialog: Dialog) -> Dialog {
     dialog.bg(palette().surface).border_0().p_8()
+}
+
+/// Enter in `dialog` answers it like the confirm button, whose `confirm` also
+/// closes it. While Cancel, which tracks `cancel`, has the focus, Enter only
+/// closes it.
+pub fn enter_confirms(
+    dialog: Dialog,
+    cancel: &FocusHandle,
+    confirm: impl Fn(&mut Window, &mut App) + 'static,
+) -> Dialog {
+    let cancel = cancel.clone();
+    dialog.on_ok(move |_, window, cx| {
+        let cancelled = cancel.is_focused(window);
+        if !cancelled {
+            confirm(window, cx);
+        }
+        cancelled
+    })
 }
 
 /// A snackbar's fill and its text.
