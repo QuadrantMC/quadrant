@@ -21,12 +21,14 @@ export function reportLink(
   modpack: InstalledModpack,
   origin: PackOrigin,
 ): string {
+  // Cut between characters: half an emoji can't be put in a link.
+  const name = Array.from(modpack.name).slice(0, 100).join("");
   const lines = [
     "Describe the problem here.",
     "",
     "",
     "---",
-    `Modpack: ${modpack.name.slice(0, 100)} (${modpack.modLoader}, ${modpack.version})`,
+    `Modpack: ${name} (${modpack.modLoader}, ${modpack.version})`,
   ];
   if (origin.shareCode) lines.push(`Share code: ${origin.shareCode}`);
   if (origin.syncId) lines.push(`Quadrant Sync ID: ${origin.syncId}`);

@@ -51,4 +51,11 @@ describe("reportLink", () => {
   it("says nothing about uploads when there are none", () => {
     expect(bodyOf(reportLink(pack([]), {}))).not.toContain("Uploaded files");
   });
+
+  it("cuts a long name between characters, never inside an emoji", () => {
+    const body = bodyOf(
+      reportLink({ ...pack([]), name: "a".repeat(99) + "🎮🎮" }, {}),
+    );
+    expect(body).toContain(`Modpack: ${"a".repeat(99)}🎮 (Fabric`);
+  });
 });
