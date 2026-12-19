@@ -2,7 +2,12 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { AccountInfo } from "../../../intefaces";
-import { clearAccountToken, getAccountInfo, openIn } from "../../../tools";
+import {
+  clearAccountToken,
+  getAccountInfo,
+  getModUploads,
+  openIn,
+} from "../../../tools";
 import Button from "../../core/Button";
 import CircularProgress from "../../core/CircularProgress";
 import ModUploadsPage from "./ModUploadsPage";
@@ -42,6 +47,7 @@ export default function AccountPage() {
   const [loginWarning, setLoginWarning] = useState<string | null>(null);
   const loginStartingRef = useRef(false);
   const [loginStarting, setLoginStarting] = useState(false);
+  const [ownsUploads, setOwnsUploads] = useState(false);
 
   const updateAccountInfo = async (showLoader = true) => {
     if (showLoader) {
@@ -98,6 +104,23 @@ export default function AccountPage() {
     };
   }, []);
 
+  // An account that may no longer upload still lists and deletes its files.
+  useEffect(() => {
+    setOwnsUploads(false);
+    if (!accountInfo || accountInfo.can_upload_mods) {
+      return;
+    }
+    let current = true;
+    getModUploads().then((uploads) => {
+      if (current) {
+        setOwnsUploads(uploads.files.length > 0);
+      }
+    }, console.error);
+    return () => {
+      current = false;
+    };
+  }, [accountInfo]);
+
   if (accountInfo === undefined) {
     return (
       <div className="flex flex-1 h-full w-full items-center justify-center">
@@ -137,7 +160,7 @@ export default function AccountPage() {
           <h2 className="bg-slate-800 p-2 rounded-4xl my-4">
             {t("shareLimit")}: {accountInfo.quadrant_share_limit}
           </h2>
-          {accountInfo.can_upload_mods && (
+          {(accountInfo.can_upload_mods || ownsUploads) && (
             <Button
               className="bg-slate-800 hover:bg-slate-600 w-full flex items-center justify-center"
               onClick={() =>

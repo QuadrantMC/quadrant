@@ -19,12 +19,14 @@ const emit = vi.fn();
 const listen = vi.fn();
 const invoke = vi.fn();
 const openIn = vi.fn();
+const getModUploads = vi.fn();
 // What the config store holds; sign-in keeps its state and verifier here.
 const store = new Map<string, unknown>();
 
 vi.mock("../../../tools", () => ({
   clearAccountToken: (...a: unknown[]) => clearAccountToken(...a),
   getAccountInfo: (...a: unknown[]) => getAccountInfo(...a),
+  getModUploads: (...a: unknown[]) => getModUploads(...a),
   openIn: (...a: unknown[]) => openIn(...a),
 }));
 
@@ -59,6 +61,7 @@ import { codeChallengeS256 } from "../../../pkce";
 beforeEach(() => {
   vi.clearAllMocks();
   store.clear();
+  getModUploads.mockResolvedValue({ files: [] });
   invoke.mockResolvedValue("client-id");
   getAccountInfo.mockResolvedValue(null);
   listen.mockResolvedValue(() => {});
@@ -251,7 +254,7 @@ describe("AccountPage", () => {
     expect(await screen.findByText("email: me@example.com")).toBeTruthy();
   });
 
-  it("opens the uploaded mods page only for an account that can upload", async () => {
+  it("opens the uploaded mods page for an account that can upload", async () => {
     const account = {
       name: "Me",
       login: "me",
@@ -262,6 +265,8 @@ describe("AccountPage", () => {
     getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: false });
     const { unmount } = render(<AccountPage />);
     expect(await screen.findByText("username: me")).toBeTruthy();
+    await waitFor(() => expect(getModUploads).toHaveBeenCalled());
+    await act(async () => {});
     expect(
       screen.queryByRole("button", { name: "uploadedModsManage" }),
     ).toBeNull();
@@ -289,6 +294,22 @@ describe("AccountPage", () => {
     );
     render(changeContent.mock.calls[0][0].content);
     expect(screen.getByTestId("uploaded-mods")).toBeTruthy();
+  });
+
+  it("keeps the uploaded mods page for an account that may no longer upload but has files", async () => {
+    getAccountInfo.mockResolvedValue({
+      name: "Me",
+      login: "me",
+      email: "",
+      quadrant_sync_limit: 1,
+      quadrant_share_limit: 1,
+      can_upload_mods: false,
+    });
+    getModUploads.mockResolvedValue({ files: [{ id: "u1" }] });
+    render(<AccountPage />);
+    expect(
+      await screen.findByRole("button", { name: "uploadedModsManage" }),
+    ).toBeTruthy();
   });
 
   it("tells the rest of the app when the user signs out", async () => {
