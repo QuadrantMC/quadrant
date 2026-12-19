@@ -22,7 +22,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - The app works without an account. Mods, modpacks and settings are stored on your computer.
 - Basic **usage statistics** are on by default. You can turn them off in Settings at any time, and turning them off deletes them from our servers.
 - A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub or Discord account you connect, plus whatever you choose to sync or share.
-- Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link, or to anyone signed in who has it if the file is tagged as adult content.
+- Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub** or **Discord**. We then store which GitHub or Discord account is connected to your Quadrant ID (its ID and username). If you create your account this way, you can also use the email address the provider has verified as your account's email address.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
@@ -143,8 +143,8 @@ These features require a Quadrant ID.
 
 Some accounts can upload mod files (`.jar`) that aren't available on Modrinth or CurseForge, so that shared and synced modpacks can include them. Nothing is uploaded unless you choose to upload it.
 
-- **What is stored:** the file, its size and its SHA-512 hash, the file name, the date you uploaded it, whether you tagged it as adult content, and which account uploaded it. If several accounts upload the same file, we store the file once and keep a separate record for each account.
-- **Who can see it:** anyone who has the download link can download the file, without an account. A file tagged as adult content can only be downloaded while signed in, so the app sends your sign-in with that request. The link contains the file's name and hash, and is included in the modpacks you share or sync. We don't show people who download a file which account uploaded it. Don't upload a file that contains personal information.
+- **What is stored:** the file, its size and its SHA-512 hash, the file name, the date you uploaded it, and which account uploaded it. If several accounts upload the same file, we store the file once and keep a separate record for each account.
+- **Who can see it:** anyone who has the download link can download the file, without an account. The link contains the file's name and hash, and is included in the modpacks you share or sync. We don't show people who download a file which account uploaded it. Don't upload a file that contains personal information.
 - **Checking for existing copies:** before an upload, the app checks whether the file is on Modrinth or CurseForge, as described in section 9. When the file doesn't fit your account's limits, the app sends its hash to the Quadrant API to find out whether someone else has uploaded the same file. A signed-in user who has a file can learn this way that it was uploaded, but not by whom.
 - **Downloading:** files are served from our file storage at `s3.usequadrant.dev`, through Cloudflare. They receive the IP address of whoever downloads a file, as with any download.
 - **What we check:** our server checks that a file is a valid `.jar` and matches its hash. We don't scan files for malware or review them before they become available. Administrators may examine a file after a report.
@@ -189,7 +189,7 @@ We share data only as described in this policy:
 - **GitHub and Discord:** only if you choose to sign in with or connect one of them. Your browser is sent to the provider, so the provider receives your IP address and browser details directly, as on any visit to it. Our server then exchanges a one-time code with the provider to read the details listed in section 4. That request comes from our server and contains our app's ID and secret, the code and our return address. The provider learns that you signed in to Quadrant ID and when; we send it none of your Quadrant data.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
-- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload; those tagged as adult content need a Quadrant ID too.
+- **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload.
 - **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, group membership, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub or Discord accounts, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
