@@ -2,11 +2,11 @@
 //! `AccountPage` in the desktop app.
 
 use gpui::{
-    AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, relative, rems,
+    AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, relative, rems,
 };
-use gpui_component::{Disableable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::account::id::AccountInfo;
 use quadrant_host::QuadrantHost;
 use tokio::sync::oneshot;
@@ -381,7 +381,7 @@ impl Render for AccountPage {
 impl AccountPage {
     fn render_content(&mut self, cx: &mut Context<Self>) -> Div {
         if let Some(uploads) = self.open_uploads().cloned() {
-            return v_flex()
+            let page = v_flex()
                 .w_full()
                 .px_4()
                 .pt_2()
@@ -396,6 +396,13 @@ impl AccountPage {
                     )),
                 )
                 .child(uploads);
+            return div().size_full().child(
+                div()
+                    .id("uploads-page")
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .child(page),
+            );
         }
         let body = match self.session.read(cx).account() {
             Loadable::Idle | Loadable::Loading => None,
@@ -468,5 +475,41 @@ mod tests {
             labels(&info("alex@example.com")),
             ["email", "username", "syncLimit", "shareLimit"]
         );
+    }
+
+    #[gpui::test]
+    fn the_last_of_many_uploads_can_be_scrolled_to(cx: &mut gpui::TestAppContext) {
+        use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+        // Learning that nobody is signed in drops the uploads.
+        crate::test_app::wait_for(&mut cx, "the session", |cx| {
+            page.read_with(cx, |page, cx| {
+                !matches!(
+                    page.session.read(cx).account(),
+                    Loadable::Idle | Loadable::Loading
+                )
+            })
+        });
+        page.update(&mut cx, |page, cx| {
+            page.uploads = Some(cx.new(|_| uploads::UploadsSection::with_uploads(20)));
+            page.managing_uploads = true;
+            cx.notify();
+        });
+        let height = px(600.);
+        cx.simulate_resize(size(px(1000.), height));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("upload-19").unwrap().bottom() > height);
+        for _ in 0..30 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(500.), px(300.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        let last = cx.debug_bounds("upload-19").unwrap();
+        assert!(last.top() > px(0.) && last.bottom() <= height, "{last:?}");
     }
 }

@@ -9,6 +9,8 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
+#[cfg(test)]
+use quadrant_core::account::mod_uploads::{UploadLimits, UploadUsage};
 
 use crate::{
     assets::MdIcon,
@@ -212,6 +214,7 @@ impl Render for UploadsSection {
                     let link = upload.download_url.clone();
                     let download = upload.id.clone();
                     h_flex()
+                        .debug_selector(|| format!("upload-{index}"))
                         .flex_wrap()
                         .items_center()
                         .gap_x_3()
@@ -335,10 +338,41 @@ impl Render for UploadsSection {
 }
 
 #[cfg(test)]
+impl UploadsSection {
+    /// The page with `count` uploads, without asking the server.
+    pub fn with_uploads(count: usize) -> Self {
+        let files: Vec<_> = (0..count)
+            .map(|index| ModUpload {
+                id: index.to_string(),
+                ..tests::upload()
+            })
+            .collect();
+        Self {
+            uploads: Loadable::Ready(ModUploads {
+                can_upload: true,
+                limits: UploadLimits {
+                    max_file_size: 50 << 20,
+                    max_file_count: 25,
+                    max_total_size: 500 << 20,
+                },
+                usage: UploadUsage {
+                    file_count: count as u64,
+                    total_size: files.iter().map(|file| file.size).sum(),
+                },
+                files,
+            }),
+            deleting: Vec::new(),
+            tagging: Vec::new(),
+            listing: Task::ready(()),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn upload() -> ModUpload {
+    pub fn upload() -> ModUpload {
         ModUpload {
             id: "1".into(),
             sha512: "h".into(),

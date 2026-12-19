@@ -28,6 +28,8 @@ mod screenshot;
 mod session;
 mod snackbar;
 mod taskbar;
+#[cfg(test)]
+mod test_app;
 mod text_cache;
 mod theme;
 mod tray;
