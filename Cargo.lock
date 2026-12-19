@@ -6049,8 +6049,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.0-preview.3"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=b31739188152983f92e59e58b4f5966688e6e8fb#b31739188152983f92e59e58b4f5966688e6e8fb"
+version = "27.1.0-preview.4"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=ab98432a72584a27691a789101f3ec791a8b9e8d#ab98432a72584a27691a789101f3ec791a8b9e8d"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6080,8 +6080,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.0-preview.3"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=b31739188152983f92e59e58b4f5966688e6e8fb#b31739188152983f92e59e58b4f5966688e6e8fb"
+version = "27.1.0-preview.4"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=ab98432a72584a27691a789101f3ec791a8b9e8d#ab98432a72584a27691a789101f3ec791a8b9e8d"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6096,6 +6096,7 @@ dependencies = [
  "minisign-verify",
  "quadrant-core",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
@@ -6108,7 +6109,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-native"
-version = "27.1.0-gpui-experimental.3"
+version = "27.1.0-gpui-experimental.4"
 dependencies = [
  "anyhow",
  "auto-launch",
