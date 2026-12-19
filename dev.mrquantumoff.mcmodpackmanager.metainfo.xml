@@ -49,6 +49,13 @@
 
   <releases>
 
+    <release date="2026-12-19" version="27.1.0-preview.6" type="development">
+      <description>
+        <p>The adult content tag of an uploaded mod can be changed after the upload, and the majority decides when several users uploaded the same file</p>
+        <p>Checks for updates every five minutes while the app runs</p>
+      </description>
+    </release>
+
     <release date="2026-12-19" version="27.1.0-preview.5" type="development">
       <description>
         <p>Mod files can be tagged as adult content when they are uploaded, and only signed-in users can download tagged files</p>
