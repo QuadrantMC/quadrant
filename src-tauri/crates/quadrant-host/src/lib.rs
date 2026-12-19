@@ -67,7 +67,7 @@ use tokio::{
 };
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
+    tungstenite::{Message, client::IntoClientRequest, handshake::client::Request},
 };
 use url::Url;
 use uuid::Uuid;
@@ -2143,21 +2143,14 @@ impl QuadrantHost {
             .headers_mut()
             .insert("User-Agent", self.inner.options.user_agent.parse()?);
 
-        let (mut socket, _) = tokio::time::timeout(WS_CONNECT_TIMEOUT, connect_async(request))
-            .await
-            .map_err(|_| anyhow!("notification websocket connect timed out"))??;
+        let mut socket = open_socket(request).await?;
         let connected_at = tokio::time::Instant::now();
         let result = self.read_notification_frames(&mut socket).await;
         *connected_for = Some(connected_at.elapsed());
         result
     }
 
-    async fn read_notification_frames(
-        &self,
-        socket: &mut tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-    ) -> Result<()> {
+    async fn read_notification_frames(&self, socket: &mut NotificationSocket) -> Result<()> {
         loop {
             let frame = match tokio::time::timeout(WS_READ_TIMEOUT, socket.next()).await {
                 Ok(Some(frame)) => frame?,
@@ -3045,6 +3038,19 @@ where
 #[derive(Deserialize)]
 struct CodeArgs {
     code: String,
+}
+
+type NotificationSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_socket(request: Request) -> Result<NotificationSocket> {
+    // The updater plugin builds rustls with a second crypto provider, and the socket
+    // panics on two unless one is the default. An error means one already is.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let (socket, _) = tokio::time::timeout(WS_CONNECT_TIMEOUT, connect_async(request))
+        .await
+        .map_err(|_| anyhow!("notification websocket connect timed out"))??;
+    Ok(socket)
 }
 
 #[cfg(test)]
@@ -4407,5 +4413,16 @@ mod tests {
                 "uploadedMods": ["Shared.jar"],
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_tls_handshake_is_an_error_not_a_panic() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("wss://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
+
+        let request = super::IntoClientRequest::into_client_request(url).unwrap();
+        assert!(super::open_socket(request).await.is_err());
+        server.await.unwrap();
     }
 }

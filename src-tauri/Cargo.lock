@@ -4708,6 +4708,7 @@ dependencies = [
  "minisign-verify",
  "quadrant-core",
  "reqwest 0.13.5",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
