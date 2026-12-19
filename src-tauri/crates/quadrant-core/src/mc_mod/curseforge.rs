@@ -30,13 +30,13 @@ pub(crate) fn curseforge_api_base() -> String {
     BASE_URL.to_string()
 }
 
-static CURSEFORGE_FINGERPRINT_CACHE: Lazy<MokaCache<String, ExactMatchesResponse>> =
-    Lazy::new(|| {
-        MokaCache::builder()
-            .max_capacity(128)
-            .time_to_live(Duration::from_secs(600))
-            .build()
-    });
+/// The files [`public_files`] found for a set of fingerprints.
+static CURSEFORGE_FINGERPRINT_CACHE: Lazy<MokaCache<String, Vec<ModFile>>> = Lazy::new(|| {
+    MokaCache::builder()
+        .max_capacity(128)
+        .time_to_live(Duration::from_secs(600))
+        .build()
+});
 
 #[derive(Serialize, Clone, Deserialize, Debug)]
 pub struct ModFilesResponse {
@@ -526,7 +526,74 @@ pub async fn download_mod_curseforge(
     get_file(file, id, event_sink).await
 }
 
-/// Looks every jar up in one fingerprint request. The second list names the
+#[derive(Deserialize)]
+struct ProjectsResponse {
+    data: Vec<ProjectState>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectState {
+    id: u64,
+    is_available: bool,
+}
+
+/// The files with these fingerprints that a public project holds. CurseForge
+/// still finds the files of a project it removed, such as a mod uploaded
+/// without its author's permission, and calls them available, so the projects
+/// are looked up too.
+async fn public_files(fingerprints: &[u32]) -> Result<Vec<ModFile>> {
+    let mut files: Vec<ModFile> = provider_http_client()
+        .post(format!(
+            "{}/v1/fingerprints/{}",
+            curseforge_api_base(),
+            MINECRAFT_ID
+        ))
+        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
+        .json(&serde_json::json!({ "fingerprints": fingerprints }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<ExactMatchesResponse>()
+        .await?
+        .data
+        .exact_matches
+        .into_iter()
+        .map(|found| found.file)
+        .filter(|file| file.is_available)
+        .collect();
+    if files.is_empty() {
+        return Ok(files);
+    }
+
+    let mut project_ids: Vec<u64> = files.iter().map(|file| file.mod_id).collect();
+    project_ids.sort_unstable();
+    project_ids.dedup();
+    let response = provider_http_client()
+        .post(format!("{}/v1/mods", curseforge_api_base()))
+        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
+        .json(&serde_json::json!({ "modIds": project_ids }))
+        .send()
+        .await?;
+    // The answer when CurseForge knows none of the projects.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    let projects = response
+        .error_for_status()?
+        .json::<ProjectsResponse>()
+        .await?
+        .data;
+    files.retain(|file| {
+        projects
+            .iter()
+            .any(|project| project.id == file.mod_id && project.is_available)
+    });
+    Ok(files)
+}
+
+/// Looks every jar up in one fingerprint request, and ignores the files of
+/// projects that are no longer public. The second list names the
 /// jars that are published, but whose author bars other apps from downloading
 /// them.
 pub(crate) async fn identify_modpack_curseforge(
@@ -536,35 +603,20 @@ pub(crate) async fn identify_modpack_curseforge(
     let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
     let cache_key = fingerprint_cache_key(&fingerprints);
 
-    let response = match CURSEFORGE_FINGERPRINT_CACHE.get(&cache_key).await {
-        Some(response) => response,
+    let files = match CURSEFORGE_FINGERPRINT_CACHE.get(&cache_key).await {
+        Some(files) => files,
         None => {
-            let response = provider_http_client()
-                .post(format!(
-                    "{}/v1/fingerprints/{}",
-                    curseforge_api_base(),
-                    MINECRAFT_ID
-                ))
-                .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-                .json(&serde_json::json!({
-                    "fingerprints": fingerprints,
-                }))
-                .send()
-                .await?
-                .json::<ExactMatchesResponse>()
-                .await?;
+            let files = public_files(&fingerprints).await?;
             CURSEFORGE_FINGERPRINT_CACHE
-                .insert(cache_key, response.clone())
+                .insert(cache_key, files.clone())
                 .await;
-            response
+            files
         }
     };
-    let matches = response.data.exact_matches;
 
     let mut mods = Vec::new();
     let mut barred = Vec::new();
-    for match_ in matches {
-        let file = match_.file;
+    for file in files {
         let Some(hash) = file.hashes.iter().find(|hash| hash.algo == 1) else {
             continue;
         };
@@ -797,6 +849,8 @@ mod tests {
             }));
         });
 
+        let project = mock_projects(&server, json!([{ "id": 123, "isAvailable": true }]));
+
         let jars = super::super::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
@@ -806,12 +860,22 @@ mod tests {
         assert_eq!(first.0.len(), 1);
         assert_eq!(second.0.len(), 1);
         fingerprint.assert_calls(1);
+        project.assert_calls(1);
 
         unsafe {
             std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
         }
         clear_curseforge_fingerprint_cache().await;
         clear_provider_http_cache().await;
+    }
+
+    fn mock_projects(server: &MockServer, projects: serde_json::Value) -> httpmock::Mock<'_> {
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/mods")
+                .header("x-api-key", env!("ETERNAL_API_TOKEN"));
+            then.status(200).json_body(json!({ "data": projects }));
+        })
     }
 
     #[tokio::test]
@@ -832,6 +896,8 @@ mod tests {
             ("twice.jar", "published"),
             ("twice (1).jar", "published"),
             ("barred.jar", "author says no"),
+            ("removed.jar", "project removed"),
+            ("forgotten.jar", "project forgotten"),
             ("mine.jar", "my own"),
         ] {
             std::fs::write(modpack_dir.join(name), bytes).unwrap();
@@ -855,8 +921,18 @@ mod tests {
                 .json_body(json!({ "data": { "exactMatches": [
                     published("published", 1, Some("https://example.invalid/published.jar")),
                     published("author says no", 2, None),
+                    published("project removed", 3, Some("https://example.invalid/removed.jar")),
+                    published("project forgotten", 4, None),
                 ]}}));
         });
+        mock_projects(
+            &server,
+            json!([
+                { "id": 1, "isAvailable": true },
+                { "id": 2, "isAvailable": true },
+                { "id": 3, "isAvailable": false },
+            ]),
+        );
         server.mock(|when, then| {
             when.method(POST).path("/v2/version_files");
             then.status(503);
@@ -878,6 +954,9 @@ mod tests {
         assert_eq!(file("twice.jar"), (vec!["1"], vec![]));
         assert_eq!(file("twice (1).jar"), (vec!["1"], vec![]));
         assert_eq!(file("barred.jar"), (vec![], vec![ModSource::CurseForge]));
+        // Removed projects count as if CurseForge never had the file.
+        assert_eq!(file("removed.jar"), (vec![], vec![]));
+        assert_eq!(file("forgotten.jar"), (vec![], vec![]));
         assert_eq!(file("mine.jar"), (vec![], vec![]));
         // Identifying can't offer less than both providers were asked for.
         let identified =

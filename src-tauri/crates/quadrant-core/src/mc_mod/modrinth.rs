@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use chrono::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -370,6 +373,47 @@ pub struct ModrinthVersionIdentifier {
     pub project_id: String,
 }
 
+/// Project ids asked for at a time, so the URL stays short enough for servers.
+const PROJECTS_PER_REQUEST: usize = 100;
+
+#[derive(Deserialize)]
+struct ProjectState {
+    id: String,
+    status: String,
+}
+
+/// Which of `project_ids` anyone can still open. The others were never
+/// approved, were withdrawn, or were taken down by the moderators.
+async fn public_projects(project_ids: &HashSet<&str>) -> Result<HashSet<String>> {
+    let project_ids: Vec<&str> = project_ids.iter().copied().collect();
+    let mut public = HashSet::new();
+    for ids in project_ids.chunks(PROJECTS_PER_REQUEST) {
+        let url = reqwest::Url::parse_with_params(
+            &format!("{}/v2/projects", modrinth_api_base()),
+            [("ids", serde_json::to_string(ids)?)],
+        )?;
+        let projects: Vec<ProjectState> = provider_http_client()
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        public.extend(
+            projects
+                .into_iter()
+                .filter(|project| {
+                    matches!(
+                        project.status.as_str(),
+                        "approved" | "archived" | "unlisted"
+                    )
+                })
+                .map(|project| project.id),
+        );
+    }
+    Ok(public)
+}
+
 pub async fn get_latest_mod_version_modrinth(
     id: String,
     minecraft_version: String,
@@ -424,7 +468,8 @@ pub async fn download_mod_modrinth(
     get_file(file.into(), id, event_sink).await
 }
 
-/// Looks every jar up in one `POST /v2/version_files` by its SHA-1.
+/// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
+/// the files of projects that are no longer public.
 pub(crate) async fn identify_modpack_modrinth(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
     log::info!("Identifying {} file(s) on Modrinth", jars.len());
     let hashes: Vec<&str> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
@@ -437,9 +482,18 @@ pub(crate) async fn identify_modpack_modrinth(jars: &[UnknownJar]) -> Result<Vec
         .json()
         .await?;
 
+    let project_ids: HashSet<&str> = versions
+        .values()
+        .map(|version| version.project_id.as_str())
+        .collect();
+    let public = public_projects(&project_ids).await?;
+
     let mut mods = Vec::new();
     for jar in jars {
-        let Some(identifier) = versions.get(&jar.sha1) else {
+        let Some(identifier) = versions
+            .get(&jar.sha1)
+            .filter(|version| public.contains(&version.project_id))
+        else {
             continue;
         };
         let Some(file) = identifier
@@ -580,10 +634,32 @@ mod tests {
 
         let sha1 = |bytes: &[u8]| hex::encode(Sha1::digest(bytes));
         let (known, other) = (sha1(b"modrinth-jar"), sha1(b"other-jar"));
+        let (pulled, deleted) = (sha1(b"pulled-jar"), sha1(b"deleted-jar"));
+        std::fs::write(modpack_dir.join("pulled.jar"), b"pulled-jar").unwrap();
+        std::fs::write(modpack_dir.join("deleted.jar"), b"deleted-jar").unwrap();
         std::fs::write(modpack_dir.join("unknown.jar"), b"modrinth-jar").unwrap();
         std::fs::write(modpack_dir.join("other.jar"), b"other-jar").unwrap();
         std::fs::write(modpack_dir.join("notes.txt"), b"not a jar").unwrap();
 
+        let version_of = |sha1: &str, project: &str| {
+            json!({
+                "files": [{
+                    "hashes": { "sha512": "unused", "sha1": sha1 },
+                    "url": "https://cdn.modrinth.com/data/gone/versions/1/gone.jar",
+                    "filename": "gone.jar",
+                    "primary": true,
+                    "size": 12
+                }],
+                "project_id": project
+            })
+        };
+        let project_lookup = server.mock(|when, then| {
+            when.method(GET).path("/v2/projects");
+            then.status(200).json_body(json!([
+                { "id": "demo-project", "status": "approved" },
+                { "id": "pulled-project", "status": "withheld" }
+            ]));
+        });
         let version_lookup = server.mock(|when, then| {
             when.method(POST)
                 .path("/v2/version_files")
@@ -598,18 +674,21 @@ mod tests {
                         "size": 12
                     }],
                     "project_id": "demo-project"
-                }
+                },
+                pulled.clone(): version_of(&pulled, "pulled-project"),
+                deleted.clone(): version_of(&deleted, "deleted-project")
             }));
         });
 
         let jars = super::super::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
-        assert_eq!(jars.len(), 2);
+        assert_eq!(jars.len(), 4);
         assert!(jars.iter().any(|jar| jar.sha1 == other));
         let identified = identify_modpack_modrinth(&jars).await.unwrap();
 
         version_lookup.assert_calls(1);
+        project_lookup.assert_calls(1);
         assert_eq!(identified.len(), 1);
         assert_eq!(identified[0].file_name, "unknown.jar");
         assert_eq!(identified[0].installed_mod.id, "demo-project");
