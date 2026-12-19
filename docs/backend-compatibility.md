@@ -48,7 +48,6 @@ This document freezes the backend-facing surface while the Rust backend is extra
 - `list_unknown_mods`
 - `get_mod_uploads`
 - `delete_mod_upload`
-- `tag_mod_upload`
 - `upload_unknown_mod`
 - `get_quadrant_settings`
 - `submit_quadrant_settings`

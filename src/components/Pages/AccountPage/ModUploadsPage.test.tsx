@@ -6,16 +6,12 @@ import userEvent from "@testing-library/user-event";
 
 const getModUploads = vi.fn();
 const deleteModUpload = vi.fn();
-const modUploadLink = vi.fn();
-const tagModUpload = vi.fn();
 const openIn = vi.fn();
 const writeClipboardText = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getModUploads: (...a: unknown[]) => getModUploads(...a),
   deleteModUpload: (...a: unknown[]) => deleteModUpload(...a),
-  modUploadLink: (...a: unknown[]) => modUploadLink(...a),
-  tagModUpload: (...a: unknown[]) => tagModUpload(...a),
   openIn: (...a: unknown[]) => openIn(...a),
 }));
 
@@ -25,7 +21,7 @@ vi.mock("../../../desktop", () => ({
 
 import ModUploadsPage from "./ModUploadsPage";
 
-function uploads(files: { id: string; file_name: string; nsfw?: boolean; file_nsfw?: boolean }[]) {
+function uploads(files: { id: string; file_name: string }[]) {
   return {
     can_upload: true,
     limits: {
@@ -67,62 +63,14 @@ describe("ModUploadsPage", () => {
     );
   });
 
-  it("untags an upload and says when other uploaders outvote that", async () => {
-    const listed = uploads([
-      { id: "u1", file_name: "Mine.jar", nsfw: true, file_nsfw: true },
-      { id: "u2", file_name: "Plain.jar", nsfw: false, file_nsfw: false },
-    ]);
-    getModUploads.mockResolvedValue(listed);
-    tagModUpload.mockResolvedValue({ ...listed.files[0], nsfw: false });
-    render(<ModUploadsPage />);
-
-    const boxes = await screen.findAllByRole("checkbox", {
-      name: /Adult content/,
-    });
-    expect(boxes[0]).toBeChecked();
-    expect(boxes[1]).not.toBeChecked();
-    expect(screen.queryByText(/tagged it, so/)).not.toBeInTheDocument();
-
-    await userEvent.click(boxes[0]);
-    expect(tagModUpload).toHaveBeenCalledWith("u1", false);
-    expect(await screen.findByText(/tagged it, so/)).toBeInTheDocument();
-    expect(boxes[0]).not.toBeChecked();
-  });
-
-  it("says when an admin decided", async () => {
-    const [file] = uploads([
-      { id: "u1", file_name: "Mine.jar", nsfw: true, file_nsfw: true },
-    ]).files;
-    getModUploads.mockResolvedValue({
-      ...uploads([]),
-      files: [{ ...file, nsfw_override: true }],
-    });
-    render(<ModUploadsPage />);
-
-    expect(await screen.findByText(/admin marked/)).toBeInTheDocument();
-  });
-
-  it("keeps the tag when changing it fails", async () => {
-    getModUploads.mockResolvedValue(
-      uploads([{ id: "u1", file_name: "Mine.jar", nsfw: true }]),
-    );
-    tagModUpload.mockRejectedValue("errorNetwork");
-    render(<ModUploadsPage />);
-
-    const box = await screen.findByRole("checkbox", { name: /Adult content/ });
-    await userEvent.click(box);
-    await waitFor(() => expect(box).toBeEnabled());
-    expect(box).toBeChecked();
-  });
-
-  it("downloads an upload in the browser through a link that needs no session", async () => {
-    modUploadLink.mockResolvedValue("https://bucket.example/signed");
+  it("downloads an upload in the browser", async () => {
     getModUploads.mockResolvedValue(uploads([{ id: "u1", file_name: "Mine.jar" }]));
     render(<ModUploadsPage />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Download" }));
-    expect(modUploadLink).toHaveBeenCalledWith("u1");
-    expect(openIn).toHaveBeenCalledWith("https://bucket.example/signed");
+    expect(openIn).toHaveBeenCalledWith(
+      "https://api.usequadrant.dev/files/Mine.jar",
+    );
   });
 
   it("deletes an upload only after the user confirms, then refreshes", async () => {

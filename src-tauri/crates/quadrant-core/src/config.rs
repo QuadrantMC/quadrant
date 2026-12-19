@@ -36,8 +36,6 @@ pub struct AppConfig {
     pub show_modpack_update_notifications: bool,
     /// Whether to show mods that cannot currently be upgraded.
     pub show_unupgradeable_mods: bool,
-    /// Whether uploaded files tagged as adult content may be downloaded.
-    pub show_adult_content: bool,
     /// Last selected page index in the current app navigation.
     pub last_page: i64,
     /// UI scale percentage applied by the frontend (100 = default).
@@ -113,7 +111,6 @@ pub fn default_app_config() -> AppConfig {
         auto_quadrant_sync: true,
         show_modpack_update_notifications: true,
         show_unupgradeable_mods: false,
-        show_adult_content: false,
         last_page: 0,
         ui_scale: 100,
         experimental_features: false,
@@ -173,7 +170,6 @@ pub fn ensure_default_app_config(store: &impl SettingsStore) -> Result<()> {
         "showUnupgradeableMods",
         defaults.show_unupgradeable_mods,
     )?;
-    ensure_bool(store, "showAdultContent", defaults.show_adult_content)?;
     ensure_i64(store, "lastPage", defaults.last_page)?;
     ensure_i64(store, "uiScale", defaults.ui_scale)?;
     ensure_bool(

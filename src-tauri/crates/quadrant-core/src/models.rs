@@ -19,18 +19,6 @@ pub fn quadrant_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Whether this is a copy the Microsoft Store installed, whose policy the
-/// other builds don't share. The app's version says so. The bundled
-/// `quadrantmc` has its own version, so the folder the Store installs
-/// packages into counts too.
-pub fn is_store_build() -> bool {
-    quadrant_version().contains("msstore")
-        || std::env::current_exe().is_ok_and(|exe| {
-            exe.components()
-                .any(|part| part.as_os_str().eq_ignore_ascii_case("WindowsApps"))
-        })
-}
-
 fn default_mod_config_version() -> String {
     "1".to_string()
 }

@@ -19,11 +19,9 @@ const getDefaultMinecraftFolder = vi.fn();
 const openIn = vi.fn();
 const requestCheckForUpdates = vi.fn();
 
-const isStoreBuild = vi.fn(async () => false);
 vi.mock("../../../tools", () => ({
   getMinecraftFolder: (...a: unknown[]) => getMinecraftFolder(...a),
   getDefaultMinecraftFolder: (...a: unknown[]) => getDefaultMinecraftFolder(...a),
-  isStoreBuild: () => isStoreBuild(),
   openIn: (...a: unknown[]) => openIn(...a),
   requestCheckForUpdates: (...a: unknown[]) => requestCheckForUpdates(...a),
 }));
@@ -150,35 +148,6 @@ describe("SettingsPage", () => {
 
     expect(storeSet).toHaveBeenCalledWith("channel", "gpui-experimental");
     await waitFor(() => expect(requestCheckForUpdates).toHaveBeenCalled());
-  });
-});
-
-describe("SettingsPage adult content", () => {
-  const adultSwitch = () =>
-    screen.getByRole("switch", { name: "Show adult content (NSFW)" });
-
-  it("is off until the user turns it on", async () => {
-    await renderSettled();
-    expect(adultSwitch()).not.toBeChecked();
-    expect(screen.queryByText(/Microsoft Store/)).not.toBeInTheDocument();
-
-    await userEvent.click(adultSwitch());
-    expect(adultSwitch()).toBeChecked();
-    expect(storeSet).toHaveBeenCalledWith("showAdultContent", true);
-  });
-
-  it("can't be turned on in a Microsoft Store build, and says why", async () => {
-    isStoreBuild.mockResolvedValueOnce(true);
-    storeGet.mockImplementation(async (key: string) =>
-      key === "showAdultContent" ? true : undefined,
-    );
-    await renderSettled();
-
-    expect(
-      await screen.findByText(/This is a Microsoft Store limitation/),
-    ).toBeInTheDocument();
-    expect(adultSwitch()).not.toBeChecked();
-    expect(adultSwitch()).toBeDisabled();
   });
 });
 

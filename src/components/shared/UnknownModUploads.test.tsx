@@ -70,42 +70,6 @@ describe("UnknownModUploads", () => {
     expect(screen.getByText(/0 of 25 files/)).toBeInTheDocument();
   });
 
-  it("tags the files the user marked as adult content, also in a batch", async () => {
-    listUnknownMods.mockResolvedValue(
-      listing(jar("Adult.jar"), jar("Plain.jar", { sha512: "b".repeat(128) })),
-    );
-    uploadUnknownMod.mockResolvedValue({ kind: "uploaded", upload: {} });
-    render(<UnknownModUploads modpack="Pack" />);
-
-    expect(
-      await screen.findByText(/which is a Microsoft Store limitation/),
-    ).toBeInTheDocument();
-    await userEvent.click(
-      within(await row("Adult.jar")).getByRole("checkbox", {
-        name: "Adult content (NSFW)",
-      }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Upload all (2)" }));
-    await waitFor(() => expect(uploadUnknownMod).toHaveBeenCalledTimes(2));
-    expect(uploadUnknownMod.mock.calls.map((call) => call.slice(1, 3))).toEqual([
-      ["Adult.jar", true],
-      ["Plain.jar", false],
-    ]);
-  });
-
-  it("keeps the tag of a file the account uploaded before", async () => {
-    listUnknownMods.mockResolvedValue(listing(jar("Again.jar")));
-    getModUploads.mockResolvedValue({
-      ...account(),
-      files: [{ sha512: "a".repeat(128), nsfw: true }],
-    });
-    render(<UnknownModUploads modpack="Pack" />);
-
-    expect(
-      within(await row("Again.jar")).getByRole("checkbox"),
-    ).toBeChecked();
-  });
-
   it("uploads a file and refreshes the pack's unknown files", async () => {
     listUnknownMods
       .mockResolvedValueOnce(listing(jar("Custom.jar")))
@@ -122,12 +86,7 @@ describe("UnknownModUploads", () => {
       }),
     );
 
-    expect(uploadUnknownMod).toHaveBeenCalledWith(
-      "Pack",
-      "Custom.jar",
-      false,
-      false,
-    );
+    expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "Custom.jar", false);
     expect(
       await screen.findByText(/Every file in this modpack is accounted for/),
     ).toBeInTheDocument();
@@ -170,7 +129,6 @@ describe("UnknownModUploads", () => {
       expect(uploadUnknownMod).toHaveBeenLastCalledWith(
         "Pack",
         "Big.jar",
-        false,
         true,
       ),
     );
@@ -232,7 +190,6 @@ describe("UnknownModUploads", () => {
         "Pack",
         "sodium.jar",
         false,
-        false,
       ),
     );
   });
@@ -276,22 +233,13 @@ describe("UnknownModUploads", () => {
       screen.getByRole("button", { name: /upload all \(1\)/i }),
     );
     await waitFor(() => expect(uploadUnknownMod).toHaveBeenCalledTimes(1));
-    expect(uploadUnknownMod).toHaveBeenCalledWith(
-      "Pack",
-      "Custom.jar",
-      false,
-    );
+    expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "Custom.jar", false);
   });
 
   it("asks about every file a batch could only reference, after the batch", async () => {
     listUnknownMods.mockResolvedValue(listing(jar("A.jar"), jar("B.jar")));
     uploadUnknownMod.mockImplementation(
-      async (
-        _pack: string,
-        _name: string,
-        _nsfw: boolean,
-        reference: boolean,
-      ) =>
+      async (_pack: string, _name: string, reference: boolean) =>
         reference
           ? { kind: "referencedExisting", download_url: "x" }
           : { kind: "existingCopyAvailable", reason: "fileCount" },
@@ -308,12 +256,7 @@ describe("UnknownModUploads", () => {
       within(first).getByRole("button", { name: /use their copy/i }),
     );
     await waitFor(() =>
-      expect(uploadUnknownMod).toHaveBeenLastCalledWith(
-        "Pack",
-        "A.jar",
-        false,
-        true,
-      ),
+      expect(uploadUnknownMod).toHaveBeenLastCalledWith("Pack", "A.jar", true),
     );
 
     const second = await screen.findByRole("dialog");
