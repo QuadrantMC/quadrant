@@ -451,14 +451,17 @@ fn header_bar(
         .children(back)
         .child(
             // A flex item is as wide as its content unless it may be
-            // narrower: the summary gives way and wraps, and the buttons,
-            // which never shrink, stay inside the bar.
+            // narrower. In a bar too narrow for one line the buttons, which
+            // never shrink, move below the summary, and a summary longer
+            // than the bar wraps.
             h_flex()
                 .flex_1()
                 .min_w_0()
+                .flex_wrap()
                 .justify_center()
                 .items_center()
-                .gap_4()
+                .gap_x_4()
+                .gap_y_2()
                 .child(div().min_w_0().text_center().child(summary))
                 .children(actions),
         )
@@ -1377,7 +1380,12 @@ mod tests {
         const SUMMARY: &str = "A Modpack With A Long Name | NeoForge | 1.21.1 | 128 Mod(s) \
             | Last synced: Thu, 12/18/26, 09:14";
 
-        struct Header;
+        /// The labels of the back, update and identify buttons.
+        struct Header([&'static str; 3]);
+
+        const ENGLISH: [&str; 3] = ["Cancel", "Update", "Identify unknown mods"];
+        /// The longest set a language has.
+        const UKRAINIAN: [&str; 3] = ["Відміна", "Оновити", "Визначити невідомі моди"];
 
         impl Render for Header {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1385,14 +1393,15 @@ mod tests {
                     theme::pill_button(id, Tone::Neutral, label, None, cx)
                         .debug_selector(|| id.into())
                 };
+                let [back, update, identify] = self.0;
                 // The root fills the window; the bar inside keeps its own height.
                 div().child(
                     header_bar(
-                        Some(action("back", "Cancel", cx)),
+                        Some(action("back", back, cx)),
                         SUMMARY.into(),
                         [
-                            action("update", "Update", cx),
-                            action("identify", "Identify unknown mods", cx),
+                            action("update", update, cx),
+                            action("identify", identify, cx),
                         ],
                     )
                     .debug_selector(|| "header".into()),
@@ -1402,37 +1411,42 @@ mod tests {
 
         fn drawn(
             cx: &mut TestAppContext,
+            labels: [&'static str; 3],
             width: f32,
         ) -> impl FnMut(&'static str) -> Bounds<Pixels> {
             cx.update(|cx| {
                 gpui_component::init(cx);
                 theme::install(cx);
             });
-            let (_, cx): (_, &mut VisualTestContext) = cx.add_window_view(|_, _| Header);
+            let (_, cx): (_, &mut VisualTestContext) =
+                cx.add_window_view(move |_, _| Header(labels));
             cx.simulate_resize(size(px(width), px(300.)));
             cx.run_until_parked();
             move |selector| cx.debug_bounds(selector).expect(selector)
         }
 
+        /// 640px is narrower than the bar gets in the smallest window.
         #[gpui::test]
         fn the_actions_stay_inside_a_narrow_header(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, 700.);
+            let mut bounds = drawn(cx, UKRAINIAN, 640.);
             let header = bounds("header");
-            assert!(header.right() <= px(700.), "{header:?}");
-            // The summary made room by wrapping, not by running under them.
-            assert!(header.size.height > px(72.), "{header:?}");
-            for action in ["back", "update", "identify"] {
-                let action = bounds(action);
+            assert!(header.right() <= px(640.), "{header:?}");
+            let [back, update, identify] = ["back", "update", "identify"].map(&mut bounds);
+            for action in [back, update, identify] {
                 assert!(
                     header.left() <= action.left() && action.right() <= header.right(),
                     "{action:?} leaves {header:?}"
                 );
             }
+            // They made room by moving below the summary, side by side.
+            assert_eq!(update.top(), identify.top());
+            assert!(update.right() <= identify.left());
+            assert!(update.top() > back.top());
         }
 
         #[gpui::test]
         fn a_wide_header_keeps_the_summary_on_one_line(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, 2000.);
+            let mut bounds = drawn(cx, ENGLISH, 2000.);
             assert_eq!(
                 bounds("header").size.height,
                 bounds("update").size.height + rems(2.).to_pixels(px(16.))
