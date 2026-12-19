@@ -697,6 +697,7 @@ impl UnknownModUploads {
                         None,
                         cx,
                     )
+                    .debug_selector(|| format!("upload-anyway-{index}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_upload_published(&file, window, cx)
                     }))
@@ -740,9 +741,16 @@ impl UnknownModUploads {
                 .text_sm()
                 .text_color(p.warning_text)
                 .child(Icon::new(MdIcon::Warning).size_5().flex_shrink_0())
-                .child(text)
+                .child(
+                    div()
+                        .debug_selector(|| format!("file-warning-{index}"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(text),
+                )
         };
         v_flex()
+            .debug_selector(|| format!("file-{index}"))
             .gap_2()
             .p_3()
             .rounded(rems(1.5))
@@ -753,8 +761,12 @@ impl UnknownModUploads {
                     .items_center()
                     .gap_3()
                     .child(
+                        // Wide enough to read the name by; the buttons move
+                        // below it when they don't fit beside it.
                         v_flex()
+                            .debug_selector(|| format!("file-name-{index}"))
                             .flex_1()
+                            .flex_basis(rems(15.))
                             .min_w_0()
                             .child(
                                 div()
@@ -1200,5 +1212,70 @@ mod tests {
             found(ModSource::Modrinth),
         ];
         assert_eq!(provider_names(&matches), "Modrinth, CurseForge");
+    }
+
+    /// Shows `files` in an open panel, as a listing would.
+    fn list(panel: &mut UnknownModUploads, files: Vec<UnknownModFile>) {
+        panel.listing_task = Task::ready(());
+        panel.listing = Loadable::Ready(Listing {
+            unknown: UnknownModFiles {
+                files,
+                provider_check_failed: false,
+            },
+            uploads: ModUploads {
+                can_upload: true,
+                limits: limits(),
+                usage: quadrant_core::account::mod_uploads::UploadUsage {
+                    file_count: 0,
+                    total_size: 0,
+                },
+                files: Vec::new(),
+            },
+        });
+    }
+
+    /// A panel over a pack "Pack" that holds `unknown.jar`.
+    fn open_panel(
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (gpui::Entity<UnknownModUploads>, gpui::VisualTestContext) {
+        let pack = dir.join("mc/modpacks/Pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("unknown.jar"), b"jar").unwrap();
+        std::fs::write(
+            pack.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Pack","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        crate::test_app::open(dir, cx, |_, cx| UnknownModUploads::new("Pack".into(), cx))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_published_file_fits_the_panel() {
+        crate::test_app::at_every_size(|locale, page| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut cx = crate::test_app::with_real_text();
+            let (panel, mut cx) = open_panel(dir.path(), &mut cx);
+            // The panel's margins inside its page.
+            cx.simulate_resize(gpui::size(page - px(56.), px(700.)));
+            panel.update(&mut cx, |panel, cx| {
+                let matches = vec![found(ModSource::Modrinth), found(ModSource::CurseForge)];
+                let name = "sodium-fabric-0.6.13+mc1.21.1.jar";
+                list(panel, vec![file(name, 10, None, matches)]);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let [row, name, warning, button] =
+                ["file-0", "file-name-0", "file-warning-0", "upload-anyway-0"]
+                    .map(|part| cx.debug_bounds(part).expect(part));
+            assert!(name.size.width >= px(240.), "{locale:?} {page}: {name:?}");
+            for part in [name, warning, button] {
+                assert!(
+                    row.left() <= part.left() && part.right() <= row.right(),
+                    "{locale:?} {page}: {part:?} leaves {row:?}"
+                );
+            }
+        });
     }
 }
