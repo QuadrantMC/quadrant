@@ -2,11 +2,11 @@ use quadrant_host::{
     QuadrantHost, QuadrantHostOptions,
     app_paths::{self, Launch},
     single_instance::{self, Claim, Serving},
-    updates::App,
+    updates::{App, Channel},
 };
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicU32, AtomicUsize, Ordering},
 };
 use tauri::{
     Emitter, Manager,
@@ -691,13 +691,49 @@ impl Drop for UpdateWork {
     }
 }
 
+/// Downloads started since one last finished or a check found nothing to
+/// download.
+static UNFINISHED_DOWNLOADS: AtomicU32 = AtomicU32::new(0);
+
+/// One look for a release on the channel selected when it started. A later
+/// check takes over, whatever this one is still downloading.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "updater"), allow(dead_code))]
+struct UpdateCheck {
+    number: usize,
+    channel: Channel,
+}
+
+static LATEST_CHECK: AtomicUsize = AtomicUsize::new(0);
+
+impl UpdateCheck {
+    fn start(channel: Channel) -> Self {
+        Self {
+            number: LATEST_CHECK.fetch_add(1, Ordering::SeqCst) + 1,
+            channel,
+        }
+    }
+
+    fn is_latest(self) -> bool {
+        LATEST_CHECK.load(Ordering::SeqCst) == self.number
+    }
+
+    /// Whether what it downloaded may be offered now that `selected` is the
+    /// channel.
+    #[cfg(feature = "updater")]
+    fn may_offer(self, selected: Channel) -> bool {
+        self.is_latest() && selected == self.channel
+    }
+}
+
 /// Looks for a release again and again for as long as the app runs. Skips a
 /// turn while one is downloading, waiting to be installed or installing,
 /// since a check drops what was downloaded.
 #[cfg(feature = "updater")]
 async fn recheck_on_a_timer(app: tauri::AppHandle) {
     loop {
-        tokio::time::sleep(quadrant_host::updates::RECHECK_EVERY).await;
+        let failures = UNFINISHED_DOWNLOADS.load(Ordering::SeqCst);
+        tokio::time::sleep(quadrant_host::updates::recheck_after(failures)).await;
         let waiting = {
             let state = app.state::<Mutex<AppState>>();
             let state = state.lock().await;
@@ -717,11 +753,21 @@ async fn recheck_on_a_timer(app: tauri::AppHandle) {
 /// an update", instead of leaving a stalled bar behind.
 async fn check_update(app: tauri::AppHandle) -> Result<(), anyhow::Error> {
     let _working = UpdateWork::start();
+    let check = UpdateCheck::start(Channel::read(&app.state::<QuadrantHost>()));
     let emitter = app.clone();
-    reset_progress_on_failure(download_update(app), move || {
-        emitter.emit("updateDownloadProgress", 0)
+    reset_progress_on_failure(download_update(app, check), move || {
+        // A later check shows its own progress.
+        if check.is_latest() {
+            emitter.emit("updateDownloadProgress", 0)
+        } else {
+            Ok(())
+        }
     })
-    .await
+    .await?;
+    if check.is_latest() {
+        UNFINISHED_DOWNLOADS.store(0, Ordering::SeqCst);
+    }
+    Ok(())
 }
 
 async fn reset_progress_on_failure<T>(
@@ -737,12 +783,12 @@ async fn reset_progress_on_failure<T>(
     result
 }
 
-async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
+async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<(), anyhow::Error> {
     #[cfg(feature = "updater")]
     {
-        use quadrant_host::updates::{API_BASE, Channel, Platform};
+        use quadrant_host::updates::{API_BASE, Platform};
 
-        let app = _app;
+        let (app, check) = (_app, _check);
         let ms_store_build = app
             .config()
             .version
@@ -753,7 +799,7 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
             return Ok(());
         }
 
-        let channel = Channel::read(&app.state::<QuadrantHost>());
+        let channel = check.channel;
         {
             let state = app.state::<Mutex<AppState>>();
             let mut state = state.lock().await;
@@ -767,7 +813,7 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
         app.emit("updateSwitch", switch_to)?;
         app.emit("updateDownloadProgress", 0)?;
         if switch_to.is_some() {
-            return check_switch(&app, channel).await;
+            return check_switch(&app, check).await;
         }
 
         let update_urls = channel
@@ -810,6 +856,7 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
 
         if let Some(update) = updater.check().await? {
             let mut downloaded = 0;
+            UNFINISHED_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
 
             // alternatively we could also call update.download() and update.install() separately
             let downloaded_update = update
@@ -818,7 +865,7 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
                         downloaded += chunk_length;
                         if let Some(content_length) = content_length.filter(|length| *length > 0) {
                             let progress = downloaded as f64 / content_length as f64;
-                            emit_download_progress(&app, progress);
+                            emit_download_progress(&app, check, progress);
                             log::info!("Downloaded {}%", (progress * 100.0).round() as i32);
                         }
                     },
@@ -831,6 +878,9 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
             log::info!("Update downloaded");
             let state = app.state::<Mutex<AppState>>();
             let mut state = state.lock().await;
+            if !may_still_offer(&app, check)? {
+                return Ok(());
+            }
             state.update = Some(update);
             state.update_bytes = downloaded_update;
             app.emit("updateDownloadProgress", 1)?;
@@ -839,11 +889,27 @@ async fn download_update(_app: tauri::AppHandle) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Whether `check` may offer what it downloaded. The channel may have been
+/// changed since, and then the title bar has nothing left to show.
+#[cfg(feature = "updater")]
+fn may_still_offer(app: &tauri::AppHandle, check: UpdateCheck) -> Result<bool, tauri::Error> {
+    let offer = check.may_offer(Channel::read(&app.state::<QuadrantHost>()));
+    if !offer {
+        log::info!("Dropped a release downloaded for {}", check.channel);
+        if check.is_latest() {
+            app.emit("updateDownloadProgress", 0)?;
+        }
+    }
+    Ok(offer)
+}
+
 /// Shows a download's progress, short of 1: the title bar offers to install
 /// at 1, which waits until the release is verified and stored.
 #[cfg(feature = "updater")]
-fn emit_download_progress(app: &tauri::AppHandle, progress: f64) {
-    if let Err(error) = app.emit("updateDownloadProgress", progress.min(0.99)) {
+fn emit_download_progress(app: &tauri::AppHandle, check: UpdateCheck, progress: f64) {
+    if check.is_latest()
+        && let Err(error) = app.emit("updateDownloadProgress", progress.min(0.99))
+    {
         log::warn!("Failed to emit update progress: {error}");
     }
 }
@@ -851,10 +917,8 @@ fn emit_download_progress(app: &tauri::AppHandle, progress: f64) {
 /// Downloads Quadrant-Native's newest release on `channel`, for the title
 /// bar to offer as a switch.
 #[cfg(feature = "updater")]
-async fn check_switch(
-    app: &tauri::AppHandle,
-    channel: quadrant_host::updates::Channel,
-) -> Result<(), anyhow::Error> {
+async fn check_switch(app: &tauri::AppHandle, check: UpdateCheck) -> Result<(), anyhow::Error> {
+    let channel = check.channel;
     let Some(bundle) = app_switch::bundle() else {
         log::info!(
             "Not an installed copy; can't switch to {}",
@@ -871,9 +935,13 @@ async fn check_switch(
         user_agent: quadrant_core::mc_mod::get_user_agent(),
         pubkey: quadrant_host::updates::PUBKEY.to_string(),
     };
+    let mut started = false;
     let Some(update) = updater
         .check(channel, |progress| {
-            emit_download_progress(app, progress.into())
+            if !std::mem::replace(&mut started, true) {
+                UNFINISHED_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+            }
+            emit_download_progress(app, check, progress.into())
         })
         .await?
     else {
@@ -881,6 +949,9 @@ async fn check_switch(
     };
     let state = app.state::<Mutex<AppState>>();
     let mut state = state.lock().await;
+    if !may_still_offer(app, check)? {
+        return Ok(());
+    }
     state.switch = Some(update);
     app.emit("updateDownloadProgress", 1)?;
     Ok(())
@@ -979,6 +1050,21 @@ mod tests {
             tauri::async_runtime::block_on(reset_progress_on_failure(async { Ok(()) }, reset));
         assert!(finished.is_ok());
         assert_eq!(resets.get(), 1);
+    }
+
+    #[test]
+    #[cfg(feature = "updater")]
+    fn a_release_is_offered_only_for_the_channel_still_selected() {
+        let preview = UpdateCheck::start(Channel::Preview);
+        assert!(preview.may_offer(Channel::Preview));
+        // Settings saved the new channel; its check hasn't started yet.
+        assert!(!preview.may_offer(Channel::Stable));
+
+        let stable = UpdateCheck::start(Channel::Stable);
+        assert!(stable.may_offer(Channel::Stable));
+        assert!(!preview.is_latest());
+        // Switched back meanwhile: the later check on preview is the one to offer.
+        assert!(!preview.may_offer(Channel::Preview));
     }
 
     #[test]

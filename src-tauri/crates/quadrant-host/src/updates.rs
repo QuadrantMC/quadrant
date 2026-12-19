@@ -29,6 +29,15 @@ pub const CHANNEL_KEY: &str = "channel";
 /// How often an app with nothing downloaded looks for a release again. Closing
 /// the window hides both apps into the tray, where they can run for days.
 pub const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// How long to wait before the next check after `failures` downloads in a row
+/// started and never finished. A release that doesn't download or verify would
+/// otherwise be fetched in full every [`RECHECK_EVERY`]. Doubles up to about
+/// five hours.
+pub fn recheck_after(failures: u32) -> std::time::Duration {
+    RECHECK_EVERY * 2_u32.pow(failures.min(6))
+}
+
 /// The version a switch reports, so the server answers with its newest
 /// release of the other app.
 pub const NO_VERSION: &str = "0.0.0";
@@ -309,6 +318,13 @@ mod tests {
             assert_eq!(channel.app(), app, "{value}");
             assert_eq!(channel.server_channels(), servers, "{value}");
         }
+    }
+
+    #[test]
+    fn failed_downloads_space_the_checks_out() {
+        let minutes = |failures| recheck_after(failures).as_secs() / 60;
+        assert_eq!([0, 1, 2, 3].map(minutes), [5, 10, 20, 40]);
+        assert_eq!([6, 7, u32::MAX].map(minutes), [320; 3]);
     }
 
     #[test]
