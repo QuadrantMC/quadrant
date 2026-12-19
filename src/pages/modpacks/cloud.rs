@@ -30,7 +30,9 @@ use super::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{t, t_with},
+    i18n::{describe, t, t_with},
+    pages::mod_uploads::confirm,
+    snackbar::{self, SnackbarKind},
     theme::{self, Tone},
 };
 
@@ -202,6 +204,22 @@ pub fn can_kick(synced: &SyncedModpack, account: &AccountInfo, username: &str) -
             .any(|owner| owner.username == account.login && owner.admin)
 }
 
+/// Whether installing a pack as `name` would replace a local pack that isn't
+/// the account's own copy of it: one that is linked to another cloud pack, or
+/// any when it comes from a share. Names match as folders do on a
+/// case-insensitive file system.
+fn replaces_another(locals: &[LocalModpack], name: &str, sync: Option<&SyncTarget>) -> bool {
+    locals.iter().any(|local| {
+        local.name.to_lowercase() == name.to_lowercase()
+            && sync.is_none_or(|sync| {
+                local
+                    .modpack_id
+                    .as_ref()
+                    .is_some_and(|id| *id != sync.modpack_id)
+            })
+    })
+}
+
 impl ModpacksPage {
     /// The download button of a cloud pack, which installs it as `name`,
     /// showing the install's progress while it runs.
@@ -237,9 +255,11 @@ impl ModpacksPage {
         ))
     }
 
-    /// Installs `modpack` as `op`, or first asks when it has files Quadrant
-    /// can't verify, mods from links, or files someone else uploaded. Which
-    /// uploads are the account's own is read first, when it matters.
+    /// Installs `modpack` as `op`, after `useReviewedModpackInstall`'s
+    /// questions: first before it replaces a local pack that isn't the
+    /// account's own copy of it, then about the files it brings. The task is
+    /// kept, so a second press or leaving the view drops an answer still on
+    /// its way.
     fn review_then_install(
         &mut self,
         op: Op,
@@ -248,20 +268,49 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !review::has_uploaded_mods(&modpack.mods) {
-            let review = Review::of(&modpack.mods, &HashSet::new());
-            return self.decide_install(op, &name, review, window, cx);
-        }
-        let task =
-            Backend::global(cx).run(cx, |host| async move { Ok(host.own_upload_hashes().await) });
-        cx.spawn_in(window, async move |this, cx| {
-            let own_uploads = task.await.unwrap_or_default();
+        let uploaded = review::has_uploaded_mods(&modpack.mods);
+        let task = Backend::global(cx).run(cx, move |host| async move {
+            let locals = host.get_modpacks(false).await?;
+            let own_uploads = match uploaded {
+                true => host.own_upload_hashes().await,
+                false => HashSet::new(),
+            };
+            Ok((locals, own_uploads))
+        });
+        self.reviewing = cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let (locals, own_uploads) = match result {
+                    Ok(found) => found,
+                    // Without the list, nobody knows what would be replaced.
+                    Err(error) => {
+                        return snackbar::show(cx, SnackbarKind::Error, describe(error));
+                    }
+                };
                 let review = Review::of(&modpack.mods, &own_uploads);
-                this.decide_install(op, &name, review, window, cx);
+                let sync = match &op {
+                    Op::Install { sync, .. } => sync.as_ref(),
+                    _ => None,
+                };
+                if !replaces_another(&locals, &name, sync) {
+                    return this.decide_install(op, &name, review, window, cx);
+                }
+                let page = cx.entity();
+                confirm(
+                    t_with("replaceModpackQuestion", &[("name", &name)]),
+                    t_with("replaceModpackText", &[("name", &name)]),
+                    t("replace"),
+                    move |window, cx| {
+                        page.update(cx, |page, cx| {
+                            page.decide_install(op.clone(), &name, review.clone(), window, cx)
+                        })
+                    },
+                    |_, _| {},
+                    window,
+                    cx,
+                );
             });
-        })
-        .detach();
+        });
     }
 
     fn decide_install(
@@ -715,7 +764,10 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quadrant_core::{account::quadrant_sync::ModpackOwner, models::ModLoader};
+    use quadrant_core::{
+        account::quadrant_sync::ModpackOwner,
+        models::{ModLoader, ModSource, SyncInfo},
+    };
 
     fn local(name: &str, id: Option<&str>) -> LocalModpack {
         LocalModpack {
@@ -853,5 +905,145 @@ mod tests {
         assert!(can_kick(&pack, &account("alex"), "sam"));
         assert!(!can_kick(&pack, &account("alex"), "alex"));
         assert!(!can_kick(&pack, &account("sam"), "alex"));
+    }
+
+    /// Presses Download on a pack `name` with `mods`, which is the cloud
+    /// pack `sync` or a share, with a local "Pack" that tracks `mine.jar`
+    /// and is linked to the cloud pack `linked`.
+    fn press_download(
+        name: &str,
+        mods: Vec<InstalledMod>,
+        linked: Option<&str>,
+        sync: Option<&str>,
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpacksPage>, gpui::VisualTestContext) {
+        let folder = dir.join("mc/modpacks/Pack");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("mine.jar"), b"mine").unwrap();
+        let shared = |name: &str, mods| InstalledModpack {
+            mod_config_version: "2".into(),
+            quadrant_version: String::new(),
+            name: name.into(),
+            version: "1.21.1".into(),
+            mod_loader: ModLoader::Fabric,
+            mods,
+        };
+        let mine = InstalledMod {
+            // An unnamed mod is looked up at its provider.
+            name: "Mine".into(),
+            ..InstalledMod::minimal(
+                "mine".into(),
+                ModSource::Modrinth,
+                "https://cdn.modrinth.com/data/mine/versions/1/mine.jar".into(),
+            )
+        };
+        let manifest = serde_json::to_string(&shared("Pack", vec![mine])).unwrap();
+        std::fs::write(folder.join("modConfigV2.json"), manifest).unwrap();
+        if let Some(id) = linked {
+            let sync = SyncInfo {
+                last_synced: 1,
+                modpack_id: Some(id.into()),
+            };
+            let sync = serde_json::to_string(&sync).unwrap();
+            std::fs::write(folder.join("quadrantSync.json"), sync).unwrap();
+        }
+        let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
+        let modpack = shared(name, mods);
+        let op = Op::Install {
+            modpack: Box::new(modpack.clone()),
+            sync: sync.map(|id| SyncTarget {
+                synced_at: 1,
+                modpack_id: id.into(),
+            }),
+        };
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.review_then_install(op, name.into(), Rc::new(modpack), window, cx)
+            })
+        });
+        (page, cx)
+    }
+
+    fn asks(cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    #[gpui::test]
+    fn a_share_never_replaces_a_local_pack_unasked(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+        let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+        crate::test_app::wait_for(&mut cx, "an answer", |cx| asks(cx) || !mine.exists());
+        assert!(mine.exists(), "the local pack lost its mod unasked");
+        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_pack_with_a_free_name_installs_at_once(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+        let installed = dir.path().join("mc/modpacks/Other/modConfigV2.json");
+        crate::test_app::wait_for(&mut cx, "the install", |_| installed.exists());
+        assert!(!asks(&mut cx));
+    }
+
+    #[gpui::test]
+    fn the_accounts_own_cloud_copy_installs_at_once(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = press_download(
+            "Pack",
+            Vec::new(),
+            Some("cloud"),
+            Some("cloud"),
+            dir.path(),
+            cx,
+        );
+        let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+        crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
+        assert!(!asks(&mut cx));
+    }
+
+    fn press_replace(cx: &mut gpui::VisualTestContext) {
+        crate::test_app::wait_for(cx, "the question", asks);
+        let button = cx.debug_bounds("confirm").unwrap().center();
+        cx.simulate_click(button, Default::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_confirmed_replacement_installs(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+        let (_, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+        press_replace(&mut cx);
+        crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
+        assert!(!asks(&mut cx));
+    }
+
+    #[gpui::test]
+    fn a_confirmed_replacement_still_asks_about_its_mods(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let linked = InstalledMod::minimal(
+            "x".into(),
+            ModSource::Online,
+            "https://example.com/x.jar".into(),
+        );
+        let (page, mut cx) = press_download("Pack", vec![linked], None, None, dir.path(), cx);
+        press_replace(&mut cx);
+        assert!(asks(&mut cx), "the review didn't open");
+        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+    }
+
+    #[gpui::test]
+    fn leaving_the_view_drops_the_question(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+        page.update(&mut cx, |page, cx| page.show(View::List, cx));
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!asks(&mut cx));
     }
 }

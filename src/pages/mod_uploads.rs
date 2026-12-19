@@ -268,6 +268,7 @@ pub fn confirm(
                     .w_full()
                     .child(
                         theme::pill_button("confirm", Tone::Alert, confirm_label.clone(), None, cx)
+                            .debug_selector(|| "confirm".into())
                             .flex_1()
                             .on_click(move |_: &ClickEvent, window, cx| {
                                 window.close_dialog(cx);

@@ -491,6 +491,8 @@ pub struct ModpacksPage {
     leaving_done: Task<()>,
     /// The open shared pack's read of the account's own uploads.
     trusting: Task<()>,
+    /// What an install has to ask first is being read.
+    reviewing: Task<()>,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
     shared_entrance: motion::CardEntrance,
@@ -581,6 +583,7 @@ impl ModpacksPage {
             finishing: Vec::new(),
             leaving_done: Task::ready(()),
             trusting: Task::ready(()),
+            reviewing: Task::ready(()),
             shared_entrance: motion::CardEntrance::Rest,
             shared_frame: None,
             prism,
@@ -701,6 +704,7 @@ impl ModpacksPage {
     /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.folders = None;
+        self.reviewing = Task::ready(());
         if let View::Details { view, .. } = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
@@ -1062,6 +1066,7 @@ impl ModpacksPage {
 
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
+        self.reviewing = Task::ready(());
         if let View::Shared(shared) = &mut view {
             let keys = shared.keys().to_vec();
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
