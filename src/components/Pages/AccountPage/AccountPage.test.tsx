@@ -28,8 +28,8 @@ vi.mock("../../../tools", () => ({
   openIn: (...a: unknown[]) => openIn(...a),
 }));
 
-// The section loads the account's uploads itself; its own test covers it.
-vi.mock("./ModUploadsSection", () => ({
+// The page loads the account's uploads itself; its own test covers it.
+vi.mock("./ModUploadsPage", () => ({
   default: () => <div data-testid="uploaded-mods" />,
 }));
 
@@ -53,6 +53,7 @@ vi.mock("../../../desktop", () => ({
 }));
 
 import AccountPage from "./AccountPage";
+import { ContentContext } from "../../../intefaces";
 import { codeChallengeS256 } from "../../../pkce";
 
 beforeEach(() => {
@@ -246,7 +247,7 @@ describe("AccountPage", () => {
     expect(await screen.findByText("email: me@example.com")).toBeTruthy();
   });
 
-  it("shows uploaded mods only to an account that can upload", async () => {
+  it("opens the uploaded mods page only for an account that can upload", async () => {
     const account = {
       name: "Me",
       login: "me",
@@ -257,12 +258,33 @@ describe("AccountPage", () => {
     getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: false });
     const { unmount } = render(<AccountPage />);
     expect(await screen.findByText("username: me")).toBeTruthy();
-    expect(screen.queryByTestId("uploaded-mods")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "uploadedModsManage" }),
+    ).toBeNull();
     unmount();
 
     getAccountInfo.mockResolvedValue({ ...account, can_upload_mods: true });
-    render(<AccountPage />);
-    expect(await screen.findByTestId("uploaded-mods")).toBeTruthy();
+    const changeContent = vi.fn();
+    render(
+      <ContentContext.Provider
+        value={{
+          changeContent,
+          back: vi.fn(),
+          setSnackbar: vi.fn(),
+          setSnackbarNoState: vi.fn(),
+        }}
+      >
+        <AccountPage />
+      </ContentContext.Provider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "uploadedModsManage" }),
+    );
+    expect(changeContent).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "uploadedModsTitle", main: false }),
+    );
+    render(changeContent.mock.calls[0][0].content);
+    expect(screen.getByTestId("uploaded-mods")).toBeTruthy();
   });
 
   it("tells the rest of the app when the user signs out", async () => {

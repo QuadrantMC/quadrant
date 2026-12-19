@@ -5,10 +5,10 @@ import { AccountInfo } from "../../../intefaces";
 import { clearAccountToken, getAccountInfo, openIn } from "../../../tools";
 import Button from "../../core/Button";
 import CircularProgress from "../../core/CircularProgress";
-import ModUploadsSection from "./ModUploadsSection";
+import ModUploadsPage from "./ModUploadsPage";
 import { useTranslation } from "react-i18next";
 import { codeChallengeS256, createCodeVerifier } from "../../../pkce";
-import { MdOpenInBrowser } from "react-icons/md";
+import { MdCloudUpload, MdOpenInBrowser } from "react-icons/md";
 import { ContentContext } from "../../../intefaces";
 import {
   cancelOAuthServer,
@@ -137,7 +137,24 @@ export default function AccountPage() {
           <h2 className="bg-slate-800 p-2 rounded-4xl my-4">
             {t("shareLimit")}: {accountInfo.quadrant_share_limit}
           </h2>
-          {accountInfo.can_upload_mods && <ModUploadsSection />}
+          {accountInfo.can_upload_mods && (
+            <Button
+              className="bg-slate-800 hover:bg-slate-600 w-full flex items-center justify-center"
+              onClick={() =>
+                context.changeContent({
+                  name: "uploadedMods",
+                  title: t("uploadedModsTitle"),
+                  style: "",
+                  main: false,
+                  icon: <></>,
+                  content: <ModUploadsPage />,
+                })
+              }
+            >
+              {t("uploadedModsManage")}
+              <MdCloudUpload aria-hidden="true" className="w-6 ml-2 h-6" />
+            </Button>
+          )}
         </div>
         <div className="flex flex-row w-[75%] items-center justify-center mt-4">
           <Button

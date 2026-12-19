@@ -12,7 +12,7 @@ vi.mock("../../../tools", () => ({
   deleteModUpload: (...a: unknown[]) => deleteModUpload(...a),
 }));
 
-import ModUploadsSection from "./ModUploadsSection";
+import ModUploadsPage from "./ModUploadsPage";
 
 function uploads(files: { id: string; file_name: string }[]) {
   return {
@@ -37,10 +37,10 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("ModUploadsSection", () => {
+describe("ModUploadsPage", () => {
   it("lists the uploads with the account's usage against its limits", async () => {
     getModUploads.mockResolvedValue(uploads([{ id: "u1", file_name: "Mine.jar" }]));
-    render(<ModUploadsSection />);
+    render(<ModUploadsPage />);
 
     expect(await screen.findByText("Mine.jar")).toBeInTheDocument();
     expect(screen.getByText(/1 of 25 files/)).toBeInTheDocument();
@@ -51,7 +51,7 @@ describe("ModUploadsSection", () => {
       .mockResolvedValueOnce(uploads([{ id: "u1", file_name: "Mine.jar" }]))
       .mockResolvedValueOnce(uploads([]));
     deleteModUpload.mockResolvedValue(undefined);
-    render(<ModUploadsSection />);
+    render(<ModUploadsPage />);
 
     await userEvent.click(await screen.findByRole("button", { name: /delete/i }));
     expect(deleteModUpload).not.toHaveBeenCalled();
