@@ -27,7 +27,7 @@ By accessing or using Quadrant ID, you agree to comply with and be bound by thes
 "User Content" is anything you upload, share or sync through Quadrant ID, including mod files, modpacks and names.
 
 1. **Your Responsibility**: You keep the rights you have in your User Content, and you are responsible for it. Other users create User Content. We do not review it before it becomes available, and its presence on the service does not mean we endorse it.
-2. **Permission to Host It**: You allow us to store, copy, compress and distribute your User Content for as long as it is on the service, only to operate Quadrant ID and make the content available to the people you share it with. Anyone who has the link to an uploaded mod file can download it.
+2. **Permission to Host It**: You allow us to store, copy, compress and distribute your User Content for as long as it is on the service, only to operate Quadrant ID and make the content available to the people you share it with. Anyone who has the link to an uploaded mod file can download it. If the file is tagged as adult content, they must also be signed in.
 3. **Rights to What You Upload**: Upload or share a file only if you made it, if its license allows you to redistribute it, or if you have its author's permission. Being able to download a mod for free does not by itself allow you to redistribute it. If a mod is available on Modrinth or CurseForge, reference it there instead of uploading it.
 4. **Prohibited Content**: You must not upload, share or sync content that:
    - contains malware, or is designed to damage a device, steal data or accounts, or act without the knowledge of the person who runs it;
@@ -38,7 +38,7 @@ By accessing or using Quadrant ID, you agree to comply with and be bound by thes
    - promotes hatred, violence or harassment;
    - reveals someone else's personal information without their permission;
    - is not a Minecraft mod or modpack, or uses the service as general file storage.
-5. **Adult Content**: Content for adults, including sexually explicit mods, is allowed if it follows the rules above. You must be an adult where you live to upload, share or download it, and you must tell the people you share it with that it is for adults. We do not rate or filter User Content, so a modpack that someone shares with you can contain it.
+5. **Adult Content**: Content for adults, including sexually explicit mods, is allowed if it follows the rules above. You must be an adult where you live to upload, share or download it, and you must tag a mod file that contains it as adult content when you upload it. Only signed-in users can download a tagged file. The Quadrant apps download tagged files that other people uploaded only after you turn on "Show adult content", and the Microsoft Store version of Quadrant never does. The tags come from the people who upload. We do not rate or filter User Content, so an untagged file or a modpack that someone shares with you can still contain adult content.
 6. **Running Files From Other Users**: Mod files are programs that run on your computer. We check that an uploaded file is a valid `.jar`, but we do not scan it for malware. Install files only from people you trust. To the extent the law allows, you use them at your own risk.
 7. **Availability**: We may limit who can upload, and how much. An uploaded file can be deleted at any time by the accounts that uploaded it or by us. Keep your own copies.
 
