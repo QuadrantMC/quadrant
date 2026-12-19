@@ -311,6 +311,9 @@ pub enum Tone {
     Done,
     /// slate-800 on a card: export, details.
     Neutral,
+    /// slate-800 on a slate-700 bar, where [`Self::Neutral`]'s hover would
+    /// melt into the bar: slate-600 on hover. Identify unknown mods.
+    Inset,
     /// slate-800 that turns red-700 on hover: delete.
     Destructive,
     /// red-700: confirming a deletion.
@@ -332,6 +335,7 @@ impl Tone {
             Self::Positive => (p.positive, p.positive_hover, p.on_accent),
             Self::Done => (p.positive_done, p.positive_done, p.on_accent),
             Self::Neutral => (p.surface, p.control, p.text),
+            Self::Inset => (p.surface, p.control_hover, p.text),
             Self::Destructive => (p.surface, p.destructive_hover, p.text),
             Self::Danger => (p.destructive_hover, p.danger_hover, p.on_accent),
             Self::Control => (p.control, p.control_hover, p.text),

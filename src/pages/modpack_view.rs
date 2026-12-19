@@ -954,7 +954,7 @@ impl ModpackView {
         let identify = (readable && self.modpack.unknown_mods).then(|| {
             theme::pill_button(
                 "identify",
-                Tone::Neutral,
+                Tone::Inset,
                 t("identifyUnknownMods"),
                 Some(MdIcon::PermIdentity),
                 cx,
