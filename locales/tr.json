@@ -335,6 +335,7 @@
   "errorUploadNotStored": "Quadrant bu dosyayı depolama alanına kaydedemedi. Lütfen daha sonra tekrar dene.",
   "uploadUnknownMods": "Bilinmeyen modları yükle",
   "uploadPublicNotice": "Bağlantıya sahip olan herkes yüklediğin bir dosyayı indirebilir. Yüklenen dosyalar, bu modpack'i paylaştığında veya eşitlediğinde dahil edilir.",
+  "uploadAdultNotAllowed": "Yetişkin içeriğine izin verilmez.",
   "uploadUsage": "{{files}} / {{maxFiles}} dosya · {{size}} / {{maxSize}} kullanıldı · dosya başına en fazla {{maxFileSize}}",
   "uploadAll": "Tümünü yükle ({{amount}})",
   "uploadAllProgress": "Yükleniyor: {{current}} / {{total}}",
