@@ -1,4 +1,4 @@
-//! The account's uploaded mods, after the desktop app's `ModUploadsSection`:
+//! The account's uploaded mods, after the desktop app's `ModUploadsPage`:
 //! its usage against its limits, and each file with a way to delete it.
 
 use gpui::{
@@ -182,17 +182,9 @@ impl Render for UploadsSection {
         };
         v_flex()
             .w_full()
-            .my_4()
             .p_4()
             .rounded(theme::radius_card())
             .bg(p.surface)
-            .child(
-                div()
-                    .text_center()
-                    .text_lg()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(t("uploadedModsTitle")),
-            )
             .child(body)
     }
 }

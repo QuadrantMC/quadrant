@@ -53,6 +53,8 @@ pub struct AccountPage {
     login_warning: Option<SharedString>,
     /// The account's uploaded mods, while it may upload.
     uploads: Option<Entity<uploads::UploadsSection>>,
+    /// Whether the uploaded mods are shown in place of the account.
+    managing_uploads: bool,
     _session_changed: Subscription,
 }
 
@@ -70,6 +72,7 @@ impl AccountPage {
             starting: false,
             login_warning: None,
             uploads: None,
+            managing_uploads: false,
             _session_changed: session_changed,
         };
         page.match_uploads(cx);
@@ -85,8 +88,35 @@ impl AccountPage {
         }
     }
 
-    /// Shows the uploads section exactly while the signed-in account may
-    /// upload.
+    /// The uploaded mods, while they are shown in place of the account.
+    fn open_uploads(&self) -> Option<&Entity<uploads::UploadsSection>> {
+        self.uploads.as_ref().filter(|_| self.managing_uploads)
+    }
+
+    pub fn title(&self) -> Option<SharedString> {
+        self.open_uploads().map(|_| t("uploadedModsTitle"))
+    }
+
+    /// Goes back from the uploaded mods to the account; false when already
+    /// there.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.open_uploads().is_some();
+        self.managing_uploads = false;
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    fn manage_uploads(&mut self, cx: &mut Context<Self>) {
+        self.managing_uploads = true;
+        if let Some(uploads) = &self.uploads {
+            uploads.update(cx, |uploads, cx| uploads.refresh(cx));
+        }
+        cx.notify();
+    }
+
+    /// Keeps the uploads exactly while the signed-in account may upload.
     fn match_uploads(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let may_upload = match session.account() {
@@ -97,7 +127,10 @@ impl AccountPage {
         };
         match (may_upload, &self.uploads) {
             (true, None) => self.uploads = Some(cx.new(uploads::UploadsSection::new)),
-            (false, Some(_)) => self.uploads = None,
+            (false, Some(_)) => {
+                self.uploads = None;
+                self.managing_uploads = false;
+            }
             _ => {}
         }
     }
@@ -228,7 +261,17 @@ impl AccountPage {
                             .map(|(label, value)| line(label, value)),
                     )
                     .when(info.can_upload_mods, |this| {
-                        this.children(self.uploads.clone())
+                        this.child(
+                            theme::pill_button(
+                                "manage-uploads",
+                                Tone::Inset,
+                                t("uploadedModsManage"),
+                                Some(MdIcon::CloudUpload),
+                                cx,
+                            )
+                            .w_full()
+                            .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
+                        )
                     }),
             )
             .child(
@@ -318,6 +361,23 @@ impl AccountPage {
 
 impl Render for AccountPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(uploads) = self.open_uploads().cloned() {
+            return v_flex()
+                .w_full()
+                .px_4()
+                .pt_2()
+                .pb_5()
+                .gap_3()
+                .items_start()
+                .child(
+                    theme::cancel_button("back", t("cancel"), cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.back(cx);
+                        },
+                    )),
+                )
+                .child(uploads);
+        }
         let body = match self.session.read(cx).account() {
             Loadable::Idle | Loadable::Loading => None,
             Loadable::Ready(Some(info)) => Some(Ok(info.clone())),

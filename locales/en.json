@@ -358,6 +358,7 @@
   "uploadRefreshFailed": "Couldn't refresh this list, so it may be out of date. {{error}}",
   "uploadedModSource": "Uploaded",
   "uploadedModsTitle": "Uploaded mods",
+  "uploadedModsManage": "Manage uploaded mods",
   "uploadedModsEmpty": "You haven't uploaded any mods.",
   "uploadedModDeleteTitle": "Delete {{name}}?",
   "uploadedModDeleteText": "Modpacks that use this file won't be able to download it anymore, unless someone else uploaded it too.",

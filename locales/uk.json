@@ -364,6 +364,7 @@
   "uploadRefreshFailed": "Не вдалося оновити цей список, тож він може бути застарілим. {{error}}",
   "uploadedModSource": "Завантажено",
   "uploadedModsTitle": "Завантажені моди",
+  "uploadedModsManage": "Керувати завантаженими модами",
   "uploadedModsEmpty": "Ви ще не завантажили жодного мода.",
   "uploadedModDeleteTitle": "Видалити {{name}}?",
   "uploadedModDeleteText": "Модпаки, що використовують цей файл, більше не зможуть його завантажити, якщо тільки хтось інший теж його не завантажив.",

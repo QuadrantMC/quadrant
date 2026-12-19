@@ -358,6 +358,7 @@
   "uploadRefreshFailed": "Bu liste yenilenemedi, güncel olmayabilir. {{error}}",
   "uploadedModSource": "Yüklendi",
   "uploadedModsTitle": "Yüklenen modlar",
+  "uploadedModsManage": "Yüklenen modları yönet",
   "uploadedModsEmpty": "Henüz hiç mod yüklemedin.",
   "uploadedModDeleteTitle": "{{name}} silinsin mi?",
   "uploadedModDeleteText": "Bu dosyayı kullanan modpack'ler, başka biri de yüklemediyse onu artık indiremeyecek.",

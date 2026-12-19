@@ -33,6 +33,9 @@ pub fn title(page: &AnyView, cx: &App) -> Option<SharedString> {
     if let Ok(search) = page.clone().downcast::<SearchPage>() {
         return search.read(cx).title(cx);
     }
+    if let Ok(account) = page.clone().downcast::<AccountPage>() {
+        return account.read(cx).title();
+    }
     None
 }
 
@@ -44,6 +47,9 @@ pub fn back(page: &AnyView, cx: &mut App) -> bool {
     }
     if let Ok(search) = page.clone().downcast::<SearchPage>() {
         return search.update(cx, |page, cx| page.back(cx));
+    }
+    if let Ok(account) = page.clone().downcast::<AccountPage>() {
+        return account.update(cx, |page, cx| page.back(cx));
     }
     false
 }
