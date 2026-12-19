@@ -252,8 +252,8 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
 
     // One unreadable pack must not blank the whole listing: every
     // pre-listing operation (delete, rename, install, share) depends on it.
-    let file_amount = match std::fs::read_dir(path) {
-        Ok(entries) => entries.count(),
+    let jars = match crate::mc_mod::jar_names(path) {
+        Ok(jars) => jars,
         Err(error) => {
             log::warn!(
                 "Skipping unreadable modpack folder {}: {error}",
@@ -263,7 +263,6 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
         }
     };
 
-    let mut extra_files = 0;
     let modpack_config_v2 = path.join("modConfigV2.json");
     let modpack_config_v1 = path.join("modConfig.json");
     let modpack_sync = path.join("quadrantSync.json");
@@ -286,13 +285,12 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
             is_applied,
             last_synced,
             modpack_id: None,
-            unknown_mods: true,
+            unknown_mods: !jars.is_empty(),
             manifest_error: None,
         }));
     }
 
     if modpack_sync.exists() {
-        extra_files += 1;
         // Sync metadata is advisory. A damaged file degrades to "never
         // synced" instead of failing the listing.
         match std::fs::read_to_string(&modpack_sync)
@@ -332,7 +330,7 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
                 is_applied,
                 last_synced,
                 modpack_id,
-                unknown_mods: true,
+                unknown_mods: !jars.is_empty(),
                 manifest_error: Some(error.to_string()),
             }));
         }
@@ -350,16 +348,9 @@ async fn load_modpack(mc_folder: &Path, path: &Path) -> Result<Option<LocalModpa
         log::error!("Failed to write modConfigV2.json for modpack \"{name}\": {e}");
     }
 
-    let v2_file_count = if modpack_config_v2.exists() { 1 } else { 0 };
-    let v1_file_count = if modpack_config_v1.exists() { 1 } else { 0 };
-    extra_files += v2_file_count + v1_file_count;
-
     let mut modpack = LocalModpack::from((modpack, is_applied, last_synced));
     modpack.modpack_id = modpack_id;
-    let expected_files = modpack.mods.len() + extra_files;
-    if expected_files < file_amount {
-        modpack.unknown_mods = true;
-    }
+    modpack.unknown_mods = !crate::mc_mod::unlisted(jars, &modpack.mods).is_empty();
     Ok(Some(modpack))
 }
 
@@ -2003,6 +1994,30 @@ mod tests {
         assert!(mc_folder.join("modpacks/.modpacks.lock").is_file());
         assert_eq!(listed.len(), 1);
         assert!(!listed[0].unknown_mods);
+    }
+
+    #[tokio::test]
+    async fn only_a_jar_the_manifest_does_not_name_is_an_unknown_mod() {
+        for (files, unknown) in [
+            (&[("first.jar", "jar")][..], false),
+            (&[("first.jar", "jar"), ("notes.txt", "note")][..], false),
+            (&[("first.jar", "jar"), ("loose.jar", "jar")][..], true),
+            // A listed jar that is gone makes room for nothing.
+            (&[("notes.txt", "note")][..], false),
+            (&[("loose.jar", "jar")][..], true),
+        ] {
+            let (_dir, mc_folder) = setup_mc_folder();
+            seed_pack(
+                &mc_folder,
+                vec![online_mod(
+                    "first",
+                    "https://example.com/first.jar".to_string(),
+                )],
+                files,
+            );
+            let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+            assert_eq!(pack.unknown_mods, unknown, "{files:?}");
+        }
     }
 
     #[test]

@@ -281,7 +281,7 @@ pub struct LocalModpack {
     pub mod_loader: ModLoader,
     /// Mods currently registered in the modpack manifest.
     pub mods: Vec<InstalledMod>,
-    /// Whether the modpack directory contains files not tracked by the manifest.
+    /// Whether the modpack directory holds `.jar` files the manifest doesn't name.
     pub unknown_mods: bool,
     /// Whether this modpack is currently applied as the active `mods` folder.
     pub is_applied: bool,

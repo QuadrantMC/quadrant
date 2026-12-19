@@ -1026,6 +1026,26 @@ pub async fn identify_modpack(
     Ok(mods)
 }
 
+/// The names of the `.jar` files in a pack's folder.
+pub(crate) fn jar_names(folder: &Path) -> std::io::Result<Vec<String>> {
+    Ok(std::fs::read_dir(folder)?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| name.ends_with(".jar"))
+        .collect())
+}
+
+/// The `jars` none of `mods` put there: a pack's unknown mods, which a
+/// listing announces and identification looks up.
+pub(crate) fn unlisted(mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<String> {
+    let listed: std::collections::HashSet<String> = mods
+        .iter()
+        .filter_map(|mod_| download_file_name(&mod_.download_url))
+        .collect();
+    jars.retain(|jar| !listed.contains(jar));
+    jars
+}
+
 /// A `.jar` in a pack folder that no manifest entry names, with the hashes the
 /// providers identify files by.
 pub(crate) struct UnknownJar {
@@ -1045,19 +1065,10 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
         .await?
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
     let modpack_folder = crate::models::modpack_path(mc_folder, modpack);
-    let known_files: std::collections::HashSet<String> = listed
-        .mods
-        .iter()
-        .filter_map(|mod_| download_file_name(&mod_.download_url))
-        .collect();
     tokio::task::spawn_blocking(move || {
         let mut jars = Vec::new();
-        for entry in std::fs::read_dir(&modpack_folder)?.flatten() {
-            let file_name = entry.file_name().to_string_lossy().to_string();
-            if known_files.contains(&file_name) || !file_name.ends_with(".jar") {
-                continue;
-            }
-            let contents = match std::fs::read(entry.path()) {
+        for file_name in unlisted(jar_names(&modpack_folder)?, &listed.mods) {
+            let contents = match std::fs::read(modpack_folder.join(&file_name)) {
                 Ok(contents) => contents,
                 Err(error) => {
                     log::warn!("Skipping unreadable file {file_name}: {error}");
