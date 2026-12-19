@@ -1,49 +1,11 @@
 /** @format */
 
-import { useEffect, useState } from "react";
-import { getMinecraftFolder, getModpacks } from "../../../tools";
-import { LocalModpack } from "../../../intefaces";
 import ModpackView from "../../shared/Pages/ModpackView";
 import { motion } from "motion/react";
-import { watchModpacks } from "../../../modpackWatch";
+import { useWatchedModpack } from "../../../useWatchedModpack";
 
 export default function CurrentModpackPage() {
-  const [currentModpack, setCurrentModpack] = useState<LocalModpack>();
-  useEffect(() => {
-    let cancelled = false;
-    let requestId = 0;
-    const updateModpack = async () => {
-      const currentRequest = ++requestId;
-      const newModpack = (await getModpacks(false)).find(
-        (modpack) => modpack.isApplied,
-      );
-      if (!cancelled && currentRequest === requestId) {
-        setCurrentModpack(newModpack);
-      }
-    };
-    let unwatch: (() => void) | undefined;
-    const effect = async () => {
-      await updateModpack();
-      if (cancelled) return;
-
-      const stop = await watchModpacks(await getMinecraftFolder(false), () => {
-        if (!cancelled) {
-          void updateModpack().catch(console.error);
-        }
-      });
-      if (cancelled) {
-        stop();
-      } else {
-        unwatch = stop;
-      }
-    };
-    effect().catch((error) => console.error(error));
-
-    return () => {
-      cancelled = true;
-      unwatch?.();
-    };
-  }, []);
+  const currentModpack = useWatchedModpack();
 
   return (
     <>

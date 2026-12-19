@@ -35,7 +35,7 @@ import {
   MdShare,
   MdSync,
 } from "react-icons/md";
-import ModpackView from "../../shared/Pages/ModpackView";
+import ModpackDetails from "./ModpackDetails";
 import BrokenModpackNotice from "../../shared/BrokenModpackNotice";
 import CloudMembersPanel from "./CloudMembersPanel";
 import ModpackBadges from "./ModpackBadges";
@@ -256,19 +256,7 @@ export default function LocalModpackCard({
               style: "",
               main: false,
               icon: <></>,
-              content: (
-                <ModpackView
-                  name={modpack.name}
-                  isApplied={modpack.isApplied}
-                  lastSynced={modpack.lastSynced}
-                  modLoader={modpack.modLoader}
-                  mods={modpack.mods}
-                  version={modpack.version}
-                  unknownMods={modpack.unknownMods}
-                  manifestError={modpack.manifestError}
-                  showBack
-                ></ModpackView>
-              ),
+              content: <ModpackDetails modpack={modpack} />,
             });
           }}
           className={
