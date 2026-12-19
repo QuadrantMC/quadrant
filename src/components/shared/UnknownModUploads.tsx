@@ -386,7 +386,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
               className="rounded-3xl bg-slate-900 p-3 flex flex-col gap-2"
             >
               <div className="flex flex-wrap items-center gap-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-60">
                   <p className="font-bold break-words">{file.file_name}</p>
                   <p className="text-xs text-slate-400">
                     {formatSize(file.size)}
