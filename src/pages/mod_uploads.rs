@@ -111,10 +111,6 @@ impl FileStates {
         self.0.insert(file_name.to_string(), state);
     }
 
-    pub fn any_working(&self) -> bool {
-        self.0.values().any(|state| *state == FileState::Working)
-    }
-
     /// Whether "Upload all" may send the file, which it hasn't tried yet or
     /// which failed.
     fn untried(&self, file: &UnknownModFile) -> bool {
@@ -355,13 +351,16 @@ pub struct UnknownModUploads {
     states: FileStates,
     /// "Upload all" as it runs: the file it is at, from one, and how many.
     batch: Option<(usize, usize)>,
-    /// Counts the panel's openings. Work started in an earlier one leaves
-    /// this one's state alone, and a batch stops after its file in flight.
+    /// Whether the panel is shown.
+    open: bool,
+    /// Counts the panel's openings. A batch started in an earlier one stops
+    /// after its file in flight.
     opening: u64,
     /// The file whose "use their copy?" question is open.
     asking: Option<String>,
-    /// Actions still running, those of closed openings included.
-    in_flight: usize,
+    /// The file an action still runs on, one a closed opening started
+    /// included.
+    in_flight: Option<String>,
     /// The newest listing; replacing it drops a stale answer.
     listing_task: Task<()>,
 }
@@ -376,9 +375,10 @@ impl UnknownModUploads {
             refresh_failed: None,
             states: FileStates::default(),
             batch: None,
+            open: true,
             opening: 0,
             asking: None,
-            in_flight: 0,
+            in_flight: None,
             listing_task: Task::ready(()),
         };
         panel.refresh(cx);
@@ -389,22 +389,26 @@ impl UnknownModUploads {
     /// The view waits for it before it lets this go, so the pack it changed
     /// is read again.
     pub fn working(&self) -> bool {
-        self.in_flight > 0
+        self.in_flight.is_some()
     }
 
     /// Whether an operation runs. The panel runs one at a time, so every
     /// action waits for it.
     fn busy(&self) -> bool {
-        self.batch.is_some() || self.states.any_working()
+        self.batch.is_some() || self.working()
     }
 
-    /// Closing the panel drops what this opening knew. Work still running
-    /// finishes without touching it.
+    /// Closing the panel drops what this opening knew, but for the file work
+    /// still runs on.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
         self.opening += 1;
         self.listing = Loadable::Loading;
         self.refresh_failed = None;
         self.states = FileStates::default();
+        if let Some(file_name) = &self.in_flight {
+            self.states.set(file_name, FileState::Working);
+        }
         self.batch = None;
         self.asking = None;
         self.listing_task = Task::ready(());
@@ -413,6 +417,7 @@ impl UnknownModUploads {
 
     /// Opening the panel again lists the pack afresh.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        self.open = true;
         self.refresh(cx);
     }
 
@@ -455,26 +460,21 @@ impl UnknownModUploads {
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<FileState>> {
         self.states.set(&file_name, FileState::Working);
-        self.in_flight += 1;
+        self.in_flight = Some(file_name.clone());
         cx.notify();
         let modpack = self.modpack.clone();
         Backend::global(cx).run(cx, move |host| action.perform(host, modpack, file_name))
     }
 
-    /// Ends an action `start` began. Answers whether it happened in this
-    /// opening, which alone it may change.
-    fn finish(
-        &mut self,
-        opening: u64,
-        file_name: &str,
-        state: &FileState,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.in_flight -= 1;
+    /// Ends an action `start` began. Answers whether the panel is open to
+    /// show how it went, be it closed and opened again meanwhile.
+    fn finish(&mut self, file_name: &str, state: &FileState, cx: &mut Context<Self>) -> bool {
+        self.in_flight = None;
         if matches!(state, FileState::Added(_)) {
             cx.emit(PackChanged);
         }
-        if opening != self.opening {
+        if !self.open {
+            self.states = FileStates::default();
             return false;
         }
         self.states.set(file_name, state.clone());
@@ -493,14 +493,13 @@ impl UnknownModUploads {
         if self.busy() {
             return;
         }
-        let opening = self.opening;
         let task = self.start(file_name.clone(), action, cx);
         cx.spawn_in(window, async move |this, cx| {
             let state = task
                 .await
                 .unwrap_or_else(|error| FileState::Failed(describe(error)));
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.finish(opening, &file_name, &state, cx) {
+                if !this.finish(&file_name, &state, cx) {
                     return;
                 }
                 if matches!(state, FileState::Added(_)) {
@@ -551,14 +550,13 @@ impl UnknownModUploads {
                     .await
                     .unwrap_or_else(|error| FileState::Failed(describe(error)));
                 added += usize::from(matches!(state, FileState::Added(_)));
-                let current =
-                    this.update(cx, |this, cx| this.finish(opening, file_name, &state, cx));
-                if !matches!(current, Ok(true)) {
+                let shown = this.update(cx, |this, cx| this.finish(file_name, &state, cx));
+                if !matches!(shown, Ok(true)) {
                     break;
                 }
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.opening != opening {
+                if !this.open {
                     return;
                 }
                 this.batch = None;
@@ -1190,8 +1188,7 @@ mod tests {
         states.set("a.jar", FileState::NeedsAgreement(LimitReason::Storage));
         states.set("c.jar", FileState::Working);
 
-        assert!(states.any_working());
-        assert!(states.next_question(&files, states.any_working()).is_none());
+        assert!(states.next_question(&files, true).is_none());
 
         states.set("c.jar", FileState::Added(ModSource::Quadrant));
         let (asked, reason) = states.next_question(&files, false).unwrap();
@@ -1266,6 +1263,68 @@ mod tests {
         )
         .unwrap();
         crate::test_app::open(dir, cx, |_, cx| UnknownModUploads::new("Pack".into(), cx))
+    }
+
+    #[gpui::test]
+    fn a_reopened_panel_waits_for_the_work_it_left(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = open_panel(dir.path(), cx);
+        let jar = || file("unknown.jar", 3, None, Vec::new());
+        let added = InstalledMod {
+            // An unnamed mod is looked up at its provider.
+            name: "Found".into(),
+            ..found(ModSource::Modrinth)
+        };
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                list(panel, vec![jar()]);
+                let action = FileAction::AddFrom(Box::new(added));
+                panel.run("unknown.jar".into(), action, window, cx);
+                panel.close(cx);
+                panel.reopen(cx);
+                list(panel, vec![jar()]);
+                assert!(
+                    panel.busy(),
+                    "the other buttons would start a second action"
+                );
+                assert_eq!(*panel.states.get("unknown.jar"), FileState::Working);
+            })
+        });
+        crate::test_app::wait_for(&mut cx, "the action", |cx| {
+            panel.read_with(cx, |panel, _| !panel.busy())
+        });
+        // Listed again, which fails with nobody signed in.
+        crate::test_app::wait_for(&mut cx, "the new listing", |cx| {
+            panel.read_with(cx, |panel, _| panel.refresh_failed.is_some())
+        });
+        assert_eq!(
+            panel.read_with(&cx, |panel, _| panel.states.get("unknown.jar").clone()),
+            FileState::Added(ModSource::Modrinth)
+        );
+    }
+
+    #[gpui::test]
+    fn a_closed_panel_forgets_how_its_work_went(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = open_panel(dir.path(), cx);
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                list(panel, vec![file("unknown.jar", 3, None, Vec::new())]);
+                let action = FileAction::Upload {
+                    reference_existing: false,
+                };
+                panel.run("unknown.jar".into(), action, window, cx);
+                panel.close(cx);
+                assert!(panel.working());
+            })
+        });
+        crate::test_app::wait_for(&mut cx, "the upload", |cx| {
+            panel.read_with(cx, |panel, _| !panel.working())
+        });
+        assert_eq!(
+            panel.read_with(&cx, |panel, _| panel.states.get("unknown.jar").clone()),
+            FileState::Idle
+        );
     }
 
     struct Blank;
