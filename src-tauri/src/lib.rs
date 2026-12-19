@@ -4,7 +4,10 @@ use quadrant_host::{
     single_instance::{self, Claim, Serving},
     updates::App,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use tauri::{
     Emitter, Manager,
     menu::{Menu, MenuItem},
@@ -436,12 +439,11 @@ pub async fn run(launch: Launch) {
             if autoupdate {
                 log::info!("Checking for updates...");
                 tauri::async_runtime::spawn(async move {
-                    let res = check_update(handle).await;
-                    if res.is_err() {
-                        log::error!("Failed to update, {}", res.err().unwrap());
-                        return;
+                    if let Err(error) = check_update(handle.clone()).await {
+                        log::error!("Failed to update, {error}");
                     }
-                    res.unwrap();
+                    #[cfg(feature = "updater")]
+                    recheck_on_a_timer(handle).await;
                 });
             }
             #[cfg(feature = "telemetry")]
@@ -613,6 +615,8 @@ pub async fn run(launch: Launch) {
             #[cfg(feature = "quadrant_id")]
             account::mod_uploads::delete_mod_upload,
             #[cfg(feature = "quadrant_id")]
+            account::mod_uploads::tag_mod_upload,
+            #[cfg(feature = "quadrant_id")]
             account::mod_uploads::mod_upload_link,
             is_store_build,
             #[cfg(feature = "quadrant_id")]
@@ -669,10 +673,55 @@ async fn is_autoupdate_enabled(app: tauri::AppHandle) -> Result<bool, tauri::Err
     Ok(state.is_update_enabled)
 }
 
+/// Update checks, downloads and installs under way.
+static UPDATE_WORK: AtomicUsize = AtomicUsize::new(0);
+
+struct UpdateWork;
+
+impl UpdateWork {
+    fn start() -> Self {
+        UPDATE_WORK.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+
+    #[cfg(feature = "updater")]
+    fn is_under_way() -> bool {
+        UPDATE_WORK.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for UpdateWork {
+    fn drop(&mut self) {
+        UPDATE_WORK.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Looks for a release again and again for as long as the app runs. Skips a
+/// turn while one is downloading, waiting to be installed or installing,
+/// since a check drops what was downloaded.
+#[cfg(feature = "updater")]
+async fn recheck_on_a_timer(app: tauri::AppHandle) {
+    loop {
+        tokio::time::sleep(quadrant_host::updates::RECHECK_EVERY).await;
+        let waiting = {
+            let state = app.state::<Mutex<AppState>>();
+            let state = state.lock().await;
+            state.update.is_some() || state.switch.is_some()
+        };
+        if waiting || UpdateWork::is_under_way() {
+            continue;
+        }
+        if let Err(error) = check_update(app.clone()).await {
+            log::warn!("Failed to check for an update again: {error}");
+        }
+    }
+}
+
 /// Checks for an update and downloads it. A failed check or download sets the
 /// title bar's progress back to 0, which the renderer reads as "ended without
 /// an update", instead of leaving a stalled bar behind.
 async fn check_update(app: tauri::AppHandle) -> Result<(), anyhow::Error> {
+    let _working = UpdateWork::start();
     let emitter = app.clone();
     reset_progress_on_failure(download_update(app), move || {
         emitter.emit("updateDownloadProgress", 0)
@@ -850,6 +899,7 @@ fn is_store_build() -> bool {
 
 #[tauri::command]
 async fn install_update(app: tauri::AppHandle) -> Result<(), tauri::Error> {
+    let _working = UpdateWork::start();
     let state = app.state::<Mutex<AppState>>();
     let mut state = state.lock().await;
     #[cfg(feature = "updater")]
@@ -940,6 +990,17 @@ mod tests {
             tauri::async_runtime::block_on(reset_progress_on_failure(async { Ok(()) }, reset));
         assert!(finished.is_ok());
         assert_eq!(resets.get(), 1);
+    }
+
+    #[test]
+    #[cfg(feature = "updater")]
+    fn update_work_is_under_way_until_the_last_of_it_ends() {
+        let check = UpdateWork::start();
+        let install = UpdateWork::start();
+        drop(check);
+        assert!(UpdateWork::is_under_way());
+        drop(install);
+        assert!(!UpdateWork::is_under_way());
     }
 
     /// The plugin reports every declared flag, using `Bool(false)` for the ones

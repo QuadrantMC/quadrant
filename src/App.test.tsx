@@ -375,6 +375,18 @@ describe("App transfer progress", () => {
     expect(hosts.clearProgressBar).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves the taskbar to others when a repeated update check finds nothing", async () => {
+    await renderApp();
+    await waitFor(() =>
+      expect(hosts.listeners.updateDownloadProgress).toBeTypeOf("function"),
+    );
+
+    await emit("modpackDownloadProgress", 0.5);
+    await emit("updateDownloadProgress", 0);
+
+    expect(hosts.clearProgressBar).not.toHaveBeenCalled();
+  });
+
   it("reports an export as finished once even when the host says so twice", async () => {
     await renderApp();
     await waitFor(() =>

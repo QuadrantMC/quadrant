@@ -172,6 +172,10 @@ function App() {
         document.addEventListener("contextmenu", disableContextMenu);
       }
 
+      // Every check starts at 0, and they repeat while the app runs. Only one
+      // that showed a download gives the taskbar back, which a modpack's
+      // download may be using.
+      let showsUpdateDownload = false;
       const updateDownloadUnlisten = await listen(
         "updateDownloadProgress",
         (e: any) => {
@@ -182,8 +186,12 @@ function App() {
           setUpdateDownloadProgress(progressValue);
           if (progressValue === 0 || progressValue === 1) {
             // Zero is how a failed download hands the taskbar back.
-            void clearProgressBar().catch(console.error);
+            if (showsUpdateDownload) {
+              void clearProgressBar().catch(console.error);
+            }
+            showsUpdateDownload = false;
           } else {
+            showsUpdateDownload = true;
             void currentWindow
               .setProgressBar({ progress: Math.round(progressValue * 100) })
               .catch(console.error);

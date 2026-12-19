@@ -26,6 +26,9 @@ pub use release::{PUBKEY, Release, Update, Updater, verify};
 pub const API_BASE: &str = "https://api.usequadrant.dev";
 /// The config key both apps keep the channel under.
 pub const CHANNEL_KEY: &str = "channel";
+/// How often an app with nothing downloaded looks for a release again. Closing
+/// the window hides both apps into the tray, where they can run for days.
+pub const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The version a switch reports, so the server answers with its newest
 /// release of the other app.
 pub const NO_VERSION: &str = "0.0.0";
