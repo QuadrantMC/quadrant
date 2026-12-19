@@ -91,4 +91,31 @@ describe("ModUploadsPage", () => {
     await waitFor(() => expect(deleteModUpload).toHaveBeenCalledWith("u1"));
     expect(await screen.findByText(/haven't uploaded any mods/)).toBeInTheDocument();
   });
+
+  it("keeps the list when it can't be read again after a delete", async () => {
+    getModUploads
+      .mockResolvedValueOnce(
+        uploads([
+          { id: "u1", file_name: "Mine.jar" },
+          { id: "u2", file_name: "Other.jar" },
+        ]),
+      )
+      .mockRejectedValueOnce(new Error("offline"));
+    deleteModUpload.mockResolvedValue(undefined);
+    render(<ModUploadsPage />);
+
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: /delete/i }))[0],
+    );
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: /delete/i,
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /may be out of date.*offline/,
+    );
+    expect(screen.getByText("Other.jar")).toBeInTheDocument();
+  });
 });

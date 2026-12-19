@@ -80,16 +80,28 @@ export default function ModUploadsPage() {
         aria-label={t("uploadedModsTitle")}
         className="w-full min-w-0 bg-slate-800 rounded-4xl p-4 text-left"
       >
-        {loadError !== null ? (
-          <p role="alert" className="text-center font-normal">
-            {describeError(loadError.error, t)}
-          </p>
-        ) : uploads === null ? (
-          <div className="center">
-            <CircularProgress />
-          </div>
+        {uploads === null ? (
+          loadError !== null ? (
+            <p role="alert" className="text-center font-normal">
+              {describeError(loadError.error, t)}
+            </p>
+          ) : (
+            <div className="center">
+              <CircularProgress />
+            </div>
+          )
         ) : (
           <>
+            {loadError !== null && (
+              <p
+                role="alert"
+                className="mb-3 text-center text-sm font-normal text-red-300"
+              >
+                {t("uploadRefreshFailed", {
+                  error: describeError(loadError.error, t),
+                })}
+              </p>
+            )}
             <p className="text-center text-sm font-normal text-slate-400">
               {t("uploadUsage", {
                 files: uploads.usage.file_count,
