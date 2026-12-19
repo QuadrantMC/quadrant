@@ -257,9 +257,9 @@ impl ModpacksPage {
 
     /// Installs `modpack` as `op`, after `useReviewedModpackInstall`'s
     /// questions: first before it replaces a local pack that isn't the
-    /// account's own copy of it, then about the files it brings. The task is
-    /// kept, so a second press or leaving the view drops an answer still on
-    /// its way.
+    /// account's own copy of it, then about the files it brings. A second press
+    /// or leaving the view drops the questions, but not an install that has
+    /// none.
     fn review_then_install(
         &mut self,
         op: Op,
@@ -268,6 +268,11 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.waits(&op) {
+            return;
+        }
+        self.reviewing += 1;
+        let asked = self.reviewing;
         let uploaded = review::has_uploaded_mods(&modpack.mods);
         let task = Backend::global(cx).run(cx, move |host| async move {
             let locals = host.get_modpacks(false).await?;
@@ -277,9 +282,13 @@ impl ModpacksPage {
             };
             Ok((locals, own_uploads))
         });
-        self.reviewing = cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                // An install that started meanwhile made the pack's folder.
+                if this.waits(&op) {
+                    return;
+                }
                 let (locals, own_uploads) = match result {
                     Ok(found) => found,
                     // Without the list, nobody knows what would be replaced.
@@ -292,7 +301,11 @@ impl ModpacksPage {
                     Op::Install { sync, .. } => sync.as_ref(),
                     _ => None,
                 };
-                if !replaces_another(&locals, &name, sync) {
+                let replaces = replaces_another(&locals, &name, sync);
+                if (replaces || !review.is_empty()) && this.reviewing != asked {
+                    return;
+                }
+                if !replaces {
                     return this.decide_install(op, &name, review, window, cx);
                 }
                 let page = cx.entity();
@@ -310,7 +323,8 @@ impl ModpacksPage {
                     cx,
                 );
             });
-        });
+        })
+        .detach();
     }
 
     fn decide_install(
@@ -1040,6 +1054,46 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
         page.update(&mut cx, |page, cx| page.show(View::List, cx));
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!asks(&mut cx));
+    }
+
+    #[gpui::test]
+    fn leaving_the_view_keeps_an_install_without_questions(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        let installed = dir.path().join("mc/modpacks/Other/modConfigV2.json");
+        crate::test_app::wait_for(&mut cx, "the install", |_| installed.exists());
+    }
+
+    #[gpui::test]
+    fn pressing_again_during_an_install_asks_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+        // The running install has made its folder already.
+        std::fs::create_dir_all(dir.path().join("mc/modpacks/Other")).unwrap();
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                let modpack = InstalledModpack {
+                    mod_config_version: "2".into(),
+                    quadrant_version: String::new(),
+                    name: "Other".into(),
+                    version: "1.21.1".into(),
+                    mod_loader: ModLoader::Fabric,
+                    mods: Vec::new(),
+                };
+                let op = Op::Install {
+                    modpack: Box::new(modpack.clone()),
+                    sync: None,
+                };
+                page.running.push(op.clone());
+                page.review_then_install(op, "Other".into(), Rc::new(modpack), window, cx);
+            })
+        });
         for _ in 0..20 {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(10));

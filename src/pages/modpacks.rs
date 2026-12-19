@@ -491,8 +491,9 @@ pub struct ModpacksPage {
     leaving_done: Task<()>,
     /// The open shared pack's read of the account's own uploads.
     trusting: Task<()>,
-    /// What an install has to ask first is being read.
-    reviewing: Task<()>,
+    /// Counts the installs asked for and the views left since, so a question
+    /// whose answer comes too late isn't asked.
+    reviewing: usize,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
     shared_entrance: motion::CardEntrance,
@@ -583,7 +584,7 @@ impl ModpacksPage {
             finishing: Vec::new(),
             leaving_done: Task::ready(()),
             trusting: Task::ready(()),
-            reviewing: Task::ready(()),
+            reviewing: 0,
             shared_entrance: motion::CardEntrance::Rest,
             shared_frame: None,
             prism,
@@ -704,7 +705,7 @@ impl ModpacksPage {
     /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.folders = None;
-        self.reviewing = Task::ready(());
+        self.reviewing += 1;
         if let View::Details { view, .. } = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
@@ -751,8 +752,13 @@ impl ModpacksPage {
         self.running_any(|op| op.target() == Some(name) && matches(op))
     }
 
+    /// Whether an op that shares a lane with `op` is still running.
+    fn waits(&self, op: &Op) -> bool {
+        self.running_any(|running| running.conflicts(op))
+    }
+
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        if self.running_any(|running| running.conflicts(&op)) {
+        if self.waits(&op) {
             return;
         }
         if matches!(op, Op::Install { .. }) {
@@ -1066,7 +1072,7 @@ impl ModpacksPage {
 
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
-        self.reviewing = Task::ready(());
+        self.reviewing += 1;
         if let View::Shared(shared) = &mut view {
             let keys = shared.keys().to_vec();
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
