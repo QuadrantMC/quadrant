@@ -14,12 +14,14 @@ import {
 const getMod = vi.fn();
 const installModpack = vi.fn();
 const getModpacks = vi.fn();
+const openIn = vi.fn();
 const back = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getMod: (...args: unknown[]) => getMod(...args),
   installModpack: (...args: unknown[]) => installModpack(...args),
   getModpacks: (...args: unknown[]) => getModpacks(...args),
+  openIn: (...args: unknown[]) => openIn(...args),
 }));
 vi.mock("../../../desktop", () => ({
   invoke: vi.fn(),
@@ -102,6 +104,33 @@ describe("SharedModpackView", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(back).toHaveBeenCalledOnce();
+  });
+
+  it("opens a report that names the share code, and shows the address", async () => {
+    getMod.mockReturnValue(new Promise(() => {}));
+    // No email app: the address on screen is all the user has.
+    openIn.mockRejectedValue(new Error("no handler"));
+    const setSnackbar = vi.fn();
+    render(
+      <ContentContext.Provider
+        value={{
+          back,
+          changeContent: vi.fn(),
+          setSnackbar,
+          setSnackbarNoState: vi.fn(),
+        }}
+      >
+        <SharedModpackView modpack={pack} shareCode="1234567" />
+      </ContentContext.Provider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Report" }));
+    const link = new URL(openIn.mock.calls[0][0]);
+    expect(link.protocol).toBe("mailto:");
+    expect(link.pathname).toBe("report@usequadrant.dev");
+    expect(link.searchParams.get("body")).toContain("Share code: 1234567");
+    expect(setSnackbar.mock.calls[0][0].message).toContain(
+      "report@usequadrant.dev",
+    );
   });
 
   it("stops fetching the old pack and ignores its response after switching packs", async () => {

@@ -79,6 +79,18 @@ describe("SettingsPage", () => {
     expect(screen.getByText(/26\.7\.0/)).toBeInTheDocument();
   });
 
+  it("links to the terms and the privacy policy", async () => {
+    await renderSettled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Terms of Service" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Privacy Policy" }));
+    expect(openIn.mock.calls).toEqual([
+      ["https://usequadrant.dev/terms"],
+      ["https://usequadrant.dev/privacy"],
+    ]);
+  });
+
   it("persists the CurseForge toggle through the config store", async () => {
     await renderSettled();
     const toggle = screen.getByRole("switch", { name: "CurseForge" });

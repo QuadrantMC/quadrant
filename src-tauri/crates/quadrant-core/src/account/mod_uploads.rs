@@ -191,6 +191,7 @@ fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
         (400, "Failed to read the upload") => Some(ErrorCode::Network),
         (400, _) => Some(ErrorCode::UploadRejected),
         (403, "Mod uploads are not enabled for this account") => Some(ErrorCode::UploadsNotEnabled),
+        (403, "This file is banned from Quadrant") => Some(ErrorCode::UploadBanned),
         (404, "Upload not found" | "File not found") => Some(ErrorCode::NotFound),
         // A server from before uploads answers its routes with a bare 404 too.
         (404, _) => Some(ErrorCode::UploadsUnavailable),
@@ -1027,6 +1028,11 @@ mod tests {
                 403,
                 "Mod uploads are not enabled for this account",
                 "errorUploadsNotEnabled",
+            ),
+            (
+                403,
+                "This file is banned from Quadrant",
+                "errorUploadBanned",
             ),
             (
                 404,

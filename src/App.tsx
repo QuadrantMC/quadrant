@@ -435,7 +435,11 @@ function App() {
               const randomString = Math.random().toString(36).substring(2, 10);
               contextFunctions.changeContent({
                 content: (
-                  <SharedModpackView key={randomString} modpack={resolved} />
+                  <SharedModpackView
+                    key={randomString}
+                    modpack={resolved}
+                    shareCode={action.code}
+                  />
                 ),
                 name: randomString,
                 icon: <></>,

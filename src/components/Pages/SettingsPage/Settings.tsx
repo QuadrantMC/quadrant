@@ -608,6 +608,18 @@ export default function SettingsPage() {
         </Switch>
         <Label className="ml-4">{t("devMode")}</Label>
       </Field>
+      <Button
+        className="bg-slate-800 hover:bg-slate-700 w-fit my-4"
+        onClick={() => openIn("https://usequadrant.dev/terms")}
+      >
+        {t("termsOfService")}
+      </Button>
+      <Button
+        className="bg-slate-800 hover:bg-slate-700 w-fit my-4"
+        onClick={() => openIn("https://usequadrant.dev/privacy")}
+      >
+        {t("privacyPolicy")}
+      </Button>
     </motion.div>
   );
 }

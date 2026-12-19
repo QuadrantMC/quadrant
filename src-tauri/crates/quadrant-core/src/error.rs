@@ -39,6 +39,7 @@ pub enum ErrorCode {
     CloudSyncNewer,
     UploadsUnavailable,
     UploadsNotEnabled,
+    UploadBanned,
     UploadTooLarge,
     UploadFileCountLimit,
     UploadStorageLimit,
@@ -50,7 +51,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 39] = [
+    pub const ALL: [ErrorCode; 40] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -82,6 +83,7 @@ impl ErrorCode {
         Self::CloudSyncNewer,
         Self::UploadsUnavailable,
         Self::UploadsNotEnabled,
+        Self::UploadBanned,
         Self::UploadTooLarge,
         Self::UploadFileCountLimit,
         Self::UploadStorageLimit,
@@ -125,6 +127,7 @@ impl ErrorCode {
             Self::CloudSyncNewer => "errorCloudSyncNewer",
             Self::UploadsUnavailable => "errorUploadsUnavailable",
             Self::UploadsNotEnabled => "errorUploadsNotEnabled",
+            Self::UploadBanned => "errorUploadBanned",
             Self::UploadTooLarge => "errorUploadTooLarge",
             Self::UploadFileCountLimit => "errorUploadFileCountLimit",
             Self::UploadStorageLimit => "errorUploadStorageLimit",

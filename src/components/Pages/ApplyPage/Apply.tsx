@@ -219,7 +219,9 @@ export default function ApplyPage() {
         style: "",
         main: false,
         icon: <></>,
-        content: <SharedModpackView modpack={resolved} />,
+        content: (
+          <SharedModpackView modpack={resolved} shareCode={shareCode} />
+        ),
       });
     } catch (e: any) {
       console.error(e);

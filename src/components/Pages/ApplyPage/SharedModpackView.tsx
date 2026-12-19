@@ -5,16 +5,17 @@ import { IMod, InstalledModpack, ModSource } from "../../../intefaces";
 import { useTranslation } from "react-i18next";
 import Button from "../../core/Button";
 import CancelButton from "../../core/CancelButton";
-import { getMod } from "../../../tools";
+import { getMod, openIn } from "../../../tools";
 import Mod from "../../shared/Mod";
 import { ContentContext } from "../../../intefaces";
-import { MdDownload } from "react-icons/md";
+import { MdDownload, MdFlag } from "react-icons/md";
 import {
   hasUploadedMods,
   hasWarnings,
   reviewMods,
 } from "../../../modpackReview";
 import { filterMods } from "../../../modpackModSearch";
+import { REPORT_EMAIL, reportLink } from "../../../reportContent";
 import { uploadedModCard } from "../../../uploadedMods";
 import { useOwnUploadHashes } from "../../../useOwnUploadHashes";
 import ModpackReviewWarnings from "../../shared/ModpackReviewWarnings";
@@ -28,11 +29,14 @@ import { useReviewedModpackInstall } from "./useReviewedModpackInstall";
 export interface SharedModpackViewProps {
   modpack: InstalledModpack;
   syncTarget?: ModpackSyncTarget;
+  /** The Quadrant Share code the pack was opened with. */
+  shareCode?: string;
 }
 
 export default function SharedModpackView({
   modpack,
   syncTarget,
+  shareCode,
 }: SharedModpackViewProps) {
   const [mods, setMods] = useState<IMod[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -109,6 +113,22 @@ export default function SharedModpackView({
 
   const filteredMods = filterMods(cards, searchQuery);
 
+  const report = async () => {
+    // Named on screen too: without an email app the link opens nothing.
+    context.setSnackbar({
+      message: t("reportContentSent", { email: REPORT_EMAIL }),
+      className: "bg-slate-700 rounded-4xl",
+      timeout: 10000,
+    });
+    try {
+      await openIn(
+        reportLink(modpack, { shareCode, syncId: syncTarget?.modpackId }),
+      );
+    } catch (error) {
+      console.error("Failed to open the email app", error);
+    }
+  };
+
   return (
     <div className="flex w-full min-w-0 flex-col gap-3 px-4 pt-2 pb-5">
       <CancelButton onClick={() => context.back()} />
@@ -129,6 +149,13 @@ export default function SharedModpackView({
           >
             {progress === 1 ? t("download") : (progress * 100).toFixed(2) + "%"}
             <MdDownload aria-hidden="true" className="w-6 h-6 ml-2" />
+          </Button>
+          <Button
+            className="flex w-fit shrink-0 items-center bg-slate-800 px-4 hover:bg-slate-600"
+            onClick={report}
+          >
+            {t("reportContent")}
+            <MdFlag aria-hidden="true" className="w-6 h-6 ml-2" />
           </Button>
         </div>
         {isLoading && (
