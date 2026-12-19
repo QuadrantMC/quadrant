@@ -852,7 +852,7 @@ function App() {
                     }
                   >
                     <div className="flex items-center gap-3">
-                      <p>{snackbarState.message}</p>
+                      <p className="min-w-0 wrap-anywhere">{snackbarState.message}</p>
                       <Button
                         fullRound
                         className="bg-slate-900/50 hover:bg-slate-900/70 shrink-0"

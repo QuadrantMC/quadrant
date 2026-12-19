@@ -31,10 +31,10 @@ export default function ConfirmDialog({
     <Dialog open={open} onClose={onCancel} className="relative z-50">
       <DialogBackdrop className="fixed inset-0 opacity-60 bg-slate-950/30" />
       <div className="fixed inset-0 flex w-screen items-center justify-center p-4">
-        <DialogPanel className="max-w-xl space-y-4 rounded-4xl bg-slate-800 p-8">
-          <DialogTitle className="font-black text-xl">{title}</DialogTitle>
-          <div>{message}</div>
-          <div className="flex">
+        <DialogPanel className="flex max-h-full min-w-0 max-w-xl flex-col gap-4 rounded-4xl bg-slate-800 p-8">
+          <DialogTitle className="max-h-[40vh] shrink-0 overflow-y-auto wrap-anywhere font-black text-xl">{title}</DialogTitle>
+          <div className="min-h-0 overflow-y-auto wrap-anywhere">{message}</div>
+          <div className="flex shrink-0">
             <Button
               className="bg-red-700 hover:bg-red-600 w-full"
               onClick={async () => {
