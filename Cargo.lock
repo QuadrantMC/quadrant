@@ -6049,8 +6049,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "26.12.0-stable"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=c56010226cfc77b20cf5f8d16bc339e52dcada4a#c56010226cfc77b20cf5f8d16bc339e52dcada4a"
+version = "27.1.0-preview.1"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=d98868e77dc59fc77823b095107a8faec1333d2e#d98868e77dc59fc77823b095107a8faec1333d2e"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6078,8 +6078,8 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "26.12.0-stable"
-source = "git+https://github.com/QuadrantMC/quadrant?rev=c56010226cfc77b20cf5f8d16bc339e52dcada4a#c56010226cfc77b20cf5f8d16bc339e52dcada4a"
+version = "27.1.0-preview.1"
+source = "git+https://github.com/QuadrantMC/quadrant?rev=d98868e77dc59fc77823b095107a8faec1333d2e#d98868e77dc59fc77823b095107a8faec1333d2e"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
