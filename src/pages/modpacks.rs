@@ -691,9 +691,13 @@ impl ModpacksPage {
         self.folders = Some(watch::folders(cx, Self::folder_changed));
     }
 
-    /// The page is no longer shown: it stops watching the folders.
-    pub fn hidden(&mut self) {
+    /// The page is no longer shown: it stops watching the folders, and an
+    /// open pack's upload panel closes.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.folders = None;
+        if let View::Details { view, .. } = &self.view {
+            view.update(cx, |view, cx| view.close_uploads(cx));
+        }
     }
 
     /// Hands an open Details view its pack's re-read manifest.
@@ -1073,6 +1077,9 @@ impl ModpacksPage {
             }
         }
         let left = std::mem::replace(&mut self.view, view);
+        if let View::Details { view, .. } = &left {
+            view.update(cx, |view, cx| view.close_uploads(cx));
+        }
         if let View::Details { view, .. } = &left
             && view.read(cx).busy(cx)
         {

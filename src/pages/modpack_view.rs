@@ -829,9 +829,6 @@ impl ModpackView {
     pub fn toggle_uploads(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Uploads {
             self.close_uploads(cx);
-            self.mode = Mode::Mods;
-            self.entrance.restart();
-            cx.notify();
             return;
         }
         self.mode = Mode::Uploads;
@@ -852,14 +849,18 @@ impl ModpackView {
         cx.notify();
     }
 
-    /// Leaving the upload panel closes it, as the desktop app unmounts it:
-    /// a batch stops after its file in flight.
-    fn close_uploads(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Uploads
-            && let Some((panel, _)) = &self.uploads
-        {
+    /// Goes back to the list from the upload panel and closes it, as the
+    /// desktop app unmounts it. A batch stops after its file in flight.
+    pub fn close_uploads(&mut self, cx: &mut Context<Self>) {
+        if self.mode != Mode::Uploads {
+            return;
+        }
+        self.mode = Mode::Mods;
+        if let Some((panel, _)) = &self.uploads {
             panel.update(cx, |panel, cx| panel.close(cx));
         }
+        self.entrance.restart();
+        cx.notify();
     }
 
     /// Whether a change is running. The page that closed this view keeps it

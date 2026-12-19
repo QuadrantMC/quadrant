@@ -79,9 +79,9 @@ pub fn shown(page: &AnyView, window: &mut Window, cx: &mut App) {
 /// `page`'s route is no longer shown.
 pub fn hidden(page: &AnyView, cx: &mut App) {
     if let Ok(page) = page.clone().downcast::<ModpacksPage>() {
-        page.update(cx, |page, _| page.hidden());
+        page.update(cx, |page, cx| page.hidden(cx));
     } else if let Ok(page) = page.clone().downcast::<CurrentModpackPage>() {
-        page.update(cx, |page, _| page.hidden());
+        page.update(cx, |page, cx| page.hidden(cx));
     }
 }
 
