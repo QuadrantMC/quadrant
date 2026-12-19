@@ -317,7 +317,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
     <div className="bg-slate-800 rounded-4xl p-4 my-2 flex flex-col gap-3">
       <p className="flex items-start gap-2 rounded-3xl bg-slate-700 p-3 text-sm">
         <MdInfoOutline aria-hidden="true" className="h-5 w-5 shrink-0" />
-        {t("uploadPublicNotice")}
+        {t("uploadPublicNotice")} {t("uploadAdultNotAllowed")}
       </p>
       {loadError !== null && (
         <p role="alert" className="text-sm text-red-300">

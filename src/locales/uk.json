@@ -287,6 +287,7 @@
   "errorUploadNotStored": "Quadrant не вдалося зберегти цей файл у своєму сховищі. Спробуйте ще раз пізніше.",
   "uploadUnknownMods": "Завантажити невідомі моди",
   "uploadPublicNotice": "Будь-хто, хто має посилання, може завантажити файл, який ви вивантажили. Вивантажені файли додаються, коли ви поширюєте або синхронізуєте цей модпак.",
+  "uploadAdultNotAllowed": "Контент для дорослих заборонено.",
   "uploadUsage": "{{files}} з {{maxFiles}} файлів · використано {{size}} з {{maxSize}} · до {{maxFileSize}} на файл",
   "uploadAll": "Завантажити все ({{amount}})",
   "uploadAllProgress": "Завантаження {{current}} з {{total}}",

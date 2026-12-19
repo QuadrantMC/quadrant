@@ -281,6 +281,7 @@
   "errorUploadNotStored": "Quadrant couldn't save this file to its storage. Please try again later.",
   "uploadUnknownMods": "Upload unknown mods",
   "uploadPublicNotice": "Anyone who has the link can download a file you upload. Uploaded files are included when you share or sync this modpack.",
+  "uploadAdultNotAllowed": "Adult content isn't allowed.",
   "uploadUsage": "{{files}} of {{maxFiles}} files · {{size}} of {{maxSize}} used · up to {{maxFileSize}} per file",
   "uploadAll": "Upload all ({{amount}})",
   "uploadAllProgress": "Uploading {{current}} of {{total}}",

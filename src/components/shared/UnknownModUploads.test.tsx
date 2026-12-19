@@ -60,13 +60,14 @@ beforeEach(() => {
 });
 
 describe("UnknownModUploads", () => {
-  it("says uploads are public before anything is uploaded", async () => {
+  it("says uploads are public and what isn't allowed before anything is uploaded", async () => {
     listUnknownMods.mockResolvedValue(listing(jar("Custom.jar")));
     render(<UnknownModUploads modpack="Pack" />);
 
     expect(
       await screen.findByText(/Anyone who has the link can download/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/Adult content isn't allowed/)).toBeInTheDocument();
     expect(screen.getByText(/0 of 25 files/)).toBeInTheDocument();
   });
 
