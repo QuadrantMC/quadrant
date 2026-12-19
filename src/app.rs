@@ -125,15 +125,18 @@ pub fn bind_zoom_keys(cx: &mut App) {
         Prefs::set_ui_scale(crate::prefs::DEFAULT_UI_SCALE.into(), cx)
     });
     cx.on_action(|_: &FocusSearch, cx| {
-        if let Some(window) = cx.active_window() {
-            let _ = window.update(cx, |root, window, cx| {
-                if let Ok(root) = root.downcast::<Root>()
-                    && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
-                {
-                    app.update(cx, |app, cx| app.focus_search(window, cx));
-                }
-            });
-        }
+        // The window is being updated while it dispatches the key.
+        cx.defer(|cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |root, window, cx| {
+                    if let Ok(root) = root.downcast::<Root>()
+                        && let Ok(app) = root.read(cx).view().clone().downcast::<QuadrantApp>()
+                    {
+                        app.update(cx, |app, cx| app.focus_search(window, cx));
+                    }
+                });
+            }
+        });
     });
 }
 
@@ -560,5 +563,25 @@ impl Render for QuadrantApp {
         #[cfg(feature = "perf")]
         let root = root.child(crate::perf::paint_marker());
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn ctrl_f_focuses_the_open_pages_search(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(cx));
+        cx.update(|window, cx| {
+            window.activate_window();
+            window.blur(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+        cx.simulate_keystrokes("ctrl-f");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.focused(cx).is_some()));
     }
 }
