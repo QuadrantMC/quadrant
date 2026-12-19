@@ -44,6 +44,10 @@ impl UploadsSection {
         section
     }
 
+    pub fn has_files(&self) -> bool {
+        matches!(&self.uploads, Loadable::Ready(uploads) if !uploads.files.is_empty())
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.uploads.reload();
         let task = Backend::global(cx).run(cx, |host| async move { host.get_mod_uploads().await });

@@ -2,7 +2,7 @@
 //! `AccountPage` in the desktop app.
 
 use gpui::{
-    AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, relative, rems,
 };
@@ -52,7 +52,7 @@ pub struct AccountPage {
     starting: bool,
     /// Why the last sign-in failed, shown until the next one starts.
     login_warning: Option<SharedString>,
-    /// The account's uploaded mods, while it may upload.
+    /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
     /// Whether the uploaded mods are shown in place of the account.
     managing_uploads: bool,
@@ -125,23 +125,39 @@ impl AccountPage {
         cx.notify();
     }
 
-    /// Keeps the uploads exactly while the signed-in account may upload.
+    /// Keeps the uploads exactly while someone is signed in. An account that
+    /// may no longer upload can still list and delete its files.
     fn match_uploads(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let may_upload = match session.account() {
-            Loadable::Ready(Some(info)) => info.can_upload_mods,
-            Loadable::Ready(None) | Loadable::Failed(_) => false,
+        let signed_in = match session.account() {
+            Loadable::Ready(account) => account.is_some(),
+            Loadable::Failed(_) => false,
             // A re-check keeps what is shown until it answers.
             Loadable::Idle | Loadable::Loading => return,
         };
-        match (may_upload, &self.uploads) {
-            (true, None) => self.uploads = Some(cx.new(uploads::UploadsSection::new)),
+        match (signed_in, &self.uploads) {
+            (true, None) => {
+                let uploads = cx.new(uploads::UploadsSection::new);
+                // Its files decide whether the account offers them.
+                cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
+                self.uploads = Some(uploads);
+            }
             (false, Some(_)) => {
                 self.uploads = None;
                 self.managing_uploads = false;
             }
             _ => {}
         }
+    }
+
+    /// Whether the account offers its uploads: it may make some, or has some
+    /// left from when it could.
+    fn offers_uploads(&self, info: &AccountInfo, cx: &App) -> bool {
+        info.can_upload_mods
+            || self
+                .uploads
+                .as_ref()
+                .is_some_and(|uploads| uploads.read(cx).has_files())
     }
 
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
@@ -269,7 +285,7 @@ impl AccountPage {
                             .into_iter()
                             .map(|(label, value)| line(label, value)),
                     )
-                    .when(info.can_upload_mods, |this| {
+                    .when(self.offers_uploads(info, cx), |this| {
                         this.child(
                             theme::pill_button(
                                 "manage-uploads",
@@ -278,6 +294,7 @@ impl AccountPage {
                                 Some(MdIcon::CloudUpload),
                                 cx,
                             )
+                            .debug_selector(|| "manage-uploads".into())
                             .w_full()
                             .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                         )
@@ -399,6 +416,7 @@ impl AccountPage {
             return div().size_full().child(
                 div()
                     .id("uploads-page")
+                    .debug_selector(|| "uploads-page".into())
                     .size_full()
                     .overflow_y_scrollbar()
                     .child(page),
@@ -475,6 +493,41 @@ mod tests {
             labels(&info("alex@example.com")),
             ["email", "username", "syncLimit", "shareLimit"]
         );
+    }
+
+    #[gpui::test]
+    fn an_account_that_may_no_longer_upload_still_reaches_its_files(cx: &mut gpui::TestAppContext) {
+        for (can_upload_mods, files, offered) in
+            [(false, 1, true), (false, 0, false), (true, 0, true)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) =
+                crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+            page.update(&mut cx, |page, cx| {
+                let account = AccountInfo {
+                    can_upload_mods,
+                    ..info("")
+                };
+                page.session
+                    .update(cx, |session, cx| session.preview_signed_in(account, cx));
+            });
+            cx.run_until_parked();
+            page.update(&mut cx, |page, cx| {
+                let uploads = page.uploads.as_ref().expect("the uploads are listed");
+                uploads.update(cx, |uploads, cx| {
+                    *uploads = uploads::UploadsSection::with_uploads(files);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            let button = cx.debug_bounds("manage-uploads");
+            assert_eq!(button.is_some(), offered, "{can_upload_mods} {files}");
+            if let Some(button) = button.filter(|_| files > 0) {
+                cx.simulate_click(button.center(), Default::default());
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("uploads-page").is_some());
+            }
+        }
     }
 
     #[gpui::test]
