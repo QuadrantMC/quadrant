@@ -74,8 +74,7 @@ pub enum UploadBlocker {
     BadName,
     /// The file is not a zip archive, which every jar is.
     NotAJar,
-    /// The pack already installs this file, or the provider project that
-    /// publishes it, under another file name.
+    /// The pack already installs this exact file under another file name.
     AlreadyInPack { name: String },
 }
 
@@ -165,16 +164,13 @@ fn upload_blocker(file_name: &str, is_zip: bool) -> Option<UploadBlocker> {
     }
 }
 
-/// The entry of `mods` that already installs a jar hashing to `sha512` or
-/// one of its provider `matches`, named the way the user knows it.
-fn name_in_pack(mods: &[InstalledMod], sha512: &str, matches: &[InstalledMod]) -> Option<String> {
-    let entry = mods.iter().find(|entry| {
-        entry.id == sha512
-            || entry.sha512.as_deref() == Some(sha512)
-            || matches
-                .iter()
-                .any(|found| found.source == entry.source && found.id == entry.id)
-    })?;
+/// The entry of `mods` that already installs a jar hashing to `sha512`,
+/// named the way the user knows it. A provider entry added from an
+/// identified jar records that jar's hash, so it is found too.
+fn name_in_pack(mods: &[InstalledMod], sha512: &str) -> Option<String> {
+    let entry = mods
+        .iter()
+        .find(|entry| entry.id == sha512 || entry.sha512.as_deref() == Some(sha512))?;
     Some(if !entry.name.is_empty() {
         entry.name.clone()
     } else {
@@ -444,7 +440,7 @@ pub async fn list_unknown_mods(
                 .map(|found| found.installed_mod.clone())
                 .collect();
             UnknownModFile {
-                blocker: name_in_pack(&in_pack, &jar.sha512, &matches)
+                blocker: name_in_pack(&in_pack, &jar.sha512)
                     .map(|name| UploadBlocker::AlreadyInPack { name })
                     .or_else(|| upload_blocker(&jar.file_name, jar.is_zip)),
                 matches,
@@ -574,7 +570,7 @@ pub async fn upload_unknown_mod(
         file_name.to_string(),
     )
     .await?;
-    if let Some(name) = name_in_pack(&listed.mods, &jar.sha512, &[]) {
+    if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
         return Ok(UploadOutcome::AlreadyInPack { name });
     }
     let uploads = get_mod_uploads(secret_store, user_agent, client_id, client_secret).await?;
@@ -1178,19 +1174,25 @@ mod tests {
     }
 
     #[test]
-    fn a_jar_whose_provider_project_is_in_the_pack_is_named_by_its_entry() {
-        let sodium = InstalledMod::minimal(
-            "AANobbMI".to_string(),
-            ModSource::Modrinth,
-            "https://cdn.modrinth.com/data/AANobbMI/versions/x/sodium-0.6.jar".to_string(),
-        );
-        let mods = [sodium.clone()];
+    fn a_jar_added_from_its_provider_is_in_the_pack_but_another_version_is_not() {
+        let added = InstalledMod {
+            sha512: Some(jar_sha512()),
+            ..InstalledMod::minimal(
+                "AANobbMI".to_string(),
+                ModSource::Modrinth,
+                "https://cdn.modrinth.com/data/AANobbMI/versions/x/sodium-0.6.jar".to_string(),
+            )
+        };
+        let other_version = InstalledMod {
+            sha512: Some("f".repeat(128)),
+            ..added.clone()
+        };
 
         assert_eq!(
-            name_in_pack(&mods, &jar_sha512(), std::slice::from_ref(&sodium)).as_deref(),
+            name_in_pack(&[added], &jar_sha512()).as_deref(),
             Some("sodium-0.6.jar")
         );
-        assert_eq!(name_in_pack(&mods, &jar_sha512(), &[]), None);
+        assert_eq!(name_in_pack(&[other_version], &jar_sha512()), None);
     }
 
     #[tokio::test]
