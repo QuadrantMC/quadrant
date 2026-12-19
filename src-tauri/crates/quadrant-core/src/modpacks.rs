@@ -1007,6 +1007,9 @@ pub fn review_incoming_mods(
 
 /// Downloads the files declared by a modpack manifest into its local folder.
 ///
+/// A failed install leaves an existing pack alone, and removes the folder it
+/// made for a new one.
+///
 /// Progress is emitted through [`BackendEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
     mc_folder: &Path,
@@ -1037,7 +1040,7 @@ pub async fn install_modpack(
     }
 
     let modpack_folder = modpack_path(mc_folder, &mod_config.name);
-    std::fs::create_dir_all(&modpack_folder)?;
+    let mut new_folder = NewPackFolder::create(&modpack_folder)?;
     let old_manifest = modpack_folder.join("modConfigV2.json");
     let old_mod_config = match std::fs::read_to_string(&old_manifest) {
         Ok(raw) => Some(
@@ -1085,7 +1088,11 @@ pub async fn install_modpack(
 
     for entry in std::fs::read_dir(&staging.0)? {
         let entry = entry?;
-        std::fs::rename(entry.path(), modpack_folder.join(entry.file_name()))?;
+        let placed = modpack_folder.join(entry.file_name());
+        std::fs::rename(entry.path(), &placed)?;
+        if let Some(folder) = &mut new_folder {
+            folder.placed.push(placed);
+        }
     }
     drop(staging);
 
@@ -1096,6 +1103,9 @@ pub async fn install_modpack(
     }
 
     write_file_atomically(&old_manifest, serde_json::to_string_pretty(&mod_config)?)?;
+    if let Some(folder) = &mut new_folder {
+        folder.installed = true;
+    }
 
     event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0))?;
     log::info!("Modpack installation complete");
@@ -1299,6 +1309,46 @@ async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
     Ok(hash)
+}
+
+/// A pack folder an install made, removed again unless the install finishes:
+/// left behind, it would be listed as a pack and a retry would ask to replace
+/// it.
+struct NewPackFolder {
+    path: PathBuf,
+    placed: Vec<PathBuf>,
+    installed: bool,
+}
+
+impl NewPackFolder {
+    /// Makes the folder, or returns `None` when there already is one.
+    fn create(path: &Path) -> std::io::Result<Option<Self>> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::create_dir(path) {
+            Ok(()) => Ok(Some(Self {
+                path: path.to_path_buf(),
+                placed: Vec::new(),
+                installed: false,
+            })),
+            Err(_) if path.is_dir() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Drop for NewPackFolder {
+    fn drop(&mut self) {
+        if self.installed {
+            return;
+        }
+        for file in &self.placed {
+            let _ = std::fs::remove_file(file);
+        }
+        // Only an empty folder goes, so a file added meanwhile keeps it.
+        let _ = std::fs::remove_dir(&self.path);
+    }
 }
 
 /// The `.quadrant-install-*` folder a pack install downloads into. It is
@@ -2741,6 +2791,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_first_install_leaves_only_files_it_did_not_bring() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/good.jar");
+            then.status(200).body("good");
+        });
+        let mut missing = server.mock(|when, then| {
+            when.method(GET).path("/missing.jar");
+            then.status(404);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack_folder = modpack_path(&mc_folder, "alpha");
+        let pack = incoming(
+            ["good", "missing"]
+                .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
+                .to_vec(),
+        );
+        let store = MemoryStore::default();
+        let events = CollectingEvents::default();
+
+        assert!(
+            install_modpack(&mc_folder, pack.clone(), &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(!pack_folder.exists());
+        assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
+
+        // The folder was there before this attempt, even with no manifest.
+        std::fs::create_dir(&pack_folder).unwrap();
+        assert!(
+            install_modpack(&mc_folder, pack.clone(), &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(pack_folder.exists());
+        std::fs::remove_dir(&pack_folder).unwrap();
+
+        missing.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/missing.jar");
+            then.status(200).body("found");
+        });
+        install_modpack(&mc_folder, pack, &store, &events)
+            .await
+            .unwrap();
+        assert!(pack_folder.join("good.jar").exists());
+        assert!(pack_folder.join("missing.jar").exists());
+    }
+
+    #[test]
+    fn an_unfinished_new_pack_folder_removes_what_it_placed_and_nothing_else() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let folder = modpack_path(&mc_folder, "alpha");
+        let mut new_folder = NewPackFolder::create(&folder).unwrap().unwrap();
+        assert!(NewPackFolder::create(&folder).unwrap().is_none());
+        std::fs::write(folder.join("placed.jar"), "jar").unwrap();
+        new_folder.placed.push(folder.join("placed.jar"));
+        std::fs::write(folder.join("notes.txt"), "user file").unwrap();
+        drop(new_folder);
+
+        assert!(!folder.join("placed.jar").exists());
+        assert!(folder.join("notes.txt").exists());
+    }
+
+    #[tokio::test]
     async fn dropped_install_removes_its_staging_folder() {
         let server = MockServer::start();
         server.mock(|when, then| {
@@ -2770,7 +2886,7 @@ mod tests {
                 .is_err()
         );
 
-        assert!(!has_staging_folder(&modpack_path(&mc_folder, "alpha")));
+        assert!(!modpack_path(&mc_folder, "alpha").exists());
     }
 
     #[tokio::test]
