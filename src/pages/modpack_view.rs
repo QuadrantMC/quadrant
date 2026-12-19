@@ -457,14 +457,23 @@ fn header_bar(
     summary: String,
     actions: impl IntoIterator<Item = Button>,
 ) -> Div {
-    h_flex()
-        .w_full()
+    header_row(back, summary.into(), actions)
         .mt_2()
         .mb_5()
         .p_4()
-        .items_center()
         .rounded(theme::radius_card())
         .bg(theme::palette().control)
+}
+
+/// What a header's bar holds: a way back, then the summary and the actions.
+pub fn header_row(
+    back: Option<Button>,
+    summary: SharedString,
+    actions: impl IntoIterator<Item = Button>,
+) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
         .font_weight(FontWeight::BOLD)
         .children(back)
         .child(

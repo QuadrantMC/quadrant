@@ -47,6 +47,27 @@ pub fn open<V: Render>(
     (view.unwrap(), cx)
 }
 
+/// A test app whose text is as wide as the real app draws it, for tests of
+/// what fits a window. A `#[gpui::test]`'s own gives every letter one width.
+/// Linux only: macOS starts its platform on the main thread, which a test
+/// doesn't have.
+#[cfg(target_os = "linux")]
+pub fn with_real_text() -> TestAppContext {
+    let text = gpui_platform::current_platform(true).text_system();
+    TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text)
+}
+
+/// Runs `check` in every language at the width a page has in the smallest
+/// window (800 px) and in a window of the default size.
+#[cfg(target_os = "linux")]
+pub fn at_every_size(check: impl Fn(crate::i18n::Locale, gpui::Pixels)) {
+    for locale in crate::i18n::Locale::ALL {
+        for width in [732., 1082.] {
+            crate::i18n::tests::in_locale(locale, || check(locale, gpui::px(width)));
+        }
+    }
+}
+
 /// Waits for `done`, giving the host's threads time to answer.
 #[track_caller]
 pub fn wait_for(

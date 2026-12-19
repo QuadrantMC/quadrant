@@ -8,8 +8,9 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Pixels, SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     h_flex,
@@ -32,7 +33,7 @@ use crate::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardStatus, OnCardPress, card_key, mod_card},
         modpack_view::{
-            catalog_keys, empty_mod_search, filtered_indices, grid_row, installed_card,
+            catalog_keys, empty_mod_search, filtered_indices, grid_row, header_row, installed_card,
             mod_search_bar, with_record,
         },
     },
@@ -327,14 +328,16 @@ impl ModpacksPage {
             t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
         )
         .into();
-        let download = self.download_button(
-            "shared-download",
-            t("download"),
-            modpack.clone(),
-            &modpack.name,
-            shared.sync.clone(),
-            cx,
-        );
+        let download = self
+            .download_button(
+                "shared-download",
+                t("download"),
+                modpack.clone(),
+                &modpack.name,
+                shared.sync.clone(),
+                cx,
+            )
+            .debug_selector(|| "shared-download".into());
         let draft = report_link(
             modpack,
             PackOrigin {
@@ -344,11 +347,12 @@ impl ModpacksPage {
         );
         let report = theme::pill_button(
             "shared-report",
-            Tone::Neutral,
+            Tone::Inset,
             t("reportContent"),
             Some(MdIcon::Flag),
             cx,
         )
+        .debug_selector(|| "shared-report".into())
         .on_click(move |_, _, cx| {
             cx.open_url(&draft);
             // Named on screen too: without an email app the link opens nothing.
@@ -358,31 +362,17 @@ impl ModpacksPage {
                 t_with("reportContentSent", &[("email", REPORT_EMAIL)]),
             );
         });
+        let back = theme::cancel_button("back", t("cancel"), cx)
+            .on_click(cx.listener(|this, _, _, cx| this.show(View::List, cx)));
         let header = v_flex()
+            .debug_selector(|| "shared-header".into())
             .mt_2()
             .mb_5()
             .p_4()
             .rounded(theme::radius_card())
             .bg(theme::palette().control)
             .font_weight(FontWeight::BOLD)
-            .child(
-                h_flex()
-                    .items_center()
-                    .child(
-                        theme::cancel_button("back", t("cancel"), cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.show(View::List, cx))),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .justify_center()
-                            .items_center()
-                            .gap_4()
-                            .child(div().text_center().child(summary))
-                            .child(download)
-                            .child(report),
-                    ),
-            )
+            .child(header_row(Some(back), summary, [download, report]))
             .when(shared.tally.pending > 0, |this| {
                 // Online mods have no provider to ask.
                 this.child(loading_status(shared.tally.found, shared.keys.len()))
@@ -499,5 +489,44 @@ mod tests {
         assert_eq!(super::filtered_indices(&merged, "server tweaks"), [1]);
         assert_eq!(super::filtered_indices(&merged, "aanobbmi"), [0]);
         assert!(super::filtered_indices(&merged, "backpacks").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_shared_packs_actions_stay_in_its_header() {
+        use gpui::{px, size};
+
+        crate::test_app::at_every_size(|locale, page_width| {
+            for name in ["Alpha", "Better Minecraft Plus Extended"] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut cx = crate::test_app::with_real_text();
+                let (page, mut cx) =
+                    crate::test_app::open(dir.path(), &mut cx, super::ModpacksPage::new);
+                cx.simulate_resize(size(page_width, px(500.)));
+                let pack = InstalledModpack {
+                    mod_config_version: "2".into(),
+                    quadrant_version: String::new(),
+                    name: name.into(),
+                    version: "1.21.1".into(),
+                    mod_loader: ModLoader::NeoForge,
+                    mods: Vec::new(),
+                };
+                page.update(&mut cx, |page, cx| {
+                    let shared = SharedPack::from_share(pack, "1234567".into());
+                    page.show(super::View::Shared(Box::new(shared)), cx);
+                    page.leaving = None;
+                });
+                cx.run_until_parked();
+                let header = cx.debug_bounds("shared-header").unwrap();
+                assert!(header.right() <= page_width, "{locale:?}: {header:?}");
+                for action in ["shared-download", "shared-report"] {
+                    let action = cx.debug_bounds(action).unwrap();
+                    assert!(
+                        header.left() <= action.left() && action.right() <= header.right(),
+                        "{locale:?} {page_width} {name}: {action:?} leaves {header:?}"
+                    );
+                }
+            }
+        });
     }
 }
