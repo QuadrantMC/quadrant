@@ -21,7 +21,10 @@ import UnknownModUploads from "./UnknownModUploads";
 
 const MiB = 1024 * 1024;
 
-function jar(fileName: string, over: Partial<UnknownModFile> = {}): UnknownModFile {
+function jar(
+  fileName: string,
+  over: Partial<UnknownModFile> = {},
+): UnknownModFile {
   return {
     file_name: fileName,
     size: MiB,
@@ -78,7 +81,9 @@ describe("UnknownModUploads", () => {
     render(<UnknownModUploads modpack="Pack" />);
 
     await userEvent.click(
-      within(await row("Custom.jar")).getByRole("button", { name: /^upload$/i }),
+      within(await row("Custom.jar")).getByRole("button", {
+        name: /^upload$/i,
+      }),
     );
 
     expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "Custom.jar", false);
@@ -93,7 +98,10 @@ describe("UnknownModUploads", () => {
     getModUploads.mockResolvedValue(account(MiB / 2));
     listUnknownMods.mockResolvedValue(listing(jar("Big.jar")));
     uploadUnknownMod
-      .mockResolvedValueOnce({ kind: "existingCopyAvailable", reason: "tooLarge" })
+      .mockResolvedValueOnce({
+        kind: "existingCopyAvailable",
+        reason: "tooLarge",
+      })
       .mockResolvedValueOnce({ kind: "referencedExisting", download_url: "x" });
     render(<UnknownModUploads modpack="Pack" />);
 
@@ -101,32 +109,43 @@ describe("UnknownModUploads", () => {
     expect(
       within(big).queryByRole("button", { name: /^upload$/i }),
     ).not.toBeInTheDocument();
-    expect(within(big).getByText(/larger than your upload limit/)).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /upload all/i }),
-    ).toBeDisabled();
+      within(big).getByText(/larger than your upload limit/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /upload all/i })).toBeDisabled();
 
     await userEvent.click(
       within(big).getByRole("button", { name: /existing copy/i }),
     );
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/can be deleted at any time/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/can be deleted at any time/),
+    ).toBeInTheDocument();
     await userEvent.click(
       within(dialog).getByRole("button", { name: /use their copy/i }),
     );
 
     await waitFor(() =>
-      expect(uploadUnknownMod).toHaveBeenLastCalledWith("Pack", "Big.jar", true),
+      expect(uploadUnknownMod).toHaveBeenLastCalledWith(
+        "Pack",
+        "Big.jar",
+        true,
+      ),
     );
   });
 
   it("refuses a file over a limit that nobody else uploaded, naming the limit", async () => {
     listUnknownMods.mockResolvedValue(listing(jar("Custom.jar")));
-    uploadUnknownMod.mockResolvedValue({ kind: "refused", reason: "fileCount" });
+    uploadUnknownMod.mockResolvedValue({
+      kind: "refused",
+      reason: "fileCount",
+    });
     render(<UnknownModUploads modpack="Pack" />);
 
     await userEvent.click(
-      within(await row("Custom.jar")).getByRole("button", { name: /^upload$/i }),
+      within(await row("Custom.jar")).getByRole("button", {
+        name: /^upload$/i,
+      }),
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -147,10 +166,16 @@ describe("UnknownModUploads", () => {
     render(<UnknownModUploads modpack="Pack" />);
 
     const sodium = await row("sodium.jar");
-    expect(within(sodium).getByText(/published on Modrinth/)).toBeInTheDocument();
-    const addFrom = within(sodium).getByRole("button", { name: /add from modrinth/i });
+    expect(
+      within(sodium).getByText(/published on Modrinth/),
+    ).toBeInTheDocument();
+    const addFrom = within(sodium).getByRole("button", {
+      name: /add from modrinth/i,
+    });
     expect(addFrom.className).toContain("bg-blue-600");
-    const anyway = within(sodium).getByRole("button", { name: /upload anyway/i });
+    const anyway = within(sodium).getByRole("button", {
+      name: /upload anyway/i,
+    });
     expect(anyway.className).not.toContain("bg-blue-600");
 
     await userEvent.click(anyway);
@@ -161,7 +186,11 @@ describe("UnknownModUploads", () => {
       }),
     );
     await waitFor(() =>
-      expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "sodium.jar", false),
+      expect(uploadUnknownMod).toHaveBeenCalledWith(
+        "Pack",
+        "sodium.jar",
+        false,
+      ),
     );
   });
 
@@ -200,7 +229,9 @@ describe("UnknownModUploads", () => {
     ).toBeInTheDocument();
     expect(within(sodium).queryByRole("button")).not.toBeInTheDocument();
     expect(registerMod).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole("button", { name: /upload all \(1\)/i }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /upload all \(1\)/i }),
+    );
     await waitFor(() => expect(uploadUnknownMod).toHaveBeenCalledTimes(1));
     expect(uploadUnknownMod).toHaveBeenCalledWith("Pack", "Custom.jar", false);
   });
@@ -230,7 +261,9 @@ describe("UnknownModUploads", () => {
 
     const second = await screen.findByRole("dialog");
     expect(within(second).getByText(/B\.jar/)).toBeInTheDocument();
-    await userEvent.click(within(second).getByRole("button", { name: /cancel/i }));
+    await userEvent.click(
+      within(second).getByRole("button", { name: /cancel/i }),
+    );
 
     expect(
       await within(await row("B.jar")).findByText(
@@ -289,7 +322,9 @@ describe("UnknownModUploads", () => {
     render(<UnknownModUploads modpack="Pack" />);
 
     await userEvent.click(
-      within(await row("Custom.jar")).getByRole("button", { name: /^upload$/i }),
+      within(await row("Custom.jar")).getByRole("button", {
+        name: /^upload$/i,
+      }),
     );
 
     expect(
@@ -318,7 +353,10 @@ describe("UnknownModUploads", () => {
 
   it("says a file is already in the pack instead of uploading it", async () => {
     listUnknownMods.mockResolvedValue(listing(jar("Copy.jar")));
-    uploadUnknownMod.mockResolvedValue({ kind: "alreadyInPack", name: "Mine.jar" });
+    uploadUnknownMod.mockResolvedValue({
+      kind: "alreadyInPack",
+      name: "Mine.jar",
+    });
     render(<UnknownModUploads modpack="Pack" />);
 
     await userEvent.click(
@@ -330,6 +368,32 @@ describe("UnknownModUploads", () => {
     );
   });
 
+  it("says it once when the refreshed list also names the pack entry", async () => {
+    const same = "This file is already in the modpack as A.jar.";
+    listUnknownMods
+      .mockResolvedValueOnce(listing(jar("A.jar"), jar("B.jar")))
+      .mockResolvedValue(
+        listing(
+          jar("B.jar", { blocker: { kind: "alreadyInPack", name: "A.jar" } }),
+        ),
+      );
+    uploadUnknownMod.mockImplementation(async (_pack: string, name: string) =>
+      name === "A.jar"
+        ? { kind: "uploaded", upload: {} }
+        : { kind: "alreadyInPack", name: "A.jar" },
+    );
+    render(<UnknownModUploads modpack="Pack" />);
+    await row("A.jar");
+
+    await userEvent.click(screen.getByRole("button", { name: /upload all/i }));
+
+    await waitFor(() => expect(listUnknownMods).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByText("A.jar")).not.toBeInTheDocument(),
+    );
+    expect(screen.getAllByText(same)).toHaveLength(1);
+  });
+
   it("still allows uploads when the providers couldn't be asked", async () => {
     listUnknownMods.mockResolvedValue({
       files: [jar("Custom.jar")],
@@ -338,10 +402,14 @@ describe("UnknownModUploads", () => {
     render(<UnknownModUploads modpack="Pack" />);
 
     expect(
-      await screen.findByText(/couldn't check whether these files are on Modrinth/),
+      await screen.findByText(
+        /couldn't check whether these files are on Modrinth/,
+      ),
     ).toBeInTheDocument();
     expect(
-      within(await row("Custom.jar")).getByRole("button", { name: /^upload$/i }),
+      within(await row("Custom.jar")).getByRole("button", {
+        name: /^upload$/i,
+      }),
     ).toBeEnabled();
   });
 });

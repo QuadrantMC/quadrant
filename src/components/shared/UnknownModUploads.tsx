@@ -209,7 +209,9 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
       ),
     );
     if (next.kind === "added") {
-      ifMounted(() => reportSuccess(t("uploadAdded", { name: file.file_name })));
+      ifMounted(() =>
+        reportSuccess(t("uploadAdded", { name: file.file_name })),
+      );
       await refresh();
     }
   };
@@ -220,7 +222,9 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
       return { kind: "added", from: match.source };
     });
     if (next.kind === "added") {
-      ifMounted(() => reportSuccess(t("uploadAdded", { name: file.file_name })));
+      ifMounted(() =>
+        reportSuccess(t("uploadAdded", { name: file.file_name })),
+      );
       await refresh();
     }
   };
@@ -414,7 +418,10 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                       className={primaryButton}
                     >
                       {t("uploadFile")}
-                      <MdCloudUpload aria-hidden="true" className="ml-2 h-5 w-5" />
+                      <MdCloudUpload
+                        aria-hidden="true"
+                        className="ml-2 h-5 w-5"
+                      />
                     </Button>
                   ))}
               </div>
@@ -455,7 +462,8 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                   {t("uploadAwaitingAgreement")}
                 </p>
               )}
-              {state.kind === "blocked" && (
+              {/* A refreshed listing can name the same reason as its blocker. */}
+              {state.kind === "blocked" && file.blocker === null && (
                 <p role="alert" className="text-sm text-red-300">
                   {describeNotAdded(state.why, t)}
                 </p>
