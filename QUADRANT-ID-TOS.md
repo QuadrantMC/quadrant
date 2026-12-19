@@ -32,19 +32,22 @@ By accessing or using Quadrant ID, you agree to comply with and be bound by thes
 4. **Prohibited Content**: You must not upload, share or sync content that:
    - contains malware, or is designed to damage a device, steal data or accounts, or act without the knowledge of the person who runs it;
    - infringes someone else's copyright or other rights, including paid or leaked mods shared without permission;
-   - is illegal, or sexualizes or exploits minors;
-   - is sexually explicit, or promotes hatred, violence or harassment;
+   - is illegal;
+   - sexualizes or exploits minors, whether real or fictional;
+   - shows a real person in a sexual way without their consent;
+   - promotes hatred, violence or harassment;
    - reveals someone else's personal information without their permission;
    - is not a Minecraft mod or modpack, or uses the service as general file storage.
-5. **Running Files From Other Users**: Mod files are programs that run on your computer. We check that an uploaded file is a valid `.jar`, but we do not scan it for malware. Install files only from people you trust. To the extent the law allows, you use them at your own risk.
-6. **Availability**: We may limit who can upload, and how much. An uploaded file can be deleted at any time by the accounts that uploaded it or by us. Keep your own copies.
+5. **Adult Content**: Content for adults, including sexually explicit mods, is allowed if it follows the rules above. You must be an adult where you live to upload, share or download it, and you must tell the people you share it with that it is for adults. We do not rate or filter User Content, so a modpack that someone shares with you can contain it.
+6. **Running Files From Other Users**: Mod files are programs that run on your computer. We check that an uploaded file is a valid `.jar`, but we do not scan it for malware. Install files only from people you trust. To the extent the law allows, you use them at your own risk.
+7. **Availability**: We may limit who can upload, and how much. An uploaded file can be deleted at any time by the accounts that uploaded it or by us. Keep your own copies.
 
 ### 6. Reporting Content
 
-1. **How to Report**: Anyone can report User Content that is illegal, infringes their rights or breaks these Terms by emailing help@usequadrant.dev. You do not need an account. Include the link, share code or file name, explain what is wrong with it, and tell us how to reach you. If you report a copyright infringement, also name the original work and state that you are its owner or may act for its owner.
+1. **How to Report**: Anyone can report User Content that is illegal, infringes their rights or breaks these Terms by emailing report@usequadrant.dev, or with the Report button on a shared modpack in the app. You do not need an account. Include the link, share code or file name, explain what is wrong with it, and tell us how to reach you. If you report a copyright infringement, also name the original work and state that you are its owner or may act for its owner.
 2. **What We Do**: A person reviews each report. We confirm that we received it and tell you what we decided.
-3. **Removal**: We may remove User Content, withdraw upload access, or suspend or terminate an account when content is illegal or breaks these Terms. We terminate accounts that repeatedly infringe the rights of others.
-4. **If Your Content Is Removed**: We tell you what we removed and why, unless the law prevents us. If you think we made a mistake, reply or email help@usequadrant.dev, and we will review the decision.
+3. **Removal**: We may remove User Content, block a file from being uploaded again, withdraw upload access, or suspend or terminate an account when content is illegal or breaks these Terms. We terminate accounts that repeatedly infringe the rights of others.
+4. **If Your Content Is Removed**: We tell you what we removed and why, unless the law prevents us. If you think we made a mistake, reply or email report@usequadrant.dev, and we will review the decision.
 
 ### 7. Termination
 

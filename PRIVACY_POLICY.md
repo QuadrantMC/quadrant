@@ -149,6 +149,11 @@ Some accounts can upload mod files (`.jar`) that aren't available on Modrinth or
 - **Downloading:** files are served from our file storage at `s3.usequadrant.dev`, through Cloudflare. They receive the IP address of whoever downloads a file, as with any download.
 - **What we check:** our server checks that a file is a valid `.jar` and matches its hash. We don't scan files for malware or review them before they become available. Administrators may examine a file after a report.
 - **Deleting:** you can delete your uploads at any time from your account page or the app. The file itself is deleted once no account has it uploaded. Copies that other people already downloaded are not affected.
+- **Banned files:** when an administrator bans a file, we delete it, notify the accounts that uploaded it, and keep its hash, its file name, the reason and the date, so that it can't be uploaded again. This record doesn't say who uploaded the file.
+
+### Reports
+
+The Report button on a shared modpack opens a draft in your own email app, addressed to [report@usequadrant.dev](mailto:report@usequadrant.dev). The draft names the modpack, its share code or Quadrant Sync ID, and links to the uploaded files in it. Nothing is sent until you send the email. We use your email address and what you write only to handle the report. We don't tell the person you report who you are, unless the law requires it.
 
 ## 6. Signing in to other apps with Quadrant ID
 
@@ -228,6 +233,8 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Usage statistics:** one record per installation, kept until you turn data collection off or delete it.
 - **Share codes:** kept until all uses are spent, the share is replaced, or the data it is linked to is deleted.
 - **Uploaded mod files:** kept until you delete them, an administrator removes them, or you delete your account. The file itself is deleted once no account has it uploaded, usually straight away and otherwise within hours.
+- **Banned files:** the record described in section 5 is kept until the ban is lifted. The file itself is not kept.
+- **Reports:** the emails are kept for as long as we need them to handle the report and any dispute about it.
 - **Connected GitHub and Discord accounts:** kept until you disconnect them or delete your account.
 - **Unfinished GitHub or Discord sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.
