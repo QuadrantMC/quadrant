@@ -238,6 +238,12 @@ describe("UnknownModUploads", () => {
       ),
     ).toBeInTheDocument();
     expect(uploadUnknownMod).not.toHaveBeenCalledWith("Pack", "B.jar", true);
+    expect(
+      within(await row("B.jar")).getByRole("button", { name: /^upload$/i }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: /upload all \(0\)/i }),
+    ).toBeDisabled();
   });
 
   it("allows one operation at a time", async () => {

@@ -243,12 +243,23 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
   const files = loaded?.unknown.files ?? [];
   const tooLarge = (file: UnknownModFile) =>
     loaded !== null && file.size > loaded.uploads.limits.max_file_size;
-  const actionable = (file: UnknownModFile) => {
+  const untried = (file: UnknownModFile) => {
     const kind = stateOf(file).kind;
     return file.blocker === null && (kind === "idle" || kind === "failed");
   };
+  // A file the user declined or a limit refused can still be tried again by
+  // hand, but Upload all leaves it alone.
+  const actionable = (file: UnknownModFile) => {
+    const state = stateOf(file);
+    return (
+      untried(file) ||
+      (file.blocker === null &&
+        state.kind === "blocked" &&
+        state.why.kind !== "alreadyInPack")
+    );
+  };
   const plainUploads = files.filter(
-    (file) => actionable(file) && file.matches.length === 0 && !tooLarge(file),
+    (file) => untried(file) && file.matches.length === 0 && !tooLarge(file),
   );
   const busy =
     batch !== null ||
