@@ -48,10 +48,13 @@ pub enum ErrorCode {
     UploadFileChanged,
     UploadBlockedBySize,
     UploadNotStored,
+    UploadOnModrinth,
+    UploadOnCurseforge,
+    UploadNotChecked,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 40] = [
+    pub const ALL: [ErrorCode; 43] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -92,6 +95,9 @@ impl ErrorCode {
         Self::UploadFileChanged,
         Self::UploadBlockedBySize,
         Self::UploadNotStored,
+        Self::UploadOnModrinth,
+        Self::UploadOnCurseforge,
+        Self::UploadNotChecked,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -136,6 +142,9 @@ impl ErrorCode {
             Self::UploadFileChanged => "errorUploadFileChanged",
             Self::UploadBlockedBySize => "errorUploadBlockedBySize",
             Self::UploadNotStored => "errorUploadNotStored",
+            Self::UploadOnModrinth => "errorUploadOnModrinth",
+            Self::UploadOnCurseforge => "errorUploadOnCurseforge",
+            Self::UploadNotChecked => "errorUploadNotChecked",
         }
     }
 

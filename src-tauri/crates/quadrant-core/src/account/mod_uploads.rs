@@ -96,7 +96,8 @@ pub struct UnknownModFile {
     pub size: u64,
     pub sha512: String,
     pub blocker: Option<UploadBlocker>,
-    /// Provider projects that publish this exact file, ready to register.
+    /// Public provider projects that hold this exact file, ready to register. A
+    /// file with any, or with `barred_on`, can't be uploaded.
     pub matches: Vec<InstalledMod>,
     /// Providers that publish this exact file too, but whose author doesn't
     /// let other apps download it, so it can't be registered from there.
@@ -185,6 +186,10 @@ fn name_in_pack(mods: &[InstalledMod], sha512: &str) -> Option<String> {
 /// The body of the server's own 413. Any other 413 comes from a proxy.
 const FILE_TOO_LARGE: &str = "The file is too large";
 
+/// The server's answer when a provider didn't say whether it publishes the file.
+const NOT_CHECKED: &str =
+    "Could not check whether this file is published elsewhere. Try again shortly.";
+
 /// The error a failed uploads request becomes. The server answers in plain
 /// text, and a status can mean more than one thing, so the body decides.
 fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
@@ -194,6 +199,8 @@ fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
         (400, _) => Some(ErrorCode::UploadRejected),
         (403, "Mod uploads are not enabled for this account") => Some(ErrorCode::UploadsNotEnabled),
         (403, "This file is banned from Quadrant") => Some(ErrorCode::UploadBanned),
+        (403, "This file is published on Modrinth") => Some(ErrorCode::UploadOnModrinth),
+        (403, "This file is published on CurseForge") => Some(ErrorCode::UploadOnCurseforge),
         (404, "Upload not found" | "File not found") => Some(ErrorCode::NotFound),
         // A server from before uploads answers its routes with a bare 404 too.
         (404, _) => Some(ErrorCode::UploadsUnavailable),
@@ -205,6 +212,8 @@ fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
         (413, _) => Some(ErrorCode::UploadBlockedBySize),
         // The bucket behind the server, not the server, failed.
         (502, "Could not store the file") => Some(ErrorCode::UploadNotStored),
+        // The server couldn't ask Modrinth or CurseForge about the file.
+        (503, NOT_CHECKED) => Some(ErrorCode::UploadNotChecked),
         // Only a client that didn't gzip its body gets this.
         (415, _) => Some(ErrorCode::UploadRejected),
         _ => ErrorCode::from_status(status),
@@ -1049,6 +1058,22 @@ mod tests {
                 "Too many requests. Try again later.",
                 "errorRateLimited",
             ),
+            (
+                403,
+                "This file is published on Modrinth",
+                "errorUploadOnModrinth",
+            ),
+            (
+                403,
+                "This file is published on CurseForge",
+                "errorUploadOnCurseforge",
+            ),
+            (
+                503,
+                "Could not check whether this file is published elsewhere. Try again shortly.",
+                "errorUploadNotChecked",
+            ),
+            (503, "<html>Service Unavailable</html>", "errorServer"),
             (502, "Could not store the file", "errorUploadNotStored"),
             (502, "<html>Bad Gateway</html>", "errorServer"),
             (

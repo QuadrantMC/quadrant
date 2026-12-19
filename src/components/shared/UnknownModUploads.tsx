@@ -58,14 +58,10 @@ function providerNames(sources: ModSource[]): string {
   return [...new Set(sources.map(providerName))].join(", ");
 }
 
-/** Why a published file shouldn't just be uploaded; null for any other file. */
-function describePublished(
-  file: UnknownModFile,
-  addableKey: string,
-  t: TFunction,
-) {
+/** Why a published file can't be uploaded; null for any other file. */
+function describePublished(file: UnknownModFile, t: TFunction) {
   if (file.matches.length > 0) {
-    return t(addableKey, {
+    return t("uploadPublishedOn", {
       providers: providerNames(file.matches.map((match) => match.source)),
     });
   }
@@ -139,8 +135,6 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
   } | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
   const [states, setStates] = useState<Record<string, FileState>>({});
-  const [confirmPublished, setConfirmPublished] =
-    useState<UnknownModFile | null>(null);
   const [batch, setBatch] = useState<{ current: number; total: number } | null>(
     null,
   );
@@ -378,7 +372,7 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
         {unknown.files.map((file) => {
           const state = stateOf(file);
           const offered = actionable(file);
-          const published = describePublished(file, "uploadPublishedOn", t);
+          const published = describePublished(file, t);
           return (
             <li
               key={file.file_name}
@@ -401,27 +395,18 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
                 )}
                 {offered &&
                   (isPublished(file) ? (
-                    <>
-                      {file.matches.map((match) => (
-                        <Button
-                          key={match.source + match.id}
-                          disabled={busy}
-                          onClick={() => addFromProvider(file, match)}
-                          className={primaryButton}
-                        >
-                          {t("uploadAddFrom", {
-                            provider: providerName(match.source),
-                          })}
-                        </Button>
-                      ))}
+                    file.matches.map((match) => (
                       <Button
+                        key={match.source + match.id}
                         disabled={busy}
-                        onClick={() => setConfirmPublished(file)}
-                        className={secondaryButton}
+                        onClick={() => addFromProvider(file, match)}
+                        className={primaryButton}
                       >
-                        {t("uploadAnyway")}
+                        {t("uploadAddFrom", {
+                          provider: providerName(match.source),
+                        })}
                       </Button>
-                    </>
+                    ))
                   ) : tooLarge(file) ? (
                     <Button
                       disabled={busy}
@@ -494,24 +479,6 @@ export default function UnknownModUploads({ modpack }: { modpack: string }) {
           );
         })}
       </ul>
-      <ConfirmDialog
-        open={confirmPublished !== null}
-        title={t("uploadAnywayTitle", {
-          name: confirmPublished?.file_name ?? "",
-        })}
-        message={
-          (confirmPublished &&
-            describePublished(confirmPublished, "uploadAnywayText", t)) ??
-          ""
-        }
-        confirmLabel={t("uploadAnyway")}
-        onCancel={() => setConfirmPublished(null)}
-        onConfirm={async () => {
-          if (confirmPublished) {
-            await upload(confirmPublished);
-          }
-        }}
-      />
       <ConfirmDialog
         open={asking !== undefined}
         title={t("uploadUseExistingTitle", { name: asking?.file_name ?? "" })}

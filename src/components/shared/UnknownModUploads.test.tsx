@@ -155,7 +155,7 @@ describe("UnknownModUploads", () => {
     );
   });
 
-  it("urges adding a published file from its provider, and asks before uploading it", async () => {
+  it("only offers adding a published file from its provider", async () => {
     const match = {
       id: "AANobbMI",
       source: ModSource.Modrinth,
@@ -171,32 +171,14 @@ describe("UnknownModUploads", () => {
     expect(
       within(sodium).getByText(/published on Modrinth/),
     ).toBeInTheDocument();
-    const addFrom = within(sodium).getByRole("button", {
-      name: /add from modrinth/i,
-    });
-    expect(addFrom.className).toContain("bg-blue-600");
-    const anyway = within(sodium).getByRole("button", {
-      name: /upload anyway/i,
-    });
-    expect(anyway.className).not.toContain("bg-blue-600");
-
-    await userEvent.click(anyway);
-    expect(uploadUnknownMod).not.toHaveBeenCalled();
-    await userEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", {
-        name: /upload anyway/i,
-      }),
-    );
-    await waitFor(() =>
-      expect(uploadUnknownMod).toHaveBeenCalledWith(
-        "Pack",
-        "sodium.jar",
-        false,
-      ),
-    );
+    expect(
+      within(sodium)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Add from Modrinth"]);
   });
 
-  it("leaves a published file it can't add out of Upload all, and asks before uploading it", async () => {
+  it("offers nothing for a published file its author doesn't let other apps download", async () => {
     listUnknownMods.mockResolvedValue(
       listing(
         jar("barred.jar", { barred_on: [ModSource.CurseForge] }),
@@ -210,19 +192,10 @@ describe("UnknownModUploads", () => {
     expect(
       within(barred).getByText(/published on CurseForge, but its author/),
     ).toBeInTheDocument();
-    expect(
-      within(barred).getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Upload anyway"]);
+    expect(within(barred).queryByRole("button")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /upload all \(1\)/i }),
     ).toBeEnabled();
-
-    await userEvent.click(within(barred).getByRole("button"));
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText(/only if you're allowed to share it/),
-    ).toBeInTheDocument();
-    expect(uploadUnknownMod).not.toHaveBeenCalled();
   });
 
   it("offers nothing more for a file once it was added from its provider", async () => {
