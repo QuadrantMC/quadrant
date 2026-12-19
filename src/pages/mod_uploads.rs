@@ -797,9 +797,16 @@ impl UnknownModUploads {
                 FileState::NeedsAgreement(_) => {
                     this.child(text(p.warning_text, t("uploadAwaitingAgreement")))
                 }
-                FileState::Blocked(why) => this.child(text(p.text_danger, describe_not_added(why))),
+                // A refreshed listing can name the same reason as the file's blocker, which the
+                // row already shows.
+                FileState::Blocked(why) if !matches!(action, RowAction::Blocked(_)) => {
+                    this.child(text(p.text_danger, describe_not_added(why)))
+                }
                 FileState::Failed(message) => this.child(text(p.text_danger, message.clone())),
-                FileState::Idle | FileState::Working | FileState::Added(_) => this,
+                FileState::Idle
+                | FileState::Working
+                | FileState::Added(_)
+                | FileState::Blocked(_) => this,
             })
             .into_any_element()
     }
