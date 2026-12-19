@@ -222,15 +222,21 @@ pub fn tokenize_mod_query(query: &str) -> Vec<String> {
 /// Whether every search token matches at least one searchable field of `item`
 /// (name, slug, description, or id). Deliberately skips `source` so queries
 /// like "mod" or "forge" don't match every Modrinth or CurseForge mod.
+/// An uploaded mod's id is its file's hash, which no one searches for.
 pub fn matches_mod_search(item: &Mod, tokens: &[String]) -> bool {
     if tokens.is_empty() {
         return true;
     }
+    let id = if item.source == ModSource::Quadrant {
+        String::new()
+    } else {
+        item.id.to_lowercase()
+    };
     let fields = [
         item.name.to_lowercase(),
         item.slug.to_lowercase(),
         item.description.to_lowercase(),
-        item.id.to_lowercase(),
+        id,
     ];
     tokens
         .iter()
@@ -1457,6 +1463,16 @@ mod tests {
         // Source names are not matched, so searching "mod" doesn't match every Modrinth mod.
         assert!(filtered_indices(&merged, "modrinth").is_empty());
         assert!(filtered_indices(&merged, "curseforge").is_empty());
+    }
+
+    #[test]
+    fn an_uploaded_mod_is_not_found_by_its_hash() {
+        let mut uploaded = card(&"ab12".repeat(32));
+        uploaded.name = "Custom.jar".into();
+        uploaded.source = ModSource::Quadrant;
+
+        assert!(!matches_mod_search(&uploaded, &tokenize_mod_query("ab12")));
+        assert!(matches_mod_search(&uploaded, &tokenize_mod_query("custom")));
     }
 
     #[test]
