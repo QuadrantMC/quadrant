@@ -6,17 +6,17 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, EventEmitter, FontWeight, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, ClickEvent, Context, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Disableable as _, Icon, WindowExt as _, dialog::DialogFooter, h_flex, v_flex,
 };
 use quadrant_core::{
     account::mod_uploads::{
-        LimitReason, ModUploads, UnknownModFile, UnknownModFiles, UploadBlocker, UploadLimits,
-        UploadOutcome,
+        LimitReason, ModUpload, ModUploads, UnknownModFile, UnknownModFiles, UploadBlocker,
+        UploadLimits, UploadOutcome,
     },
     models::{InstalledMod, ModSource},
 };
@@ -286,11 +286,23 @@ pub fn confirm(
     });
 }
 
+/// A file's adult content tag: what the user picked in this opening, else the
+/// tag of the account's earlier upload of the same file.
+fn nsfw_tag(file: &UnknownModFile, picked: &HashMap<String, bool>, uploads: &[ModUpload]) -> bool {
+    picked.get(&file.file_name).copied().unwrap_or_else(|| {
+        uploads
+            .iter()
+            .any(|upload| upload.sha512 == file.sha512 && upload.nsfw)
+    })
+}
+
 /// What can be done with one jar.
 #[derive(Clone, Debug)]
 enum FileAction {
     Upload {
         reference_existing: bool,
+        /// Tags the upload as adult content.
+        nsfw: bool,
     },
     /// Registers the provider's project that publishes this exact file.
     AddFrom(Box<InstalledMod>),
@@ -304,9 +316,12 @@ impl FileAction {
         file_name: String,
     ) -> anyhow::Result<FileState> {
         match self {
-            FileAction::Upload { reference_existing } => {
+            FileAction::Upload {
+                reference_existing,
+                nsfw,
+            } => {
                 let outcome = host
-                    .upload_unknown_mod(modpack, file_name, reference_existing)
+                    .upload_unknown_mod(modpack, file_name, reference_existing, nsfw)
                     .await?;
                 Ok(FileState::after(outcome))
             }
@@ -334,6 +349,8 @@ pub struct UnknownModUploads {
     /// have replaced stays.
     refresh_failed: Option<SharedString>,
     states: FileStates,
+    /// The adult content tags changed in this opening, by file name.
+    tags: HashMap<String, bool>,
     /// "Upload all" as it runs: the file it is at, from one, and how many.
     batch: Option<(usize, usize)>,
     /// Counts the panel's openings. Work started in an earlier one leaves
@@ -356,6 +373,7 @@ impl UnknownModUploads {
             listing: Loadable::Loading,
             refresh_failed: None,
             states: FileStates::default(),
+            tags: HashMap::new(),
             batch: None,
             opening: 0,
             asking: None,
@@ -386,6 +404,7 @@ impl UnknownModUploads {
         self.listing = Loadable::Loading;
         self.refresh_failed = None;
         self.states = FileStates::default();
+        self.tags.clear();
         self.batch = None;
         self.asking = None;
         self.listing_task = Task::ready(());
@@ -426,6 +445,26 @@ impl UnknownModUploads {
             });
         });
         cx.notify();
+    }
+
+    /// Whether a file is to be tagged as adult content.
+    fn is_nsfw(&self, file_name: &str) -> bool {
+        let Loadable::Ready(listing) = &self.listing else {
+            return false;
+        };
+        listing
+            .unknown
+            .files
+            .iter()
+            .find(|file| file.file_name == file_name)
+            .is_some_and(|file| nsfw_tag(file, &self.tags, &listing.uploads.files))
+    }
+
+    fn upload(&self, file_name: &str, reference_existing: bool) -> FileAction {
+        FileAction::Upload {
+            reference_existing,
+            nsfw: self.is_nsfw(file_name),
+        }
     }
 
     /// Starts `action` on one file and settles the state it leaves.
@@ -521,9 +560,7 @@ impl UnknownModUploads {
                 let task = this.update(cx, |this, cx| {
                     (this.opening == opening).then(|| {
                         this.batch = Some((index + 1, queue.len()));
-                        let action = FileAction::Upload {
-                            reference_existing: false,
-                        };
+                        let action = this.upload(file_name, false);
                         this.start(file_name.clone(), action, cx)
                     })
                 });
@@ -585,9 +622,7 @@ impl UnknownModUploads {
                 move |window, cx| {
                     panel.update(cx, |panel, cx| {
                         if panel.asking.take_if(|asked| *asked == file_name).is_some() {
-                            let action = FileAction::Upload {
-                                reference_existing: true,
-                            };
+                            let action = panel.upload(&file_name, true);
                             panel.run(file_name.clone(), action, window, cx);
                         }
                     })
@@ -622,9 +657,7 @@ impl UnknownModUploads {
             t("uploadAnyway"),
             move |window, cx| {
                 panel.update(cx, |panel, cx| {
-                    let action = FileAction::Upload {
-                        reference_existing: false,
-                    };
+                    let action = panel.upload(&file_name, false);
                     panel.run(file_name.clone(), action, window, cx);
                 });
             },
@@ -655,9 +688,7 @@ impl UnknownModUploads {
             let file_name = file.file_name.clone();
             button((id, index), tone, label, icon, cx)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let action = FileAction::Upload {
-                        reference_existing: false,
-                    };
+                    let action = this.upload(&file_name, false);
                     this.run(file_name.clone(), action, window, cx)
                 }))
                 .into_any_element()
@@ -720,6 +751,33 @@ impl UnknownModUploads {
         }
     }
 
+    fn render_tag(
+        &self,
+        index: usize,
+        file: &UnknownModFile,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let nsfw = self.is_nsfw(&file.file_name);
+        let busy = self.busy();
+        let file_name = file.file_name.clone();
+        h_flex()
+            .id(("nsfw-row", index))
+            .gap_2()
+            .items_center()
+            .text_sm()
+            .font_weight(FontWeight::NORMAL)
+            .cursor_pointer()
+            .when(busy, |this| this.opacity(0.5))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.busy() {
+                    this.tags.insert(file_name.clone(), !nsfw);
+                    cx.notify();
+                }
+            }))
+            .child(theme::checkbox(("nsfw", index), nsfw))
+            .child(t("uploadNsfw"))
+    }
+
     fn render_file(
         &self,
         index: usize,
@@ -731,6 +789,9 @@ impl UnknownModUploads {
         let state = self.states.get(&file.file_name);
         let action = row_action(file, limits);
         let buttons = self.render_buttons(index, file, &action, cx);
+        let taggable = self.states.offers_actions(file)
+            && file.size <= limits.max_file_size
+            && !matches!(action, RowAction::Blocked(_));
         let text = |color, text: SharedString| div().text_sm().text_color(color).child(text);
         let warning = |text: SharedString| {
             h_flex()
@@ -772,6 +833,9 @@ impl UnknownModUploads {
                     })
                     .children(buttons),
             )
+            .when(taggable, |this| {
+                this.child(self.render_tag(index, file, cx))
+            })
             .map(|this| match (state, &action) {
                 (FileState::Added(from), _) => this.child(text(
                     p.text_success,
@@ -871,7 +935,11 @@ impl Render for UnknownModUploads {
                     .bg(p.control)
                     .text_sm()
                     .child(Icon::new(MdIcon::InfoOutline).size_5().flex_shrink_0())
-                    .child(t("uploadPublicNotice")),
+                    .child(format!(
+                        "{} {}",
+                        t("uploadPublicNotice"),
+                        t("uploadNsfwNotice")
+                    )),
             )
             .when_some(self.refresh_failed.clone(), |this, message| {
                 this.child(div().text_sm().text_color(p.text_danger).child(message))
@@ -947,6 +1015,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_keeps_the_tag_of_its_earlier_upload_until_the_user_changes_it() {
+        let file = file("a.jar", 10, None, vec![]);
+        let mut earlier = upload();
+        earlier.sha512 = file.sha512.clone();
+        earlier.nsfw = true;
+        let picked = |tag| HashMap::from([("a.jar".to_string(), tag)]);
+        let none = HashMap::new();
+        assert!(!nsfw_tag(&file, &none, &[]));
+        assert!(!nsfw_tag(&file, &none, &[upload()]));
+        assert!(nsfw_tag(&file, &none, std::slice::from_ref(&earlier)));
+        assert!(!nsfw_tag(&file, &picked(false), &[earlier]));
+        assert!(nsfw_tag(&file, &picked(true), &[]));
+    }
+
     fn found(source: ModSource) -> InstalledMod {
         InstalledMod::minimal("p".into(), source, "https://cdn.modrinth.com/p.jar".into())
     }
@@ -958,6 +1041,7 @@ mod tests {
             size: 1,
             file_name: "a.jar".into(),
             created_at: "2026-12-01T10:00:00Z".into(),
+            nsfw: false,
             download_url: "https://api.usequadrant.dev/a.jar".into(),
         }
     }

@@ -78,6 +78,20 @@ impl UploadsSection {
         cx.notify();
     }
 
+    /// Opens an upload in the browser, through a link that needs no session.
+    fn download(&mut self, id: String, cx: &mut Context<Self>) {
+        let task =
+            Backend::global(cx).run(cx, |host| async move { host.mod_upload_link(id).await });
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            cx.update(|cx| match result {
+                Ok(link) => web::open_external(&link, cx),
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+            });
+        })
+        .detach();
+    }
+
     fn confirm_delete(&mut self, upload: &ModUpload, window: &mut Window, cx: &mut Context<Self>) {
         let section = cx.entity();
         let id = upload.id.clone();
@@ -93,13 +107,19 @@ impl UploadsSection {
     }
 }
 
-/// "3MB · 12/01/26, 10:00": an upload's size and when it was made.
+/// "3MB · 12/01/26, 10:00": an upload's size and when it was made, and its
+/// adult content tag.
 fn describe_upload(upload: &ModUpload) -> String {
     let created = chrono::DateTime::parse_from_rfc3339(&upload.created_at)
         .ok()
         .and_then(|date| format_date(date.timestamp_millis()))
         .unwrap_or_else(|| upload.created_at.clone());
-    format!("{} · {created}", format_size(upload.size))
+    let described = format!("{} · {created}", format_size(upload.size));
+    if upload.nsfw {
+        format!("{described} · {}", t("uploadNsfw"))
+    } else {
+        described
+    }
 }
 
 impl Render for UploadsSection {
@@ -122,7 +142,7 @@ impl Render for UploadsSection {
                     let deleting = self.deleting.contains(&upload.id);
                     let pressed = upload.clone();
                     let link = upload.download_url.clone();
-                    let download = upload.download_url.clone();
+                    let download = upload.id.clone();
                     h_flex()
                         .flex_wrap()
                         .items_center()
@@ -183,7 +203,9 @@ impl Render for UploadsSection {
                                         cx,
                                     )
                                     .h_9()
-                                    .on_click(move |_, _, cx| web::open_external(&download, cx)),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| this.download(download.clone(), cx),
+                                    )),
                                 )
                                 .child(
                                     theme::small_pill_button(
@@ -240,14 +262,20 @@ mod tests {
 
     #[test]
     fn an_upload_reads_as_its_size_and_date() {
-        let upload = ModUpload {
+        let mut upload = ModUpload {
             id: "1".into(),
             sha512: "h".into(),
             size: 3 << 20,
             file_name: "Mine.jar".into(),
             created_at: "not a date".into(),
+            nsfw: false,
             download_url: String::new(),
         };
         assert_eq!(describe_upload(&upload), "3MB · not a date");
+        upload.nsfw = true;
+        assert_eq!(
+            describe_upload(&upload),
+            "3MB · not a date · Adult content (NSFW)"
+        );
     }
 }

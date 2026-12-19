@@ -42,9 +42,9 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 log = "0.4"
 # Watches the Minecraft folder while the Apply page is shown.
 notify = "8"
-quadrant-core = { git = "https://github.com/QuadrantMC/quadrant", rev = "ab98432a72584a27691a789101f3ec791a8b9e8d" }
+quadrant-core = { git = "https://github.com/QuadrantMC/quadrant", rev = "a7c6f713c07e1c8776bdb3ea0aa5310bb4875809" }
 # `single-instance`: one running app per data folder, shared with Quadrant.
-quadrant-host = { git = "https://github.com/QuadrantMC/quadrant", rev = "ab98432a72584a27691a789101f3ec791a8b9e8d", features = ["single-instance"] }
+quadrant-host = { git = "https://github.com/QuadrantMC/quadrant", rev = "a7c6f713c07e1c8776bdb3ea0aa5310bb4875809", features = ["single-instance"] }
 # Already in the tree through quadrant-core; fetches remote images for `img(url)`.
 reqwest = { version = "0.13", default-features = false }
 serde_json = "1"
