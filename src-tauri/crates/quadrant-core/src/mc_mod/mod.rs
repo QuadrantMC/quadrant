@@ -1079,14 +1079,26 @@ const JAR_MARKERS: [&str; 7] = [
     "litemod.json",
 ];
 
-/// Whether the file at `path` is a jar: a zip archive whose central
-/// directory (zip64 included) parses completely inside the file and names a
-/// manifest, a mod loader's metadata file or a class. The server applies the
-/// same rule. Only the central directory is read, not the entries.
+/// Whether the file at `path` is a jar: a zip archive that starts with its
+/// first file, whose central directory (zip64 included) parses completely
+/// inside the file and names a manifest, a mod loader's metadata file or a
+/// class. The server applies the same rule. Only the first four bytes and
+/// the central directory are read, not the entries.
 pub(crate) fn is_jar(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
+    use std::io::{Read, Seek};
+
+    let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };
+    // The server refuses an archive with anything before its first file (a
+    // launcher script, for example), so it is refused here before it is sent.
+    let mut signature = [0; 4];
+    if file.read_exact(&mut signature).is_err() || signature != *b"PK\x03\x04" {
+        return false;
+    }
+    if file.rewind().is_err() {
+        return false;
+    }
     let Ok(archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
         return false;
     };

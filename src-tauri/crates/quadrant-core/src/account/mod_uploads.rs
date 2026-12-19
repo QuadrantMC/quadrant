@@ -1270,6 +1270,10 @@ mod tests {
         let mut signature_only = b"PK\x03\x04".to_vec();
         signature_only.extend([b'q'; 4096]);
         assert!(!is_jar_bytes(&signature_only));
+        // The server refuses a jar with anything before its first file.
+        let mut prefixed = b"#!/bin/sh\n".to_vec();
+        prefixed.extend(&real);
+        assert!(!is_jar_bytes(&prefixed));
     }
 
     #[tokio::test]
