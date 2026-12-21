@@ -97,7 +97,7 @@ jobs:
             # gpui-experimental is a pre-release.
             if [ "$CHANNEL" = gpui-experimental ]; then flags=(--prerelease); else flags=(--latest=false); fi
             GH_TOKEN="$1" gh release create "$TAG" --repo "$2" --target "$GITHUB_SHA" \
-              --title "Quadrant-Native v$VERSION" \
+              --title "Quadrant v$VERSION" \
               --notes "See the assets to download this version and install. Check out the [changelog on my blog](https://blog.mrquantumoff.dev)" \
               "${flags[@]}"
           }
@@ -183,6 +183,8 @@ jobs:
           defaults=
           if [ -z "$ETERNAL_API_TOKEN" ]; then defaults=--no-default-features; fi
           cargo build --release --locked $defaults --features updater
+          # quadrantmc, which the packages carry beside the app.
+          bash scripts/stage-sidecars.sh $defaults
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -190,8 +192,12 @@ jobs:
           # It downloads NSIS from a GitHub release.
           bash scripts/retry.sh cargo packager --release -f nsis
           mkdir -p dist
-          cp target/release/quadrant-native_*-setup.exe dist/
-          setup=$(cd dist && ls quadrant-native_*-setup.exe)
+          # Named as the Tauri app's were, which the store workflows expect.
+          for file in target/release/quadrant_next_*-setup.exe; do
+            name=$(basename "$file")
+            cp "$file" "dist/Quadrant_${name#quadrant_next_}"
+          done
+          setup=$(cd dist && ls Quadrant_*-setup.exe)
           echo "UPDATER=nsis=$setup" >> "$GITHUB_ENV"
 
       - name: Package (Linux)
@@ -210,12 +216,18 @@ jobs:
           fi
           chmod 0755 "$apprun"
           bash scripts/retry.sh cargo packager --release -f deb,appimage
-          # rpm versions and releases can't contain '-': 26.11.1-gpui-preview.1
-          # is version 26.11.1, release gpui_preview.1.
-          release="${VERSION#*-}"
-          cargo generate-rpm -s "version = \"${VERSION%%-*}\"" -s "release = \"${release//-/_}\""
+          # rpm versions can't contain '-'. As the Tauri app's rpm did, the
+          # pre-release follows a '~', which sorts before the release itself:
+          # 27.1.0-preview.8 is version 27.1.0~preview.8, release 1, so
+          # `rpm -U` upgrades the Tauri app's package and later ones in order.
+          cargo generate-rpm -s "version = \"${VERSION//-/\~}\"" -s 'release = "1"'
           mkdir -p dist
-          cp target/release/quadrant-native_*.deb target/release/quadrant-native_*.AppImage target/generate-rpm/quadrant-native-*.rpm dist/
+          # Named as the Tauri app's were, which the store workflows expect.
+          for file in target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage; do
+            name=$(basename "$file")
+            cp "$file" "dist/Quadrant_${name#quadrant_next_}"
+          done
+          cp target/generate-rpm/quadrant-*.rpm "dist/Quadrant-${VERSION}-1.$(uname -m).rpm"
           cd dist
           echo "UPDATER=appimage=$(ls *.AppImage) deb=$(ls *.deb) rpm=$(ls *.rpm)" >> "$GITHUB_ENV"
 
@@ -224,14 +236,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           bash scripts/retry.sh cargo packager --release -f app
-          app=target/release/Quadrant-Native.app
+          app=target/release/Quadrant.app
           codesign --force --deep --sign - "$app"
           mkdir -p dist dmg
           cp -R "$app" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Quadrant-Native -srcfolder dmg -ov -format UDZO "dist/Quadrant-Native_${VERSION}_aarch64.dmg"
-          tar -czf "dist/Quadrant-Native_${VERSION}_aarch64.app.tar.gz" -C target/release Quadrant-Native.app
-          echo "UPDATER=app=Quadrant-Native_${VERSION}_aarch64.app.tar.gz" >> "$GITHUB_ENV"
+          hdiutil create -volname Quadrant -srcfolder dmg -ov -format UDZO "dist/Quadrant_${VERSION}_aarch64.dmg"
+          tar -czf "dist/Quadrant_${VERSION}_aarch64.app.tar.gz" -C target/release Quadrant.app
+          echo "UPDATER=app=Quadrant_${VERSION}_aarch64.app.tar.gz" >> "$GITHUB_ENV"
 
       # Tauri's signer, with Quadrant's updater key: one secret signs both apps.
       - name: Sign the updater artifacts
