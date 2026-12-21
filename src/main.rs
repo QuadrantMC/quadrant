@@ -509,6 +509,9 @@ fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
         args.mode,
         args.urls.len()
     );
+    if let Err(error) = config::migrate_legacy_channel(&host) {
+        log::warn!("Couldn't move the old update channel setting: {error:#}");
+    }
     let prefs = Prefs::read(&host);
     let themes = color_theme::Themes::scan(&color_theme::folder(&host.options().data_dir));
     Ok((Backend::new(host, runtime), prefs, themes))
