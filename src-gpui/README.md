@@ -86,7 +86,7 @@ Settings' "Launch at login" registers the app the way the desktop app's autostar
 
 ## Taskbar progress
 
-An update download, an export and a modpack download show their progress on the app's taskbar button, as the desktop app's do. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant-native.desktop`, which KDE's task manager and GNOME's Dash to Dock read. macOS shows none yet: Tauri draws its own view into the dock tile, and this app doesn't. Screenshot and perf runs leave the taskbar alone.
+An update download, an export and a modpack download show their progress on the app's taskbar button, as the desktop app's do. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. macOS shows none yet: Tauri draws its own view into the dock tile, and this app doesn't. Screenshot and perf runs leave the taskbar alone.
 
 ## Updates
 
@@ -120,17 +120,18 @@ For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update serv
 ```sh
 cargo install cargo-packager --locked --version 0.11.8
 cargo build --release --locked --features updater
+bash scripts/stage-sidecars.sh               # builds quadrantmc, which every package carries
 cargo packager --release -f nsis             # Windows: per-user setup in target/release
 cargo packager --release -f deb,appimage     # Linux
-cargo generate-rpm -s 'version = "26.11.1"' -s 'release = "gpui_preview.1"'   # rpm versions and releases can't contain '-'
+cargo generate-rpm -s 'version = "27.1.0~preview.8"' -s 'release = "1"'   # rpm versions can't contain '-'; '~' as in the Tauri app's rpm
 cargo packager --release -f app              # macOS; native-release.yml signs it and makes the dmg
 ```
 
 If Scoop's NSIS sets `NSISDIR`, unset it for `cargo packager`, or makensis can't find cargo-packager's NSIS plugins.
 
-The icons in `packaging/icons` are Quadrant's (`src-tauri/icons`). `build.rs` embeds `icon.ico` and a version resource in the Windows exe, and gpui's window class loads it for the title bar and the taskbar. On Linux the Wayland app id is `quadrant-native`, the name of the packages' desktop file (`packaging/linux/quadrant-native.desktop`) and of the hicolor icons. Linux builds need `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config`. Build release packages on the oldest distribution you support: the binary needs at least the glibc it was built with (CI uses Ubuntu 24.04).
+The icons in `packaging/icons` are Quadrant's (`src-tauri/icons`). `build.rs` embeds `icon.ico` and a version resource in the Windows exe, and gpui's window class loads it for the title bar and the taskbar. The packages are Quadrant's: product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` and Linux package `quadrant`, as the Tauri app's were, so its updater installs this app over it (the same NSIS folder and uninstall entry, a package upgrade, the same `.app`). On Linux the Wayland app id is `quadrant_next`, the name of the packages' desktop file (`packaging/linux/quadrant_next.desktop`) and of the hicolor icons. The Tauri app's deb and rpm named it `Quadrant.desktop`, so an upgrade replaces that menu entry, and a launcher pinned to it needs pinning again. Linux builds need `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config`. Build release packages on the oldest distribution you support: the binary needs at least the glibc it was built with (CI uses Ubuntu 24.04).
 
-The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant-Native`, the install folder it offers next time.
+The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant`, the install folder it offers next time, which the Tauri app's setup wrote too. The setup also puts the install folder on the user's PATH for `quadrantmc`, as the Tauri app's did, and the uninstaller takes it off.
 
 ## Releasing
 
