@@ -10,7 +10,7 @@ Status: phase 2. Every page of the rail works: Apply (with Quadrant Share, and Q
 
 Rust 1.100 or newer, edition 2024.
 
-On Linux the app runs on Wayland only. GPUI's X11 backend is not compiled in, so an X11 session can't open the window.
+On Linux the app runs on Wayland and X11; both GPUI backends are compiled in, and GPUI picks the session's.
 
 ```sh
 cargo run              # debug build
