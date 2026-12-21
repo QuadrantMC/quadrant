@@ -8,7 +8,8 @@
 # checks nothing is left. The app runs against a sandbox, never real data.
 #
 # Needs cargo-packager and the Tauri CLI (`../node_modules`, after
-# `bun install` there). Refuses to run if Quadrant-Native is installed.
+# `bun install` there). Refuses to run if Quadrant is installed for this user:
+# the test installs into Quadrant's own folder, which the Tauri app's setup uses too.
 param(
     [int]$Port = 8765,
     [int]$TimeoutSeconds = 180,
@@ -32,9 +33,9 @@ if (-not $InChild) {
     }
     exit $code
 }
-$installDir = Join-Path $env:LOCALAPPDATA "Quadrant-Native"
-$uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant-Native"
-$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant-Native"
+$installDir = Join-Path $env:LOCALAPPDATA "Quadrant"
+$uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant"
+$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant"
 $tauri = Join-Path $repo "..\node_modules\.bin\tauri.exe"
 
 function Step([string]$Text) { Write-Host "== $Text" -ForegroundColor Cyan }
@@ -49,10 +50,14 @@ function WaitFor([scriptblock]$Condition, [string]$Text) {
         Start-Sleep -Milliseconds 500
     }
 }
-function Installed { Get-Process quadrant-native -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir\*" } }
-function FileVersion { (Get-Item (Join-Path $installDir "quadrant-native.exe")).VersionInfo.ProductVersion }
+function UserPathHas([string]$Dir) {
+    $path = [Environment]::GetEnvironmentVariable("Path", "User")
+    @(($path -split ";") | Where-Object { $_.Trim().TrimEnd("\") -ieq $Dir.TrimEnd("\") }).Count -gt 0
+}
+function Installed { Get-Process quadrant_next -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir\*" } }
+function FileVersion { (Get-Item (Join-Path $installDir "quadrant_next.exe")).VersionInfo.ProductVersion }
 
-if ((Test-Path $installDir) -or (Test-Path $uninstallKey)) { throw "Quadrant-Native is installed for this user; uninstall it first" }
+if ((Test-Path $installDir) -or (Test-Path $uninstallKey)) { throw "Quadrant is installed for this user; uninstall it first" }
 if (-not (Test-Path $tauri)) { throw "no Tauri CLI at $tauri; run bun install in the repository root" }
 $tauriApp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant" -ErrorAction SilentlyContinue
 $tauriExe = Get-Item (Join-Path $env:LOCALAPPDATA "Quadrant\quadrant_next.exe") -ErrorAction SilentlyContinue
@@ -77,16 +82,27 @@ $setups = @{}
 foreach ($version in $oldVersion, $newVersion) {
     $src = "$work\src-$version"
     New-Item -ItemType Directory $src | Out-Null
-    git -C $repo archive --format=tar HEAD | tar -x -C $src
+    # The whole repository: the app takes the shared crates from ../src-tauri.
+    git -C (Split-Path $repo) archive --format=tar HEAD | tar -x -C $src
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+    $tauriSrc = "$src\src-tauri"
+    $src = "$src\src-gpui"
     (Get-Content -Raw "$src\Cargo.toml").Replace("version = `"$oldVersion`"", "version = `"$version`"") |
         Set-Content -NoNewline "$src\Cargo.toml"
     cargo build --features updater --manifest-path "$src\Cargo.toml"
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    # What scripts/stage-sidecars.sh stages for a release: quadrantmc for
+    # external-binaries, and user-path.ps1 beside the main binary.
+    cargo build -p quadrant-cli --manifest-path "$tauriSrc\Cargo.toml"
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    $triple = ((rustc -vV) | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
+    New-Item -ItemType Directory -Force "$src\target\sidecars" | Out-Null
+    Copy-Item "$work\target\debug\quadrantmc.exe" "$src\target\sidecars\quadrantmc-$triple.exe"
+    Copy-Item "$tauriSrc\windows\user-path.ps1" "$work\target\debug\user-path.ps1"
     Push-Location $src
     cargo packager -f nsis --binaries-dir "$work\target\debug" --out-dir "$work\out-$version"
     Pop-Location
-    $setup = "$work\out-$version\quadrant-native_${version}_x64-setup.exe"
+    $setup = "$work\out-$version\quadrant_next_${version}_x64-setup.exe"
     Check (Test-Path $setup) "built $setup"
     $setups[$version] = Copy-Item $setup "$work\$version-setup.exe" -PassThru
 }
@@ -111,8 +127,8 @@ $bytes[$bytes.Length - 100] = $bytes[$bytes.Length - 100] -bxor 0xFF
 # The update server's answer for a release, as the API serves it.
 function Publish([string]$Version, [string]$File, [string]$Signature) {
     $release = [ordered]@{
-        product = "quadrant-native"; version = $Version; pub_date = (Get-Date).ToString("o")
-        arch = "x86_64"; platform = "windows"; platform_variation = "nsis"; branch = "gpui-preview"; public = $true
+        product = "quadrant"; version = $Version; pub_date = (Get-Date).ToString("o")
+        arch = "x86_64"; platform = "windows"; platform_variation = "nsis"; branch = "preview"; public = $true
         url = "http://localhost:$Port/files/$File"; signature = $Signature.Trim()
     }
     $release | ConvertTo-Json | Set-Content "$work\site\release.json"
@@ -127,7 +143,7 @@ $server = Start-Job -ArgumentList "$work\site", $Port -ScriptBlock {
         $context = $listener.GetContext()
         $path = $context.Request.Url.AbsolutePath
         "$($context.Request.HttpMethod) $($context.Request.Url.PathAndQuery)"
-        $file = if ($path -like "/api/any/quadrant-native/updates/*") { "$root\release.json" } else { Join-Path $root $path.TrimStart("/") }
+        $file = if ($path -like "/api/any/quadrant/updates/*") { "$root\release.json" } else { Join-Path $root $path.TrimStart("/") }
         if (Test-Path $file -PathType Leaf) {
             $body = [IO.File]::ReadAllBytes($file)
             $context.Response.ContentLength64 = $body.Length
@@ -144,12 +160,13 @@ try {
     Start-Process $setups[$oldVersion].FullName -ArgumentList "/S" -Wait
     Check ((FileVersion) -eq $oldVersion) "installed exe is $oldVersion"
     Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $oldVersion) "uninstall entry says $oldVersion"
-    Check (Test-Path "$startMenu\Quadrant-Native.lnk") "Start menu shortcut exists"
+    Check (Test-Path "$startMenu\Quadrant.lnk") "Start menu shortcut exists"
+    Check (UserPathHas $installDir) "install folder is on the user's PATH"
 
     & "$repo\scripts\sandbox.ps1" -Root "$work\sandbox" | Out-Null
-    # A Quadrant-Native channel, or the update check offers to switch to Quadrant.
+    # Quadrant's channel, which is this app's.
     $config = Get-Content -Raw "$work\sandbox\data\config.json" | ConvertFrom-Json
-    $config | Add-Member -Force channel "gpui-preview"
+    $config | Add-Member -Force channel "preview"
     $config | ConvertTo-Json -Depth 10 | Set-Content "$work\sandbox\data\config.json"
     $env:QUADRANT_GPUI_DATA_DIR = "$work\sandbox\data"
     $env:QUADRANT_GPUI_MC_FOLDER = "$work\sandbox\mc"
@@ -159,7 +176,7 @@ try {
     $env:QUADRANT_NATIVE_BACKGROUND = "1"
     # A startup error goes to the log, never to a dialog on the desktop.
     $env:QUADRANT_NATIVE_NO_DIALOG = "1"
-    $exe = Join-Path $installDir "quadrant-native.exe"
+    $exe = Join-Path $installDir "quadrant_next.exe"
 
     Add-Type -Namespace E2E -Name Win32 -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -181,7 +198,7 @@ try {
     Step "updating $oldVersion to $newVersion"
     Publish $newVersion "good-setup.exe" $signature
     $app = Run "update.log"
-    WaitFor { LogHas "update.log" "Quadrant-Native $newVersion is downloaded and its signature checks out" } "the verified download"
+    WaitFor { LogHas "update.log" "Quadrant $newVersion is downloaded and its signature checks out" } "the verified download"
     Check $true "found, downloaded and verified $newVersion"
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $ui = [System.Windows.Automation.AutomationElement]
@@ -214,30 +231,31 @@ try {
         WaitFor { LogHas $case.Log "Update failed" } "the refusal"
         Start-Sleep -Seconds 2
         $log = Get-Content -Raw "$work\$($case.Log)"
-        Check ($log -like "*Downloading Quadrant-Native $nextVersion*") "downloaded the $($case.Name)"
+        Check ($log -like "*Downloading Quadrant $nextVersion*") "downloaded the $($case.Name)"
         Check ($log -like "*signature doesn't match*" -and $log -notlike "*checks out*") "refused it: $(($log -split "`n" | Select-String 'Update failed').Line.Trim())"
         Check ((FileVersion) -eq $newVersion) "still $newVersion installed"
         $app | Stop-Process -Force
         WaitFor { $app.HasExited } "the app to stop"
     }
 } finally {
-    Get-Process quadrant-native -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir\*" } | Stop-Process -Force
+    Get-Process quadrant_next -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir\*" } | Stop-Process -Force
     Step "update server requests"
     Receive-Job $server | ForEach-Object { "  $_" }
     Stop-Job $server; Remove-Job $server
     if (Test-Path "$installDir\uninstall.exe") {
         Step "uninstalling"
         Start-Process "$installDir\uninstall.exe" -ArgumentList "/S" -Wait
-        WaitFor { -not (Test-Path "$installDir\quadrant-native.exe") } "the uninstaller"
+        WaitFor { -not (Test-Path "$installDir\quadrant_next.exe") } "the uninstaller"
         Start-Sleep -Seconds 2
     }
 }
 Check (-not (Test-Path $installDir)) "install folder removed"
 Check (-not (Test-Path $uninstallKey)) "uninstall entry removed"
 Check (-not (Test-Path $startMenu)) "Start menu folder removed"
+Check (-not (UserPathHas $installDir)) "install folder is off the user's PATH"
 # cargo-packager's uninstaller, like Tauri's, keeps the install folder it
 # offers on the next install. Nothing else may be left there.
-$productKey = "HKCU:\Software\MrQuantumOFF (Demir Yerli)\Quadrant-Native"
+$productKey = "HKCU:\Software\MrQuantumOFF (Demir Yerli)\Quadrant"
 if (Test-Path $productKey) {
     $values = (Get-Item $productKey).Property
     Check (@($values).Count -eq 1 -and $values[0] -eq "(default)") "only the remembered install folder is left in $productKey"
