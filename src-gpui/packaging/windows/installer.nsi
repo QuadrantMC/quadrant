@@ -7,6 +7,9 @@
 ;   folder, where quadrantmc lands, goes on the per-user PATH, and off it on
 ;   uninstall. user-path.ps1 is staged beside the main binary by
 ;   scripts/stage-sidecars.sh.
+; - The Start Menu shortcut is `Programs\${PRODUCTNAME}.lnk`, where the Tauri
+;   app's setup puts it, without a folder or the page that picks one: another
+;   place would leave the Tauri app's shortcut behind as a second entry.
 ; - `/UPDATE`, which Tauri's updater passes, refreshes only the shortcuts
 ;   that exist, as Tauri's template does, and the install removes the Tauri
 ;   app's leftover `_up_` resources folder.
@@ -325,15 +328,10 @@ FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_DIRECTORY
 
-; 6. Start menu shortcut page
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-Var AppStartMenuFolder
-!insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
-
-; 7. Installation page
+; 6. Installation page
 !insertmacro MUI_PAGE_INSTFILES
 
-; 8. Finish page
+; 7. Finish page
 ;
 ; Don't auto jump to finish page after installation page,
 ; because the installation page has useful info that can be used debug any issues with the installer.
@@ -560,16 +558,12 @@ Section Install
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "EstimatedSize" "${ESTIMATEDSIZE}"
 
-  ; Create start menu shortcut (GUI)
-  !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
-    Call CreateStartMenuShortcut
-  !insertmacro MUI_STARTMENU_WRITE_END
-
   ; Create shortcuts for silent and passive installers, which
   ; can be disabled by passing `/NS` flag
   ; GUI installer has buttons for users to control creating them
   IfSilent check_ns_flag 0
   ${IfThen} $PassiveMode == 1 ${|} Goto check_ns_flag ${|}
+  Call CreateStartMenuShortcut
   Goto shortcuts_done
   check_ns_flag:
     ${GetOptions} $CMDLINE "/NS" $R0
@@ -580,7 +574,9 @@ Section Install
       ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
         Call CreateDesktopShortcut
       ${EndIf}
-      Call CreateStartMenuShortcut
+      ${If} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+        Call CreateStartMenuShortcut
+      ${EndIf}
       Goto shortcuts_done
     create_shortcuts:
       Call CreateDesktopShortcut
@@ -659,9 +655,7 @@ Section Uninstall
   RMDir "$INSTDIR"
 
   ; Remove start menu shortcut
-  !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
-  Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
-  RMDir "$SMPROGRAMS\$AppStartMenuFolder"
+  Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
 
   ; Remove desktop shortcuts
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
@@ -708,7 +702,6 @@ Function CreateDesktopShortcut
 FunctionEnd
 
 Function CreateStartMenuShortcut
-  CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-  CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  ApplicationID::Set "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
+  CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ApplicationID::Set "$SMPROGRAMS\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
 FunctionEnd

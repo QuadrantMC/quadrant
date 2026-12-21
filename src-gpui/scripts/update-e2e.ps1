@@ -35,7 +35,7 @@ if (-not $InChild) {
 }
 $installDir = Join-Path $env:LOCALAPPDATA "Quadrant"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant"
-$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant"
+$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant.lnk"
 $tauri = Join-Path $repo "..\node_modules\.bin\tauri.exe"
 
 function Step([string]$Text) { Write-Host "== $Text" -ForegroundColor Cyan }
@@ -160,7 +160,7 @@ try {
     Start-Process $setups[$oldVersion].FullName -ArgumentList "/S" -Wait
     Check ((FileVersion) -eq $oldVersion) "installed exe is $oldVersion"
     Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $oldVersion) "uninstall entry says $oldVersion"
-    Check (Test-Path "$startMenu\Quadrant.lnk") "Start menu shortcut exists"
+    Check (Test-Path $startMenu) "Start menu shortcut exists"
     Check (UserPathHas $installDir) "install folder is on the user's PATH"
 
     & "$repo\scripts\sandbox.ps1" -Root "$work\sandbox" | Out-Null
@@ -251,7 +251,7 @@ try {
 }
 Check (-not (Test-Path $installDir)) "install folder removed"
 Check (-not (Test-Path $uninstallKey)) "uninstall entry removed"
-Check (-not (Test-Path $startMenu)) "Start menu folder removed"
+Check (-not (Test-Path $startMenu)) "Start menu shortcut removed"
 Check (-not (UserPathHas $installDir)) "install folder is off the user's PATH"
 # cargo-packager's uninstaller, like Tauri's, keeps the install folder it
 # offers on the next install. Nothing else may be left there.
