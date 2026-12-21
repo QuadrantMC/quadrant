@@ -16,6 +16,7 @@ use super::stats::Tick;
 
 #[derive(Default)]
 struct Recorder {
+    #[cfg_attr(not(windows), expect(dead_code))]
     recording: bool,
     ticks: Vec<Tick>,
     /// Set by `frame_drawn` during the current tick.
@@ -28,6 +29,7 @@ struct Recorder {
     input_messages: u32,
     /// Where the last real mouse move put the pointer. Windows repeats a move
     /// at the same spot when the window changes under a still pointer.
+    #[cfg_attr(not(windows), expect(dead_code))]
     last_pointer: Option<isize>,
     /// The machine's and this process's CPU time when recording started.
     started: Option<CpuTimes>,
@@ -119,6 +121,7 @@ pub fn stop() -> Recording {
     })
 }
 
+#[cfg_attr(not(windows), expect(dead_code))]
 fn begin_tick() -> Instant {
     RECORDER.with_borrow_mut(|recorder| {
         if mem::take(&mut recorder.drew) && recorder.recording {
@@ -129,6 +132,7 @@ fn begin_tick() -> Instant {
     Instant::now()
 }
 
+#[cfg_attr(not(windows), expect(dead_code))]
 fn end_tick(start: Instant) {
     let end = Instant::now();
     RECORDER.with_borrow_mut(|recorder| {
@@ -146,6 +150,7 @@ fn end_tick(start: Instant) {
 }
 
 /// Counts a real input message; `pointer` is a mouse move's position.
+#[cfg_attr(not(windows), expect(dead_code))]
 fn count_input(pointer: Option<isize>) {
     RECORDER.with_borrow_mut(|recorder| {
         if let Some(pointer) = pointer

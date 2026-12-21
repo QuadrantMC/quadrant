@@ -42,6 +42,17 @@ pub fn rem() -> gpui::Pixels {
     px(FONT_SIZE * UI_SCALE.load(Ordering::Relaxed) as f32 / 100.)
 }
 
+/// The current UI scale factor (`1.0` at 100%).
+pub fn ui_scale_factor() -> f32 {
+    UI_SCALE.load(Ordering::Relaxed) as f32 / 100.
+}
+
+/// A dialog width that scales with the UI scale and stays inside the viewport.
+pub fn dialog_width(window: &Window) -> gpui::Pixels {
+    let rem = window.rem_size();
+    (rems(35.) * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
+}
+
 /// Scales the whole UI, as the desktop app's `applyUiScale` sets the root
 /// font size every rem derives from. gpui-component's `Root` makes the
 /// theme's font size the window's rem size.
@@ -445,7 +456,7 @@ pub fn badge(label: impl Into<SharedString>, icon: MdIcon) -> impl IntoElement {
         .rounded_full()
         .bg(palette().control)
         .text_color(palette().text_badge)
-        .text_size(px(11.))
+        .text_size(rems(11. / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD)
         .child(Icon::new(icon).size_3())
         .child(label.into())
@@ -477,12 +488,14 @@ pub fn panel_button(
 pub fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
     div()
         .id("page-title")
+        .min_w_0()
         .px_4()
         .py_1p5()
         .rounded_full()
         .bg(palette().control)
         .text_lg()
         .font_weight(FontWeight::EXTRA_BOLD)
+        .truncate()
         .child(title.into())
 }
 
@@ -599,7 +612,7 @@ pub fn option_pill(
             gpui_component::h_flex()
                 .gap_1p5()
                 .items_center()
-                .text_size(px(13.))
+                .text_size(rems(13. / FONT_SIZE))
                 .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
                 .child(label.into()),
         )
@@ -630,7 +643,7 @@ pub fn option_chip(
             gpui_component::h_flex()
                 .gap_1p5()
                 .items_center()
-                .text_size(px(13.))
+                .text_size(rems(13. / FONT_SIZE))
                 .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
                 .child(label.into()),
         )
@@ -648,13 +661,15 @@ pub fn source_toggle(
     let base = div()
         .id(id)
         .flex_1()
-        .h(rems(2.625))
+        .min_w_0()
+        .min_h(rems(2.625))
+        .px_2()
         .flex()
         .items_center()
         .justify_center()
         .gap_2()
         .rounded_full()
-        .text_size(px(13.5))
+        .text_size(rems(13.5 / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD);
     let p = palette();
     let styled = if disabled {
@@ -684,7 +699,7 @@ pub fn source_toggle(
 pub fn filter_label(label: impl Into<SharedString>) -> impl IntoElement {
     div()
         .mb_2p5()
-        .text_size(px(13.))
+        .text_size(rems(13. / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD)
         .text_color(palette().text_muted)
         .child(label.into())
@@ -745,7 +760,7 @@ pub fn warning_note(text: impl Into<SharedString>) -> impl IntoElement {
         .border_color(palette().warning_border)
         .bg(palette().warning_fill)
         .text_color(palette().warning_text)
-        .text_size(px(11.5))
+        .text_size(rems(11.5 / FONT_SIZE))
         .child(text.into())
 }
 
@@ -779,7 +794,7 @@ fn meta_pill(fill: Rgba, text: Rgba) -> gpui::Div {
         .rounded_full()
         .bg(fill)
         .text_color(text)
-        .text_size(px(11.))
+        .text_size(rems(11. / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD)
 }
 
@@ -948,19 +963,36 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
     } else {
         (p.primary, p.on_accent)
     };
-    div().w_full().rounded_full().bg(p.control).child(
-        div()
-            .w(gpui::relative(percent as f32 / 100.))
-            .p_0p5()
-            .rounded_full()
-            .bg(fill)
-            .text_color(label)
-            .text_xs()
-            .line_height(rems(0.75))
-            .font_weight(FontWeight::MEDIUM)
-            .text_center()
-            .child(format!("{percent}%")),
-    )
+    div()
+        .relative()
+        .w_full()
+        .min_h(rems(1.1))
+        .rounded_full()
+        .bg(p.control)
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(gpui::relative(percent as f32 / 100.))
+                .rounded_full()
+                .bg(fill),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .p_0p5()
+                .text_color(label)
+                .text_xs()
+                .line_height(rems(0.85))
+                .font_weight(FontWeight::MEDIUM)
+                .text_center()
+                .whitespace_nowrap()
+                .child(format!("{percent}%")),
+        )
 }
 
 /// `CircularProgress.tsx`, the desktop app's only spinner: a `border-8`
@@ -1131,7 +1163,7 @@ fn tinted_badge(
         .rounded_full()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(11.))
+        .text_size(rems(11. / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD)
         .child(Icon::new(icon).size_3())
         .child(label.into())

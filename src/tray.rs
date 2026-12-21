@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
-use gpui::{App, AsyncApp, Global, QuitMode, Window, WindowHandle};
+use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowHandle};
 use gpui_component::Root;
 
 /// The desktop app's tray menu items, untranslated there too.
@@ -33,7 +33,7 @@ pub enum Command {
 }
 
 /// Opens a new main window, for Linux, where hiding closes it.
-type Reopen = Rc<dyn Fn(&mut App) -> Result<WindowHandle<Root>>>;
+type Reopen = Rc<dyn Fn(&mut App) -> Task<Result<WindowHandle<Root>>>>;
 
 /// The tray and the window it shows and hides.
 struct Tray {
@@ -49,34 +49,36 @@ struct Tray {
 impl Global for Tray {}
 
 /// Puts the icon in the tray, so closing `window` hides it from now on.
-/// When there is no tray to put it in, closing quits as before.
+/// When `window` is `None` (Linux `--autostart`), the app starts hidden in the
+/// tray without flashing a window. Returns whether a tray was installed.
 pub fn install(
-    window: WindowHandle<Root>,
-    reopen: impl Fn(&mut App) -> Result<WindowHandle<Root>> + 'static,
+    window: Option<WindowHandle<Root>>,
+    reopen: impl Fn(&mut App) -> Task<Result<WindowHandle<Root>>> + 'static,
     cx: &mut App,
-) {
+) -> bool {
     let (commands, mut received) = futures::channel::mpsc::unbounded();
     let icon = match platform::spawn(commands) {
         Ok(icon) => icon,
         Err(error) => {
             log::warn!("No tray icon, so closing the window quits: {error:#}");
-            return;
+            return false;
         }
     };
     // The app outlives a window closed to the tray on Linux.
     cx.set_quit_mode(QuitMode::Explicit);
     cx.set_global(Tray {
         _icon: icon,
-        window: Some(window),
-        hidden: false,
+        hidden: window.is_none(),
+        window,
         reopen: Rc::new(reopen),
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(command) = received.next().await {
-            cx.update(|cx| run(command, cx));
+            run(command, cx).await;
         }
     })
     .detach();
+    true
 }
 
 /// Makes the platform's close (Alt+F4, the taskbar, the macOS close button,
@@ -126,34 +128,48 @@ pub fn start_hidden(window: WindowHandle<Root>, cx: &mut App) {
     }
 }
 
+/// Brings the window back when the OS asks to reopen the app (e.g. clicking
+/// the macOS Dock icon while hidden in the tray).
+pub fn reopen_from_os(cx: &mut App) {
+    if cx.has_global::<Tray>() {
+        cx.spawn(async move |cx: &mut AsyncApp| show(cx).await)
+            .detach();
+    }
+}
+
 /// Brings the main window back for a second launch or a link, as the
 /// desktop app's single-instance handler does: out of the tray, restored,
 /// centred and in front. `window` is the one `main` opened, which is the
 /// main window for good when there is no tray. `None` if it couldn't be
 /// opened again.
-pub fn reveal(window: WindowHandle<Root>, cx: &mut App) -> Option<WindowHandle<Root>> {
-    let window = if cx.has_global::<Tray>() {
-        show(cx);
-        cx.global::<Tray>().window?
+pub async fn reveal(
+    window: Option<WindowHandle<Root>>,
+    cx: &mut AsyncApp,
+) -> Option<WindowHandle<Root>> {
+    let has_tray = cx.update(|cx| cx.has_global::<Tray>());
+    let window = if has_tray {
+        show(cx).await;
+        cx.update(|cx| cx.global::<Tray>().window)?
     } else {
-        let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
+        let window = window?;
+        let _ = cx.update(|cx| window.update(cx, |_, window, cx| platform::show(window, cx)));
         window
     };
-    let _ = window.update(cx, |_, window, _| platform::center(window));
+    let _ = cx.update(|cx| window.update(cx, |_, window, _| platform::center(window)));
     Some(window)
 }
 
-fn run(command: Command, cx: &mut App) {
-    let hidden = cx.global::<Tray>().hidden;
+async fn run(command: Command, cx: &mut AsyncApp) {
+    let hidden = cx.update(|cx| cx.global::<Tray>().hidden);
     match command {
-        Command::Quit => cx.quit(),
-        Command::Show => show(cx),
-        Command::Toggle if hidden => show(cx),
-        Command::Toggle => {
+        Command::Quit => cx.update(|cx| cx.quit()),
+        Command::Show => show(cx).await,
+        Command::Toggle if hidden => show(cx).await,
+        Command::Toggle => cx.update(|cx| {
             if let Some(window) = cx.global::<Tray>().window {
                 let _ = window.update(cx, |_, window, cx| hide(window, cx));
             }
-        }
+        }),
     }
 }
 
@@ -180,26 +196,35 @@ fn forget_window(cx: &mut App) {
 #[cfg(not(target_os = "linux"))]
 fn forget_window(_: &mut App) {}
 
-fn show(cx: &mut App) {
+async fn show(cx: &mut AsyncApp) {
     #[cfg(target_os = "linux")]
-    if cx.global::<Tray>().window.is_none() {
-        let reopen = cx.global::<Tray>().reopen.clone();
-        match reopen(cx) {
-            Ok(window) => {
-                watch_close(window, cx);
-                cx.global_mut::<Tray>().window = Some(window);
-            }
-            Err(error) => {
-                log::error!("Failed to open the window again: {error:#}");
-                return;
+    {
+        let open = cx.update(|cx| {
+            cx.global::<Tray>()
+                .window
+                .is_none()
+                .then(|| (cx.global::<Tray>().reopen.clone())(cx))
+        });
+        if let Some(open) = open {
+            match open.await {
+                Ok(window) => cx.update(|cx| {
+                    watch_close(window, cx);
+                    cx.global_mut::<Tray>().window = Some(window);
+                }),
+                Err(error) => {
+                    log::error!("Failed to open the window again: {error:#}");
+                    return;
+                }
             }
         }
     }
-    let Some(window) = cx.global::<Tray>().window else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
-    cx.global_mut::<Tray>().hidden = false;
+    cx.update(|cx| {
+        let Some(window) = cx.global::<Tray>().window else {
+            return;
+        };
+        let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
+        cx.global_mut::<Tray>().hidden = false;
+    });
 }
 
 /// The app's icon as straight RGBA rows.

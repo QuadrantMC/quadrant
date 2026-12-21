@@ -263,23 +263,25 @@ impl AccountPage {
                 .p_2()
                 .rounded(theme::radius_card())
                 .bg(theme::palette().surface)
-                .flex()
-                .justify_center()
+                .text_center()
                 .font_weight(FontWeight::BOLD)
                 .child(format!("{}: {value}", t(label)))
         };
         v_flex()
             .w_full()
+            .px_4()
             .items_center()
             .child(
                 div()
                     .text_2xl()
+                    .text_center()
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child(t_with("hello", &[("name", &info.name)])),
             )
             .child(
                 v_flex()
-                    .w(relative(0.5))
+                    .w_full()
+                    .max_w(rems(32.))
                     .children(
                         account_lines(info)
                             .into_iter()
@@ -287,22 +289,22 @@ impl AccountPage {
                     )
                     .when(self.offers_uploads(info, cx), |this| {
                         this.child(
-                            theme::pill_button(
+                            theme::block_button(
                                 "manage-uploads",
                                 Tone::Inset,
                                 t("uploadedModsManage"),
                                 Some(MdIcon::CloudUpload),
-                                cx,
                             )
                             .debug_selector(|| "manage-uploads".into())
-                            .w_full()
                             .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                         )
                     }),
             )
             .child(
                 h_flex()
-                    .w(relative(0.75))
+                    .w_full()
+                    .max_w(rems(42.))
+                    .flex_wrap()
                     .mt_4()
                     .gap_4()
                     .child(
@@ -326,7 +328,9 @@ impl AccountPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         v_flex()
-            .w(relative(0.75))
+            .w_full()
+            .max_w(rems(42.))
+            .px_4()
             .child(
                 div()
                     .my_4()
@@ -344,6 +348,7 @@ impl AccountPage {
             .child(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap_4()
                     .child(
                         theme::pill_button(
@@ -359,15 +364,12 @@ impl AccountPage {
                         .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                     )
                     .child(
-                        theme::pill_button(
-                            "register",
-                            Tone::Neutral,
-                            t("dontHaveAccount"),
-                            None,
-                            cx,
-                        )
-                        .flex_1()
-                        .on_click(|_, _, cx| cx.open_url(REGISTER_URL)),
+                        theme::block_button("register", Tone::Neutral, t("dontHaveAccount"), None)
+                            .flex_1()
+                            .min_w(rems(16.))
+                            .min_h_10()
+                            .px_4()
+                            .on_click(|_, _, cx| cx.open_url(REGISTER_URL)),
                     ),
             )
             .child(
@@ -438,11 +440,21 @@ impl AccountPage {
                 self.render_signed_out(warning, cx).into_any_element()
             }
         };
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .child(body)
+        div().size_full().child(
+            div()
+                .id("account-page")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_h_full()
+                        .py_4()
+                        .items_center()
+                        .justify_center()
+                        .child(body),
+                ),
+        )
     }
 }
 

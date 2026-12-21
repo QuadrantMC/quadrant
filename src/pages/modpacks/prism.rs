@@ -322,7 +322,7 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
                         .w_full()
                         .gap_2()
                         .items_center()
-                        .child(instance.name.clone())
+                        .child(div().flex_1().min_w_0().child(instance.name.clone()))
                         .when(is_linked(instance, modpack), |row| {
                             row.child(Icon::new(MdIcon::Check).size_5().ml_auto().flex_none())
                         }),

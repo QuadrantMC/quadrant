@@ -876,7 +876,7 @@ impl SearchPage {
             .gap_2p5()
             .items_center()
             .child(
-                div().flex_1().child(
+                div().flex_1().min_w_0().child(
                     Input::new(&self.query)
                         .appearance(false)
                         .prefix(
@@ -909,16 +909,19 @@ impl SearchPage {
             .pb_3()
             .child(
                 h_flex()
+                    .min_w_0()
                     .gap_2()
                     .items_center()
                     .child(
                         Icon::new(MdIcon::FilterAlt)
+                            .flex_none()
                             .size(rems(1.125))
                             .text_color(theme::palette().text_badge),
                     )
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .min_w_0()
+                            .text_size(rems(17. / theme::FONT_SIZE))
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(t("filter")),
                     )
@@ -1166,7 +1169,9 @@ impl SearchPage {
                             .cursor_pointer()
                             .child(
                                 div()
-                                    .text_size(px(15.))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(rems(15. / theme::FONT_SIZE))
                                     .font_weight(FontWeight::EXTRA_BOLD)
                                     .child(section.title()),
                             )
@@ -1209,11 +1214,14 @@ impl SearchPage {
                 h_flex()
                     .id("open-source")
                     .w_full()
+                    .gap_2()
                     .justify_between()
                     .items_center()
                     .cursor_pointer()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::palette().text_soft)
@@ -1282,7 +1290,8 @@ impl SearchPage {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(13.5))
+                    .min_w_0()
+                    .text_size(rems(13.5 / theme::FONT_SIZE))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(label_color)
                     .child(category.name.clone()),
@@ -1311,6 +1320,7 @@ impl SearchPage {
         };
         let header = h_flex()
             .flex_none()
+            .flex_wrap()
             .mb_3()
             .gap_3()
             .items_center()
@@ -1344,6 +1354,7 @@ impl SearchPage {
             })
             .child(
                 div()
+                    .min_w_0()
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::palette().text_muted)
@@ -1367,12 +1378,12 @@ impl SearchPage {
                     .child(
                         Select::new(&self.sort_picker)
                             .appearance(false)
-                            .w(rems(11.))
+                            .w(rems(13.))
                             .h_9()
                             .px_2()
                             .rounded_full()
                             .bg(theme::palette().surface)
-                            .text_size(px(13.5))
+                            .text_size(rems(13.5 / theme::FONT_SIZE))
                             .font_weight(FontWeight::BOLD),
                     ),
             );
@@ -1383,23 +1394,25 @@ impl SearchPage {
                     let removed = chip.clone();
                     h_flex()
                         .id(("chip", index))
-                        .h_8()
+                        .min_h_8()
+                        .max_w_full()
                         .pl_3p5()
                         .pr_2()
+                        .py_1()
                         .gap_1p5()
                         .items_center()
                         .rounded_full()
                         .bg(theme::palette().control)
                         .text_color(theme::palette().text_badge)
-                        .text_size(px(12.5))
+                        .text_size(rems(12.5 / theme::FONT_SIZE))
                         .font_weight(FontWeight::BOLD)
                         .cursor_pointer()
                         .hover(|this| {
                             this.bg(theme::palette().chip_remove)
                                 .text_color(theme::palette().chip_remove_text)
                         })
-                        .child(chip.label())
-                        .child(Icon::new(MdIcon::Close).size_3p5())
+                        .child(div().min_w_0().truncate().child(chip.label()))
+                        .child(Icon::new(MdIcon::Close).flex_none().size_3p5())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let removed = removed.clone();
                             this.change(window, cx, move |filters| filters.remove_chip(&removed))
@@ -1586,6 +1599,7 @@ impl SearchPage {
                 this.child(
                     h_flex()
                         .mt_5()
+                        .flex_wrap()
                         .gap_2()
                         .justify_center()
                         .items_center()
@@ -1700,7 +1714,7 @@ const RESULTS_PADDING: Rems = rems(1.125);
 fn result_columns(panel_width: Pixels) -> usize {
     mod_grid::auto_fill_columns(
         panel_width - RESULTS_PADDING.to_pixels(theme::rem()) * 2.,
-        mod_grid::SEARCH_CARD_MIN,
+        mod_grid::search_card_min(),
         theme::rem() * 0.75,
     )
 }

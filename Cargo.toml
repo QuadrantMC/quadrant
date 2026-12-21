@@ -2,7 +2,7 @@
 name = "quadrant-native"
 # YY.MM.REVISION with the release channel as the pre-release, like Quadrant.
 # The release tag is `v` plus this version.
-version = "27.1.0-gpui-experimental.7"
+version = "27.1.0-gpui-experimental.8"
 edition = "2024"
 description = "Manage your mods and modpacks with ease."
 authors = ["MrQuantumOFF (Demir Yerli) <me@mrquantumoff.dev>"]
@@ -35,13 +35,13 @@ futures = "0.3"
 getrandom = "0.4"
 # Already in the tree through gpui; decodes the tray icon.
 image = { version = "0.25", default-features = false, features = ["png"] }
-gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-component = "0.11.0"
-gpui-kit-assets = "0.11.0"
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland"] }
+gpui = "=0.3.0"
+gpui-component = "1.1.0"
+gpui-kit-assets = "1.1.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 log = "0.4"
 # Watches the Minecraft folder while the Apply page is shown.
-notify = "8"
+notify = "9"
 quadrant-core = { git = "https://github.com/QuadrantMC/quadrant", rev = "03ac7d3adbd7e4c93feb98b8e132f8330978c492" }
 # `single-instance`: one running app per data folder, shared with Quadrant.
 quadrant-host = { git = "https://github.com/QuadrantMC/quadrant", rev = "03ac7d3adbd7e4c93feb98b8e132f8330978c492", features = ["single-instance"] }
@@ -75,7 +75,7 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
 # gpui's test window, for tests that draw, resize and scroll real lists.
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile = "3"
 
 [build-dependencies]
@@ -97,7 +97,7 @@ identifier = "dev.mrquantumoff.quadrant-native"
 publisher = "MrQuantumOFF (Demir Yerli)"
 copyright = "Copyright © 2026 MrQuantumOFF (Demir Yerli)"
 category = "Utility"
-long-description = "This is a powerful tool to manage your Minecraft: Java Edition mods. With this app you can easily install mods, resourcepacks, shaders. You can also share you modpacks with your friends, and you can back up your modpacks to the cloud!"
+long-description = "This is a powerful tool to manage your Minecraft: Java Edition mods. With this app you can easily install mods, resourcepacks, shaders. You can also share your modpacks with your friends, and you can back up your modpacks to the cloud!"
 license-file = "LICENSE"
 icons = [
   "packaging/icons/32x32.png",
@@ -116,20 +116,28 @@ binaries = [{ path = "quadrant-native", main = true }]
 [[package.metadata.packager.deep-link-protocols]]
 schemes = ["quadrantnext", "curseforge", "modrinth"]
 
+[[package.metadata.packager.file-associations]]
+extensions = ["modpackconfig.json", "modpackConfig", "quadrantModpack.json"]
+description = "Quadrant Modpack Config File"
+
+[package.metadata.packager.windows]
+allow-downgrades = true
+
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"
 installer-icon = "packaging/icons/icon.ico"
+languages = ["Ukrainian", "English", "Turkish"]
 # cargo-packager's template with the uninstaller's link-scheme cleanup fixed.
 template = "packaging/windows/installer.nsi"
 
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"
 
-# gpui opens libwayland-client, libwayland-egl and Vulkan at runtime; ldd
-# only shows libxkbcommon. xdg-open opens links and the sign-in page.
+# gpui opens libwayland-client, libwayland-egl, libxcb and Vulkan at runtime;
+# ldd only shows libxkbcommon. xdg-open opens links and the sign-in page.
 [package.metadata.packager.deb]
 section = "utils"
-depends = ["libxkbcommon0", "libwayland-client0", "libwayland-egl1", "libvulkan1", "xdg-utils"]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1", "xdg-utils"]
 # Also the AppImage's. Its name matches the Wayland app id.
 desktop-template = "packaging/linux/quadrant-native.desktop"
 
@@ -148,6 +156,8 @@ assets = [
 
 [package.metadata.generate-rpm.requires]
 libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libxcb = "*"
 libwayland-client = "*"
 libwayland-egl = "*"
 vulkan-loader = "*"

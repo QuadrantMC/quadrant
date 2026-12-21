@@ -845,6 +845,7 @@ impl InstalledContentPage {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
+                            .truncate()
                             .child(file.file_name.clone()),
                     )
                     .child(
@@ -903,6 +904,7 @@ impl InstalledContentPage {
                     .id(Control::CopyAll(section.clone()).id("fold"))
                     .min_w_0()
                     .flex_1()
+                    .flex_basis(gpui::rems(12.))
                     .items_center()
                     .gap_x_3()
                     .cursor_pointer()
@@ -912,6 +914,7 @@ impl InstalledContentPage {
                     }))
                     .child(
                         div()
+                            .min_w_0()
                             .text_lg()
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(title),

@@ -77,6 +77,14 @@ const LOADERS: [ModLoader; 13] = [
 /// The scratch modpack "Clear" swaps in so no mods are applied.
 const FREE_MODPACK: &str = "free";
 
+/// Strips characters invalid in modpack folder names, matching
+/// `ModpackEditDialog.tsx`.
+pub fn sanitize_modpack_name(name: &str) -> String {
+    name.chars()
+        .filter(|ch| !matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect()
+}
+
 /// What the create dialog submits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewModpack {
@@ -86,19 +94,39 @@ pub struct NewModpack {
 }
 
 impl NewModpack {
-    /// The dialog's fields, trimmed. The desktop app's create closes the
-    /// dialog without making anything when the name is blank or no loader
-    /// is picked; anything else is the backend's call, and a refusal reads
-    /// "Invalid data".
-    pub fn parse(name: &str, version: &str, loader: Option<ModLoader>) -> Option<Self> {
-        let name = name.trim();
-        if name.is_empty() {
-            return None;
+    /// The locale key explaining why the form cannot be submitted yet, if any.
+    /// A new pack requires a loader too; an existing one may predate that choice.
+    pub fn invalid_reason(
+        name: &str,
+        version: &str,
+        loader: Option<ModLoader>,
+        is_create: bool,
+    ) -> Option<&'static str> {
+        if sanitize_modpack_name(name).trim().is_empty() {
+            Some("modpackNameRequired")
+        } else if version.trim().is_empty() {
+            Some("modpackVersionRequired")
+        } else if is_create && matches!(loader, None | Some(ModLoader::Unknown)) {
+            Some("modpackLoaderRequired")
+        } else {
+            None
         }
-        Some(Self {
-            name: name.to_string(),
+    }
+
+    /// Validates and trims the dialog's fields.
+    pub fn parse(
+        name: &str,
+        version: &str,
+        loader: Option<ModLoader>,
+        is_create: bool,
+    ) -> Result<Self, &'static str> {
+        if let Some(reason) = Self::invalid_reason(name, version, loader, is_create) {
+            return Err(reason);
+        }
+        Ok(Self {
+            name: sanitize_modpack_name(name).trim().to_string(),
             version: version.trim().to_string(),
-            loader: loader?,
+            loader: loader.unwrap_or(ModLoader::Unknown),
         })
     }
 
@@ -430,11 +458,21 @@ struct ModpackForm {
 }
 
 impl ModpackForm {
-    fn submit(&self, cx: &App) -> Option<NewModpack> {
+    fn invalid_reason(&self, is_create: bool, cx: &App) -> Option<&'static str> {
+        NewModpack::invalid_reason(
+            &self.name.read(cx).value(),
+            &self.version.value(cx),
+            self.loader.read(cx).selected_value().copied(),
+            is_create,
+        )
+    }
+
+    fn submit(&self, is_create: bool, cx: &App) -> Result<NewModpack, &'static str> {
         NewModpack::parse(
             &self.name.read(cx).value(),
             &self.version.value(cx),
             self.loader.read(cx).selected_value().copied(),
+            is_create,
         )
     }
 }
@@ -758,7 +796,17 @@ impl ModpacksPage {
     }
 
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
+        self.run_then(op, |_, _| {}, cx);
+    }
+
+    fn run_then(
+        &mut self,
+        op: Op,
+        on_done: impl FnOnce(bool, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.waits(&op) {
+            on_done(false, cx);
             return;
         }
         if matches!(op, Op::Install { .. }) {
@@ -782,6 +830,7 @@ impl ModpacksPage {
                     _ => {}
                 }
                 cx.notify();
+                let succeeded = result.is_ok();
                 match result {
                     Ok(outcome) => {
                         match outcome {
@@ -811,16 +860,17 @@ impl ModpacksPage {
                             log::warn!("Quadrant Share lookup failed: {}", describe(error));
                             snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"));
                         }
-                        // The desktop app's modpack dialog says only this.
                         Op::Create(_) | Op::Update { .. } => {
-                            log::warn!("Saving a modpack failed: {}", describe(error));
-                            snackbar::show(cx, SnackbarKind::Error, t("invalidData"));
+                            let message = describe(error);
+                            log::warn!("Saving a modpack failed: {message}");
+                            snackbar::show(cx, SnackbarKind::Error, message);
                         }
                         // The desktop app's clear reports nothing.
                         Op::Clear(_) => log::warn!("Clearing failed: {}", describe(error)),
                         _ => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                     },
                 }
+                on_done(succeeded, cx);
                 this.refresh(cx);
                 this.load_synced(cx);
             });
@@ -938,16 +988,37 @@ impl ModpacksPage {
             .and_then(|modpack| LOADERS.iter().position(|each| *each == modpack.mod_loader))
             .map(|row| IndexPath::default().row(row));
         let name = editing.as_ref().map(|modpack| modpack.name.clone());
+        let name_input =
+            cx.new(|cx| InputState::new(window, cx).default_value(name.unwrap_or_default()));
+        // Strip characters invalid in folder names as the user types.
+        let sanitize_sub = Rc::new(cx.subscribe_in(
+            &name_input,
+            window,
+            |_, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let raw = input.read(cx).value();
+                    let clean = sanitize_modpack_name(&raw);
+                    if clean != raw.as_str() {
+                        input.update(cx, |state, cx| state.set_value(clean, window, cx));
+                    }
+                }
+            },
+        ));
         let form = ModpackForm {
-            name: cx.new(|cx| InputState::new(window, cx).default_value(name.unwrap_or_default())),
+            name: name_input,
             version,
             loader: cx
                 .new(|cx| SelectState::new(LOADERS.map(LoaderItem).to_vec(), loader, window, cx)),
         };
         let original = editing.map(|modpack| modpack.name);
+        let is_create = original.is_none();
         let page = cx.entity();
         let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        let saving = cx.new(|_| false);
+        let dialog_id = Rc::new(std::cell::Cell::new(None));
+        let dialog_id_ref = dialog_id.clone();
+        let opened = window.open_dialog(cx, move |dialog, window, cx| {
+            let _keep_sanitize = &sanitize_sub;
             let version_field = match &form.version {
                 VersionField::Pick(select) => {
                     pill(Select::new(select).appearance(false)).into_any_element()
@@ -956,30 +1027,52 @@ impl ModpacksPage {
                     pill(Input::new(input).appearance(false)).into_any_element()
                 }
             };
+            let invalid = form.invalid_reason(is_create, cx);
+            let is_saving = *saving.read(cx);
             let submit = {
                 let form = form.clone();
                 let page = page.clone();
                 let original = original.clone();
+                let saving = saving.clone();
+                let dialog_id = dialog_id_ref.clone();
                 move |window: &mut Window, cx: &mut App| {
-                    match (form.submit(cx), &original) {
-                        (Some(new), Some(from)) => {
-                            let op = Op::Update {
-                                from: from.clone(),
-                                to: new,
-                            };
-                            page.update(cx, |page, cx| page.run(op, cx));
-                        }
-                        (Some(new), None) => {
-                            page.update(cx, |page, cx| page.run(Op::Create(new), cx));
-                        }
-                        // The desktop app sends a blank name to the update,
-                        // which refuses it.
-                        (None, Some(_)) => {
-                            snackbar::show(cx, SnackbarKind::Error, t("invalidData"))
-                        }
-                        (None, None) => {}
+                    if *saving.read(cx) {
+                        return;
                     }
-                    window.close_dialog(cx);
+                    let Ok(new) = form.submit(is_create, cx) else {
+                        return;
+                    };
+                    let op = match &original {
+                        Some(from) => Op::Update {
+                            from: from.clone(),
+                            to: new,
+                        },
+                        None => Op::Create(new),
+                    };
+                    saving.update(cx, |s, cx| {
+                        *s = true;
+                        cx.notify();
+                    });
+                    let handle = window.window_handle();
+                    let saving_done = saving.clone();
+                    let dialog_id_done = dialog_id.clone();
+                    page.update(cx, |page, cx| {
+                        page.run_then(
+                            op,
+                            move |succeeded, cx| {
+                                saving_done.update(cx, |s, cx| {
+                                    *s = false;
+                                    cx.notify();
+                                });
+                                if succeeded && let Some(id) = dialog_id_done.get() {
+                                    let _ = handle.update(cx, |_, window, cx| {
+                                        window.close_dialog_by_id(id, cx)
+                                    });
+                                }
+                            },
+                            cx,
+                        )
+                    });
                 }
             };
             let (title, name_label) = match original {
@@ -987,7 +1080,7 @@ impl ModpacksPage {
                 None => (t("createModpack"), t("name")),
             };
             theme::enter_confirms(theme::dialog_surface(dialog), &cancel, submit.clone())
-                .w(px(560.))
+                .w(theme::dialog_width(window))
                 .title(theme::dialog_title(title.clone()))
                 .child(
                     v_flex()
@@ -1003,13 +1096,24 @@ impl ModpacksPage {
                         .child(field(
                             name_label,
                             pill(Input::new(&form.name).appearance(false)),
-                        )),
+                        ))
+                        .when_some(invalid, |this, key| {
+                            this.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme::palette().text_muted)
+                                    .child(t(key)),
+                            )
+                        }),
                 )
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
                         .justify_start()
                         .child(
                             theme::pill_button("create", Tone::Positive, title, None, cx)
+                                .loading(is_saving)
+                                .disabled(invalid.is_some() || is_saving)
                                 .on_click(move |_, window, cx| submit(window, cx)),
                         )
                         .child(
@@ -1019,6 +1123,7 @@ impl ModpacksPage {
                         ),
                 )
         });
+        dialog_id.set(Some(opened));
     }
 
     /// Asks where to save the export, then exports there.
@@ -1252,12 +1357,15 @@ impl ModpacksPage {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
+            .flex_wrap()
             .mx_8()
             .my_4()
             .gap_2()
             .child(
                 div()
                     .flex_1()
+                    .flex_basis(gpui::rems(12.))
+                    .min_w_0()
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
             .child(
@@ -1269,17 +1377,20 @@ impl ModpacksPage {
             )
             .child(
                 theme::toolbar_button("clear", Tone::Control, MdIcon::Clear, cx)
+                    .accessibility_label(t("clear"))
                     .tooltip(t("clear"))
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
             )
             .child(
                 theme::toolbar_button("open-folder", Tone::Control, MdIcon::Folder, cx)
+                    .accessibility_label(t("openModpacksFolder"))
                     .tooltip(t("openModpacksFolder"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
             )
             .child(
                 theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
-                    .tooltip("Refresh")
+                    .accessibility_label(t("reload"))
+                    .tooltip(t("reload"))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
     }
@@ -1427,10 +1538,12 @@ impl ModpacksPage {
             .bg(theme::palette().page)
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_3()
                     .items_center()
                     .child(
                         div()
+                            .min_w_0()
                             .text_2xl()
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(name),
@@ -1779,11 +1892,11 @@ mod tests {
     }
 
     #[test]
-    fn create_form_skips_a_blank_name_or_no_loader() {
-        let pack = NewModpack::parse("  Pack ", " 1.21.1 ", Some(ModLoader::Quilt));
+    fn create_form_validates_and_sanitizes_fields() {
+        let pack = NewModpack::parse("  Pack:<> ", " 1.21.1 ", Some(ModLoader::Quilt), true);
         assert_eq!(
             pack,
-            Some(NewModpack {
+            Ok(NewModpack {
                 name: "Pack".into(),
                 version: "1.21.1".into(),
                 loader: ModLoader::Quilt,
@@ -1791,17 +1904,31 @@ mod tests {
         );
         assert_eq!(pack.unwrap().summary(), "Pack | 1.21.1 | Quilt");
         assert_eq!(
-            NewModpack::parse(" ", "1.21.1", Some(ModLoader::Quilt)),
-            None
+            NewModpack::parse(" ", "1.21.1", Some(ModLoader::Quilt), true),
+            Err("modpackNameRequired")
         );
-        assert_eq!(NewModpack::parse("Pack", "1.21.1", None), None);
-        // The backend judges the version.
-        assert!(NewModpack::parse("Pack", "", Some(ModLoader::Quilt)).is_some());
+        assert_eq!(
+            NewModpack::parse("Pack", "", Some(ModLoader::Quilt), true),
+            Err("modpackVersionRequired")
+        );
+        assert_eq!(
+            NewModpack::parse("Pack", "1.21.1", None, true),
+            Err("modpackLoaderRequired")
+        );
+        // Existing modpacks may predate a loader choice and stay editable.
+        assert_eq!(
+            NewModpack::parse("Pack", "1.21.1", None, false),
+            Ok(NewModpack {
+                name: "Pack".into(),
+                version: "1.21.1".into(),
+                loader: ModLoader::Unknown,
+            })
+        );
     }
 
     #[test]
     fn snackbars_say_what_the_desktop_app_says() {
-        let pack = NewModpack::parse("Pack", "1.21.1", Some(ModLoader::Fabric)).unwrap();
+        let pack = NewModpack::parse("Pack", "1.21.1", Some(ModLoader::Fabric), true).unwrap();
         assert_eq!(
             Op::Create(pack.clone()).done_text(),
             Some((SnackbarKind::Saved, "Pack | 1.21.1 | Fabric".into()))

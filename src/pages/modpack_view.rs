@@ -123,9 +123,9 @@ impl Op {
 
     fn done_text(&self) -> SharedString {
         match self {
-            Op::Delete { .. } => "Mod deleted".into(),
+            Op::Delete { .. } => t("modDeleted"),
             Op::Update { .. } => t("downloadSuccess"),
-            Op::Register { .. } => "Mod identified".into(),
+            Op::Register { .. } => t("modIdentified"),
         }
     }
 }
@@ -1121,7 +1121,7 @@ impl ModpackView {
 
     /// The body when it isn't a grid: a waiting panel, an empty search state,
     /// or the identification.
-    fn render_single(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_single(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let query = self.query(cx);
         let searching = !query.trim().is_empty();
         match self.mode {
@@ -1167,6 +1167,7 @@ impl ModpackView {
                             .child(empty_mod_search(&query, self.search.clone(), cx))
                             .into_any_element();
                     }
+                    let columns = mod_grid::modpack_columns(window.viewport_size().width) as u16;
                     let mut offset = 0;
                     let groups: Vec<AnyElement> = matched
                         .into_iter()
@@ -1187,10 +1188,19 @@ impl ModpackView {
                                 .bg(theme::palette().surface)
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .font_weight(FontWeight::BOLD)
                                         .child(format!("{} ->", unknown.file_name)),
                                 )
-                                .child(h_flex().mt_8().gap_4().children(cards))
+                                .child(
+                                    div()
+                                        .mt_8()
+                                        .w_full()
+                                        .grid()
+                                        .grid_cols(columns)
+                                        .gap_4()
+                                        .children(cards),
+                                )
                                 .into_any_element()
                         })
                         .collect();
@@ -1211,7 +1221,12 @@ impl ModpackView {
         }
     }
 
-    fn render_item(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_item(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shape = self.list.shape();
         match shape.item(ix) {
             Item::Header(_) => v_flex()
@@ -1261,7 +1276,7 @@ impl ModpackView {
                 .w_full()
                 .px_4()
                 .pb_4()
-                .child(self.render_single(cx))
+                .child(self.render_single(window, cx))
                 .into_any_element(),
         }
     }

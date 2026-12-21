@@ -37,7 +37,7 @@ use crate::{
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
 const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 /// The runtime the version line names, as the desktop app names Tauri's.
-const RUNTIME: (&str, &str) = ("GPUI", "0.3.14");
+const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
 /// An on/off setting, in the order the page lists them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -392,7 +392,12 @@ impl SettingsPage {
         });
         cx.spawn(async move |_, cx| {
             if let Ok(id) = task.await {
-                cx.update(|cx| cx.open_url(&format!("{PUBLIC_USAGE_URL}/{id}")));
+                let url = if id.is_empty() {
+                    PUBLIC_USAGE_URL.to_string()
+                } else {
+                    format!("{PUBLIC_USAGE_URL}/{id}")
+                };
+                cx.update(|cx| cx.open_url(&url));
             }
         })
         .detach();
@@ -420,7 +425,7 @@ impl SettingsPage {
                 theme::setting_switch("launchAtLogin", on)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx))),
             )
-            .child(div().ml_4().child(t("launchAtLogin")))
+            .child(div().flex_1().min_w_0().ml_4().child(t("launchAtLogin")))
     }
 
     fn language_select(
@@ -626,7 +631,7 @@ impl SettingsPage {
                     cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)),
                 ),
             )
-            .child(div().ml_4().child(toggle.label()))
+            .child(div().flex_1().min_w_0().ml_4().child(toggle.label()))
     }
 
     fn render_settings(
@@ -639,8 +644,13 @@ impl SettingsPage {
             this.render_toggle(toggle, settings.get(toggle), cx)
                 .into_any_element()
         };
-        let link_button = |id: &'static str, tone, label: SharedString, cx: &mut Context<Self>| {
-            theme::pill_button(id, tone, label, None, cx).px_2().my_4()
+        let link_button = |id: &'static str, tone, label: SharedString, _cx: &mut Context<Self>| {
+            theme::block_button(id, tone, label, None)
+                .w_auto()
+                .max_w_full()
+                .min_h_10()
+                .px_4()
+                .my_2()
         };
         v_flex()
             .child(panel(t_with(
@@ -659,16 +669,19 @@ impl SettingsPage {
                 panel(settings.mc_folder.clone()).mt_4().child(
                     h_flex()
                         .w_full()
-                        .gap_8()
+                        .flex_wrap()
+                        .gap_4()
                         .child(
-                            theme::pill_button(
+                            theme::block_button(
                                 "reset-mc-folder",
                                 Tone::Control,
                                 t("resetMinecraftFolder"),
                                 None,
-                                cx,
                             )
                             .flex_1()
+                            .min_w(rems(14.))
+                            .min_h_10()
+                            .px_4()
                             .on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.run(Op::MinecraftFolder(None), cx)
@@ -676,14 +689,16 @@ impl SettingsPage {
                             ),
                         )
                         .child(
-                            theme::pill_button(
+                            theme::block_button(
                                 "override-mc-folder",
                                 Tone::Control,
                                 t("overrideMinecraftFolder"),
                                 None,
-                                cx,
                             )
                             .flex_1()
+                            .min_w(rems(14.))
+                            .min_h_10()
+                            .px_4()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pick_folder(
                                     t("overrideMinecraftFolder"),
@@ -781,11 +796,14 @@ impl SettingsPage {
             .child(
                 div()
                     .flex_1()
+                    .flex_basis(rems(15.))
                     .min_w_0()
                     .px_4()
                     .py_2()
                     .bg(theme::palette().control)
                     .rounded(theme::radius_card())
+                    .overflow_hidden()
+                    .truncate()
                     .child(
                         settings
                             .prism_folder
@@ -847,10 +865,12 @@ fn panel(text: impl Into<SharedString>) -> gpui::Div {
         .child(
             div()
                 .my_2()
+                .max_w_full()
                 .p_4()
                 .bg(theme::palette().control)
                 .rounded(theme::radius_card())
                 .font_weight(FontWeight::EXTRA_BOLD)
+                .overflow_hidden()
                 .child(text.into()),
         )
 }
@@ -887,6 +907,8 @@ impl Render for SettingsPage {
                     .child(
                         div().my_4().flex().child(
                             div()
+                                .min_w_0()
+                                .max_w_full()
                                 .p_3()
                                 .rounded(theme::radius_card())
                                 .bg(theme::palette().surface)
@@ -913,14 +935,14 @@ mod tests {
             .find(|entry| {
                 entry
                     .lines()
-                    .any(|line| line.trim_end() == r#"name = "gpui-pre""#)
+                    .any(|line| line.trim_end() == r#"name = "gpui""#)
             })
             .and_then(|entry| {
                 entry
                     .lines()
                     .find_map(|line| line.strip_prefix("version = "))
             })
-            .expect("gpui-pre in Cargo.lock");
+            .expect("gpui in Cargo.lock");
         assert_eq!(version.trim_matches('"'), RUNTIME.1);
     }
 

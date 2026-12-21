@@ -339,9 +339,9 @@ pub fn mod_card<P: 'static>(
                         ))
                         .child(
                             div()
-                                .h_9()
+                                .min_h_9()
                                 .text_xs()
-                                .line_height(rems(1.125))
+                                .line_height(rems(1.15))
                                 .text_color(theme::palette().text_muted)
                                 .line_clamp(2)
                                 .text_ellipsis()

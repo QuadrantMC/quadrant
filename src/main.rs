@@ -129,6 +129,17 @@ fn parse_args(
             debug = true;
             continue;
         }
+        // macOS LaunchServices occasionally passes `-psn_*` or
+        // `-NSDocumentRevisionsDebugMode YES` on launch.
+        if let Some(flag) = arg.to_str() {
+            if flag.starts_with("-psn_") {
+                continue;
+            }
+            if flag == "-NSDocumentRevisionsDebugMode" {
+                let _ = args.next();
+                continue;
+            }
+        }
         let slot = match arg.to_str() {
             Some("--data-dir") => &mut data_dir,
             Some("--mc-folder") => &mut mc_folder,
@@ -492,7 +503,11 @@ fn background_window() -> bool {
 ///
 /// `--autostart` opens it hidden too, for the tray to show later; Wayland
 /// can't hide a window, so there the tray closes it instead.
-fn open_main_window(mode: &Mode, autostart: bool, cx: &mut App) -> Result<WindowHandle<Root>> {
+fn open_main_window(
+    mode: &Mode,
+    autostart: bool,
+    cx: &mut App,
+) -> gpui::Task<Result<WindowHandle<Root>>> {
     let hidden = matches!(mode, Mode::Screenshot(_)) || (autostart && !cfg!(target_os = "linux"));
     let background = background_window();
     let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
@@ -534,11 +549,10 @@ fn open_main_window(mode: &Mode, autostart: bool, cx: &mut App) -> Result<Window
         }
         options.inactive_frame_interval = None;
     }
-    let handle = cx.open_window(options, |window, cx| {
+    cx.open_window(options, |window, cx| {
         let view = cx.new(QuadrantApp::new);
         cx.new(|cx| Root::new(view, window, cx))
-    })?;
-    Ok(handle)
+    })
 }
 
 fn main() -> ExitCode {
@@ -579,6 +593,7 @@ fn main() -> ExitCode {
         app.on_open_urls(move |urls| {
             let _ = links.unbounded_send(urls);
         });
+        app.on_reopen(tray::reopen_from_os);
     }
     app.run(move |cx| {
         cx.set_app_identity(BUNDLE_IDENTIFIER, PRODUCT_NAME);
@@ -604,46 +619,74 @@ fn main() -> ExitCode {
         let _ = bundle;
         start_background_jobs(&args, cx);
         app::restore_last_page(args.mode == Mode::Interactive, cx);
-        let window = match open_main_window(&args.mode, args.autostart, cx) {
-            Ok(window) => window,
-            Err(error) => {
-                console.fatal(&format!("failed to open the window: {error:#}"));
-                std::process::exit(1);
+        // On Linux, `--autostart` starts straight into the tray without
+        // creating and immediately closing a window. If no tray is available,
+        // fall through and open the window normally so the app stays reachable.
+        if cfg!(target_os = "linux")
+            && args.mode == Mode::Interactive
+            && args.autostart
+            && !background_window()
+            && tray::install(
+                None,
+                |cx| open_main_window(&Mode::Interactive, false, cx),
+                cx,
+            )
+        {
+            if !args.urls.is_empty() {
+                let _ = links.unbounded_send(args.urls.clone());
             }
-        };
-        if !background_window() && !args.autostart {
-            cx.activate(true);
-        }
-        match args.mode {
-            Mode::Interactive => {
-                taskbar::install(window, cx);
-                // Test runs with a real window keep out of the user's tray.
-                if !background_window() {
-                    tray::install(
-                        window,
-                        |cx| open_main_window(&Mode::Interactive, false, cx),
-                        cx,
-                    );
-                }
-                tray::watch_close(window, cx);
-                if args.autostart {
-                    tray::start_hidden(window, cx);
-                }
-                if !args.urls.is_empty() {
-                    let _ = links.unbounded_send(args.urls.clone());
-                }
-                if let Some(primary) = primary {
-                    cx.set_global(SingleInstance::serve(primary, data_dir, links));
-                }
-                app::open_links(inbox, window, cx);
+            if let Some(primary) = primary {
+                cx.set_global(SingleInstance::serve(primary, data_dir, links));
             }
-            #[cfg(feature = "screenshot")]
-            Mode::Screenshot(dir) => screenshot::run(window, dir, cx),
-            #[cfg(not(feature = "screenshot"))]
-            Mode::Screenshot(_) => {}
-            #[cfg(feature = "perf")]
-            Mode::Perf(plan) => perf::run(window, plan, cx),
+            app::open_links(inbox, None, cx);
+            return;
         }
+        let open = open_main_window(&args.mode, args.autostart, cx);
+        cx.spawn(async move |cx| {
+            let window = match open.await {
+                Ok(window) => window,
+                Err(error) => {
+                    console.fatal(&format!("failed to open the window: {error:#}"));
+                    std::process::exit(1);
+                }
+            };
+            cx.update(|cx| {
+                if !background_window() && !args.autostart {
+                    cx.activate(true);
+                }
+                match args.mode {
+                    Mode::Interactive => {
+                        taskbar::install(window, cx);
+                        // Test runs with a real window keep out of the user's tray.
+                        if !background_window() {
+                            tray::install(
+                                Some(window),
+                                |cx| open_main_window(&Mode::Interactive, false, cx),
+                                cx,
+                            );
+                        }
+                        tray::watch_close(window, cx);
+                        if args.autostart {
+                            tray::start_hidden(window, cx);
+                        }
+                        if !args.urls.is_empty() {
+                            let _ = links.unbounded_send(args.urls.clone());
+                        }
+                        if let Some(primary) = primary {
+                            cx.set_global(SingleInstance::serve(primary, data_dir, links));
+                        }
+                        app::open_links(inbox, Some(window), cx);
+                    }
+                    #[cfg(feature = "screenshot")]
+                    Mode::Screenshot(dir) => screenshot::run(window, dir, cx),
+                    #[cfg(not(feature = "screenshot"))]
+                    Mode::Screenshot(_) => {}
+                    #[cfg(feature = "perf")]
+                    Mode::Perf(plan) => perf::run(window, plan, cx),
+                }
+            });
+        })
+        .detach();
     });
     ExitCode::SUCCESS
 }
@@ -717,6 +760,21 @@ mod tests {
             |key: &str| (key == "QUADRANT_GPUI_DATA_DIR").then(|| OsString::from("data"));
         assert!(parse_args(args(&["--mc-folder", "mc"]), env_data).is_ok());
         assert_eq!(parse_args(args(&[]), |_| None).unwrap(), Args::default());
+    }
+
+    #[test]
+    fn macos_launch_services_flags_are_ignored() {
+        let parsed = parse_args(
+            args(&[
+                "-psn_0_123456",
+                "-NSDocumentRevisionsDebugMode",
+                "YES",
+                "quadrantnext://modpack?code=1234567",
+            ]),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(parsed.urls, ["quadrantnext://modpack?code=1234567"]);
     }
 
     #[test]

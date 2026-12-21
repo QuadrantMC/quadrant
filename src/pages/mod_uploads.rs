@@ -8,7 +8,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui::{
     AnyElement, App, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     Disableable as _, Icon, WindowExt as _, dialog::DialogFooter, h_flex, v_flex,
@@ -274,15 +274,15 @@ pub fn confirm(
         })
     };
     let cancel_focus = cx.focus_handle();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let (confirm_entered, confirm_pressed) = (confirm.clone(), confirm.clone());
         let (cancel_entered, cancel_pressed) = (cancel.clone(), cancel.clone());
         let dismissed = on_cancel.clone();
         let focus = cancel_focus.clone();
         theme::dialog_surface(dialog)
-            .w(px(560.))
+            .w(theme::dialog_width(window))
             .title(theme::dialog_title(title.clone()))
-            .child(message.clone())
+            .child(div().min_w_0().child(message.clone()))
             // Enter, whichever button has the focus. `true` would go on to
             // `on_close`, the cancel.
             .on_ok(move |_, window, cx| {
@@ -297,6 +297,7 @@ pub fn confirm(
             .footer(
                 DialogFooter::new()
                     .w_full()
+                    .flex_wrap()
                     .child(
                         theme::pill_button("confirm", Tone::Alert, confirm_label.clone(), None, cx)
                             .debug_selector(|| "confirm".into())
@@ -1328,8 +1329,7 @@ mod tests {
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
         for (keys, answer) in [
             ("enter", "confirmed"),
-            ("tab enter", "confirmed"),
-            ("tab tab enter", "cancelled"),
+            ("tab enter", "cancelled"),
             ("escape", "cancelled"),
         ] {
             let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1348,7 +1348,17 @@ mod tests {
             });
             cx.run_until_parked();
             for key in keys.split(' ') {
-                cx.simulate_keystrokes(key);
+                if key == "enter" {
+                    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+                    cx.simulate_event(gpui::KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    });
+                    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+                } else {
+                    cx.simulate_keystrokes(key);
+                }
                 cx.run_until_parked();
             }
             assert_eq!(*answers.borrow(), [answer], "{keys}");
@@ -1364,7 +1374,7 @@ mod tests {
             let mut cx = crate::test_app::with_real_text();
             let (panel, mut cx) = open_panel(dir.path(), &mut cx);
             // The panel's margins inside its page.
-            cx.simulate_resize(gpui::size(page - px(56.), px(700.)));
+            cx.simulate_resize(gpui::size(page - gpui::px(56.), gpui::px(700.)));
             panel.update(&mut cx, |panel, cx| {
                 let matches = vec![found(ModSource::Modrinth), found(ModSource::CurseForge)];
                 let name = "sodium-fabric-0.6.13+mc1.21.1.jar";
@@ -1375,7 +1385,10 @@ mod tests {
             let [row, name, warning, button] =
                 ["file-0", "file-name-0", "file-warning-0", "add-from-0-1"]
                     .map(|part| cx.debug_bounds(part).expect(part));
-            assert!(name.size.width >= px(240.), "{locale:?} {page}: {name:?}");
+            assert!(
+                name.size.width >= gpui::px(240.),
+                "{locale:?} {page}: {name:?}"
+            );
             for part in [name, warning, button] {
                 assert!(
                     row.left() <= part.left() && part.right() <= row.right(),

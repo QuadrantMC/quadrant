@@ -991,6 +991,7 @@ impl ModInstallView {
             .child(
                 h_flex()
                     .mt_1()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         theme::wide_button(
@@ -1042,7 +1043,7 @@ fn count_badge(count: usize) -> impl IntoElement {
         .rounded_full()
         .bg(theme::palette().primary)
         .text_color(theme::palette().on_accent)
-        .text_size(px(11.))
+        .text_size(rems(11. / theme::FONT_SIZE))
         .child(count.to_string())
 }
 

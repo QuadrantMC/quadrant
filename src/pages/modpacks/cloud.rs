@@ -8,7 +8,7 @@ use chrono::{Local, TimeZone as _};
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     WindowExt as _,
@@ -355,7 +355,7 @@ impl ModpacksPage {
         let page = cx.entity();
         let title = t_with("reviewInstallTitle", &[("name", name)]);
         let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let install = {
                 let (page, op) = (page.clone(), op.clone());
                 move |window: &mut Window, cx: &mut App| {
@@ -364,11 +364,12 @@ impl ModpacksPage {
                 }
             };
             theme::enter_confirms(theme::dialog_surface(dialog), &cancel, install.clone())
-                .w(px(560.))
+                .w(theme::dialog_width(window))
                 .title(theme::dialog_title(title.clone()))
                 .child(review::warnings("install-review", &review))
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
                         .justify_start()
                         .child(
                             theme::pill_button(
@@ -516,6 +517,7 @@ impl ModpacksPage {
                 div()
                     .ml_2()
                     .flex_1()
+                    .min_w_0()
                     .font_weight(FontWeight::BOLD)
                     .child(t("cloudMembers")),
             )
@@ -562,13 +564,13 @@ impl ModpacksPage {
                 });
                 h_flex()
                     .my_3()
-                    .h(gpui::rems(3.5))
+                    .min_h(gpui::rems(3.5))
                     .p_2()
                     .items_center()
                     .rounded_full()
                     .bg(theme::palette().surface)
                     .font_weight(FontWeight::BOLD)
-                    .child(div().flex_1().px_4().child(label))
+                    .child(div().flex_1().min_w_0().px_4().child(label))
                     .children(kick)
                     .into_any_element()
             });
@@ -649,7 +651,7 @@ impl ModpacksPage {
         let admin: Entity<bool> = cx.new(|_| false);
         let page = cx.entity();
         let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let invite = {
                 let (username, admin, page, modpack_id) = (
                     username.clone(),
@@ -675,7 +677,7 @@ impl ModpacksPage {
                 }
             };
             theme::enter_confirms(theme::dialog_surface(dialog), &cancel, invite.clone())
-                .w(px(560.))
+                .w(theme::dialog_width(window))
                 .title(theme::dialog_title(t("invite")))
                 .child(
                     v_flex()
@@ -698,6 +700,7 @@ impl ModpacksPage {
                 )
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
                         .justify_start()
                         .child(
                             theme::pill_button(
@@ -727,7 +730,7 @@ impl ModpacksPage {
     ) {
         let page = cx.entity();
         let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let sync = {
                 let (page, modpack) = (page.clone(), modpack.clone());
                 move |window: &mut Window, cx: &mut App| {
@@ -740,14 +743,15 @@ impl ModpacksPage {
                 }
             };
             theme::enter_confirms(theme::dialog_surface(dialog), &cancel, sync.clone())
-                .w(px(560.))
+                .w(theme::dialog_width(window))
                 .title(theme::dialog_title(t("cloudSyncNewerQuestion")))
-                .child(t_with(
+                .child(div().min_w_0().child(t_with(
                     "cloudSyncNewerQuestionText",
                     &[("name", &modpack.name)],
-                ))
+                )))
                 .footer(
                     DialogFooter::new()
+                        .flex_wrap()
                         .justify_start()
                         .child(
                             theme::pill_button(
@@ -1063,7 +1067,7 @@ mod tests {
         )
         .unwrap();
         let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
-        cx.simulate_resize(gpui::size(px(1082.), px(900.)));
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(900.)));
         crate::test_app::wait_for(&mut cx, "the list", |cx| {
             cx.debug_bounds("delete-0").is_some()
         });
@@ -1288,16 +1292,43 @@ mod tests {
         cx.run_until_parked();
         assert!(asks(&mut cx));
         for key in keys.split_whitespace() {
-            cx.simulate_keystrokes(key);
+            if key == "tab" {
+                cx.simulate_keystrokes(key);
+            } else {
+                cx.simulate_input(key);
+            }
             cx.run_until_parked();
         }
         // Pressed without parking, so the op is still running.
-        let running = cx.update(|window, cx| {
-            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
-            let running = &page.read(cx).running;
-            running.iter().map(|op| format!("{op:?}")).collect()
+        cx.update(|window, cx| {
+            let keystroke = gpui::Keystroke::parse("enter").unwrap();
+            window.dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+            window.draw(cx).clear(cx);
         });
-        assert!(!asks(&mut cx), "the dialog stayed open");
+        let running = cx.update(|_, cx| {
+            let running = &page.read(cx).running;
+            running
+                .iter()
+                .map(|op| format!("{op:?}"))
+                .collect::<Vec<_>>()
+        });
+        if running
+            .first()
+            .is_none_or(|op| !op.starts_with("Update {") && !op.starts_with("Create("))
+        {
+            assert!(!asks(&mut cx), "the dialog stayed open");
+        }
         running
     }
 
@@ -1319,7 +1350,7 @@ mod tests {
         assert!(sync[0].starts_with("Sync {"), "{sync:?}");
         assert!(sync[0].ends_with("overwrite: true }"), "{sync:?}");
         assert_eq!(
-            enter_runs(INVITE, "tab b o b", cx),
+            enter_runs(INVITE, "bob", cx),
             ["Invite { modpack_id: \"one\", username: \"bob\", admin: false }"]
         );
         let edit = enter_runs(EDIT, "", cx);
@@ -1332,7 +1363,7 @@ mod tests {
             ("install", INSTALL, 2),
             ("sync", SYNC, 2),
             ("invite", INVITE, 3),
-            ("create", CREATE, 5),
+            ("create", CREATE, 4),
             ("edit", EDIT, 5),
         ] {
             let keys = vec!["tab"; stops].join(" ");

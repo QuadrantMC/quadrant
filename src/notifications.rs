@@ -676,6 +676,7 @@ impl Notifications {
                         Some(
                             h_flex()
                                 .w_full()
+                                .flex_wrap()
                                 .gap_2()
                                 .child(button(true, cx))
                                 .child(button(false, cx))
@@ -771,7 +772,9 @@ impl Notifications {
         let rem = window.rem_size();
         let viewport = window.viewport_size();
         // `w-[35vw] min-w-72 h-[75vh]`, `mt-4` below the bell.
-        let width = (viewport.width * 0.35).max(rems(18.) * rem);
+        let width = (viewport.width * 0.35)
+            .max(rems(18.) * rem)
+            .min((viewport.width - rems(2.) * rem).max(gpui::px(0.)));
         let height = viewport.height * 0.75;
         let top = rems(2. + 1.) * rem;
         let panel = div()

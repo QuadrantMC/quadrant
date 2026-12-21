@@ -73,18 +73,18 @@ fn remember_page(route: Route, cx: &mut App) {
 /// app's single-instance handler does. `window` is the window `main` opened.
 pub fn open_links(
     mut inbox: UnboundedReceiver<Vec<String>>,
-    window: WindowHandle<Root>,
+    window: Option<WindowHandle<Root>>,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(urls) = inbox.next().await {
+            let links: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
+            log::info!("Opening {links:?}");
+            let Some(window) = tray::reveal(window, cx).await else {
+                continue;
+            };
+            let actions = deep_link::plan(&urls);
             cx.update(|cx| {
-                let links: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
-                log::info!("Opening {links:?}");
-                let Some(window) = tray::reveal(window, cx) else {
-                    return;
-                };
-                let actions = deep_link::plan(&urls);
                 let _ = window.update(cx, |root, window, cx| {
                     if let Ok(app) = root.view().clone().downcast::<QuadrantApp>() {
                         app.update(cx, |app, cx| app.follow(actions, window, cx));
@@ -382,9 +382,17 @@ impl QuadrantApp {
                     .mx_2()
                     .gap_2()
                     .justify_center()
+                    // Leave room for macOS traffic lights at (12, 12) on
+                    // short windows or large UI scales.
+                    .when(
+                        cfg!(target_os = "macos") && !self.native_decorations,
+                        |this| this.pt_8(),
+                    )
                     .children(Route::ALL.map(|route| {
+                        let label = route.label();
                         theme::rail_button(route, route == current, cx)
-                            .tooltip(route.label())
+                            .accessibility_label(label.clone())
+                            .tooltip(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 remember_page(route, cx);
                                 this.navigate(route, window, cx)
@@ -445,9 +453,11 @@ impl QuadrantApp {
         self.record_layout(h_flex(), LayoutSlot::Bar)
             .id("title-bar")
             .w_full()
+            .min_w_0()
             .flex_shrink_0()
             .justify_between()
             .items_center()
+            .gap_3()
             .px_4()
             .py_2()
             .border_b_4()
@@ -456,7 +466,14 @@ impl QuadrantApp {
             .when(!cfg!(target_os = "windows"), |this| {
                 this.on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, _| this.pressed_title_bar = true),
+                    cx.listener(|this, event: &gpui::MouseDownEvent, window, _| {
+                        if event.click_count == 2 {
+                            this.pressed_title_bar = false;
+                            window.zoom_window();
+                        } else {
+                            this.pressed_title_bar = true;
+                        }
+                    }),
                 )
                 .on_mouse_up(
                     MouseButton::Left,
@@ -471,6 +488,7 @@ impl QuadrantApp {
             .child(theme::title_pill(title))
             .child(
                 self.record_layout(h_flex(), LayoutSlot::Cluster)
+                    .flex_shrink_0()
                     .gap_4()
                     .children(update_button(cx).map(|button| clickable(div().child(button))))
                     .child(self.render_window_controls(window, cx)),
@@ -489,10 +507,12 @@ impl QuadrantApp {
                     .bg(theme::palette().surface)
                     .child(
                         theme::window_button("minimize", Tone::Control, MdIcon::Minimize, cx)
+                            .accessibility_label("Minimize")
                             .on_click(|_, window, _| window.minimize_window()),
                     )
                     .child(
                         theme::window_button("close", Tone::Control, MdIcon::Close, cx)
+                            .accessibility_label("Close")
                             .on_click(|_, window, cx| tray::close(window, cx)),
                     )
             })
@@ -548,6 +568,7 @@ impl Render for QuadrantApp {
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w_0()
                     .h_full()
                     .overflow_hidden()
                     .child(self.render_title_bar(&page, window, cx))

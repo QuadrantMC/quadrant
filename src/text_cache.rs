@@ -303,6 +303,14 @@ impl Platform for CachingPlatform {
         self.inner.button_layout()
     }
 
+    fn text_scale_factor(&self) -> f32 {
+        self.inner.text_scale_factor()
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_text_scale_factor_change(callback)
+    }
+
     fn open_url(&self, url: &str) {
         self.inner.open_url(url)
     }
@@ -410,6 +418,10 @@ impl Platform for CachingPlatform {
         self.inner.on_validate_app_menu_command(callback)
     }
 
+    fn debug_state(&self) -> serde_json::Value {
+        self.inner.debug_state()
+    }
+
     fn thermal_state(&self) -> ThermalState {
         self.inner.thermal_state()
     }
@@ -507,6 +519,17 @@ impl Platform for CachingPlatform {
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         self.inner.write_credentials(url, username, password)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn write_credentials_if_not_exists(
+        &self,
+        url: &str,
+        username: &str,
+        password: &[u8],
+    ) -> Task<Result<bool>> {
+        self.inner
+            .write_credentials_if_not_exists(url, username, password)
     }
 
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {

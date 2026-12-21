@@ -22,9 +22,9 @@ use gpui::{
 const MEDIA_REM: f32 = 16.;
 
 /// Whether the window reaches a Tailwind breakpoint (`md` 48, `lg` 64, `xl`
-/// 80, `2xl` 96), in a media query's rem.
+/// 80, `2xl` 96), scaled with the UI scale so cards keep their room when zoomed.
 pub fn at_least(window_width: Pixels, rems: f32) -> bool {
-    window_width >= px(rems * MEDIA_REM)
+    window_width >= px(rems * MEDIA_REM * crate::theme::ui_scale_factor())
 }
 
 /// `grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4`: a modpack's
@@ -38,9 +38,10 @@ pub fn modpack_columns(window_width: Pixels) -> usize {
     }
 }
 
-/// `grid-cols-3 2xl:grid-cols-4`: the update check's results.
+/// The update check's results: up to 4 columns on wide screens, stepping down
+/// so narrow windows and zoomed scales never crush cards.
 pub fn update_columns(window_width: Pixels) -> usize {
-    if at_least(window_width, 96.) { 4 } else { 3 }
+    modpack_columns(window_width)
 }
 
 /// `md:grid-cols-2 2xl:grid-cols-3`: a mod's dependencies on its install
@@ -62,8 +63,13 @@ pub fn screenshot_columns(window_width: Pixels) -> usize {
     }
 }
 
-/// The smallest search result card, `minmax(300px, 1fr)`.
+/// The smallest search result card, `minmax(300px, 1fr)` at 100% UI scale.
 pub const SEARCH_CARD_MIN: Pixels = px(300.);
+
+/// [`SEARCH_CARD_MIN`] scaled with the UI scale so zoomed cards don't crowd.
+pub fn search_card_min() -> Pixels {
+    px(f32::from(SEARCH_CARD_MIN) * crate::theme::ui_scale_factor())
+}
 
 /// `grid-cols-[repeat(auto-fill,minmax(min,1fr))]` with `gap` between
 /// columns: as many columns as fit in `width`, at least one.
@@ -356,6 +362,8 @@ impl RowHeights {
     pub fn key(&self, columns: usize, card_keys: impl IntoIterator<Item = u64>, extra: u64) -> u64 {
         let mut hasher = DefaultHasher::new();
         f32::from(self.0.borrow().width).to_bits().hash(&mut hasher);
+        f32::from(crate::theme::rem()).to_bits().hash(&mut hasher);
+        crate::i18n::locale().code().hash(&mut hasher);
         (columns, extra).hash(&mut hasher);
         for key in card_keys {
             key.hash(&mut hasher);
@@ -486,6 +494,16 @@ mod tests {
         heights.next_frame(px(1000.));
         heights.next_frame(px(1000.));
         assert_eq!(heights.known(key), None);
+
+        // Changing the locale invalidates cached row heights so translated
+        // text never clips inside a row measured for another language.
+        let en_key = crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
+            heights.key(3, [1, 2, 3], 0)
+        });
+        let uk_key = crate::i18n::tests::in_locale(crate::i18n::Locale::Ukrainian, || {
+            heights.key(3, [1, 2, 3], 0)
+        });
+        assert_ne!(en_key, uk_key);
     }
 
     #[test]
