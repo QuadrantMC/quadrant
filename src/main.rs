@@ -8,6 +8,7 @@ mod backend;
 mod color_theme;
 mod config;
 mod console;
+mod crash;
 mod deep_link;
 mod events;
 mod i18n;
@@ -558,11 +559,12 @@ fn open_main_window(
 fn main() -> ExitCode {
     // Before any thread starts: it edits the environment.
     let launched = Launch::take();
+    let restarted_at = crash::take_restart_marker();
     let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Before parsing, so a bad argument is reported in the console too.
     let console = console::Console::setup(raw_args.iter().any(|arg| is_debug_flag(arg)));
     let (backend, prefs, themes, args, data_dir, primary, autostart, bundle) =
-        match launch(raw_args, launched) {
+        match launch(raw_args.clone(), launched) {
             Ok(Some(Running {
                 backend,
                 prefs,
@@ -581,6 +583,10 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+    let interactive = args.mode == Mode::Interactive;
+    if interactive {
+        crash::install(console, data_dir.clone(), &raw_args, restarted_at);
+    }
     // Links from this launch, from later launches and from macOS's open
     // events, in the order they come.
     let (links, inbox) = futures::channel::mpsc::unbounded::<Vec<String>>();
@@ -609,7 +615,14 @@ fn main() -> ExitCode {
         prefs.install(cx);
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
-        notifications::install(args.mode == Mode::Interactive, cx);
+        notifications::install(interactive, cx);
+        if interactive && restarted_at.is_some() {
+            snackbar::show(
+                cx,
+                snackbar::SnackbarKind::Error,
+                i18n::t("errorBoundaryTitle"),
+            );
+        }
         events::forward(cx);
         #[cfg(feature = "updater")]
         if args.mode == Mode::Interactive && !args.no_updater {

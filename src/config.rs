@@ -103,6 +103,6 @@ mod tests {
             assert_eq!(stamp(), "2020-01-01T00:00:00.000Z", "{key} moved the clock");
         }
         set(&host, "colorTheme", "quadrant".into()).unwrap();
-        assert!(stamp() > "2020-01-01T00:00:00.000Z".to_string());
+        assert!(stamp().as_str() > "2020-01-01T00:00:00.000Z");
     }
 }

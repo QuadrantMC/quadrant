@@ -28,6 +28,7 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Console {
     report: Report,
 }
