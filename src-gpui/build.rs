@@ -36,12 +36,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "MrQuantumOFF (Demir Yerli)"
-      VALUE "FileDescription", "Quadrant-Native"
+      VALUE "FileDescription", "Quadrant"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "quadrant-native"
+      VALUE "InternalName", "quadrant_next"
       VALUE "LegalCopyright", "Copyright (C) 2026 MrQuantumOFF (Demir Yerli)"
-      VALUE "OriginalFilename", "quadrant-native.exe"
-      VALUE "ProductName", "Quadrant-Native"
+      VALUE "OriginalFilename", "quadrant_next.exe"
+      VALUE "ProductName", "Quadrant"
       VALUE "ProductVersion", "{version}"
     END
   END
@@ -53,7 +53,7 @@ END
 "#,
         icon = icon.display().to_string().replace('\\', "/"),
     );
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("quadrant-native.rc");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("quadrant.rc");
     fs::write(&out, rc).unwrap();
     embed_resource::compile(&out, embed_resource::NONE)
         .manifest_optional()

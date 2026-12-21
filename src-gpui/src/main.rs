@@ -62,14 +62,15 @@ use crate::{app::QuadrantApp, backend::Backend, prefs::Prefs};
 
 /// The desktop app's Tauri identifier, whose data folder this app shares.
 const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
-/// This app's own identity: its installers, Start menu entry and taskbar
-/// group sit beside the desktop app's instead of replacing them.
-const PRODUCT_NAME: &str = "Quadrant-Native";
-const BUNDLE_IDENTIFIER: &str = "dev.mrquantumoff.quadrant-native";
-/// The Wayland app id. Desktops match it to `quadrant-native.desktop` for
-/// the window's name and icon, so it is the binary's name, as the packages
-/// name the desktop file.
-const WAYLAND_APP_ID: &str = "quadrant-native";
+/// Quadrant's identity, which this app takes over from the Tauri app: its
+/// installers, Start menu entry, taskbar group and login item replace the
+/// Tauri app's, and its updates install over it.
+const PRODUCT_NAME: &str = "Quadrant";
+const BUNDLE_IDENTIFIER: &str = APP_IDENTIFIER;
+/// The Wayland app id. Desktops match it to `quadrant_next.desktop` for the
+/// window's name and icon, so it is the binary's name, as the packages name
+/// the desktop file.
+const WAYLAND_APP_ID: &str = "quadrant_next";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -358,8 +359,9 @@ fn build_host(
     Ok(host)
 }
 
-/// This app, of the two sharing the data folder.
-const RUNNING: updates::App = updates::App::QuadrantNative;
+/// This app, of the two sharing the data folder: Quadrant, whose releases
+/// it now is.
+const RUNNING: updates::App = updates::App::Quadrant;
 
 /// Whether this launch follows the `channel` setting to Quadrant when it
 /// names Quadrant: an interactive run of an installed copy that updates
@@ -477,6 +479,15 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
     let autostart = autostart::Autostart::new(sandbox)
         .inspect_err(|error| log::warn!("No launch at login: {error:#}"))
         .ok();
+    // Only an installed build on the real data folder rewrites the real
+    // login item; a debug build would point it into `target/`.
+    if !cfg!(debug_assertions)
+        && args.mode == Mode::Interactive
+        && args.data_dir.is_none()
+        && let Some(autostart) = &autostart
+    {
+        autostart.refresh();
+    }
     Ok(Some(Running {
         backend,
         prefs,
@@ -502,7 +513,7 @@ fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
     )?;
     // Not the links: a sign-in link carries its code.
     log::debug!(
-        "Quadrant-Native {} started with data folder {:?}, Minecraft folder {:?}, {:?}, {} link(s)",
+        "Quadrant {} started with data folder {:?}, Minecraft folder {:?}, {:?}, {} link(s)",
         env!("CARGO_PKG_VERSION"),
         args.data_dir,
         args.mc_folder,

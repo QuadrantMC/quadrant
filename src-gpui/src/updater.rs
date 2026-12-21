@@ -41,9 +41,10 @@ use crate::{
     theme::{self, Tone},
 };
 
-const USER_AGENT: &str = concat!("QuadrantMC/quadrant-native/v", env!("CARGO_PKG_VERSION"));
-/// The package name the Linux packages install under.
-const PACKAGE: &str = "quadrant-native";
+const USER_AGENT: &str = concat!("QuadrantMC/quadrant/v", env!("CARGO_PKG_VERSION"));
+/// The package name the Linux packages install under: Quadrant's, so a
+/// package upgrade replaces the Tauri app's.
+const PACKAGE: &str = "quadrant";
 /// Debug builds only: an update server to ask instead of Quadrant's, for
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
@@ -482,7 +483,7 @@ mod tests {
     use super::*;
 
     fn update() -> Arc<Update> {
-        Arc::new(Update::preview(AppKind::QuadrantNative, RUNNING, "26.12.0"))
+        Arc::new(Update::preview(AppKind::Quadrant, RUNNING, "26.12.0"))
     }
 
     #[test]

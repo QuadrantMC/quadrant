@@ -93,7 +93,7 @@ pub fn install(
         }
         let log = data_dir.join(LOG_NAME);
         let report = format!(
-            "Quadrant-Native {} crashed: {info}\n\n{}",
+            "Quadrant {} crashed: {info}\n\n{}",
             env!("CARGO_PKG_VERSION"),
             Backtrace::force_capture()
         );
@@ -113,7 +113,7 @@ pub fn install(
 
 fn give_up_message(panic: &str, log: &Path) -> String {
     format!(
-        "Quadrant-Native crashed again right after restarting: {panic}\n\nDetails are in {}",
+        "Quadrant crashed again right after restarting: {panic}\n\nDetails are in {}",
         log.display()
     )
 }

@@ -160,8 +160,8 @@ mod platform {
     use zbus::zvariant::Value;
 
     /// The desktop file the launcher shows the progress on.
-    const APP_URI: &str = "application://quadrant-native.desktop";
-    const PATH: &str = "/dev/mrquantumoff/quadrant_native/LauncherEntry";
+    const APP_URI: &str = "application://quadrant_next.desktop";
+    const PATH: &str = "/dev/mrquantumoff/quadrant/LauncherEntry";
 
     /// Hands each change to one background task, which sends them in order
     /// over one session bus connection.

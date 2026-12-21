@@ -397,13 +397,13 @@ mod tests {
             manifest.contains(&format!("schemes = [{}]", quoted.join(", "))),
             "Cargo.toml's deep-link-protocols"
         );
-        let desktop = include_str!("../packaging/linux/quadrant-native.desktop");
+        let desktop = include_str!("../packaging/linux/quadrant_next.desktop");
         let handlers = schemes.map(|scheme| format!("x-scheme-handler/{scheme};"));
         assert!(
             desktop.contains(&format!("MimeType={}", handlers.concat())),
             "{desktop}"
         );
-        assert!(desktop.contains("Exec=quadrant-native %U"), "{desktop}");
+        assert!(desktop.contains("Exec=quadrant_next %U"), "{desktop}");
     }
 
     #[test]

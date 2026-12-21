@@ -7,7 +7,7 @@
 //! `QUADRANT_NATIVE_NO_DIALOG` is set, as tests and scripts do.
 
 /// The log filter `--debug` sets, unless `RUST_LOG` says otherwise.
-const DEBUG_LOG: &str = "info,quadrant_native=debug,quadrant_host=debug,quadrant_core=debug";
+const DEBUG_LOG: &str = "info,quadrant_next=debug,quadrant_host=debug,quadrant_core=debug";
 
 /// Where a fatal error is shown besides stderr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

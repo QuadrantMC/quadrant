@@ -897,10 +897,10 @@ async fn capture_updater(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncA
     show(window, cx, Route::Settings)?;
     cx.update(|cx| Updater::preview(Status::Downloading(0.42), cx));
     capture(window, &dir.join("update-downloading.png"), cx).await?;
-    let update = Updater::preview_update(App::QuadrantNative, "26.11.2-gpui-preview.1");
+    let update = Updater::preview_update(App::Quadrant, "27.1.0-preview.9");
     cx.update(|cx| Updater::preview(Status::Ready(update), cx));
     capture(window, &dir.join("update-ready.png"), cx).await?;
-    let switch = Updater::preview_update(App::Quadrant, "26.11.0-stable");
+    let switch = Updater::preview_update(App::QuadrantNative, "27.1.0-gpui-preview.1");
     cx.update(|cx| Updater::preview(Status::Ready(switch), cx));
     capture(window, &dir.join("update-switch.png"), cx).await
 }

@@ -58,6 +58,17 @@ impl Autostart {
         })
     }
 
+    /// Registers this program again when the login item is on, so an entry
+    /// another build wrote names this one: the Tauri app's LaunchAgent named
+    /// `Quadrant.app/Contents/MacOS/Quadrant`, and an AppImage may have moved.
+    pub fn refresh(&self) {
+        if self.is_enabled()
+            && let Err(error) = self.launch.enable()
+        {
+            log::warn!("Couldn't update the login item: {error:#}");
+        }
+    }
+
     pub fn set(&self, on: bool) -> Result<()> {
         if on {
             self.launch.enable()?;
@@ -122,14 +133,14 @@ mod tests {
     fn a_sandbox_registers_beside_the_real_app() {
         assert_eq!(
             launch(None),
-            ("Quadrant-Native".into(), vec!["--autostart".into()])
+            ("Quadrant".into(), vec!["--autostart".into()])
         );
         let (name, args) = launch(Some((
             "abc",
             Path::new("sand box/data"),
             Some(Path::new("mc")),
         )));
-        assert_eq!(name, "Quadrant-Native-abc");
+        assert_eq!(name, "Quadrant-abc");
         assert_eq!(
             args,
             [

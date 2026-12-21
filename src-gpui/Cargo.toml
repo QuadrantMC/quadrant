@@ -1,5 +1,5 @@
 [package]
-name = "quadrant-native"
+name = "quadrant"
 # YY.MM.REVISION with the release channel as the pre-release, like Quadrant.
 # The release tag is `v` plus this version.
 version = "27.1.0-gpui-experimental.8"
@@ -9,6 +9,12 @@ authors = ["MrQuantumOFF (Demir Yerli) <me@mrquantumoff.dev>"]
 homepage = "https://usequadrant.dev"
 license = "MPL-2.0"
 publish = false
+
+# Quadrant's binary name from the Tauri app, which login items, the AUR and
+# Flatpak packages and taskbar pins name.
+[[bin]]
+name = "quadrant_next"
+path = "src/main.rs"
 
 [features]
 default = ["curseforge"]
@@ -87,8 +93,8 @@ embed-resource = "3"
 # binary first (`cargo build --release --features updater`), then run
 # `cargo packager --release -f <formats>`. See README, "Packaging".
 [package.metadata.packager]
-product-name = "Quadrant-Native"
-identifier = "dev.mrquantumoff.quadrant-native"
+product-name = "Quadrant"
+identifier = "dev.mrquantumoff.mcmodpackmanager"
 publisher = "MrQuantumOFF (Demir Yerli)"
 copyright = "Copyright © 2026 MrQuantumOFF (Demir Yerli)"
 category = "Utility"
@@ -102,7 +108,7 @@ icons = [
   "packaging/icons/icon.icns",
   "packaging/icons/icon.ico",
 ]
-binaries = [{ path = "quadrant-native", main = true }]
+binaries = [{ path = "quadrant_next", main = true }]
 
 # The link schemes the desktop app registers (`plugins.deep-link` in its
 # tauri.conf.json): the NSIS setup writes them under HKCU\Software\Classes,
@@ -134,19 +140,19 @@ minimum-system-version = "11.0"
 section = "utils"
 depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1", "xdg-utils"]
 # Also the AppImage's. Its name matches the Wayland app id.
-desktop-template = "packaging/linux/quadrant-native.desktop"
+desktop-template = "packaging/linux/quadrant_next.desktop"
 
 # cargo-packager makes no rpm; `cargo generate-rpm` (cargo-generate-rpm)
 # packs the same files from target/release.
 [package.metadata.generate-rpm]
 summary = "Manage your mods and modpacks with ease."
 assets = [
-  { source = "target/release/quadrant-native", dest = "/usr/bin/quadrant-native", mode = "755" },
-  { source = "packaging/linux/quadrant-native.desktop", dest = "/usr/share/applications/quadrant-native.desktop", mode = "644" },
-  { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant-native.png", mode = "644" },
-  { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant-native.png", mode = "644" },
-  { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/quadrant-native.png", mode = "644" },
-  { source = "packaging/icons/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/quadrant-native.png", mode = "644" },
+  { source = "target/release/quadrant_next", dest = "/usr/bin/quadrant_next", mode = "755" },
+  { source = "packaging/linux/quadrant_next.desktop", dest = "/usr/share/applications/quadrant_next.desktop", mode = "644" },
+  { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/quadrant_next.png", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]
