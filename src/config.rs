@@ -2,13 +2,17 @@
 //!
 //! Settings sync (`quadrant_settings_sync.rs` in quadrant-core) pushes the
 //! local settings when their `lastSettingsUpdated` is newer than the cloud
-//! copy's and pulls them when it is older. The desktop app sets it to now on
-//! every other config change (`App.tsx`, `config.onChange`); the host does
-//! not, so the app has to. `clippy.toml` keeps the host's own setters out of
+//! copy's and pulls them when it is older. Like the desktop app
+//! (`settingsSync.ts`), only a user's edit of a synced setting moves that
+//! clock: a page change, a sign-in's OAuth state or a remembered folder
+//! would make the local copy look newer than the cloud one, and the next
+//! sync would push it over another device's changes. The host never moves
+//! it, so the app has to. `clippy.toml` keeps the host's own setters out of
 //! every other module.
 
 use anyhow::Result;
 use chrono::{SecondsFormat, Utc};
+use quadrant_core::account::quadrant_settings_sync::SYNCED_KEYS;
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
 
@@ -26,8 +30,13 @@ pub fn unset(host: &QuadrantHost, key: &str) -> Result<()> {
     touch(host, key)
 }
 
+/// Synced, minus the keys that track navigation rather than an edit.
+fn moves_settings_clock(key: &str) -> bool {
+    SYNCED_KEYS.contains(&key) && !matches!(key, "lastPage" | "lastPageName")
+}
+
 fn touch(host: &QuadrantHost, key: &str) -> Result<()> {
-    if key == LAST_SETTINGS_UPDATED {
+    if !moves_settings_clock(key) {
         return Ok(());
     }
     #[expect(clippy::disallowed_methods, reason = "the one writer")]
@@ -46,7 +55,7 @@ mod tests {
     use quadrant_host::QuadrantHostOptions;
 
     #[test]
-    fn writes_bump_last_settings_updated_like_the_desktop_app() {
+    fn only_edits_of_synced_settings_move_the_clock() {
         let temp = tempfile::tempdir().unwrap();
         let mut options = QuadrantHostOptions::new(temp.path().join("data"), "", "", "");
         options.mc_folder = Some(temp.path().join("mc"));
@@ -81,5 +90,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stamp(), "2020-01-01T00:00:00.000Z");
+
+        for key in [
+            "lastPageName",
+            "oauthState",
+            "mcFolder",
+            "locale",
+            "searchFilters",
+        ] {
+            set(&host, key, "x".into()).unwrap();
+            unset(&host, key).unwrap();
+            assert_eq!(stamp(), "2020-01-01T00:00:00.000Z", "{key} moved the clock");
+        }
+        set(&host, "colorTheme", "quadrant".into()).unwrap();
+        assert!(stamp() > "2020-01-01T00:00:00.000Z".to_string());
     }
 }
