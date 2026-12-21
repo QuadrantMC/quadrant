@@ -109,6 +109,9 @@ icons = [
   "packaging/icons/icon.ico",
 ]
 binaries = [{ path = "quadrant_next", main = true }]
+# The quadrantmc CLI, beside the app as in the Tauri app's bundles.
+# `scripts/stage-sidecars.sh` builds it into target/sidecars first.
+external-binaries = ["target/sidecars/quadrantmc"]
 
 # The link schemes the desktop app registers (`plugins.deep-link` in its
 # tauri.conf.json): the NSIS setup writes them under HKCU\Software\Classes,
@@ -148,6 +151,7 @@ desktop-template = "packaging/linux/quadrant_next.desktop"
 summary = "Manage your mods and modpacks with ease."
 assets = [
   { source = "target/release/quadrant_next", dest = "/usr/bin/quadrant_next", mode = "755" },
+  { source = "target/release/quadrantmc", dest = "/usr/bin/quadrantmc", mode = "755" },
   { source = "packaging/linux/quadrant_next.desktop", dest = "/usr/share/applications/quadrant_next.desktop", mode = "644" },
   { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant_next.png", mode = "644" },
   { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant_next.png", mode = "644" },

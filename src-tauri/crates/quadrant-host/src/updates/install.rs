@@ -65,7 +65,7 @@ pub(super) fn install(
         env::args_os().skip(1).collect()
     };
     match bundle {
-        Bundle::Nsis => run_nsis(app, bytes, release),
+        Bundle::Nsis => run_nsis(app, bytes, !switching, release),
         Bundle::AppImage => {
             let current = PathBuf::from(env::var_os("APPIMAGE").context("APPIMAGE isn't set")?);
             let target = if switching {
@@ -118,9 +118,11 @@ fn beside(path: &Path, name: &str) -> Result<PathBuf> {
 }
 
 /// Runs the setup passively (`/P`); `/R` starts the installed app when it
-/// is done, in both apps' NSIS templates. A setup closes its own app if it
-/// is still running.
-fn run_nsis(app: App, bytes: &[u8], release: impl FnOnce()) -> Result<()> {
+/// is done, in both apps' NSIS templates. An update adds `/UPDATE`, as
+/// Tauri's updater does, so the setup keeps the user's shortcuts as they
+/// are; a switch installs the other app afresh. A setup closes its own app
+/// if it is still running.
+fn run_nsis(app: App, bytes: &[u8], update: bool, release: impl FnOnce()) -> Result<()> {
     let setup = env::temp_dir().join(format!(
         "{}-update-{}-setup.exe",
         app.slug(),
@@ -139,7 +141,10 @@ fn run_nsis(app: App, bytes: &[u8], release: impl FnOnce()) -> Result<()> {
         "-WindowStyle",
         "Hidden",
         "-Command",
-        &format!("Start-Process -FilePath '{quoted}' -ArgumentList '/P','/R'"),
+        &format!(
+            "Start-Process -FilePath '{quoted}' -ArgumentList {}",
+            nsis_arguments(update)
+        ),
     ]);
     #[cfg(windows)]
     {
@@ -150,6 +155,14 @@ fn run_nsis(app: App, bytes: &[u8], release: impl FnOnce()) -> Result<()> {
     let status = command.status().context("couldn't start the setup")?;
     ensure!(status.success(), "couldn't start the setup ({status})");
     Ok(())
+}
+
+fn nsis_arguments(update: bool) -> &'static str {
+    if update {
+        "'/P','/R','/UPDATE'"
+    } else {
+        "'/P','/R'"
+    }
 }
 
 /// Writes an AppImage to `target` through a staged file, so a running one
@@ -297,6 +310,12 @@ mod tests {
             let mode = fs::metadata(&target).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111);
         }
+    }
+
+    #[test]
+    fn an_update_keeps_the_shortcuts_and_a_switch_installs_afresh() {
+        assert_eq!(nsis_arguments(true), "'/P','/R','/UPDATE'");
+        assert_eq!(nsis_arguments(false), "'/P','/R'");
     }
 
     #[test]

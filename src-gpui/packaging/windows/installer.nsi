@@ -1,7 +1,15 @@
-; cargo-packager 0.11.8's installer.nsi with one change: the uninstaller
-; checks each link scheme's command at run time (${If}) instead of with !if,
-; which compares the literal strings at compile time and so never removed
-; the keys. Keep it in step with cargo-packager when upgrading.
+; cargo-packager 0.11.8's installer.nsi with these changes, to keep in step
+; with cargo-packager when upgrading:
+; - The uninstaller checks each link scheme's command at run time (${If})
+;   instead of with !if, which compares the literal strings at compile time
+;   and so never removed the keys.
+; - As the Tauri app's setup does (its installer-hooks.nsh), the install
+;   folder, where quadrantmc lands, goes on the per-user PATH, and off it on
+;   uninstall. user-path.ps1 is staged beside the main binary by
+;   scripts/stage-sidecars.sh.
+; - `/UPDATE`, which Tauri's updater passes, refreshes only the shortcuts
+;   that exist, as Tauri's template does, and the install removes the Tauri
+;   app's leftover `_up_` resources folder.
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
   SetCompressor /SOLID lzma
@@ -44,6 +52,21 @@ ${StrLoc}
 !define MANUPRODUCTKEY "Software\${MANUFACTURER}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
+!searchreplace USERPATHSCRIPT "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "user-path.ps1"
+
+!macro QUADRANT_USER_PATH ACTION
+  Push $0
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\user-path.ps1" "${USERPATHSCRIPT}"
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\user-path.ps1" -Action ${ACTION} -Directory "$INSTDIR"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Could not update PATH for quadrantmc (exit code $0)"
+  ${EndIf}
+  ; WM_SETTINGCHANGE to all top-level windows, so new terminals see the change.
+  SendMessage 0xFFFF 0x1A 0 "STR:Environment" /TIMEOUT=5000
+  Pop $0
+!macroend
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -496,6 +519,9 @@ Section Install
     File /a "/oname={{this}}" "{{@key}}"
   {{/each}}
 
+  ; The Tauri app's resources, which this app doesn't use
+  RMDir /r "$INSTDIR\_up_"
+
   ; Create file associations
   {{#each file_associations as |association| ~}}
     {{#each association.extensions as |ext| ~}}
@@ -548,9 +574,20 @@ Section Install
   check_ns_flag:
     ${GetOptions} $CMDLINE "/NS" $R0
     IfErrors 0 shortcuts_done
+    ; An update keeps the user's choice: only shortcuts still there.
+    ${GetOptions} $CMDLINE "/UPDATE" $R0
+    IfErrors create_shortcuts 0
+      ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+        Call CreateDesktopShortcut
+      ${EndIf}
+      Call CreateStartMenuShortcut
+      Goto shortcuts_done
+    create_shortcuts:
       Call CreateDesktopShortcut
       Call CreateStartMenuShortcut
   shortcuts_done:
+
+  !insertmacro QUADRANT_USER_PATH Add
 
   ; Auto close this page for passive mode
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
@@ -581,6 +618,8 @@ FunctionEnd
 
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
+
+  !insertmacro QUADRANT_USER_PATH Remove
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
