@@ -38,6 +38,8 @@ src/                     React renderer (shared between browser + Tauri)
     Pages/               One dir per screen: ApplyPage, CurrentModpackPage, SearchPage,
                          ModInstallPage, InstalledContentPage, AccountPage, SettingsPage
   locales/               i18n JSON: en, tr (Turkish), uk (Ukrainian)
+src-gpui/                Quadrant-Native, the GPUI app: its own Cargo workspace with
+                         its own AGENTS.md, path deps on src-tauri/crates
 src-tauri/               Tauri desktop shell (Rust)
   src/                   Thin Tauri layer: ~56 #[tauri::command]s that delegate into the crates
     lib.rs               App setup + tauri::generate_handler![...] command registration
@@ -46,7 +48,8 @@ src-tauri/               Tauri desktop shell (Rust)
   crates/                Rust workspace (see below)
   capabilities/ gen/ icons/ tauri.conf.json
 scripts/quadrant-node/   Node app consuming the N-API addon (quadrant-napi)
-.github/workflows/       release.yml, validate-desktop.yml, flatpak.yml, msstore.yml
+.github/workflows/       release.yml, validate-desktop.yml, flatpak.yml, msstore.yml;
+                         native-release.yml and native-validate.yml for src-gpui
 ```
 
 ## Architecture
@@ -65,7 +68,7 @@ scripts/quadrant-node/   Node app consuming the N-API addon (quadrant-napi)
 ### Rust workspace (`src-tauri/Cargo.toml`)
 Three crates, layered:
 - **`quadrant-core`** — Tauri-independent backend/domain logic. Owns config, `models`, `events`, `ports` (host-provided interfaces: `SettingsStore`, `SecretStore`, `EventSink`), `modpacks`, `mc_mod` (Modrinth + CurseForge providers, install, cache, fingerprint/identify), `prism` (Prism Launcher instances), `content` (installed resource/shader packs), `account` (id/oauth, sync, share, settings-sync), `rss`, `telemetry`. Does **not** own windows, tray, dialogs, or transport.
-- **`quadrant-host`** — embeds `quadrant-core` and provides concrete host services (e.g. keyring-backed `SecretStore`, event forwarding). Reusable across the Tauri shell, the Node addon and Quadrant-Native (`QuadrantMC/quadrant-gpui`, which pins it by git rev). It also owns what the two desktop apps share about each other: `updates` (the `channel` setting: `stable`/`preview` are Quadrant's, `gpui-preview`/`gpui-experimental` are Quadrant-Native's, and a channel of the other app means "switch to it"), `single_instance` (one running app per data folder across both apps) and `app_paths` (each install records its path in `appPaths`; at startup an app hands the launch to the other one when the channel names it). The socket and network parts sit behind the `single-instance` and `updates` features.
+- **`quadrant-host`** — embeds `quadrant-core` and provides concrete host services (e.g. keyring-backed `SecretStore`, event forwarding). Reusable across the Tauri shell, the Node addon and Quadrant-Native (`src-gpui/`, a path dependency, so a crate change reaches it in the same commit: run its checks too, see `src-gpui/AGENTS.md`). It also owns what the two desktop apps share about each other: `updates` (the `channel` setting: `stable`/`preview` are Quadrant's, `gpui-preview`/`gpui-experimental` are Quadrant-Native's, and a channel of the other app means "switch to it"), `single_instance` (one running app per data folder across both apps) and `app_paths` (each install records its path in `appPaths`; at startup an app hands the launch to the other one when the channel names it). The socket and network parts sit behind the `single-instance` and `updates` features.
 - **`quadrant-napi`** — Node N-API bindings (`QuadrantHostAddon`) wrapping `quadrant-host`, consumed by `scripts/quadrant-node`.
 - **`src-tauri/src`** is a thin shell over `quadrant-host`/`quadrant-core`: commands mostly forward arguments. Business logic changes belong in the crates, not here.
 

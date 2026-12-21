@@ -111,7 +111,7 @@ Each install records its path in the shared config's `appPaths` (machine-local, 
 
 The updater stays off for `--noupdater` (for package managers that own updates), for screenshot and perf runs, and for a copy that isn't an install it can replace: a build in `target/`, or a Linux binary no package owns. Checks and failures only log, as in the Tauri app.
 
-For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update server to ask instead, plain http allowed) and `QUADRANT_NATIVE_BACKGROUND` (open the window without focus). `QUADRANT_UPDATER_PUBKEY` at compile time swaps the public key (quadrant-host reads it). `scripts\update-e2e.ps1` uses all three to run the whole Windows update against a local server and a throwaway key. It installs the old build for this user, lets it download and verify the new one, presses the button through UI Automation, checks the new version took over, refuses a tampered setup and one signed with another key, uninstalls and checks nothing is left. It needs `cargo-packager` and the Tauri CLI from `../quadrant/node_modules`.
+For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update server to ask instead, plain http allowed) and `QUADRANT_NATIVE_BACKGROUND` (open the window without focus). `QUADRANT_UPDATER_PUBKEY` at compile time swaps the public key (quadrant-host reads it). `scripts\update-e2e.ps1` uses all three to run the whole Windows update against a local server and a throwaway key. It installs the old build for this user, lets it download and verify the new one, presses the button through UI Automation, checks the new version took over, refuses a tampered setup and one signed with another key, uninstalls and checks nothing is left. It needs `cargo-packager` and the Tauri CLI from the repository root's `node_modules`.
 
 ## Packaging
 
@@ -123,7 +123,7 @@ cargo build --release --locked --features updater
 cargo packager --release -f nsis             # Windows: per-user setup in target/release
 cargo packager --release -f deb,appimage     # Linux
 cargo generate-rpm -s 'version = "26.11.1"' -s 'release = "gpui_preview.1"'   # rpm versions and releases can't contain '-'
-cargo packager --release -f app              # macOS; release.yml signs it and makes the dmg
+cargo packager --release -f app              # macOS; native-release.yml signs it and makes the dmg
 ```
 
 If Scoop's NSIS sets `NSISDIR`, unset it for `cargo packager`, or makensis can't find cargo-packager's NSIS plugins.
@@ -134,7 +134,7 @@ The NSIS uninstaller removes the app, its Start menu entry and its uninstall ent
 
 ## Releasing
 
-Versions follow Quadrant's `YY.MM.REVISION` with the update channel as the pre-release: `26.11.1-gpui-preview.1`, `26.11.1-gpui-experimental.1`. Only `gpui-preview` and `gpui-experimental` tags start a release; `stable` and `preview` are Quadrant's channels, and the workflow refuses anything else. Set it in `Cargo.toml`, commit, and push the tag `v<version>`. `.github/workflows/release.yml` then checks the tag against `Cargo.toml` and builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater). It signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `gpui-preview` release is a full GitHub release and becomes the latest one, since that channel is Quadrant-Native's stable line; a `gpui-experimental` release is a pre-release. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`. When the repository variable `SUBMIT_UPDATES` is `true`, as it is on QuadrantMC/quadrant-gpui, it `PUT`s `latest.json` to `/api/any/quadrant-native/add_updates/{channel}/{tag}`. As with Quadrant's releases, it arrives unpublished, and reaches updaters once RelMan publishes it. Without the variable, nothing is submitted.
+Versions follow Quadrant's `YY.MM.REVISION` with the update channel as the pre-release: `26.11.1-gpui-preview.1`, `26.11.1-gpui-experimental.1`. Only `gpui-preview` and `gpui-experimental` tags start a release; `stable` and `preview` are Quadrant's channels, and the workflow refuses anything else. Set it in `Cargo.toml`, commit, and push the tag `v<version>`. The repository's `.github/workflows/native-release.yml` then checks the tag against `Cargo.toml` and builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater). It signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `gpui-preview` release is a full GitHub release, since that channel is Quadrant-Native's stable line, but never the repository's latest, which stays Quadrant's; a `gpui-experimental` release is a pre-release. Quadrant's own `release.yml` ignores `v*-gpui-*` tags. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`. On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant-native/add_updates/{channel}/{tag}`. As with Quadrant's releases, it arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
 
 Secrets:
 
@@ -150,7 +150,7 @@ Variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SUBMIT_UPDATES` | unset (`true` here) | `true` submits each release to the update server, for RelMan to publish |
+| `SUBMIT_UPDATES` | unset (QuadrantMC/quadrant always submits) | `true` submits each release to the update server, for RelMan to publish |
 | `RELEASES_REPO` | this repository | optional: another repository whose release carries the downloads |
 | `ASSET_BASE_URL` | `https://github.com/<RELEASES_REPO>/releases/download` | optional: where `latest.json` says the files are, as `<base>/<tag>/<file>` |
 
@@ -174,7 +174,7 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 
 ## Developing against a local quadrant checkout
 
-`quadrant-host` and `quadrant-core` come from a pinned upstream revision. To build against a sibling checkout instead, uncomment the `[patch."https://github.com/QuadrantMC/quadrant"]` block at the end of `Cargo.toml`. It expects the checkout at `../quadrant`.
+`quadrant-host` and `quadrant-core` are path dependencies on `../src-tauri/crates`, the Rust workspace of the Tauri app in this repository. This app keeps its own `Cargo.lock` and `target/`.
 
 ## Assets
 

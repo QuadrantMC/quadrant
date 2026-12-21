@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Quadrant-Native, a native GPUI frontend for Quadrant. The Tauri app in `../quadrant` is the functional and visual spec: `src/components/Pages/*` for screens, `src/tools.ts` for which backend call a UI action makes, `Screenshots/*.png` and `.design-sync/conventions.md` for the look.
+Quadrant-Native, a native GPUI frontend for Quadrant. It lives in `src-gpui/` of the quadrant repository and is its own Cargo workspace, with `quadrant-core` and `quadrant-host` as path dependencies on `../src-tauri/crates`, so a change to the shared crates reaches this app in the same commit. Run cargo from `src-gpui/`. The Tauri app beside it is the functional and visual spec: `../src/components/Pages/*` for screens, `../src/tools.ts` for which backend call a UI action makes, `../Screenshots/*.png` and `../.design-sync/conventions.md` for the look.
 
 ## Commands
 
@@ -42,7 +42,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 
 - Identity: product `Quadrant-Native`, binary `quadrant-native`, bundle identifier `dev.mrquantumoff.quadrant-native`, update app `quadrant-native`, Wayland app id `quadrant-native` (the desktop file's name). Only the data folder is shared with the Tauri app.
 - Versions are Quadrant's `YY.MM.REVISION-<channel>.<n>` in `Cargo.toml`, with the channel `gpui-preview` or `gpui-experimental`, never Quadrant's `stable` or `preview`; the release tag is `v` plus that version, and CI refuses a tag that doesn't match.
-- Never call the production `add_updates` endpoint, create tags or releases, or set secrets by hand; `release.yml` does that from a tag, and submits to the update server when the repository variable `SUBMIT_UPDATES` is `true`, which it is; RelMan then publishes the release. Only the user tags releases. GETs to the production updates endpoint are harmless.
+- Never call the production `add_updates` endpoint, create tags or releases, or set secrets by hand; the repository's `.github/workflows/native-release.yml` does that from a `v*-gpui-*` tag, and submits to the update server on QuadrantMC/quadrant (or where the variable `SUBMIT_UPDATES` is `true`); RelMan then publishes the release. Only the user tags releases. GETs to the production updates endpoint are harmless.
 - Test updates with `scripts\update-e2e.ps1`, never against production. The debug-only `QUADRANT_NATIVE_UPDATE_ENDPOINT` and `QUADRANT_NATIVE_BACKGROUND` exist for it; release builds ignore both.
 - The Windows exe is GUI-subsystem: run it from scripts through a pipe or redirection, or PowerShell won't wait for it or see its output. Set `QUADRANT_NATIVE_NO_DIALOG` whenever a test or script starts it, and never start it with bad arguments just to see the error dialog; `console.rs` has unit tests for that path.
 - Windows that only need to exist in a test (update runs, sandbox runs) must not take the user's focus or screen: set `QUADRANT_NATIVE_BACKGROUND`, hide the console, move the window off-screen, as the e2e script does. Use `--screenshot` for anything visual.

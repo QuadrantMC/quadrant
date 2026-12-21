@@ -42,9 +42,10 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 log = "0.4"
 # Watches the Minecraft folder while the Apply page is shown.
 notify = "9"
-quadrant-core = { git = "https://github.com/QuadrantMC/quadrant", rev = "03ac7d3adbd7e4c93feb98b8e132f8330978c492" }
+# The shared backend, from this repository's Rust workspace.
+quadrant-core = { path = "../src-tauri/crates/quadrant-core" }
 # `single-instance`: one running app per data folder, shared with Quadrant.
-quadrant-host = { git = "https://github.com/QuadrantMC/quadrant", rev = "03ac7d3adbd7e4c93feb98b8e132f8330978c492", features = ["single-instance"] }
+quadrant-host = { path = "../src-tauri/crates/quadrant-host", features = ["single-instance"] }
 # Already in the tree through quadrant-core; fetches remote images for `img(url)`.
 reqwest = { version = "0.13", default-features = false }
 serde_json = "1"
@@ -81,12 +82,6 @@ tempfile = "3"
 [build-dependencies]
 # Already in the tree through gpui; embeds the icon in the Windows exe.
 embed-resource = "3"
-
-# Uncomment to build against a sibling checkout of the quadrant repo instead of
-# the pinned upstream revision.
-# [patch."https://github.com/QuadrantMC/quadrant"]
-# quadrant-core = { path = "../quadrant/src-tauri/crates/quadrant-core" }
-# quadrant-host = { path = "../quadrant/src-tauri/crates/quadrant-host" }
 
 # cargo-packager 0.11 (`cargo install cargo-packager --locked`). Build the
 # binary first (`cargo build --release --features updater`), then run

@@ -1,10 +1,21 @@
-name: Validate
+name: Validate Quadrant-Native
 
+# Quadrant-Native in src-gpui/, and the shared crates it builds on.
 on:
   pull_request:
+    paths:
+      - "src-gpui/**"
+      - "src-tauri/crates/**"
+      - "src-tauri/Cargo.toml"
+      - ".github/workflows/native-validate.yml"
   push:
     branches:
-      - main
+      - next
+    paths:
+      - "src-gpui/**"
+      - "src-tauri/crates/**"
+      - "src-tauri/Cargo.toml"
+      - ".github/workflows/native-validate.yml"
 
 permissions:
   contents: read
@@ -16,7 +27,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
-  # Bump on purpose, in release.yml too: a new compiler's lints must not turn
+  # Bump on purpose, in native-release.yml too: a new compiler's lints must not turn
   # a build red on their own.
   RUST_TOOLCHAIN: "1.100.0"
   # CurseForge support compiles the token in. Nothing here calls CurseForge.
@@ -32,6 +43,9 @@ jobs:
           - os: blacksmith-4vcpu-windows-2025
           - os: macos-latest
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -47,6 +61,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config gnome-keyring dbus
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-gpui -> target"
 
       - name: Format
         if: runner.os == 'Linux'

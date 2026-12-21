@@ -7,7 +7,7 @@
 # signed with another key and checks that both are refused, uninstalls, and
 # checks nothing is left. The app runs against a sandbox, never real data.
 #
-# Needs cargo-packager and the Tauri CLI (`../quadrant/node_modules`, after
+# Needs cargo-packager and the Tauri CLI (`../node_modules`, after
 # `bun install` there). Refuses to run if Quadrant-Native is installed.
 param(
     [int]$Port = 8765,
@@ -35,7 +35,7 @@ if (-not $InChild) {
 $installDir = Join-Path $env:LOCALAPPDATA "Quadrant-Native"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant-Native"
 $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant-Native"
-$tauri = Join-Path $repo "..\quadrant\node_modules\.bin\tauri.exe"
+$tauri = Join-Path $repo "..\node_modules\.bin\tauri.exe"
 
 function Step([string]$Text) { Write-Host "== $Text" -ForegroundColor Cyan }
 function Check([bool]$Ok, [string]$Text) {
@@ -53,7 +53,7 @@ function Installed { Get-Process quadrant-native -ErrorAction SilentlyContinue |
 function FileVersion { (Get-Item (Join-Path $installDir "quadrant-native.exe")).VersionInfo.ProductVersion }
 
 if ((Test-Path $installDir) -or (Test-Path $uninstallKey)) { throw "Quadrant-Native is installed for this user; uninstall it first" }
-if (-not (Test-Path $tauri)) { throw "no Tauri CLI at $tauri; run bun install in ../quadrant" }
+if (-not (Test-Path $tauri)) { throw "no Tauri CLI at $tauri; run bun install in the repository root" }
 $tauriApp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant" -ErrorAction SilentlyContinue
 $tauriExe = Get-Item (Join-Path $env:LOCALAPPDATA "Quadrant\quadrant_next.exe") -ErrorAction SilentlyContinue
 

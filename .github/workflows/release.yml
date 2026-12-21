@@ -6,6 +6,8 @@ on:
       - "v*-stable*"
       - "v*-preview*"
       - "v*-standalone*"
+      # Quadrant-Native's, which native-release.yml builds.
+      - "!v*-gpui-*"
 
 # This workflow will trigger on each push to the `release` branch to create or update a GitHub release, build your app, and upload the artifacts to the release.
 

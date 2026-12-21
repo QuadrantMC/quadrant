@@ -1,11 +1,12 @@
-name: Release
+name: Release Quadrant-Native
 
 # A tag `v<version>` whose version equals Cargo.toml's builds every package,
 # signs the updater artifacts and publishes them with latest.json. The version's
 # pre-release names the update channel, `gpui-preview` or `gpui-experimental`:
 # Quadrant-Native never publishes to Quadrant's `stable` or `preview`.
 # Submitting latest.json to Quadrant's update server (app `quadrant-native`)
-# runs when the repository variable SUBMIT_UPDATES is `true`. Signing and
+# runs on QuadrantMC/quadrant, or where the repository variable SUBMIT_UPDATES
+# is `true`. Signing and
 # latest.json are skipped when TAURI_SIGNING_PRIVATE_KEY isn't set. See README,
 # "Releasing".
 on:
@@ -37,7 +38,7 @@ env:
   # publishing there is up to you), as `<base>/<tag>/<file>`.
   ASSET_BASE_URL: ${{ vars.ASSET_BASE_URL || format('https://github.com/{0}/releases/download', vars.RELEASES_REPO || github.repository) }}
   TAURI_CLI: "@tauri-apps/cli@2.11.5"
-  # Bump on purpose, in validate.yml too.
+  # Bump on purpose, in native-validate.yml too.
   RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
@@ -48,6 +49,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
+    defaults:
+      run:
+        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -88,8 +92,10 @@ jobs:
               return
             fi
             # gpui-preview is Quadrant-Native's stable line, so it is a full
-            # release (and the latest); gpui-experimental is a pre-release.
-            if [ "$CHANNEL" = gpui-experimental ]; then flags=(--prerelease); else flags=(--latest); fi
+            # release, but never the repository's latest: that stays
+            # Quadrant's, which the website's download links follow.
+            # gpui-experimental is a pre-release.
+            if [ "$CHANNEL" = gpui-experimental ]; then flags=(--prerelease); else flags=(--latest=false); fi
             GH_TOKEN="$1" gh release create "$TAG" --repo "$2" --target "$GITHUB_SHA" \
               --title "Quadrant-Native v$VERSION" \
               --notes "See the assets to download this version and install. Check out the [changelog on my blog](https://blog.mrquantumoff.dev)" \
@@ -133,6 +139,7 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -151,6 +158,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config file
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-gpui -> target"
 
       # From crates.io rather than a GitHub release download, which 504s now
       # and then; rust-cache keeps ~/.cargo/bin, so later runs skip the build.
@@ -262,7 +271,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: platforms-${{ matrix.platform }}-${{ matrix.arch }}
-          path: platforms-${{ matrix.platform }}-${{ matrix.arch }}.json
+          path: src-gpui/platforms-${{ matrix.platform }}-${{ matrix.arch }}.json
           if-no-files-found: ignore
 
   manifest:
@@ -303,10 +312,10 @@ jobs:
             GH_TOKEN="$PUBLIC_TOKEN" gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber
           fi
 
-      # Only when SUBMIT_UPDATES is `true`. As with Quadrant's releases, the
+      # Only on QuadrantMC/quadrant or when SUBMIT_UPDATES is `true`. As with Quadrant's releases, the
       # release arrives unpublished, on either channel, and RelMan publishes it.
       - name: Submit the release to the update server
-        if: vars.SUBMIT_UPDATES == 'true' && steps.latest.outputs.built == 'true'
+        if: (github.repository == 'QuadrantMC/quadrant' || vars.SUBMIT_UPDATES == 'true') && steps.latest.outputs.built == 'true'
         env:
           TOKEN: ${{ secrets.VERSION_UPDATE_TRIGGER_TOKEN }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
