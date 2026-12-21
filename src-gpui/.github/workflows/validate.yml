@@ -1,0 +1,77 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: "-D warnings"
+  # Bump on purpose, in release.yml too: a new compiler's lints must not turn
+  # a build red on their own.
+  RUST_TOOLCHAIN: "1.100.0"
+  # CurseForge support compiles the token in. Nothing here calls CurseForge.
+  ETERNAL_API_TOKEN: placeholder
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: blacksmith-4vcpu-ubuntu-2404
+          - os: blacksmith-4vcpu-windows-2025
+          - os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy, rustfmt
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config gnome-keyring dbus
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - name: Clippy
+        shell: bash
+        run: |
+          set -e
+          combos=("" "--no-default-features" "--features updater" "--features screenshot" "--features screenshot,updater")
+          # Perf mode times frames from the Windows window procedure.
+          if [ "$RUNNER_OS" = "Windows" ]; then combos+=("--features perf"); fi
+          for features in "${combos[@]}"; do
+            echo "::group::cargo clippy --all-targets $features"
+            cargo clippy --locked --all-targets $features
+            echo "::endgroup::"
+          done
+
+      - name: Test
+        shell: bash
+        run: |
+          tests='cargo test --locked && cargo test --locked --features updater'
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # The session tests use the OS keyring; Linux runners have no Secret Service.
+            dbus-run-session -- sh -c "printf '' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && $tests"
+          else
+            sh -c "$tests"
+          fi
