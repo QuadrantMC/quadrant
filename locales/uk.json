@@ -73,6 +73,7 @@
   "free": "Вільний модпак",
   "mod": "Мод з {{source}}",
   "resourcepack": "Набір ресурсів з {{source}}",
+  "datapack": "Набір даних з {{source}}",
   "shaderpack": "Шейдери з {{source}}",
   "currentVersion": "Встановлена весрія - {{version}}, працює на {{runtimeName}} {{runtimeVersion}}",
   "openInTheWeb": "Відкрити в інтернеті",
@@ -331,5 +332,8 @@
   "modpackVersionRequired": "Виберіть версію Minecraft для модпака.",
   "modpackLoaderRequired": "Виберіть завантажувач модів для модпака.",
   "modDeleted": "Мод видалено",
-  "modIdentified": "Мод розпізнано"
+  "modIdentified": "Мод розпізнано",
+  "errorBoundaryTitle": "Щось пішло не так",
+  "errorBoundaryText": "Quadrant зіткнувся з несподіваною помилкою. Зазвичай допомагає перезавантаження.",
+  "errorBoundaryReload": "Перезавантажити"
 }

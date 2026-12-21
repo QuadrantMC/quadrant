@@ -73,6 +73,7 @@
   "free": "Özgür modpack",
   "mod": "{{source}} Mod",
   "resourcepack": "{{source}} kaynak paketi",
+  "datapack": "{{source}} veri paketi",
   "shaderpack": "{{source}} gölgelendirici",
   "currentVersion": "{{version}} versiyonu yüklü, {{runtimeName}} {{runtimeVersion}} üzerinde çalışıyor",
   "openInTheWeb": "Tarayıcıda aç",
@@ -325,5 +326,8 @@
   "modpackVersionRequired": "Modpack için bir Minecraft sürümü seçin.",
   "modpackLoaderRequired": "Modpack için bir mod yükleyici seçin.",
   "modDeleted": "Mod silindi",
-  "modIdentified": "Mod tanımlandı"
+  "modIdentified": "Mod tanımlandı",
+  "errorBoundaryTitle": "Bir şeyler ters gitti",
+  "errorBoundaryText": "Quadrant beklenmedik bir hatayla karşılaştı. Yeniden yüklemek genellikle sorunu çözer.",
+  "errorBoundaryReload": "Yeniden yükle"
 }

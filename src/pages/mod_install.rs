@@ -31,7 +31,7 @@ use crate::{
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
-        mod_ui::{CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label},
+        mod_ui::{CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label, type_key},
         search::logic::{Provider, installed_in, loader_options},
     },
     prefs::Prefs,
@@ -709,11 +709,7 @@ impl ModInstallView {
     ) -> impl IntoElement {
         let item = &self.item;
         let source = source_label(&item.source);
-        let type_key = match item.mod_type {
-            ModType::ResourcePack => "resourcepack",
-            ModType::ShaderPack => "shaderpack",
-            _ => "mod",
-        };
+        let type_key = type_key(&item.mod_type);
         let owners = match &self.owners {
             Loadable::Ready(owners) => owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),

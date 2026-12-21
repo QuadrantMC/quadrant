@@ -156,6 +156,19 @@ pub fn source_label(source: &ModSource) -> SharedString {
     }
 }
 
+/// The install page's label for what a project is, keyed as the desktop
+/// app's `t(mod.modType.toLowerCase())`.
+pub fn type_key(mod_type: &ModType) -> &'static str {
+    match mod_type {
+        ModType::Mod => "mod",
+        ModType::ResourcePack => "resourcepack",
+        ModType::ShaderPack => "shaderpack",
+        ModType::Modpack => "modpack",
+        ModType::DataPack => "datapack",
+        ModType::Unknown => "unknown",
+    }
+}
+
 /// What a card's press runs: the press, the card's mod and where the card
 /// was on screen, which an install page it opens grows out of.
 pub type OnCardPress<P> =
@@ -387,6 +400,15 @@ mod tests {
     use super::*;
     use crate::pages::search::logic::tests::result;
     use quadrant_core::mc_mod::UniversalModFile;
+
+    #[test]
+    fn every_project_type_has_its_own_label() {
+        let label = |mod_type| crate::i18n::t_with(type_key(&mod_type), &[("source", "Modrinth")]);
+        assert_eq!(label(ModType::DataPack), "Data pack from Modrinth");
+        assert_eq!(label(ModType::Modpack), "Modpack");
+        assert_eq!(label(ModType::ShaderPack), "Shaders from Modrinth");
+        assert_eq!(label(ModType::Unknown), "Unknown");
+    }
 
     #[test]
     fn a_search_result_downloads_until_it_is_installed() {

@@ -73,6 +73,7 @@
   "free": "Free modpacks",
   "mod": "Mod from {{source}}",
   "resourcepack": "Resource pack from {{source}}",
+  "datapack": "Data pack from {{source}}",
   "shaderpack": "Shaders from {{source}}",
   "currentVersion": "Installed version is {{version}}, running on {{runtimeName}} {{runtimeVersion}}",
   "openInTheWeb": "Open in the web",
@@ -325,5 +326,8 @@
   "modpackVersionRequired": "Pick a Minecraft version for the modpack.",
   "modpackLoaderRequired": "Pick a mod loader for the modpack.",
   "modDeleted": "Mod deleted",
-  "modIdentified": "Mod identified"
+  "modIdentified": "Mod identified",
+  "errorBoundaryTitle": "Something went wrong",
+  "errorBoundaryText": "Quadrant hit an unexpected error. Reloading usually fixes it.",
+  "errorBoundaryReload": "Reload"
 }
