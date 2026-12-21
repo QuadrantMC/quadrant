@@ -18,7 +18,7 @@ env:
   RUSTFLAGS: "-D warnings"
   # Bump on purpose, in release.yml too: a new compiler's lints must not turn
   # a build red on their own.
-  RUST_TOOLCHAIN: "1.99.0"
+  RUST_TOOLCHAIN: "1.100.0"
   # CurseForge support compiles the token in. Nothing here calls CurseForge.
   ETERNAL_API_TOKEN: placeholder
 

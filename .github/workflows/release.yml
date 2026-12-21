@@ -38,7 +38,7 @@ env:
   ASSET_BASE_URL: ${{ vars.ASSET_BASE_URL || format('https://github.com/{0}/releases/download', vars.RELEASES_REPO || github.repository) }}
   TAURI_CLI: "@tauri-apps/cli@2.11.5"
   # Bump on purpose, in validate.yml too.
-  RUST_TOOLCHAIN: "1.99.0"
+  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   prepare:

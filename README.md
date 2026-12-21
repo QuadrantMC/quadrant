@@ -8,7 +8,7 @@ Status: phase 2. Every page of the rail works: Apply (with Quadrant Share, and Q
 
 ## Build and run
 
-Rust 1.99 or newer, edition 2024.
+Rust 1.100 or newer, edition 2024.
 
 On Linux the app runs on Wayland only. GPUI's X11 backend is not compiled in, so an X11 session can't open the window.
 
