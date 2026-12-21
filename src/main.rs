@@ -311,6 +311,15 @@ fn start_background_jobs(args: &Args, cx: &mut App) {
     }
 }
 
+/// The API's User-Agent, in the desktop app's form: the API takes usage
+/// reports only from agents naming usequadrant.dev.
+fn user_agent() -> String {
+    format!(
+        "QuadrantMC/quadrant/v{} (usequadrant.dev) (QUADRANT NATIVE/GPUI)",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// The data folder in use: `--data-dir`, else the desktop app's.
 fn data_folder(custom: Option<&Path>) -> Result<PathBuf> {
     match custom {
@@ -336,6 +345,11 @@ fn build_host(
     // The host persists this as the `mcFolder` setting in the data folder.
     options.mc_folder = mc_folder;
     options.api_base_url = api_url;
+    // The host's defaults name its own crate's version, which is
+    // Quadrant's: telemetry, the API's User-Agent and the manifests the
+    // app writes name this app's.
+    options.app_version = env!("CARGO_PKG_VERSION").to_string();
+    options.user_agent = user_agent();
     if let Some(service) = keyring_service {
         options.keyring_service_name = service;
     }
@@ -764,6 +778,25 @@ mod tests {
             ]
         );
         assert!(!parse_args(args(&[]), |_| None).unwrap().autostart);
+    }
+
+    #[test]
+    fn the_host_names_this_apps_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = build_host(
+            Some(dir.path().join("data")),
+            Some(dir.path().join("mc")),
+            None,
+            ["", "", ""],
+        )
+        .unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(host.options().app_version, version);
+        assert!(
+            host.options()
+                .user_agent
+                .contains(&format!("/v{version} (usequadrant.dev)"))
+        );
     }
 
     #[test]
