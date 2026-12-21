@@ -57,7 +57,7 @@ fn restart_args(raw_args: &[OsString]) -> Vec<OsString> {
     let mut args = raw_args.iter();
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--data-dir" | "--mc-folder") => {
+            Some("--data-dir" | "--mc-folder" | "--api-url") => {
                 kept.push(arg.clone());
                 kept.extend(args.next().cloned());
             }

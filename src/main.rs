@@ -75,6 +75,9 @@ const WAYLAND_APP_ID: &str = "quadrant-native";
 struct Args {
     data_dir: Option<PathBuf>,
     mc_folder: Option<PathBuf>,
+    /// `--api-url`, as the desktop app takes it: another Quadrant API, such
+    /// as a local one.
+    api_url: Option<String>,
     mode: Mode,
     /// `--noupdater`, as the desktop app takes it: the package manager
     /// (AUR, Flatpak) owns updates.
@@ -109,6 +112,7 @@ fn parse_args(
     let mut data_dir = env("QUADRANT_GPUI_DATA_DIR");
     let mut mc_folder = env("QUADRANT_GPUI_MC_FOLDER");
     let mut screenshot = None;
+    let mut api_url = None;
     let [mut perf, mut perf_out, mut perf_runs, mut perf_placement] = [None, None, None, None];
     let [mut no_updater, mut debug, mut autostart] = [false; 3];
     let mut urls = Vec::new();
@@ -144,6 +148,7 @@ fn parse_args(
         let slot = match arg.to_str() {
             Some("--data-dir") => &mut data_dir,
             Some("--mc-folder") => &mut mc_folder,
+            Some("--api-url") => &mut api_url,
             Some("--screenshot") if cfg!(feature = "screenshot") => &mut screenshot,
             Some("--perf") if cfg!(feature = "perf") => &mut perf,
             Some("--perf-out") if cfg!(feature = "perf") => &mut perf_out,
@@ -159,6 +164,7 @@ fn parse_args(
     let parsed = Args {
         data_dir: data_dir.map(PathBuf::from),
         mc_folder: mc_folder.map(PathBuf::from),
+        api_url: api_url.map(|url| url.to_string_lossy().into_owned()),
         mode: match (screenshot, perf) {
             (None, None) => Mode::Interactive,
             (Some(dir), None) => Mode::Screenshot(dir.into()),
@@ -318,6 +324,7 @@ fn data_folder(custom: Option<&Path>) -> Result<PathBuf> {
 fn build_host(
     data_dir: Option<PathBuf>,
     mc_folder: Option<PathBuf>,
+    api_url: Option<String>,
     [client_id, client_secret, api_key]: [&str; 3],
 ) -> Result<QuadrantHost> {
     let keyring_service = keyring_service(data_dir.as_deref());
@@ -328,6 +335,7 @@ fn build_host(
     let mut options = QuadrantHostOptions::new(data_dir, client_id, client_secret, api_key);
     // The host persists this as the `mcFolder` setting in the data folder.
     options.mc_folder = mc_folder;
+    options.api_base_url = api_url;
     if let Some(service) = keyring_service {
         options.keyring_service_name = service;
     }
@@ -475,6 +483,7 @@ fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
     let host = build_host(
         args.data_dir.clone(),
         args.mc_folder.clone(),
+        args.api_url.clone(),
         credentials(&args.mode),
     )?;
     // Not the links: a sign-in link carries its code.
@@ -722,6 +731,7 @@ mod tests {
             Args {
                 data_dir: Some("flag-data".into()),
                 mc_folder: Some("mc".into()),
+                api_url: None,
                 mode: Mode::Interactive,
                 no_updater: false,
                 debug: false,
@@ -754,6 +764,13 @@ mod tests {
             ]
         );
         assert!(!parse_args(args(&[]), |_| None).unwrap().autostart);
+    }
+
+    #[test]
+    fn api_url_points_the_host_at_another_api() {
+        let parsed = parse_args(args(&["--api-url", "http://localhost:8080"]), |_| None).unwrap();
+        assert_eq!(parsed.api_url.as_deref(), Some("http://localhost:8080"));
+        assert!(parse_args(args(&["--api-url"]), |_| None).is_err());
     }
 
     #[test]

@@ -20,7 +20,13 @@ pub fn open<V: Render>(
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
-    let host = build_host(Some(dir.join("data")), Some(dir.join("mc")), ["", "", ""]).unwrap();
+    let host = build_host(
+        Some(dir.join("data")),
+        Some(dir.join("mc")),
+        None,
+        ["", "", ""],
+    )
+    .unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
