@@ -237,6 +237,9 @@ async fn capture_all(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncApp) 
         Route::Modpacks,
         |page: &mut ModpacksPage, window, cx| page.preview(None, false, window, cx),
     )?;
+    // The sample account can't list its Sync packs, which the Apply page would
+    // report from here on.
+    cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh(cx)));
     capture_motion(window, dir, cx).await?;
     capture_updater(window, dir, cx).await?;
     capture_revalidate(window, dir, cx).await

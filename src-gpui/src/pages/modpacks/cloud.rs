@@ -1115,8 +1115,7 @@ mod tests {
             page.update(&mut cx, |page, cx| {
                 page.synced_listing = Default::default();
                 page.open_panels.push(synced.modpack_id.clone());
-                page.synced = crate::loadable::Loadable::Ready(SyncedList::new(vec![synced]));
-                page.rows_stale = true;
+                page.show_synced(Ok(vec![synced]));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -1219,6 +1218,27 @@ mod tests {
             // Its members can still delete it.
             assert!(shown("delete-synced"), "{name}");
         }
+    }
+
+    #[gpui::test]
+    fn a_failed_listing_keeps_the_cloud_packs_and_says_so(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+        assert!(cx.debug_bounds("sync-failed").is_none());
+        // The test account has no token, so the host refuses the listing.
+        page.update(&mut cx, |page, cx| page.load_synced(cx));
+        crate::test_app::wait_for(&mut cx, "the notice", |cx| {
+            cx.debug_bounds("sync-failed").is_some()
+        });
+        assert!(cx.debug_bounds("cloud-download").is_some());
+
+        page.update(&mut cx, |page, cx| {
+            page.show_synced(Ok(Vec::new()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("cloud-download").is_none());
+        assert!(cx.debug_bounds("sync-failed").is_none());
     }
 
     #[gpui::test]

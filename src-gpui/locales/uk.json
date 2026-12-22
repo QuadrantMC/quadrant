@@ -128,6 +128,7 @@
   "badgeSynced": "Синхронізовано",
   "cloudMembers": "Quadrant Sync",
   "forcePull": "Примусово стягнути",
+  "syncRefreshFailed": "Не вдалося оновити ваші модпаки з Quadrant Sync, тож деяких може бракувати або вони можуть бути застарілими. {{error}}",
   "shareCodeDetected": "{{code}} схоже на код Quadrant Share.",
   "sync": "Синхронізувати",
   "modpackUpdated": "Модпак успішно оновлено",

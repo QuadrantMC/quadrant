@@ -128,6 +128,7 @@
   "badgeSynced": "Synced",
   "cloudMembers": "Quadrant Sync",
   "forcePull": "Force pull",
+  "syncRefreshFailed": "Couldn't refresh your Quadrant Sync modpacks, so some may be missing or out of date. {{error}}",
   "shareCodeDetected": "{{code}} looks like a Quadrant Share code.",
   "sync": "Sync",
   "modpackUpdated": "Modpack updated successfully",

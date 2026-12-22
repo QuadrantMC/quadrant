@@ -508,6 +508,9 @@ pub struct ModpacksPage {
     session: Entity<Session>,
     /// The signed-in account's Quadrant Sync packs; `Idle` while signed out.
     synced: Loadable<cloud::SyncedList>,
+    /// Why the last listing of the Sync packs failed. The packs an earlier one
+    /// found stay in `synced`.
+    sync_failed: Option<SharedString>,
     /// The modpacks, the Sync packs, the account or the search changed since
     /// `rows` was made: merging the lists is too slow for every frame.
     rows_stale: bool,
@@ -550,6 +553,8 @@ enum ListRow {
     Toolbar,
     /// The search reads as a Quadrant Share code.
     Banner(String),
+    /// Why the Quadrant Sync packs may be missing or out of date.
+    SyncFailed(SharedString),
     /// The list's only item while it loads, failed or is empty.
     Status,
     /// A card, by its place among the merged rows and its local and cloud
@@ -613,6 +618,7 @@ impl ModpacksPage {
             folders: None,
             session,
             synced: Loadable::Idle,
+            sync_failed: None,
             rows_stale: true,
             synced_listing: Reload::default(),
             open_panels: Vec::new(),
@@ -652,6 +658,7 @@ impl ModpacksPage {
         self.rows_stale = true;
         if self.sync_account(cx).is_none() {
             self.synced = Loadable::Idle;
+            self.sync_failed = None;
             self.synced_listing = Reload::default();
             self.open_panels.clear();
             cx.notify();
@@ -664,8 +671,7 @@ impl ModpacksPage {
         self.synced_listing.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.synced = Loadable::from_result(result.map(cloud::SyncedList::new));
-                this.rows_stale = true;
+                this.show_synced(result);
                 if this.synced_listing.landed() {
                     this.load_synced(cx);
                 }
@@ -673,6 +679,21 @@ impl ModpacksPage {
             });
         }));
         cx.notify();
+    }
+
+    fn show_synced(&mut self, result: anyhow::Result<Vec<SyncedModpack>>) {
+        self.rows_stale = true;
+        self.sync_failed = None;
+        match result {
+            Ok(records) => self.synced = Loadable::Ready(cloud::SyncedList::new(records)),
+            Err(error) => {
+                let error = describe(error);
+                self.sync_failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
+                if !matches!(self.synced, Loadable::Ready(_)) {
+                    self.synced = Loadable::Failed(error);
+                }
+            }
+        }
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1188,8 +1209,7 @@ impl ModpacksPage {
             .map(|modpack| modpack.modpack_id.clone())
             .into_iter()
             .collect();
-        self.synced = Loadable::Ready(cloud::SyncedList::new(synced));
-        self.rows_stale = true;
+        self.show_synced(Ok(synced));
         self.search.update(cx, |input, cx| {
             input.set_value(search.to_string(), window, cx)
         });
@@ -1401,7 +1421,10 @@ impl ModpacksPage {
                 theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
                     .accessibility_label(t("reload"))
                     .tooltip(t("reload"))
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh(cx);
+                        this.load_synced(cx);
+                    })),
             )
     }
 
@@ -1586,12 +1609,13 @@ impl ModpacksPage {
             .children(panel)
     }
 
-    /// The list view's items: the toolbar, the share banner, then the
-    /// cards, or the one status item in their place.
+    /// The list view's items: the toolbar, the share banner, a failed Sync
+    /// listing, then the cards, or the one status item in their place.
     fn list_rows(&self, cx: &App) -> Vec<ListRow> {
         let query = self.search.read(cx).value();
         let mut rows = vec![ListRow::Toolbar];
         rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
+        rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
         if let Loadable::Ready(modpacks) = &self.modpacks {
             let has_account = self.sync_account(cx).is_some();
             let synced = self.synced_slice();
@@ -1657,6 +1681,11 @@ impl ModpacksPage {
             ListRow::Toolbar => div().child(self.render_toolbar(cx)).into_any_element(),
             ListRow::Banner(code) => div()
                 .child(self.render_share_banner(code, cx))
+                .into_any_element(),
+            ListRow::SyncFailed(error) => div()
+                .mx_8()
+                .debug_selector(|| "sync-failed".into())
+                .child(theme::warning_box(error))
                 .into_any_element(),
             ListRow::Status => panel(self.render_status(cx)),
             ListRow::Card {
