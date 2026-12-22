@@ -3,8 +3,19 @@
 # stable release of the GPUI app has replaced them. native-validate.yml runs
 # this before it builds, so nothing in src-gpui/ can come to depend on them.
 #
-# To do it for good: run it, commit, and drop what the root AGENTS.md, README,
-# DEVELOP.md and TESTING.md say about Tauri, React and bun.
+# To do it for good, run it and take out what only they needed:
+#   - quadrant-core's `ports::Shell`, which src-tauri alone implements, and the
+#     `pub` of its `config::get_config_dir`.
+#   - What the root AGENTS.md, README, DEVELOP.md and TESTING.md say about
+#     Tauri, React and bun; in docs/, the commands and events of
+#     backend-compatibility.md and the Tauri host of quadrant-core-architecture.md;
+#     their entries in .gitignore and .vscode/.
+#   - The comments in src-gpui/ that explain Rust by naming a file of the React
+#     app: git grep -nE '[A-Za-z]\.tsx?\b' src-gpui
+#   - scripts/extract-icons.mjs's use of the root's node_modules: it reads
+#     react-icons from there, so it needs a copy of its own.
+# The takeover scripts and native-takeover.yml stay for as long as installed
+# Tauri apps still update to this one.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 

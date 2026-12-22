@@ -106,7 +106,7 @@ Each install records its path in the shared config's `appPaths.quadrant` (machin
 
 The updater stays off for `--noupdater` (for package managers that own updates), for screenshot and perf runs, and for a copy that isn't an install it can replace: a build in `target/`, or a Linux binary no package owns. Checks and failures only log, as in the Tauri app.
 
-For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update server to ask instead, plain http allowed) and `QUADRANT_NATIVE_BACKGROUND` (open the window without focus). `QUADRANT_UPDATER_PUBKEY` at compile time swaps the public key (quadrant-host reads it). `scripts\update-e2e.ps1` uses all three to run the whole Windows update against a local server and a throwaway key. It installs the old build for this user, lets it download and verify the new one, presses the button through UI Automation, checks the new version took over, refuses a tampered setup and one signed with another key, uninstalls and checks nothing is left. It needs `cargo-packager` and the Tauri CLI from the repository root's `node_modules`.
+For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update server to ask instead, plain http allowed) and `QUADRANT_NATIVE_BACKGROUND` (open the window without focus). `QUADRANT_UPDATER_PUBKEY` at compile time swaps the public key (quadrant-host reads it). `scripts\update-e2e.ps1` uses all three to run the whole Windows update against a local server and a throwaway key. It installs the old build for this user, lets it download and verify the new one, presses the button through UI Automation, checks the new version took over, refuses a tampered setup and one signed with another key, uninstalls and checks nothing is left. It needs `cargo-packager` and npm.
 
 ## Packaging
 
@@ -155,11 +155,11 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 
 ## The shared crates
 
-`crates/` holds `quadrant-core`, `quadrant-host`, `quadrant-cli` (`quadrantmc`) and `quadrant-napi`, members of this workspace. The Tauri app in `../src-tauri` takes them as path dependencies.
+`crates/` holds `quadrant-core`, `quadrant-host`, `quadrant-cli` (`quadrantmc`) and `quadrant-napi`, members of this workspace. The Tauri app in `../src-tauri`, which is frozen, takes them as path dependencies and has to keep compiling after a change to them (see `../AGENTS.md`, "Tests").
 
 ## Removing the Tauri app
 
-Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the repository's root. `scripts/remove-tauri.sh` deletes them, once a stable release of this app has replaced the Tauri one. `native-validate.yml` runs it before it lints and tests, so they stay deletable. It keeps `public/`'s logos and `Screenshots/`, which released versions, the API and the websites load from the `next` branch.
+Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the repository's root. `scripts/remove-tauri.sh` deletes them, once a stable release of this app has replaced the Tauri one. `native-validate.yml` runs it before it lints and tests, so they stay deletable; the script's header lists what goes with them. It keeps `public/`'s logos and `Screenshots/`, which released versions, the API and the websites load from the `next` branch.
 
 ## Assets
 
