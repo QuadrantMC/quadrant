@@ -37,6 +37,7 @@ pub enum ErrorCode {
     PrismLoaderVersionRequired,
     PrismLoaderVersionNotFound,
     CloudSyncNewer,
+    UnreadableCloudModpack,
     UploadsUnavailable,
     UploadsNotEnabled,
     UploadBanned,
@@ -54,7 +55,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 43] = [
+    pub const ALL: [ErrorCode; 44] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -84,6 +85,7 @@ impl ErrorCode {
         Self::PrismLoaderVersionRequired,
         Self::PrismLoaderVersionNotFound,
         Self::CloudSyncNewer,
+        Self::UnreadableCloudModpack,
         Self::UploadsUnavailable,
         Self::UploadsNotEnabled,
         Self::UploadBanned,
@@ -131,6 +133,7 @@ impl ErrorCode {
             Self::PrismLoaderVersionRequired => "errorPrismLoaderVersionRequired",
             Self::PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
             Self::CloudSyncNewer => "errorCloudSyncNewer",
+            Self::UnreadableCloudModpack => "errorUnreadableCloudModpack",
             Self::UploadsUnavailable => "errorUploadsUnavailable",
             Self::UploadsNotEnabled => "errorUploadsNotEnabled",
             Self::UploadBanned => "errorUploadBanned",

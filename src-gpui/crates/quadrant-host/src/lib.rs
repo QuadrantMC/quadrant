@@ -2469,11 +2469,12 @@ impl QuadrantHost {
         }
 
         local_modpack.ensure_manifest_readable()?;
-        let remote_mods: Vec<InstalledMod> = serde_json::from_str(&synced_modpack.mods)?;
+        let remote = synced_modpack.to_installed(&local_modpack.name)?;
         // Whoever can push to a pack decides which files its members run, so
         // a link to an arbitrary host, or a file someone else uploaded, waits
         // for the user to apply it.
-        let own_uploads = if remote_mods
+        let own_uploads = if remote
+            .mods
             .iter()
             .any(|mod_| mod_.source == ModSource::Quadrant)
         {
@@ -2481,7 +2482,7 @@ impl QuadrantHost {
         } else {
             Default::default()
         };
-        let review = review_incoming_mods(&local_modpack.mods, &remote_mods, &own_uploads);
+        let review = review_incoming_mods(&local_modpack.mods, &remote.mods, &own_uploads);
         let warning = |applied| {
             let names = |mods: &[InstalledMod]| {
                 mods.iter()
@@ -2505,15 +2506,7 @@ impl QuadrantHost {
             return self.inner.event_sink.publish(warning(false));
         }
 
-        self.install_modpack(InstalledModpack {
-            mod_config_version: String::new(),
-            quadrant_version: String::new(),
-            mod_loader: synced_modpack.mod_loader,
-            name: local_modpack.name.clone(),
-            version: synced_modpack.minecraft_version.clone(),
-            mods: remote_mods,
-        })
-        .await?;
+        self.install_modpack(remote).await?;
         self.persist_sync_metadata(
             &local_modpack.name,
             synced_modpack.last_synced as u64,
@@ -3617,6 +3610,35 @@ mod tests {
         );
         let listed = host.get_modpacks(false).await.unwrap();
         assert_eq!(listed[0].last_synced, 1_762_000_000_000);
+    }
+
+    #[tokio::test]
+    async fn an_automatic_update_that_cant_be_read_changes_nothing() {
+        let temp_dir = tempdir().unwrap();
+        let (host, mc_folder) = sync_host(temp_dir.path());
+        let manifest = seed_synced_pack(&host, &mc_folder, vec![named_modrinth_mod("kept")]);
+        let jar = modpack_path(&mc_folder, "pack").join("kept.jar");
+        fs::write(&jar, b"jar").unwrap();
+        let local = host.get_modpacks(false).await.unwrap().remove(0);
+        let mut synced = synced_modpack(&[]);
+        synced.mods =
+            r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
+                .to_string();
+
+        let error = host
+            .maybe_apply_remote_modpack_update(&local, &synced)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            crate::user_facing(error).to_string(),
+            "errorUnreadableCloudModpack"
+        );
+        assert!(jar.exists());
+        assert_eq!(
+            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
+            manifest
+        );
     }
 
     #[tokio::test]

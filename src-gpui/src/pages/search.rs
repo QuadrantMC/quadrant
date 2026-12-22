@@ -3,7 +3,11 @@
 
 pub mod logic;
 
-use std::{collections::HashMap, rc::Rc, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Instant,
+};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity,
@@ -67,6 +71,9 @@ struct Results {
     /// them so a frame doesn't copy each mod.
     shown: Vec<Rc<Mod>>,
     more: More,
+    /// Installed from these results, by mod id and the location picked for
+    /// it: their download button retires.
+    installed: HashSet<(String, Option<String>)>,
 }
 
 impl Results {
@@ -75,6 +82,7 @@ impl Results {
             lists,
             shown: Vec::new(),
             more: More::Available,
+            installed: HashSet::new(),
         };
         results.order(sort);
         results
@@ -116,8 +124,6 @@ pub struct SearchPage {
     /// Installs in flight, by mod id, with their download progress once it
     /// is reported. Each card installs on its own.
     installs: HashMap<String, Option<i32>>,
-    /// Results installed from here, whose download button retires.
-    finished: Vec<String>,
     /// Install pages opened from a result, the newest on top.
     details: InstallPages<(Entity<ModInstallView>, Subscription)>,
     /// Closed install pages still installing: kept alive so their result is
@@ -234,7 +240,6 @@ impl SearchPage {
             results: Loadable::Loading,
             page: 0,
             installs: HashMap::new(),
-            finished: Vec::new(),
             details: InstallPages::new(),
             finishing: Vec::new(),
             target_picker,
@@ -644,15 +649,15 @@ impl SearchPage {
             return;
         }
         self.installs.insert(request.id.clone(), None);
-        let id = request.id.clone();
+        let asked = request.clone();
         let task = Backend::global(cx).run(cx, move |host| request.perform(host));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.installs.remove(&id);
+                this.installs.remove(&asked.id);
                 match result {
                     Ok(()) => {
-                        this.finished.push(id);
+                        this.retire(asked);
                         snackbar::show(cx, SnackbarKind::Success, t("downloadSuccess"));
                         this.refresh_modpacks(window, cx);
                     }
@@ -663,6 +668,25 @@ impl SearchPage {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Retires the download button of what `done` installed. Another target
+    /// or location still offers it.
+    fn retire(&mut self, done: InstallRequest) {
+        if self.filters.target == done.modpack
+            && let Loadable::Ready(results) = &mut self.results
+        {
+            results.installed.insert((done.id, done.content_location));
+        }
+    }
+
+    fn card_status(&self, item: &Mod, results: &Results, cx: &App) -> CardStatus {
+        let location = self.install_to.read(cx).selected(cx);
+        CardStatus {
+            installed: installed_in(item, self.target_modpack()).is_some(),
+            finished: results.installed.contains(&(item.id.clone(), location)),
+            progress: self.installs.get(&item.id).map(|done| done.unwrap_or(0)),
+        }
     }
 
     /// Opens `item`'s install page. With the `origin` of the card pressed,
@@ -1484,7 +1508,6 @@ impl SearchPage {
     fn render_grid(&self, results: &Results, cx: &mut Context<Self>) -> AnyElement {
         let pages = page_count(results.shown.len());
         let page = self.page.min(pages - 1);
-        let target = self.target_modpack();
         let on_press: OnCardPress<Self> = Rc::new(|this, press, item, origin, window, cx| {
             this.press(press, item, origin, window, cx)
         });
@@ -1494,14 +1517,7 @@ impl SearchPage {
             .iter()
             .skip(page * PAGE_SIZE)
             .take(PAGE_SIZE)
-            .map(|item| {
-                let status = CardStatus {
-                    installed: installed_in(item, target).is_some(),
-                    finished: self.finished.contains(&item.id),
-                    progress: self.installs.get(&item.id).map(|done| done.unwrap_or(0)),
-                };
-                (item, status)
-            })
+            .map(|item| (item, self.card_status(item, results, cx)))
             .collect();
         let further = page + 1 >= pages && results.more != More::Exhausted;
         let row_keys: Vec<u64> = shown
@@ -2036,8 +2052,11 @@ impl SearchPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::search::logic::tests::result;
-    use quadrant_core::models::ModSource;
+    use crate::pages::search::logic::tests::{modpack, result};
+    use quadrant_core::{
+        content::{ContentLocation, ContentLocationKind},
+        models::ModSource,
+    };
 
     #[test]
     fn results_show_their_lists_in_order_and_again_after_more() {
@@ -2054,6 +2073,67 @@ mod tests {
         results.lists[0].push(result("Lithium", ModSource::Modrinth, 20, "2026-01-01"));
         results.order(Sort::Downloads);
         assert_eq!(names(&results), ["Iris", "Lithium", "Sodium"]);
+    }
+
+    #[gpui::test]
+    fn an_installed_shader_is_offered_again_elsewhere(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, SearchPage::new);
+        let mut shader = result("Complementary", ModSource::Modrinth, 10, "2026-01-01");
+        shader.mod_type = ModType::ShaderPack;
+        let request = |target: &str, location: Option<&str>| {
+            let target = modpack(target, "1.21.1", ModLoader::Fabric);
+            InstallRequest::into_target(&shader, &target, location.map(str::to_string))
+        };
+        let search = |page: &mut SearchPage, target: &str| {
+            page.filters.target = Some(target.into());
+            let lists = vec![vec![shader.clone()]];
+            page.results = Loadable::Ready(Results::new(lists, Sort::Downloads));
+        };
+        let offered = |page: &SearchPage, cx: &App| {
+            let Loadable::Ready(results) = &page.results else {
+                unreachable!()
+            };
+            !page.card_status(&results.shown[0], results, cx).finished
+        };
+        page.update_in(&mut cx, |page, window, cx| {
+            search(page, "Alpha");
+            assert!(offered(page, cx));
+            page.retire(request("Alpha", None));
+            assert!(!offered(page, cx));
+
+            let mut pick = |page: &SearchPage, location: Option<&str>, cx: &mut Context<_>| {
+                let locations = ["minecraft", "prism:survival"].map(|id| ContentLocation {
+                    id: id.into(),
+                    kind: ContentLocationKind::Minecraft,
+                    name: id.into(),
+                    path: String::new(),
+                    sections: Vec::new(),
+                });
+                let location = location.map(str::to_string);
+                page.install_to.update(cx, |picker, cx| {
+                    picker.set_locations(
+                        locations.into(),
+                        Some("Automatic".into()),
+                        location,
+                        window,
+                        cx,
+                    )
+                });
+            };
+            pick(page, Some("prism:survival"), cx);
+            assert!(offered(page, cx));
+            page.retire(request("Alpha", Some("prism:survival")));
+            assert!(!offered(page, cx));
+            pick(page, None, cx);
+            assert!(!offered(page, cx));
+
+            search(page, "Beta");
+            assert!(offered(page, cx));
+            // An install into Alpha that ends only now.
+            page.retire(request("Alpha", None));
+            assert!(offered(page, cx));
+        });
     }
 
     #[test]

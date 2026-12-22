@@ -4,9 +4,9 @@ use std::{path::PathBuf, rc::Rc};
 
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
+    error::is_cloud_sync_conflict,
     models::InstalledModpack,
 };
-use quadrant_host::ErrorCode;
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
@@ -506,8 +506,14 @@ pub struct ModpacksPage {
     /// page is shown.
     folders: Option<Task<()>>,
     session: Entity<Session>,
-    /// The signed-in account's Quadrant Sync packs; `Idle` while signed out.
+    /// The signed-in account, when it has Quadrant Sync. Without one, every
+    /// Sync control is hidden rather than disabled.
+    account: Option<AccountInfo>,
+    /// `account`'s Quadrant Sync packs; `Idle` without one.
     synced: Loadable<cloud::SyncedList>,
+    /// Why the last listing of the Sync packs failed. The packs an earlier one
+    /// found stay in `synced`.
+    sync_failed: Option<SharedString>,
     /// The modpacks, the Sync packs, the account or the search changed since
     /// `rows` was made: merging the lists is too slow for every frame.
     rows_stale: bool,
@@ -550,6 +556,8 @@ enum ListRow {
     Toolbar,
     /// The search reads as a Quadrant Share code.
     Banner(String),
+    /// Why the Quadrant Sync packs may be missing or out of date.
+    SyncFailed(SharedString),
     /// The list's only item while it loads, failed or is empty.
     Status,
     /// A card, by its place among the merged rows and its local and cloud
@@ -612,7 +620,9 @@ impl ModpacksPage {
             listed: None,
             folders: None,
             session,
+            account: None,
             synced: Loadable::Idle,
+            sync_failed: None,
             rows_stale: true,
             synced_listing: Reload::default(),
             open_panels: Vec::new(),
@@ -639,22 +649,28 @@ impl ModpacksPage {
         page
     }
 
-    /// The signed-in account, when it has Quadrant Sync. Without one, every
-    /// Sync control is hidden rather than disabled.
-    fn sync_account(&self, cx: &App) -> Option<AccountInfo> {
-        sync_account(self.session.read(cx).signed_in())
-    }
-
-    /// Reads the account's Quadrant Sync packs, or forgets them once signed out.
+    /// Reads the account's Quadrant Sync packs, or forgets them once it is
+    /// signed out.
     fn load_synced(&mut self, cx: &mut Context<Self>) {
-        // Called for every change to the session, which decides which
-        // Sync packs show.
+        let account = match self.session.read(cx).account() {
+            Loadable::Ready(account) => sync_account(account.as_ref()),
+            // The answer to a check comes back here, and until then the
+            // packs stay.
+            Loadable::Idle | Loadable::Loading => return,
+            // Offline, for example, which signs nobody out.
+            Loadable::Failed(_) => self.account.clone(),
+        };
         self.rows_stale = true;
-        if self.sync_account(cx).is_none() {
+        cx.notify();
+        let id = |account: &Option<AccountInfo>| account.as_ref().map(|account| account.id.clone());
+        if id(&account) != id(&self.account) {
             self.synced = Loadable::Idle;
+            self.sync_failed = None;
             self.synced_listing = Reload::default();
             self.open_panels.clear();
-            cx.notify();
+        }
+        self.account = account;
+        if self.account.is_none() {
             return;
         }
         self.synced.reload();
@@ -664,15 +680,28 @@ impl ModpacksPage {
         self.synced_listing.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.synced = Loadable::from_result(result.map(cloud::SyncedList::new));
-                this.rows_stale = true;
+                this.show_synced(result);
                 if this.synced_listing.landed() {
                     this.load_synced(cx);
                 }
                 cx.notify();
             });
         }));
-        cx.notify();
+    }
+
+    fn show_synced(&mut self, result: anyhow::Result<Vec<SyncedModpack>>) {
+        self.rows_stale = true;
+        self.sync_failed = None;
+        match result {
+            Ok(records) => self.synced = Loadable::Ready(cloud::SyncedList::new(records)),
+            Err(error) => {
+                let error = describe(error);
+                self.sync_failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
+                if !matches!(self.synced, Loadable::Ready(_)) {
+                    self.synced = Loadable::Failed(error);
+                }
+            }
+        }
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -853,7 +882,7 @@ impl ModpacksPage {
                         Op::Sync {
                             modpack,
                             overwrite: false,
-                        } if is_error(&error, ErrorCode::CloudSyncNewer) => {
+                        } if is_cloud_sync_conflict(&error) => {
                             this.sync_conflict = Some(*modpack);
                         }
                         Op::ResolveShare(_) => {
@@ -1188,8 +1217,7 @@ impl ModpacksPage {
             .map(|modpack| modpack.modpack_id.clone())
             .into_iter()
             .collect();
-        self.synced = Loadable::Ready(cloud::SyncedList::new(synced));
-        self.rows_stale = true;
+        self.show_synced(Ok(synced));
         self.search.update(cx, |input, cx| {
             input.set_value(search.to_string(), window, cx)
         });
@@ -1280,10 +1308,10 @@ impl ModpacksPage {
     /// asked about, for screenshots. Nothing is asked of the providers.
     #[cfg(feature = "screenshot")]
     pub fn preview_shared(&mut self, synced: &SyncedModpack, cx: &mut Context<Self>) {
-        let shared = details::SharedPack::new(
-            cloud::installable(synced, &synced.name),
-            Some(SyncTarget::of(synced)),
-        );
+        let Ok(modpack) = synced.to_installed(&synced.name) else {
+            return;
+        };
+        let shared = details::SharedPack::new(modpack, Some(SyncTarget::of(synced)));
         let keys = shared.keys().to_vec();
         ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
         self.show(View::Shared(Box::new(shared)), cx);
@@ -1298,7 +1326,9 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let modpack = cloud::installable(synced, &synced.name);
+        let Ok(modpack) = synced.to_installed(&synced.name) else {
+            return;
+        };
         let review = review::Review::of(&modpack.mods, &Default::default());
         let op = Op::Install {
             modpack: Box::new(modpack),
@@ -1399,7 +1429,10 @@ impl ModpacksPage {
                 theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
                     .accessibility_label(t("reload"))
                     .tooltip(t("reload"))
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh(cx);
+                        this.load_synced(cx);
+                    })),
             )
     }
 
@@ -1407,7 +1440,7 @@ impl ModpacksPage {
         &self,
         index: usize,
         modpack: &LocalModpack,
-        synced: Option<(&SyncedModpack, &Rc<InstalledModpack>)>,
+        synced: Option<(&SyncedModpack, &cloud::CloudManifest)>,
         account: Option<&AccountInfo>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1563,6 +1596,7 @@ impl ModpacksPage {
             )
             .child(div().text_color(theme::palette().text_muted).child(line))
             .children(unreadable_notice(modpack).map(|notice| div().my_2().child(notice)))
+            .children(synced.and_then(|(_, pack)| cloud::unreadable_notice(pack)))
             .children(self.prism.read(cx).applied_line(&modpack.name))
             .child(
                 h_flex()
@@ -1583,19 +1617,18 @@ impl ModpacksPage {
             .children(panel)
     }
 
-    /// The list view's items: the toolbar, the share banner, then the
-    /// cards, or the one status item in their place.
+    /// The list view's items: the toolbar, the share banner, a failed Sync
+    /// listing, then the cards, or the one status item in their place.
     fn list_rows(&self, cx: &App) -> Vec<ListRow> {
         let query = self.search.read(cx).value();
         let mut rows = vec![ListRow::Toolbar];
         rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
+        rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
         if let Loadable::Ready(modpacks) = &self.modpacks {
-            let has_account = self.sync_account(cx).is_some();
             let synced = self.synced_slice();
             let cards = cloud::merge_modpacks(modpacks, synced, &query)
                 .into_iter()
                 .enumerate()
-                .filter(|(_, row)| row.local.is_some() || (row.synced.is_some() && has_account))
                 .map(|(index, row)| ListRow::Card {
                     index,
                     local: row.local.map(|local| place_in(modpacks, local)),
@@ -1655,6 +1688,11 @@ impl ModpacksPage {
             ListRow::Banner(code) => div()
                 .child(self.render_share_banner(code, cx))
                 .into_any_element(),
+            ListRow::SyncFailed(error) => div()
+                .mx_8()
+                .debug_selector(|| "sync-failed".into())
+                .child(theme::warning_box(error))
+                .into_any_element(),
             ListRow::Status => panel(self.render_status(cx)),
             ListRow::Card {
                 index,
@@ -1664,14 +1702,14 @@ impl ModpacksPage {
                 let Loadable::Ready(modpacks) = &self.modpacks else {
                     return div().into_any_element();
                 };
-                let account = self.sync_account(cx);
+                let account = self.account.as_ref();
                 let synced = match (&self.synced, synced) {
                     (Loadable::Ready(list), Some(place)) => Some(list.get(place)),
                     _ => None,
                 };
-                let card = match (local, synced, &account) {
+                let card = match (local, synced, account) {
                     (Some(local), synced, account) => self
-                        .render_card(index, &modpacks[local], synced, account.as_ref(), cx)
+                        .render_card(index, &modpacks[local], synced, account, cx)
                         .into_any_element(),
                     (None, Some((synced, pack)), Some(account)) => self
                         .render_cloud_card(index, synced, pack, account, cx)
@@ -1741,13 +1779,6 @@ fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
         .gap_2()
         .child(div().font_weight(FontWeight::BOLD).child(label))
         .child(control)
-}
-
-/// Whether `error` is the classified failure `code`.
-fn is_error(error: &anyhow::Error, code: ErrorCode) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<ErrorCode>() == Some(&code))
 }
 
 impl Render for ModpacksPage {

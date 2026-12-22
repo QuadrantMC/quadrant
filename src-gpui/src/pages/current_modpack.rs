@@ -24,6 +24,9 @@ pub struct CurrentModpackPage {
     modpack: Loadable<Option<LocalModpack>>,
     /// The applied modpack's view, kept while the same pack stays applied.
     view: Option<(Entity<ModpackView>, Subscription)>,
+    /// Views of packs shown before whose changes are still running: kept
+    /// alive so their result is shown.
+    finishing: Vec<(Entity<ModpackView>, Subscription)>,
     /// The digest of the pack `modpack` holds, to tell a fresh answer
     /// that changes nothing.
     listed: Option<u64>,
@@ -39,6 +42,7 @@ impl CurrentModpackPage {
         let mut page = Self {
             modpack: Loadable::Loading,
             view: None,
+            finishing: Vec::new(),
             listed: None,
             loading: Reload::default(),
             folders: None,
@@ -103,23 +107,40 @@ impl CurrentModpackPage {
     }
 
     /// Points the view at the applied modpack: the same pack's view takes
-    /// the new manifest, another pack gets a view of its own.
+    /// the new manifest, another pack gets a view of its own. A view whose
+    /// change is still running waits for it in `finishing`.
     fn show_applied(&mut self, cx: &mut Context<Self>) {
-        let Loadable::Ready(Some(modpack)) = &self.modpack else {
-            self.view = None;
+        let applied = match &self.modpack {
+            Loadable::Ready(applied) => applied.clone(),
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
+        };
+        let shows = |(view, _): &(Entity<ModpackView>, Subscription), cx: &Context<Self>| {
+            applied.as_ref().map(|modpack| &modpack.name) == Some(&view.read(cx).modpack().name)
+        };
+        if let Some(left) = self.view.take_if(|shown| !shows(shown, cx)) {
+            left.0.update(cx, |view, cx| view.close_uploads(cx));
+            if left.0.read(cx).busy(cx) {
+                self.finishing.push(left);
+            }
+        }
+        if self.view.is_none()
+            && let Some(place) = self.finishing.iter().position(|view| shows(view, cx))
+        {
+            self.view = Some(self.finishing.remove(place));
+        }
+        let Some(modpack) = applied else {
             return;
         };
-        if let Some((view, _)) = &self.view
-            && view.read(cx).modpack().name == modpack.name
-        {
-            let modpack = modpack.clone();
+        if let Some((view, _)) = &self.view {
             view.update(cx, |view, cx| view.set_modpack(modpack, cx));
             return;
         }
-        let modpack = modpack.clone();
         let view = cx.new(|cx| ModpackView::new(modpack, false, cx));
         let changed = cx.subscribe(&view, |this, _, event, cx| match event {
-            ModpackViewEvent::Changed => this.refresh(cx),
+            ModpackViewEvent::Changed => {
+                this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
+                this.refresh(cx);
+            }
             ModpackViewEvent::Back => {}
         });
         self.view = Some((view, changed));
@@ -176,7 +197,11 @@ impl Render for CurrentModpackPage {
 
 #[cfg(test)]
 mod tests {
-    use crate::pages::modpack_view::{Op, installed_card, installed_cards, summary};
+    use super::*;
+    use crate::{
+        pages::modpack_view::{Op, installed_card, installed_cards, summary},
+        snackbar, test_app,
+    };
     use quadrant_core::{
         mc_mod::UniversalModFile,
         models::{InstalledMod, ModLoader, ModSource},
@@ -198,8 +223,6 @@ mod tests {
 
     #[test]
     fn a_reread_with_the_same_digest_changes_nothing() {
-        use super::unchanged;
-        use crate::loadable::Loadable;
         let ready = Loadable::Ready(None);
         let failed = |error: &'static str| Loadable::Failed(error.into());
         assert!(unchanged((&ready, Some(1)), (&ready, Some(1))));
@@ -210,6 +233,78 @@ mod tests {
             (&failed("offline"), None)
         ));
         assert!(!unchanged((&failed("offline"), None), (&ready, Some(1))));
+    }
+
+    /// The page with Alpha applied, where identifying a file has just started.
+    fn open_identifying(
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<CurrentModpackPage>, gpui::VisualTestContext) {
+        let folder = dir.join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("unknown.jar"), b"jar").unwrap();
+        std::fs::write(
+            folder.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        let (page, mut cx) = test_app::open(dir, cx, |_, cx| CurrentModpackPage::new(cx));
+        test_app::wait_for(&mut cx, "the first listing", |cx| {
+            page.read_with(cx, |page, _| matches!(page.modpack, Loadable::Ready(_)))
+        });
+        page.update(&mut cx, |page, cx| {
+            page.folders = None;
+            show(page, applied("Alpha"), cx);
+            let register = Op::Register {
+                modpack: "Alpha".into(),
+                id: "fixture-unknown".into(),
+                source: ModSource::Online,
+                download_url: "https://example.com/files/unknown.jar".into(),
+            };
+            let (view, _) = page.view.as_ref().unwrap();
+            view.update(cx, |view, cx| view.run(register, cx));
+        });
+        (page, cx)
+    }
+
+    fn applied(name: &str) -> Loadable<Option<LocalModpack>> {
+        let modpack =
+            crate::pages::search::logic::tests::modpack(name, "1.21.1", ModLoader::Fabric);
+        Loadable::Ready(Some(modpack))
+    }
+
+    fn show(
+        page: &mut CurrentModpackPage,
+        modpack: Loadable<Option<LocalModpack>>,
+        cx: &mut Context<CurrentModpackPage>,
+    ) {
+        page.modpack = modpack;
+        page.show_applied(cx);
+    }
+
+    #[gpui::test]
+    fn a_change_is_reported_after_its_pack_left_the_page(cx: &mut gpui::TestAppContext) {
+        for next in [applied("Beta"), Loadable::Failed("unreadable".into())] {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) = open_identifying(dir.path(), cx);
+            page.update(&mut cx, |page, cx| show(page, next, cx));
+            test_app::wait_for(&mut cx, "the result", |cx| {
+                cx.update(|_, cx| snackbar::text(cx)) == Some(crate::i18n::t("modIdentified"))
+            });
+            assert!(page.read_with(&cx, |page, _| page.finishing.is_empty()));
+        }
+    }
+
+    #[gpui::test]
+    fn a_pack_that_comes_back_still_shows_its_change(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_identifying(dir.path(), cx);
+        page.update(&mut cx, |page, cx| {
+            show(page, applied("Beta"), cx);
+            show(page, applied("Alpha"), cx);
+            let (view, _) = page.view.as_ref().unwrap();
+            assert!(view.read(cx).busy(cx));
+        });
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Asking the update server for a release, downloading it and checking its
 //! minisign signature, as Tauri's updater does.
 
-use std::time::Duration;
+use std::{ffi::OsString, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -148,12 +148,13 @@ impl Updater {
 }
 
 impl Update {
-    /// Puts the release in place and starts it in the running app's.
-    /// `release` lets go of the
-    /// single instance socket (`Serving::release`) just before the installed
-    /// app can start and claim it. Blocks; the caller quits once it returns.
-    pub fn install(&self, release: impl FnOnce()) -> Result<()> {
-        install::install(self.bundle, &self.bytes, release)
+    /// Puts the release in place and starts it in the running app's, with
+    /// `args` on Linux; the Windows and macOS installers start it without
+    /// arguments. `release` lets go of the single instance socket
+    /// (`Serving::release`) just before the installed app can start and claim
+    /// it. Blocks; the caller quits once it returns.
+    pub fn install(&self, args: &[OsString], release: impl FnOnce()) -> Result<()> {
+        install::install(self.bundle, &self.bytes, args, release)
     }
 
     /// A ready update without a download, for screenshots and tests.

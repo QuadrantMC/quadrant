@@ -34,21 +34,14 @@ const OAUTH_STATE: &str = "oauthState";
 /// `quadrantnext://login` redirect that either app receives can redeem the code.
 const OAUTH_VERIFIER: &str = "oauthVerifier";
 
-/// How a sign-in ended without failing.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    SignedIn,
-    /// The user started another sign-in, or left the page's flow.
-    Cancelled,
-}
-
 /// Signs in to Quadrant ID: sends the authorize URL to `browser` for the view
-/// to open, waits for the redirect, and trades its code for tokens.
+/// to open, waits for the redirect, and trades its code for tokens. Ends the
+/// wait once `cancel`'s sender is gone.
 pub async fn sign_in(
     host: QuadrantHost,
     browser: oneshot::Sender<Url>,
     cancel: oneshot::Receiver<()>,
-) -> Result<Outcome> {
+) -> Result<()> {
     let options = host.options();
     if options.oauth_client_id.is_empty() || options.oauth_client_secret.is_empty() {
         bail!(
@@ -70,7 +63,7 @@ async fn wait_and_exchange(
     pkce: Pkce,
     browser: oneshot::Sender<Url>,
     cancel: oneshot::Receiver<()>,
-) -> Result<Outcome> {
+) -> Result<()> {
     let (listener, port) = bind().await?;
     let redirect_uri = format!("http://127.0.0.1:{port}");
     let _ = browser.send(authorize_url(
@@ -83,11 +76,10 @@ async fn wait_and_exchange(
         code = tokio::time::timeout(LOGIN_TIMEOUT, wait_for_callback(listener, state)) => {
             code.map_err(|_| anyhow!("The sign-in timed out. Try again."))??
         }
-        _ = cancel => return Ok(Outcome::Cancelled),
+        _ = cancel => return Ok(()),
     };
     host.oauth2_login(code, redirect_uri, Some(pkce.verifier))
-        .await?;
-    Ok(Outcome::SignedIn)
+        .await
 }
 
 /// A `quadrantnext://login` redirect, the desktop app's deep-link way back

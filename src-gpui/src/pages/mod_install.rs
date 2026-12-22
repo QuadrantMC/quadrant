@@ -15,7 +15,8 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::{Mod, ModType},
+    content::ContentLocation,
+    mc_mod::{MinecraftVersion, Mod, ModType},
     models::{LocalModpack, ModLoader, ModSource},
 };
 use quadrant_host::{QuadrantHost, get_user_url};
@@ -201,6 +202,75 @@ struct Setup {
     modpacks: Vec<LocalModpack>,
 }
 
+/// What the pickers offer.
+struct Choices {
+    versions: Vec<String>,
+    modpacks: Vec<LocalModpack>,
+    saved: Saved,
+    locations: Vec<ContentLocation>,
+}
+
+impl Choices {
+    async fn read(
+        host: &QuadrantHost,
+        mod_type: ModType,
+        versions: impl Future<Output = anyhow::Result<Vec<MinecraftVersion>>>,
+    ) -> anyhow::Result<Self> {
+        let (versions, modpacks, locations) = futures::join!(
+            versions,
+            host.get_modpacks(false),
+            install_location::list_for(host, mod_type),
+        );
+        let modpacks = modpacks?;
+        let saved = Saved::load(host);
+        let versions = match versions {
+            Ok(versions) => versions
+                .into_iter()
+                .map(|version| version.version)
+                .collect(),
+            Err(error) => {
+                log::warn!("Couldn't list the Minecraft versions: {error:#}");
+                known_versions(&modpacks, &saved)
+            }
+        };
+        Ok(Self {
+            versions,
+            modpacks,
+            saved,
+            locations,
+        })
+    }
+}
+
+/// The versions the user already works with, to offer while the full list
+/// can't be read: the last one picked, the applied modpack's, the others'.
+fn known_versions(modpacks: &[LocalModpack], saved: &Saved) -> Vec<String> {
+    let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
+    let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
+    let mut versions = Vec::new();
+    for version in saved.version.iter().chain(packs) {
+        if !versions.contains(version) {
+            versions.push(version.clone());
+        }
+    }
+    versions
+}
+
+/// What the providers say about a mod beside its own record.
+struct Details {
+    owners: Vec<String>,
+    deps: Vec<Rc<Mod>>,
+}
+
+/// `list`'s answer, or nothing when it fails, so one failed request doesn't
+/// take the other's answer with it.
+async fn or_none<T>(what: &str, list: impl Future<Output = anyhow::Result<Vec<T>>>) -> Vec<T> {
+    list.await.unwrap_or_else(|error| {
+        log::warn!("Couldn't list the mod's {what}: {error:#}");
+        Vec::new()
+    })
+}
+
 type PickVersion = SelectState<SearchableVec<Choice<String>>>;
 type PickLoader = SelectState<SearchableVec<Choice<ModLoader>>>;
 
@@ -211,8 +281,7 @@ pub struct ModInstallView {
     /// a version or loader, as `ModInstallPage`'s `fileId` does.
     file_id: Option<String>,
     setup: Loadable<Setup>,
-    owners: Loadable<Vec<String>>,
-    deps: Loadable<Vec<Rc<Mod>>>,
+    details: Loadable<Details>,
     version: Entity<PickVersion>,
     loader: Entity<PickLoader>,
     modpack: Entity<PickVersion>,
@@ -324,8 +393,7 @@ impl ModInstallView {
             explicit_target,
             file_id,
             setup: Loadable::Loading,
-            owners: Loadable::Loading,
-            deps: Loadable::Loading,
+            details: Loadable::Loading,
             version,
             loader,
             modpack,
@@ -402,29 +470,35 @@ impl ModInstallView {
     fn load_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.item.mod_type;
         let task = Backend::global(cx).run(cx, move |host| async move {
-            let versions = host
-                .get_versions()
-                .await?
-                .into_iter()
-                .map(|version| version.version)
-                .collect::<Vec<_>>();
-            let modpacks = host.get_modpacks(false).await?;
-            let locations = install_location::list_for(&host, mod_type).await;
-            Ok((versions, modpacks, Saved::load(&host), locations))
+            Choices::read(&host, mod_type, host.get_versions()).await
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.setup =
-                    Loadable::from_result(result.map(|(versions, modpacks, saved, locations)| {
-                        this.fill_pickers(&versions, &modpacks, &saved, window, cx);
-                        this.fill_locations(locations, &modpacks, window, cx);
-                        Setup { modpacks }
-                    }));
+                this.show_choices(result, window, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn show_choices(
+        &mut self,
+        choices: anyhow::Result<Choices>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.setup = Loadable::from_result(choices.map(|choices| {
+            let Choices {
+                versions,
+                modpacks,
+                saved,
+                locations,
+            } = choices;
+            self.fill_pickers(&versions, &modpacks, &saved, window, cx);
+            self.fill_locations(locations, &modpacks, window, cx);
+            Setup { modpacks }
+        }));
     }
 
     fn fill_pickers(
@@ -497,7 +571,7 @@ impl ModInstallView {
     /// modpack is a choice only when the opener named one that exists.
     fn fill_locations(
         &self,
-        locations: Vec<quadrant_core::content::ContentLocation>,
+        locations: Vec<ContentLocation>,
         modpacks: &[LocalModpack],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -559,14 +633,14 @@ impl ModInstallView {
         let id = self.item.id.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
             match source {
-                ModSource::Modrinth => Ok((
-                    host.get_mod_owners_modrinth(id.clone()).await?,
-                    host.get_mod_deps_modrinth(id).await?,
+                ModSource::Modrinth => Ok(futures::join!(
+                    or_none("owners", host.get_mod_owners_modrinth(id.clone())),
+                    or_none("dependencies", host.get_mod_deps_modrinth(id)),
                 )),
                 #[cfg(feature = "curseforge")]
-                ModSource::CurseForge => Ok((
-                    host.get_mod_owners_curseforge(id.clone()).await?,
-                    host.get_mod_deps_curseforge(id).await?,
+                ModSource::CurseForge => Ok(futures::join!(
+                    or_none("owners", host.get_mod_owners_curseforge(id.clone())),
+                    or_none("dependencies", host.get_mod_deps_curseforge(id)),
                 )),
                 _ => Err(anyhow::anyhow!("No details for mods from this source.")),
             }
@@ -574,18 +648,11 @@ impl ModInstallView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok((owners, deps)) => {
-                        this.owners = Loadable::Ready(owners);
-                        this.deps = Loadable::Ready(deps.into_iter().map(Rc::new).collect());
-                        this.entrance.restart();
-                    }
-                    Err(error) => {
-                        let error = describe(error);
-                        this.owners = Loadable::Failed(error.clone());
-                        this.deps = Loadable::Failed(error);
-                    }
-                }
+                this.details = Loadable::from_result(result.map(|(owners, deps)| Details {
+                    owners,
+                    deps: deps.into_iter().map(Rc::new).collect(),
+                }));
+                this.entrance.restart();
                 cx.notify();
             });
         })
@@ -710,8 +777,8 @@ impl ModInstallView {
         let item = &self.item;
         let source = source_label(&item.source);
         let type_key = type_key(&item.mod_type);
-        let owners = match &self.owners {
-            Loadable::Ready(owners) => owners.clone(),
+        let owners = match &self.details {
+            Loadable::Ready(details) => details.owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
         };
         theme::panel()
@@ -838,7 +905,7 @@ impl ModInstallView {
         window_width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let Loadable::Ready(deps) = &self.deps else {
+        let Loadable::Ready(Details { deps, .. }) = &self.details else {
             return None;
         };
         if deps.is_empty() {
@@ -1212,6 +1279,62 @@ mod tests {
             initial_targets(ModType::Mod, &[], &[], None, &Saved::default()).version,
             ""
         );
+    }
+
+    #[test]
+    fn the_versions_in_use_stand_in_for_the_full_list() {
+        let mut packs = [
+            modpack("Alpha", "1.21.1", ModLoader::Fabric),
+            modpack("Beta", "1.20.1", ModLoader::Forge),
+            modpack("Gamma", "1.21.1", ModLoader::Fabric),
+        ];
+        packs[1].is_applied = true;
+        let mut saved = Saved::default();
+        assert_eq!(known_versions(&packs, &saved), ["1.20.1", "1.21.1"]);
+        saved.version = Some("1.19.4".into());
+        assert_eq!(
+            known_versions(&packs, &saved),
+            ["1.19.4", "1.20.1", "1.21.1"]
+        );
+    }
+
+    #[gpui::test]
+    fn a_version_list_that_fails_leaves_the_install_possible(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
+        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let packs = [("Alpha", "1.21.1"), ("Beta", "1.20.1")];
+        for (name, version) in packs {
+            runtime
+                .block_on(host.create_modpack(name.into(), version.into(), ModLoader::Fabric))
+                .unwrap();
+        }
+        for mod_type in [ModType::ShaderPack, ModType::Mod] {
+            let mut item = result("Sodium", ModSource::Online, 0, "");
+            item.mod_type = mod_type;
+            let (view, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
+                ModInstallView::new(item, None, None, None, None, window, cx)
+            });
+            let offline = async { Err(anyhow::anyhow!("offline")) };
+            let choices = runtime.block_on(Choices::read(&host, mod_type, offline));
+            view.update_in(&mut cx, |view, window, cx| {
+                view.show_choices(choices, window, cx);
+                assert!(view.request(cx).is_some(), "a version is offered");
+                if mod_type != ModType::Mod {
+                    return;
+                }
+                for (name, version) in packs {
+                    let (picker, name) = (view.modpack.clone(), name.to_string());
+                    picker.update(cx, |picker, cx| {
+                        picker.set_selected_value(&name, window, cx);
+                    });
+                    view.modpack_picked(&picker, &SelectEvent::Confirm(Some(name)), window, cx);
+                    let request = view.request(cx).expect("the modpack's version is offered");
+                    assert_eq!(request.version, version);
+                }
+            });
+        }
     }
 
     #[test]

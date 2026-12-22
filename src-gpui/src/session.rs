@@ -2,8 +2,7 @@
 //! and the host's background workers that only make sense while they are.
 
 use gpui::{App, AppContext as _, Context, Entity, Global};
-use quadrant_core::account::id::AccountInfo;
-use quadrant_host::ErrorCode;
+use quadrant_core::{account::id::AccountInfo, error::is_signed_out};
 
 use crate::{
     backend::Backend,
@@ -81,11 +80,7 @@ impl Session {
 
     fn check(&mut self, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move {
-            match host.get_account_info().await {
-                Ok(info) => Ok(Some(info)),
-                Err(error) if is_signed_out(&error) => Ok(None),
-                Err(error) => Err(error),
-            }
+            signed_in(host.get_account_info().await)
         });
         self.checking.start(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -135,18 +130,29 @@ impl Session {
         self.account = Loadable::Ready(Some(info));
         cx.notify();
     }
+
+    /// As if the account couldn't be read.
+    #[cfg(test)]
+    pub fn preview_failed(&mut self, cx: &mut Context<Self>) {
+        self.checking = Reload::default();
+        self.account = Loadable::Failed("offline".into());
+        cx.notify();
+    }
 }
 
-fn is_signed_out(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<ErrorCode>() == Some(&ErrorCode::SignedOut))
+/// Who an account check found, with nobody signed in as `None`.
+fn signed_in(checked: anyhow::Result<AccountInfo>) -> anyhow::Result<Option<AccountInfo>> {
+    match checked {
+        Ok(info) => Ok(Some(info)),
+        Err(error) if is_signed_out(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quadrant_host::{QuadrantHost, QuadrantHostOptions};
+    use quadrant_host::{ErrorCode, QuadrantHost, QuadrantHostOptions};
 
     #[test]
     fn a_keyring_without_a_token_reads_as_signed_out() {
@@ -155,8 +161,16 @@ mod tests {
         options.keyring_service_name = "quadrant-gpui-tests-signed-out".into();
         let host = QuadrantHost::new(options).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let error = runtime.block_on(host.get_account_info()).unwrap_err();
-        assert!(is_signed_out(&error), "{error:#}");
-        assert!(!is_signed_out(&anyhow::anyhow!("offline")));
+        let checked = runtime.block_on(host.get_account_info());
+        assert!(signed_in(checked).unwrap().is_none());
+        assert!(signed_in(Err(anyhow::anyhow!("offline"))).is_err());
+    }
+
+    /// As the host answers once the server has ended the session.
+    #[test]
+    fn a_session_the_server_ended_reads_as_signed_out() {
+        let refused = anyhow::anyhow!("Token refresh failed with 400 Bad Request")
+            .context(ErrorCode::SignedOut);
+        assert!(signed_in(Err(refused)).unwrap().is_none());
     }
 }

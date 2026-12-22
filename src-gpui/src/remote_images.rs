@@ -14,7 +14,7 @@ use std::{
 
 use gpui::{
     App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageCacheItem, RenderImage,
-    Resource, Window,
+    Resource, SharedUri, Window,
 };
 use url::Url;
 
@@ -83,11 +83,16 @@ pub fn is_trusted(url: &Url) -> bool {
         && url.host_str().is_some_and(|host| HOSTS.contains(&host))
 }
 
+/// The address an image at `url` loads from, if it is on a provider CDN.
+fn address(url: &str) -> Option<SharedUri> {
+    let url = Url::parse(url.trim()).ok().filter(is_trusted)?;
+    Some(url.to_string().into())
+}
+
 /// `img(url)` through the app's cache, or `None` for an address that isn't
 /// on a provider CDN, which gets a placeholder instead.
 pub fn img(url: &str, cx: &App) -> Option<gpui::Img> {
-    let url = Url::parse(url.trim()).ok().filter(is_trusted)?;
-    let img = gpui::img(url.to_string());
+    let img = gpui::img(address(url)?);
     Some(match cache(cx) {
         Some(cache) => img.image_cache(&cache),
         None => img,
@@ -130,6 +135,24 @@ fn victims(
 }
 
 impl RemoteImages {
+    /// Drops the images at `urls`, so the next draw downloads and decodes
+    /// them again.
+    #[cfg(any(test, feature = "perf"))]
+    pub fn forget(&mut self, urls: &[gpui::SharedString], window: &mut Window, cx: &mut App) {
+        for address in urls.iter().filter_map(|url| address(url)) {
+            self.remove(gpui::hash(&Resource::Uri(address)), window, cx);
+        }
+    }
+
+    fn remove(&mut self, key: u64, window: &mut Window, cx: &mut App) {
+        if let Some(entry) = self.entries.remove(&key) {
+            self.bytes -= entry.bytes;
+            if let Some(Ok(image)) = entry.item.get() {
+                cx.drop_image(image, Some(window));
+            }
+        }
+    }
+
     /// Lets go of the images [`victims`] picks, and of failures that have
     /// stood long enough to be asked for again.
     fn evict(&mut self, now: Instant, window: &mut Window, cx: &mut App) {
@@ -138,12 +161,7 @@ impl RemoteImages {
             .iter()
             .map(|(key, entry)| (*key, entry.bytes, entry.last_used));
         for key in victims(images, self.bytes, BUDGET, now) {
-            if let Some(entry) = self.entries.remove(&key) {
-                self.bytes -= entry.bytes;
-                if let Some(Ok(image)) = entry.item.get() {
-                    cx.drop_image(image, Some(window));
-                }
-            }
+            self.remove(key, window, cx);
         }
         self.entries.retain(|_, entry| !failed_long_ago(entry, now));
     }
@@ -196,7 +214,56 @@ impl ImageCache for RemoteImages {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gpui::{
+        Context, IntoElement, ParentElement as _, Render, Styled as _, div,
+        http_client::{FakeHttpClient, Response},
+    };
+
     use super::*;
+
+    struct Icon;
+
+    const ICON: &str = "https://cdn.modrinth.com/data/AANobbMI/an icon.png";
+
+    impl Render for Icon {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().children(img(ICON, cx).map(|icon| icon.size_8()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_forgotten_image_is_downloaded_again(cx: &mut gpui::TestAppContext) {
+        let downloads = Arc::new(AtomicUsize::new(0));
+        let counted = downloads.clone();
+        let server = FakeHttpClient::create(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            async {
+                let icon = include_bytes!("../packaging/icons/32x32.png").to_vec();
+                Ok(Response::builder().status(200).body(icon.into())?)
+            }
+        });
+        cx.update(|cx| {
+            install(cx);
+            cx.set_http_client(server);
+        });
+        let (view, cx) = cx.add_window_view(|_, _| Icon);
+        let images = cx.update(|_, cx| cache(cx)).unwrap();
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let bytes = images.read_with(cx, |images, _| images.bytes);
+            (downloads.load(Ordering::SeqCst), bytes)
+        };
+        let size = 32 * 32 * 4;
+        assert_eq!(drawn(cx), (1, size));
+        assert_eq!(drawn(cx), (1, size));
+        images.update_in(cx, |images, window, cx| {
+            images.forget(&[ICON.into()], window, cx);
+        });
+        assert_eq!(drawn(cx), (2, size));
+    }
 
     #[test]
     fn only_provider_cdns_over_https_are_trusted() {

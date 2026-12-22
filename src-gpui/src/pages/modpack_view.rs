@@ -770,13 +770,19 @@ impl ModpackView {
         cx.notify();
     }
 
+    /// Goes back to the list and drops the check of the mode it leaves.
+    fn show_mods(&mut self, cx: &mut Context<Self>) {
+        self.mode = Mode::Mods;
+        self.checking = Task::ready(());
+        self.entrance.restart();
+        cx.notify();
+    }
+
     /// The Update button: checks every mod, or goes back to the list.
     pub fn toggle_updates(&mut self, cx: &mut Context<Self>) {
         self.close_uploads(cx);
         if self.mode == Mode::Updates {
-            self.mode = Mode::Mods;
-            self.entrance.restart();
-            cx.notify();
+            self.show_mods(cx);
             return;
         }
         self.mode = Mode::Updates;
@@ -811,9 +817,7 @@ impl ModpackView {
     pub fn toggle_identify(&mut self, cx: &mut Context<Self>) {
         self.close_uploads(cx);
         if self.mode == Mode::Identify {
-            self.mode = Mode::Mods;
-            self.entrance.restart();
-            cx.notify();
+            self.show_mods(cx);
             return;
         }
         self.mode = Mode::Identify;
@@ -864,12 +868,10 @@ impl ModpackView {
         if self.mode != Mode::Uploads {
             return;
         }
-        self.mode = Mode::Mods;
         if let Some((panel, _)) = &self.uploads {
             panel.update(cx, |panel, cx| panel.close(cx));
         }
-        self.entrance.restart();
-        cx.notify();
+        self.show_mods(cx);
     }
 
     /// Whether a change is running. The page that closed this view keeps it
@@ -1453,6 +1455,37 @@ mod tests {
         let finished = ["sodium".to_string()];
         assert_eq!(unfinished(&cards, Mode::Updates, &finished), [1]);
         assert_eq!(unfinished(&cards, Mode::Mods, &finished), [0, 1]);
+    }
+
+    #[gpui::test]
+    fn a_check_that_was_left_says_nothing_when_it_ends(cx: &mut gpui::TestAppContext) {
+        for toggle in [ModpackView::toggle_identify, ModpackView::toggle_updates] {
+            let dir = tempfile::tempdir().unwrap();
+            let (view, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+                let modpack = crate::pages::search::logic::tests::modpack(
+                    "Alpha",
+                    "1.21.1",
+                    quadrant_core::models::ModLoader::Fabric,
+                );
+                ModpackView::new(modpack, false, cx)
+            });
+            view.update(&mut cx, |view, cx| {
+                toggle(view, cx);
+                toggle(view, cx);
+                view.entrance = CardEntrance::Rest;
+            });
+            for _ in 0..20 {
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
+            view.read_with(&cx, |view, _| {
+                assert!(
+                    matches!(view.entrance, CardEntrance::Rest),
+                    "the mods came in again"
+                );
+            });
+        }
     }
 
     #[test]

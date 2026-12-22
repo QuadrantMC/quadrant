@@ -141,9 +141,18 @@ impl Settings {
         let index = Toggle::ALL.iter().position(|each| *each == toggle);
         index.is_some_and(|index| self.toggles[index])
     }
+
+    /// Shows a switch as `op` leaves it.
+    fn show(&mut self, op: &Op) {
+        if let Op::Set(toggle, on) = op
+            && let Some(index) = Toggle::ALL.iter().position(|each| each == toggle)
+        {
+            self.toggles[index] = *on;
+        }
+    }
 }
 
-/// A change to the settings. At most one runs at a time.
+/// A change to the settings. Changes to different settings run side by side.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Set(Toggle, bool),
@@ -154,6 +163,15 @@ pub enum Op {
 }
 
 impl Op {
+    /// The setting it changes.
+    fn key(&self) -> &'static str {
+        match self {
+            Op::Set(toggle, _) => toggle.key(),
+            Op::MinecraftFolder(_) => "mcFolder",
+            Op::PrismFolder(_) => "prismLauncherFolder",
+        }
+    }
+
     pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Set(toggle, on) => {
@@ -187,7 +205,11 @@ impl Op {
 
 pub struct SettingsPage {
     settings: Loadable<Settings>,
-    running: Option<Op>,
+    /// Counts the reads of the settings, so only the newest one's answer shows.
+    reads: usize,
+    running: Vec<Op>,
+    /// The last change asked for to each setting that `running` still changes.
+    waiting: Vec<Op>,
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
     autostart: Option<bool>,
@@ -266,7 +288,9 @@ impl SettingsPage {
         .detach();
         let mut page = Self {
             settings: Loadable::Idle,
-            running: None,
+            reads: 0,
+            running: Vec::new(),
+            waiting: Vec::new(),
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
             language: None,
             _language_picked: None,
@@ -289,6 +313,8 @@ impl SettingsPage {
     /// changes don't rescan: no theme file is in the config.
     fn reload(&mut self, rescan: bool, cx: &mut Context<Self>) {
         self.settings.reload();
+        self.reads += 1;
+        let read = self.reads;
         let task = Backend::global(cx).run(cx, move |host| async move {
             let themes =
                 rescan.then(|| Themes::scan(&color_theme::folder(&host.options().data_dir)));
@@ -302,7 +328,15 @@ impl SettingsPage {
                 if let Some(themes) = themes {
                     rescanned(themes, cx);
                 }
-                this.settings = Loadable::from_result(result);
+                if read == this.reads {
+                    this.settings = Loadable::from_result(result);
+                    // The config may not have these yet.
+                    if let Loadable::Ready(settings) = &mut this.settings {
+                        for op in this.running.iter().chain(&this.waiting) {
+                            settings.show(op);
+                        }
+                    }
+                }
                 cx.notify();
             });
         })
@@ -332,24 +366,34 @@ impl SettingsPage {
         .detach();
     }
 
+    /// Makes the change `op` asks for, once a running change to the same
+    /// setting ends. Of several asked for meanwhile, only the last is made.
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        // Shown at once, as the desktop app's switches flip before saving.
+        if let Loadable::Ready(settings) = &mut self.settings {
+            settings.show(&op);
+        }
+        cx.notify();
+        self.waiting.retain(|waiting| waiting.key() != op.key());
+        if let Some(running) = self.running.iter().find(|each| each.key() == op.key()) {
+            if *running != op {
+                self.waiting.push(op);
+            }
             return;
         }
-        // Shown at once, as the desktop app's switches flip before saving.
-        if let (Op::Set(toggle, on), Loadable::Ready(settings)) = (&op, &mut self.settings)
-            && let Some(index) = Toggle::ALL.iter().position(|each| each == toggle)
-        {
-            settings.toggles[index] = *on;
-        }
-        self.running = Some(op.clone());
+        self.running.push(op.clone());
+        let key = op.key();
         let task = Backend::global(cx).run(cx, move |host| op.perform(host));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.running = None;
+                this.running.retain(|running| running.key() != key);
                 if let Err(error) = result {
                     snackbar::show(cx, SnackbarKind::Error, describe(error));
+                }
+                if let Some(place) = this.waiting.iter().position(|op| op.key() == key) {
+                    let next = this.waiting.remove(place);
+                    this.run(next, cx);
                 }
                 // The icon shape and window decorations apply app-wide.
                 Prefs::reload(cx);
@@ -357,7 +401,6 @@ impl SettingsPage {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// Asks for a folder, then runs the op `pick` makes of it.
@@ -975,6 +1018,70 @@ mod tests {
                 "{toggle:?} has no English label"
             );
         }
+    }
+
+    /// An open page that has read the settings.
+    fn open(
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
+        let (page, mut cx) = crate::test_app::open(dir, cx, |_, cx| SettingsPage::new(cx));
+        crate::test_app::wait_for(&mut cx, "the settings", |cx| {
+            page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
+        });
+        (page, cx)
+    }
+
+    fn shown(page: &SettingsPage, toggle: Toggle) -> bool {
+        matches!(&page.settings, Loadable::Ready(settings) if settings.get(toggle))
+    }
+
+    fn wait_until_saved(
+        page: &Entity<SettingsPage>,
+        dir: &std::path::Path,
+        expected: &[(&str, Value)],
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        crate::test_app::wait_for(cx, "the changes", |cx| {
+            let config = std::fs::read_to_string(dir.join("data/config.json")).unwrap();
+            let config: Value = serde_json::from_str(&config).unwrap();
+            expected.iter().all(|(key, value)| &config[*key] == value)
+                && page.read_with(cx, |page, _| page.running.is_empty())
+        });
+    }
+
+    #[gpui::test]
+    fn settings_change_side_by_side(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let folder = dir.path().join("prism");
+        page.update(&mut cx, |page, cx| {
+            page.run(Op::Set(Toggle::DevMode, true), cx);
+            page.run(Op::Set(Toggle::Modrinth, false), cx);
+            page.run(Op::PrismFolder(Some(folder.clone())), cx);
+            assert!(shown(page, Toggle::DevMode) && !shown(page, Toggle::Modrinth));
+        });
+        let expected = [
+            ("devMode", true.into()),
+            ("modrinth", false.into()),
+            ("prismLauncherFolder", folder.to_string_lossy().into()),
+        ];
+        wait_until_saved(&page, dir.path(), &expected, &mut cx);
+    }
+
+    #[gpui::test]
+    fn a_switch_pressed_again_while_it_saves_ends_as_last_pressed(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        page.update(&mut cx, |page, cx| {
+            page.run(Op::Set(Toggle::DevMode, true), cx);
+            page.run(Op::Set(Toggle::DevMode, false), cx);
+            assert!(!shown(page, Toggle::DevMode));
+            cx.observe_self(|page, _| assert!(!shown(page, Toggle::DevMode), "flipped back"))
+                .detach();
+        });
+        wait_until_saved(&page, dir.path(), &[("devMode", false.into())], &mut cx);
+        assert!(page.read_with(&cx, |page, _| !shown(page, Toggle::DevMode)));
     }
 
     #[test]

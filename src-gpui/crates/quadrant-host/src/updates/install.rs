@@ -3,7 +3,9 @@
 //! to quit.
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -39,11 +41,15 @@ pub fn detect(package: &str) -> Option<Bundle> {
     }
 }
 
-/// Installs `bytes`, the verified artifact for `bundle`, and starts it with
-/// the running app's arguments. `release` runs just before the installed app
-/// can start, to let go of the single instance socket it is going to claim.
-pub(super) fn install(bundle: Bundle, bytes: &[u8], release: impl FnOnce()) -> Result<()> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
+/// Installs `bytes`, the verified artifact for `bundle`, and starts it, on
+/// Linux with `args`. `release` runs just before the installed app can start,
+/// to let go of the single instance socket it is going to claim.
+pub(super) fn install(
+    bundle: Bundle,
+    bytes: &[u8],
+    args: &[OsString],
+    release: impl FnOnce(),
+) -> Result<()> {
     // Before the install, which can unlink the running binary.
     let current = env::current_exe()?;
     match bundle {
@@ -52,12 +58,12 @@ pub(super) fn install(bundle: Bundle, bytes: &[u8], release: impl FnOnce()) -> R
             let current = PathBuf::from(env::var_os("APPIMAGE").context("APPIMAGE isn't set")?);
             write_appimage(&current, bytes)?;
             release();
-            launch(&current, &args)
+            launch(&current, args)
         }
         Bundle::Deb | Bundle::Rpm => {
             install_package(bytes, bundle)?;
             release();
-            launch(&current, &args)
+            launch(&current, args)
         }
         Bundle::App => {
             let current = app_bundle(&current).context("not running from an .app")?;
@@ -175,7 +181,7 @@ fn app_bundle(exe: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn launch(program: &Path, args: &[std::ffi::OsString]) -> Result<()> {
+fn launch(program: &Path, args: &[OsString]) -> Result<()> {
     Launch::Handoff
         .mark(&mut Command::new(program))
         .args(args)

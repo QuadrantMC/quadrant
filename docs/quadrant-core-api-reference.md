@@ -418,6 +418,8 @@ Important types:
 - `ModpackOwner`
 - `SyncedModpack`
 
+`SyncedModpack::to_installed(name)` gives the manifest to install or share. Never parse `mods` by hand: a list that can't be read is an error (`UnreadableCloudModpack`), not a modpack without mods.
+
 ### `account::quadrant_share`
 
 - `share_modpack_raw`

@@ -1,5 +1,6 @@
 //! Synced modpack and collaboration APIs.
 
+use anyhow::Context as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -8,7 +9,7 @@ use crate::{
     Result,
     account::{account_http_client, backend_base_url, send_with_token_refresh},
     error::ErrorCode,
-    models::{LocalModpack, ModLoader},
+    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, quadrant_version},
     ports::SecretStore,
 };
 
@@ -42,6 +43,27 @@ pub struct SyncedModpack {
     pub last_synced: i64,
     /// Stable cloud modpack identifier.
     pub modpack_id: String,
+}
+
+impl SyncedModpack {
+    /// The manifest this record describes, for a pack named `name` on disk.
+    ///
+    /// Any member can write the mod list, and a newer Quadrant may put entries
+    /// in it this one doesn't know. A list that doesn't parse fails with
+    /// [`ErrorCode::UnreadableCloudModpack`], since installing it as an empty
+    /// one would delete the mods of the local copy.
+    pub fn to_installed(&self, name: &str) -> Result<InstalledModpack> {
+        let mods: Vec<InstalledMod> =
+            serde_json::from_str(&self.mods).context(ErrorCode::UnreadableCloudModpack)?;
+        Ok(InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: quadrant_version(),
+            name: name.to_string(),
+            version: self.minecraft_version.clone(),
+            mod_loader: self.mod_loader,
+            mods,
+        })
+    }
 }
 
 /// What the backend recorded for a submitted modpack.
@@ -290,10 +312,10 @@ pub async fn answer_invite(
 
 #[cfg(test)]
 mod tests {
-    use super::{SyncSubmission, get_synced_modpacks, sync_modpack};
+    use super::{SyncSubmission, SyncedModpack, get_synced_modpacks, sync_modpack};
     use crate::{
         Result,
-        error::is_cloud_sync_conflict,
+        error::{is_cloud_sync_conflict, user_facing},
         models::{InstalledMod, LocalModpack, ModLoader, ModSource},
         ports::SecretStore,
     };
@@ -634,6 +656,53 @@ mod tests {
         let submission = submit(local_modpack()).await.unwrap();
         assert_eq!(submission.modpack_id.as_deref(), Some("modpack-1"));
         assert!(submission.last_synced > 0);
+    }
+
+    fn cloud_copy(mods: &str) -> SyncedModpack {
+        SyncedModpack {
+            name: "Cloud".to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Forge,
+            mods: mods.to_string(),
+            owners: Vec::new(),
+            last_synced: 1_762_000_000,
+            modpack_id: "modpack-7".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_cloud_copy_installs_under_its_local_name() {
+        let modpack = cloud_copy(
+            r#"[{"id":"jei","source":"ModSource.modRinth","downloadUrl":"https://x/jei.jar"}]"#,
+        )
+        .to_installed("Local")
+        .unwrap();
+        assert_eq!(modpack.name, "Local");
+        assert_eq!(modpack.version, "1.21.1");
+        assert_eq!(modpack.mod_loader, ModLoader::Forge);
+        assert_eq!(modpack.mods.len(), 1);
+        assert_eq!(modpack.mods[0].id, "jei");
+        assert!(cloud_copy("[]").to_installed("Local").is_ok());
+    }
+
+    #[test]
+    fn a_cloud_copy_that_cant_be_read_is_not_an_empty_modpack() {
+        for mods in [
+            "",
+            "null",
+            "{}",
+            r#"[
+                {"id":"jei","source":"ModSource.modRinth","downloadUrl":"https://x/jei.jar"},
+                {"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}
+            ]"#,
+        ] {
+            let error = cloud_copy(mods).to_installed("Local").unwrap_err();
+            assert_eq!(
+                user_facing(error).to_string(),
+                "errorUnreadableCloudModpack",
+                "{mods}"
+            );
+        }
     }
 
     #[tokio::test]
