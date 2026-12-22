@@ -4,9 +4,9 @@ use std::{path::PathBuf, rc::Rc};
 
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
+    error::is_cloud_sync_conflict,
     models::InstalledModpack,
 };
-use quadrant_host::ErrorCode;
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
@@ -874,7 +874,7 @@ impl ModpacksPage {
                         Op::Sync {
                             modpack,
                             overwrite: false,
-                        } if is_error(&error, ErrorCode::CloudSyncNewer) => {
+                        } if is_cloud_sync_conflict(&error) => {
                             this.sync_conflict = Some(*modpack);
                         }
                         Op::ResolveShare(_) => {
@@ -1773,13 +1773,6 @@ fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
         .gap_2()
         .child(div().font_weight(FontWeight::BOLD).child(label))
         .child(control)
-}
-
-/// Whether `error` is the classified failure `code`.
-fn is_error(error: &anyhow::Error, code: ErrorCode) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<ErrorCode>() == Some(&code))
 }
 
 impl Render for ModpacksPage {
