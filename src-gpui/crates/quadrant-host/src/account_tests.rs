@@ -275,7 +275,7 @@ struct Pushes {
 
 impl Pushes {
     fn count(&self) -> usize {
-        self.accepted.lock().unwrap().len()
+        self.accepted.lock().unwrap().len() + *self.refused.lock().unwrap()
     }
 
     fn last(&self) -> Value {
