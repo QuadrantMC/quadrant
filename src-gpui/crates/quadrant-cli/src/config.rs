@@ -1,35 +1,8 @@
-//! Config writes, which have to keep settings sync working the way the
-//! desktop frontend does.
+//! Reading config values, and turning what someone typed into one.
 
 use anyhow::Result;
-use chrono::{SecondsFormat, Utc};
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
-
-/// Compared against the cloud copy's sync date by settings sync
-/// (`quadrant_settings_sync.rs`). The desktop frontend bumps it on every other
-/// config change (`src/App.tsx`); the host does not, so a CLI write has to.
-const LAST_SETTINGS_UPDATED: &str = "lastSettingsUpdated";
-
-pub fn set(host: &QuadrantHost, key: &str, value: Value) -> Result<()> {
-    host.set_config_value(key, value)?;
-    touch(host, key)
-}
-
-pub fn unset(host: &QuadrantHost, key: &str) -> Result<()> {
-    host.remove_config_value(key)?;
-    touch(host, key)
-}
-
-fn touch(host: &QuadrantHost, key: &str) -> Result<()> {
-    if key == LAST_SETTINGS_UPDATED {
-        return Ok(());
-    }
-    host.set_config_value(
-        LAST_SETTINGS_UPDATED,
-        Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)),
-    )
-}
 
 pub fn get_string(host: &QuadrantHost, key: &str) -> Result<Option<String>> {
     Ok(host
@@ -50,7 +23,7 @@ const TEXT_KEYS: &[&str] = &[
     "hardwareId",
     "lastPageName",
     "lastRSSfetched",
-    LAST_SETTINGS_UPDATED,
+    "lastSettingsUpdated",
     "lastUsedAPI",
     "lastUsedModpack",
     "lastUsedVersion",
@@ -86,49 +59,6 @@ mod tests {
         assert_eq!(
             parse_value("custom", "hello there", None),
             json!("hello there")
-        );
-    }
-
-    fn scratch_host() -> (tempfile::TempDir, QuadrantHost) {
-        let dir = tempfile::tempdir().unwrap();
-        let options = quadrant_host::QuadrantHostOptions::new(dir.path().to_path_buf(), "", "", "");
-        let host = QuadrantHost::new(options).unwrap();
-        (dir, host)
-    }
-
-    fn stored_timestamp(host: &QuadrantHost) -> Option<String> {
-        host.get_config_value(LAST_SETTINGS_UPDATED)
-            .unwrap()
-            .and_then(|value| value.as_str().map(str::to_string))
-    }
-
-    #[test]
-    fn writes_bump_the_settings_sync_timestamp() {
-        let (_dir, host) = scratch_host();
-        host.set_config_value(LAST_SETTINGS_UPDATED, json!("1970-01-01T00:00:00+00:00"))
-            .unwrap();
-
-        set(&host, "silentNews", json!(true)).unwrap();
-        let bumped = stored_timestamp(&host).unwrap();
-        assert!(bumped.starts_with("20"), "{bumped}");
-        assert!(bumped.ends_with('Z'), "{bumped}");
-
-        set(
-            &host,
-            LAST_SETTINGS_UPDATED,
-            json!("2000-01-01T00:00:00.000Z"),
-        )
-        .unwrap();
-        assert_eq!(
-            stored_timestamp(&host).as_deref(),
-            Some("2000-01-01T00:00:00.000Z")
-        );
-
-        unset(&host, "silentNews").unwrap();
-        assert_eq!(host.get_config_value("silentNews").unwrap(), None);
-        assert_ne!(
-            stored_timestamp(&host).as_deref(),
-            Some("2000-01-01T00:00:00.000Z")
         );
     }
 

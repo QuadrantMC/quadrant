@@ -2,22 +2,28 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Once},
+    sync::{
+        Arc, Mutex, Once,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
+#[cfg(test)]
+mod account_tests;
 pub mod app_paths;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
 pub mod updates;
 
 use anyhow::{Context, anyhow};
+use chrono::{SecondsFormat, Utc};
 use futures::StreamExt;
 use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
     Error, Result,
     account::{
-        KEYRING_SERVICE, account_token_needs_refresh, clear_account_token,
+        KEYRING_SERVICE, account_token_needs_refresh, clear_account_token, get_account_token,
         id::{
             AccountInfo, Notification, NotificationCursor, NotificationWsFrame,
             get_account_info_with_refresh, get_notification_history_all_since_with_refresh,
@@ -27,7 +33,7 @@ use quadrant_core::{
             self, ModUploads, UnknownModFiles, UploadOutcome, delete_mod_upload, get_mod_uploads,
             list_unknown_mods, upload_unknown_mod,
         },
-        quadrant_settings_sync::{self, SettingsPull},
+        quadrant_settings_sync::{self, SYNCED_KEYS, SettingsPull},
         quadrant_share::{
             QuadrantShareSubmissionResponse, get_quadrant_share_modpack, share_modpack_raw,
         },
@@ -86,12 +92,14 @@ pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &Path) -> ContentLocation;
 
+const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
 const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
-/// How often the background worker checks whether the access token is due for a
-/// proactive refresh. Refresh timing is governed by the stored deadline, not
-/// this interval, so a short poll just bounds how late a refresh can fire.
+/// How often the background worker checks whether the access token is there and
+/// due for a proactive refresh. Refresh timing is governed by the stored
+/// deadline, not this interval, so a short poll just bounds how late a refresh
+/// can fire.
 const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
 const WS_REPLAY_LIMIT: usize = 500;
 const NOTIFICATION_HISTORY_LIMIT: usize = WS_REPLAY_LIMIT;
@@ -164,22 +172,41 @@ struct QuadrantHostInner {
     config_store: JsonFileStore,
     secret_store: KeyringSecretStore,
     event_sink: HostEventBridge,
-    runtime_state: AsyncMutex<HostRuntimeState>,
-    worker_handles: AsyncMutex<WorkerHandles>,
+    /// Names this process to the API, which doesn't notify it of its own pushes.
+    connection_id: String,
+    /// Set from [`QuadrantHost::start_background_workers`] until they stop.
+    session: AsyncMutex<Option<Session>>,
+    /// How many times a modpack was changed here since the start.
+    modpack_changes: AtomicU64,
+    /// Up to which of those changes each modpack's last automatic push went.
+    /// Locked for the whole push, so there is only ever one.
+    pushed_changes: AsyncMutex<HashMap<String, u64>>,
 }
 
-#[derive(Default)]
-struct WorkerHandles {
-    notification: Option<JoinHandle<()>>,
-    settings_sync: Option<JoinHandle<()>>,
-    token_refresh: Option<JoinHandle<()>>,
+/// The background work for whoever is signed in and the notifications it has
+/// seen, which end together. Signing in or out replaces it, so nothing of one
+/// account reaches the next.
+struct Session {
+    notifications: Arc<AsyncMutex<NotificationRuntimeState>>,
+    task: JoinHandle<()>,
 }
 
-#[derive(Default)]
-struct HostRuntimeState {
-    updated_modpacks: Vec<String>,
-    notification_connection_id: String,
-    notification_state: NotificationRuntimeState,
+impl Session {
+    fn start(host: QuadrantHost) -> Self {
+        let notifications = Arc::<AsyncMutex<NotificationRuntimeState>>::default();
+        let seen = Arc::clone(&notifications);
+        Self {
+            notifications,
+            task: tokio::spawn(async move { host.run_session(&seen).await }),
+        }
+    }
+
+    /// Nothing of the session runs anymore once this returns, so nothing can
+    /// store or show something of its account afterwards.
+    async fn end(self) {
+        self.task.abort();
+        let _ = self.task.await;
+    }
 }
 
 #[derive(Clone)]
@@ -311,12 +338,18 @@ impl JsonFileStore {
         self.reload(cached)
     }
 
-    fn delete_key(&self, key: &str) -> Result<()> {
+    fn edit(&self, change: impl FnOnce(&mut HashMap<String, Value>)) -> Result<()> {
         let mut cached = self.lock_cached()?;
         let _lock = self.lock_file()?;
         self.reload(&mut cached)?;
-        cached.values.remove(key);
+        change(&mut cached.values);
         self.persist(&mut cached)
+    }
+
+    fn delete_key(&self, key: &str) -> Result<()> {
+        self.edit(|values| {
+            values.remove(key);
+        })
     }
 
     fn persist(&self, cached: &mut CachedValues) -> Result<()> {
@@ -337,11 +370,9 @@ impl SettingsStore for JsonFileStore {
     }
 
     fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        cached.values.insert(key.to_string(), value);
-        self.persist(&mut cached)
+        self.edit(|values| {
+            values.insert(key.to_string(), value);
+        })
     }
 
     fn entries(&self) -> Result<Vec<(String, Value)>> {
@@ -352,6 +383,16 @@ impl SettingsStore for JsonFileStore {
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect())
+    }
+}
+
+/// Marks the settings as just edited, if `key` is a synced one. The page
+/// someone is on is synced too, but moving between pages is no edit, and
+/// counting it as one would push this machine's settings over another's.
+fn move_settings_clock(values: &mut HashMap<String, Value>, key: &str) {
+    if SYNCED_KEYS.contains(&key) && !matches!(key, "lastPage" | "lastPageName") {
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        values.insert(LAST_SETTINGS_UPDATED_KEY.to_string(), Value::String(now));
     }
 }
 
@@ -534,11 +575,10 @@ impl QuadrantHost {
                     service_name: options.keyring_service_name.clone(),
                 },
                 event_sink: HostEventBridge::new(),
-                runtime_state: AsyncMutex::new(HostRuntimeState {
-                    notification_connection_id: Uuid::now_v7().to_string(),
-                    ..HostRuntimeState::default()
-                }),
-                worker_handles: AsyncMutex::new(WorkerHandles::default()),
+                connection_id: Uuid::now_v7().to_string(),
+                session: AsyncMutex::default(),
+                modpack_changes: AtomicU64::new(0),
+                pushed_changes: AsyncMutex::default(),
                 config_store,
                 options,
             }),
@@ -553,51 +593,22 @@ impl QuadrantHost {
         self.inner.event_sink.subscribe()
     }
 
+    /// Starts watching notifications and keeping the settings synced and the
+    /// access token fresh, for whoever is signed in until
+    /// [`Self::stop_background_workers`].
     pub async fn start_background_workers(&self) -> Result<()> {
-        let mut worker_handles = self.inner.worker_handles.lock().await;
-
-        if worker_handles.notification.is_none() {
-            let host = self.clone();
-            worker_handles.notification = Some(tokio::spawn(async move {
-                host.notification_worker_loop().await;
-            }));
+        let mut session = self.inner.session.lock().await;
+        if session.is_none() {
+            *session = Some(Session::start(self.clone()));
         }
-
-        if worker_handles.settings_sync.is_none() {
-            let host = self.clone();
-            worker_handles.settings_sync = Some(tokio::spawn(async move {
-                host.settings_sync_loop().await;
-            }));
-        }
-
-        if worker_handles.token_refresh.is_none() {
-            let host = self.clone();
-            worker_handles.token_refresh = Some(tokio::spawn(async move {
-                host.token_refresh_loop().await;
-            }));
-        }
-
         Ok(())
     }
 
     pub async fn stop_background_workers(&self) -> Result<()> {
-        let mut worker_handles = self.inner.worker_handles.lock().await;
-
-        if let Some(handle) = worker_handles.notification.take() {
-            handle.abort();
-            let _ = handle.await;
+        let mut session = self.inner.session.lock().await;
+        if let Some(session) = session.take() {
+            session.end().await;
         }
-
-        if let Some(handle) = worker_handles.settings_sync.take() {
-            handle.abort();
-            let _ = handle.await;
-        }
-
-        if let Some(handle) = worker_handles.token_refresh.take() {
-            handle.abort();
-            let _ = handle.await;
-        }
-
         Ok(())
     }
 
@@ -614,14 +625,25 @@ impl QuadrantHost {
         self.inner.config_store.get_value(key)
     }
 
+    /// Stores a config value for the person using Quadrant. Editing a synced
+    /// setting also moves the settings clock, so settings sync takes the local
+    /// copy as the newest. What Quadrant stores by itself, such as defaults or
+    /// a pulled cloud copy, goes through the store and leaves the clock alone.
     pub fn set_config_value(&self, key: &str, value: Value) -> Result<()> {
-        self.inner.config_store.set_value(key, value)
+        self.inner.config_store.edit(|values| {
+            values.insert(key.to_string(), value);
+            move_settings_clock(values, key);
+        })
     }
 
     /// Drops a config key entirely, so a later read falls back to the default
-    /// rather than seeing a stored `null`.
+    /// rather than seeing a stored `null`. Moves the settings clock as
+    /// [`Self::set_config_value`] does.
     pub fn remove_config_value(&self, key: &str) -> Result<()> {
-        self.inner.config_store.delete_key(key)
+        self.inner.config_store.edit(|values| {
+            values.remove(key);
+            move_settings_clock(values, key);
+        })
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
@@ -959,13 +981,14 @@ impl QuadrantHost {
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        let modpack = delete_mod(
+        delete_mod(
             &self.get_minecraft_folder()?,
             &self.modpack_listing(&modpack_name).await?,
             &modpack_name,
             &mod_id,
         )?;
-        self.maybe_auto_sync_updated_modpack(Some(modpack)).await
+        self.auto_sync(&modpack_name).await;
+        Ok(())
     }
 
     pub async fn update_modpack(
@@ -993,7 +1016,8 @@ impl QuadrantHost {
             mod_loader,
         )?;
         self.relink_prism_instances(&mc_folder, &linked, &modpack.name);
-        self.maybe_auto_sync_updated_modpack(Some(modpack)).await
+        self.auto_sync(&modpack.name).await;
+        Ok(())
     }
 
     pub async fn create_modpack(
@@ -1027,7 +1051,9 @@ impl QuadrantHost {
             mod_,
             &modpack,
         )
-        .await
+        .await?;
+        self.auto_sync(&modpack).await;
+        Ok(())
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
@@ -1124,12 +1150,15 @@ impl QuadrantHost {
             minecraft_version,
             mod_loader,
             source,
-            modpack,
+            modpack.clone(),
             mod_type,
             file_id,
         )
         .await?;
-        self.maybe_auto_sync_updated_modpack(updated_modpack).await
+        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+            self.auto_sync(&modpack).await;
+        }
+        Ok(())
     }
 
     pub async fn install_remote_file(
@@ -1146,12 +1175,15 @@ impl QuadrantHost {
             &self.inner.event_sink,
             file,
             mod_type,
-            modpack,
+            modpack.clone(),
             source,
             id,
         )
         .await?;
-        self.maybe_auto_sync_updated_modpack(updated_modpack).await
+        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+            self.auto_sync(&modpack).await;
+        }
+        Ok(())
     }
 
     pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
@@ -1205,6 +1237,8 @@ impl QuadrantHost {
     /// tokens. A server that can't be reached or refuses doesn't keep the user
     /// signed in here.
     pub async fn clear_account_token(&self) -> Result<()> {
+        let mut session = self.inner.session.lock().await;
+        let was_running = self.end_session(&mut session).await;
         let revoked = tokio::time::timeout(
             REVOKE_TIMEOUT,
             revoke_session(
@@ -1220,7 +1254,23 @@ impl QuadrantHost {
             Ok(Err(error)) => log::warn!("Couldn't revoke the session on sign-out: {error}"),
             Err(_) => log::warn!("Revoking the session on sign-out timed out"),
         }
-        clear_account_token(&self.inner.secret_store)
+        let cleared = clear_account_token(&self.inner.secret_store);
+        if was_running {
+            *session = Some(Session::start(self.clone()));
+        }
+        cleared
+    }
+
+    /// Ends the session and forgets what was saved of it. Returns whether one
+    /// was running.
+    async fn end_session(&self, session: &mut Option<Session>) -> bool {
+        let running = session.take();
+        let was_running = running.is_some();
+        if let Some(running) = running {
+            running.end().await;
+        }
+        self.forget_notification_cursor();
+        was_running
     }
 
     pub fn oauth2_client_id(&self) -> String {
@@ -1253,6 +1303,12 @@ impl QuadrantHost {
             code_verifier,
         )
         .await?;
+        // This may be another account than the last one.
+        let mut session = self.inner.session.lock().await;
+        if self.end_session(&mut session).await {
+            *session = Some(Session::start(self.clone()));
+        }
+        drop(session);
         self.inner
             .event_sink
             .emit("recheckAccountToken", Value::Null)
@@ -1332,19 +1388,30 @@ impl QuadrantHost {
             &self.inner.options.user_agent,
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
-            modpack_id,
+            modpack_id.clone(),
         )
-        .await
+        .await?;
+        if let Err(error) = self.unlink_synced_modpack(&modpack_id).await {
+            log::error!("Failed to unlink the deleted modpack {modpack_id}: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// Makes the local copy of a deleted cloud modpack an unsynced one. The
+    /// API stores a push for a modpack it doesn't have as a new one, so the
+    /// next automatic push would bring the deleted copy back.
+    async fn unlink_synced_modpack(&self, modpack_id: &str) -> Result<()> {
+        for modpack in self.get_modpacks(false).await? {
+            if modpack.modpack_id.as_deref() == Some(modpack_id) {
+                self.set_modpack_sync_date(0, modpack.name, None)?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
         modpack.ensure_manifest_readable()?;
         check_manifest_readable(&self.get_minecraft_folder()?, &modpack.name)?;
-        let connection_id = {
-            let runtime = self.inner.runtime_state.lock().await;
-            runtime.notification_connection_id.clone()
-        };
-
         let submission = quadrant_core::account::quadrant_sync::sync_modpack(
             &self.inner.secret_store,
             &self.inner.options.user_agent,
@@ -1352,7 +1419,7 @@ impl QuadrantHost {
             &self.inner.options.oauth_client_secret,
             modpack.clone(),
             overwrite,
-            Some(connection_id.as_str()),
+            Some(self.inner.connection_id.as_str()),
         )
         .await?;
 
@@ -1477,7 +1544,7 @@ impl QuadrantHost {
         file_name: String,
         reference_existing: bool,
     ) -> Result<UploadOutcome> {
-        upload_unknown_mod(
+        let outcome = upload_unknown_mod(
             &self.get_minecraft_folder()?,
             &self.modpack_listing(&modpack).await?,
             &modpack,
@@ -1488,7 +1555,16 @@ impl QuadrantHost {
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
         )
-        .await
+        .await?;
+        match outcome {
+            UploadOutcome::Uploaded { .. }
+            | UploadOutcome::AlreadyOwned { .. }
+            | UploadOutcome::ReferencedExisting { .. } => self.auto_sync(&modpack).await,
+            UploadOutcome::ExistingCopyAvailable { .. }
+            | UploadOutcome::Refused { .. }
+            | UploadOutcome::AlreadyInPack { .. } => {}
+        }
+        Ok(outcome)
     }
 
     /// The SHA-512s of the signed-in account's uploads. Empty when signed
@@ -1936,29 +2012,53 @@ impl QuadrantHost {
         Ok(())
     }
 
-    async fn maybe_auto_sync_updated_modpack(
-        &self,
-        updated_modpack: Option<LocalModpack>,
-    ) -> Result<()> {
-        let Some(modpack) = updated_modpack else {
-            return Ok(());
-        };
+    /// Pushes a modpack that was just changed here, if it is a synced one and
+    /// `autoQuadrantSync` is on. The change is on disk by now and stands
+    /// whatever happens to the push, so a failure is only logged.
+    ///
+    /// A push carries the whole modpack. Changes made while one is running
+    /// wait for it, and the next push then takes all of them.
+    async fn auto_sync(&self, modpack_name: &str) {
+        let change = self.inner.modpack_changes.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut pushed = self.inner.pushed_changes.lock().await;
+        if pushed.get(modpack_name).is_some_and(|last| *last >= change) {
+            return;
+        }
+        let up_to = self.inner.modpack_changes.load(Ordering::SeqCst);
+        let result = self.push_synced_modpack(modpack_name).await;
+        pushed.insert(modpack_name.to_string(), up_to);
+        match result {
+            Err(error) if is_signed_out(&error) => {
+                log::debug!("Did not sync \"{modpack_name}\": signed out");
+            }
+            Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
+            Ok(()) => {}
+        }
+    }
 
-        let auto_sync = self
+    async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
+        if !self
             .inner
             .config_store
             .get_bool("autoQuadrantSync")?
-            .unwrap_or(false);
-
-        if modpack.last_synced == 0 || !auto_sync {
+            .unwrap_or(false)
+        {
             return Ok(());
         }
+        // Read back rather than taken from the change that was made: only the
+        // folder knows when the modpack was last synced.
+        let modpack = self
+            .modpack_listing(modpack_name)
+            .await?
+            .into_iter()
+            .find(|modpack| modpack.last_synced != 0);
+        let Some(modpack) = modpack else {
+            return Ok(());
+        };
 
-        let modpack_name = modpack.name.clone();
         let modpack_id = modpack.modpack_id.clone().unwrap_or_default();
         match self.sync_modpack(modpack, false).await {
-            // Installing or updating a mod must not fail just because the cloud
-            // copy moved ahead; the refresh lets the user resolve it.
+            // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {
                 log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
                 self.inner
@@ -1988,19 +2088,45 @@ impl QuadrantHost {
         )
     }
 
-    async fn notification_worker_loop(&self) {
+    /// Works for whoever is signed in. An account can also go without
+    /// [`Self::clear_account_token`], when its refresh token is refused or
+    /// another Quadrant process signs out, and come back from there. One task
+    /// runs all three loops, so ending it leaves none of them behind.
+    async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
+        loop {
+            while get_account_token(&self.inner.secret_store).is_err() {
+                tokio::time::sleep(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS)).await;
+            }
+            tokio::select! {
+                () = self.notification_worker_loop(notifications) => {}
+                () = self.settings_sync_loop() => {}
+                () = self.token_refresh_loop() => {}
+            }
+            log::info!("The session has ended");
+            *notifications.lock().await = NotificationRuntimeState::default();
+            self.forget_notification_cursor();
+            self.inner
+                .event_sink
+                .emit_value("recheckAccountToken", Value::Null);
+        }
+    }
+
+    async fn notification_worker_loop(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
         let mut reconnect_attempt = 0;
         loop {
-            if let Err(error) = self.bootstrap_notifications().await {
+            if let Err(error) = self.bootstrap_notifications(notifications).await {
                 log::error!("Notification bootstrap failed: {error}");
             }
 
             let mut connected_for = None;
-            if let Err(error) = self.run_notification_socket(&mut connected_for).await {
+            if let Err(error) = self
+                .run_notification_socket(notifications, &mut connected_for)
+                .await
+            {
                 log::warn!("Notification socket cycle ended: {error}");
             }
 
-            if let Err(error) = self.bootstrap_notifications().await {
+            if let Err(error) = self.bootstrap_notifications(notifications).await {
                 log::warn!("Notification catch-up failed after socket cycle: {error}");
             }
 
@@ -2022,6 +2148,9 @@ impl QuadrantHost {
     /// Keeps the access token fresh in the background so token-dependent actions
     /// never fire with an expired token. The first tick fires immediately, so a
     /// token that expired while the app was closed is refreshed on startup.
+    ///
+    /// Returns once the account is gone. Any request can find the refresh token
+    /// refused, so each round looks for the tokens as well.
     async fn token_refresh_loop(&self) {
         let mut interval =
             tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
@@ -2029,12 +2158,17 @@ impl QuadrantHost {
         let mut ticks_to_skip = 0;
         loop {
             interval.tick().await;
+            if get_account_token(&self.inner.secret_store).is_err_and(|error| is_signed_out(&error))
+            {
+                return;
+            }
             if ticks_to_skip > 0 {
                 ticks_to_skip -= 1;
                 continue;
             }
             match self.refresh_account_token_if_due().await {
                 Ok(()) => failures = 0,
+                Err(error) if is_signed_out(&error) => return,
                 Err(error) => {
                     failures += 1;
                     ticks_to_skip = token_refresh_ticks_to_skip(failures);
@@ -2044,35 +2178,29 @@ impl QuadrantHost {
         }
     }
 
-    /// Refreshes the access token when its recorded deadline has passed. A no-op
-    /// when the user is signed out or the token is not yet due.
+    /// Refreshes the access token when its recorded deadline has passed and
+    /// signals the frontend to re-read account state. A no-op when the user is
+    /// signed out or the token is not yet due.
     async fn refresh_account_token_if_due(&self) -> Result<()> {
-        if account_token_needs_refresh(&self.inner.secret_store)? {
-            self.refresh_account_token().await?;
+        if !account_token_needs_refresh(&self.inner.secret_store)? {
+            return Ok(());
         }
-        Ok(())
-    }
-
-    /// Forces an access token refresh using the stored refresh token and signals
-    /// the frontend to re-read account state, also when the refresh ended the
-    /// session.
-    pub async fn refresh_account_token(&self) -> Result<()> {
-        let refreshed = try_refresh_token(
+        try_refresh_token(
             &self.inner.secret_store,
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
             &self.inner.options.user_agent,
         )
-        .await;
-        if refreshed.is_ok() || refreshed.as_ref().is_err_and(is_signed_out) {
-            self.inner
-                .event_sink
-                .emit("recheckAccountToken", Value::Null)?;
-        }
-        refreshed
+        .await?;
+        self.inner
+            .event_sink
+            .emit("recheckAccountToken", Value::Null)
     }
 
-    async fn bootstrap_notifications(&self) -> Result<()> {
+    async fn bootstrap_notifications(
+        &self,
+        seen: &AsyncMutex<NotificationRuntimeState>,
+    ) -> Result<()> {
         let cursor = self.load_notification_cursor()?;
         let (notifications, next_cursor) = get_notification_history_all_since_with_refresh(
             &self.inner.secret_store,
@@ -2090,11 +2218,10 @@ impl QuadrantHost {
         }
 
         let merge_outcome = {
-            let mut state = self.inner.runtime_state.lock().await;
-            let runtime = &mut state.notification_state;
-            let merge_outcome = merge_notifications_and_collect_updates(runtime, notifications);
-            if runtime.cursor != next_cursor {
-                runtime.cursor = next_cursor.clone();
+            let mut seen = seen.lock().await;
+            let merge_outcome = merge_notifications_and_collect_updates(&mut seen, notifications);
+            if seen.cursor != next_cursor {
+                seen.cursor = next_cursor.clone();
             }
             merge_outcome
         };
@@ -2117,7 +2244,7 @@ impl QuadrantHost {
             if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
                 log::warn!("Failed to process bootstrapped modpack sync notification: {error}");
             } else {
-                self.mark_modpack_sync_processed(&notification).await;
+                seen.lock().await.mark_modpack_sync_processed(&notification);
             }
         }
 
@@ -2126,17 +2253,15 @@ impl QuadrantHost {
 
     /// Runs one socket connection until it fails, recording in `connected_for`
     /// how long it stayed open once the handshake succeeded.
-    async fn run_notification_socket(&self, connected_for: &mut Option<Duration>) -> Result<()> {
-        let token = quadrant_core::account::get_account_token(&self.inner.secret_store)?;
-        let (cursor, connection_id) = {
-            let state = self.inner.runtime_state.lock().await;
-            (
-                state.notification_state.cursor.clone(),
-                state.notification_connection_id.clone(),
-            )
-        };
+    async fn run_notification_socket(
+        &self,
+        seen: &AsyncMutex<NotificationRuntimeState>,
+        connected_for: &mut Option<Duration>,
+    ) -> Result<()> {
+        let token = get_account_token(&self.inner.secret_store)?;
+        let cursor = seen.lock().await.cursor.clone();
 
-        let ws_url = self.build_notification_ws_url(&cursor, &connection_id)?;
+        let ws_url = self.build_notification_ws_url(&cursor, &self.inner.connection_id)?;
         let mut request = ws_url.as_str().into_client_request()?;
         request
             .headers_mut()
@@ -2147,12 +2272,16 @@ impl QuadrantHost {
 
         let mut socket = open_socket(request).await?;
         let connected_at = tokio::time::Instant::now();
-        let result = self.read_notification_frames(&mut socket).await;
+        let result = self.read_notification_frames(seen, &mut socket).await;
         *connected_for = Some(connected_at.elapsed());
         result
     }
 
-    async fn read_notification_frames(&self, socket: &mut NotificationSocket) -> Result<()> {
+    async fn read_notification_frames(
+        &self,
+        seen: &AsyncMutex<NotificationRuntimeState>,
+        socket: &mut NotificationSocket,
+    ) -> Result<()> {
         loop {
             let frame = match tokio::time::timeout(WS_READ_TIMEOUT, socket.next()).await {
                 Ok(Some(frame)) => frame?,
@@ -2160,7 +2289,7 @@ impl QuadrantHost {
                 Err(_) => return Err(anyhow!("notification websocket went silent")),
             };
             match frame {
-                Message::Text(payload) => self.handle_notification_ws_frame(&payload).await?,
+                Message::Text(payload) => self.handle_notification_ws_frame(seen, &payload).await?,
                 Message::Close(frame) => {
                     let reason = frame
                         .map(|frame| frame.reason.to_string())
@@ -2172,7 +2301,11 @@ impl QuadrantHost {
         }
     }
 
-    async fn handle_notification_ws_frame(&self, payload: &str) -> Result<()> {
+    async fn handle_notification_ws_frame(
+        &self,
+        seen: &AsyncMutex<NotificationRuntimeState>,
+        payload: &str,
+    ) -> Result<()> {
         match serde_json::from_str::<NotificationWsFrame>(payload)? {
             NotificationWsFrame::Connected { server_time } => {
                 log::info!("Notification websocket connected at {server_time}");
@@ -2182,11 +2315,9 @@ impl QuadrantHost {
                 notification,
             } => {
                 let notifications_to_emit = {
-                    let mut state = self.inner.runtime_state.lock().await;
-                    let outcome = state.notification_state.upsert(notification.clone());
-                    outcome
-                        .changed
-                        .then(|| state.notification_state.notifications_for_ui())
+                    let mut seen = seen.lock().await;
+                    let outcome = seen.upsert(notification.clone());
+                    outcome.changed.then(|| seen.notifications_for_ui())
                 };
 
                 if let Some(notifications) = notifications_to_emit {
@@ -2199,7 +2330,7 @@ impl QuadrantHost {
                     if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
                         log::warn!("Failed to process modpack sync notification: {error}");
                     } else {
-                        self.mark_modpack_sync_processed(&notification).await;
+                        seen.lock().await.mark_modpack_sync_processed(&notification);
                     }
                 }
 
@@ -2213,12 +2344,12 @@ impl QuadrantHost {
             }
             NotificationWsFrame::ReplayComplete { truncated, .. } => {
                 if truncated {
-                    self.bootstrap_notifications().await?;
+                    self.bootstrap_notifications(seen).await?;
                 }
             }
             NotificationWsFrame::Error { error } => {
                 if error.to_lowercase().contains("lagged") {
-                    self.bootstrap_notifications().await?;
+                    self.bootstrap_notifications(seen).await?;
                 }
                 return Err(anyhow!("notification websocket error frame: {error}"));
             }
@@ -2373,51 +2504,25 @@ impl QuadrantHost {
             );
             return self.inner.event_sink.publish(warning(false));
         }
-        if !self.begin_modpack_update(&local_modpack.name).await {
-            return Ok(());
-        }
 
-        let result = async {
-            self.install_modpack(InstalledModpack {
-                mod_config_version: String::new(),
-                quadrant_version: String::new(),
-                mod_loader: synced_modpack.mod_loader,
-                name: local_modpack.name.clone(),
-                version: synced_modpack.minecraft_version.clone(),
-                mods: remote_mods,
-            })
-            .await?;
-            self.persist_sync_metadata(
-                &local_modpack.name,
-                synced_modpack.last_synced as u64,
-                Some(synced_modpack.modpack_id.as_str()),
-            )
-        }
-        .await;
-        self.finish_modpack_update(&local_modpack.name).await;
-        result?;
+        self.install_modpack(InstalledModpack {
+            mod_config_version: String::new(),
+            quadrant_version: String::new(),
+            mod_loader: synced_modpack.mod_loader,
+            name: local_modpack.name.clone(),
+            version: synced_modpack.minecraft_version.clone(),
+            mods: remote_mods,
+        })
+        .await?;
+        self.persist_sync_metadata(
+            &local_modpack.name,
+            synced_modpack.last_synced as u64,
+            Some(synced_modpack.modpack_id.as_str()),
+        )?;
         if !review.unverified.is_empty() {
             self.inner.event_sink.publish(warning(true))?;
         }
         Ok(())
-    }
-
-    async fn begin_modpack_update(&self, modpack_name: &str) -> bool {
-        let mut state = self.inner.runtime_state.lock().await;
-        if state
-            .updated_modpacks
-            .iter()
-            .any(|name| name == modpack_name)
-        {
-            return false;
-        }
-        state.updated_modpacks.push(modpack_name.to_string());
-        true
-    }
-
-    async fn finish_modpack_update(&self, modpack_name: &str) {
-        let mut state = self.inner.runtime_state.lock().await;
-        state.updated_modpacks.retain(|name| name != modpack_name);
     }
 
     async fn sync_remote_settings(&self) -> Result<()> {
@@ -2442,18 +2547,10 @@ impl QuadrantHost {
         &self,
         notification_id: &str,
     ) -> Option<Vec<Notification>> {
-        let mut state = self.inner.runtime_state.lock().await;
-        state
-            .notification_state
-            .mark_read(notification_id)
-            .then(|| state.notification_state.notifications_for_ui())
-    }
-
-    async fn mark_modpack_sync_processed(&self, notification: &Notification) {
-        let mut state = self.inner.runtime_state.lock().await;
-        state
-            .notification_state
-            .mark_modpack_sync_processed(notification);
+        let session = self.inner.session.lock().await;
+        let mut seen = session.as_ref()?.notifications.lock().await;
+        seen.mark_read(notification_id)
+            .then(|| seen.notifications_for_ui())
     }
 
     fn load_notification_cursor(&self) -> Result<NotificationCursor> {
@@ -2467,6 +2564,15 @@ impl QuadrantHost {
                 .config_store
                 .get_string(NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY)?,
         })
+    }
+
+    /// Forgets how far the last account's notifications were read, so the next
+    /// one gets all of its own. Signing in does it again, so a failure is no
+    /// reason to fail a sign-out.
+    fn forget_notification_cursor(&self) {
+        if let Err(error) = self.persist_notification_cursor(&NotificationCursor::default()) {
+            log::warn!("Failed to forget the notification cursor: {error:#}");
+        }
     }
 
     fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
@@ -3399,26 +3505,6 @@ mod tests {
         assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
     }
 
-    /// Both guards must hold without a keyring or network, so reaching the
-    /// submit at all would fail the test rather than pass it.
-    #[tokio::test]
-    async fn auto_sync_waits_for_the_setting_and_a_previous_sync() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder) = sync_host(temp_dir.path());
-
-        host.set_config_value("autoQuadrantSync", json!(false))
-            .unwrap();
-        host.maybe_auto_sync_updated_modpack(Some(local_modpack(1_762_000_000_000)))
-            .await
-            .unwrap();
-
-        host.set_config_value("autoQuadrantSync", json!(true))
-            .unwrap();
-        host.maybe_auto_sync_updated_modpack(Some(local_modpack(0)))
-            .await
-            .unwrap();
-    }
-
     /// The listing the renderer sends can predate the damage, so the push
     /// checks the file itself, before it needs an account.
     #[tokio::test]
@@ -3648,6 +3734,79 @@ mod tests {
         let options =
             QuadrantHostOptions::new(PathBuf::from("C:/quadrant"), "client", "secret", "api-key");
         assert_eq!(options.keyring_service_name, KEYRING_SERVICE);
+    }
+
+    /// The settings clock after `edit`, or `None` when the edit left it alone.
+    fn clock_after(host: &QuadrantHost, edit: impl FnOnce(&QuadrantHost)) -> Option<String> {
+        const UNTOUCHED: &str = "2001-02-03T04:05:06.789Z";
+        host.set_config_value("lastSettingsUpdated", json!(UNTOUCHED))
+            .unwrap();
+        edit(host);
+        let clock = host.get_config_value("lastSettingsUpdated").unwrap();
+        let clock = clock.unwrap().as_str().unwrap().to_string();
+        (clock != UNTOUCHED).then_some(clock)
+    }
+
+    #[test]
+    fn editing_a_synced_setting_moves_the_settings_clock() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        let set = clock_after(&host, |host| {
+            host.set_config_value("silentNews", json!(true)).unwrap();
+        });
+        let removed = clock_after(&host, |host| {
+            host.remove_config_value("silentNews").unwrap();
+        });
+
+        for clock in [set, removed] {
+            let clock = clock.expect("the edit moves the clock");
+            assert!(clock.starts_with("20") && clock.ends_with('Z'), "{clock}");
+            assert_eq!(clock.len(), "2001-02-03T04:05:06.789Z".len(), "{clock}");
+        }
+        assert_eq!(host.get_config_value("silentNews").unwrap(), None);
+    }
+
+    #[test]
+    fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        for key in [
+            "lastPage",
+            "lastPageName",
+            "oauthState",
+            "oauthVerifier",
+            "mcFolder",
+            "prismLauncherFolder",
+            "lastUsedModpack",
+            "channel",
+        ] {
+            let set = clock_after(&host, |host| {
+                host.set_config_value(key, json!("value")).unwrap();
+            });
+            let removed = clock_after(&host, |host| host.remove_config_value(key).unwrap());
+            assert_eq!((set, removed), (None, None), "{key}");
+        }
+
+        let defaults = clock_after(&host, |host| {
+            host.inner.config_store.delete_key("silentNews").unwrap();
+            host.init_config().unwrap();
+            assert_eq!(
+                host.get_config_value("silentNews").unwrap(),
+                Some(json!(false))
+            );
+        });
+        assert_eq!(defaults, None);
+
+        let cursor = clock_after(&host, |host| {
+            host.persist_notification_cursor(&NotificationCursor {
+                created_at: Some("2026-12-01T00:00:00Z".to_string()),
+                notification_id: Some("last".to_string()),
+            })
+            .unwrap();
+        });
+        assert_eq!(cursor, None);
     }
 
     #[test]
@@ -4262,10 +4421,12 @@ mod tests {
 
     #[test]
     fn notification_websocket_preserves_custom_api_base_path() {
+        let api_base_url = "https://example.test/custom/api";
+        let _api = crate::account_tests::ApiBase::set(api_base_url);
         let temp_dir = tempdir().unwrap();
         let mut options =
             QuadrantHostOptions::new(temp_dir.path().to_path_buf(), "client", "secret", "api-key");
-        options.api_base_url = Some("https://example.test/custom/api".to_string());
+        options.api_base_url = Some(api_base_url.to_string());
         let host = QuadrantHost::new(options).unwrap();
 
         let url = host

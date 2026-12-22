@@ -6,6 +6,10 @@ edition = "2024"
 [features]
 default = []
 curseforge = []
+# The seams this crate's own tests use, for another crate's tests to enable in
+# its dev-dependencies: Modrinth and the mod cache moved by an environment
+# variable, and no HTTP connection kept between tests. Never for a build.
+test-support = []
 
 [dependencies]
 anyhow = { workspace = true }

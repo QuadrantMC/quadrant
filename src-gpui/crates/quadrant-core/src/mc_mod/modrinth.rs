@@ -19,7 +19,7 @@ use super::{
 };
 
 pub(crate) fn modrinth_api_base() -> String {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Ok(base_url) = std::env::var("QUADRANT_TEST_MODRINTH_API_BASE") {
         return base_url;
     }

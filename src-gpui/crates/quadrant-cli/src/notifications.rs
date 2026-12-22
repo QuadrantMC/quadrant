@@ -2,7 +2,10 @@ use std::collections::HashSet;
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
-use quadrant_core::account::id::{AccountInfo, Notification};
+use quadrant_core::{
+    account::id::{AccountInfo, Notification},
+    error::is_signed_out,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -29,8 +32,9 @@ pub enum NotificationsCommand {
     Accept { id: String },
     /// Decline the Quadrant Sync invite a notification carries.
     Decline { id: String },
-    /// Print notifications until Ctrl+C while running the desktop app's
-    /// background workers, which sync settings and can update modpacks.
+    /// Print notifications until Ctrl+C or a sign-out while running the
+    /// desktop app's background workers, which sync settings and can update
+    /// modpacks.
     ///
     /// Those workers change state: settings sync may pull the cloud settings
     /// over the local ones or push the local ones, modpacks with a remote
@@ -156,6 +160,15 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                         println!("{}", serde_json::to_string(&event)?);
                     } else if let Some(text) = sync_warning_text(&event.payload) {
                         println!("{}\n", plain(&text));
+                    }
+                }
+                // Raised for a refreshed token as well as for a lost sign-in,
+                // after which nothing more would come.
+                Ok(event) if event.event == "recheckAccountToken" => {
+                    if let Err(error) = host.get_account_info().await
+                        && is_signed_out(&error)
+                    {
+                        return Err(error);
                     }
                 }
                 Ok(_) | Err(RecvError::Lagged(_)) => {}

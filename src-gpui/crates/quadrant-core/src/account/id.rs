@@ -241,8 +241,8 @@ pub struct PendingModpackUpdate {
 ///
 /// A refresh token the server refuses (`invalid_grant`) can never work again,
 /// so the stored credentials are cleared and the error is
-/// [`ErrorCode::SignedOut`](crate::error::ErrorCode::SignedOut), unless
-/// another process stored new tokens while the request was in flight.
+/// [`ErrorCode::SignedOut`](crate::error::ErrorCode::SignedOut). Tokens that
+/// were replaced or cleared while the request was in flight are left alone.
 pub async fn try_refresh_token(
     secret_store: &impl SecretStore,
     client_id: &str,
@@ -272,17 +272,18 @@ pub async fn try_refresh_token(
 
     let status = response.status();
     let raw = response.text().await?;
+    // Whatever replaced the tokens while the request was in flight stands.
+    // Another process sharing the keyring (the app and `quadrantmc`) may have
+    // rotated this refresh token, and the server refuses the replay without
+    // ending the session. Or someone signed out, which storing the answer
+    // would undo, or signed in to another account.
+    if secret_store.get_secret("refreshToken")?.as_deref() != Some(refresh_token.as_str())
+        || secret_store.get_secret("accountToken")? != stale_access_token
+    {
+        log::info!("The tokens changed while this refresh was in flight");
+        return Ok(());
+    }
     if is_refused_grant(status, &raw) {
-        // Another process sharing the keyring (the app and `quadrantmc`) may
-        // have rotated this refresh token while the request was in flight. The
-        // server refuses the replay without ending the session, so neither
-        // should this process.
-        if secret_store.get_secret("refreshToken")?.as_deref() != Some(refresh_token.as_str())
-            || secret_store.get_secret("accountToken")? != stale_access_token
-        {
-            log::info!("Another process refreshed the session while this refresh was in flight");
-            return Ok(());
-        }
         log::warn!("The refresh token was refused ({status}); clearing the session");
         clear_account_token(secret_store)?;
         return Err(
@@ -1010,6 +1011,44 @@ mod tests {
             store.get_secret("refreshToken").unwrap().as_deref(),
             Some("second-refresh")
         );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_refresh_that_ends_after_a_sign_out_does_not_undo_it() {
+        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        let server = MockServer::start();
+        unsafe {
+            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
+        }
+        let refresh = server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(200)
+                .delay(std::time::Duration::from_millis(300))
+                .json_body(serde_json::json!({
+                    "access_token": "second-access",
+                    "refresh_token": "second-refresh",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "scope": "profile:read"
+                }));
+        });
+        let store = StatefulSecretStore::default();
+        store.set_secret("accountToken", "first-access").unwrap();
+        store.set_secret("refreshToken", "first-refresh").unwrap();
+
+        let sign_out = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            crate::account::clear_account_token(&store).unwrap();
+        };
+        let (refreshed, ()) = tokio::join!(
+            try_refresh_token(&store, "client-id", "client-secret", "test-agent"),
+            sign_out
+        );
+
+        refreshed.unwrap();
+        refresh.assert();
+        assert_eq!(*store.values.lock().unwrap(), HashMap::new());
     }
 
     #[tokio::test]
