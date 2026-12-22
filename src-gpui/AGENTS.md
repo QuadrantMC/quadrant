@@ -10,6 +10,7 @@ The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `s
 | Lint, format | `cargo clippy --workspace --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt --all` |
 | Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
+| Visual check on Linux | `scripts/screenshots-linux.sh <dir>` (its own folders, compositor and session; about nine minutes) |
 | Published pictures (`../Screenshots`) | `scripts/store-screenshots.sh` on Linux. It needs `bwrap`, `kwin_wayland`, `spectacle` and a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |
 | Refresh icons | `node scripts/extract-icons.mjs` |

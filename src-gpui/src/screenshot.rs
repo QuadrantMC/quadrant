@@ -43,7 +43,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 
 /// Whether this runs in the compositor `scripts/store-screenshots.sh` starts,
 /// which shows nothing but this window. The window is visible there and only
-/// the published pictures are taken.
+/// the published pictures are taken, or every picture when
+/// `QUADRANT_NATIVE_SCREENSHOT_ALL` is set (`scripts/screenshots-linux.sh`).
 pub fn in_private_session() -> bool {
     cfg!(target_os = "linux")
         && std::env::var("WAYLAND_DISPLAY")
@@ -62,7 +63,7 @@ pub fn run(window: WindowHandle<Root>, dir: PathBuf, cx: &mut App) {
 
 async fn capture_all(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncApp) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    if in_private_session() {
+    if in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none() {
         return capture_store(window, dir, cx).await;
     }
     capture_title_bar(window, dir, cx).await?;
@@ -311,8 +312,9 @@ fn check_mouse_navigation(window: WindowHandle<Root>, cx: &mut AsyncApp) -> Resu
     };
     let size = window.update(cx, |_, window, _| window.viewport_size())?;
     let page = gpui::point(size.width * 0.5, size.height * 0.7);
-    // Below the rail's buttons.
-    let rail = gpui::point(gpui::px(40.), size.height - gpui::px(20.));
+    // Below the rail's buttons, inside the shadow a Linux window draws
+    // around itself.
+    let rail = gpui::point(gpui::px(50.), size.height - gpui::px(50.));
     for (at, place) in [(page, "the page"), (rail, "the rail")] {
         press(
             window,
@@ -1289,8 +1291,13 @@ fn capture_private(path: &Path) -> Result<()> {
     ensure!(status.success(), "spectacle took no picture");
     // 722 pixels at 1.75 end half a pixel into the last row.
     let picture = image::open(path)?;
+    let height = if picture.height() == 1264 {
+        1263
+    } else {
+        picture.height()
+    };
     picture
-        .crop_imm(0, 0, picture.width(), 1263)
+        .crop_imm(0, 0, picture.width(), height)
         .into_rgb8()
         .save(path)?;
     println!("{}", path.display());
