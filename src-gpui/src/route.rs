@@ -63,7 +63,7 @@ impl Route {
 
 /// Back/forward navigation over pages, like a browser's: opening a page drops
 /// whatever was ahead of the current one.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct History {
     entries: Vec<Route>,
     cursor: usize,

@@ -11,6 +11,8 @@ mod console;
 mod crash;
 mod deep_link;
 mod events;
+#[cfg(target_os = "linux")]
+mod hideable;
 mod i18n;
 mod loadable;
 mod mod_catalog;
@@ -539,18 +541,15 @@ fn background_window() -> bool {
 /// Screenshot mode's window never shows or takes focus, so the user's clicks
 /// can't reach it.
 ///
-/// `--autostart` opens it hidden too, for the tray to show later; Wayland
-/// can't hide a window, so there the tray closes it instead, and `bounds` are
-/// the closed window's.
+/// `--autostart` opens it hidden too, for the tray to show later, except on
+/// Linux, where that start opens no window until the tray asks for one.
 fn open_main_window(
     mode: &Mode,
     autostart: bool,
-    bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> gpui::Task<Result<WindowHandle<Root>>> {
     let hidden = matches!(mode, Mode::Screenshot(_)) || (autostart && !cfg!(target_os = "linux"));
     let background = background_window();
-    let restored = bounds;
     let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
     // With `nativeDecorations` the OS draws the title bar; macOS keeps its
     // traffic lights either way. Only Linux can change this later.
@@ -565,7 +564,7 @@ fn open_main_window(
             traffic_light_position: (!native).then(|| point(px(12.), px(12.))),
         }),
         window_decorations: Some(prefs::window_decorations(Prefs::global(cx))),
-        window_bounds: Some(restored.unwrap_or(WindowBounds::Windowed(bounds))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(800.), px(500.))),
         show: !hidden,
         focus: !hidden && !background,
@@ -681,7 +680,7 @@ fn main() -> ExitCode {
             && !background_window()
             && tray::install(
                 None,
-                |bounds, cx| open_main_window(&Mode::Interactive, false, bounds, cx),
+                |cx| open_main_window(&Mode::Interactive, false, cx),
                 cx,
             )
         {
@@ -695,7 +694,7 @@ fn main() -> ExitCode {
             app::open_links(inbox, None, cx);
             return;
         }
-        let open = open_main_window(&args.mode, args.autostart, None, cx);
+        let open = open_main_window(&args.mode, args.autostart, cx);
         cx.spawn(async move |cx| {
             let window = match open.await {
                 Ok(window) => window,
@@ -715,9 +714,7 @@ fn main() -> ExitCode {
                         if !background_window() {
                             tray::install(
                                 Some(window),
-                                |bounds, cx| {
-                                    open_main_window(&Mode::Interactive, false, bounds, cx)
-                                },
+                                |cx| open_main_window(&Mode::Interactive, false, cx),
                                 cx,
                             );
                         }

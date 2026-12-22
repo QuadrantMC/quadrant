@@ -3,7 +3,8 @@
 //! text it showed a while ago, shapes all of it again through the platform.
 //! `platform` wraps the platform so its text system remembers the lines it
 //! shaped recently, whichever frame asked for them. Everything else passes
-//! through untouched.
+//! through untouched, but for the windows on Linux, which `hideable` wraps so
+//! the tray can hide them.
 
 use std::{
     borrow::Cow,
@@ -288,6 +289,9 @@ impl Platform for CachingPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
+        #[cfg(target_os = "linux")]
+        return crate::hideable::open(self.inner.clone(), handle, options);
+        #[cfg(not(target_os = "linux"))]
         self.inner.open_window(handle, options)
     }
 

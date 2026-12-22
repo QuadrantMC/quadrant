@@ -4,9 +4,8 @@
 //! window back; its menu offers "Show/Hide" and "Quit", as the desktop app's
 //! does.
 //!
-//! Windows and macOS hide the window itself. Wayland has no way for a
-//! client to hide its window, so on Linux closing it closes it and the tray
-//! opens a new one. Without a tray (no StatusNotifierWatcher on the Linux
+//! The window comes back as it was, pages and all. Windows and macOS can hide
+//! it themselves; on Linux [`crate::hideable`] does. Without a tray (no StatusNotifierWatcher on the Linux
 //! desktop, or the tray failed to start) closing quits, so the app never
 //! lingers out of reach.
 
@@ -14,7 +13,7 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
-use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowBounds, WindowHandle};
+use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowHandle};
 use gpui_component::Root;
 
 /// The desktop app's tray menu items, untranslated there too.
@@ -32,23 +31,19 @@ pub enum Command {
     Quit,
 }
 
-/// Opens a new main window, for Linux, where hiding closes it, with the size
-/// the last one had.
-type Reopen = Rc<dyn Fn(Option<WindowBounds>, &mut App) -> Task<Result<WindowHandle<Root>>>>;
+/// Opens the main window, for a Linux start that went straight to the tray.
+type Open = Rc<dyn Fn(&mut App) -> Task<Result<WindowHandle<Root>>>>;
 
 /// The tray and the window it shows and hides.
 struct Tray {
     /// Removing the icon when dropped, which is never before the app quits.
     _icon: platform::Icon,
-    /// The main window; `None` on Linux while it is closed to the tray.
+    /// The main window; `None` on Linux until the tray first shows
+    /// it after an `--autostart`.
     window: Option<WindowHandle<Root>>,
     hidden: bool,
-    /// The size of the window closed to the tray, and whether it was
-    /// maximized.
     #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
-    closed_bounds: Option<WindowBounds>,
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
-    reopen: Reopen,
+    open: Open,
 }
 
 impl Global for Tray {}
@@ -58,7 +53,7 @@ impl Global for Tray {}
 /// tray without flashing a window. Returns whether a tray was installed.
 pub fn install(
     window: Option<WindowHandle<Root>>,
-    reopen: impl Fn(Option<WindowBounds>, &mut App) -> Task<Result<WindowHandle<Root>>> + 'static,
+    open: impl Fn(&mut App) -> Task<Result<WindowHandle<Root>>> + 'static,
     cx: &mut App,
 ) -> bool {
     let (commands, mut received) = futures::channel::mpsc::unbounded();
@@ -69,14 +64,13 @@ pub fn install(
             return false;
         }
     };
-    // The app outlives a window closed to the tray on Linux.
+    // On Linux the app can start without a window.
     cx.set_quit_mode(QuitMode::Explicit);
     cx.set_global(Tray {
         _icon: icon,
         hidden: window.is_none(),
         window,
-        closed_bounds: None,
-        reopen: Rc::new(reopen),
+        open: Rc::new(open),
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(command) = received.next().await {
@@ -94,11 +88,6 @@ pub fn watch_close(window: WindowHandle<Root>, cx: &mut App) {
         window.on_window_should_close(cx, |window, cx| {
             if !cx.has_global::<Tray>() {
                 cx.quit();
-                return true;
-            }
-            if cfg!(target_os = "linux") {
-                // The window closes; the tray opens a new one.
-                forget_window(window, cx);
                 return true;
             }
             hide(window, cx);
@@ -125,13 +114,7 @@ pub fn start_hidden(window: WindowHandle<Root>, cx: &mut App) {
         let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
         return;
     }
-    #[cfg(target_os = "linux")]
-    let _ = window.update(cx, |_, window, cx| hide(window, cx));
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = window;
-        cx.global_mut::<Tray>().hidden = true;
-    }
+    cx.global_mut::<Tray>().hidden = true;
 }
 
 /// Brings the window back when the OS asks to reopen the app (e.g. clicking
@@ -180,52 +163,15 @@ async fn run(command: Command, cx: &mut AsyncApp) {
 }
 
 fn hide(window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "linux")]
-    {
-        forget_window(window, cx);
-        window.remove_window();
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        platform::hide(window, cx);
-        cx.global_mut::<Tray>().hidden = true;
-    }
+    cx.global_mut::<Tray>().hidden = true;
+    platform::hide(window, cx);
 }
-
-#[cfg(target_os = "linux")]
-fn forget_window(window: &Window, cx: &mut App) {
-    let tray = cx.global_mut::<Tray>();
-    tray.closed_bounds = Some(window.window_bounds());
-    tray.window = None;
-    tray.hidden = true;
-}
-
-#[cfg(not(target_os = "linux"))]
-fn forget_window(_: &Window, _: &mut App) {}
 
 async fn show(cx: &mut AsyncApp) {
     #[cfg(target_os = "linux")]
-    {
-        let open = cx.update(|cx| {
-            let tray = cx.global::<Tray>();
-            if tray.window.is_some() {
-                return None;
-            }
-            let (reopen, bounds) = (tray.reopen.clone(), tray.closed_bounds);
-            Some(reopen(bounds, cx))
-        });
-        if let Some(open) = open {
-            match open.await {
-                Ok(window) => cx.update(|cx| {
-                    watch_close(window, cx);
-                    cx.global_mut::<Tray>().window = Some(window);
-                }),
-                Err(error) => {
-                    log::error!("Failed to open the window again: {error:#}");
-                    return;
-                }
-            }
-        }
+    if let Err(error) = bring_back(cx).await {
+        log::error!("Failed to open the window again: {error:#}");
+        return;
     }
     cx.update(|cx| {
         let Some(window) = cx.global::<Tray>().window else {
@@ -234,6 +180,21 @@ async fn show(cx: &mut AsyncApp) {
         let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
         cx.global_mut::<Tray>().hidden = false;
     });
+}
+
+/// Gives the window its place on the screen again, or opens the first one.
+#[cfg(target_os = "linux")]
+async fn bring_back(cx: &mut AsyncApp) -> Result<()> {
+    if let Some(window) = cx.update(|cx| cx.global::<Tray>().window) {
+        crate::hideable::show(window.into())?;
+        return cx.update(|cx| window.update(cx, |_, window, _| window.refresh()));
+    }
+    let window = cx.update(|cx| cx.global::<Tray>().open.clone()(cx)).await?;
+    cx.update(|cx| {
+        watch_close(window, cx);
+        cx.global_mut::<Tray>().window = Some(window);
+    });
+    Ok(())
 }
 
 /// The app's icon as straight RGBA rows.
@@ -490,6 +451,18 @@ mod platform {
         // A Flatpak sandbox may not own a well-known D-Bus name.
         let sandboxed = std::path::Path::new("/.flatpak-info").exists();
         Ok(tray.disable_dbus_name(sandboxed).spawn()?)
+    }
+
+    /// Takes the window off the screen once this update is over, unless it
+    /// was shown again by then.
+    pub fn hide(window: &mut Window, cx: &mut App) {
+        let window = window.window_handle();
+        cx.spawn(async move |cx| {
+            if cx.update(|cx| cx.global::<super::Tray>().hidden) {
+                crate::hideable::hide(window);
+            }
+        })
+        .detach();
     }
 
     pub fn show(window: &mut Window, _: &mut App) {

@@ -32,12 +32,6 @@ struct LastPage(Route);
 
 impl Global for LastPage {}
 
-/// The history of the window closed last. Linux closes the window to hide it
-/// in the tray, and the one that comes back continues here.
-struct ClosedHistory(History);
-
-impl Global for ClosedHistory {}
-
 /// Reads the page the rail last opened, so the window opens on it as the
 /// desktop app's does. Screenshot and perf runs, and anything unreadable,
 /// start on Apply. Call before opening the window.
@@ -215,17 +209,11 @@ impl QuadrantApp {
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
-        cx.on_release(|this, cx| cx.set_global(ClosedHistory(this.history.clone())))
-            .detach();
-        let history = match cx.try_global::<ClosedHistory>() {
-            Some(closed) => closed.0.clone(),
-            None => History::new(
+        Self {
+            history: History::new(
                 cx.try_global::<LastPage>()
                     .map_or(Route::Modpacks, |last| last.0),
             ),
-        };
-        Self {
-            history,
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
@@ -601,8 +589,6 @@ impl Render for QuadrantApp {
 
 #[cfg(test)]
 mod tests {
-    use gpui::AppContext as _;
-
     use super::*;
 
     #[gpui::test]
@@ -618,27 +604,5 @@ mod tests {
         cx.simulate_keystrokes("ctrl-f");
         cx.run_until_parked();
         assert!(cx.update(|window, cx| window.focused(cx).is_some()));
-    }
-
-    #[gpui::test]
-    fn a_window_opened_again_keeps_the_page_history(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (app, mut first) = crate::test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(cx));
-        first.update(|window, cx| {
-            app.update(cx, |app, cx| {
-                app.navigate(Route::Settings, window, cx);
-                app.navigate(Route::Account, window, cx);
-                app.step(NavigationDirection::Back, window, cx);
-            });
-            window.remove_window();
-        });
-        drop(app);
-        first.run_until_parked();
-
-        let reopened = cx.update(|cx| cx.new(QuadrantApp::new));
-        reopened.update(cx, |app, _| {
-            assert_eq!(app.history.current(), Route::Settings);
-            assert_eq!(app.history.forward(), Some(Route::Account));
-        });
     }
 }
