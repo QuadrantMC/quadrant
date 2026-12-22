@@ -50,7 +50,7 @@ jobs:
         run: bash scripts/remove-tauri.sh
 
       - name: Install the toolchain of rust-toolchain.toml
-        run: rustup toolchain install
+        run: rustup toolchain install --no-self-update
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'

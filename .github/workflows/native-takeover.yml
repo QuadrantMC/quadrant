@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install the toolchain of rust-toolchain.toml
-        run: rustup toolchain install
+        run: rustup toolchain install --no-self-update
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
