@@ -93,8 +93,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check --manifest-path ../src-tauri/Cargo.toml
 
+      # With the updater, which its release builds had and which uses the shared
+      # crates too.
       - name: Run Rust tests
-        run: cargo test --locked --workspace --manifest-path ../src-tauri/Cargo.toml
+        run: cargo test --locked --workspace --features updater --manifest-path ../src-tauri/Cargo.toml
 
   test-frontend:
     needs: changes

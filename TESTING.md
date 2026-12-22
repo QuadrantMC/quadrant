@@ -29,7 +29,7 @@ so that it builds with the toolchain pinned there:
 ```sh
 QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev \
 QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev \
-cargo test --workspace --manifest-path ../src-tauri/Cargo.toml
+cargo test --workspace --features updater --manifest-path ../src-tauri/Cargo.toml
 ```
 
 Use the default (dev) profile; release builds are far too slow for tests. Also run `cargo fmt --all --check` before pushing.
