@@ -135,12 +135,6 @@ The Tauri app's updater installs these packages with a plain `dpkg -i` or `rpm -
 
 The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant`, the install folder it offers next time, which the Tauri app's setup wrote too. The setup also puts the install folder on the user's PATH for `quadrantmc`, as the Tauri app's did, and the uninstaller takes it off.
 
-## Known issues
-
-- **Accessibility.** Few controls have a role or a label for screen readers yet, far fewer than in the Tauri app.
-- **Native window decorations.** On Windows and macOS the setting applies at the next start; the Tauri app applied it at once.
-- **Closing to the tray on Linux.** A search, a scroll position or a half-filled form doesn't survive it (see above).
-
 ## Releasing
 
 Versions follow Quadrant's `YY.MM.REVISION` with the update channel as the pre-release: `26.11.1-gpui-preview.1`, `26.11.1-gpui-experimental.1`. Only `gpui-preview` and `gpui-experimental` tags start a release; `stable` and `preview` are Quadrant's channels, and the workflow refuses anything else. Set it in `Cargo.toml`, commit, and push the tag `v<version>`. The repository's `.github/workflows/native-release.yml` then checks the tag against `Cargo.toml` and builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater). It signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `gpui-preview` release is a full GitHub release, since that channel is Quadrant-Native's stable line, but never the repository's latest, which stays Quadrant's; a `gpui-experimental` release is a pre-release. Quadrant's own `release.yml` ignores `v*-gpui-*` tags. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`. On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant-native/add_updates/{channel}/{tag}`. As with Quadrant's releases, it arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
