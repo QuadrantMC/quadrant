@@ -27,7 +27,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
-  # Bump on purpose, in native-release.yml too: a new compiler's lints must not turn
+  # Bump on purpose, in release.yml too: a new compiler's lints must not turn
   # a build red on their own.
   RUST_TOOLCHAIN: "1.100.0"
   # CurseForge support compiles the token in. Nothing here calls CurseForge.
