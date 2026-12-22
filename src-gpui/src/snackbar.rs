@@ -183,6 +183,15 @@ pub fn view(cx: &App) -> Entity<Snackbar> {
     cx.global::<GlobalSnackbar>().0.clone()
 }
 
+/// What the snackbar that is up says.
+#[cfg(test)]
+pub fn text(cx: &App) -> Option<SharedString> {
+    match &view(cx).read(cx).shown.as_ref()?.message {
+        Message::Text(text) => Some(text.clone()),
+        Message::Export { .. } => None,
+    }
+}
+
 /// Shows `message`, replacing the current snackbar, and hides it after the
 /// timeout. The notifications panel remembers it.
 pub fn show(cx: &mut App, kind: SnackbarKind, message: impl Into<SharedString>) {
