@@ -206,7 +206,7 @@ jobs:
   validate-macos:
     needs: changes
     if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-latest
     env:
       QUADRANT_API_KEY: dev
       QUADRANT_OAUTH2_CLIENT_ID: dev

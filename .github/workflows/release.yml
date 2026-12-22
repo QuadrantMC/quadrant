@@ -120,7 +120,7 @@ jobs:
           - os: windows-11-arm
             platform: windows
             arch: aarch64
-          - os: macos-latest
+          - os: blacksmith-6vcpu-macos-latest
             platform: darwin
             arch: aarch64
     runs-on: ${{ matrix.os }}

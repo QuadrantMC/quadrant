@@ -41,7 +41,7 @@ jobs:
         include:
           - os: blacksmith-4vcpu-ubuntu-2404
           - os: blacksmith-4vcpu-windows-2025
-          - os: macos-latest
+          - os: blacksmith-6vcpu-macos-latest
     runs-on: ${{ matrix.os }}
     defaults:
       run:
