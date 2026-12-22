@@ -1,14 +1,22 @@
 # @format
 
-name: "Build for Microsoft Store"
+name: Publish to the Microsoft Store
 
-# A tag builds the MSIX bundle of the GPUI app and submits it to the Store. A
-# pull request that touches the packaging only builds the bundle.
+# Builds the MSIX bundle of the GPUI app and submits it to the Store. A pull
+# request that touches the packaging only builds the bundle.
 on:
-  push:
-    tags:
-      - "v*-stable*"
-      - "v*-msstore*"
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable tag to build and submit, e.g. v26.8.0-stable
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build and submit, e.g. v26.8.0-stable
+        required: true
+        type: string
   pull_request:
     paths:
       - "src-gpui/packaging/msstore/**"
@@ -42,6 +50,8 @@ jobs:
         working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
@@ -78,6 +88,8 @@ jobs:
     runs-on: "windows-2025-vs2026"
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
@@ -88,6 +100,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{x64,arm64}"
           path: artifacts
 
       - name: Build MSIX bundle
@@ -100,44 +113,21 @@ jobs:
           path: "AppxBundles/*"
           if-no-files-found: error
 
-      - name: Upload MS Store bundles to release
-        # Releases are only created for -stable tags (see release.yml). A
-        # -msstore tag has no matching release, so skip the upload and go
-        # straight to the Store submission instead of failing the job.
-        if: github.event_name == 'push' && endsWith(github.ref_name, '-stable')
+      # A tag without a release, for a build only the Store gets, isn't -stable.
+      - name: Upload the bundle to the release
+        if: endsWith(inputs.tag, '-stable')
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          $releaseFound = $false
-          for ($attempt = 0; $attempt -lt 30; $attempt++) {
-            gh release view $env:TAG_NAME | Out-Null
-            if ($LASTEXITCODE -eq 0) {
-              $releaseFound = $true
-              break
-            }
-
-            Start-Sleep -Seconds 10
-          }
-
-          if (-not $releaseFound) {
-            throw "GitHub release for tag '$env:TAG_NAME' was not found after waiting."
-          }
-
-          $bundleFiles = Get-ChildItem -Path AppxBundles -File -Recurse
-          if ($bundleFiles.Count -eq 0) {
-            throw "No files were found in AppxBundles to upload."
-          }
-
-          $bundlePaths = $bundleFiles | ForEach-Object { $_.FullName }
-          gh release upload $env:TAG_NAME --clobber @bundlePaths
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" AppxBundles/* --clobber
 
       - name: Configure Microsoft Store CLI
-        if: github.event_name == 'push'
+        if: inputs.tag != ''
         uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2 # v1.1
 
       - name: Submit package to Microsoft Store
-        if: github.event_name == 'push'
+        if: inputs.tag != ''
         shell: pwsh
         env:
           AZURE_AD_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}

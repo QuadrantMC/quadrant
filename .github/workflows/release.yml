@@ -10,7 +10,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*-stable*"
+      - "v*-stable"
       - "v*-preview*"
 
 permissions:
@@ -56,13 +56,14 @@ jobs:
             echo "::error::tag $TAG doesn't match Cargo.toml's version $crate"
             exit 1
           fi
-          # 27.1.0-preview.8 -> preview
-          channel="${version#*-}"
-          channel="${channel%%.*}"
-          case "$channel" in
-            stable | preview) ;;
+          # 27.1.0-preview.8 -> preview. Only previews are numbered: a store
+          # takes one package per YY.MM.REVISION, so the next stable release
+          # raises REVISION.
+          case "${version#*-}" in
+            stable) channel=stable ;;
+            preview | preview.*) channel=preview ;;
             *)
-              echo "::error::$TAG's channel $channel isn't stable or preview"
+              echo "::error::$TAG is neither a -stable nor a -preview.<n> release"
               exit 1
               ;;
           esac
@@ -345,6 +346,17 @@ jobs:
     needs: [prepare, manifest]
     if: needs.prepare.outputs.channel == 'stable'
     uses: ./.github/workflows/winget.yml
+    secrets: inherit
+    with:
+      tag: ${{ github.ref_name }}
+
+  publish_msstore:
+    name: Publish to the Microsoft Store
+    needs: [prepare, manifest]
+    if: needs.prepare.outputs.channel == 'stable'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/msstore.yml
     secrets: inherit
     with:
       tag: ${{ github.ref_name }}

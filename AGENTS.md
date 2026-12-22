@@ -99,7 +99,7 @@ When you change something, run the tests for the affected side and add coverage 
 - Animations via `motion` (Framer Motion successor). Icons via `react-icons`. Headless UI via `@headlessui/react`.
 
 ## Versioning
-`YY.MM.REVISION-<channel>` (e.g. `26.6.0-stable`, `27.1.0-preview.8`). A tag is `v` plus the version; `v*-stable*` and `v*-preview*` tags release the GPUI app. The version lives in `src-gpui/Cargo.toml`, with its notes in `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`. The Tauri app no longer ships, so its own version files (`src-tauri/`, `package.json`) stay as they are.
+`YY.MM.REVISION-<channel>` (e.g. `26.6.0-stable`, `27.1.0-preview.8`). A tag is `v` plus the version; `v*-stable` and `v*-preview*` tags release the GPUI app. Only previews are numbered; the next stable release raises `REVISION`. The version lives in `src-gpui/Cargo.toml`, with its notes in `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`. The Tauri app no longer ships, so its own version files (`src-tauri/`, `package.json`) stay as they are.
 
 ## Agent skills
 
