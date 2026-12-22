@@ -41,6 +41,15 @@ use crate::{
 /// Long enough for the first host calls to answer and the page to redraw.
 const SETTLE: Duration = Duration::from_secs(3);
 
+/// Whether this runs in the compositor `scripts/store-screenshots.sh` starts,
+/// which shows nothing but this window. The window is visible there and only
+/// the published pictures are taken.
+pub fn in_private_session() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::var("WAYLAND_DISPLAY")
+            .is_ok_and(|display| display.starts_with("quadrant-shots-"))
+}
+
 pub fn run(window: WindowHandle<Root>, dir: PathBuf, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Err(error) = capture_all(window, &dir, cx).await {
@@ -53,6 +62,9 @@ pub fn run(window: WindowHandle<Root>, dir: PathBuf, cx: &mut App) {
 
 async fn capture_all(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncApp) -> Result<()> {
     std::fs::create_dir_all(dir)?;
+    if in_private_session() {
+        return capture_store(window, dir, cx).await;
+    }
     capture_title_bar(window, dir, cx).await?;
     // Debug aid: `QUADRANT_NATIVE_SCREENSHOT_ONLY=title-bar` stops after the
     // title bar's pictures and checks.
@@ -1250,12 +1262,40 @@ fn capture_now(window: WindowHandle<Root>, path: &Path, cx: &mut AsyncApp) -> Re
     // The window is hidden, so the platform never asks it for frames; each
     // picture draws one itself. `update_window` leaves the root view free for
     // the draw to render.
+    if in_private_session() {
+        return capture_private(path);
+    }
     let image = cx.update_window(window.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         window.render_to_image()
     })??;
     image.save(path)?;
+    println!("{}", path.display());
+    Ok(())
+}
+
+/// gpui can't render a scene to an image on Linux, so the private session's
+/// compositor is asked for the window instead.
+fn capture_private(path: &Path) -> Result<()> {
+    let status = std::process::Command::new("spectacle")
+        .args([
+            "--background",
+            "--nonotify",
+            "--activewindow",
+            "--no-shadow",
+        ])
+        .arg("--output")
+        .arg(path)
+        .status()
+        .context("spectacle did not start")?;
+    ensure!(status.success(), "spectacle took no picture");
+    // 722 pixels at 1.75 end half a pixel into the last row.
+    let picture = image::open(path)?;
+    picture
+        .crop_imm(0, 0, picture.width(), 1263)
+        .into_rgb8()
+        .save(path)?;
     println!("{}", path.display());
     Ok(())
 }
@@ -1350,6 +1390,74 @@ async fn capture_themes(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncAp
     }
     cx.update(|cx| base.apply(cx));
     Ok(())
+}
+
+/// The pictures in `../Screenshots`, which the README, the store listings and
+/// the website show. `scripts/store-screenshots.sh` makes their sandbox. The
+/// search results are the providers' live ones.
+async fn capture_store(window: WindowHandle<Root>, dir: &Path, cx: &mut AsyncApp) -> Result<()> {
+    let wait = |cx: &mut AsyncApp| cx.background_executor().timer(NETWORK_SETTLE);
+    // 1316x722 inside the 20 pixels of shadow on each side.
+    resize_to(window, cx, 1356., 762.)?;
+    settle_layout(window, cx).await?;
+
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, cx| {
+            session.preview_signed_in(sample_account(), cx)
+        })
+    });
+    with_page::<ModpacksPage>(window, cx, Route::Modpacks, |page, window, cx| {
+        page.preview_cloud(store_synced(), "", None, window, cx);
+        page.close_panels(cx);
+    })?;
+    capture(window, &dir.join("1.png"), cx).await?;
+
+    // The page restores its saved filters first; changes made before that
+    // would be overwritten.
+    show(window, cx, Route::Search)?;
+    wait(cx).await;
+    with_page::<SearchPage>(window, cx, Route::Search, |page, window, cx| {
+        page.set_content(ContentType::Shaders, window, cx)
+    })?;
+    wait(cx).await;
+    capture(window, &dir.join("2.png"), cx).await?;
+
+    show(window, cx, Route::InstalledContent)?;
+    cx.background_executor().timer(SETTLE).await;
+    with_page::<InstalledContentPage>(window, cx, Route::InstalledContent, |page, _, cx| {
+        page.preview_selection(cx)
+    })?;
+    capture(window, &dir.join("3.png"), cx).await?;
+
+    with_page::<SearchPage>(window, cx, Route::Search, |page, window, cx| {
+        page.set_content(ContentType::Mods, window, cx);
+        page.set_target(STORE_PACK, window, cx);
+        page.set_query("Just Enough Items", window, cx);
+    })?;
+    wait(cx).await;
+    with_page::<SearchPage>(window, cx, Route::Search, |page, window, cx| {
+        page.open_first_result(window, cx)
+    })?;
+    wait(cx).await;
+    capture(window, &dir.join("4.png"), cx).await
+}
+
+/// The applied modpack of `scripts/store-screenshots.sh`.
+const STORE_PACK: &str = "Optimized 26.4";
+
+/// The cloud copies of the sandbox's synced modpacks.
+fn store_synced() -> Vec<SyncedModpack> {
+    let mut synced = sample_synced();
+    for (pack, (name, version, last_synced)) in synced.iter_mut().zip([
+        (STORE_PACK, "26.4", 1_797_867_840),
+        ("Create and Friends", "1.21.1", 1_797_612_900),
+    ]) {
+        pack.name = name.into();
+        pack.minecraft_version = version.into();
+        pack.last_synced = last_synced;
+        pack.mod_loader = ModLoader::Fabric;
+    }
+    synced
 }
 
 async fn capture_mod_pages(

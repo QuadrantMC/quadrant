@@ -537,7 +537,12 @@ fn open_main_window(
     autostart: bool,
     cx: &mut App,
 ) -> gpui::Task<Result<WindowHandle<Root>>> {
-    let hidden = matches!(mode, Mode::Screenshot(_)) || (autostart && !cfg!(target_os = "linux"));
+    #[cfg(feature = "screenshot")]
+    let private = screenshot::in_private_session();
+    #[cfg(not(feature = "screenshot"))]
+    let private = false;
+    let hidden = (matches!(mode, Mode::Screenshot(_)) && !private)
+        || (autostart && !cfg!(target_os = "linux"));
     let background = background_window();
     let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
     // With `nativeDecorations` the OS draws the title bar; macOS keeps its

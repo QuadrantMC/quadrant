@@ -1202,6 +1202,14 @@ impl ModpacksPage {
         cx.notify();
     }
 
+    /// Closes the Quadrant Sync panels, for screenshots.
+    #[cfg(feature = "screenshot")]
+    pub fn close_panels(&mut self, cx: &mut Context<Self>) {
+        self.open_panels.clear();
+        self.rows_stale = true;
+        cx.notify();
+    }
+
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
         self.reviewing += 1;

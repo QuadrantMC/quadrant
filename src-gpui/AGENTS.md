@@ -10,6 +10,7 @@ The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `s
 | Lint, format | `cargo clippy --workspace --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt --all` |
 | Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
+| Published pictures (`../Screenshots`) | `scripts/store-screenshots.sh` on Linux. It needs `bwrap`, `kwin_wayland`, `spectacle` and a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |
 | Refresh icons | `node scripts/extract-icons.mjs` |
 | Package | `cargo build --release --features updater`, then `cargo packager --release -f <nsis\|deb,appimage\|app>`; `cargo generate-rpm` (README, "Packaging") |
@@ -67,7 +68,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - Opening or closing a dialog reads the window's `Root`. Inside `WindowHandle::update` the root is already borrowed, so defer with `window.defer`.
 - A `Button` sets its label's text size from its `Size`, overriding a text size on the button itself. Set the size on the child you pass in, as the theme helpers do.
 - `Input` and `Select` draw their own border and background unless `.appearance(false)`.
-- `Window::render_to_image` exists only with gpui's `test-support` feature, which the `screenshot` feature turns on.
+- `Window::render_to_image` exists only with gpui's `test-support` feature, which the `screenshot` feature turns on. On Linux gpui doesn't implement it, so `--screenshot` fails there, except in the private KWin session of `scripts/store-screenshots.sh`, where Spectacle takes the window.
 - The `--screenshot` window is hidden, so the platform never asks it for frames: each capture draws one. Work a view defers to after it renders (a dialog it opens from `render`) needs an extra `draw` before the capture.
 
 ## Frame times
