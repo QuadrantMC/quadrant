@@ -1,0 +1,6 @@
+# What rustup uses here and in CI. Bump it on purpose: a new compiler's lints
+# must not turn a build red on their own.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

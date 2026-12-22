@@ -37,6 +37,7 @@ resources.pri
 src-tauri/versoview
 
 target/
+/rust_out
 AppxContent
 AppxBundles
 .ds-sync/

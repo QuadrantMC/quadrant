@@ -1,7 +1,8 @@
 name: Check the takeover from the Tauri app
 
-# Installs the packages of src-gpui/ over the Tauri app's last release the way
-# its updater does, on each system, and runs the Windows self-update test.
+# Builds the packages as a release does and installs them over the Tauri app's
+# last release the way its updater does, on each system, then runs the Windows
+# self-update test.
 on:
   workflow_dispatch:
   pull_request:
@@ -22,11 +23,8 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: "0"
-  RUST_TOOLCHAIN: "1.100.0"
   # CurseForge support compiles the token in. Nothing here calls CurseForge.
   ETERNAL_API_TOKEN: placeholder
-  # linuxdeploy runs as an AppImage; runners have no FUSE.
-  APPIMAGE_EXTRACT_AND_RUN: "1"
 
 jobs:
   takeover:
@@ -43,9 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -57,45 +54,20 @@ jobs:
         with:
           workspaces: "./src-gpui -> target"
 
-      - name: Install the packagers
-        run: |
-          bash scripts/retry.sh cargo install --locked cargo-packager@0.11.8
-          if [ "$RUNNER_OS" = Linux ]; then
-            bash scripts/retry.sh cargo install --locked cargo-generate-rpm@0.21.1
-          fi
-
-      - name: Build
-        run: |
-          cargo build --release --locked --features updater
-          bash scripts/stage-sidecars.sh
+      - name: Build and package
+        run: bash scripts/package.sh
 
       - name: Linux
         if: runner.os == 'Linux'
-        run: |
-          tools="$HOME/.cache/.cargo-packager/AppImage"
-          mkdir -p "$tools"
-          curl --proto '=https' --retry 5 --retry-all-errors --location --fail --silent --show-error \
-            -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-          chmod 0755 "$tools/AppRun-x86_64"
-          bash scripts/retry.sh cargo packager --release -f deb,appimage
-          cargo generate-rpm -s "version = \"$(bash scripts/rpm-version.sh)\"" -s 'release = "1"'
-          mkdir packages
-          cp target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage target/generate-rpm/quadrant-*.rpm packages/
-          bash scripts/takeover-linux.sh packages
+        run: bash scripts/takeover-linux.sh dist
 
       - name: macOS
         if: runner.os == 'macOS'
-        run: |
-          bash scripts/retry.sh cargo packager --release -f app
-          codesign --force --deep --sign - target/release/Quadrant.app
-          tar -czf Quadrant.app.tar.gz -C target/release Quadrant.app
-          bash scripts/takeover-macos.sh Quadrant.app.tar.gz
+        run: bash scripts/takeover-macos.sh dist/Quadrant_*_aarch64.app.tar.gz
 
       - name: Windows
         if: runner.os == 'Windows'
-        run: |
-          bash scripts/retry.sh cargo packager --release -f nsis
-          pwsh -NoProfile -File scripts/takeover-windows.ps1 -Setup "$(ls target/release/quadrant_next_*_x64-setup.exe)"
+        run: pwsh -NoProfile -File scripts/takeover-windows.ps1 -Setup dist/Quadrant_*_x64-setup.exe
 
       # Its own update, with a throwaway key and a local server.
       - name: Windows self-update

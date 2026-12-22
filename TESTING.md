@@ -1,44 +1,40 @@
 # Testing
 
-Quadrant Next is tested at three layers: Rust unit tests, Rust integration tests
-(HTTP + filesystem), and frontend unit/component tests. An end-to-end layer is
-designed but not yet built (see the end of this document).
+Quadrant's app and shared crates in `src-gpui/` have Rust unit tests and
+integration tests (HTTP + filesystem). CI runs them on Linux, Windows and macOS
+via `.github/workflows/native-validate.yml`.
 
-CI runs the whole suite on every pull request via `.github/workflows/validate-desktop.yml`
-(`test-rust` and `test-frontend` jobs), in parallel with the existing build jobs.
+The retired Tauri app (`src-tauri/`) and its React renderer (`src/`) are frozen
+and keep the tests they have. `.github/workflows/validate-desktop.yml` runs
+those on Linux: `test-rust` when the shared crates or `src-tauri/` change,
+`test-frontend` when the renderer does.
 
 ## Running the tests
 
 ### Rust
 
-From `src-gpui/` (and `src-tauri/` for the Tauri shell):
+From `src-gpui/`. The `curseforge` feature, on by default, reads
+`ETERNAL_API_TOKEN` at compile time; any value works:
 
 ```sh
-cargo test --workspace
+ETERNAL_API_TOKEN=dev cargo test --workspace
 ```
 
-`quadrant-core` compiles and tests **credential-free**. The top-level Tauri crate
-and the `curseforge` feature still read compile-time `env!()` credentials, so a
-full `--workspace` run needs placeholder values (any string works):
+`quadrant-core` alone compiles and tests **credential-free**, without the
+CurseForge provider's tests unless you add `--features curseforge`.
 
-```sh
-QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev \
-QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev \
-cargo test --workspace
-```
-
-To include the CurseForge provider tests, add the feature:
+The Tauri shell needs a value for every credential. Run it from `src-gpui/` too,
+so that it builds with the toolchain pinned there:
 
 ```sh
 QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev \
 QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev \
-cargo test -p quadrant-core --features curseforge
+cargo test --workspace --features updater --manifest-path ../src-tauri/Cargo.toml
 ```
 
-Use the default (dev) profile — the `release` profile has fat LTO and is far too
-slow for tests. Also run `cargo fmt --all --check` before pushing.
+Use the default (dev) profile; release builds are far too slow for tests. Also run `cargo fmt --all --check` before pushing.
 
-### Frontend
+### The Tauri app's renderer
 
 From the repo root:
 
@@ -87,7 +83,7 @@ only the host's dev-dependencies enable, gives it core's own Modrinth and cache 
 The thin Tauri command layer (`src-tauri/src`) and the `quadrant-napi` bindings are
 deliberately not unit-tested — they are one-line delegations to `QuadrantHost`.
 
-### Frontend — mock the Tauri boundary at the facade
+### The Tauri app's renderer — mock the Tauri boundary at the facade
 
 All Tauri access funnels through `src/desktop/index.ts` (with a real `browserRuntime`
 fake in `src/desktop/browser.ts`). Feature code never imports `@tauri-apps/*`
@@ -114,24 +110,9 @@ inject a fake adapter or reset the memoized singleton between tests.
 
 ## Adding tests
 
-- Match the existing idiom of the file/area you're touching. Rust files have no
-  `/** @format */` header; TS/TSX files do.
+- Match the existing idiom of the file/area you're touching.
 - Prefer testing **behavior** (observable output) over implementation details.
 - When you add product logic, add coverage for it. A green build is not verification.
 - If a Rust function is hard to test because it does its own I/O or reads a global,
   add a narrow injection seam (a `&Path`/base-URL parameter, or a `#[cfg(test)]`
   env override) rather than reaching for a mocking framework.
-
-## Deferred: end-to-end tests
-
-An app-level E2E layer is planned but **not implemented yet**:
-
-- **Tooling**: `tauri-driver` + WebdriverIO driving the built app over the
-  webkit2gtk WebDriver. Linux/Windows only — there is no macOS WebDriver for Tauri.
-- **Scope**: a single smoke spec — the app boots (with placeholder creds), the main
-  page renders, page navigation works, and a settings toggle persists across a restart.
-- **CI**: a separate, non-required job (E2E is inherently flakier than unit tests),
-  needing `webkit2gtk-driver` + `xvfb` on the Linux runner.
-
-The unit and integration layers cover most of the real risk; build the E2E layer
-once they've stabilized.

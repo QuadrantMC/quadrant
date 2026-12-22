@@ -1,5 +1,9 @@
 name: Validate Desktop
 
+# The retired Tauri app (src/ and src-tauri/) is frozen, but it takes the
+# shared crates from src-gpui/crates, so a change to those must leave it
+# compiling and passing its tests until src-gpui/scripts/remove-tauri.sh
+# deletes it, and this workflow with it.
 on:
   pull_request:
   push:
@@ -12,32 +16,18 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR makes the in-flight validation obsolete, so let it
-# go instead of paying for two full matrices. Pushes to `next` are never
-# cancelled: they are what populate the shared caches.
+# A newer push to the same PR makes the in-flight validation obsolete. Pushes
+# to `next` are never cancelled: they are what populate the shared cache.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # Fat LTO with a single codegen unit is the right profile for a shipping
-  # binary, not for a does-it-compile check. Thin LTO with parallel codegen
-  # produces the same diagnostics far faster. Cargo.toml keeps the fully
-  # optimized profile, so local release builds are unaffected.
-  CARGO_PROFILE_RELEASE_LTO: thin
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-  CARGO_PROFILE_RELEASE_DEBUG: "false"
-  CARGO_INCREMENTAL: "0"
-
 jobs:
-  # Frontend-only changes do not need three Rust compiles. This gate runs on a
-  # GitHub-hosted runner so the check itself costs nothing, and downstream jobs
-  # report as "skipped" (which satisfies required status checks) rather than
-  # never reporting at all, the way a workflow-level `paths:` filter would.
   changes:
     runs-on: ubuntu-latest
     outputs:
       native: ${{ steps.filter.outputs.native }}
+      renderer: ${{ steps.filter.outputs.renderer }}
     steps:
       # On `pull_request` the filter resolves the diff through the API, but on
       # `push` it shells out to git, so the repository has to be present.
@@ -51,27 +41,32 @@ jobs:
               - 'src-tauri/**'
               - 'src-gpui/crates/**'
               - 'src-gpui/Cargo.toml'
-              - 'package.json'
-              - 'scripts/build-cli.ts'
-              - 'bun.lock'
-              - 'vite.config.ts'
-              - 'tsconfig*.json'
+              - 'src-gpui/rust-toolchain.toml'
+              - '.github/workflows/validate-desktop.yml'
+            renderer:
+              - 'src/**'
+              - 'public/**'
+              - 'scripts/**'
               - 'index.html'
-              - 'postcss.config.cjs'
-              - 'dev.mrquantumoff.mcmodpackmanager.metainfo.xml'
-              - 'Quadrant.desktop'
+              - 'package.json'
+              - 'bun.lock'
+              - 'tsconfig*.json'
+              - '*.config.{ts,js,cjs}'
+              # The renderer's tests read the crate's cases too.
+              - 'src-gpui/crates/quadrant-core/testdata/**'
               - '.github/workflows/validate-desktop.yml'
 
   test-rust:
     needs: changes
-    # Pushes always build so the default-branch cache stays fresh, even when the
-    # commit only touched the renderer.
-    if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # For its rust-toolchain.toml.
+        working-directory: src-gpui
     env:
-      # quadrant-core itself now compiles credential-free; the top-level Tauri
-      # crate and the curseforge feature still read these at compile time, so
-      # workspace-wide builds need placeholder values.
+      CARGO_INCREMENTAL: "0"
+      # The Tauri crate and the curseforge feature read these at compile time.
       QUADRANT_API_KEY: dev
       QUADRANT_OAUTH2_CLIENT_ID: dev
       QUADRANT_OAUTH2_CLIENT_SECRET: dev
@@ -79,43 +74,35 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.99.0
-          components: rustfmt, clippy
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
 
       - name: Install Linux desktop dependencies
         run: |
-          sudo apt update
-          sudo apt install -y libwebkit2gtk-4.1-dev xdg-utils libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev xdg-utils libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./src-tauri -> target"
+          # The action reads only the runner's own Rust and src-tauri's files.
+          key: ${{ hashFiles('src-gpui/rust-toolchain.toml') }}
           # Only the default branch writes a cache other refs can read, so PR
           # runs restore without spending time uploading an entry that nothing
           # else will ever restore.
           save-if: ${{ github.ref == 'refs/heads/next' }}
 
       - name: Check formatting
-        working-directory: src-tauri
-        run: cargo fmt --all --check
+        run: cargo fmt --all --check --manifest-path ../src-tauri/Cargo.toml
 
+      # With the updater, which its release builds had and which uses the shared
+      # crates too.
       - name: Run Rust tests
-        working-directory: src-tauri
-        run: cargo test --workspace
-
-      # Advisory only, and clippy shares no artifacts with `cargo test`, so on a
-      # PR this is a second full workspace compile whose output is discarded.
-      # Keep the signal on `next` and stop charging every PR for it. Switch to
-      # `-- -D warnings` here once the warning backlog is cleared.
-      - name: Clippy (advisory)
-        if: github.event_name == 'push'
-        working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets || true
+        run: cargo test --locked --workspace --features updater --manifest-path ../src-tauri/Cargo.toml
 
   test-frontend:
+    needs: changes
+    if: needs.changes.outputs.renderer == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -139,110 +126,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
-      # Type-checks and bundles the renderer. This job always runs, so the
-      # native jobs below can be skipped on renderer-only changes without
-      # losing `tsc` coverage.
+      # Type-checks it too.
       - name: Build shared renderer
         run: bun run build
 
       - name: Run frontend tests
         run: bun run test
-
-  validate:
-    needs: changes
-    if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    env:
-      # The Tauri crate and the curseforge feature use compile-time env!()
-      # for these desktop-only credentials, so CI must provide placeholder
-      # values for every Rust build.
-      QUADRANT_API_KEY: dev
-      QUADRANT_OAUTH2_CLIENT_ID: dev
-      QUADRANT_OAUTH2_CLIENT_SECRET: dev
-      ETERNAL_API_TOKEN: dev
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.99.0
-
-      - name: Install Linux desktop dependencies
-        run: |
-          sudo apt update
-          sudo apt install -y libwebkit2gtk-4.1-dev xdg-utils libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev appstream desktop-file-utils
-
-      - name: Validate Linux metadata
-        run: |
-          appstreamcli validate --no-net dev.mrquantumoff.mcmodpackmanager.metainfo.xml
-          desktop_file="$(mktemp --suffix=.desktop)"
-          trap 'rm -f "$desktop_file"' EXIT
-          sed \
-            -e 's/{{categories}}/Game;/' \
-            -e 's/{{comment}}/Manage Minecraft mods and modpacks/' \
-            -e 's/{{exec}}/quadrant_next/' \
-            -e 's/{{icon}}/dev.mrquantumoff.mcmodpackmanager/' \
-            -e 's/{{name}}/Quadrant/' \
-            Quadrant.desktop > "$desktop_file"
-          desktop-file-validate "$desktop_file"
-
-      - name: Install frontend dependencies
-        run: bun install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-          save-if: ${{ github.ref == 'refs/heads/next' }}
-
-      # No separate renderer build: `tauri build` runs `beforeBuildCommand`
-      # itself, so building it here first ran tsc + vite twice. The merged
-      # config's `beforeBuildCommand` also builds the quadrantmc sidecar, which
-      # the release packages bundle.
-      - name: Build Tauri shell
-        run: bun tauri build --no-bundle --config src-tauri/tauri.cli.conf.json
-
-  validate-macos:
-    needs: changes
-    if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
-    runs-on: macos-latest
-    env:
-      QUADRANT_API_KEY: dev
-      QUADRANT_OAUTH2_CLIENT_ID: dev
-      QUADRANT_OAUTH2_CLIENT_SECRET: dev
-      ETERNAL_API_TOKEN: dev
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.99.0
-          targets: aarch64-apple-darwin
-
-      - name: Install frontend dependencies
-        run: bun install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-          save-if: ${{ github.ref == 'refs/heads/next' }}
-
-      # `generate_context!` resolves `frontendDist` at compile time, so the
-      # bundle has to exist even for a check-only build.
-      - name: Build shared renderer
-        run: bun run build
-
-      # This job exists to catch macOS-only cfg code (the Apple keyring store)
-      # failing to compile. `cargo check` reports the same errors without
-      # codegen, LTO or linking, which is where a full `tauri build` spent
-      # almost all of its time.
-      - name: Check Apple-Silicon Tauri shell
-        working-directory: src-tauri
-        run: cargo check --target aarch64-apple-darwin
