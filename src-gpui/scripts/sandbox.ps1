@@ -113,9 +113,9 @@ if ($Large) {
         New-PackFiles (Join-Path $dir "minecraft\shaderpacks") "$name-Shaders" 30
     }
 }
-# Experimental features list Prism instances. Pointing the Prism Launcher
+# Prism Launcher support is on by default. Pointing the Prism Launcher
 # folder into the sandbox keeps the host away from a real Prism install.
-$config = [ordered]@{ experimentalFeatures = $true; prismLauncherFolder = (Join-Path $Root "prism") }
+$config = [ordered]@{ prismLauncherFolder = (Join-Path $Root "prism") }
 [IO.File]::WriteAllText((Join-Path $Root "data\config.json"), (ConvertTo-Json $config))
 if ($Large) {
     $count = (Get-ChildItem -Recurse -File $Root | Measure-Object).Count

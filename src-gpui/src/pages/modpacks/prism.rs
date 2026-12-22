@@ -1,8 +1,8 @@
 //! The Prism Launcher menu on a local modpack card, after `PrismInstanceMenu`
 //! in the desktop app: apply the modpack to an instance, or unlink an
-//! instance it is applied to. The host lists no instances unless experimental
-//! features are on, and without instances the card shows neither the menu nor
-//! the "Applied to" line.
+//! instance it is applied to. The host lists no instances while the Prism
+//! Launcher setting is off, and without instances the card shows neither the
+//! menu nor the "Applied to" line.
 
 use std::collections::HashMap;
 
@@ -493,15 +493,13 @@ mod tests {
             instance: "survival".into(),
         };
 
+        crate::config::set(&host, "prismLauncher", false.into()).unwrap();
         assert!(
             host.get_prism_instances().unwrap().is_empty(),
-            "off without experimental features"
+            "off with the setting off"
         );
-        assert!(
-            run(apply.clone()).is_err(),
-            "refused without experimental features"
-        );
-        crate::config::set(&host, "experimentalFeatures", true.into()).unwrap();
+        assert!(run(apply.clone()).is_err(), "refused with the setting off");
+        crate::config::set(&host, "prismLauncher", true.into()).unwrap();
 
         let plans = runtime
             .block_on(host.get_prism_sync_plans("Alpha".into()))

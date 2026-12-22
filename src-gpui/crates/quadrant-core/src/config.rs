@@ -42,6 +42,8 @@ pub struct AppConfig {
     pub ui_scale: i64,
     /// Whether experimental features are enabled.
     pub experimental_features: bool,
+    /// Whether Prism Launcher instances are listed and can be changed.
+    pub prism_launcher: bool,
     /// Whether the user has dismissed the data collection recommendation.
     pub dont_show_user_data_recommendation: bool,
     /// Cache retention window in days.
@@ -114,6 +116,7 @@ pub fn default_app_config() -> AppConfig {
         last_page: 0,
         ui_scale: 100,
         experimental_features: false,
+        prism_launcher: true,
         dont_show_user_data_recommendation: false,
         cache_keep_alive: 30,
         sync_settings: true,
@@ -177,6 +180,7 @@ pub fn ensure_default_app_config(store: &impl SettingsStore) -> Result<()> {
         "experimentalFeatures",
         defaults.experimental_features,
     )?;
+    ensure_bool(store, "prismLauncher", defaults.prism_launcher)?;
     ensure_bool(
         store,
         "dontShowUserDataRecommendation",
@@ -257,6 +261,7 @@ mod tests {
 
         assert_eq!(store.get_bool("clipIcons").unwrap(), Some(true));
         assert_eq!(store.get_bool("curseforge").unwrap(), Some(true));
+        assert_eq!(store.get_bool("prismLauncher").unwrap(), Some(true));
         assert_eq!(
             store.get_bool("showModpackUpdateNotifications").unwrap(),
             Some(true)

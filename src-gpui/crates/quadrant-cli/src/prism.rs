@@ -2,13 +2,13 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 
 use crate::{
-    Ctx, config,
+    Ctx,
     output::{Report, table},
 };
 
 #[derive(Debug, Subcommand)]
 pub enum PrismCommand {
-    /// List Prism Launcher instances (needs experimentalFeatures on).
+    /// List Prism Launcher instances (needs the prismLauncher setting on).
     List,
     /// Show what applying a modpack would change about each instance.
     Plan { modpack: String },
@@ -18,13 +18,14 @@ pub enum PrismCommand {
     Detach { instance: String },
 }
 
-const DISABLED: &str = "Prism Launcher support is experimental; turn it on with `quadrantmc settings set experimentalFeatures true`.";
+const DISABLED: &str =
+    "Prism Launcher support is off; turn it on with `quadrantmc settings set prismLauncher true`.";
 
 pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     // The host reports a disabled feature as a refused request, which reads
     // like a sign-in problem, so say what is actually off.
-    if !config::get_bool(host, "experimentalFeatures")?.unwrap_or(false) {
+    if !host.prism_launcher_enabled()? {
         match command {
             PrismCommand::List | PrismCommand::Plan { .. } => ctx.out.note(DISABLED),
             PrismCommand::Apply { .. } | PrismCommand::Detach { .. } => bail!(DISABLED),

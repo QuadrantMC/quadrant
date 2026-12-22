@@ -199,7 +199,7 @@ fn parse_args(
     {
         bail!("--perf needs --data-dir and --mc-folder, pointing at a sandbox");
     }
-    // Screenshot mode turns experimental features on and registers a mod in
+    // Screenshot mode turns Prism Launcher support on and registers a mod in
     // a pack, which on the desktop app's folders would change the user's
     // settings (and their sync) and a real pack.
     if matches!(parsed.mode, Mode::Screenshot(_))

@@ -51,12 +51,13 @@ pub enum Toggle {
     ModpackUpdateNotifications,
     SyncSettings,
     ShowUnupgradeableMods,
+    PrismLauncher,
     ExperimentalFeatures,
     DevMode,
 }
 
 impl Toggle {
-    pub const ALL: [Toggle; 11] = [
+    pub const ALL: [Toggle; 12] = [
         Toggle::CollectData,
         Toggle::ClipIcons,
         Toggle::CurseForge,
@@ -66,6 +67,7 @@ impl Toggle {
         Toggle::ModpackUpdateNotifications,
         Toggle::SyncSettings,
         Toggle::ShowUnupgradeableMods,
+        Toggle::PrismLauncher,
         Toggle::ExperimentalFeatures,
         Toggle::DevMode,
     ];
@@ -82,6 +84,7 @@ impl Toggle {
             Toggle::ModpackUpdateNotifications => "showModpackUpdateNotifications",
             Toggle::SyncSettings => "syncSettings",
             Toggle::ShowUnupgradeableMods => "showUnupgradeableMods",
+            Toggle::PrismLauncher => "prismLauncher",
             Toggle::ExperimentalFeatures => "experimentalFeatures",
             Toggle::DevMode => "devMode",
         }
@@ -89,7 +92,10 @@ impl Toggle {
 
     /// What the desktop app shows while the key is unset.
     fn default(self) -> bool {
-        matches!(self, Toggle::ClipIcons | Toggle::ModpackUpdateNotifications)
+        matches!(
+            self,
+            Toggle::ClipIcons | Toggle::ModpackUpdateNotifications | Toggle::PrismLauncher
+        )
     }
 
     fn label(self) -> SharedString {
@@ -755,13 +761,14 @@ impl SettingsPage {
                     Toggle::ModpackUpdateNotifications,
                     Toggle::SyncSettings,
                     Toggle::ShowUnupgradeableMods,
-                    Toggle::ExperimentalFeatures,
+                    Toggle::PrismLauncher,
                 ]
                 .map(|each| toggle(self, each, cx)),
             )
-            .when(settings.get(Toggle::ExperimentalFeatures), |this| {
+            .when(settings.get(Toggle::PrismLauncher), |this| {
                 this.child(self.render_prism_folder(settings, cx))
             })
+            .child(toggle(self, Toggle::ExperimentalFeatures, cx))
             .children(self.autostart.map(|on| self.render_autostart(on, cx)))
             .child(toggle(self, Toggle::DevMode, cx))
             .child(
@@ -981,12 +988,15 @@ mod tests {
         let before = read();
         assert!(before.get(Toggle::ClipIcons));
         assert!(!before.get(Toggle::ExperimentalFeatures));
+        assert!(before.get(Toggle::PrismLauncher));
         assert_eq!(before.prism_folder, None);
 
         run(Op::Set(Toggle::ExperimentalFeatures, true)).unwrap();
         run(Op::Set(Toggle::ClipIcons, false)).unwrap();
+        run(Op::Set(Toggle::PrismLauncher, false)).unwrap();
         assert!(read().get(Toggle::ExperimentalFeatures));
         assert!(!read().get(Toggle::ClipIcons));
+        assert!(!read().get(Toggle::PrismLauncher));
 
         let elsewhere = temp.path().join("other-mc");
         run(Op::MinecraftFolder(Some(elsewhere.clone()))).unwrap();

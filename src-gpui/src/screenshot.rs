@@ -572,7 +572,7 @@ mod hit_test {
     }
 }
 
-/// Experimental features turned off and on again while the Apply page is
+/// Prism Launcher support turned off and on again while the Apply page is
 /// away, as Settings does: showing the page again lists the Prism Launcher
 /// instances again, so the "Applied to" line leaves and comes back without
 /// a refresh.
@@ -586,14 +586,11 @@ async fn capture_revalidate(
     with_page::<ModpacksPage>(window, cx, Route::Modpacks, |page, window, cx| {
         page.preview_cloud(Vec::new(), "", None, window, cx)
     })?;
-    for (on, file) in [
-        (false, "apply-experimental-off.png"),
-        (true, "apply-experimental-on.png"),
-    ] {
+    for (on, file) in [(false, "apply-prism-off.png"), (true, "apply-prism-on.png")] {
         show(window, cx, Route::Settings)?;
         cx.update(|cx| {
             Backend::global(cx).run(cx, move |host| async move {
-                crate::config::set(&host, "experimentalFeatures", on.into())
+                crate::config::set(&host, "prismLauncher", on.into())
             })
         })
         .await?;

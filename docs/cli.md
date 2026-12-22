@@ -103,7 +103,7 @@ quadrantmc prism apply MODPACK INSTANCE
 quadrantmc prism detach INSTANCE
 ```
 
-Locations are `minecraft` or `prism:<instance>`. Prism support is experimental in the app too; turn it on with `settings set experimentalFeatures true`.
+Locations are `minecraft` or `prism:<instance>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
 
 ### Quadrant ID, notifications and Sync
 

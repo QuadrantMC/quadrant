@@ -15,6 +15,7 @@ const USER_SYNCED_SETTINGS: ReadonlySet<string> = new Set([
   "showUnupgradeableMods",
   "uiScale",
   "experimentalFeatures",
+  "prismLauncher",
   "cacheKeepAlive",
   "clipIcons",
   "colorTheme",

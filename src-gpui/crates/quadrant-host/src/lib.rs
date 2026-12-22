@@ -671,15 +671,17 @@ impl QuadrantHost {
         apply_modpack(&self.get_minecraft_folder()?, &name)
     }
 
-    fn experimental_features(&self) -> Result<bool> {
+    /// Whether the user wants Prism Launcher support, which is on unless they
+    /// turned it off.
+    pub fn prism_launcher_enabled(&self) -> Result<bool> {
         Ok(self
             .inner
             .config_store
-            .get_bool("experimentalFeatures")?
-            .unwrap_or(false))
+            .get_bool("prismLauncher")?
+            .unwrap_or(true))
     }
 
-    /// Resolves the Prism instances folder without the experimental gate, for
+    /// Resolves the Prism instances folder whatever the setting says, for
     /// keeping links Quadrant already made from going stale. A modpack renamed
     /// or deleted while the feature is off must still not leave an instance
     /// pointing at a folder that is not there.
@@ -697,7 +699,7 @@ impl QuadrantHost {
     /// feature is off or Prism is not installed where Quadrant can see it. The
     /// single gate every read-only Prism path goes through.
     fn prism_instances_dir(&self) -> Result<Option<PathBuf>> {
-        if !self.experimental_features()? {
+        if !self.prism_launcher_enabled()? {
             return Ok(None);
         }
         self.prism_instances_dir_for_maintenance()
@@ -706,7 +708,7 @@ impl QuadrantHost {
     /// The Prism instances folder for callers that act on one instance, which
     /// have to tell a disabled feature apart from a missing Prism install.
     fn require_prism_instances_dir(&self) -> Result<PathBuf> {
-        if !self.experimental_features()? {
+        if !self.prism_launcher_enabled()? {
             return Err(anyhow::Error::from(ErrorCode::Forbidden));
         }
         self.prism_instances_dir_for_maintenance()?
@@ -841,7 +843,7 @@ impl QuadrantHost {
 
     /// Every place installed resource packs and shader packs can live: the
     /// Minecraft folder, plus one location per Prism instance while the
-    /// experimental feature is on.
+    /// `prismLauncher` setting is on.
     ///
     /// With `include_files` false the pack folders are never read, which is
     /// what a caller that only needs the ids and names of the locations pays
@@ -3749,8 +3751,6 @@ mod tests {
     fn removing_the_prism_folder_override_falls_back_to_discovery() {
         let temp_dir = tempdir().unwrap();
         let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
 
         assert_eq!(
             host.prism_instances_dir().unwrap(),
@@ -3773,8 +3773,7 @@ mod tests {
     fn a_stored_null_prism_folder_is_treated_as_no_override() {
         let temp_dir = tempdir().unwrap();
         let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
 
         host.set_config_value("prismLauncherFolder", Value::Null)
             .unwrap();
@@ -3798,8 +3797,7 @@ mod tests {
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
         fs::create_dir_all(game_dir.join("shaderpacks")).unwrap();
         fs::write(game_dir.join("shaderpacks").join("Bliss.zip"), "shader").unwrap();
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
 
         let locations = host.get_installed_content(false).unwrap();
 
@@ -3824,6 +3822,8 @@ mod tests {
     async fn prism_instances_are_hidden_while_the_feature_is_off() {
         let temp_dir = tempdir().unwrap();
         let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
+        host.set_config_value("prismLauncher", json!(false))
+            .unwrap();
         write_prism_instance(&prism_dir, "alpha", "Alpha");
 
         assert!(host.get_prism_instances().unwrap().is_empty());
@@ -3861,8 +3861,7 @@ mod tests {
             json!([{ "uid": "net.minecraft", "version": "1.20.1" }]),
         );
         write_modpack_manifest(&mc_folder, "pack", "1.21.1", "Fabric");
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
 
         let plans = host.get_prism_sync_plans("pack".to_string()).await.unwrap();
 
@@ -3897,8 +3896,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
         let instance = write_prism_instance(&prism_dir, "alpha", "Alpha");
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
 
         // "pack" has no manifest, so it reports version "-" and no loader
         // version lookup is attempted.
@@ -3922,7 +3920,7 @@ mod tests {
             std::slice::from_ref(&mc_folder)
         );
 
-        host.set_config_value("experimentalFeatures", json!(false))
+        host.set_config_value("prismLauncher", json!(false))
             .unwrap();
         assert_eq!(
             host.install_roots(ModType::ResourcePack, Some("pack"), None)
@@ -3930,8 +3928,7 @@ mod tests {
             [mc_folder]
         );
 
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         host.detach_prism_instance("alpha".to_string()).unwrap();
         assert_eq!(host.get_prism_instances().unwrap()[0].applied_modpack, None);
     }
@@ -3940,6 +3937,8 @@ mod tests {
     fn installed_content_covers_the_minecraft_folder_and_every_prism_instance() {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
+        host.set_config_value("prismLauncher", json!(false))
+            .unwrap();
         fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
         fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
@@ -3958,8 +3957,7 @@ mod tests {
         );
         assert!(pack_names(&locations[0], ModType::ShaderPack).is_empty());
 
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         let locations = host.get_installed_content(true).unwrap();
         assert_eq!(locations.len(), 2);
         assert_eq!(locations[1].id, "prism:alpha");
@@ -3977,6 +3975,8 @@ mod tests {
     fn content_folder_resolves_only_known_locations_and_pack_types() {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
+        host.set_config_value("prismLauncher", json!(false))
+            .unwrap();
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
 
         assert_eq!(
@@ -4004,8 +4004,7 @@ mod tests {
             );
         }
 
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         assert_eq!(
             host.content_folder("prism:alpha", ModType::ShaderPack)
                 .unwrap(),
@@ -4032,8 +4031,7 @@ mod tests {
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
         let minecraft_only = vec![mc_folder];
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
 
         assert_eq!(
             host.install_roots(ModType::ResourcePack, Some("pack"), Some("prism:alpha"))
@@ -4068,7 +4066,7 @@ mod tests {
             );
         }
 
-        host.set_config_value("experimentalFeatures", json!(false))
+        host.set_config_value("prismLauncher", json!(false))
             .unwrap();
         assert!(
             host.install_roots(ModType::ResourcePack, None, Some("prism:alpha"))
@@ -4089,13 +4087,12 @@ mod tests {
         let mods_path = instance.join("minecraft").join("mods");
         fs::create_dir_all(&mods_path).unwrap();
         fs::write(mods_path.join("loose.jar"), "jar").unwrap();
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
             .await
             .unwrap();
         // Unlinking is maintenance, so it happens with the feature off too.
-        host.set_config_value("experimentalFeatures", json!(false))
+        host.set_config_value("prismLauncher", json!(false))
             .unwrap();
 
         host.delete_modpack("pack".to_string()).await.unwrap();
@@ -4116,12 +4113,11 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
         let instance = write_prism_instance(&prism_dir, "alpha", "Alpha");
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
             .await
             .unwrap();
-        host.set_config_value("experimentalFeatures", json!(false))
+        host.set_config_value("prismLauncher", json!(false))
             .unwrap();
 
         host.update_modpack("pack".to_string(), Some("renamed".to_string()), None, None)
@@ -4133,8 +4129,7 @@ mod tests {
             mods_path.read_link().unwrap(),
             modpack_path(&mc_folder, "renamed")
         );
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         assert_eq!(
             host.get_prism_instances().unwrap()[0]
                 .applied_modpack
@@ -4162,6 +4157,8 @@ mod tests {
     fn copy_content_copies_packs_between_locations_both_ways() {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
+        host.set_config_value("prismLauncher", json!(false))
+            .unwrap();
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
         fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
         fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
@@ -4178,8 +4175,7 @@ mod tests {
             .contains("errorForbidden")
         );
 
-        host.set_config_value("experimentalFeatures", json!(true))
-            .unwrap();
+        host.set_config_value("prismLauncher", json!(true)).unwrap();
         assert_eq!(
             host.copy_content(
                 "minecraft",
@@ -4219,6 +4215,8 @@ mod tests {
     fn delete_content_removes_packs_only_from_locations_it_can_reach() {
         let temp_dir = tempdir().unwrap();
         let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
+        host.set_config_value("prismLauncher", json!(false))
+            .unwrap();
         let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
         fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
         fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();

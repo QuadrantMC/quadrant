@@ -21,7 +21,8 @@ const requestCheckForUpdates = vi.fn();
 
 vi.mock("../../../tools", () => ({
   getMinecraftFolder: (...a: unknown[]) => getMinecraftFolder(...a),
-  getDefaultMinecraftFolder: (...a: unknown[]) => getDefaultMinecraftFolder(...a),
+  getDefaultMinecraftFolder: (...a: unknown[]) =>
+    getDefaultMinecraftFolder(...a),
   openIn: (...a: unknown[]) => openIn(...a),
   requestCheckForUpdates: (...a: unknown[]) => requestCheckForUpdates(...a),
 }));
@@ -84,7 +85,9 @@ describe("SettingsPage", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Terms of Service" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Privacy Policy" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Privacy Policy" }),
+    );
     expect(openIn.mock.calls).toEqual([
       ["https://usequadrant.dev/terms"],
       ["https://usequadrant.dev/privacy"],
@@ -100,9 +103,7 @@ describe("SettingsPage", () => {
 
     expect(storeSet).toHaveBeenCalledWith("curseforge", true);
     expect(storeSave).toHaveBeenCalled();
-    await waitFor(() =>
-      expect(toggle).toHaveAttribute("aria-checked", "true"),
-    );
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
 
   it("persists the Modrinth toggle through the config store", async () => {
@@ -150,14 +151,10 @@ describe("SettingsPage", () => {
 });
 
 describe("SettingsPage Prism Launcher folder override", () => {
-  async function renderWithExperimental() {
+  it("stays hidden while Prism Launcher support is off", async () => {
     storeGet.mockImplementation(async (key: string) =>
-      key === "experimentalFeatures" ? true : undefined,
+      key === "prismLauncher" ? false : undefined,
     );
-    await renderSettled();
-  }
-
-  it("stays hidden while experimental features are off", async () => {
     await renderSettled();
     expect(screen.queryByText("Prism Launcher folder")).not.toBeInTheDocument();
     expect(
@@ -166,14 +163,14 @@ describe("SettingsPage Prism Launcher folder override", () => {
   });
 
   it("reports an unset override as auto-detected", async () => {
-    await renderWithExperimental();
+    await renderSettled();
     expect(screen.getByText("Prism Launcher folder")).toBeInTheDocument();
     expect(screen.getByText("Detected automatically")).toBeInTheDocument();
   });
 
   it("persists the folder picked from the dialog", async () => {
     openDialog.mockResolvedValue("/home/user/.local/share/PrismLauncher");
-    await renderWithExperimental();
+    await renderSettled();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Choose folder" }),
@@ -193,7 +190,7 @@ describe("SettingsPage Prism Launcher folder override", () => {
 
   it("keeps the stored override when the dialog is cancelled", async () => {
     openDialog.mockResolvedValue(null);
-    await renderWithExperimental();
+    await renderSettled();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Choose folder" }),
@@ -208,11 +205,7 @@ describe("SettingsPage Prism Launcher folder override", () => {
 
   it("deletes the key and falls back to auto-detection on reset", async () => {
     storeGet.mockImplementation(async (key: string) =>
-      key === "experimentalFeatures"
-        ? true
-        : key === "prismLauncherFolder"
-          ? "/opt/prism"
-          : undefined,
+      key === "prismLauncherFolder" ? "/opt/prism" : undefined,
     );
     await renderSettled();
     await waitFor(() =>

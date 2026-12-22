@@ -149,6 +149,7 @@ Important config keys materialized by default:
 - `lastPage`
 - `extendedNavigation`
 - `experimentalFeatures`
+- `prismLauncher`
 - `dontShowUserDataRecommendation`
 - `cacheKeepAlive`
 - `syncSettings`
@@ -216,7 +217,7 @@ Operational note:
 
 ## `prism`
 
-Experimental, gated by the `experimentalFeatures` config key. Applies a Quadrant modpack to a Prism Launcher instance and keeps that instance's Minecraft version and mod loader in sync with it.
+Gated by the `prismLauncher` config key, which is on by default. Applies a Quadrant modpack to a Prism Launcher instance and keeps that instance's Minecraft version and mod loader in sync with it.
 
 ### Shared types
 
@@ -262,7 +263,7 @@ Operational notes:
 - the first apply that rewrites a manifest saves the original as `PACK_MANIFEST_BACKUP` beside it, and `detach_instance` restores it, so unlinking gives back the components the instance came with rather than leaving it on the modpack's; a later apply does not overwrite that backup
 - `detach_instance` also restores the newest `mods` backup when `mods` is missing, which is where a failed link creation leaves an instance; a real `mods` directory is left alone
 - `resolve_loader_version` reads the Prism meta server at `https://meta.prismlauncher.org`, so call it only when `SyncPlan::needs_loader_version` is true
-- `instances_linked_to` and `relink_instance` are link maintenance for renaming and deleting a modpack, not part of the experimental surface
+- `instances_linked_to` and `relink_instance` are link maintenance for renaming and deleting a modpack, not gated by `prismLauncher`
 
 ## `content`
 
@@ -497,9 +498,9 @@ Important type:
 
 ### Apply a modpack to a Prism Launcher instance
 
-Exposed by `quadrant-host` as the `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`) commands. All four are behind `experimentalFeatures`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
+Exposed by `quadrant-host` as the `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`) commands. All four are behind `prismLauncher`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
 
-1. check the `experimentalFeatures` config key
+1. check the `prismLauncher` config key
 2. `prism::find_data_dir` with the `prismLauncherFolder` override, then `prism::instances_dir`
 3. `prism::list_instances`, or `modpacks::get_modpacks` to find the modpack to apply
 4. `prism::plan_sync` against `prism::read_pack_manifest`, and only then `prism::resolve_loader_version`
@@ -509,7 +510,7 @@ Exposed by `quadrant-host` as the `get_prism_instances`, `get_prism_sync_plans` 
 
 Resource pack and shader installs hand `prism::install_roots` straight to `mc_mod::install_mod` as its install roots, so one call places the file in every root the modpack is applied to, unless the caller names one content location.
 
-Renaming or deleting a modpack maintains the links Quadrant made: `quadrant-host` relinks every instance that pointed at the old folder after a rename, and unlinks them before a delete so each gets its own `mods` folder and components back. This is repair rather than a feature, so it runs with `experimentalFeatures` off, and a link it cannot maintain is logged rather than failing the rename or delete.
+Renaming or deleting a modpack maintains the links Quadrant made: `quadrant-host` relinks every instance that pointed at the old folder after a rename, and unlinks them before a delete so each gets its own `mods` folder and components back. This is repair rather than a feature, so it runs with `prismLauncher` off, and a link it cannot maintain is logged rather than failing the rename or delete.
 
 ### List, install into, copy between, and clear out content locations
 
@@ -520,4 +521,4 @@ Exposed by `quadrant-host` as the `get_installed_content` (`includeFiles`, defau
 3. `content::parse_location_id` and `content::content_subfolder` to turn a listed id back into a folder, which for a Prism id goes through `prism::resolve_instance_dir`
 4. `content::copy_content_files` between two such folders, or `content::delete_content_files` within one, which `copy_content` and `delete_content` return the number of copied or removed packs from
 
-`install_mod` takes an optional `contentLocation` id. For a `ResourcePack` or `ShaderPack` it makes that location's game directory the single install root, and for every other type it is ignored. Omitting it keeps the modpack-following behaviour above; an empty string is not a way to ask for that and reads as an unknown location (`InvalidRequest`). `install_remote_file` has no such argument and always follows the modpack. A Prism location id resolves only while `experimentalFeatures` is on, in both the install and the copy path (`Forbidden` otherwise).
+`install_mod` takes an optional `contentLocation` id. For a `ResourcePack` or `ShaderPack` it makes that location's game directory the single install root, and for every other type it is ignored. Omitting it keeps the modpack-following behaviour above; an empty string is not a way to ask for that and reads as an unknown location (`InvalidRequest`). `install_remote_file` has no such argument and always follows the modpack. A Prism location id resolves only while `prismLauncher` is on, in both the install and the copy path (`Forbidden` otherwise).

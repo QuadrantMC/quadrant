@@ -55,6 +55,7 @@ export default function SettingsPage() {
     useState(true);
   const [showUnupgradeableMods, setShowUnupgradeableMods] = useState(false);
   const [experimentalFeatures, setExperimentalFeatures] = useState(false);
+  const [prismLauncher, setPrismLauncher] = useState(true);
   const [syncSettings, setSyncSettings] = useState(false);
   const [mcFolder, setMcFolder] = useState("");
   // null means no override is stored, so the backend detects the folder itself.
@@ -106,6 +107,7 @@ export default function SettingsPage() {
         (await box.get("showUnupgradeableMods")) ?? false,
       );
       setExperimentalFeatures((await box.get("experimentalFeatures")) || false);
+      setPrismLauncher((await box.get<boolean>("prismLauncher")) ?? true);
       setPrismFolder((await box.get<string>("prismLauncherFolder")) ?? null);
       console.log("Minecraft folder: " + (await getMinecraftFolder(false)));
       setMcFolder(await getMinecraftFolder(false));
@@ -522,10 +524,10 @@ export default function SettingsPage() {
           className={
             "group inline-flex h-8 align-middle w-16 rounded-full bg-slate-700 transition data-checked:bg-emerald-800 hover:bg-slate-600 hover:data-checked:bg-emerald-700 "
           }
-          checked={experimentalFeatures}
+          checked={prismLauncher}
           onChange={async (newValue) => {
-            setExperimentalFeatures(newValue);
-            await box.set("experimentalFeatures", newValue);
+            setPrismLauncher(newValue);
+            await box.set("prismLauncher", newValue);
             await box.save();
           }}
         >
@@ -534,9 +536,9 @@ export default function SettingsPage() {
             className="pointer-events-none inline-block size-8 translate-x-0 rounded-full bg-slate-300 ring-0 shadow-lg transition duration-200 ease-in-out group-data-checked:translate-x-8"
           />
         </Switch>
-        <Label className="ml-4">{t("experimentalFeatures")}</Label>
+        <Label className="ml-4">{t("prismLauncher")}</Label>
       </Field>
-      {experimentalFeatures && (
+      {prismLauncher && (
         <div className="flex flex-row flex-wrap items-center gap-4 w-full p-4 my-4 bg-slate-800 rounded-4xl">
           <span className="font-extrabold">{t("prismLauncherFolder")}</span>
           <span className="grow min-w-0 break-all bg-slate-700 rounded-4xl px-4 py-2">
@@ -581,6 +583,25 @@ export default function SettingsPage() {
           </Button>
         </div>
       )}
+      <Field className="flex items-center font-bold my-4">
+        <Switch
+          className={
+            "group inline-flex h-8 align-middle w-16 rounded-full bg-slate-700 transition data-checked:bg-emerald-800 hover:bg-slate-600 hover:data-checked:bg-emerald-700 "
+          }
+          checked={experimentalFeatures}
+          onChange={async (newValue) => {
+            setExperimentalFeatures(newValue);
+            await box.set("experimentalFeatures", newValue);
+            await box.save();
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none inline-block size-8 translate-x-0 rounded-full bg-slate-300 ring-0 shadow-lg transition duration-200 ease-in-out group-data-checked:translate-x-8"
+          />
+        </Switch>
+        <Label className="ml-4">{t("experimentalFeatures")}</Label>
+      </Field>
       <Field className="flex items-center font-bold my-4">
         <Switch
           className={

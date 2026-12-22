@@ -26,6 +26,7 @@ pub const SYNCED_KEYS: &[&str] = &[
     "lastPageName",
     "uiScale",
     "experimentalFeatures",
+    "prismLauncher",
     "cacheKeepAlive",
     "clipIcons",
     // Quadrant-Native's color theme. The desktop app keeps the key without
@@ -156,6 +157,7 @@ fn is_acceptable(settings_store: &impl SettingsStore, key: &str, value: &Value) 
         | "autoQuadrantSync"
         | "showUnupgradeableMods"
         | "experimentalFeatures"
+        | "prismLauncher"
         | "clipIcons" => value.is_boolean(),
         "lastPage" => value.is_i64() && in_range(0.0, 1000.0),
         "lastPageName" | "colorTheme" => value.as_str().is_some_and(|text| text.len() <= 256),

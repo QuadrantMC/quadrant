@@ -2,7 +2,7 @@
 //! `contentLocations.ts` in the desktop app and its use on the Search and
 //! mod install pages. A pack can go to the Minecraft folder or to a Prism
 //! Launcher instance; the picker shows only when there is more than one, which
-//! takes experimental features and a Prism Launcher install.
+//! takes the Prism Launcher setting and a Prism Launcher install.
 
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::select::{SearchableVec, Select, SelectState};

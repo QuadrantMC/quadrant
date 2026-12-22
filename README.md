@@ -31,7 +31,7 @@
 - **Updates**: update the mods in a modpack from Modrinth and CurseForge.
 - **Installed content**: view, copy and delete the resource packs and shaders in your Minecraft folder.
 - **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
-- **Prism Launcher** (experimental): apply modpacks to Prism Launcher instances.
+- **Prism Launcher**: apply modpacks to Prism Launcher instances.
 - **`quadrantmc` CLI**: everything above from a terminal, installed alongside the app. See [docs/cli.md](docs/cli.md).
 - Available in English, Turkish and Ukrainian.
 
