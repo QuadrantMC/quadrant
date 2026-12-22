@@ -15,7 +15,10 @@ use httpmock::{
     MockServer,
 };
 use quadrant_core::{
-    account::{mod_uploads::UploadOutcome, quadrant_sync::SyncedModpack},
+    account::{
+        mod_uploads::UploadOutcome, quadrant_settings_sync::SettingsPull,
+        quadrant_sync::SyncedModpack,
+    },
     mc_mod::{ModType, UniversalModFile, cache},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
     ports::SecretStore,
@@ -537,4 +540,28 @@ async fn an_update_pulled_from_the_cloud_is_not_pushed_back() {
     assert_eq!(updated.last_synced, (SYNCED_AT + 100) * 1000);
     assert_eq!(updated.mods.len(), 1);
     assert_eq!(pushes.count(), 0);
+}
+
+/// Moving the clock to now instead would push the copy just pulled back over
+/// what another machine changes meanwhile.
+#[tokio::test]
+async fn settings_pulled_from_the_cloud_keep_the_cloud_copys_clock() {
+    let fixture = Fixture::new();
+    fixture.server.mock(|when, then| {
+        when.method(GET).path("/quadrant/settings_sync/get");
+        then.status(200).json_body(json!({
+            "settings": json!({ "silentNews": true }).to_string(),
+            "sync_date": "2100-01-01T00:00:00+00:00",
+        }));
+    });
+
+    let pull = fixture.host.get_quadrant_settings().await.unwrap();
+
+    assert_eq!(pull, SettingsPull::Applied);
+    let stored = |key| fixture.host.get_config_value(key).unwrap();
+    assert_eq!(stored("silentNews"), Some(json!(true)));
+    assert_eq!(
+        stored("lastSettingsUpdated"),
+        Some(json!("2100-01-01T00:00:00+00:00"))
+    );
 }
