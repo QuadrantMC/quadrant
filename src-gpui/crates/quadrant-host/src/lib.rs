@@ -2,10 +2,15 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Once},
+    sync::{
+        Arc, Mutex, Once,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
+#[cfg(test)]
+mod account_tests;
 pub mod app_paths;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
@@ -168,6 +173,11 @@ struct QuadrantHostInner {
     event_sink: HostEventBridge,
     runtime_state: AsyncMutex<HostRuntimeState>,
     worker_handles: AsyncMutex<WorkerHandles>,
+    /// How many times a modpack was changed here since the start.
+    modpack_changes: AtomicU64,
+    /// Up to which of those changes each modpack's last automatic push went.
+    /// Locked for the whole push, so there is only ever one.
+    pushed_changes: AsyncMutex<HashMap<String, u64>>,
 }
 
 #[derive(Default)]
@@ -555,6 +565,8 @@ impl QuadrantHost {
                     ..HostRuntimeState::default()
                 }),
                 worker_handles: AsyncMutex::new(WorkerHandles::default()),
+                modpack_changes: AtomicU64::new(0),
+                pushed_changes: AsyncMutex::default(),
                 config_store,
                 options,
             }),
@@ -986,13 +998,14 @@ impl QuadrantHost {
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        let modpack = delete_mod(
+        delete_mod(
             &self.get_minecraft_folder()?,
             &self.modpack_listing(&modpack_name).await?,
             &modpack_name,
             &mod_id,
         )?;
-        self.maybe_auto_sync_updated_modpack(Some(modpack)).await
+        self.auto_sync(&modpack_name).await;
+        Ok(())
     }
 
     pub async fn update_modpack(
@@ -1020,7 +1033,8 @@ impl QuadrantHost {
             mod_loader,
         )?;
         self.relink_prism_instances(&mc_folder, &linked, &modpack.name);
-        self.maybe_auto_sync_updated_modpack(Some(modpack)).await
+        self.auto_sync(&modpack.name).await;
+        Ok(())
     }
 
     pub async fn create_modpack(
@@ -1054,7 +1068,9 @@ impl QuadrantHost {
             mod_,
             &modpack,
         )
-        .await
+        .await?;
+        self.auto_sync(&modpack).await;
+        Ok(())
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
@@ -1151,12 +1167,15 @@ impl QuadrantHost {
             minecraft_version,
             mod_loader,
             source,
-            modpack,
+            modpack.clone(),
             mod_type,
             file_id,
         )
         .await?;
-        self.maybe_auto_sync_updated_modpack(updated_modpack).await
+        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+            self.auto_sync(&modpack).await;
+        }
+        Ok(())
     }
 
     pub async fn install_remote_file(
@@ -1173,12 +1192,15 @@ impl QuadrantHost {
             &self.inner.event_sink,
             file,
             mod_type,
-            modpack,
+            modpack.clone(),
             source,
             id,
         )
         .await?;
-        self.maybe_auto_sync_updated_modpack(updated_modpack).await
+        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+            self.auto_sync(&modpack).await;
+        }
+        Ok(())
     }
 
     pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
@@ -1359,9 +1381,25 @@ impl QuadrantHost {
             &self.inner.options.user_agent,
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
-            modpack_id,
+            modpack_id.clone(),
         )
-        .await
+        .await?;
+        if let Err(error) = self.unlink_synced_modpack(&modpack_id).await {
+            log::error!("Failed to unlink the deleted modpack {modpack_id}: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// Makes the local copy of a deleted cloud modpack an unsynced one. The
+    /// API stores a push for a modpack it doesn't have as a new one, so the
+    /// next automatic push would bring the deleted copy back.
+    async fn unlink_synced_modpack(&self, modpack_id: &str) -> Result<()> {
+        for modpack in self.get_modpacks(false).await? {
+            if modpack.modpack_id.as_deref() == Some(modpack_id) {
+                self.set_modpack_sync_date(0, modpack.name, None)?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
@@ -1504,7 +1542,7 @@ impl QuadrantHost {
         file_name: String,
         reference_existing: bool,
     ) -> Result<UploadOutcome> {
-        upload_unknown_mod(
+        let outcome = upload_unknown_mod(
             &self.get_minecraft_folder()?,
             &self.modpack_listing(&modpack).await?,
             &modpack,
@@ -1515,7 +1553,16 @@ impl QuadrantHost {
             &self.inner.options.oauth_client_id,
             &self.inner.options.oauth_client_secret,
         )
-        .await
+        .await?;
+        match outcome {
+            UploadOutcome::Uploaded { .. }
+            | UploadOutcome::AlreadyOwned { .. }
+            | UploadOutcome::ReferencedExisting { .. } => self.auto_sync(&modpack).await,
+            UploadOutcome::ExistingCopyAvailable { .. }
+            | UploadOutcome::Refused { .. }
+            | UploadOutcome::AlreadyInPack { .. } => {}
+        }
+        Ok(outcome)
     }
 
     /// The SHA-512s of the signed-in account's uploads. Empty when signed
@@ -1963,29 +2010,53 @@ impl QuadrantHost {
         Ok(())
     }
 
-    async fn maybe_auto_sync_updated_modpack(
-        &self,
-        updated_modpack: Option<LocalModpack>,
-    ) -> Result<()> {
-        let Some(modpack) = updated_modpack else {
-            return Ok(());
-        };
+    /// Pushes a modpack that was just changed here, if it is a synced one and
+    /// `autoQuadrantSync` is on. The change is on disk by now and stands
+    /// whatever happens to the push, so a failure is only logged.
+    ///
+    /// A push carries the whole modpack. Changes made while one is running
+    /// wait for it, and the next push then takes all of them.
+    async fn auto_sync(&self, modpack_name: &str) {
+        let change = self.inner.modpack_changes.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut pushed = self.inner.pushed_changes.lock().await;
+        if pushed.get(modpack_name).is_some_and(|last| *last >= change) {
+            return;
+        }
+        let up_to = self.inner.modpack_changes.load(Ordering::SeqCst);
+        let result = self.push_synced_modpack(modpack_name).await;
+        pushed.insert(modpack_name.to_string(), up_to);
+        match result {
+            Err(error) if is_signed_out(&error) => {
+                log::debug!("Did not sync \"{modpack_name}\": signed out");
+            }
+            Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
+            Ok(()) => {}
+        }
+    }
 
-        let auto_sync = self
+    async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
+        if !self
             .inner
             .config_store
             .get_bool("autoQuadrantSync")?
-            .unwrap_or(false);
-
-        if modpack.last_synced == 0 || !auto_sync {
+            .unwrap_or(false)
+        {
             return Ok(());
         }
+        // Read back rather than taken from the change that was made: only the
+        // folder knows when the modpack was last synced.
+        let modpack = self
+            .modpack_listing(modpack_name)
+            .await?
+            .into_iter()
+            .find(|modpack| modpack.last_synced != 0);
+        let Some(modpack) = modpack else {
+            return Ok(());
+        };
 
-        let modpack_name = modpack.name.clone();
         let modpack_id = modpack.modpack_id.clone().unwrap_or_default();
         match self.sync_modpack(modpack, false).await {
-            // Installing or updating a mod must not fail just because the cloud
-            // copy moved ahead; the refresh lets the user resolve it.
+            // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {
                 log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
                 self.inner
@@ -3426,26 +3497,6 @@ mod tests {
         assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
     }
 
-    /// Both guards must hold without a keyring or network, so reaching the
-    /// submit at all would fail the test rather than pass it.
-    #[tokio::test]
-    async fn auto_sync_waits_for_the_setting_and_a_previous_sync() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder) = sync_host(temp_dir.path());
-
-        host.set_config_value("autoQuadrantSync", json!(false))
-            .unwrap();
-        host.maybe_auto_sync_updated_modpack(Some(local_modpack(1_762_000_000_000)))
-            .await
-            .unwrap();
-
-        host.set_config_value("autoQuadrantSync", json!(true))
-            .unwrap();
-        host.maybe_auto_sync_updated_modpack(Some(local_modpack(0)))
-            .await
-            .unwrap();
-    }
-
     /// The listing the renderer sends can predate the damage, so the push
     /// checks the file itself, before it needs an account.
     #[tokio::test]
@@ -4362,10 +4413,12 @@ mod tests {
 
     #[test]
     fn notification_websocket_preserves_custom_api_base_path() {
+        let api_base_url = "https://example.test/custom/api";
+        let _api = crate::account_tests::ApiBase::set(api_base_url);
         let temp_dir = tempdir().unwrap();
         let mut options =
             QuadrantHostOptions::new(temp_dir.path().to_path_buf(), "client", "secret", "api-key");
-        options.api_base_url = Some("https://example.test/custom/api".to_string());
+        options.api_base_url = Some(api_base_url.to_string());
         let host = QuadrantHost::new(options).unwrap();
 
         let url = host

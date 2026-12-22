@@ -16,7 +16,7 @@ pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Builder for the process-wide `reqwest` clients.
 ///
-/// Under `cfg(test)` the clients keep no idle connections. Each
+/// In tests the clients keep no idle connections. Each
 /// `#[tokio::test]` runs on its own runtime, and a pooled connection's driver
 /// task lives on the runtime that opened it. httpmock recycles its servers, so
 /// the next test asks for the same `127.0.0.1:port` and can check out that
@@ -33,7 +33,7 @@ pub(crate) fn shared_client_builder() -> reqwest::ClientBuilder {
 /// per-request `timeout` does not lift it.
 pub(crate) fn client_builder_without_read_timeout() -> reqwest::ClientBuilder {
     let builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         builder.pool_max_idle_per_host(0)
     } else {
         builder

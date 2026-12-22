@@ -134,6 +134,8 @@ quadrantmc sync share MODPACK_ID
 
 `sync push` refuses to overwrite a newer cloud copy unless `--force` is passed. `sync pull` installs the cloud copy under the name of the local modpack it is linked to, and like `modpack import` it asks before replacing a local modpack.
 
+While `autoQuadrantSync` is on, which is the default, any command that changes a synced modpack also pushes it. The change stands even if that push fails, and the reason is printed on stderr. A push skipped because the cloud copy is newer only shows with `-v`.
+
 ### Settings
 
 ```sh

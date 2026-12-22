@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 static CACHE_WRITE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 fn cache_dir() -> PathBuf {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Ok(dir) = std::env::var("QUADRANT_TEST_CACHE_DIR") {
         return PathBuf::from(dir);
     }

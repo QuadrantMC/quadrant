@@ -35,7 +35,9 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 httpmock = { workspace = true }
+quadrant-core = { path = "../quadrant-core", features = ["test-support"] }
 tempfile = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { workspace = true }
