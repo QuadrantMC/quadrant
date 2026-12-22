@@ -87,7 +87,7 @@ See **[TESTING.md](TESTING.md)** for the full strategy. Quick reference:
 
 - **Rust**: `#[cfg(test)]` modules live next to the code in `quadrant-core`/`quadrant-host`. Run from `src-gpui/` (and `src-tauri/` for the Tauri shell) with placeholder creds:
   `QUADRANT_OAUTH2_CLIENT_ID=dev QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev QUADRANT_API_KEY=dev cargo test --workspace`
-  (`quadrant-core` alone compiles credential-free.) DI is via `&impl SettingsStore/SecretStore/EventSink` port params, so tests pass hand-rolled fakes; I/O uses `tempfile`; HTTP uses `httpmock` against the `#[cfg(test)]` `QUADRANT_TEST_*_API_BASE` / runtime `QUADRANT_API_BASE_URL` seams (serialize on the module's test mutex + clear the shared cache).
+  (`quadrant-core` alone compiles credential-free.) DI is via `&impl SettingsStore/SecretStore/EventSink` port params, so tests pass hand-rolled fakes; I/O uses `tempfile`; HTTP uses `httpmock` against the test-only `QUADRANT_TEST_*_API_BASE` / runtime `QUADRANT_API_BASE_URL` seams (serialize on the module's test mutex + clear the shared cache).
 - **Frontend**: Vitest + React Testing Library + jsdom. `bun run test` (watch: `bun run test:watch`). Colocated `*.test.ts(x)`. Mock the Tauri boundary at the facade — `vi.mock("./desktop")` / `vi.mock("../../../tools")`; never mock `@tauri-apps/*`. `src/desktop/runtime.ts` exports `__setRuntimeForTests` to reset the memoized adapter.
 - **CI** (`validate-desktop.yml`): `test-rust` (cargo test + fmt --check + advisory clippy) and `test-frontend` (bun run test) run on every PR alongside the build jobs.
 

@@ -32,8 +32,9 @@ pub enum NotificationsCommand {
     Accept { id: String },
     /// Decline the Quadrant Sync invite a notification carries.
     Decline { id: String },
-    /// Print notifications until Ctrl+C while running the desktop app's
-    /// background workers, which sync settings and can update modpacks.
+    /// Print notifications until Ctrl+C or a sign-out while running the
+    /// desktop app's background workers, which sync settings and can update
+    /// modpacks.
     ///
     /// Those workers change state: settings sync may pull the cloud settings
     /// over the local ones or push the local ones, modpacks with a remote
