@@ -39,12 +39,13 @@ pub fn detect(package: &str) -> Option<Bundle> {
     }
 }
 
-/// Where each app's packages put its binary.
-fn linux_binary(app: App) -> PathBuf {
-    PathBuf::from(match app {
-        App::Quadrant => "/usr/bin/quadrant_next",
-        App::QuadrantNative => "/usr/bin/quadrant-native",
-    })
+/// Where a Linux package puts its app, from the package's file listing.
+/// Quadrant-Native's releases up to 27.1.0-gpui-experimental.8 have a binary
+/// of their own; the later ones took over Quadrant's.
+fn listed_binary(listing: &str) -> Option<&'static str> {
+    ["/usr/bin/quadrant-native", "/usr/bin/quadrant_next"]
+        .into_iter()
+        .find(|binary| listing.lines().any(|line| line.ends_with(binary)))
 }
 
 /// Installs `bytes`, the verified artifact of `app` for `bundle`, and
@@ -78,15 +79,12 @@ pub(super) fn install(
             launch(&target, &args)
         }
         Bundle::Deb | Bundle::Rpm => {
-            let (extension, tool) = match bundle {
-                Bundle::Deb => ("deb", ["dpkg", "-i"]),
-                _ => ("rpm", ["rpm", "-U"]),
-            };
-            install_package(app, bytes, extension, &tool)?;
+            let current = env::current_exe()?;
+            let installed = install_package(app, bytes, bundle)?;
             let binary = if switching {
-                linux_binary(app)
+                PathBuf::from(installed.context("the package has no app inside")?)
             } else {
-                env::current_exe()?
+                current
             };
             release();
             launch(&binary, &args)
@@ -175,15 +173,26 @@ fn write_appimage(target: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Installs or upgrades a system package through polkit.
-fn install_package(app: App, bytes: &[u8], extension: &str, tool: &[&str]) -> Result<()> {
+fn install_package(app: App, bytes: &[u8], bundle: Bundle) -> Result<Option<&'static str>> {
+    // The channels' versions don't sort by when they came out, and rpm, unlike
+    // dpkg, refuses an older one unless told.
+    let (extension, list, install): (_, &[&str], &[&str]) = match bundle {
+        Bundle::Deb => ("deb", &["dpkg-deb", "-c"], &["dpkg", "-i"]),
+        _ => ("rpm", &["rpm", "-qlp"], &["rpm", "-U", "--oldpackage"]),
+    };
     let dir = private_temp_dir(app)?;
     let package = dir.join(format!("{}.{extension}", app.slug()));
     fs::write(&package, bytes)?;
-    let status = Command::new("pkexec").args(tool).arg(&package).status();
+    let listing = Command::new(list[0])
+        .args(&list[1..])
+        .arg(&package)
+        .output();
+    let status = Command::new("pkexec").args(install).arg(&package).status();
     let _ = fs::remove_dir_all(&dir);
     let status = status.context("couldn't run pkexec")?;
     ensure!(status.success(), "the package manager failed ({status})");
-    Ok(())
+    let listing = listing.with_context(|| format!("couldn't run {}", list[0]))?;
+    Ok(listed_binary(&String::from_utf8_lossy(&listing.stdout)))
 }
 
 /// Unpacks an `.app.tar.gz` beside `target` and puts its `.app` there,
@@ -319,14 +328,12 @@ mod tests {
     }
 
     #[test]
-    fn packages_put_each_app_at_its_own_binary() {
-        assert_eq!(
-            linux_binary(App::Quadrant),
-            Path::new("/usr/bin/quadrant_next")
-        );
-        assert_eq!(
-            linux_binary(App::QuadrantNative),
-            Path::new("/usr/bin/quadrant-native")
-        );
+    fn a_switch_starts_the_binary_the_package_brings() {
+        let deb = "-rwxr-xr-x root/root 1 2026-12-22 10:00 ./usr/bin/quadrant_next\n\
+                   -rwxr-xr-x root/root 1 2026-12-22 10:00 ./usr/bin/quadrantmc\n";
+        assert_eq!(listed_binary(deb), Some("/usr/bin/quadrant_next"));
+        let rpm = "/usr/bin/quadrant-native\n/usr/share/applications/quadrant-native.desktop\n";
+        assert_eq!(listed_binary(rpm), Some("/usr/bin/quadrant-native"));
+        assert_eq!(listed_binary("/usr/bin/quadrantmc\n"), None);
     }
 }
