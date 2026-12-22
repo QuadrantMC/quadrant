@@ -96,9 +96,10 @@ const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
 const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
-/// How often the background worker checks whether the access token is due for a
-/// proactive refresh. Refresh timing is governed by the stored deadline, not
-/// this interval, so a short poll just bounds how late a refresh can fire.
+/// How often the background worker checks whether the access token is there and
+/// due for a proactive refresh. Refresh timing is governed by the stored
+/// deadline, not this interval, so a short poll just bounds how late a refresh
+/// can fire.
 const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
 const WS_REPLAY_LIMIT: usize = 500;
 const NOTIFICATION_HISTORY_LIMIT: usize = WS_REPLAY_LIMIT;
@@ -173,7 +174,8 @@ struct QuadrantHostInner {
     event_sink: HostEventBridge,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
-    background: AsyncMutex<Background>,
+    /// Set from [`QuadrantHost::start_background_workers`] until they stop.
+    session: AsyncMutex<Option<Session>>,
     /// How many times a modpack was changed here since the start.
     modpack_changes: AtomicU64,
     /// Up to which of those changes each modpack's last automatic push went.
@@ -181,16 +183,9 @@ struct QuadrantHostInner {
     pushed_changes: AsyncMutex<HashMap<String, u64>>,
 }
 
-/// What runs in the background for whoever is signed in.
-#[derive(Default)]
-struct Background {
-    /// Whether the frontend asked for it, so that signing in starts it again.
-    wanted: bool,
-    session: Option<Session>,
-}
-
-/// One account's background work and the notifications it has seen, which end
-/// together.
+/// The background work for whoever is signed in and the notifications it has
+/// seen, which end together. Signing in or out replaces it, so nothing of one
+/// account reaches the next.
 struct Session {
     notifications: Arc<AsyncMutex<NotificationRuntimeState>>,
     task: JoinHandle<()>,
@@ -205,24 +200,12 @@ impl Session {
             task: tokio::spawn(async move { host.run_session(&seen).await }),
         }
     }
-}
 
-impl Background {
-    /// Starts a session unless one runs already.
-    fn start(&mut self, host: &QuadrantHost) {
-        let runs = |session: &Session| !session.task.is_finished();
-        if !self.session.as_ref().is_some_and(runs) {
-            self.session = Some(Session::start(host.clone()));
-        }
-    }
-
-    /// Ends the session. Nothing of it runs anymore once this returns, so
-    /// nothing can store or show something of its account afterwards.
-    async fn end(&mut self) {
-        if let Some(session) = self.session.take() {
-            session.task.abort();
-            let _ = session.task.await;
-        }
+    /// Nothing of the session runs anymore once this returns, so nothing can
+    /// store or show something of its account afterwards.
+    async fn end(self) {
+        self.task.abort();
+        let _ = self.task.await;
     }
 }
 
@@ -593,7 +576,7 @@ impl QuadrantHost {
                 },
                 event_sink: HostEventBridge::new(),
                 connection_id: Uuid::now_v7().to_string(),
-                background: AsyncMutex::default(),
+                session: AsyncMutex::default(),
                 modpack_changes: AtomicU64::new(0),
                 pushed_changes: AsyncMutex::default(),
                 config_store,
@@ -611,19 +594,21 @@ impl QuadrantHost {
     }
 
     /// Starts watching notifications and keeping the settings synced and the
-    /// access token fresh. Someone who signs in later gets it too, until
+    /// access token fresh, for whoever is signed in until
     /// [`Self::stop_background_workers`].
     pub async fn start_background_workers(&self) -> Result<()> {
-        let mut background = self.inner.background.lock().await;
-        background.wanted = true;
-        background.start(self);
+        let mut session = self.inner.session.lock().await;
+        if session.is_none() {
+            *session = Some(Session::start(self.clone()));
+        }
         Ok(())
     }
 
     pub async fn stop_background_workers(&self) -> Result<()> {
-        let mut background = self.inner.background.lock().await;
-        background.wanted = false;
-        background.end().await;
+        let mut session = self.inner.session.lock().await;
+        if let Some(session) = session.take() {
+            session.end().await;
+        }
         Ok(())
     }
 
@@ -1252,9 +1237,8 @@ impl QuadrantHost {
     /// tokens. A server that can't be reached or refuses doesn't keep the user
     /// signed in here.
     pub async fn clear_account_token(&self) -> Result<()> {
-        let mut background = self.inner.background.lock().await;
-        background.end().await;
-        self.forget_notification_cursor();
+        let mut session = self.inner.session.lock().await;
+        let was_running = self.end_session(&mut session).await;
         let revoked = tokio::time::timeout(
             REVOKE_TIMEOUT,
             revoke_session(
@@ -1270,7 +1254,23 @@ impl QuadrantHost {
             Ok(Err(error)) => log::warn!("Couldn't revoke the session on sign-out: {error}"),
             Err(_) => log::warn!("Revoking the session on sign-out timed out"),
         }
-        clear_account_token(&self.inner.secret_store)
+        let cleared = clear_account_token(&self.inner.secret_store);
+        if was_running {
+            *session = Some(Session::start(self.clone()));
+        }
+        cleared
+    }
+
+    /// Ends the session and forgets what was saved of it. Returns whether one
+    /// was running.
+    async fn end_session(&self, session: &mut Option<Session>) -> bool {
+        let running = session.take();
+        let was_running = running.is_some();
+        if let Some(running) = running {
+            running.end().await;
+        }
+        self.forget_notification_cursor();
+        was_running
     }
 
     pub fn oauth2_client_id(&self) -> String {
@@ -1304,13 +1304,11 @@ impl QuadrantHost {
         )
         .await?;
         // This may be another account than the last one.
-        let mut background = self.inner.background.lock().await;
-        background.end().await;
-        self.forget_notification_cursor();
-        if background.wanted {
-            background.start(self);
+        let mut session = self.inner.session.lock().await;
+        if self.end_session(&mut session).await {
+            *session = Some(Session::start(self.clone()));
         }
-        drop(background);
+        drop(session);
         self.inner
             .event_sink
             .emit("recheckAccountToken", Value::Null)
@@ -2090,20 +2088,27 @@ impl QuadrantHost {
         )
     }
 
-    /// Runs until the account is gone other than by [`Self::clear_account_token`]:
-    /// its refresh token was refused, or another Quadrant process signed out.
-    /// One task runs all three loops, so ending it leaves none of them behind.
+    /// Works for whoever is signed in. An account can also go without
+    /// [`Self::clear_account_token`], when its refresh token is refused or
+    /// another Quadrant process signs out, and come back from there. One task
+    /// runs all three loops, so ending it leaves none of them behind.
     async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
-        tokio::select! {
-            () = self.notification_worker_loop(notifications) => {}
-            () = self.settings_sync_loop() => {}
-            () = self.token_refresh_loop() => {}
+        loop {
+            while get_account_token(&self.inner.secret_store).is_err() {
+                tokio::time::sleep(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS)).await;
+            }
+            tokio::select! {
+                () = self.notification_worker_loop(notifications) => {}
+                () = self.settings_sync_loop() => {}
+                () = self.token_refresh_loop() => {}
+            }
+            log::info!("The session has ended");
+            *notifications.lock().await = NotificationRuntimeState::default();
+            self.forget_notification_cursor();
+            self.inner
+                .event_sink
+                .emit_value("recheckAccountToken", Value::Null);
         }
-        log::info!("The session has ended");
-        self.forget_notification_cursor();
-        self.inner
-            .event_sink
-            .emit_value("recheckAccountToken", Value::Null);
     }
 
     async fn notification_worker_loop(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
@@ -2144,21 +2149,19 @@ impl QuadrantHost {
     /// never fire with an expired token. The first tick fires immediately, so a
     /// token that expired while the app was closed is refreshed on startup.
     ///
-    /// Returns once there is no account anymore. Any request can find the
-    /// refresh token refused, so each round looks for the tokens as well.
+    /// Returns once the account is gone. Any request can find the refresh token
+    /// refused, so each round looks for the tokens as well.
     async fn token_refresh_loop(&self) {
         let mut interval =
             tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
-        let mut signed_in = false;
         let mut failures = 0;
         let mut ticks_to_skip = 0;
         loop {
-            match get_account_token(&self.inner.secret_store) {
-                Ok(_) => signed_in = true,
-                Err(error) if signed_in && is_signed_out(&error) => return,
-                Err(_) => {}
-            }
             interval.tick().await;
+            if get_account_token(&self.inner.secret_store).is_err_and(|error| is_signed_out(&error))
+            {
+                return;
+            }
             if ticks_to_skip > 0 {
                 ticks_to_skip -= 1;
                 continue;
@@ -2544,8 +2547,8 @@ impl QuadrantHost {
         &self,
         notification_id: &str,
     ) -> Option<Vec<Notification>> {
-        let background = self.inner.background.lock().await;
-        let mut seen = background.session.as_ref()?.notifications.lock().await;
+        let session = self.inner.session.lock().await;
+        let mut seen = session.as_ref()?.notifications.lock().await;
         seen.mark_read(notification_id)
             .then(|| seen.notifications_for_ui())
     }

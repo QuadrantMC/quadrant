@@ -181,6 +181,20 @@ impl Fixture {
 
     /// Serves the one notification of the account an access token is for.
     fn serve_notification(&self, token: &str, id: &str) {
+        self.serve_history(
+            token,
+            json!({
+                "notification_id": id,
+                "user_id": token,
+                "message": "{}",
+                "created_at": "2026-12-01T00:00:00Z",
+                "created_at_unix": 1_796_083_200,
+                "read": false,
+            }),
+        );
+    }
+
+    fn serve_history(&self, token: &str, notification: Value) {
         let page = |notifications: Value| {
             json!({
                 "notifications": notifications,
@@ -196,14 +210,7 @@ impl Fixture {
                 .path(history)
                 .header("authorization", &bearer)
                 .query_param_missing("after_id");
-            then.status(200).json_body(page(json!([{
-                "notification_id": id,
-                "user_id": token,
-                "message": "{}",
-                "created_at": "2026-12-01T00:00:00Z",
-                "created_at_unix": 1_796_083_200,
-                "read": false,
-            }])));
+            then.status(200).json_body(page(json!([notification])));
         });
         self.server.mock(|when, then| {
             when.method(GET)
@@ -214,14 +221,21 @@ impl Fixture {
         });
     }
 
-    fn saved_cursor(&self) -> NotificationCursor {
-        self.host.load_notification_cursor().unwrap()
+    fn accept_sign_in(&self, access_token: &str) {
+        self.server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(200).json_body(json!({
+                "access_token": access_token,
+                "refresh_token": "second-refresh",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "profile:read sync:read notifications:read",
+            }));
+        });
     }
 
-    async fn is_working(&self) -> bool {
-        let background = self.host.inner.background.lock().await;
-        let session = background.session.as_ref();
-        session.is_some_and(|session| !session.task.is_finished())
+    fn saved_cursor(&self) -> NotificationCursor {
+        self.host.load_notification_cursor().unwrap()
     }
 
     /// Puts a mod's file in the cache, so installing it downloads nothing.
@@ -647,16 +661,7 @@ async fn the_next_account_starts_without_anything_of_the_last_one() {
         let host = &fixture.host;
         fixture.serve_notification("access", "first account's");
         fixture.serve_notification("second-access", "second account's");
-        fixture.server.mock(|when, then| {
-            when.method(POST).path("/oauth2/token");
-            then.status(200).json_body(json!({
-                "access_token": "second-access",
-                "refresh_token": "second-refresh",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "scope": "profile:read sync:read notifications:read",
-            }));
-        });
+        fixture.accept_sign_in("second-access");
         fixture.server.mock(|when, then| {
             when.method(POST).path("/oauth2/revoke");
             then.status(200);
@@ -668,7 +673,6 @@ async fn the_next_account_starts_without_anything_of_the_last_one() {
 
         if signs_out_first {
             host.clear_account_token().await.unwrap();
-            assert!(!fixture.is_working().await);
             assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
         }
         host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
@@ -690,7 +694,6 @@ async fn stopping_the_workers_keeps_the_place_in_the_notifications() {
 
     fixture.host.stop_background_workers().await.unwrap();
 
-    assert!(!fixture.is_working().await);
     let cursor = fixture.saved_cursor();
     assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
 }
@@ -713,22 +716,15 @@ async fn a_refused_token_refresh_ends_the_session() {
     fixture.host.start_background_workers().await.unwrap();
     next_event(&mut events, "recheckAccountToken").await;
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!fixture.is_working().await);
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
-
-    // The frontend may start the workers again without stopping them first.
-    fixture.sign_in();
-    fixture.host.start_background_workers().await.unwrap();
-    assert_eq!(next_shown(&mut events).await, ["seen"]);
 }
 
-/// Another call's refused refresh clears the tokens too, and so does another
-/// Quadrant process that signs out.
+/// `quadrantmc` shares the keyring and tells a running app nothing.
 #[tokio::test]
-async fn a_session_ends_once_its_tokens_are_gone() {
+async fn the_workers_follow_another_process_that_signs_out_and_in() {
     let fixture = Fixture::new();
-    fixture.serve_notification("access", "seen");
+    fixture.serve_notification("access", "first account's");
+    fixture.serve_notification("second-access", "second account's");
     let mut events = fixture.host.subscribe_events();
     fixture.host.start_background_workers().await.unwrap();
     next_shown(&mut events).await;
@@ -739,13 +735,19 @@ async fn a_session_ends_once_its_tokens_are_gone() {
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
     next_event(&mut events, "recheckAccountToken").await;
-
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
+
+    secrets.set_secret("accountToken", "second-access").unwrap();
+    secrets.set_secret("refreshToken", "refresh").unwrap();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    assert_eq!(next_shown(&mut events).await, ["second account's"]);
 }
 
 #[tokio::test]
-async fn an_interrupted_update_does_not_hold_up_the_next_one() {
+async fn an_update_signing_out_interrupts_is_made_after_the_next_sign_in() {
     let fixture = Fixture::new();
+    let host = &fixture.host;
     let jar = jar();
     let sha512 = cache::sha512_hex(&jar);
     let route = format!("/quadrant/uploads/files/{sha512}/mine.jar");
@@ -766,47 +768,63 @@ async fn an_interrupted_update_does_not_hold_up_the_next_one() {
             }],
         }));
     });
+    let uploaded = InstalledMod {
+        name: "mine.jar".to_string(),
+        sha512: Some(sha512.clone()),
+        ..InstalledMod::minimal(sha512.clone(), ModSource::Quadrant, download_url)
+    };
+    let update = json!({
+        "notification_type": "modpack_sync",
+        "modpack": SyncedModpack {
+            name: PACK.to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: serde_json::to_string(&[uploaded]).unwrap(),
+            owners: Vec::new(),
+            last_synced: SYNCED_AT + 100,
+            modpack_id: "modpack-7".to_string(),
+        },
+    });
+    for token in ["access", "second-access"] {
+        fixture.serve_history(
+            token,
+            json!({
+                "notification_id": "update",
+                "user_id": "user",
+                "notification_type": "modpack_sync",
+                "resource_id": "modpack-7",
+                "message": update.to_string(),
+                "created_at": "2026-12-01T00:00:00Z",
+                "created_at_unix": 1_796_083_200,
+                "read": false,
+            }),
+        );
+    }
+    fixture.accept_sign_in("second-access");
     let serve_jar = |delay| {
         fixture.server.mock(|when, then| {
             when.method(GET).path(&route);
             then.status(200).delay(delay).body(&jar);
         })
     };
-    let local = fixture.pack(PACK).await;
-    let remote = SyncedModpack {
-        name: PACK.to_string(),
-        minecraft_version: "1.21.1".to_string(),
-        mod_loader: ModLoader::Fabric,
-        mods: serde_json::to_string(&[InstalledMod {
-            name: "mine.jar".to_string(),
-            sha512: Some(sha512.clone()),
-            ..InstalledMod::minimal(sha512.clone(), ModSource::Quadrant, download_url)
-        }])
-        .unwrap(),
-        owners: Vec::new(),
-        last_synced: SYNCED_AT + 100,
-        modpack_id: "modpack-7".to_string(),
-    };
-    let update = || {
-        fixture
-            .host
-            .maybe_apply_remote_modpack_update(&local, &remote)
-    };
 
     let mut stalled = serve_jar(Duration::from_secs(5));
-    let downloading = async {
-        while stalled.calls_async().await == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::select! {
-        result = update() => panic!("the update did not wait for its file: {result:?}"),
-        () = downloading => {}
+    host.start_background_workers().await.unwrap();
+    while stalled.calls_async().await == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    host.clear_account_token().await.unwrap();
     stalled.delete();
     serve_jar(Duration::ZERO);
+    let interrupted = fixture.pack(PACK).await;
+    assert_eq!(interrupted.last_synced, SYNCED_AT * 1000);
+    assert_eq!(interrupted.mods[0].id, "kept");
 
-    update().await.unwrap();
+    let mut events = host.subscribe_events();
+    host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    next_event(&mut events, "refreshSyncedModpacks").await;
     let updated = fixture.pack(PACK).await;
     assert_eq!(updated.last_synced, (SYNCED_AT + 100) * 1000);
     assert_eq!(updated.mods[0].id, sha512);
