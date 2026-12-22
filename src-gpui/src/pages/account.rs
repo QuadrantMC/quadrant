@@ -4,7 +4,7 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, relative, rems,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, relative, rems,
 };
 use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::account::id::AccountInfo;
@@ -16,8 +16,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t, t_with},
     loadable::Loadable,
-    motion,
-    oauth::{self, Outcome},
+    motion, oauth,
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -43,15 +42,26 @@ impl Op {
     }
 }
 
+enum SignIn {
+    Idle,
+    Underway(Attempt),
+    /// Why the last one failed, shown until the next one starts.
+    Failed(SharedString),
+}
+
+/// A sign-in that hasn't ended. Dropping it cancels it and drops its answer,
+/// so a new one takes its place by being assigned.
+struct Attempt {
+    /// Whether it is still setting up its listener, before the browser opens.
+    starting: bool,
+    _cancel: oneshot::Sender<()>,
+    _answer: Task<()>,
+}
+
 pub struct AccountPage {
     session: Entity<Session>,
     running: Option<Op>,
-    /// Stops the sign-in waiting for the browser, when one is.
-    signing_in: Option<oneshot::Sender<()>>,
-    /// Set while a sign-in sets up its listener, before the browser opens.
-    starting: bool,
-    /// Why the last sign-in failed, shown until the next one starts.
-    login_warning: Option<SharedString>,
+    sign_in: SignIn,
     /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
     /// Whether the uploaded mods are shown in place of the account.
@@ -72,9 +82,7 @@ impl AccountPage {
         let mut page = Self {
             session,
             running: None,
-            signing_in: None,
-            starting: false,
-            login_warning: None,
+            sign_in: SignIn::Idle,
             uploads: None,
             managing_uploads: false,
             entrances: 0,
@@ -170,7 +178,9 @@ impl AccountPage {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.running = None;
-                this.login_warning = None;
+                if matches!(this.sign_in, SignIn::Failed(_)) {
+                    this.sign_in = SignIn::Idle;
+                }
                 if let Err(error) = result {
                     snackbar::show(cx, SnackbarKind::Error, describe(error));
                 }
@@ -181,51 +191,49 @@ impl AccountPage {
         cx.notify();
     }
 
+    /// Whether a sign-in was started that hasn't opened the browser yet.
+    fn starting_sign_in(&self) -> bool {
+        matches!(&self.sign_in, SignIn::Underway(attempt) if attempt.starting)
+    }
+
     /// Opens the browser at Quadrant ID and waits for its answer. Starting
     /// again drops the sign-in that was waiting.
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
-        if self.starting {
+        if self.starting_sign_in() {
             return;
         }
-        if let Some(cancel) = self.signing_in.take() {
-            let _ = cancel.send(());
-        }
-        self.starting = true;
-        self.login_warning = None;
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
-        self.signing_in = Some(cancel);
         let task =
             Backend::global(cx).run(cx, move |host| oauth::sign_in(host, browser, cancelled));
-        cx.spawn(async move |this, cx| {
-            let url = opened.await;
-            let _ = this.update(cx, |this, cx| {
-                this.starting = false;
-                if let Ok(url) = &url {
+        let answer = cx.spawn(async move |this, cx| {
+            if let Ok(url) = opened.await {
+                let _ = this.update(cx, |this, cx| {
+                    if let SignIn::Underway(attempt) = &mut this.sign_in {
+                        attempt.starting = false;
+                    }
                     cx.open_url(url.as_str());
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
+                    cx.notify();
+                });
+            }
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.starting = false;
-                match result {
-                    Ok(Outcome::Cancelled) => return,
-                    Ok(Outcome::SignedIn) => this.signing_in = None,
+                this.sign_in = match result {
+                    Ok(()) => SignIn::Idle,
                     Err(error) => {
-                        this.signing_in = None;
-                        this.login_warning = Some(describe(error));
                         snackbar::show(cx, SnackbarKind::Error, t("accountLoginFailed"));
+                        SignIn::Failed(describe(error))
                     }
-                }
+                };
                 this.session.update(cx, |session, cx| session.refresh(cx));
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.sign_in = SignIn::Underway(Attempt {
+            starting: true,
+            _cancel: cancel,
+            _answer: answer,
+        });
         cx.notify();
     }
 
@@ -359,8 +367,8 @@ impl AccountPage {
                             cx,
                         )
                         .flex_1()
-                        .loading(self.starting)
-                        .disabled(self.starting)
+                        .loading(self.starting_sign_in())
+                        .disabled(self.starting_sign_in())
                         .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                     )
                     .child(
@@ -436,7 +444,10 @@ impl AccountPage {
             None => self.render_checking().into_any_element(),
             Some(Ok(info)) => self.render_signed_in(&info, cx).into_any_element(),
             Some(Err(unreadable)) => {
-                let warning = self.login_warning.clone().or(unreadable);
+                let warning = match &self.sign_in {
+                    SignIn::Failed(reason) => Some(reason.clone()),
+                    SignIn::Idle | SignIn::Underway(_) => unreadable,
+                };
                 self.render_signed_out(warning, cx).into_any_element()
             }
         };
@@ -540,6 +551,74 @@ mod tests {
                 assert!(cx.debug_bounds("uploads-page").is_some());
             }
         }
+    }
+
+    /// A page whose sign-ins get as far as the browser.
+    fn open_signed_out(
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<AccountPage>, gpui::VisualTestContext) {
+        crate::test_app::open(dir, cx, |_, cx| {
+            let host = crate::build_host(
+                Some(dir.join("data")),
+                Some(dir.join("mc")),
+                None,
+                ["client", "secret", ""],
+            )
+            .unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            cx.set_global(Backend::new(host, runtime));
+            AccountPage::new(cx)
+        })
+    }
+
+    /// Where the browser was sent last, and the port and state it answers to.
+    fn browser(cx: &gpui::VisualTestContext) -> Option<(u16, String)> {
+        let url = url::Url::parse(&cx.opened_url()?).unwrap();
+        let param = |name: &str| {
+            let mut pairs = url.query_pairs();
+            pairs.find(|(key, _)| key == name).unwrap().1.into_owned()
+        };
+        let redirect = url::Url::parse(&param("redirect_uri")).unwrap();
+        Some((redirect.port().unwrap(), param("state")))
+    }
+
+    fn answer(port: u16, target: &str) -> std::io::Result<String> {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        write!(stream, "GET {target} HTTP/1.1\r\n\r\n")?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
+        Ok(response)
+    }
+
+    #[gpui::test]
+    fn an_earlier_sign_in_that_fails_leaves_the_new_one_waiting(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_signed_out(dir.path(), cx);
+        page.update(&mut cx, |page, cx| page.sign_in(cx));
+        crate::test_app::wait_for(&mut cx, "the browser", |cx| browser(cx).is_some());
+        let (port, first) = browser(&cx).unwrap();
+        answer(port, &format!("/?error=access_denied&state={first}")).unwrap();
+        // The first one's failure is on its way to the page.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        page.update(&mut cx, |page, cx| page.sign_in(cx));
+        crate::test_app::wait_for(&mut cx, "the second browser", |cx| {
+            let opened = browser(cx).unwrap().1 != first;
+            assert_eq!(
+                page.read_with(cx, |page, _| page.starting_sign_in()),
+                !opened
+            );
+            opened
+        });
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (port, _) = browser(&cx).unwrap();
+        let stray = answer(port, "/favicon.ico").expect("the new sign-in still waits");
+        assert!(stray.starts_with("HTTP/1.1 404"), "{stray}");
+        assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
     }
 
     #[gpui::test]
