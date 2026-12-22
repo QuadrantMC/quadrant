@@ -148,12 +148,12 @@ minimum-system-version = "11.0"
 #
 # Everything here must already be on a machine with the Tauri app: its updater
 # runs a plain `dpkg -i`, which leaves the package broken when a dependency is
-# missing. So Vulkan and xdg-utils, which it may lack, come with an alternative
-# it has; a fresh install gets the first of each. libxkbcommon-x11, which has
-# none, travels in /usr/lib/quadrant (see scripts/stage-sidecars.sh).
+# missing. So Vulkan, xdg-utils and ca-certificates, which it may lack, come with
+# an alternative it has; a fresh install gets the first of each.
+# libxkbcommon-x11, which has none, travels in /usr/lib/quadrant (see scripts/stage-sidecars.sh).
 [package.metadata.packager.deb]
 section = "utils"
-depends = ["libxkbcommon0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1 | libegl1", "xdg-utils | libgtk-3-0"]
+depends = ["libxkbcommon0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1 | libegl1", "xdg-utils | libgtk-3-0", "ca-certificates | libgtk-3-0"]
 files = { "target/sidecars/lib" = "/usr/lib/quadrant" }
 # Also the AppImage's. Its name matches the Wayland app id.
 desktop-template = "packaging/linux/quadrant_next.desktop"
@@ -185,5 +185,6 @@ assets = [
 xkeyboard-config = "*"
 
 [package.metadata.generate-rpm.recommends]
+ca-certificates = "*"
 vulkan-loader = "*"
 xdg-utils = "*"

@@ -72,7 +72,7 @@ Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The f
 
 ## Tray
 
-As in the desktop app, closing the window keeps Quadrant-Native running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. Windows and macOS hide the window. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension); Wayland can't hide a window, so closing closes it and the tray opens a new one, with each page starting afresh. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+As in the desktop app, closing the window keeps Quadrant-Native running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. Windows and macOS hide the window. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension); Wayland can't hide a window, so closing closes it and the tray opens a new one of the same size, on the same page and with the same back and forward history; what the pages themselves held starts afresh. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
 ## Single instance and links
 
@@ -86,7 +86,7 @@ Settings' "Launch at login" registers the app the way the desktop app's autostar
 
 ## Taskbar progress
 
-An update download, an export and a modpack download show their progress on the app's taskbar button, as the desktop app's do. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. macOS shows none yet: Tauri draws its own view into the dock tile, and this app doesn't. Screenshot and perf runs leave the taskbar alone.
+An update download, an export and a modpack download show their progress on the app's taskbar button, as the desktop app's do. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
 
 ## Updates
 
@@ -131,7 +131,15 @@ If Scoop's NSIS sets `NSISDIR`, unset it for `cargo packager`, or makensis can't
 
 The icons in `packaging/icons` are Quadrant's (`src-tauri/icons`). `build.rs` embeds `icon.ico` and a version resource in the Windows exe, and gpui's window class loads it for the title bar and the taskbar. The packages are Quadrant's: product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` and Linux package `quadrant`, as the Tauri app's were, so its updater installs this app over it (the same NSIS folder and uninstall entry, a package upgrade, the same `.app`). On Linux the Wayland app id is `quadrant_next`, the name of the packages' desktop file (`packaging/linux/quadrant_next.desktop`) and of the hicolor icons. The Tauri app's deb and rpm named it `Quadrant.desktop`, so an upgrade replaces that menu entry, and a launcher pinned to it needs pinning again. Linux builds need `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config`. Build release packages on the oldest distribution you support: the binary needs at least the glibc it was built with (CI uses Ubuntu 24.04).
 
+The Tauri app's updater installs these packages with a plain `dpkg -i` or `rpm -U`, which installs no new dependencies. So the deb and the rpm require only what the Tauri app's already did, and carry `libxkbcommon`, `libxkbcommon-x11` and `libxcb-xkb` in `/usr/lib/quadrant`, which `build.rs` puts on the binary's RPATH. Three scripts check the takeover against the Tauri app's real release: `scripts/takeover-linux.sh` (deb, rpm and AppImage, in Docker), `scripts/takeover-windows.ps1` (needs a machine that never had Quadrant) and `scripts/takeover-macos.sh`. `.github/workflows/native-takeover.yml` runs all three, and the Windows self-update test, on pull requests that touch packaging.
+
 The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant`, the install folder it offers next time, which the Tauri app's setup wrote too. The setup also puts the install folder on the user's PATH for `quadrantmc`, as the Tauri app's did, and the uninstaller takes it off.
+
+## Known issues
+
+- **Accessibility.** Few controls have a role or a label for screen readers yet, far fewer than in the Tauri app.
+- **Native window decorations.** On Windows and macOS the setting applies at the next start; the Tauri app applied it at once.
+- **Closing to the tray on Linux.** A search, a scroll position or a half-filled form doesn't survive it (see above).
 
 ## Releasing
 

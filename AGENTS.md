@@ -49,7 +49,7 @@ src-tauri/               Tauri desktop shell (Rust)
   capabilities/ gen/ icons/ tauri.conf.json
 scripts/quadrant-node/   Node app consuming the N-API addon (quadrant-napi)
 .github/workflows/       release.yml, validate-desktop.yml, flatpak.yml, msstore.yml;
-                         native-release.yml and native-validate.yml for src-gpui
+                         native-release.yml, native-validate.yml and native-takeover.yml for src-gpui
 ```
 
 ## Architecture
