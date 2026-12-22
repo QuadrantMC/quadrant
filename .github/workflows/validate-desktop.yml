@@ -67,7 +67,7 @@ jobs:
     # Pushes always build so the default-branch cache stays fresh, even when the
     # commit only touched the renderer.
     if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       # quadrant-core itself now compiles credential-free; the top-level Tauri
       # crate and the curseforge feature still read these at compile time, so
@@ -116,7 +116,7 @@ jobs:
         run: cargo clippy --workspace --all-targets || true
 
   test-frontend:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
@@ -151,7 +151,7 @@ jobs:
   validate:
     needs: changes
     if: needs.changes.outputs.native == 'true' || github.event_name == 'push'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       # The Tauri crate and the curseforge feature use compile-time env!()
       # for these desktop-only credentials, so CI must provide placeholder
