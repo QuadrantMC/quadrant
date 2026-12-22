@@ -14,15 +14,13 @@ triple="$(rustc -vV | sed -n 's/^host: //p')"
 exe=""
 case "$triple" in *windows*) exe=".exe" ;; esac
 
-cargo build --release --locked --manifest-path "$here/Cargo.toml" -p quadrant-cli "$@"
-built="${CARGO_TARGET_DIR:-$here/target}/release/quadrantmc$exe"
+cargo build --release --locked --manifest-path "$here/Cargo.toml" --target-dir "$here/target" -p quadrant-cli "$@"
 
-mkdir -p "$here/target/sidecars" "$here/target/release"
-cp "$built" "$here/target/sidecars/quadrantmc-$triple$exe"
+mkdir -p "$here/target/sidecars"
+cp "$here/target/release/quadrantmc$exe" "$here/target/sidecars/quadrantmc-$triple$exe"
 case "$triple" in
   *windows*) cp "$here/packaging/windows/user-path.ps1" "$here/target/release/user-path.ps1" ;;
   *linux*)
-    cp "$built" "$here/target/release/quadrantmc"
     # An update from the Tauri app is a plain `dpkg -i` or `rpm -U`, which
     # installs no new dependencies, and libxkbcommon-x11 isn't one of the
     # Tauri app's. The three share private structures, so they travel together.
