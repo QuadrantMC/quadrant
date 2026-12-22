@@ -7,8 +7,7 @@
 # signed with another key and checks that both are refused, uninstalls, and
 # checks nothing is left. The app runs against a sandbox, never real data.
 #
-# Needs cargo-packager and the Tauri CLI (`../node_modules`, after
-# `bun install` there). Refuses to run if Quadrant is installed for this user:
+# Needs cargo-packager and npm. Refuses to run if Quadrant is installed for this user:
 # the test installs into Quadrant's own folder, which the Tauri app's setup uses too.
 param(
     [int]$Port = 8765,
@@ -36,7 +35,10 @@ if (-not $InChild) {
 $installDir = Join-Path $env:LOCALAPPDATA "Quadrant"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant"
 $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Quadrant.lnk"
-$tauri = Join-Path $repo "..\node_modules\.bin\tauri.exe"
+# Tauri's signer makes the signatures the release workflow does. Run through
+# node: npm's .cmd shim drops the empty password.
+$tauriCli = Join-Path $work "tools\node_modules\@tauri-apps\cli\tauri.js"
+function Tauri { & node $tauriCli @args; if ($LASTEXITCODE -ne 0) { throw "tauri $args failed" } }
 
 function Step([string]$Text) { Write-Host "== $Text" -ForegroundColor Cyan }
 function Check([bool]$Ok, [string]$Text) {
@@ -58,16 +60,17 @@ function Installed { Get-Process quadrant_next -ErrorAction SilentlyContinue | W
 function FileVersion { (Get-Item (Join-Path $installDir "quadrant_next.exe")).VersionInfo.ProductVersion }
 
 if ((Test-Path $installDir) -or (Test-Path $uninstallKey)) { throw "Quadrant is installed for this user; uninstall it first" }
-if (-not (Test-Path $tauri)) { throw "no Tauri CLI at $tauri; run bun install in the repository root" }
-$tauriApp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant" -ErrorAction SilentlyContinue
-$tauriExe = Get-Item (Join-Path $env:LOCALAPPDATA "Quadrant\quadrant_next.exe") -ErrorAction SilentlyContinue
 
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force "$work\keys", "$work\site\files" | Out-Null
 
+Step "installing Tauri's signer"
+npm install --silent --no-save --prefix "$work\tools" "@tauri-apps/cli@2.11.5"
+if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+
 Step "throwaway signing keys"
-& $tauri signer generate --ci -p "" -w "$work\keys\test.key" | Out-Null
-& $tauri signer generate --ci -p "other" -w "$work\keys\other.key" | Out-Null
+Tauri signer generate --ci -p "" -w "$work\keys\test.key" | Out-Null
+Tauri signer generate --ci -p "other" -w "$work\keys\other.key" | Out-Null
 $env:QUADRANT_UPDATER_PUBKEY =(Get-Content -Raw "$work\keys\test.key.pub").Trim()
 
 Step "building the old and the new version"
@@ -82,10 +85,8 @@ $setups = @{}
 foreach ($version in $oldVersion, $newVersion) {
     $src = "$work\src-$version"
     New-Item -ItemType Directory $src | Out-Null
-    # The whole repository: the app takes the shared crates from ../src-tauri.
-    git -C (Split-Path $repo) archive --format=tar HEAD | tar -x -C $src
+    git -C (Split-Path $repo) archive --format=tar HEAD src-gpui | tar -x -C $src
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
-    $tauriSrc = "$src\src-tauri"
     $src = "$src\src-gpui"
     (Get-Content -Raw "$src\Cargo.toml").Replace("version = `"$oldVersion`"", "version = `"$version`"") |
         Set-Content -NoNewline "$src\Cargo.toml"
@@ -93,12 +94,12 @@ foreach ($version in $oldVersion, $newVersion) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     # What scripts/stage-sidecars.sh stages for a release: quadrantmc for
     # external-binaries, and user-path.ps1 beside the main binary.
-    cargo build -p quadrant-cli --manifest-path "$tauriSrc\Cargo.toml"
+    cargo build -p quadrant-cli --manifest-path "$src\Cargo.toml"
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $triple = ((rustc -vV) | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
     New-Item -ItemType Directory -Force "$src\target\sidecars" | Out-Null
     Copy-Item "$work\target\debug\quadrantmc.exe" "$src\target\sidecars\quadrantmc-$triple.exe"
-    Copy-Item "$tauriSrc\windows\user-path.ps1" "$work\target\debug\user-path.ps1"
+    Copy-Item "$src\packaging\windows\user-path.ps1" "$work\target\debug\user-path.ps1"
     Push-Location $src
     cargo packager -f nsis --binaries-dir "$work\target\debug" --out-dir "$work\out-$version"
     Pop-Location
@@ -111,12 +112,12 @@ Step "signing the new setup"
 $newSetup = $setups[$newVersion].FullName
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$work\keys\test.key"
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-& $tauri signer sign $newSetup | Out-Null
+Tauri signer sign $newSetup | Out-Null
 $signature = Get-Content -Raw "$newSetup.sig"
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$work\keys\other.key"
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "other"
 Copy-Item $newSetup "$work\other-key-setup.exe"
-& $tauri signer sign "$work\other-key-setup.exe" | Out-Null
+Tauri signer sign "$work\other-key-setup.exe" | Out-Null
 $otherSignature = Get-Content -Raw "$work\other-key-setup.exe.sig"
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 Copy-Item $newSetup "$work\site\files\good-setup.exe"
@@ -261,8 +262,4 @@ if (Test-Path $productKey) {
     Check (@($values).Count -eq 1 -and $values[0] -eq "(default)") "only the remembered install folder is left in $productKey"
     Remove-Item $productKey
 }
-$tauriAfter = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Quadrant" -ErrorAction SilentlyContinue
-Check ("$($tauriApp.DisplayVersion)" -eq "$($tauriAfter.DisplayVersion)") "the Tauri app's uninstall entry is unchanged ($($tauriAfter.DisplayVersion))"
-$tauriExeAfter = Get-Item (Join-Path $env:LOCALAPPDATA "Quadrant\quadrant_next.exe") -ErrorAction SilentlyContinue
-Check ("$($tauriExe.LastWriteTimeUtc)" -eq "$($tauriExeAfter.LastWriteTimeUtc)") "the Tauri app's exe is unchanged"
 Write-Host "All checks passed. Logs and builds are in $work" -ForegroundColor Green

@@ -1,20 +1,19 @@
-name: Validate Quadrant-Native
+name: Validate Quadrant
 
-# Quadrant-Native in src-gpui/, and the shared crates it builds on.
+# The GPUI app in src-gpui/ and the shared crates, without the Tauri app and
+# its renderer, so those can be deleted.
 on:
   pull_request:
     paths:
       - "src-gpui/**"
-      - "src-tauri/crates/**"
-      - "src-tauri/Cargo.toml"
+      - "dev.mrquantumoff.mcmodpackmanager.metainfo.xml"
       - ".github/workflows/native-validate.yml"
   push:
     branches:
       - next
     paths:
       - "src-gpui/**"
-      - "src-tauri/crates/**"
-      - "src-tauri/Cargo.toml"
+      - "dev.mrquantumoff.mcmodpackmanager.metainfo.xml"
       - ".github/workflows/native-validate.yml"
 
 permissions:
@@ -49,6 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Remove the Tauri app
+        shell: bash
+        run: bash scripts/remove-tauri.sh
+
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -58,7 +61,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config gnome-keyring dbus
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config gnome-keyring dbus appstream desktop-file-utils
+
+      - name: Validate Linux metadata
+        if: runner.os == 'Linux'
+        run: |
+          appstreamcli validate --no-net ../dev.mrquantumoff.mcmodpackmanager.metainfo.xml
+          desktop-file-validate packaging/linux/quadrant_next.desktop
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -66,7 +75,7 @@ jobs:
 
       - name: Format
         if: runner.os == 'Linux'
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Clippy
         shell: bash
@@ -76,15 +85,15 @@ jobs:
           # Perf mode times frames from the Windows window procedure.
           if [ "$RUNNER_OS" = "Windows" ]; then combos+=("--features perf"); fi
           for features in "${combos[@]}"; do
-            echo "::group::cargo clippy --all-targets $features"
-            cargo clippy --locked --all-targets $features
+            echo "::group::cargo clippy --workspace --all-targets $features"
+            cargo clippy --locked --workspace --all-targets $features
             echo "::endgroup::"
           done
 
       - name: Test
         shell: bash
         run: |
-          tests='cargo test --locked && cargo test --locked --features updater'
+          tests='cargo test --locked --workspace && cargo test --locked --workspace --features updater'
           if [ "$RUNNER_OS" = "Linux" ]; then
             # The session tests use the OS keyring; Linux runners have no Secret Service.
             dbus-run-session -- sh -c "printf '' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && $tests"

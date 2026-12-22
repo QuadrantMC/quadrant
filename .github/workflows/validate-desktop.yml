@@ -49,6 +49,8 @@ jobs:
           filters: |
             native:
               - 'src-tauri/**'
+              - 'src-gpui/crates/**'
+              - 'src-gpui/Cargo.toml'
               - 'package.json'
               - 'scripts/build-cli.ts'
               - 'bun.lock'

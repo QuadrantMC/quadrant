@@ -40,10 +40,10 @@ pub async fn search_mods_modrinth(args: SearchModsArgs) -> Result<Vec<Mod>> {
     }
 
     let loader = ModLoader::from(args.mod_loader.clone());
-    if loader != ModLoader::Unknown {
-        if let Some(loader_slug) = loader.modrinth_slug() {
-            facet_groups.push(format!("[\"categories:{loader_slug}\"]"));
-        }
+    if loader != ModLoader::Unknown
+        && let Some(loader_slug) = loader.modrinth_slug()
+    {
+        facet_groups.push(format!("[\"categories:{loader_slug}\"]"));
     }
 
     if !args.categories.is_empty() {
@@ -422,10 +422,10 @@ pub async fn get_latest_mod_version_modrinth(
 ) -> Result<Option<ModrinthFile>> {
     let id = check_provider_id(&id, false)?;
     let mut query = vec![("game_versions", format!("[\"{}\"]", minecraft_version))];
-    if mod_type == ModType::Mod {
-        if let Some(loader_slug) = mod_loader.modrinth_slug() {
-            query.push(("loaders", format!("[\"{}\"]", loader_slug)));
-        }
+    if mod_type == ModType::Mod
+        && let Some(loader_slug) = mod_loader.modrinth_slug()
+    {
+        query.push(("loaders", format!("[\"{}\"]", loader_slug)));
     }
     let url = reqwest::Url::parse_with_params(
         format!("{}/v2/project/{}/version", modrinth_api_base(), id).as_str(),
@@ -439,7 +439,7 @@ pub async fn get_latest_mod_version_modrinth(
         .error_for_status()?;
 
     let mut res_json: Vec<ModrinthVersion> = serde_json::from_str(&response.text().await?)?;
-    res_json.sort_by(|a, b| b.date_published.cmp(&a.date_published));
+    res_json.sort_by_key(|version| std::cmp::Reverse(version.date_published));
     if res_json.is_empty() {
         return Err(anyhow::anyhow!("noVersion"));
     }

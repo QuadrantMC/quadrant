@@ -2,93 +2,75 @@
 
 name: "Build for Microsoft Store"
 
+# A tag builds the MSIX bundle of the GPUI app and submits it to the Store. A
+# pull request that touches the packaging only builds the bundle.
 on:
   push:
     tags:
       - "v*-stable*"
       - "v*-msstore*"
+  pull_request:
+    paths:
+      - "src-gpui/packaging/msstore/**"
+      - ".github/workflows/msstore.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  CARGO_INCREMENTAL: "0"
+  # Bump on purpose, with release.yml.
+  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
-  # Build each architecture in parallel. msixbuild.ps1 consumes each arch's
-  # executable independently, so the two builds have no interdependency and the
-  # slow Rust compile happens concurrently instead of back-to-back.
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x64
-            triple: x86_64-pc-windows-msvc
-            msvcArch: amd64
-          - arch: arm64
-            triple: aarch64-pc-windows-msvc
-            msvcArch: amd64_arm64
-    runs-on: "windows-latest"
-    permissions:
-      contents: read
-      actions: read
+          - os: blacksmith-4vcpu-windows-2025
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
-      - name: Setup bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
-          toolchain: 1.99.0
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - name: Install frontend dependencies
-        run: bun install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-gpui -> target"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-          key: ${{ matrix.arch }}
-      - name: Set up Clang
-        uses: egor-tensin/setup-clang@c806e5e95b4f097c34622c07201b4aac45d8c897 # v2
-        with:
-          version: latest
-      - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-        with:
-          arch: ${{ matrix.msvcArch }}
-
-      - name: Build the app
+      # Without the `updater` feature: the Store updates the app. The
+      # credentials are compiled in, so only this step gets them.
+      - name: Build
         env:
-          # Thin LTO + parallel codegen build far faster than the shipping
-          # profile's fat LTO / codegen-units=1, at a negligible runtime cost
-          # for this I/O-bound app. Every CI build path now uses these same
-          # overrides (see release.yml and validate-desktop.yml); Cargo.toml is
-          # unchanged, so local release builds keep the fully optimized profile.
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-          CARGO_INCREMENTAL: "0"
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN }}
           QUADRANT_API_KEY: ${{ secrets.QUADRANT_API_KEY }}
           QUADRANT_OAUTH2_CLIENT_ID: ${{ secrets.QUADRANT_OAUTH2_CLIENT_ID }}
           QUADRANT_OAUTH2_CLIENT_SECRET: ${{ secrets.QUADRANT_OAUTH2_CLIENT_SECRET }}
+          ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN || (github.event_name == 'pull_request' && 'placeholder' || '') }}
         run: |
-          rustup target add ${{ matrix.triple }}
-          bun tauri build --config src-tauri/tauri.cli.conf.json --config src-tauri/tauri.msstore.conf.json --target ${{ matrix.triple }}
+          cargo build --release --locked
+          cargo build --release --locked -p quadrant-cli
 
-      - name: Upload built executable
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: exe-${{ matrix.arch }}
-          path: src-tauri/target/${{ matrix.triple }}/release/quadrant_next.exe
+          name: ${{ matrix.arch }}
+          path: |
+            src-gpui/target/release/quadrant_next.exe
+            src-gpui/target/release/quadrantmc.exe
           if-no-files-found: error
 
-      # The quadrantmc sidecar scripts/build-cli.ts built during the Tauri build.
-      - name: Upload built CLI
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.arch }}
-          path: src-tauri/binaries/quadrantmc-${{ matrix.triple }}.exe
-          if-no-files-found: error
-
-  # Fan-in: assemble the MSIX bundle from both arch executables and submit it.
   bundle-and-publish:
     needs: build
     permissions:
@@ -97,59 +79,32 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
-          toolchain: 1.99.0
-
-      - name: Setup MSbuild
-        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: Install msixbundle-cli
-        run: cargo install msixbundle-cli
+        run: cargo install --locked msixbundle-cli
 
-      - name: Download built executables
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: exe-*
           path: artifacts
-
-      - name: Download built CLIs
-        uses: actions/download-artifact@v4
-        with:
-          pattern: cli-*
-          path: artifacts
-
-      - name: Stage executables for bundling
-        shell: pwsh
-        run: |
-          $files = @(
-            @{ Src = "artifacts/exe-x64/quadrant_next.exe"; Dest = "src-tauri/target/x86_64-pc-windows-msvc/release/quadrant_next.exe" },
-            @{ Src = "artifacts/exe-arm64/quadrant_next.exe"; Dest = "src-tauri/target/aarch64-pc-windows-msvc/release/quadrant_next.exe" },
-            @{ Src = "artifacts/cli-x64/quadrantmc-x86_64-pc-windows-msvc.exe"; Dest = "src-tauri/binaries/quadrantmc-x86_64-pc-windows-msvc.exe" },
-            @{ Src = "artifacts/cli-arm64/quadrantmc-aarch64-pc-windows-msvc.exe"; Dest = "src-tauri/binaries/quadrantmc-aarch64-pc-windows-msvc.exe" }
-          )
-          foreach ($file in $files) {
-            if (-not (Test-Path -Path $file.Src -PathType Leaf)) {
-              throw "Missing artifact executable: $($file.Src)"
-            }
-            New-Item -ItemType Directory -Path (Split-Path -Parent $file.Dest) -Force | Out-Null
-            Copy-Item -Path $file.Src -Destination $file.Dest -Force
-          }
 
       - name: Build MSIX bundle
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\msixbuild.ps1
+        shell: pwsh
+        run: src-gpui/packaging/msstore/bundle.ps1 -Binaries artifacts -OutDir AppxBundles
 
       - uses: actions/upload-artifact@v4
         with:
           name: quadrant_msstore
           path: "AppxBundles/*"
+          if-no-files-found: error
 
       - name: Upload MS Store bundles to release
         # Releases are only created for -stable tags (see release.yml). A
         # -msstore tag has no matching release, so skip the upload and go
         # straight to the Store submission instead of failing the job.
-        if: endsWith(github.ref_name, '-stable')
+        if: github.event_name == 'push' && endsWith(github.ref_name, '-stable')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
@@ -178,9 +133,11 @@ jobs:
           gh release upload $env:TAG_NAME --clobber @bundlePaths
 
       - name: Configure Microsoft Store CLI
+        if: github.event_name == 'push'
         uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2 # v1.1
 
       - name: Submit package to Microsoft Store
+        if: github.event_name == 'push'
         shell: pwsh
         env:
           AZURE_AD_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}

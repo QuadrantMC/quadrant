@@ -1,0 +1,4 @@
+# The Visual C++ runtime goes into the Windows executables: a clean Windows
+# doesn't have VCRUNTIME140.dll, and no package brings it.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

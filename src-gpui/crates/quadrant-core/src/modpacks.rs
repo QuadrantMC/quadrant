@@ -225,7 +225,7 @@ pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) ->
 
     let encoded = url
         .path_segments()
-        .and_then(|segments| segments.filter(|part| !part.is_empty()).next_back())
+        .and_then(|mut segments| segments.rfind(|part| !part.is_empty()))
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload))?;
     let decoded = urlencoding::decode(encoded)?.into_owned();
     if !is_portable_file_name(&decoded) {

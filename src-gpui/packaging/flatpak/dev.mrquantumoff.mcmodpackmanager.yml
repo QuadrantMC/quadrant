@@ -1,0 +1,49 @@
+# The Flathub manifest. .github/workflows/flatpak.yml fills in the @...@
+# values for a stable release and proposes the result to Flathub, replacing the
+# manifest there: change this template, not Flathub's copy.
+app-id: dev.mrquantumoff.mcmodpackmanager
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: quadrant_next
+rename-desktop-file: quadrant_next.desktop
+rename-icon: quadrant_next
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=network
+  - --device=dri
+  - --filesystem=home
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # The user's cursor theme.
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+
+modules:
+  - name: Quadrant
+    buildsystem: simple
+    sources:
+      - type: file
+        url: https://github.com/@REPO@/raw/@TAG@/dev.mrquantumoff.mcmodpackmanager.metainfo.xml
+        sha256: "@SHA256_METAINFO@"
+      - type: file
+        url: https://github.com/@REPO@/releases/download/@TAG@/Quadrant_@VERSION@_amd64.deb
+        sha256: "@SHA256_AMD64@"
+        only-arches: [x86_64]
+      - type: file
+        url: https://github.com/@REPO@/releases/download/@TAG@/Quadrant_@VERSION@_arm64.deb
+        sha256: "@SHA256_ARM64@"
+        only-arches: [aarch64]
+    build-commands:
+      - ar -x *.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/* -t /app/bin
+      # Flathub updates the app. The window's app id is the Flatpak's here.
+      - desktop-file-edit --set-key=Exec --set-value="quadrant_next --noupdater %U" --set-key=StartupWMClass --set-value=${FLATPAK_ID} usr/share/applications/quadrant_next.desktop
+      - install -Dm644 usr/share/applications/quadrant_next.desktop -t /app/share/applications
+      - cp -r usr/share/icons /app/share
+      # The deb's usr/lib/quadrant stays out: the runtime has those libraries.
+      - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo
