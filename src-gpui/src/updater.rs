@@ -5,6 +5,7 @@
 //! the installed app and quits this one.
 
 use std::{
+    ffi::OsString,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -97,6 +98,8 @@ type ChannelSelect = SelectState<Vec<ChannelItem>>;
 
 pub struct Updater {
     check: Arc<updates::Updater>,
+    /// What the installed release is started with.
+    relaunch_args: Vec<OsString>,
     status: Status,
     work: Task<()>,
     /// Asks for a release again every [`updates::RECHECK_EVERY`], but not
@@ -121,7 +124,8 @@ impl Updater {
     /// Starts checking for updates when this copy is an install that can
     /// replace itself (`bundle`, from [`detect`]), and records where it lives
     /// so a Quadrant-Native left behind can start it. `main` skips it for `--noupdater`.
-    pub fn start(bundle: Option<updates::Bundle>, cx: &mut App) {
+    /// The installed release is started with `relaunch_args`.
+    pub fn start(bundle: Option<updates::Bundle>, relaunch_args: Vec<OsString>, cx: &mut App) {
         let Some(bundle) = bundle else {
             log::info!("Not an installed copy; the updater stays off");
             return;
@@ -141,7 +145,10 @@ impl Updater {
             Ok(())
         });
         let updater = cx.new(|cx| {
-            let mut updater = Self::new(check, Status::Idle);
+            let mut updater = Self {
+                relaunch_args,
+                ..Self::new(check, Status::Idle)
+            };
             updater.load_channel(cx);
             updater.check(cx);
             updater.recheck_on_a_timer(cx);
@@ -153,6 +160,7 @@ impl Updater {
     fn new(check: updates::Updater, status: Status) -> Self {
         Self {
             check: Arc::new(check),
+            relaunch_args: Vec::new(),
             status,
             work: Task::ready(()),
             timer: Task::ready(()),
@@ -349,9 +357,10 @@ impl Updater {
         let job = Backend::global(cx).run(cx, {
             let update = update.clone();
             let released = released.clone();
+            let args = self.relaunch_args.clone();
             move |_| async move {
                 tokio::task::spawn_blocking(move || {
-                    update.install(|| {
+                    update.install(&args, || {
                         if let Some(serving) = serving {
                             serving.release();
                             released.store(true, Ordering::SeqCst);

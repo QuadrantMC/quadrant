@@ -49,25 +49,6 @@ fn recovery(restarted_at: Option<u64>, now: u64) -> Recovery {
     }
 }
 
-/// The arguments the restarted app gets: the same folders and switches, but
-/// not the links, which this run already followed, nor `--autostart`, which
-/// would hide the window the user was using.
-fn restart_args(raw_args: &[OsString]) -> Vec<OsString> {
-    let mut kept = Vec::new();
-    let mut args = raw_args.iter();
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--data-dir" | "--mc-folder" | "--api-url") => {
-                kept.push(arg.clone());
-                kept.extend(args.next().cloned());
-            }
-            Some("--noupdater" | "--debug" | "--log") => kept.push(arg.clone()),
-            _ => {}
-        }
-    }
-    kept
-}
-
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -76,15 +57,14 @@ fn unix_now() -> u64 {
 
 /// Handles a panic on this thread, which must be the one GPUI runs on.
 /// Panics on other threads (a failed tokio task) leave the app running, so
-/// they only get the default report.
+/// they only get the default report. A restart gets `args`.
 pub fn install(
     console: Console,
     data_dir: PathBuf,
-    raw_args: &[OsString],
+    args: Vec<OsString>,
     restarted_at: Option<u64>,
 ) {
     let main_thread = thread::current().id();
-    let args = restart_args(raw_args);
     let default = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         default(info);
@@ -131,10 +111,6 @@ fn restart(args: &[OsString], now: u64) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    fn os(list: &[&str]) -> Vec<OsString> {
-        list.iter().map(OsString::from).collect()
-    }
-
     #[test]
     fn a_crash_restarts_unless_the_last_restart_was_a_minute_ago_or_less() {
         assert_eq!(recovery(None, 1_000), Recovery::Restart);
@@ -142,30 +118,5 @@ mod tests {
         assert_eq!(recovery(Some(1_000), 1_060), Recovery::Restart);
         // A clock that went back counts as soon.
         assert_eq!(recovery(Some(1_000), 900), Recovery::GiveUp);
-    }
-
-    #[test]
-    fn a_restart_keeps_the_folders_and_switches_but_not_links_or_autostart() {
-        let raw = os(&[
-            "--autostart",
-            "--data-dir",
-            "/tmp/sandbox data",
-            "quadrantnext://modpack?code=x",
-            "--noupdater",
-            "--mc-folder",
-            "/tmp/mc",
-            "--log",
-        ]);
-        assert_eq!(
-            restart_args(&raw),
-            os(&[
-                "--data-dir",
-                "/tmp/sandbox data",
-                "--noupdater",
-                "--mc-folder",
-                "/tmp/mc",
-                "--log",
-            ])
-        );
     }
 }

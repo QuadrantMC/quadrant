@@ -7,7 +7,7 @@
 //! registers under a name of its own that starts the same sandbox, so it
 //! never replaces the real app's entry.
 
-use std::path::Path;
+use std::ffi::OsString;
 
 use anyhow::{Context as _, Result};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
@@ -23,20 +23,25 @@ pub struct Autostart {
 impl Global for Autostart {}
 
 impl Autostart {
-    /// `sandbox` is the single-instance key of a `--data-dir` run, with the
-    /// folders it was given.
-    pub fn new(sandbox: Option<(&str, &Path, Option<&Path>)>) -> Result<Self> {
+    /// `sandbox` is the single-instance key of a `--data-dir` run. The login
+    /// item starts the app with `args`.
+    pub fn new(sandbox: Option<&str>, args: &[OsString]) -> Result<Self> {
         let exe = std::env::current_exe().context("couldn't find this program")?;
         // An AppImage runs from a mount that changes every launch.
         let exe = std::env::var_os("APPIMAGE")
             .filter(|_| cfg!(target_os = "linux"))
             .map_or(exe, Into::into);
-        let (name, args) = launch(sandbox);
+        let name = name(sandbox);
         let mut builder = AutoLaunchBuilder::new();
         builder
             .set_app_name(&name)
             .set_app_path(&quote(&exe.to_string_lossy()))
-            .set_args(&args.iter().map(|arg| quote(arg)).collect::<Vec<_>>());
+            .set_args(
+                &args
+                    .iter()
+                    .map(|arg| quote(&arg.to_string_lossy()))
+                    .collect::<Vec<_>>(),
+            );
         #[cfg(windows)]
         builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
         #[cfg(target_os = "macos")]
@@ -102,17 +107,11 @@ impl Autostart {
     }
 }
 
-/// The entry's name and the arguments it starts the app with.
-fn launch(sandbox: Option<(&str, &Path, Option<&Path>)>) -> (String, Vec<String>) {
-    let mut args = vec!["--autostart".to_string()];
-    let Some((key, data_dir, mc_folder)) = sandbox else {
-        return (crate::PRODUCT_NAME.into(), args);
-    };
-    args.extend(["--data-dir".into(), data_dir.display().to_string()]);
-    if let Some(mc_folder) = mc_folder {
-        args.extend(["--mc-folder".into(), mc_folder.display().to_string()]);
+fn name(sandbox: Option<&str>) -> String {
+    match sandbox {
+        Some(key) => format!("{}-{key}", crate::PRODUCT_NAME),
+        None => crate::PRODUCT_NAME.into(),
     }
-    (format!("{}-{key}", crate::PRODUCT_NAME), args)
 }
 
 /// Windows' `Run` value and a desktop file's `Exec` are command lines, which
@@ -131,26 +130,8 @@ mod tests {
 
     #[test]
     fn a_sandbox_registers_beside_the_real_app() {
-        assert_eq!(
-            launch(None),
-            ("Quadrant".into(), vec!["--autostart".into()])
-        );
-        let (name, args) = launch(Some((
-            "abc",
-            Path::new("sand box/data"),
-            Some(Path::new("mc")),
-        )));
-        assert_eq!(name, "Quadrant-abc");
-        assert_eq!(
-            args,
-            [
-                "--autostart",
-                "--data-dir",
-                "sand box/data",
-                "--mc-folder",
-                "mc"
-            ]
-        );
+        assert_eq!(name(None), "Quadrant");
+        assert_eq!(name(Some("abc")), "Quadrant-abc");
     }
 
     #[test]
@@ -168,7 +149,7 @@ mod tests {
     #[test]
     #[ignore = "changes this user's login items"]
     fn registers_and_unregisters() {
-        let autostart = Autostart::new(Some(("test", Path::new("autostart test"), None))).unwrap();
+        let autostart = Autostart::new(Some("test"), &["--autostart".into()]).unwrap();
         autostart.set(true).unwrap();
         let enabled = autostart.is_enabled();
         autostart.set(false).unwrap();

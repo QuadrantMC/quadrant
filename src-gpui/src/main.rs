@@ -227,6 +227,52 @@ impl Args {
         self.mc_folder = self.mc_folder.map(std::path::absolute).transpose()?;
         Ok(self)
     }
+
+    /// The arguments every process this app starts of itself gets.
+    fn relaunch(&self, why: Relaunch) -> Vec<OsString> {
+        // Without `..`, so a new flag doesn't compile until it is decided on.
+        let Self {
+            data_dir,
+            mc_folder,
+            api_url,
+            mode: _,
+            no_updater,
+            debug,
+            autostart: _,
+            urls: _,
+        } = self;
+        let mut args = Vec::new();
+        for (flag, folder) in [("--data-dir", data_dir), ("--mc-folder", mc_folder)] {
+            if let Some(folder) = folder {
+                args.extend([flag.into(), folder.into()]);
+            }
+        }
+        match why {
+            Relaunch::Replace => {
+                if let Some(api_url) = api_url {
+                    args.extend(["--api-url".into(), api_url.into()]);
+                }
+                if *no_updater {
+                    args.push("--noupdater".into());
+                }
+                if *debug {
+                    args.push("--debug".into());
+                }
+            }
+            Relaunch::Login => args.push("--autostart".into()),
+        }
+        args
+    }
+}
+
+/// Why this app starts a process of itself.
+#[derive(Clone, Copy)]
+enum Relaunch {
+    /// A crash or an update: the new process takes over from this one, whose
+    /// user has the window open and has seen the links it was started with.
+    Replace,
+    /// The login item, which starts the app in the tray.
+    Login,
 }
 
 fn is_debug_flag(arg: &OsStr) -> bool {
@@ -434,7 +480,7 @@ impl SingleInstance {
 
 /// `None` when another instance took the launch and this one is done.
 fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> {
-    let args = parse_args(raw_args.clone(), |key| std::env::var_os(key))?.absolute()?;
+    let args = parse_args(raw_args, |key| std::env::var_os(key))?.absolute()?;
     let data_dir = data_folder(args.data_dir.as_deref())?;
     // Before the host starts, so a launch handed on leaves the config alone.
     #[cfg(feature = "updater")]
@@ -459,12 +505,8 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
         log::warn!("Later launches will start instances of their own: {error:#}");
         None
     });
-    let sandbox = args.data_dir.is_some().then_some((
-        key.as_str(),
-        data_dir.as_path(),
-        args.mc_folder.as_deref(),
-    ));
-    let autostart = autostart::Autostart::new(sandbox)
+    let sandbox = args.data_dir.is_some().then_some(key.as_str());
+    let autostart = autostart::Autostart::new(sandbox, &args.relaunch(Relaunch::Login))
         .inspect_err(|error| log::warn!("No launch at login: {error:#}"))
         .ok();
     // Only an installed build on the real data folder rewrites the real
@@ -597,7 +639,7 @@ fn main() -> ExitCode {
     // Before parsing, so a bad argument is reported in the console too.
     let console = console::Console::setup(raw_args.iter().any(|arg| is_debug_flag(arg)));
     let (backend, prefs, themes, args, data_dir, primary, autostart, bundle) =
-        match launch(raw_args.clone(), launched) {
+        match launch(raw_args, launched) {
             Ok(Some(Running {
                 backend,
                 prefs,
@@ -618,7 +660,12 @@ fn main() -> ExitCode {
         };
     let interactive = args.mode == Mode::Interactive;
     if interactive {
-        crash::install(console, data_dir.clone(), &raw_args, restarted_at);
+        crash::install(
+            console,
+            data_dir.clone(),
+            args.relaunch(Relaunch::Replace),
+            restarted_at,
+        );
     }
     // Links from this launch, from later launches and from macOS's open
     // events, in the order they come.
@@ -659,7 +706,7 @@ fn main() -> ExitCode {
         events::forward(cx);
         #[cfg(feature = "updater")]
         if args.mode == Mode::Interactive && !args.no_updater {
-            updater::Updater::start(bundle, cx);
+            updater::Updater::start(bundle, args.relaunch(Relaunch::Replace), cx);
         }
         #[cfg(not(feature = "updater"))]
         let _ = bundle;
@@ -973,6 +1020,64 @@ mod tests {
         assert!(data.is_absolute() && data.ends_with("sandbox/data"));
         assert!(mc.is_absolute() && mc.ends_with("sandbox/mc"));
         assert_eq!(Args::default().absolute().unwrap(), Args::default());
+    }
+
+    #[test]
+    fn a_process_that_takes_over_shows_its_window_and_follows_no_old_link() {
+        let running = parse_args(
+            args(&[
+                "--autostart",
+                "--data-dir",
+                "/tmp/sandbox data",
+                "quadrantnext://modpack?code=x",
+                "--noupdater",
+                "--mc-folder",
+                "/tmp/mc",
+                "--api-url",
+                "http://localhost:8080",
+                "--log",
+            ]),
+            |_| None,
+        )
+        .unwrap();
+        let next = parse_args(running.relaunch(Relaunch::Replace), |_| None).unwrap();
+        assert_eq!(
+            next,
+            Args {
+                autostart: false,
+                urls: Vec::new(),
+                ..running
+            }
+        );
+    }
+
+    #[test]
+    fn the_login_item_starts_the_same_folders_in_the_tray() {
+        let running = parse_args(
+            args(&[
+                "--data-dir",
+                "/tmp/sandbox data",
+                "--mc-folder",
+                "/tmp/mc",
+                "--debug",
+                "modrinth://mod/sodium",
+            ]),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_args(running.relaunch(Relaunch::Login), |_| None).unwrap(),
+            Args {
+                autostart: true,
+                debug: false,
+                urls: Vec::new(),
+                ..running
+            }
+        );
+        assert_eq!(
+            Args::default().relaunch(Relaunch::Login),
+            args(&["--autostart"])
+        );
     }
 
     #[test]
