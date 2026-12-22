@@ -130,6 +130,14 @@ impl Session {
         self.account = Loadable::Ready(Some(info));
         cx.notify();
     }
+
+    /// As if the account couldn't be read.
+    #[cfg(test)]
+    pub fn preview_failed(&mut self, cx: &mut Context<Self>) {
+        self.checking = Reload::default();
+        self.account = Loadable::Failed("offline".into());
+        cx.notify();
+    }
 }
 
 /// Who an account check found, with nobody signed in as `None`.

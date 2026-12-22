@@ -506,7 +506,10 @@ pub struct ModpacksPage {
     /// page is shown.
     folders: Option<Task<()>>,
     session: Entity<Session>,
-    /// The signed-in account's Quadrant Sync packs; `Idle` while signed out.
+    /// The signed-in account, when it has Quadrant Sync. Without one, every
+    /// Sync control is hidden rather than disabled.
+    account: Option<AccountInfo>,
+    /// `account`'s Quadrant Sync packs; `Idle` without one.
     synced: Loadable<cloud::SyncedList>,
     /// Why the last listing of the Sync packs failed. The packs an earlier one
     /// found stay in `synced`.
@@ -617,6 +620,7 @@ impl ModpacksPage {
             listed: None,
             folders: None,
             session,
+            account: None,
             synced: Loadable::Idle,
             sync_failed: None,
             rows_stale: true,
@@ -645,23 +649,28 @@ impl ModpacksPage {
         page
     }
 
-    /// The signed-in account, when it has Quadrant Sync. Without one, every
-    /// Sync control is hidden rather than disabled.
-    fn sync_account(&self, cx: &App) -> Option<AccountInfo> {
-        sync_account(self.session.read(cx).signed_in())
-    }
-
-    /// Reads the account's Quadrant Sync packs, or forgets them once signed out.
+    /// Reads the account's Quadrant Sync packs, or forgets them once it is
+    /// signed out.
     fn load_synced(&mut self, cx: &mut Context<Self>) {
-        // Called for every change to the session, which decides which
-        // Sync packs show.
+        let account = match self.session.read(cx).account() {
+            Loadable::Ready(account) => sync_account(account.as_ref()),
+            // The answer to a check comes back here, and until then the
+            // packs stay.
+            Loadable::Idle | Loadable::Loading => return,
+            // Offline, for example, which signs nobody out.
+            Loadable::Failed(_) => self.account.clone(),
+        };
         self.rows_stale = true;
-        if self.sync_account(cx).is_none() {
+        cx.notify();
+        let id = |account: &Option<AccountInfo>| account.as_ref().map(|account| account.id.clone());
+        if id(&account) != id(&self.account) {
             self.synced = Loadable::Idle;
             self.sync_failed = None;
             self.synced_listing = Reload::default();
             self.open_panels.clear();
-            cx.notify();
+        }
+        self.account = account;
+        if self.account.is_none() {
             return;
         }
         self.synced.reload();
@@ -678,7 +687,6 @@ impl ModpacksPage {
                 cx.notify();
             });
         }));
-        cx.notify();
     }
 
     fn show_synced(&mut self, result: anyhow::Result<Vec<SyncedModpack>>) {
@@ -1617,12 +1625,10 @@ impl ModpacksPage {
         rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
         rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
         if let Loadable::Ready(modpacks) = &self.modpacks {
-            let has_account = self.sync_account(cx).is_some();
             let synced = self.synced_slice();
             let cards = cloud::merge_modpacks(modpacks, synced, &query)
                 .into_iter()
                 .enumerate()
-                .filter(|(_, row)| row.local.is_some() || (row.synced.is_some() && has_account))
                 .map(|(index, row)| ListRow::Card {
                     index,
                     local: row.local.map(|local| place_in(modpacks, local)),
@@ -1696,14 +1702,14 @@ impl ModpacksPage {
                 let Loadable::Ready(modpacks) = &self.modpacks else {
                     return div().into_any_element();
                 };
-                let account = self.sync_account(cx);
+                let account = self.account.as_ref();
                 let synced = match (&self.synced, synced) {
                     (Loadable::Ready(list), Some(place)) => Some(list.get(place)),
                     _ => None,
                 };
-                let card = match (local, synced, &account) {
+                let card = match (local, synced, account) {
                     (Some(local), synced, account) => self
-                        .render_card(index, &modpacks[local], synced, account.as_ref(), cx)
+                        .render_card(index, &modpacks[local], synced, account, cx)
                         .into_any_element(),
                     (None, Some((synced, pack)), Some(account)) => self
                         .render_cloud_card(index, synced, pack, account, cx)

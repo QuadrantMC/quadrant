@@ -1242,6 +1242,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_account_that_cant_be_read_keeps_its_cloud_packs(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+        let session = page.read_with(&cx, |page, _| page.session.clone());
+        session.update(&mut cx, |session, cx| session.preview_failed(cx));
+        crate::test_app::wait_for(&mut cx, "the notice", |cx| {
+            cx.debug_bounds("sync-failed").is_some()
+        });
+        assert!(cx.debug_bounds("cloud-download").is_some());
+        assert!(cx.debug_bounds("delete-synced").is_some(), "its panel");
+
+        // The test account has no token, so a check finds nobody signed in.
+        session.update(&mut cx, |session, cx| session.refresh(cx));
+        crate::test_app::wait_for(&mut cx, "the sign-out", |cx| {
+            cx.debug_bounds("cloud-download").is_none()
+        });
+        assert!(cx.debug_bounds("sync-failed").is_none());
+    }
+
+    #[gpui::test]
     fn pressing_download_twice_asks_once(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
