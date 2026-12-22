@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to build and submit, e.g. v26.8.0-stable
+        description: Tag to build and submit, e.g. v26.8.0-stable, or v26.8.1-msstore for a build without a release
         required: true
         type: string
   pull_request:
@@ -50,6 +50,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag }}
+
+      # A preview would use up the one package the Store takes per
+      # YY.MM.REVISION.
+      - name: Refuse other tags
+        if: inputs.tag && !endsWith(inputs.tag, '-stable') && !endsWith(inputs.tag, '-msstore')
+        run: |
+          echo "::error::Only a -stable or an -msstore tag goes to the Microsoft Store."
+          exit 1
 
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup toolchain install --no-self-update
@@ -110,7 +118,7 @@ jobs:
           path: "AppxBundles/*"
           if-no-files-found: error
 
-      # A tag without a release, for a build only the Store gets, isn't -stable.
+      # An -msstore tag has no release.
       - name: Upload the bundle to the release
         if: endsWith(inputs.tag, '-stable')
         shell: bash
