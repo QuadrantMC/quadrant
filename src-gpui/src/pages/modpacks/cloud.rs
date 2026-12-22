@@ -20,7 +20,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
-    models::{InstalledMod, InstalledModpack, LocalModpack},
+    models::{InstalledModpack, LocalModpack},
 };
 
 use super::{
@@ -157,17 +157,8 @@ pub fn format_sync_date(timestamp: i64) -> String {
         .unwrap_or_default()
 }
 
-/// The manifest a Quadrant Sync record describes, named `name` on disk.
-pub fn installable(synced: &SyncedModpack, name: &str) -> InstalledModpack {
-    InstalledModpack {
-        mod_config_version: "2".into(),
-        quadrant_version: String::new(),
-        name: name.to_string(),
-        version: synced.minecraft_version.clone(),
-        mod_loader: synced.mod_loader,
-        mods: serde_json::from_str::<Vec<InstalledMod>>(&synced.mods).unwrap_or_default(),
-    }
-}
+/// The manifest a Quadrant Sync record describes, or why it can't be read.
+pub type CloudManifest = Result<Rc<InstalledModpack>, SharedString>;
 
 /// The account's Quadrant Sync records, each with the manifest it describes
 /// read once per listing: the cards draw from it every frame, and a pack's
@@ -175,23 +166,40 @@ pub fn installable(synced: &SyncedModpack, name: &str) -> InstalledModpack {
 #[derive(Default)]
 pub struct SyncedList {
     pub records: Vec<SyncedModpack>,
-    packs: Vec<Rc<InstalledModpack>>,
+    packs: Vec<CloudManifest>,
 }
 
 impl SyncedList {
     pub fn new(records: Vec<SyncedModpack>) -> Self {
         let packs = records
             .iter()
-            .map(|synced| Rc::new(installable(synced, &synced.name)))
+            .map(|synced| {
+                synced
+                    .to_installed(&synced.name)
+                    .map(Rc::new)
+                    .map_err(describe)
+            })
             .collect();
         Self { records, packs }
     }
 
     /// The record at `place` in `records` and its manifest, under its cloud
     /// name.
-    pub fn get(&self, place: usize) -> (&SyncedModpack, &Rc<InstalledModpack>) {
+    pub fn get(&self, place: usize) -> (&SyncedModpack, &CloudManifest) {
         (&self.records[place], &self.packs[place])
     }
+}
+
+/// Why a cloud pack can't be installed or shared, when its mod list can't be
+/// read.
+pub(super) fn unreadable_notice(modpack: &CloudManifest) -> Option<impl IntoElement + use<>> {
+    let error = modpack.as_ref().err()?.clone();
+    Some(
+        div()
+            .my_2()
+            .debug_selector(|| "cloud-unreadable".into())
+            .child(theme::warning_box(error)),
+    )
 }
 
 /// Whether `account` may kick `username`: admins may kick anyone but
@@ -395,54 +403,24 @@ impl ModpacksPage {
         &self,
         index: usize,
         synced: &SyncedModpack,
-        modpack: &Rc<InstalledModpack>,
+        modpack: &CloudManifest,
         account: &AccountInfo,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let target = SyncTarget::of(synced);
-        let line = format!(
-            "{} | {} | {} | {}",
-            synced.minecraft_version,
-            synced.mod_loader,
-            t_with("modCount", &[("amount", &modpack.mods.len().to_string())]),
-            t_with(
-                "cloudSyncDate",
-                &[("date", &format_sync_date(synced.last_synced))]
-            ),
-        );
-        let share = {
-            let modpack = modpack.clone();
-            theme::pill_button(
-                ("cloud-share", index),
-                Tone::Primary,
-                t("share"),
-                Some(MdIcon::Share),
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.run(Op::ShareRaw(Box::new((*modpack).clone())), cx)
-            }))
-        };
-        let details = {
-            let modpack = modpack.clone();
-            let target = target.clone();
-            theme::pill_button(
-                ("cloud-details", index),
-                Tone::Neutral,
-                t("details"),
-                Some(MdIcon::Info),
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.show(
-                    View::Shared(Box::new(super::details::SharedPack::new(
-                        (*modpack).clone(),
-                        Some(target.clone()),
-                    ))),
-                    cx,
-                )
-            }))
-        };
+        let mut facts = vec![
+            synced.minecraft_version.clone(),
+            synced.mod_loader.to_string(),
+        ];
+        if let Ok(modpack) = modpack {
+            let count = modpack.mods.len().to_string();
+            facts.push(t_with("modCount", &[("amount", &count)]).to_string());
+        }
+        let date = format_sync_date(synced.last_synced);
+        facts.push(t_with("cloudSyncDate", &[("date", &date)]).to_string());
+        let actions = modpack
+            .as_ref()
+            .ok()
+            .map(|modpack| self.render_cloud_actions(index, synced, modpack, cx));
         v_flex()
             .mx_5()
             .p_4()
@@ -462,24 +440,75 @@ impl ModpacksPage {
                     .child(theme::cloud_badge(t("badgeCloud")))
                     .child(theme::synced_badge(t("badgeSynced"))),
             )
-            .child(div().text_color(theme::palette().text_muted).child(line))
             .child(
-                h_flex()
-                    .my_2()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(self.download_button(
-                        ("cloud-download", index),
-                        t("download"),
-                        modpack.clone(),
-                        &synced.name,
-                        Some(target),
-                        cx,
-                    ))
-                    .child(share)
-                    .child(details),
+                div()
+                    .text_color(theme::palette().text_muted)
+                    .child(facts.join(" | ")),
             )
+            .children(unreadable_notice(modpack))
+            .children(actions)
             .child(self.render_sync_panel(synced, modpack, None, account, cx))
+    }
+
+    /// What can be done with a cloud pack whose mods could be read.
+    fn render_cloud_actions(
+        &self,
+        index: usize,
+        synced: &SyncedModpack,
+        modpack: &Rc<InstalledModpack>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let target = SyncTarget::of(synced);
+        let download = self
+            .download_button(
+                ("cloud-download", index),
+                t("download"),
+                modpack.clone(),
+                &synced.name,
+                Some(target.clone()),
+                cx,
+            )
+            .debug_selector(|| "cloud-download".into());
+        let share = {
+            let modpack = modpack.clone();
+            theme::pill_button(
+                ("cloud-share", index),
+                Tone::Primary,
+                t("share"),
+                Some(MdIcon::Share),
+                cx,
+            )
+            .debug_selector(|| "cloud-share".into())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.run(Op::ShareRaw(Box::new((*modpack).clone())), cx)
+            }))
+        };
+        let details = {
+            let modpack = modpack.clone();
+            theme::pill_button(
+                ("cloud-details", index),
+                Tone::Neutral,
+                t("details"),
+                Some(MdIcon::Info),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.show(
+                    View::Shared(Box::new(super::details::SharedPack::new(
+                        (*modpack).clone(),
+                        Some(target.clone()),
+                    ))),
+                    cx,
+                )
+            }))
+        };
+        h_flex()
+            .my_2()
+            .flex_wrap()
+            .gap_4()
+            .child(download)
+            .child(share)
+            .child(details)
     }
 
     /// The folding Quadrant Sync panel of a card: members, kicking, inviting,
@@ -487,7 +516,7 @@ impl ModpacksPage {
     pub(super) fn render_sync_panel(
         &self,
         synced: &SyncedModpack,
-        modpack: &Rc<InstalledModpack>,
+        modpack: &CloudManifest,
         local_name: Option<&str>,
         account: &AccountInfo,
         cx: &mut Context<Self>,
@@ -575,17 +604,20 @@ impl ModpacksPage {
                     .into_any_element()
             });
             let members: Vec<_> = members.collect();
-            let force_pull = local_name.map(|name| {
-                self.download_button(
-                    element_id("force-pull"),
-                    t("forcePull"),
-                    modpack.clone(),
-                    name,
-                    Some(SyncTarget::of(synced)),
-                    cx,
-                )
-                .flex_1()
-            });
+            let force_pull = local_name
+                .zip(modpack.as_ref().ok())
+                .map(|(name, modpack)| {
+                    self.download_button(
+                        element_id("force-pull"),
+                        t("forcePull"),
+                        modpack.clone(),
+                        name,
+                        Some(SyncTarget::of(synced)),
+                        cx,
+                    )
+                    .flex_1()
+                    .debug_selector(|| "force-pull".into())
+                });
             let delete = {
                 let (id, name) = (id.clone(), synced.name.clone());
                 theme::pill_button(
@@ -814,7 +846,7 @@ mod tests {
     use super::*;
     use quadrant_core::{
         account::quadrant_sync::ModpackOwner,
-        models::{ModLoader, ModSource, SyncInfo},
+        models::{InstalledMod, ModLoader, ModSource, SyncInfo},
     };
 
     fn local(name: &str, id: Option<&str>) -> LocalModpack {
@@ -920,21 +952,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_pack_installs_under_its_local_name() {
-        let pack = installable(&cloud("Cloud", "one", 1), "Local");
-        assert_eq!(pack.name, "Local");
-        assert_eq!(pack.mods.len(), 1);
-        assert_eq!(pack.mod_loader, ModLoader::Forge);
-    }
-
-    #[test]
     fn the_listing_reads_each_pack_once_under_its_cloud_name() {
         let list = SyncedList::new(vec![cloud("One", "one", 1), cloud("Two", "two", 2)]);
         let (record, pack) = list.get(1);
+        let pack = pack.as_ref().unwrap();
         assert_eq!(record.modpack_id, "two");
         assert_eq!(pack.name, "Two");
         assert_eq!(pack.mods.len(), 1);
-        assert!(Rc::ptr_eq(pack, list.get(1).1));
+        assert!(Rc::ptr_eq(pack, list.get(1).1.as_ref().unwrap()));
     }
 
     #[test]
@@ -1161,6 +1186,38 @@ mod tests {
                 let running = format!("{:?}", page.read(cx).running);
                 assert_eq!(running, format!("[{op}]"));
             });
+        }
+    }
+
+    #[gpui::test]
+    fn a_cloud_pack_that_cant_be_read_says_so_and_isnt_offered(cx: &mut gpui::TestAppContext) {
+        let unreadable = |name: &str| SyncedModpack {
+            mods: r#"[
+                {"id":"jei","source":"ModSource.modRinth","downloadUrl":"https://x/jei.jar"},
+                {"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}
+            ]"#
+            .into(),
+            ..cloud(name, "one", 1)
+        };
+        for (synced, offered) in [
+            (cloud("Pack", "one", 1), vec!["force-pull"]),
+            (
+                cloud("Elsewhere", "one", 1),
+                vec!["cloud-download", "cloud-share"],
+            ),
+            (unreadable("Pack"), vec![]),
+            (unreadable("Elsewhere"), vec![]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let name = synced.name.clone();
+            let (_, mut cx) = open_list(Some(synced), dir.path(), cx);
+            let mut shown = |button| cx.debug_bounds(button).is_some();
+            let buttons = ["force-pull", "cloud-download", "cloud-share"];
+            let shown_buttons: Vec<_> = buttons.into_iter().filter(|each| shown(each)).collect();
+            assert_eq!(shown_buttons, offered, "{name}");
+            assert_eq!(shown("cloud-unreadable"), offered.is_empty(), "{name}");
+            // Its members can still delete it.
+            assert!(shown("delete-synced"), "{name}");
         }
     }
 

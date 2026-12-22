@@ -1,9 +1,7 @@
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    account::quadrant_sync::SyncedModpack,
-    error::is_cloud_sync_conflict,
-    models::{InstalledMod, InstalledModpack, LocalModpack, quadrant_version},
+    account::quadrant_sync::SyncedModpack, error::is_cloud_sync_conflict, models::LocalModpack,
 };
 use serde::Serialize;
 
@@ -129,7 +127,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                     .unwrap_or_else(|| synced.name.clone()),
             };
             let last_synced = u64::try_from(synced.last_synced).unwrap_or_default();
-            let modpack = to_installed(synced, name.clone())?;
+            let modpack = synced.to_installed(&name)?;
             confirm_unverifiable_files(ctx, &modpack.mods, yes)?;
             confirm_replace(host, &name, yes)?;
             let _progress = ctx.out.track_progress(host);
@@ -179,8 +177,8 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
         SyncCommand::Share { modpack_id } => {
             ctx.require_api_key()?;
             let synced = synced_modpack(ctx, &modpack_id, false).await?;
-            let name = synced.name.clone();
-            let response = host.share_modpack_raw(to_installed(synced, name)?).await?;
+            let modpack = synced.to_installed(&synced.name)?;
+            let response = host.share_modpack_raw(modpack).await?;
             let url = format!("{SHARE_URL}{}", response.code);
             Report::new(&url, |url| {
                 format!("{url}\n{} uses left", response.uses_left)
@@ -198,19 +196,6 @@ async fn synced_modpack(ctx: &Ctx, modpack_id: &str, show_owners: bool) -> Resul
         .ok_or_else(|| {
             anyhow!("no synced modpack {modpack_id}; `quadrantmc sync list` shows yours")
         })
-}
-
-fn to_installed(synced: SyncedModpack, name: String) -> Result<InstalledModpack> {
-    let mods: Vec<InstalledMod> = serde_json::from_str(&synced.mods)
-        .map_err(|error| anyhow!("the cloud copy's mod list is unreadable: {error}"))?;
-    Ok(InstalledModpack {
-        mod_config_version: "2".to_string(),
-        quadrant_version: quadrant_version(),
-        name,
-        version: synced.minecraft_version,
-        mod_loader: synced.mod_loader,
-        mods,
-    })
 }
 
 /// The local modpack a synced one belongs to (`mergeModpacks.ts`): the one
@@ -281,15 +266,5 @@ mod tests {
     fn a_name_match_never_steals_a_modpack_linked_elsewhere() {
         let locals = [local("Pack", Some("id-9"))];
         assert!(local_copy(&synced("id-1", "Pack"), &locals).is_none());
-    }
-
-    #[test]
-    fn cloud_copies_become_installable_modpacks() {
-        let mut cloud = synced("id-1", "Pack");
-        cloud.mods = r#"[{"id":"sodium","source":"ModSource.modRinth","downloadUrl":"https://x/sodium.jar"}]"#.to_string();
-        let modpack = to_installed(cloud, "Local".to_string()).unwrap();
-        assert_eq!(modpack.name, "Local");
-        assert_eq!(modpack.mods.len(), 1);
-        assert_eq!(modpack.mods[0].id, "sodium");
     }
 }

@@ -1280,10 +1280,10 @@ impl ModpacksPage {
     /// asked about, for screenshots. Nothing is asked of the providers.
     #[cfg(feature = "screenshot")]
     pub fn preview_shared(&mut self, synced: &SyncedModpack, cx: &mut Context<Self>) {
-        let shared = details::SharedPack::new(
-            cloud::installable(synced, &synced.name),
-            Some(SyncTarget::of(synced)),
-        );
+        let Ok(modpack) = synced.to_installed(&synced.name) else {
+            return;
+        };
+        let shared = details::SharedPack::new(modpack, Some(SyncTarget::of(synced)));
         let keys = shared.keys().to_vec();
         ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
         self.show(View::Shared(Box::new(shared)), cx);
@@ -1298,7 +1298,9 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let modpack = cloud::installable(synced, &synced.name);
+        let Ok(modpack) = synced.to_installed(&synced.name) else {
+            return;
+        };
         let review = review::Review::of(&modpack.mods, &Default::default());
         let op = Op::Install {
             modpack: Box::new(modpack),
@@ -1407,7 +1409,7 @@ impl ModpacksPage {
         &self,
         index: usize,
         modpack: &LocalModpack,
-        synced: Option<(&SyncedModpack, &Rc<InstalledModpack>)>,
+        synced: Option<(&SyncedModpack, &cloud::CloudManifest)>,
         account: Option<&AccountInfo>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1563,6 +1565,7 @@ impl ModpacksPage {
             )
             .child(div().text_color(theme::palette().text_muted).child(line))
             .children(unreadable_notice(modpack).map(|notice| div().my_2().child(notice)))
+            .children(synced.and_then(|(_, pack)| cloud::unreadable_notice(pack)))
             .children(self.prism.read(cx).applied_line(&modpack.name))
             .child(
                 h_flex()

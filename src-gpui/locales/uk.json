@@ -192,6 +192,7 @@
   "errorSignedOut": "Ви не увійшли. Увійдіть у Quadrant ID та спробуйте ще раз.",
   "errorBusy": "Quadrant досі зайнятий іншою справою. Дочекайтеся завершення та спробуйте ще раз.",
   "errorCloudSyncNewer": "Хмарна копія цього модпака новіша за ту, що на цьому комп'ютері.",
+  "errorUnreadableCloudModpack": "Quadrant не може прочитати моди в хмарній копії цього модпака. Оновіть Quadrant або синхронізуйте модпак ще раз із комп'ютера, на якому він є.",
   "prismLauncher": "Prism Launcher",
   "prismInstanceSwitchHint": "Буде переключено на {{target}}",
   "prismAppliedTo": "Встановлено в Prism Launcher: {{instances}}",
