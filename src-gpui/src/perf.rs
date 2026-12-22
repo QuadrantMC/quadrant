@@ -16,9 +16,9 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{
-    App, AppContext as _, AsyncApp, Entity, ImageSource, Modifiers, MouseMoveEvent, Pixels,
-    PlatformInput, ScrollDelta, ScrollEvent, SharedString, Size, TouchPhase, Window, WindowHandle,
-    point, px, size,
+    App, AppContext as _, AsyncApp, Entity, Modifiers, MouseMoveEvent, Pixels, PlatformInput,
+    ScrollDelta, ScrollEvent, SharedString, Size, TouchPhase, Window, WindowHandle, point, px,
+    size,
 };
 use gpui_component::{Root, WindowExt as _};
 use serde_json::json;
@@ -26,6 +26,7 @@ use serde_json::json;
 use crate::{
     app::QuadrantApp,
     pages::{ModpacksPage, SearchPage},
+    remote_images,
     route::Route,
     snackbar::{self, SnackbarKind},
 };
@@ -530,8 +531,8 @@ async fn prepare_search(
     update(window, cx, |window, cx| {
         let search = page::<SearchPage>(Route::Search, window, cx);
         search.update(cx, |search, cx| search.set_query(SEARCH_QUERY, window, cx));
-        for url in icons {
-            ImageSource::from(url.clone()).remove_asset(cx);
+        if let Some(images) = remote_images::cache(cx) {
+            images.update(cx, |images, cx| images.forget(icons, window, cx));
         }
     })?;
     wait_for_search(window, cx).await
