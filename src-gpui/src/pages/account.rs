@@ -75,7 +75,12 @@ pub struct AccountPage {
 impl AccountPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let session_changed = cx.observe(&session, |this, _, cx| {
+        let session_changed = cx.observe(&session, |this, session, cx| {
+            // An earlier attempt or a login link can sign in first. The one
+            // still waiting would only time out and report a failure.
+            if session.read(cx).signed_in().is_some() {
+                this.sign_in = SignIn::Idle;
+            }
             this.match_uploads(cx);
             cx.notify();
         });
@@ -178,9 +183,6 @@ impl AccountPage {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.running = None;
-                if matches!(this.sign_in, SignIn::Failed(_)) {
-                    this.sign_in = SignIn::Idle;
-                }
                 if let Err(error) = result {
                     snackbar::show(cx, SnackbarKind::Error, describe(error));
                 }
@@ -619,6 +621,22 @@ mod tests {
         let stray = answer(port, "/favicon.ico").expect("the new sign-in still waits");
         assert!(stray.starts_with("HTTP/1.1 404"), "{stray}");
         assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
+    }
+
+    #[gpui::test]
+    fn a_waiting_sign_in_ends_once_someone_is_signed_in(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_signed_out(dir.path(), cx);
+        page.update(&mut cx, |page, cx| page.sign_in(cx));
+        crate::test_app::wait_for(&mut cx, "the browser", |cx| browser(cx).is_some());
+        // The sign-in before this one got its answer after all.
+        page.update(&mut cx, |page, cx| {
+            page.session.update(cx, |session, cx| {
+                session.preview_signed_in(info("alex@example.com"), cx)
+            });
+        });
+        cx.run_until_parked();
+        assert!(page.read_with(&cx, |page, _| matches!(page.sign_in, SignIn::Idle)));
     }
 
     #[gpui::test]
