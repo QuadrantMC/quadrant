@@ -346,6 +346,25 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
 
+  # The [qdrnt] pacman repository: quadrant-bin, which it takes from the AUR,
+  # and quadrant-preview-bin. Its own workflow finds the new version.
+  update_qdrnt:
+    name: Update the qdrnt repository
+    needs: [prepare, manifest, publish_aur]
+    # publish_aur is skipped for a preview.
+    if: ${{ !cancelled() && github.repository == 'QuadrantMC/quadrant' && needs.manifest.result == 'success' && needs.publish_aur.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.QDRNT_WORKFLOW_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::QDRNT_WORKFLOW_TOKEN isn't set, so the qdrnt repository wasn't updated."
+            exit 0
+          fi
+          gh workflow run repo.yml --repo mrquantumoff/qdrnt-linux
+
   publish_winget:
     name: Publish to WinGet
     needs: [prepare, manifest]

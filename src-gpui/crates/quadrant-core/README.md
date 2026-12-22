@@ -114,7 +114,7 @@ Add the crate as a dependency:
 
 ```toml
 [dependencies]
-quadrant-core = { path = "src-tauri/crates/quadrant-core" }
+quadrant-core = { path = "src-gpui/crates/quadrant-core" }
 serde_json = "1"
 ```
 

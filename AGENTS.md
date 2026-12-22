@@ -38,14 +38,15 @@ src/                     React renderer (shared between browser + Tauri)
     Pages/               One dir per screen: ApplyPage, CurrentModpackPage, SearchPage,
                          ModInstallPage, InstalledContentPage, AccountPage, SettingsPage
   locales/               i18n JSON: en, tr (Turkish), uk (Ukrainian)
-src-gpui/                The GPUI app, which releases ship: its own Cargo workspace with
-                         its own AGENTS.md, path deps on src-tauri/crates
+src-gpui/                The GPUI app, which every release and store package ships: a Cargo
+                         workspace with its own AGENTS.md
+  crates/                The shared Rust crates (see below)
+  packaging/             Flathub, AUR, Microsoft Store and installer files
 src-tauri/               Tauri desktop shell (Rust)
   src/                   Thin Tauri layer: ~56 #[tauri::command]s that delegate into the crates
     lib.rs               App setup + tauri::generate_handler![...] command registration
     tauri_adapter.rs     Implements quadrant-core ports (SettingsStore/SecretStore/EventSink)
     account/ config/ mc_mod/ modpacks/ other/   Command modules
-  crates/                Rust workspace (see below)
   capabilities/ gen/ icons/ tauri.conf.json
 scripts/quadrant-node/   Node app consuming the N-API addon (quadrant-napi)
 .github/workflows/       release.yml, validate-desktop.yml, flatpak.yml, msstore.yml;
@@ -66,11 +67,12 @@ scripts/quadrant-node/   Node app consuming the N-API addon (quadrant-napi)
 ### Navigation
 - **No router.** `App.tsx` holds a `pages: Page[]` array and swaps the active page via `useState`, with its own back/forward history stack. Deep links (mod install, shared modpack codes) mutate this state. Add a screen by adding an entry to the `pages` array.
 
-### Rust workspace (`src-tauri/Cargo.toml`)
-Three crates, layered:
+### Shared crates (`src-gpui/crates`)
+Members of the `src-gpui` workspace, which the Tauri app takes as path dependencies. Layered:
 - **`quadrant-core`** — Tauri-independent backend/domain logic. Owns config, `models`, `events`, `ports` (host-provided interfaces: `SettingsStore`, `SecretStore`, `EventSink`), `modpacks`, `mc_mod` (Modrinth + CurseForge providers, install, cache, fingerprint/identify), `prism` (Prism Launcher instances), `content` (installed resource/shader packs), `account` (id/oauth, sync, share, settings-sync), `rss`, `telemetry`. Does **not** own windows, tray, dialogs, or transport.
-- **`quadrant-host`** — embeds `quadrant-core` and provides concrete host services (e.g. keyring-backed `SecretStore`, event forwarding). Reusable across the Tauri shell, the Node addon and the GPUI app (`src-gpui/`, a path dependency, so a crate change reaches it in the same commit: run its checks too, see `src-gpui/AGENTS.md`). It also owns what the two desktop apps share about each other: `updates` (the `channel` setting, `stable` or `preview`; the retired `gpui-preview` and `gpui-experimental` read as `preview`), `single_instance` (one running app per data folder across both apps) and `app_paths` (each install records its path in `appPaths`). The socket and network parts sit behind the `single-instance` and `updates` features.
+- **`quadrant-host`** — embeds `quadrant-core` and provides concrete host services (e.g. keyring-backed `SecretStore`, event forwarding). Reusable across the Tauri shell, the Node addon and the GPUI app (run its checks after a crate change, see `src-gpui/AGENTS.md`). It also owns what the two desktop apps share about each other: `updates` (the `channel` setting, `stable` or `preview`; the retired `gpui-preview` and `gpui-experimental` read as `preview`), `single_instance` (one running app per data folder across both apps) and `app_paths` (each install records its path in `appPaths`). The socket and network parts sit behind the `single-instance` and `updates` features.
 - **`quadrant-napi`** — Node N-API bindings (`QuadrantHostAddon`) wrapping `quadrant-host`, consumed by `scripts/quadrant-node`.
+- **`quadrant-cli`** — the `quadrantmc` command, which the packages carry beside the app.
 - **`src-tauri/src`** is a thin shell over `quadrant-host`/`quadrant-core`: commands mostly forward arguments. Business logic changes belong in the crates, not here.
 
 ## Build order & gotchas
@@ -83,7 +85,7 @@ Three crates, layered:
 ## Tests
 See **[TESTING.md](TESTING.md)** for the full strategy. Quick reference:
 
-- **Rust**: `#[cfg(test)]` modules live next to the code in `quadrant-core`/`quadrant-host`. Run from `src-tauri/` with placeholder creds:
+- **Rust**: `#[cfg(test)]` modules live next to the code in `quadrant-core`/`quadrant-host`. Run from `src-gpui/` (and `src-tauri/` for the Tauri shell) with placeholder creds:
   `QUADRANT_OAUTH2_CLIENT_ID=dev QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev QUADRANT_API_KEY=dev cargo test --workspace`
   (`quadrant-core` alone compiles credential-free.) DI is via `&impl SettingsStore/SecretStore/EventSink` port params, so tests pass hand-rolled fakes; I/O uses `tempfile`; HTTP uses `httpmock` against the `#[cfg(test)]` `QUADRANT_TEST_*_API_BASE` / runtime `QUADRANT_API_BASE_URL` seams (serialize on the module's test mutex + clear the shared cache).
 - **Frontend**: Vitest + React Testing Library + jsdom. `bun run test` (watch: `bun run test:watch`). Colocated `*.test.ts(x)`. Mock the Tauri boundary at the facade — `vi.mock("./desktop")` / `vi.mock("../../../tools")`; never mock `@tauri-apps/*`. `src/desktop/runtime.ts` exports `__setRuntimeForTests` to reset the memoized adapter.
@@ -97,7 +99,7 @@ When you change something, run the tests for the affected side and add coverage 
 - Animations via `motion` (Framer Motion successor). Icons via `react-icons`. Headless UI via `@headlessui/react`.
 
 ## Versioning
-`YY.MM.REVISION-<channel>` (e.g. `26.6.0-stable`, `27.1.0-preview.8`). A tag is `v` plus the version; `v*-stable*` and `v*-preview*` tags release the GPUI app. Version lives in `src-gpui/Cargo.toml`, `src-tauri/Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`, and the `*.metainfo.xml`/manifest files.
+`YY.MM.REVISION-<channel>` (e.g. `26.6.0-stable`, `27.1.0-preview.8`). A tag is `v` plus the version; `v*-stable*` and `v*-preview*` tags release the GPUI app. The version lives in `src-gpui/Cargo.toml`, with its notes in `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`. The Tauri app no longer ships, so its own version files (`src-tauri/`, `package.json`) stay as they are.
 
 ## Agent skills
 

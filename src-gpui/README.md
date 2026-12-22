@@ -124,7 +124,7 @@ cargo packager --release -f app              # macOS; release.yml signs it and m
 
 If Scoop's NSIS sets `NSISDIR`, unset it for `cargo packager`, or makensis can't find cargo-packager's NSIS plugins.
 
-The icons in `packaging/icons` are Quadrant's (`src-tauri/icons`). `build.rs` embeds `icon.ico` and a version resource in the Windows exe, and gpui's window class loads it for the title bar and the taskbar. The packages are Quadrant's: product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` and Linux package `quadrant`, as the Tauri app's were, so its updater installs this app over it (the same NSIS folder and uninstall entry, a package upgrade, the same `.app`). On Linux the Wayland app id is `quadrant_next`, the name of the packages' desktop file (`packaging/linux/quadrant_next.desktop`) and of the hicolor icons. The Tauri app's deb and rpm named it `Quadrant.desktop`, so an upgrade replaces that menu entry, and a launcher pinned to it needs pinning again. Linux builds need `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config`. Build release packages on the oldest distribution you support: the binary needs at least the glibc it was built with (CI uses Ubuntu 24.04).
+The icons in `packaging/icons` are Quadrant's. `build.rs` embeds `icon.ico` and a version resource in the Windows exe, and gpui's window class loads it for the title bar and the taskbar. The packages are Quadrant's: product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` and Linux package `quadrant`, as the Tauri app's were, so its updater installs this app over it (the same NSIS folder and uninstall entry, a package upgrade, the same `.app`). On Linux the Wayland app id is `quadrant_next`, the name of the packages' desktop file (`packaging/linux/quadrant_next.desktop`) and of the hicolor icons. The Tauri app's deb and rpm named it `Quadrant.desktop`, so an upgrade replaces that menu entry, and a launcher pinned to it needs pinning again. Linux builds need `libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config`. Build release packages on the oldest distribution you support: the binary needs at least the glibc it was built with (CI uses Ubuntu 24.04).
 
 The Tauri app's updater installs these packages with a plain `dpkg -i` or `rpm -U`, which installs no new dependencies. So the deb and the rpm require only what the Tauri app's already did, and carry `libxkbcommon`, `libxkbcommon-x11` and `libxcb-xkb` in `/usr/lib/quadrant`, which `build.rs` puts on the binary's RPATH. Three scripts check the takeover against the Tauri app's real release: `scripts/takeover-linux.sh` (deb, rpm and AppImage, in Docker), `scripts/takeover-windows.ps1` (needs a machine that never had Quadrant) and `scripts/takeover-macos.sh`. `.github/workflows/native-takeover.yml` runs all three, and the Windows self-update test, on pull requests that touch packaging.
 
@@ -132,9 +132,9 @@ The NSIS uninstaller removes the app, its Start menu entry and its uninstall ent
 
 ## Releasing
 
-Versions are `YY.MM.REVISION` with the update channel as the pre-release: `27.1.0-stable`, `27.1.0-preview.8`. Set the version in `Cargo.toml` and in the Tauri app's files (the bundled `quadrantmc` takes `src-tauri/Cargo.toml`'s), add its notes to `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`, commit, and push the tag `v<version>`.
+Versions are `YY.MM.REVISION` with the update channel as the pre-release: `27.1.0-stable`, `27.1.0-preview.8`. Set the version in `Cargo.toml`, which the bundled `quadrantmc` takes too, add its notes to `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`, commit, and push the tag `v<version>`.
 
-The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other channel. It builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one also updates Flathub, the AUR and WinGet. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
+The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other channel. It builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one also updates Flathub (`packaging/flatpak`), the AUR (`packaging/aur`) and WinGet (`.github/winget`), and `msstore.yml` builds the Microsoft Store's bundle (`packaging/msstore`), without the `updater` feature, and submits it. Every release then starts the publishing workflow of [qdrnt-linux](https://github.com/mrquantumoff/qdrnt-linux), whose `[qdrnt]` pacman repository carries `quadrant-bin` and `quadrant-preview-bin`. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
 
 On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
 
@@ -146,6 +146,8 @@ Secrets:
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
 | `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features` |
+| `FLATHUB_GH_TOKEN`, `AUR_SSH_PRIVATE_KEY`, `WINGET_TOKEN`, `MSSTORE_*` | the stores, for stable releases |
+| `QDRNT_WORKFLOW_TOKEN` | starting qdrnt-linux's `repo.yml`: a fine-grained token for that repository with write access to Actions; without it the release skips that step |
 | `RELEASES_REPO_TOKEN` | write access to `RELEASES_REPO`, when that is another repository |
 
 Variables:
@@ -174,16 +176,20 @@ By default the window is off screen: the primary display's work-area size (the c
 
 Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's vsync thread asks for every refresh. `draw` is the app's work, from the start of the tick to an element GPUI paints after everything else: next-frame callbacks, render, layout, prepaint and paint. `frame` adds GPUI rendering the scene and `Present`. `over` counts frames whose draw alone exceeded the budget; that is the verdict off screen. On screen, a frame presented more than 1.5 refresh periods after the one before also counts as dropped, and `missed` counts refreshes that showed no new frame. The scenarios step once per frame through GPUI (scroll-wheel and mouse-move events, navigation, snackbars, dialogs, window resizes) and invalidate only what the change would: a scroll step notifies its page, so the page redraws every refresh, while a snackbar, a dialog or the pointer redraw what they touch. A refresh with nothing new to draw is not a drop. `idle` leaves each page alone for five seconds and counts what it draws anyway. Results go to `perf-log\runs\` (ignored by git): a JSON file per scenario with every frame, and `summary.txt`. Each run also records how many cores other processes used meanwhile (`load` in the summary) and warns above two: frame times rise with background load, so compare runs taken under similar load.
 
-## Developing against a local quadrant checkout
+## The shared crates
 
-`quadrant-host` and `quadrant-core` are path dependencies on `../src-tauri/crates`, the Rust workspace of the Tauri app in this repository. This app keeps its own `Cargo.lock` and `target/`.
+`crates/` holds `quadrant-core`, `quadrant-host`, `quadrant-cli` (`quadrantmc`) and `quadrant-napi`, members of this workspace. The Tauri app in `../src-tauri` takes them as path dependencies.
+
+## Removing the Tauri app
+
+Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the repository's root. `scripts/remove-tauri.sh` deletes them, once a stable release of this app has replaced the Tauri one. `native-validate.yml` runs it before it lints and tests, so they stay deletable. It keeps `public/`'s logos and `Screenshots/`, which released versions, the API and the websites load from the `next` branch.
 
 ## Assets
 
 - `assets/fonts/Inter.ttf` is the desktop app's Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
 - `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them from a quadrant checkout with its dependencies installed.
-- `locales/en.json` is the desktop app's English strings. Copy it again from `quadrant/src/locales/en.json` when the pinned revision moves.
-- `packaging/icons` holds Quadrant's app icons, from `quadrant/src-tauri/icons`.
+- `locales/en.json` is the desktop app's English strings, from `../src/locales/en.json`.
+- `packaging/icons` holds Quadrant's app icons.
 
 ## License
 

@@ -1,13 +1,13 @@
 # AGENTS.md
 
-The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is its own Cargo workspace, with `quadrant-core` and `quadrant-host` as path dependencies on `../src-tauri/crates`, so a change to the shared crates reaches this app in the same commit. Run cargo from `src-gpui/`. The Tauri app beside it is the functional and visual spec: `../src/components/Pages/*` for screens, `../src/tools.ts` for which backend call a UI action makes, `../Screenshots/*.png` and `../.design-sync/conventions.md` for the look.
+The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`, `quadrant-napi`), which the Tauri app takes from here. Nothing in it may depend on `../src`, `../src-tauri` or the root's JavaScript tooling: CI deletes them first (`scripts/remove-tauri.sh`). Run cargo from `src-gpui/`. The Tauri app beside it is the functional and visual spec: `../src/components/Pages/*` for screens, `../src/tools.ts` for which backend call a UI action makes, `../Screenshots/*.png` and `../.design-sync/conventions.md` for the look.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build, test | `cargo build`, `cargo test` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
-| Lint, format | `cargo clippy --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt` |
+| Build, test | `cargo build`, `cargo test --workspace` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
+| Lint, format | `cargo clippy --workspace --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt --all` |
 | Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |

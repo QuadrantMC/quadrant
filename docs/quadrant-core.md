@@ -66,7 +66,7 @@ Examples:
 
 Best for testing, scripting, and operational tasks.
 
-The repository already includes a minimal smoke example under `src-tauri/crates/quadrant-core/examples/smoke.rs`.
+The repository already includes a minimal smoke example under `src-gpui/crates/quadrant-core/examples/smoke.rs`.
 
 ## Current Boundaries
 
