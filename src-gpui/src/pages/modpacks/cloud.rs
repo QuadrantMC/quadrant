@@ -1287,7 +1287,12 @@ mod tests {
         let (page, mut cx) = open_list(None, dir.path(), cx);
         cx.update(|window, cx| {
             window.activate_window();
-            page.update(cx, |page, cx| open(page, window, cx));
+            page.update(cx, |page, cx| {
+                // Loaded, the version is a dropdown that takes the first Enter;
+                // whether it loads in time depends on the network.
+                page.versions = crate::loadable::Loadable::Idle;
+                open(page, window, cx)
+            });
         });
         cx.run_until_parked();
         assert!(asks(&mut cx));
