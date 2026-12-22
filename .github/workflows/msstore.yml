@@ -145,10 +145,9 @@ jobs:
           AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           AZURE_AD_APPLICATION_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
           MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_APP_ID }}
-          # MSSTORE_FLIGHT_ID: ${{ vars.MSSTORE_FLIGHT_ID }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:MSSTORE_PRODUCT_ID)) {
-            throw "Repository variable 'MSSTORE_PRODUCT_ID' must be set to the Microsoft Store product ID."
+            throw "The secret MSSTORE_APP_ID must hold the Microsoft Store product ID."
           }
 
           msstore reconfigure `
@@ -170,53 +169,21 @@ jobs:
           Write-Host "=== Trying to GET product '$env:MSSTORE_PRODUCT_ID' ==="
           msstore apps get $env:MSSTORE_PRODUCT_ID
 
-          $packagePreference = @{
-            ".msixupload" = 0
-            ".appxupload" = 1
-            ".msixbundle" = 2
-            ".appxbundle" = 3
-            ".msix" = 4
-            ".appx" = 5
+          # Beside the bundle are the .msix of each architecture, which it holds.
+          $package = Get-Item AppxBundles/*.msixbundle
+          if (-not $package) {
+            throw "No .msixbundle was found in AppxBundles."
+          }
+          Write-Host "Submitting package to Microsoft Store: $package"
+
+          msstore publish $package.FullName -id $env:MSSTORE_PRODUCT_ID
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "msstore publish failed with exit code $LASTEXITCODE"
           }
 
-          $packageCandidates = Get-ChildItem -Path AppxBundles -File -Recurse | Where-Object {
-            $packagePreference.ContainsKey($_.Extension.ToLowerInvariant())
-          } | Sort-Object @{
-            Expression = {
-              $packagePreference[$_.Extension.ToLowerInvariant()]
-            }
-          }, FullName
+          msstore submission poll $env:MSSTORE_PRODUCT_ID
 
-          if ($packageCandidates.Count -eq 0) {
-            throw "No publishable MS Store package was found in AppxBundles."
-          }
-
-          $packagePath = $packageCandidates[0].FullName
-          Write-Host "Submitting package to Microsoft Store: $packagePath"
-
-          if ([string]::IsNullOrWhiteSpace($env:MSSTORE_FLIGHT_ID)) {
-            msstore publish $packagePath -id $env:MSSTORE_PRODUCT_ID
-
-            if ($LASTEXITCODE -ne 0) {
-              throw "msstore publish failed with exit code $LASTEXITCODE"
-            }
-
-            msstore submission poll $env:MSSTORE_PRODUCT_ID
-
-            if ($LASTEXITCODE -ne 0) {
-              throw "msstore submission poll failed with exit code $LASTEXITCODE"
-            }
-          }
-          else {
-            msstore publish $packagePath -id $env:MSSTORE_PRODUCT_ID --flightId $env:MSSTORE_FLIGHT_ID
-
-            if ($LASTEXITCODE -ne 0) {
-              throw "msstore publish failed with exit code $LASTEXITCODE"
-            }
-
-            msstore flights submission poll $env:MSSTORE_PRODUCT_ID $env:MSSTORE_FLIGHT_ID
-
-            if ($LASTEXITCODE -ne 0) {
-              throw "msstore flights submission poll failed with exit code $LASTEXITCODE"
-            }
+          if ($LASTEXITCODE -ne 0) {
+            throw "msstore submission poll failed with exit code $LASTEXITCODE"
           }

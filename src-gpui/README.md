@@ -148,17 +148,6 @@ Secrets:
 | `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features` |
 | `FLATHUB_GH_TOKEN`, `AUR_SSH_PRIVATE_KEY`, `WINGET_TOKEN`, `MSSTORE_*` | the stores, for stable releases |
 | `QDRNT_WORKFLOW_TOKEN` | starting qdrnt-linux's `repo.yml`: a fine-grained token for that repository with write access to Actions; without it the release skips that step |
-| `RELEASES_REPO_TOKEN` | write access to `RELEASES_REPO`, when that is another repository |
-
-Variables:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `SUBMIT_UPDATES` | unset (QuadrantMC/quadrant always submits) | `true` submits each release to the update server, for RelMan to publish |
-| `RELEASES_REPO` | this repository | optional: another repository whose release carries the downloads |
-| `ASSET_BASE_URL` | `https://github.com/<RELEASES_REPO>/releases/download` | optional: where `latest.json` says the files are, as `<base>/<tag>/<file>` |
-
-This repository is public, so its own release assets serve users and the updater, and `RELEASES_REPO`, `RELEASES_REPO_TOKEN` and `ASSET_BASE_URL` stay unset. They remain for serving the files from somewhere else.
 
 `VERSION_UPDATE_TRIGGER_TOKEN` must hold an update-server API key (product `updater`, scope `update`).
 
