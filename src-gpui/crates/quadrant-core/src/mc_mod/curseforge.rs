@@ -1,6 +1,7 @@
 pub const BASE_URL: &str = "https://api.curseforge.com";
 pub const MINECRAFT_ID: i32 = 432;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -220,6 +221,8 @@ pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
         .await?
         .json()
         .await?;
+    // Every file names its own dependencies, so most come up once per file.
+    let mut seen = HashSet::new();
     let mods_to_get: Vec<String> = res_json["data"]["latestFiles"]
         .as_array()
         .into_iter()
@@ -235,6 +238,7 @@ pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
             }
             None
         })
+        .filter(|id| seen.insert(id.clone()))
         .collect();
 
     let mut mods = Vec::new();
@@ -796,6 +800,58 @@ mod tests {
         get_mod_curseforge(args).await.unwrap();
 
         project.assert_calls(1);
+
+        unsafe {
+            std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
+        }
+        clear_provider_http_cache().await;
+    }
+
+    #[tokio::test]
+    async fn a_dependency_of_several_files_is_listed_once() {
+        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
+        clear_provider_http_cache().await;
+
+        let server = MockServer::start();
+        unsafe {
+            std::env::set_var("QUADRANT_TEST_CURSEFORGE_API_BASE", server.base_url());
+        }
+        let file = |ids: &[u32]| {
+            let dependencies: Vec<_> = ids
+                .iter()
+                .map(|id| json!({ "modId": id, "relationType": 3 }))
+                .collect();
+            json!({ "dependencies": dependencies })
+        };
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/mods/42");
+            then.status(200).json_body(json!({
+                "data": { "latestFiles": [file(&[8, 7]), file(&[7, 8]), file(&[7, 9])] }
+            }));
+        });
+        for id in [7, 8, 9] {
+            server.mock(|when, then| {
+                when.method(GET).path(format!("/v1/mods/{id}"));
+                then.status(200).json_body(json!({
+                    "data": {
+                        "id": id,
+                        "classId": 6,
+                        "name": format!("Library {id}"),
+                        "summary": "",
+                        "downloadCount": 5,
+                        "dateModified": "2024-01-01T00:00:00Z",
+                        "slug": format!("library-{id}"),
+                        "screenshots": [],
+                        "links": { "websiteUrl": "https://example.invalid/mod" },
+                        "logo": { "url": "https://example.invalid/logo.png" }
+                    }
+                }));
+            });
+        }
+
+        let dependencies = get_mod_deps_curseforge("42".into()).await.unwrap();
+        let ids: Vec<_> = dependencies.iter().map(|each| each.id.as_str()).collect();
+        assert_eq!(ids, ["8", "7", "9"]);
 
         unsafe {
             std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
