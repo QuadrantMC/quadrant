@@ -28,8 +28,6 @@ env:
   CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_INCREMENTAL: "0"
   TAURI_CLI: "@tauri-apps/cli@2.11.5"
-  # Bump on purpose, in native-validate.yml too.
-  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   prepare:
@@ -123,9 +121,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
 
       - uses: actions/setup-node@v4
         with:

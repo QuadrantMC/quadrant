@@ -10,7 +10,7 @@ Through 27.1.0-gpui-experimental.8 this app was Quadrant-Native, a separate app 
 
 ## Build and run
 
-Rust 1.100 or newer, edition 2024.
+Rust through [rustup](https://rustup.rs), which installs the version `rust-toolchain.toml` pins, for CI too.
 
 On Linux the app runs on Wayland and X11; both GPUI backends are compiled in, and GPUI picks the session's.
 

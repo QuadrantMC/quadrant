@@ -26,9 +26,6 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   RUSTFLAGS: "-D warnings"
-  # Bump on purpose, in release.yml too: a new compiler's lints must not turn
-  # a build red on their own.
-  RUST_TOOLCHAIN: "1.100.0"
   # CurseForge support compiles the token in. Nothing here calls CurseForge.
   ETERNAL_API_TOKEN: placeholder
 
@@ -52,10 +49,8 @@ jobs:
         shell: bash
         run: bash scripts/remove-tauri.sh
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: clippy, rustfmt
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'

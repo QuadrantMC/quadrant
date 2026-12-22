@@ -30,8 +30,6 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
   CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_INCREMENTAL: "0"
-  # Bump on purpose, with release.yml.
-  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   build:
@@ -53,9 +51,8 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -91,12 +88,12 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
       - name: Install msixbundle-cli
-        run: cargo install --locked msixbundle-cli
+        shell: bash
+        working-directory: src-gpui
+        run: |
+          rustup toolchain install
+          cargo install --locked msixbundle-cli
 
       - uses: actions/download-artifact@v4
         with:
