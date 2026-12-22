@@ -71,8 +71,9 @@ struct Results {
     /// them so a frame doesn't copy each mod.
     shown: Vec<Rc<Mod>>,
     more: More,
-    /// Installed from these results: their download button retires.
-    installed: HashSet<String>,
+    /// Installed from these results, by mod id and the location picked for
+    /// it: their download button retires.
+    installed: HashSet<(String, Option<String>)>,
 }
 
 impl Results {
@@ -648,16 +649,15 @@ impl SearchPage {
             return;
         }
         self.installs.insert(request.id.clone(), None);
-        let id = request.id.clone();
-        let target = request.modpack.clone();
+        let asked = request.clone();
         let task = Backend::global(cx).run(cx, move |host| request.perform(host));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.installs.remove(&id);
+                this.installs.remove(&asked.id);
                 match result {
                     Ok(()) => {
-                        this.retire(id, target);
+                        this.retire(asked);
                         snackbar::show(cx, SnackbarKind::Success, t("downloadSuccess"));
                         this.refresh_modpacks(window, cx);
                     }
@@ -670,20 +670,21 @@ impl SearchPage {
         cx.notify();
     }
 
-    /// Retires the download button of `id`, which went into `target`. Results
-    /// for another target still offer it.
-    fn retire(&mut self, id: String, target: Option<String>) {
-        if self.filters.target == target
+    /// Retires the download button of what `done` installed. Another target
+    /// or location still offers it.
+    fn retire(&mut self, done: InstallRequest) {
+        if self.filters.target == done.modpack
             && let Loadable::Ready(results) = &mut self.results
         {
-            results.installed.insert(id);
+            results.installed.insert((done.id, done.content_location));
         }
     }
 
-    fn card_status(&self, item: &Mod, results: &Results) -> CardStatus {
+    fn card_status(&self, item: &Mod, results: &Results, cx: &App) -> CardStatus {
+        let location = self.install_to.read(cx).selected(cx);
         CardStatus {
             installed: installed_in(item, self.target_modpack()).is_some(),
-            finished: results.installed.contains(&item.id),
+            finished: results.installed.contains(&(item.id.clone(), location)),
             progress: self.installs.get(&item.id).map(|done| done.unwrap_or(0)),
         }
     }
@@ -1516,7 +1517,7 @@ impl SearchPage {
             .iter()
             .skip(page * PAGE_SIZE)
             .take(PAGE_SIZE)
-            .map(|item| (item, self.card_status(item, results)))
+            .map(|item| (item, self.card_status(item, results, cx)))
             .collect();
         let further = page + 1 >= pages && results.more != More::Exhausted;
         let row_keys: Vec<u64> = shown
@@ -2051,8 +2052,11 @@ impl SearchPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::search::logic::tests::result;
-    use quadrant_core::models::ModSource;
+    use crate::pages::search::logic::tests::{modpack, result};
+    use quadrant_core::{
+        content::{ContentLocation, ContentLocationKind},
+        models::ModSource,
+    };
 
     #[test]
     fn results_show_their_lists_in_order_and_again_after_more() {
@@ -2072,32 +2076,63 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_installed_shader_is_offered_again_by_the_next_search(cx: &mut gpui::TestAppContext) {
+    fn an_installed_shader_is_offered_again_elsewhere(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = crate::test_app::open(dir.path(), cx, SearchPage::new);
-        let search = |page: &mut SearchPage, target: &str| {
-            let mut shader = result("Complementary", ModSource::Modrinth, 10, "2026-01-01");
-            shader.mod_type = ModType::ShaderPack;
-            page.filters.target = Some(target.into());
-            page.results = Loadable::Ready(Results::new(vec![vec![shader]], Sort::Downloads));
+        let mut shader = result("Complementary", ModSource::Modrinth, 10, "2026-01-01");
+        shader.mod_type = ModType::ShaderPack;
+        let request = |target: &str, location: Option<&str>| {
+            let target = modpack(target, "1.21.1", ModLoader::Fabric);
+            InstallRequest::into_target(&shader, &target, location.map(str::to_string))
         };
-        let offered = |page: &SearchPage| {
+        let search = |page: &mut SearchPage, target: &str| {
+            page.filters.target = Some(target.into());
+            let lists = vec![vec![shader.clone()]];
+            page.results = Loadable::Ready(Results::new(lists, Sort::Downloads));
+        };
+        let offered = |page: &SearchPage, cx: &App| {
             let Loadable::Ready(results) = &page.results else {
                 unreachable!()
             };
-            !page.card_status(&results.shown[0], results).finished
+            !page.card_status(&results.shown[0], results, cx).finished
         };
-        page.update(&mut cx, |page, _| {
+        page.update_in(&mut cx, |page, window, cx| {
             search(page, "Alpha");
-            assert!(offered(page));
-            page.retire("Complementary-id".into(), Some("Alpha".into()));
-            assert!(!offered(page));
+            assert!(offered(page, cx));
+            page.retire(request("Alpha", None));
+            assert!(!offered(page, cx));
+
+            let mut pick = |page: &SearchPage, location: Option<&str>, cx: &mut Context<_>| {
+                let locations = ["minecraft", "prism:survival"].map(|id| ContentLocation {
+                    id: id.into(),
+                    kind: ContentLocationKind::Minecraft,
+                    name: id.into(),
+                    path: String::new(),
+                    sections: Vec::new(),
+                });
+                let location = location.map(str::to_string);
+                page.install_to.update(cx, |picker, cx| {
+                    picker.set_locations(
+                        locations.into(),
+                        Some("Automatic".into()),
+                        location,
+                        window,
+                        cx,
+                    )
+                });
+            };
+            pick(page, Some("prism:survival"), cx);
+            assert!(offered(page, cx));
+            page.retire(request("Alpha", Some("prism:survival")));
+            assert!(!offered(page, cx));
+            pick(page, None, cx);
+            assert!(!offered(page, cx));
 
             search(page, "Beta");
-            assert!(offered(page));
+            assert!(offered(page, cx));
             // An install into Alpha that ends only now.
-            page.retire("Complementary-id".into(), Some("Alpha".into()));
-            assert!(offered(page));
+            page.retire(request("Alpha", None));
+            assert!(offered(page, cx));
         });
     }
 
