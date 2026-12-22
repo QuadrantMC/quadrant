@@ -137,21 +137,31 @@ template = "packaging/windows/installer.nsi"
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"
 
-# gpui opens libwayland-client, libwayland-egl, libxcb and Vulkan at runtime;
-# ldd only shows libxkbcommon. xdg-open opens links and the sign-in page.
+# gpui opens libwayland-client, libwayland-egl, EGL and Vulkan at runtime, and
+# draws with either of the last two. xdg-open opens links and the sign-in page.
+#
+# Everything here must already be on a machine with the Tauri app: its updater
+# runs a plain `dpkg -i`, which leaves the package broken when a dependency is
+# missing. So Vulkan and xdg-utils, which it may lack, come with an alternative
+# it has; a fresh install gets the first of each. libxkbcommon-x11, which has
+# none, travels in /usr/lib/quadrant (see scripts/stage-sidecars.sh).
 [package.metadata.packager.deb]
 section = "utils"
-depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1", "xdg-utils"]
+depends = ["libxkbcommon0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1 | libegl1", "xdg-utils | libgtk-3-0"]
+files = { "target/sidecars/lib" = "/usr/lib/quadrant" }
 # Also the AppImage's. Its name matches the Wayland app id.
 desktop-template = "packaging/linux/quadrant_next.desktop"
 
 # cargo-packager makes no rpm; `cargo generate-rpm` (cargo-generate-rpm)
 # packs the same files from target/release.
 [package.metadata.generate-rpm]
+# The scanned requirements would name the libraries the package carries.
+auto-req = "no"
 summary = "Manage your mods and modpacks with ease."
 assets = [
   { source = "target/release/quadrant_next", dest = "/usr/bin/quadrant_next", mode = "755" },
   { source = "target/release/quadrantmc", dest = "/usr/bin/quadrantmc", mode = "755" },
+  { source = "target/sidecars/lib/*", dest = "/usr/lib/quadrant/", mode = "644" },
   { source = "packaging/linux/quadrant_next.desktop", dest = "/usr/share/applications/quadrant_next.desktop", mode = "644" },
   { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant_next.png", mode = "644" },
   { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant_next.png", mode = "644" },
@@ -159,11 +169,15 @@ assets = [
   { source = "packaging/icons/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/quadrant_next.png", mode = "644" },
 ]
 
+# As the deb's: only what the Tauri app's rpm already brings, for `rpm -U`.
+# Library names, which every rpm distribution shares.
 [package.metadata.generate-rpm.requires]
-libxkbcommon = "*"
-libxkbcommon-x11 = "*"
-libxcb = "*"
-libwayland-client = "*"
-libwayland-egl = "*"
+"libc.so.6(GLIBC_2.39)(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libwayland-egl.so.1()(64bit)" = "*"
+xkeyboard-config = "*"
+
+[package.metadata.generate-rpm.recommends]
 vulkan-loader = "*"
 xdg-utils = "*"

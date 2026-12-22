@@ -1,4 +1,5 @@
-//! Embeds the Quadrant icon and the version resource in the Windows exe.
+//! Embeds the Quadrant icon and the version resource in the Windows exe, and
+//! lets the Linux binary find the libraries its packages carry.
 //!
 //! gpui links its own resource file with the application manifest, so this
 //! one declares no manifest of its own. gpui's window class loads icon
@@ -9,7 +10,15 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=packaging/icons/icon.ico");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if target_os == "linux" {
+        // The deb and the rpm put the xkbcommon libraries in
+        // /usr/lib/quadrant (see scripts/stage-sidecars.sh). An RPATH, not a
+        // RUNPATH: it also covers what those libraries load themselves.
+        println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN/../lib/quadrant");
+    }
+    if target_os != "windows" {
         return;
     }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
