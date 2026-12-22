@@ -101,7 +101,7 @@ async fn login(ctx: &Ctx, no_browser: bool) -> Result<Report> {
     let result = run_login(ctx, no_browser, &state, &pkce).await;
     // A finished, failed or timed-out sign-in leaves nothing a later link
     // could reuse.
-    forget_sign_in(ctx);
+    forget_sign_in(ctx, &state);
     result
 }
 
@@ -127,11 +127,19 @@ async fn run_login(ctx: &Ctx, no_browser: bool, state: &str, pkce: &Pkce) -> Res
     finish_login(ctx, code, redirect_uri, Some(pkce.verifier.clone())).await
 }
 
-fn forget_sign_in(ctx: &Ctx) {
-    for key in [OAUTH_STATE, OAUTH_VERIFIER] {
-        if let Err(error) = ctx.host.remove_config_value(key) {
-            ctx.out.note(format!("Couldn't clear {key}: {error}"));
+/// Clears what [`login`] stored for the sign-in with this state. One started
+/// since, here or in the app, keeps its own.
+fn forget_sign_in(ctx: &Ctx, state: &str) {
+    let forget = || {
+        if config::get_string(&ctx.host, OAUTH_STATE)?.as_deref() == Some(state) {
+            ctx.host.remove_config_value(OAUTH_STATE)?;
+            ctx.host.remove_config_value(OAUTH_VERIFIER)?;
         }
+        anyhow::Ok(())
+    };
+    if let Err(error) = forget() {
+        ctx.out
+            .note(format!("Couldn't forget the finished sign-in: {error}"));
     }
 }
 
@@ -145,12 +153,12 @@ pub async fn login_from_link(
 ) -> Result<Report> {
     ctx.require_account_build()?;
     let expected = config::get_string(&ctx.host, OAUTH_STATE)?;
-    if state.is_none() || state != expected {
+    let Some(state) = state.filter(|state| Some(state) == expected.as_ref()) else {
         bail!("this sign-in link doesn't belong to the sign-in in progress");
-    }
+    };
     let verifier = config::get_string(&ctx.host, OAUTH_VERIFIER)?;
     // The state is single-use: a link that matched it can't be replayed.
-    forget_sign_in(ctx);
+    forget_sign_in(ctx, &state);
     let code = code.ok_or_else(|| anyhow!("the sign-in link has no code"))?;
     finish_login(ctx, code, redirect_uri, verifier).await
 }
@@ -168,7 +176,10 @@ async fn finish_login(
 
 #[cfg(test)]
 mod tests {
+    use quadrant_host::{QuadrantHost, QuadrantHostOptions};
+
     use super::*;
+    use crate::output::Output;
 
     fn account(email: &str) -> AccountInfo {
         AccountInfo {
@@ -181,6 +192,34 @@ mod tests {
             notifications: Vec::new(),
             can_upload_mods: false,
         }
+    }
+
+    #[test]
+    fn a_finished_sign_in_forgets_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = QuadrantHostOptions::new(dir.path().join("data"), "", "", "");
+        options.mc_folder = Some(dir.path().join("mc"));
+        let ctx = Ctx {
+            host: QuadrantHost::new(options).unwrap(),
+            out: Output {
+                json: false,
+                quiet: true,
+            },
+        };
+        let stored =
+            || [OAUTH_STATE, OAUTH_VERIFIER].map(|key| config::get_string(&ctx.host, key).unwrap());
+        for (key, value) in [(OAUTH_STATE, "newer"), (OAUTH_VERIFIER, "its verifier")] {
+            ctx.host.set_config_value(key, value.into()).unwrap();
+        }
+
+        forget_sign_in(&ctx, "older");
+        assert_eq!(
+            stored(),
+            [Some("newer".to_string()), Some("its verifier".to_string())]
+        );
+
+        forget_sign_in(&ctx, "newer");
+        assert_eq!(stored(), [None, None]);
     }
 
     #[test]
