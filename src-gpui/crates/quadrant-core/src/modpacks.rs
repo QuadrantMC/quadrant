@@ -1389,7 +1389,17 @@ struct StagingDir(PathBuf);
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // A cancelled download's last write still runs on another thread, and
+        // Windows keeps the folder while its file is open.
+        for _ in 0..50 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => return,
+            }
+        }
+        log::warn!("Couldn't remove {}", self.0.display());
     }
 }
 
@@ -2832,6 +2842,28 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".quadrant-install-")
         })
+    }
+
+    #[test]
+    fn a_staging_folder_goes_once_a_cancelled_download_lets_go_of_its_file() {
+        let dir = tempdir().unwrap();
+        let staging = dir.path().join(".quadrant-install-1");
+        std::fs::create_dir(&staging).unwrap();
+        // Opened without sharing deletion, which std's own files allow.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let file = options.open(staging.join("partial.jar")).unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(file);
+        });
+
+        drop(StagingDir(staging.clone()));
+
+        assert!(!staging.exists());
+        writer.join().unwrap();
     }
 
     #[tokio::test]
