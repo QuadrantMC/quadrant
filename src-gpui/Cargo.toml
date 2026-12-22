@@ -1,0 +1,192 @@
+[package]
+name = "quadrant"
+# YY.MM.REVISION with the release channel as the pre-release, like Quadrant.
+# The release tag is `v` plus this version.
+version = "27.1.0-gpui-experimental.8"
+edition = "2024"
+description = "Manage your mods and modpacks with ease."
+authors = ["MrQuantumOFF (Demir Yerli) <me@mrquantumoff.dev>"]
+homepage = "https://usequadrant.dev"
+license = "MPL-2.0"
+publish = false
+
+# Quadrant's binary name from the Tauri app, which login items, the AUR and
+# Flatpak packages and taskbar pins name.
+[[bin]]
+name = "quadrant_next"
+path = "src/main.rs"
+
+[features]
+default = ["curseforge"]
+# Needs ETERNAL_API_TOKEN at compile time, as the desktop app's default build does.
+curseforge = ["quadrant-host/curseforge"]
+# Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+# Adds `--perf <scenario|all>`, which drives the window and records its frame times.
+perf = []
+# The self-updater: follows the shared `channel` setting on Quadrant's update
+# server, updating this app or switching to Quadrant, and installs signed
+# releases. Release CI turns it on; dev builds leave it off.
+updater = ["quadrant-host/updates"]
+# Perf mode plus gpui's profiler, which adds where each run's time went to its
+# JSON. For diagnosis only: the profiler's overhead skews the frame times.
+perf-profile = ["perf", "gpui/profiler"]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+# Already in the tree through gpui; runs the mod catalog's requests side by side.
+futures = "0.3"
+getrandom = "0.4"
+# Already in the tree through gpui; decodes the tray icon.
+image = { version = "0.25", default-features = false, features = ["png"] }
+gpui = "=0.3.0"
+gpui-component = "1.1.0"
+gpui-kit-assets = "1.1.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+log = "0.4"
+# Watches the Minecraft folder while the Apply page is shown.
+notify = "9"
+# The shared backend, from this repository's Rust workspace.
+quadrant-core = { path = "../src-tauri/crates/quadrant-core" }
+# `single-instance`: one running app per data folder, shared with Quadrant.
+quadrant-host = { path = "../src-tauri/crates/quadrant-host", features = ["single-instance"] }
+# Already in the tree through quadrant-core; fetches remote images for `img(url)`.
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
+# Already in the tree through gpui; a type in gpui's platform interface.
+smallvec = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+url = "2"
+# Launch at login, as the desktop app's autostart plugin registers it.
+auto-launch = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+# Already in the tree through gpui. The tray hides and shows the window by
+# its handle, perf mode times frames from the window procedure; `console`
+# attaches a console for --debug and shows fatal errors.
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# The tray icon the window hides into: Windows' notification area and the
+# macOS menu bar.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.27", default-features = false }
+
+# Already in the tree through gpui; draws progress on the dock icon.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBezierPath", "NSColor", "NSControl", "NSDockTile", "NSGraphics", "NSImage", "NSImageView", "NSResponder", "NSView", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "objc2-core-foundation"] }
+
+# A StatusNotifierItem over D-Bus for Linux trays, Wayland included; no GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# Already in the tree through ksni; sends the launcher's progress signal.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+# Already in the tree through gpui; `hideable` passes on the window's handle.
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+# gpui's test window, for tests that draw, resize and scroll real lists.
+gpui = { version = "=0.3.0", features = ["test-support"] }
+tempfile = "3"
+
+[build-dependencies]
+# Already in the tree through gpui; embeds the icon in the Windows exe.
+embed-resource = "3"
+
+# cargo-packager 0.11 (`cargo install cargo-packager --locked`). Build the
+# binary first (`cargo build --release --features updater`), then run
+# `cargo packager --release -f <formats>`. See README, "Packaging".
+[package.metadata.packager]
+product-name = "Quadrant"
+identifier = "dev.mrquantumoff.mcmodpackmanager"
+publisher = "MrQuantumOFF (Demir Yerli)"
+copyright = "Copyright © 2026 MrQuantumOFF (Demir Yerli)"
+category = "Utility"
+long-description = "This is a powerful tool to manage your Minecraft: Java Edition mods. With this app you can easily install mods, resourcepacks, shaders. You can also share your modpacks with your friends, and you can back up your modpacks to the cloud!"
+license-file = "LICENSE"
+icons = [
+  "packaging/icons/32x32.png",
+  "packaging/icons/128x128.png",
+  "packaging/icons/256x256.png",
+  "packaging/icons/512x512.png",
+  "packaging/icons/icon.icns",
+  "packaging/icons/icon.ico",
+]
+binaries = [{ path = "quadrant_next", main = true }]
+# The quadrantmc CLI, beside the app as in the Tauri app's bundles.
+# `scripts/stage-sidecars.sh` builds it into target/sidecars first.
+external-binaries = ["target/sidecars/quadrantmc"]
+
+# The link schemes the desktop app registers (`plugins.deep-link` in its
+# tauri.conf.json): the NSIS setup writes them under HKCU\Software\Classes,
+# the .app's Info.plist lists them as CFBundleURLTypes, and the deb's desktop
+# file gets their x-scheme-handler MIME types.
+[[package.metadata.packager.deep-link-protocols]]
+schemes = ["quadrantnext", "curseforge", "modrinth"]
+
+[[package.metadata.packager.file-associations]]
+extensions = ["modpackconfig.json", "modpackConfig", "quadrantModpack.json"]
+description = "Quadrant Modpack Config File"
+
+[package.metadata.packager.windows]
+allow-downgrades = true
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "packaging/icons/icon.ico"
+languages = ["Ukrainian", "English", "Turkish"]
+# cargo-packager's template with the uninstaller's link-scheme cleanup fixed.
+template = "packaging/windows/installer.nsi"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
+# gpui opens libwayland-client, libwayland-egl, EGL and Vulkan at runtime, and
+# draws with either of the last two. xdg-open opens links and the sign-in page.
+#
+# Everything here must already be on a machine with the Tauri app: its updater
+# runs a plain `dpkg -i`, which leaves the package broken when a dependency is
+# missing. So Vulkan, xdg-utils and ca-certificates, which it may lack, come with
+# an alternative it has; a fresh install gets the first of each.
+# libxkbcommon-x11, which has none, travels in /usr/lib/quadrant (see scripts/stage-sidecars.sh).
+[package.metadata.packager.deb]
+section = "utils"
+depends = ["libxkbcommon0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1 | libegl1", "xdg-utils | libgtk-3-0", "ca-certificates | libgtk-3-0"]
+files = { "target/sidecars/lib" = "/usr/lib/quadrant" }
+# Also the AppImage's. Its name matches the Wayland app id.
+desktop-template = "packaging/linux/quadrant_next.desktop"
+
+# cargo-packager makes no rpm; `cargo generate-rpm` (cargo-generate-rpm)
+# packs the same files from target/release.
+[package.metadata.generate-rpm]
+# The scanned requirements would name the libraries the package carries.
+auto-req = "no"
+summary = "Manage your mods and modpacks with ease."
+assets = [
+  { source = "target/release/quadrant_next", dest = "/usr/bin/quadrant_next", mode = "755" },
+  { source = "target/release/quadrantmc", dest = "/usr/bin/quadrantmc", mode = "755" },
+  { source = "target/sidecars/lib/*", dest = "/usr/lib/quadrant/", mode = "644" },
+  { source = "packaging/linux/quadrant_next.desktop", dest = "/usr/share/applications/quadrant_next.desktop", mode = "644" },
+  { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/quadrant_next.png", mode = "644" },
+  { source = "packaging/icons/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/quadrant_next.png", mode = "644" },
+]
+
+# As the deb's: only what the Tauri app's rpm already brings, for `rpm -U`.
+# Library names, which every rpm distribution shares.
+[package.metadata.generate-rpm.requires]
+"libc.so.6(GLIBC_2.39)(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libwayland-egl.so.1()(64bit)" = "*"
+xkeyboard-config = "*"
+
+[package.metadata.generate-rpm.recommends]
+ca-certificates = "*"
+vulkan-loader = "*"
+xdg-utils = "*"

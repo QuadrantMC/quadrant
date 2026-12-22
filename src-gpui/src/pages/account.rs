@@ -1,0 +1,580 @@
+//! The Account page: Quadrant ID sign-in and the signed-in account, after
+//! `AccountPage` in the desktop app.
+
+use gpui::{
+    App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, relative, rems,
+};
+use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use quadrant_core::account::id::AccountInfo;
+use quadrant_host::QuadrantHost;
+use tokio::sync::oneshot;
+
+use crate::{
+    assets::MdIcon,
+    backend::Backend,
+    i18n::{describe, t, t_with},
+    loadable::Loadable,
+    motion,
+    oauth::{self, Outcome},
+    session::Session,
+    snackbar::{self, SnackbarKind},
+    theme::{self, Tone},
+};
+
+mod uploads;
+
+const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
+const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
+pub const TERMS_URL: &str = "https://usequadrant.dev/terms";
+
+/// A change to the sign-in. At most one runs at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    SignOut,
+}
+
+impl Op {
+    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+        match self {
+            Op::SignOut => host.clear_account_token().await,
+        }
+    }
+}
+
+pub struct AccountPage {
+    session: Entity<Session>,
+    running: Option<Op>,
+    /// Stops the sign-in waiting for the browser, when one is.
+    signing_in: Option<oneshot::Sender<()>>,
+    /// Set while a sign-in sets up its listener, before the browser opens.
+    starting: bool,
+    /// Why the last sign-in failed, shown until the next one starts.
+    login_warning: Option<SharedString>,
+    /// The uploaded mods of the signed-in account.
+    uploads: Option<Entity<uploads::UploadsSection>>,
+    /// Whether the uploaded mods are shown in place of the account.
+    managing_uploads: bool,
+    /// Times the uploaded mods were opened or left since the page was shown.
+    /// Each plays the entrance a page switch does.
+    entrances: usize,
+    _session_changed: Subscription,
+}
+
+impl AccountPage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let session = Session::global(cx);
+        let session_changed = cx.observe(&session, |this, _, cx| {
+            this.match_uploads(cx);
+            cx.notify();
+        });
+        let mut page = Self {
+            session,
+            running: None,
+            signing_in: None,
+            starting: false,
+            login_warning: None,
+            uploads: None,
+            managing_uploads: false,
+            entrances: 0,
+            _session_changed: session_changed,
+        };
+        page.match_uploads(cx);
+        page
+    }
+
+    /// Asks who is signed in again as the page is shown again.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        // The app plays the entrance of a page it shows again.
+        self.entrances = 0;
+        self.session
+            .update(cx, |session, cx| session.revalidate(cx));
+        if let Some(uploads) = &self.uploads {
+            uploads.update(cx, |uploads, cx| uploads.refresh(cx));
+        }
+    }
+
+    /// The uploaded mods, while they are shown in place of the account.
+    fn open_uploads(&self) -> Option<&Entity<uploads::UploadsSection>> {
+        self.uploads.as_ref().filter(|_| self.managing_uploads)
+    }
+
+    pub fn title(&self) -> Option<SharedString> {
+        self.open_uploads().map(|_| t("uploadedModsTitle"))
+    }
+
+    /// Goes back from the uploaded mods to the account; false when already
+    /// there.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.open_uploads().is_some();
+        self.managing_uploads = false;
+        if open {
+            self.entrances += 1;
+            cx.notify();
+        }
+        open
+    }
+
+    fn manage_uploads(&mut self, cx: &mut Context<Self>) {
+        self.managing_uploads = true;
+        self.entrances += 1;
+        if let Some(uploads) = &self.uploads {
+            uploads.update(cx, |uploads, cx| uploads.refresh(cx));
+        }
+        cx.notify();
+    }
+
+    /// Keeps the uploads exactly while someone is signed in. An account that
+    /// may no longer upload can still list and delete its files.
+    fn match_uploads(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let signed_in = match session.account() {
+            Loadable::Ready(account) => account.is_some(),
+            Loadable::Failed(_) => false,
+            // A re-check keeps what is shown until it answers.
+            Loadable::Idle | Loadable::Loading => return,
+        };
+        match (signed_in, &self.uploads) {
+            (true, None) => {
+                let uploads = cx.new(uploads::UploadsSection::new);
+                // Its files decide whether the account offers them.
+                cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
+                self.uploads = Some(uploads);
+            }
+            (false, Some(_)) => {
+                self.uploads = None;
+                self.managing_uploads = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the account offers its uploads: it may make some, or has some
+    /// left from when it could.
+    fn offers_uploads(&self, info: &AccountInfo, cx: &App) -> bool {
+        info.can_upload_mods
+            || self
+                .uploads
+                .as_ref()
+                .is_some_and(|uploads| uploads.read(cx).has_files())
+    }
+
+    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        self.running = Some(op);
+        let task = Backend::global(cx).run(cx, move |host| op.perform(host));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.running = None;
+                this.login_warning = None;
+                if let Err(error) = result {
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
+                }
+                this.session.update(cx, |session, cx| session.refresh(cx));
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Opens the browser at Quadrant ID and waits for its answer. Starting
+    /// again drops the sign-in that was waiting.
+    pub fn sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.starting {
+            return;
+        }
+        if let Some(cancel) = self.signing_in.take() {
+            let _ = cancel.send(());
+        }
+        self.starting = true;
+        self.login_warning = None;
+        let (browser, opened) = oneshot::channel();
+        let (cancel, cancelled) = oneshot::channel();
+        self.signing_in = Some(cancel);
+        let task =
+            Backend::global(cx).run(cx, move |host| oauth::sign_in(host, browser, cancelled));
+        cx.spawn(async move |this, cx| {
+            let url = opened.await;
+            let _ = this.update(cx, |this, cx| {
+                this.starting = false;
+                if let Ok(url) = &url {
+                    cx.open_url(url.as_str());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.starting = false;
+                match result {
+                    Ok(Outcome::Cancelled) => return,
+                    Ok(Outcome::SignedIn) => this.signing_in = None,
+                    Err(error) => {
+                        this.signing_in = None;
+                        this.login_warning = Some(describe(error));
+                        snackbar::show(cx, SnackbarKind::Error, t("accountLoginFailed"));
+                    }
+                }
+                this.session.update(cx, |session, cx| session.refresh(cx));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_checking(&self) -> impl IntoElement {
+        v_flex()
+            .w(relative(0.75))
+            .max_w(rems(56.))
+            .items_center()
+            .px_6()
+            .py_10()
+            .rounded(theme::radius_card())
+            .bg(theme::palette().surface)
+            .child(theme::circular_progress("progress"))
+            .child(
+                div()
+                    .mt_6()
+                    .text_2xl()
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child(t("loadingAccount")),
+            )
+            .child(
+                div()
+                    .mt_4()
+                    .text_lg()
+                    .text_color(theme::palette().text_muted)
+                    .child(t("loadingAccountDetails")),
+            )
+    }
+
+    fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = |label: &str, value: String| {
+            div()
+                .w_full()
+                .my_4()
+                .p_2()
+                .rounded(theme::radius_card())
+                .bg(theme::palette().surface)
+                .text_center()
+                .font_weight(FontWeight::BOLD)
+                .child(format!("{}: {value}", t(label)))
+        };
+        v_flex()
+            .w_full()
+            .px_4()
+            .items_center()
+            .child(
+                div()
+                    .text_2xl()
+                    .text_center()
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child(t_with("hello", &[("name", &info.name)])),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(rems(32.))
+                    .children(
+                        account_lines(info)
+                            .into_iter()
+                            .map(|(label, value)| line(label, value)),
+                    )
+                    .when(self.offers_uploads(info, cx), |this| {
+                        this.child(
+                            theme::block_button(
+                                "manage-uploads",
+                                Tone::Inset,
+                                t("uploadedModsManage"),
+                                Some(MdIcon::CloudUpload),
+                            )
+                            .debug_selector(|| "manage-uploads".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .max_w(rems(42.))
+                    .flex_wrap()
+                    .mt_4()
+                    .gap_4()
+                    .child(
+                        theme::pill_button("sign-out", Tone::Destructive, t("signout"), None, cx)
+                            .flex_1()
+                            .loading(self.running == Some(Op::SignOut))
+                            .disabled(self.running.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Op::SignOut, cx))),
+                    )
+                    .child(
+                        theme::pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
+                            .flex_1()
+                            .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL)),
+                    ),
+            )
+    }
+
+    fn render_signed_out(
+        &self,
+        warning: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .w_full()
+            .max_w(rems(42.))
+            .px_4()
+            .child(
+                div()
+                    .my_4()
+                    .px_4()
+                    .py_2()
+                    .rounded(theme::radius_card())
+                    .bg(theme::palette().surface)
+                    .text_2xl()
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child(t("signIn")),
+            )
+            .when_some(warning, |this, warning| {
+                this.child(div().my_4().child(theme::warning_box(warning)))
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(
+                        theme::pill_button(
+                            "sign-in",
+                            Tone::Primary,
+                            t("signInWithOAuth"),
+                            None,
+                            cx,
+                        )
+                        .flex_1()
+                        .loading(self.starting)
+                        .disabled(self.starting)
+                        .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
+                    )
+                    .child(
+                        theme::block_button("register", Tone::Neutral, t("dontHaveAccount"), None)
+                            .flex_1()
+                            .min_w(rems(16.))
+                            .min_h_10()
+                            .px_4()
+                            .on_click(|_, _, cx| cx.open_url(REGISTER_URL)),
+                    ),
+            )
+            .child(
+                div().mt_4().w_full().child(
+                    theme::block_button(
+                        "privacy",
+                        Tone::Neutral,
+                        t("acceptQuadrantIDTOS"),
+                        Some(MdIcon::OpenInBrowser),
+                    )
+                    .text_lg()
+                    .on_click(|_, _, cx| cx.open_url(TERMS_URL)),
+                ),
+            )
+    }
+}
+
+impl Render for AccountPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.render_content(cx).relative();
+        if self.entrances == 0 {
+            return content.into_any_element();
+        }
+        motion::entering(content, ("account-entrance", self.entrances), false).into_any_element()
+    }
+}
+
+impl AccountPage {
+    fn render_content(&mut self, cx: &mut Context<Self>) -> Div {
+        if let Some(uploads) = self.open_uploads().cloned() {
+            let page = v_flex()
+                .w_full()
+                .px_4()
+                .pt_2()
+                .pb_5()
+                .gap_3()
+                .items_start()
+                .child(
+                    theme::cancel_button("back", t("cancel"), cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.back(cx);
+                        },
+                    )),
+                )
+                .child(uploads);
+            return div().size_full().child(
+                div()
+                    .id("uploads-page")
+                    .debug_selector(|| "uploads-page".into())
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .child(page),
+            );
+        }
+        let body = match self.session.read(cx).account() {
+            Loadable::Idle | Loadable::Loading => None,
+            Loadable::Ready(Some(info)) => Some(Ok(info.clone())),
+            Loadable::Ready(None) => Some(Err(None)),
+            // An account that couldn't be read offers a fresh sign-in, as the
+            // desktop app does, and says what went wrong.
+            Loadable::Failed(error) => Some(Err(Some(error.clone()))),
+        };
+        let body = match body {
+            None => self.render_checking().into_any_element(),
+            Some(Ok(info)) => self.render_signed_in(&info, cx).into_any_element(),
+            Some(Err(unreadable)) => {
+                let warning = self.login_warning.clone().or(unreadable);
+                self.render_signed_out(warning, cx).into_any_element()
+            }
+        };
+        div().size_full().child(
+            div()
+                .id("account-page")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_h_full()
+                        .py_4()
+                        .items_center()
+                        .justify_center()
+                        .child(body),
+                ),
+        )
+    }
+}
+
+/// The account page's lines, by locale key. The API sends an empty email to
+/// a token without the email scope, which the desktop sign-in doesn't ask
+/// for, so that line is left out rather than shown blank.
+fn account_lines(info: &AccountInfo) -> Vec<(&'static str, String)> {
+    let mut lines = Vec::with_capacity(4);
+    if !info.email.is_empty() {
+        lines.push(("email", info.email.clone()));
+    }
+    lines.extend([
+        ("username", info.login.clone()),
+        ("syncLimit", info.quadrant_sync_limit.to_string()),
+        ("shareLimit", info.quadrant_share_limit.to_string()),
+    ]);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(email: &str) -> AccountInfo {
+        AccountInfo {
+            id: String::new(),
+            name: "Alex".into(),
+            email: email.into(),
+            quadrant_sync_limit: 2,
+            quadrant_share_limit: 3,
+            login: "alex".into(),
+            notifications: Vec::new(),
+            can_upload_mods: false,
+        }
+    }
+
+    fn labels(info: &AccountInfo) -> Vec<&'static str> {
+        account_lines(info)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_email_has_no_line() {
+        assert_eq!(labels(&info("")), ["username", "syncLimit", "shareLimit"]);
+        assert_eq!(
+            labels(&info("alex@example.com")),
+            ["email", "username", "syncLimit", "shareLimit"]
+        );
+    }
+
+    #[gpui::test]
+    fn an_account_that_may_no_longer_upload_still_reaches_its_files(cx: &mut gpui::TestAppContext) {
+        for (can_upload_mods, files, offered) in
+            [(false, 1, true), (false, 0, false), (true, 0, true)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx) =
+                crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+            page.update(&mut cx, |page, cx| {
+                let account = AccountInfo {
+                    can_upload_mods,
+                    ..info("")
+                };
+                page.session
+                    .update(cx, |session, cx| session.preview_signed_in(account, cx));
+            });
+            cx.run_until_parked();
+            page.update(&mut cx, |page, cx| {
+                let uploads = page.uploads.as_ref().expect("the uploads are listed");
+                uploads.update(cx, |uploads, cx| {
+                    *uploads = uploads::UploadsSection::with_uploads(files);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            let button = cx.debug_bounds("manage-uploads");
+            assert_eq!(button.is_some(), offered, "{can_upload_mods} {files}");
+            if let Some(button) = button.filter(|_| files > 0) {
+                cx.simulate_click(button.center(), Default::default());
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("uploads-page").is_some());
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn the_last_of_many_uploads_can_be_scrolled_to(cx: &mut gpui::TestAppContext) {
+        use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+        // Learning that nobody is signed in drops the uploads.
+        crate::test_app::wait_for(&mut cx, "the session", |cx| {
+            page.read_with(cx, |page, cx| {
+                !matches!(
+                    page.session.read(cx).account(),
+                    Loadable::Idle | Loadable::Loading
+                )
+            })
+        });
+        page.update(&mut cx, |page, cx| {
+            page.uploads = Some(cx.new(|_| uploads::UploadsSection::with_uploads(20)));
+            page.managing_uploads = true;
+            cx.notify();
+        });
+        let height = px(600.);
+        cx.simulate_resize(size(px(1000.), height));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("upload-19").unwrap().bottom() > height);
+        for _ in 0..30 {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(500.), px(300.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        let last = cx.debug_bounds("upload-19").unwrap();
+        assert!(last.top() > px(0.) && last.bottom() <= height, "{last:?}");
+    }
+}

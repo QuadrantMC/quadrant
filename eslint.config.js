@@ -17,6 +17,7 @@ export default defineConfig([
       ".ds-sync/**",
       "dist/**",
       "ds-bundle/**",
+      "src-gpui/**",
       "src-tauri/target/**",
       "**/*.css",
     ],

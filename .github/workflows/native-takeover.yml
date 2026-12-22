@@ -1,0 +1,114 @@
+name: Check the takeover from the Tauri app
+
+# Installs the packages of src-gpui/ over the Tauri app's last release the way
+# its updater does, on each system, and runs the Windows self-update test.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src-gpui/Cargo.toml"
+      - "src-gpui/build.rs"
+      - "src-gpui/packaging/**"
+      - "src-gpui/scripts/**"
+      - "src-tauri/crates/quadrant-host/src/updates/**"
+      - "src-tauri/windows/**"
+      - ".github/workflows/native-takeover.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.100.0"
+  # CurseForge support compiles the token in. Nothing here calls CurseForge.
+  ETERNAL_API_TOKEN: placeholder
+  # linuxdeploy runs as an AppImage; runners have no FUSE.
+  APPIMAGE_EXTRACT_AND_RUN: "1"
+
+jobs:
+  takeover:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-4vcpu-windows-2025, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-gpui
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config file
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-gpui -> target"
+
+      - name: Install the packagers
+        run: |
+          bash scripts/retry.sh cargo install --locked cargo-packager@0.11.8
+          if [ "$RUNNER_OS" = Linux ]; then
+            bash scripts/retry.sh cargo install --locked cargo-generate-rpm@0.21.1
+          fi
+
+      - name: Build
+        run: |
+          cargo build --release --locked --features updater
+          bash scripts/stage-sidecars.sh
+
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl --proto '=https' --retry 5 --retry-all-errors --location --fail --silent --show-error \
+            -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 0755 "$tools/AppRun-x86_64"
+          bash scripts/retry.sh cargo packager --release -f deb,appimage
+          cargo generate-rpm -s "version = \"$(bash scripts/rpm-version.sh)\"" -s 'release = "1"'
+          mkdir packages
+          cp target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage target/generate-rpm/quadrant-*.rpm packages/
+          bash scripts/takeover-linux.sh packages
+
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/retry.sh cargo packager --release -f app
+          codesign --force --deep --sign - target/release/Quadrant.app
+          tar -czf Quadrant.app.tar.gz -C target/release Quadrant.app
+          bash scripts/takeover-macos.sh Quadrant.app.tar.gz
+
+      - name: Windows
+        if: runner.os == 'Windows'
+        run: |
+          bash scripts/retry.sh cargo packager --release -f nsis
+          pwsh -NoProfile -File scripts/takeover-windows.ps1 -Setup "$(ls target/release/quadrant_next_*_x64-setup.exe)"
+
+      - name: Setup bun
+        if: runner.os == 'Windows'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      # Its own update, with a throwaway key and a local server.
+      - name: Windows self-update
+        if: runner.os == 'Windows'
+        run: |
+          (cd .. && bun install --frozen-lockfile)
+          pwsh -NoProfile -File scripts/update-e2e.ps1
+
+      - name: Show the self-update logs
+        if: failure() && runner.os == 'Windows'
+        run: tail -n 60 "$(cygpath "$TEMP")"/quadrant-native-update-e2e/*.log || true

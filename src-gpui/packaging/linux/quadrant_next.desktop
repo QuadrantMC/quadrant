@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quadrant
+Comment=Manage your mods and modpacks with ease.
+Exec=quadrant_next %U
+Icon=quadrant_next
+Terminal=false
+Categories=Utility;
+Keywords=Minecraft;mods;modpacks;
+StartupWMClass=quadrant_next
+MimeType=x-scheme-handler/quadrantnext;x-scheme-handler/curseforge;x-scheme-handler/modrinth;
