@@ -9,7 +9,7 @@
 !macro QUADRANT_USER_PATH ACTION
   Push $0
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\user-path.ps1" "${QUADRANT_HOOKS_DIR}\user-path.ps1"
+  File "/oname=$PLUGINSDIR\user-path.ps1" "${QUADRANT_HOOKS_DIR}\..\..\src-gpui\packaging\windows\user-path.ps1"
   nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\user-path.ps1" -Action ${ACTION} -Directory "$INSTDIR"'
   Pop $0
   ${If} $0 != 0

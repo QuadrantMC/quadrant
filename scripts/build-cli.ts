@@ -10,7 +10,12 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const tauriDir = join(import.meta.dirname, "..", "src-tauri");
-const manifestPath = join(tauriDir, "Cargo.toml");
+const manifestPath = join(
+  import.meta.dirname,
+  "..",
+  "src-gpui",
+  "Cargo.toml",
+);
 
 function run(command: string, args: string[], capture = false): string {
   const result = spawnSync(command, args, {
@@ -46,8 +51,7 @@ const cargoArgs = [
 if (profile === "release") {
   cargoArgs.push("--release");
 }
-// Without --target, a host build shares target/release with the app build
-// instead of compiling every dependency a second time.
+// Without --target, a host build shares target/release with the GPUI app.
 if (triple !== hostTriple) {
   cargoArgs.push("--target", triple);
 }
