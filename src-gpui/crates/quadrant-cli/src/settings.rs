@@ -70,7 +70,7 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
             } else {
                 config::parse_value(&key, &value, host.get_config_value(&key)?.as_ref())
             };
-            config::set(host, &key, value.clone())?;
+            host.set_config_value(&key, value.clone())?;
             if key == COLLECT_USER_DATA {
                 // Settings.tsx sends or withdraws telemetry the moment the
                 // toggle flips, not on the next launch.
@@ -86,7 +86,7 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
             )))
         }
         SettingsCommand::Unset { key } => {
-            config::unset(host, &key)?;
+            host.remove_config_value(&key)?;
             Ok(Report::message(format!("Removed {key}.")))
         }
         SettingsCommand::McFolder { path, reset } => {
@@ -99,7 +99,7 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
                 path.as_deref().map(folder_setting).transpose()?
             };
             if let Some(folder) = new_folder {
-                config::set(host, "mcFolder", folder_value(&folder))?;
+                host.set_config_value("mcFolder", folder_value(&folder))?;
             }
             let folder = host.get_minecraft_folder()?;
             Report::new(&folder, |folder| folder.display().to_string())

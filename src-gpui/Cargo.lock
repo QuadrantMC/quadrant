@@ -6209,6 +6209,7 @@ dependencies = [
  "anyhow",
  "apple-native-keyring-store",
  "base64 0.22.1",
+ "chrono",
  "colog",
  "dbus-secret-service-keyring-store",
  "dirs 7.0.0",

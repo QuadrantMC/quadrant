@@ -166,6 +166,7 @@ Host note:
 - if you want to stay compatible with existing Quadrant data, keep these keys unchanged
 - `ensure_default_app_config` is the expected bootstrap step before calling other services
 - `quadrant-host` exposes `get_config_value`, `set_config_value` and `remove_config_value` (`key`). Clearing a key goes through `remove_config_value`, which drops it from the store so a later read falls back to the default; storing a JSON `null` instead leaves a value behind, and readers such as `prismLauncherFolder` only tolerate that for configs older versions wrote
+- `set_config_value` and `remove_config_value` move `lastSettingsUpdated` when the key is a synced setting other than `lastPage` and `lastPageName`, in the same write. A frontend doesn't have to do it, and what core stores itself (defaults, a pulled cloud copy) leaves it alone
 
 ## `models`
 

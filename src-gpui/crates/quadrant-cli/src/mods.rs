@@ -514,31 +514,22 @@ fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack])
         .as_ref()
         .and_then(|name| modpacks.iter().find(|modpack| &modpack.name == name))
     {
-        config::set(
-            &ctx.host,
-            LAST_USED_VERSION,
-            Value::String(picked.version.clone()),
-        )?;
-        config::set(
-            &ctx.host,
+        ctx.host
+            .set_config_value(LAST_USED_VERSION, Value::String(picked.version.clone()))?;
+        ctx.host.set_config_value(
             LAST_USED_LOADER,
             Value::String(picked.mod_loader.to_string()),
         )?;
-        config::set(
-            &ctx.host,
-            LAST_USED_MODPACK,
-            Value::String(picked.name.clone()),
-        )?;
+        ctx.host
+            .set_config_value(LAST_USED_MODPACK, Value::String(picked.name.clone()))?;
     }
     if let Some(version) = &request.version {
-        config::set(&ctx.host, LAST_USED_VERSION, Value::String(version.clone()))?;
+        ctx.host
+            .set_config_value(LAST_USED_VERSION, Value::String(version.clone()))?;
     }
     if let Some(loader) = request.loader {
-        config::set(
-            &ctx.host,
-            LAST_USED_LOADER,
-            Value::String(loader.to_string()),
-        )?;
+        ctx.host
+            .set_config_value(LAST_USED_LOADER, Value::String(loader.to_string()))?;
     }
     Ok(())
 }

@@ -12,6 +12,7 @@ pub mod single_instance;
 pub mod updates;
 
 use anyhow::{Context, anyhow};
+use chrono::{SecondsFormat, Utc};
 use futures::StreamExt;
 use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
@@ -27,7 +28,7 @@ use quadrant_core::{
             self, ModUploads, UnknownModFiles, UploadOutcome, delete_mod_upload, get_mod_uploads,
             list_unknown_mods, upload_unknown_mod,
         },
-        quadrant_settings_sync::{self, SettingsPull},
+        quadrant_settings_sync::{self, SYNCED_KEYS, SettingsPull},
         quadrant_share::{
             QuadrantShareSubmissionResponse, get_quadrant_share_modpack, share_modpack_raw,
         },
@@ -86,6 +87,7 @@ pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &Path) -> ContentLocation;
 
+const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
 const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
@@ -311,12 +313,18 @@ impl JsonFileStore {
         self.reload(cached)
     }
 
-    fn delete_key(&self, key: &str) -> Result<()> {
+    fn edit(&self, change: impl FnOnce(&mut HashMap<String, Value>)) -> Result<()> {
         let mut cached = self.lock_cached()?;
         let _lock = self.lock_file()?;
         self.reload(&mut cached)?;
-        cached.values.remove(key);
+        change(&mut cached.values);
         self.persist(&mut cached)
+    }
+
+    fn delete_key(&self, key: &str) -> Result<()> {
+        self.edit(|values| {
+            values.remove(key);
+        })
     }
 
     fn persist(&self, cached: &mut CachedValues) -> Result<()> {
@@ -337,11 +345,9 @@ impl SettingsStore for JsonFileStore {
     }
 
     fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        cached.values.insert(key.to_string(), value);
-        self.persist(&mut cached)
+        self.edit(|values| {
+            values.insert(key.to_string(), value);
+        })
     }
 
     fn entries(&self) -> Result<Vec<(String, Value)>> {
@@ -352,6 +358,16 @@ impl SettingsStore for JsonFileStore {
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect())
+    }
+}
+
+/// Marks the settings as just edited, if `key` is a synced one. The page
+/// someone is on is synced too, but moving between pages is no edit, and
+/// counting it as one would push this machine's settings over another's.
+fn move_settings_clock(values: &mut HashMap<String, Value>, key: &str) {
+    if SYNCED_KEYS.contains(&key) && !matches!(key, "lastPage" | "lastPageName") {
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        values.insert(LAST_SETTINGS_UPDATED_KEY.to_string(), Value::String(now));
     }
 }
 
@@ -614,14 +630,25 @@ impl QuadrantHost {
         self.inner.config_store.get_value(key)
     }
 
+    /// Stores a config value for the person using Quadrant. Editing a synced
+    /// setting also moves the settings clock, so settings sync takes the local
+    /// copy as the newest. What Quadrant stores by itself, such as defaults or
+    /// a pulled cloud copy, goes through the store and leaves the clock alone.
     pub fn set_config_value(&self, key: &str, value: Value) -> Result<()> {
-        self.inner.config_store.set_value(key, value)
+        self.inner.config_store.edit(|values| {
+            values.insert(key.to_string(), value);
+            move_settings_clock(values, key);
+        })
     }
 
     /// Drops a config key entirely, so a later read falls back to the default
-    /// rather than seeing a stored `null`.
+    /// rather than seeing a stored `null`. Moves the settings clock as
+    /// [`Self::set_config_value`] does.
     pub fn remove_config_value(&self, key: &str) -> Result<()> {
-        self.inner.config_store.delete_key(key)
+        self.inner.config_store.edit(|values| {
+            values.remove(key);
+            move_settings_clock(values, key);
+        })
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
@@ -3648,6 +3675,79 @@ mod tests {
         let options =
             QuadrantHostOptions::new(PathBuf::from("C:/quadrant"), "client", "secret", "api-key");
         assert_eq!(options.keyring_service_name, KEYRING_SERVICE);
+    }
+
+    /// The settings clock after `edit`, or `None` when the edit left it alone.
+    fn clock_after(host: &QuadrantHost, edit: impl FnOnce(&QuadrantHost)) -> Option<String> {
+        const UNTOUCHED: &str = "2001-02-03T04:05:06.789Z";
+        host.set_config_value("lastSettingsUpdated", json!(UNTOUCHED))
+            .unwrap();
+        edit(host);
+        let clock = host.get_config_value("lastSettingsUpdated").unwrap();
+        let clock = clock.unwrap().as_str().unwrap().to_string();
+        (clock != UNTOUCHED).then_some(clock)
+    }
+
+    #[test]
+    fn editing_a_synced_setting_moves_the_settings_clock() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        let set = clock_after(&host, |host| {
+            host.set_config_value("silentNews", json!(true)).unwrap();
+        });
+        let removed = clock_after(&host, |host| {
+            host.remove_config_value("silentNews").unwrap();
+        });
+
+        for clock in [set, removed] {
+            let clock = clock.expect("the edit moves the clock");
+            assert!(clock.starts_with("20") && clock.ends_with('Z'), "{clock}");
+            assert_eq!(clock.len(), "2001-02-03T04:05:06.789Z".len(), "{clock}");
+        }
+        assert_eq!(host.get_config_value("silentNews").unwrap(), None);
+    }
+
+    #[test]
+    fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        for key in [
+            "lastPage",
+            "lastPageName",
+            "oauthState",
+            "oauthVerifier",
+            "mcFolder",
+            "prismLauncherFolder",
+            "lastUsedModpack",
+            "channel",
+        ] {
+            let set = clock_after(&host, |host| {
+                host.set_config_value(key, json!("value")).unwrap();
+            });
+            let removed = clock_after(&host, |host| host.remove_config_value(key).unwrap());
+            assert_eq!((set, removed), (None, None), "{key}");
+        }
+
+        let defaults = clock_after(&host, |host| {
+            host.inner.config_store.delete_key("silentNews").unwrap();
+            host.init_config().unwrap();
+            assert_eq!(
+                host.get_config_value("silentNews").unwrap(),
+                Some(json!(false))
+            );
+        });
+        assert_eq!(defaults, None);
+
+        let cursor = clock_after(&host, |host| {
+            host.persist_notification_cursor(&NotificationCursor {
+                created_at: Some("2026-12-01T00:00:00Z".to_string()),
+                notification_id: Some("last".to_string()),
+            })
+            .unwrap();
+        });
+        assert_eq!(cursor, None);
     }
 
     #[test]

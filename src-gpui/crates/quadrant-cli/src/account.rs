@@ -94,12 +94,10 @@ async fn login(ctx: &Ctx, no_browser: bool) -> Result<Report> {
     ctx.require_account_build()?;
     let state = oauth::new_state()?;
     let pkce = Pkce::generate()?;
-    config::set(&ctx.host, OAUTH_STATE, Value::String(state.clone()))?;
-    config::set(
-        &ctx.host,
-        OAUTH_VERIFIER,
-        Value::String(pkce.verifier.clone()),
-    )?;
+    ctx.host
+        .set_config_value(OAUTH_STATE, Value::String(state.clone()))?;
+    ctx.host
+        .set_config_value(OAUTH_VERIFIER, Value::String(pkce.verifier.clone()))?;
     let result = run_login(ctx, no_browser, &state, &pkce).await;
     // A finished, failed or timed-out sign-in leaves nothing a later link
     // could reuse.
@@ -131,7 +129,7 @@ async fn run_login(ctx: &Ctx, no_browser: bool, state: &str, pkce: &Pkce) -> Res
 
 fn forget_sign_in(ctx: &Ctx) {
     for key in [OAUTH_STATE, OAUTH_VERIFIER] {
-        if let Err(error) = config::unset(&ctx.host, key) {
+        if let Err(error) = ctx.host.remove_config_value(key) {
             ctx.out.note(format!("Couldn't clear {key}: {error}"));
         }
     }
