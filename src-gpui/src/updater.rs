@@ -1,10 +1,8 @@
-//! The self-updater (feature `updater`), after the desktop app's. The
-//! `channel` setting, shared with the desktop app, names an app as well as a
-//! release line (quadrant-host's `updates`): on a Quadrant-Native channel it
-//! downloads this app's newest release; on a Quadrant channel it downloads
-//! Quadrant's, to switch to it. Either is checked against its minisign
-//! signature in the background, and the title bar then offers to install
-//! it, which starts the installed app and quits this one.
+//! The self-updater (feature `updater`), after the desktop app's: it
+//! downloads the newest release on the `channel` setting's channel
+//! (quadrant-host's `updates`), checks it against its minisign signature in
+//! the background, and the title bar then offers to install it, which starts
+//! the installed app and quits this one.
 
 use std::{
     sync::{
@@ -26,12 +24,12 @@ use gpui_component::{
 };
 use quadrant_host::{
     app_paths,
-    updates::{self, App as AppKind, Channel, Update},
+    updates::{self, Channel, Update},
 };
 use tokio::sync::watch;
 
 use crate::{
-    RUNNING, SingleInstance,
+    SingleInstance,
     assets::MdIcon,
     backend::Backend,
     config,
@@ -56,7 +54,7 @@ pub enum Status {
     /// Downloading, `0.0..=1.0` done.
     Downloading(f32),
     Ready(Arc<Update>),
-    Installing(Arc<Update>),
+    Installing,
 }
 
 impl Status {
@@ -69,7 +67,7 @@ impl Status {
     /// Whether a changed channel starts the check over. An install under way
     /// can't be taken back.
     fn restarts_on_channel_change(&self) -> bool {
-        !matches!(self, Self::Installing(_))
+        !matches!(self, Self::Installing)
     }
 }
 
@@ -87,7 +85,7 @@ impl SelectItem for ChannelItem {
     type Value = Channel;
 
     fn title(&self) -> SharedString {
-        t(self.0.label_key())
+        t(self.0.as_str())
     }
 
     fn value(&self) -> &Channel {
@@ -122,7 +120,7 @@ impl Global for GlobalUpdater {}
 impl Updater {
     /// Starts checking for updates when this copy is an install that can
     /// replace itself (`bundle`, from [`detect`]), and records where it lives
-    /// so Quadrant can start it. `main` skips it for `--noupdater`.
+    /// so a Quadrant-Native left behind can start it. `main` skips it for `--noupdater`.
     pub fn start(bundle: Option<updates::Bundle>, cx: &mut App) {
         let Some(bundle) = bundle else {
             log::info!("Not an installed copy; the updater stays off");
@@ -138,7 +136,7 @@ impl Updater {
         };
         Backend::global(cx).run_logged(cx, "record the running app", |host| async move {
             if let Some(path) = app_paths::current_executable() {
-                app_paths::record(&host, RUNNING, &path)?;
+                app_paths::record(&host, &path)?;
             }
             Ok(())
         });
@@ -176,11 +174,10 @@ impl Updater {
         &self.status
     }
 
-    /// Looks for a release on the channel in the settings, of this app or
-    /// of the one the channel switches to, and downloads it. Does nothing
+    /// Looks for a release on the channel in the settings and downloads it. Does nothing
     /// while a download or an install is under way.
     pub fn check(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.status, Status::Downloading(_) | Status::Installing(_)) {
+        if matches!(self.status, Status::Downloading(_) | Status::Installing) {
             return;
         }
         self.start_check(cx);
@@ -341,9 +338,9 @@ impl Updater {
             return;
         };
         let update = update.clone();
-        self.status = Status::Installing(update.clone());
+        self.status = Status::Installing;
         cx.notify();
-        log::info!("Installing {} {}", update.app.name(), update.version);
+        log::info!("Installing Quadrant {}", update.version);
         // The installed app claims the single instance socket as it starts.
         let serving = cx
             .try_global::<SingleInstance>()
@@ -386,23 +383,22 @@ impl Updater {
     #[cfg(feature = "screenshot")]
     pub fn preview(status: Status, cx: &mut App) {
         let updater = cx.new(|_| Self {
-            channel: Some(Channel::GpuiPreview),
+            channel: Some(Channel::Preview),
             ..Self::new(check_for(updates::Bundle::Nsis), status)
         });
         cx.set_global(GlobalUpdater(updater));
     }
 
-    /// A ready release of `app`, for screenshots.
+    /// A ready release, for screenshots.
     #[cfg(feature = "screenshot")]
-    pub fn preview_update(app: AppKind, version: &str) -> Arc<Update> {
-        Arc::new(Update::preview(app, RUNNING, version))
+    pub fn preview_update(version: &str) -> Arc<Update> {
+        Arc::new(Update::preview(version))
     }
 }
 
 /// Checks against Quadrant's update server for this copy.
 fn check_for(bundle: updates::Bundle) -> updates::Updater {
     updates::Updater {
-        running: RUNNING,
         current_version: env!("CARGO_PKG_VERSION").to_string(),
         bundle,
         server: updates::API_BASE.to_string(),
@@ -412,19 +408,8 @@ fn check_for(bundle: updates::Bundle) -> updates::Updater {
     }
 }
 
-/// The ready button's label: an update of this app, or the app it switches
-/// to.
-fn install_label(update: &Update) -> SharedString {
-    match update.switches_to() {
-        None => t("appUpdate"),
-        Some(AppKind::Quadrant) => t("switchToQuadrant"),
-        Some(AppKind::QuadrantNative) => t("switchToQuadrantNative"),
-    }
-}
-
 /// The title bar's update button, as in the desktop app: the download's
-/// progress, then "Install an update" (or "Switch to Quadrant") once it is
-/// ready.
+/// progress, then "Install an update" once it is ready.
 pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
     let updater = Updater::global(cx)?;
     let button = match updater.read(cx).status() {
@@ -436,14 +421,15 @@ pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
             None,
             cx,
         ),
-        Status::Installing(update) => ready_button(install_label(update), cx).loading(true),
-        Status::Ready(update) => ready_button(install_label(update), cx)
+        Status::Installing => ready_button(cx).loading(true),
+        Status::Ready(_) => ready_button(cx)
             .on_click(move |_, _, cx| updater.update(cx, |updater, cx| updater.install(cx))),
     };
     Some(button.into_any_element())
 }
 
-fn ready_button(label: SharedString, cx: &App) -> Button {
+fn ready_button(cx: &App) -> Button {
+    let label = t("appUpdate");
     theme::pill_button(
         "app-update",
         Tone::Positive,
@@ -483,7 +469,7 @@ mod tests {
     use super::*;
 
     fn update() -> Arc<Update> {
-        Arc::new(Update::preview(AppKind::Quadrant, RUNNING, "26.12.0"))
+        Arc::new(Update::preview("26.12.0"))
     }
 
     #[test]
@@ -491,7 +477,7 @@ mod tests {
         assert!(Status::Idle.rechecks());
         assert!(!Status::Downloading(0.5).rechecks());
         assert!(!Status::Ready(update()).rechecks());
-        assert!(!Status::Installing(update()).rechecks());
+        assert!(!Status::Installing.rechecks());
     }
 
     #[test]
@@ -499,7 +485,7 @@ mod tests {
         assert!(Status::Idle.restarts_on_channel_change());
         assert!(Status::Downloading(0.4).restarts_on_channel_change());
         assert!(Status::Ready(update()).restarts_on_channel_change());
-        assert!(!Status::Installing(update()).restarts_on_channel_change());
+        assert!(!Status::Installing.restarts_on_channel_change());
     }
 
     /// Serves a newer release whose installer breaks off half way, and counts

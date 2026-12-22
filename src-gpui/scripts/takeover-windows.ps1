@@ -54,7 +54,9 @@ Check ((Test-Path "$installDir\_up_") -and (Test-Path $startMenu) -and (Test-Pat
 Remove-Item $desktop
 
 $new = (Get-Item $Setup).VersionInfo.ProductVersion.Trim()
-Start-Process $Setup -ArgumentList "/P", "/R", "/UPDATE", "/ARGS" -Wait
+# Not -Wait: that also waits for the app the setup starts, which keeps running.
+$update = Start-Process $Setup -ArgumentList "/P", "/R", "/UPDATE", "/ARGS" -PassThru
+WaitFor { $update.HasExited } "the setup"
 Check ((Get-Item $exe).VersionInfo.ProductVersion.Trim() -eq $new) "the installed exe is $new"
 Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $new) "the uninstall entry says $new"
 Check (Test-Path "$installDir\quadrantmc.exe") "quadrantmc is beside it"

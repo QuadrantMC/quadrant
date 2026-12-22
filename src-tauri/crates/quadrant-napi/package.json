@@ -1,6 +1,6 @@
 {
   "name": "@quadrant/quadrant-napi",
-  "version": "27.1.0-preview.7",
+  "version": "27.1.0-preview.8",
   "type": "module",
   "main": "index.js",
   "exports": {

@@ -1,10 +1,12 @@
-# Quadrant-Native
+# Quadrant, the GPUI app
 
-Quadrant-Native is a native desktop frontend for [Quadrant](https://github.com/QuadrantMC/quadrant), the Minecraft mod and modpack manager, built with [GPUI](https://www.gpui.rs) and [gpui-component](https://crates.io/crates/gpui-component).
+The desktop app of [Quadrant](https://github.com/QuadrantMC/quadrant), the Minecraft mod and modpack manager, built with [GPUI](https://www.gpui.rs) and [gpui-component](https://crates.io/crates/gpui-component). It is what Quadrant releases from 27.1.0-preview.8 on, in place of the Tauri app in the repository root.
 
-It drives the same backend as the Tauri app through the `quadrant-host` crate. It shares that app's data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), so settings and modpacks are the same in both. Everything else is its own: the binary `quadrant-native`, the bundle identifier `dev.mrquantumoff.quadrant-native`, the installers and the update feed, so it installs beside the Tauri app.
+It drives the same backend as the Tauri app through the `quadrant-host` crate, and has taken over its identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
 
-Status: phase 2. Every page of the rail works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the desktop app's notifications panel, and closing the window hides it in the tray (see "Tray").
+Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
+
+Through 27.1.0-gpui-experimental.8 this app was Quadrant-Native, a separate app with its own update channels, `gpui-preview` and `gpui-experimental`. Some names in the code and its environment variables (`QUADRANT_NATIVE_*`) still say so.
 
 ## Build and run
 
@@ -72,11 +74,11 @@ Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The f
 
 ## Tray
 
-As in the desktop app, closing the window keeps Quadrant-Native running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
 ## Single instance and links
 
-One app runs per data folder, and Quadrant-Native and the desktop app count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update, a switch) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
+One app runs per data folder, and this app and the Tauri app count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
 
 Links follow the desktop app's `deepLinks.ts` (`src/deep_link.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on Apply; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
 
@@ -90,24 +92,17 @@ An update download, an export and a modpack download show their progress on the 
 
 ## Updates
 
-With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server, and the update channel also switches between the two apps. The `channel` setting is shared with the desktop app, and quadrant-host's `updates` maps it to an app:
-
-| `channel` | App | Server channel |
-|---|---|---|
-| `stable` (or unset, or unknown) | Quadrant | `stable` |
-| `preview` | Quadrant | `preview`, then `stable` |
-| `gpui-preview` | Quadrant-Native | `gpui-preview` |
-| `gpui-experimental` (less stable) | Quadrant-Native | `gpui-experimental`, which the server answers with `gpui-preview`'s release when that is at least as new |
+With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, and quadrant-host's `updates` reads it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
 
 At launch, and whenever the channel changes in Settings, it asks
 
 ```
-https://api.usequadrant.dev/api/any/{app}/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
+https://api.usequadrant.dev/api/any/quadrant/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
 ```
 
-with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). On a Quadrant-Native channel `{app}` is `quadrant-native` and `{version}` is this one; Quadrant-Native never reads Quadrant's channels. On a Quadrant channel it asks for `quadrant` with version `0.0.0`, which answers with Quadrant's newest release there. The answer is Tauri's updater JSON. A different version counts as an update. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update", or "Switch to Quadrant" for Quadrant's release. Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` (over this one, or beside it under Quadrant's name), or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
+with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A different version counts as an update. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
 
-Each install records its path in the shared config's `appPaths` (machine-local, never synced). A launch whose channel names Quadrant starts Quadrant's recorded install with the same arguments and exits before claiming the single instance or opening a window, and the desktop app does the same the other way round. Sandboxes (`--data-dir`), `--noupdater`, screenshot and perf runs, and copies that aren't installs never redirect, and a redirected launch never redirects again.
+Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 
 The updater stays off for `--noupdater` (for package managers that own updates), for screenshot and perf runs, and for a copy that isn't an install it can replace: a build in `target/`, or a Linux binary no package owns. Checks and failures only log, as in the Tauri app.
 
@@ -124,7 +119,7 @@ bash scripts/stage-sidecars.sh               # builds quadrantmc, which every pa
 cargo packager --release -f nsis             # Windows: per-user setup in target/release
 cargo packager --release -f deb,appimage     # Linux
 cargo generate-rpm -s 'version = "27.1.0~preview.8"' -s 'release = "1"'   # rpm versions can't contain '-'; '~' as in the Tauri app's rpm
-cargo packager --release -f app              # macOS; native-release.yml signs it and makes the dmg
+cargo packager --release -f app              # macOS; release.yml signs it and makes the dmg
 ```
 
 If Scoop's NSIS sets `NSISDIR`, unset it for `cargo packager`, or makensis can't find cargo-packager's NSIS plugins.
@@ -137,13 +132,17 @@ The NSIS uninstaller removes the app, its Start menu entry and its uninstall ent
 
 ## Releasing
 
-Versions follow Quadrant's `YY.MM.REVISION` with the update channel as the pre-release: `26.11.1-gpui-preview.1`, `26.11.1-gpui-experimental.1`. Only `gpui-preview` and `gpui-experimental` tags start a release; `stable` and `preview` are Quadrant's channels, and the workflow refuses anything else. Set it in `Cargo.toml`, commit, and push the tag `v<version>`. The repository's `.github/workflows/native-release.yml` then checks the tag against `Cargo.toml` and builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater). It signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `gpui-preview` release is a full GitHub release, since that channel is Quadrant-Native's stable line, but never the repository's latest, which stays Quadrant's; a `gpui-experimental` release is a pre-release. Quadrant's own `release.yml` ignores `v*-gpui-*` tags. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`. On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant-native/add_updates/{channel}/{tag}`. As with Quadrant's releases, it arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
+Versions are `YY.MM.REVISION` with the update channel as the pre-release: `27.1.0-stable`, `27.1.0-preview.8`. Set the version in `Cargo.toml` and in the Tauri app's files (the bundled `quadrantmc` takes `src-tauri/Cargo.toml`'s), add its notes to `dev.mrquantumoff.mcmodpackmanager.metainfo.xml`, commit, and push the tag `v<version>`.
+
+The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other channel. It builds Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one also updates Flathub, the AUR and WinGet. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
+
+On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
 
 Secrets:
 
 | Secret | Used for |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Quadrant's updater key; the same secret signs both apps |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the updater key, whose public half both apps check |
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
 | `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features` |
@@ -159,7 +158,7 @@ Variables:
 
 This repository is public, so its own release assets serve users and the updater, and `RELEASES_REPO`, `RELEASES_REPO_TOKEN` and `ASSET_BASE_URL` stay unset. They remain for serving the files from somewhere else.
 
-`VERSION_UPDATE_TRIGGER_TOKEN` must hold an update-server API key (product `updater`, scope `update`), and RelMan must list `quadrant-native` among its apps to publish its releases. The server (quadrant_api 12.5.5 or later) treats `gpui-preview` as a base channel like `stable`, and `quadrant-native` answers `404 No supported versions` on a channel until its first release there.
+`VERSION_UPDATE_TRIGGER_TOKEN` must hold an update-server API key (product `updater`, scope `update`).
 
 ## Frame times
 

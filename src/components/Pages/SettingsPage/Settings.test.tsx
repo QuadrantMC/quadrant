@@ -129,7 +129,7 @@ describe("SettingsPage", () => {
     expect(invoke).not.toHaveBeenCalledWith("remove_telemetry");
   });
 
-  it("offers the GPUI channels and checks the picked one for updates", async () => {
+  it("offers the channels and checks the picked one for updates", async () => {
     await renderSettled();
     const picker = screen.getByRole("combobox", { name: "Update channel" });
     expect(
@@ -140,13 +140,11 @@ describe("SettingsPage", () => {
     ).toEqual([
       ["stable", "Stable"],
       ["preview", "Preview"],
-      ["gpui-preview", "GPUI Preview"],
-      ["gpui-experimental", "GPUI Experimental"],
     ]);
 
-    await userEvent.selectOptions(picker, "gpui-experimental");
+    await userEvent.selectOptions(picker, "preview");
 
-    expect(storeSet).toHaveBeenCalledWith("channel", "gpui-experimental");
+    expect(storeSet).toHaveBeenCalledWith("channel", "preview");
     await waitFor(() => expect(requestCheckForUpdates).toHaveBeenCalled());
   });
 });

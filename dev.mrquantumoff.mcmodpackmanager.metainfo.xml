@@ -49,6 +49,14 @@
 
   <releases>
 
+    <release date="2026-12-22" version="27.1.0-preview.8" type="development">
+      <description>
+        <p>Quadrant is now a native app: it no longer runs in a web view, and it keeps your settings, modpacks and account</p>
+        <p>Quadrant-Native's GPUI Preview and GPUI Experimental channels are gone, and their users move to Preview</p>
+        <p>On Linux, a launcher pinned to the old menu entry has to be pinned again</p>
+      </description>
+    </release>
+
     <release date="2026-12-19" version="27.1.0-preview.7" type="development">
       <description>
         <p>Adult content is no longer allowed in uploaded mods, and its tag and setting are gone</p>

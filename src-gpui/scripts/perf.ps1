@@ -31,7 +31,7 @@ if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $root = Join-Path $env:TEMP ($(if ($Sandbox -eq "large") { "quadrant-gpui-sandbox-large" } else { "quadrant-gpui-sandbox" }))
 & (Join-Path $PSScriptRoot "sandbox.ps1") -Large:($Sandbox -eq "large") -Root $root | Out-Null
 
-$exe = Join-Path $target "release\quadrant-native.exe"
+$exe = Join-Path $target "release\quadrant_next.exe"
 # A fatal error prints instead of opening a message box on the user's screen.
 $env:QUADRANT_NATIVE_NO_DIALOG = "1"
 & $exe --data-dir (Join-Path $root "data") --mc-folder (Join-Path $root "mc") `

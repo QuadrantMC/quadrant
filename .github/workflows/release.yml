@@ -1,138 +1,337 @@
 name: Release
 
+# A tag `v<version>` whose version equals src-gpui/Cargo.toml's builds every
+# package of the GPUI app, signs the updater artifacts and publishes them with
+# latest.json. The version's pre-release names the update channel, `stable` or
+# `preview`. On QuadrantMC/quadrant, or where the repository variable
+# SUBMIT_UPDATES is `true`, latest.json then goes to Quadrant's update server.
+# Signing and latest.json are skipped when TAURI_SIGNING_PRIVATE_KEY isn't
+# set. See src-gpui/README.md, "Releasing".
 on:
   push:
     tags:
       - "v*-stable*"
       - "v*-preview*"
-      - "v*-standalone*"
-      # Quadrant-Native's, which native-release.yml builds.
-      - "!v*-gpui-*"
-
-# This workflow will trigger on each push to the `release` branch to create or update a GitHub release, build your app, and upload the artifacts to the release.
 
 permissions:
   contents: read
 
-# Never cancel a release in flight; this only stops the same tag from being
-# built twice concurrently (e.g. a re-run overlapping the original).
+# Never cancel a release in flight; this only keeps one tag from building twice
+# at once.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  # Thin LTO + parallel codegen build far faster than fat LTO with a single
-  # codegen unit, at a negligible runtime cost for this I/O-bound app. Applied
-  # to every CI build path (see validate-desktop.yml and msstore.yml) so release
-  # artifacts are produced with the same profile they were validated with.
-  # Cargo.toml is unchanged, so local `bun run build:tauri` still uses fat LTO.
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_INCREMENTAL: "0"
+  # The repository whose GitHub release carries the downloads: this public
+  # one, unless the optional RELEASES_REPO variable names another (then
+  # RELEASES_REPO_TOKEN needs write access to it).
+  RELEASES_REPO: ${{ vars.RELEASES_REPO || github.repository }}
+  # Where latest.json says the files are. Defaults to RELEASES_REPO's release;
+  # the optional ASSET_BASE_URL variable serves them from elsewhere (then
+  # publishing there is up to you), as `<base>/<tag>/<file>`.
+  ASSET_BASE_URL: ${{ vars.ASSET_BASE_URL || format('https://github.com/{0}/releases/download', vars.RELEASES_REPO || github.repository) }}
+  TAURI_CLI: "@tauri-apps/cli@2.11.5"
+  # Bump on purpose, in native-validate.yml too.
+  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
-  ensure-release:
+  prepare:
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    defaults:
+      run:
+        working-directory: src-gpui
     steps:
-      - name: Ensure GitHub release exists
+      - uses: actions/checkout@v6
+
+      - name: Check the tag against Cargo.toml
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ "$version" != "$crate" ]; then
+            echo "::error::tag $TAG doesn't match Cargo.toml's version $crate"
+            exit 1
+          fi
+          # 27.1.0-preview.8 -> preview
+          channel="${version#*-}"
+          channel="${channel%%.*}"
+          case "$channel" in
+            stable | preview) ;;
+            *)
+              echo "::error::$TAG's channel $channel isn't stable or preview"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Create the GitHub releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
-        shell: bash
+          PUBLIC_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
-          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
-            exit 0
+          create() {
+            if GH_TOKEN="$1" gh release view "$TAG" --repo "$2" >/dev/null 2>&1; then
+              return
+            fi
+            if [ "$CHANNEL" = stable ]; then flags=(); else flags=(--prerelease); fi
+            GH_TOKEN="$1" gh release create "$TAG" --repo "$2" --target "$GITHUB_SHA" \
+              --title "Quadrant v$VERSION" \
+              --notes "See the assets to download this version and install. Check out the [changelog on my blog](https://blog.mrquantumoff.dev)" \
+              ${flags[@]+"${flags[@]}"}
+          }
+          create "$GH_TOKEN" "$GITHUB_REPOSITORY"
+          if [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+            create "$PUBLIC_TOKEN" "$RELEASES_REPO"
           fi
 
-          version="${TAG_NAME#v}"
-          prerelease_flag=()
-          if [[ "$TAG_NAME" != *stable ]]; then
-            prerelease_flag+=(--prerelease)
-          fi
-
-          gh release create "$TAG_NAME" \
-            --repo "$REPO" \
-            --title "Quadrant v${version}" \
-            --notes "See the assets to download this version and install. Check out the [changelog on my blog](https://blog.mrquantumoff.dev)" \
-            "${prerelease_flag[@]}"
-
-  publish-tauri:
-    needs: ensure-release
+  build:
+    needs: prepare
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: "blacksmith-4vcpu-ubuntu-2404"
-            args: ""
-          - platform: "blacksmith-4vcpu-windows-2025"
-            args: ""
-          - platform: "blacksmith-4vcpu-ubuntu-2404-arm"
-            args: ""
-          - platform: "windows-11-arm"
-            args: ""
-          - platform: "macos-latest"
-            args: "--target aarch64-apple-darwin"
-
-    runs-on: ${{ matrix.platform }}
-    outputs:
-      assets: ${{steps.tauri.outputs.releaseUploadUrl}}
-      version: ${{steps.tauri.outputs.appVersion}}
+          - os: blacksmith-4vcpu-ubuntu-2404
+            platform: linux
+            arch: x86_64
+          - os: blacksmith-4vcpu-ubuntu-2404-arm
+            platform: linux
+            arch: aarch64
+          - os: blacksmith-4vcpu-windows-2025
+            platform: windows
+            arch: x86_64
+          - os: windows-11-arm
+            platform: windows
+            arch: aarch64
+          - os: macos-latest
+            platform: darwin
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ github.ref_name }}
+      HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # linuxdeploy runs as an AppImage; runners have no FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
-      - name: Setup bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
-          toolchain: 1.99.0
-          targets: ${{ contains(matrix.platform, 'macos') && 'aarch64-apple-darwin' || '' }}
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - name: install dependencies (ubuntu only)
-        if: contains(matrix.platform, 'ubuntu')
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
-          sudo apt update
-          sudo apt install -y libwebkit2gtk-4.1-dev xdg-utils libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config file
 
-      - name: install frontend dependencies (bun)
-        run: bun install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: "./src-gpui -> target"
 
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
-        id: tauri
+      # From crates.io rather than a GitHub release download, which 504s now
+      # and then; rust-cache keeps ~/.cargo/bin, so later runs skip the build.
+      - name: Install the packagers
+        run: |
+          bash scripts/retry.sh cargo install --locked cargo-packager@0.11.8
+          if [ "$RUNNER_OS" = Linux ]; then
+            bash scripts/retry.sh cargo install --locked cargo-generate-rpm@0.21.1
+          fi
+
+      # The only step that needs the credentials: they are compiled into the
+      # binary, so no other step (or action) is handed them.
+      - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN }}
           QUADRANT_API_KEY: ${{ secrets.QUADRANT_API_KEY }}
           QUADRANT_OAUTH2_CLIENT_ID: ${{ secrets.QUADRANT_OAUTH2_CLIENT_ID }}
           QUADRANT_OAUTH2_CLIENT_SECRET: ${{ secrets.QUADRANT_OAUTH2_CLIENT_SECRET }}
-          APPLE_SIGNING_IDENTITY: ${{ contains(matrix.platform, 'macos') && '-' || '' }}
-          NO_STRIP: ${{ contains(matrix.platform, 'ubuntu') && 'true' }}
+          ETERNAL_API_TOKEN: ${{ secrets.ETERNAL_API_TOKEN }}
+        run: |
+          # CurseForge, on by default, needs the API token at compile time.
+          defaults=
+          if [ -z "$ETERNAL_API_TOKEN" ]; then defaults=--no-default-features; fi
+          cargo build --release --locked $defaults --features updater
+          # quadrantmc, which the packages carry beside the app.
+          bash scripts/stage-sidecars.sh $defaults
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # It downloads NSIS from a GitHub release.
+          bash scripts/retry.sh cargo packager --release -f nsis
+          mkdir -p dist
+          # Named as the Tauri app's were, which the store workflows expect.
+          for file in target/release/quadrant_next_*-setup.exe; do
+            name=$(basename "$file")
+            cp "$file" "dist/Quadrant_${name#quadrant_next_}"
+          done
+          setup=$(cd dist && ls Quadrant_*-setup.exe)
+          echo "UPDATER=nsis=$setup" >> "$GITHUB_ENV"
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # It downloads AppRun and linuxdeploy from GitHub releases. It writes
+          # AppRun as 0764 and copies it into the AppDir, which appimagetool
+          # now refuses unless everyone can run it, so put it there as 0755
+          # first; the packager leaves a tool it finds alone.
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          apprun="$tools/AppRun-$(uname -m)"
+          mkdir -p "$tools"
+          if [ ! -s "$apprun" ]; then
+            curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --location --fail --silent --show-error \
+              -o "$apprun" "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/$(basename "$apprun")"
+          fi
+          chmod 0755 "$apprun"
+          bash scripts/retry.sh cargo packager --release -f deb,appimage
+          cargo generate-rpm -s "version = \"$(bash scripts/rpm-version.sh)\"" -s 'release = "1"'
+          mkdir -p dist
+          # Named as the Tauri app's were, which the store workflows expect.
+          for file in target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage; do
+            name=$(basename "$file")
+            cp "$file" "dist/Quadrant_${name#quadrant_next_}"
+          done
+          cp target/generate-rpm/quadrant-*.rpm "dist/Quadrant-${VERSION}-1.$(uname -m).rpm"
+          cd dist
+          echo "UPDATER=appimage=$(ls *.AppImage) deb=$(ls *.deb) rpm=$(ls *.rpm)" >> "$GITHUB_ENV"
+
+      # Ad-hoc signed like Quadrant's macOS build: no Developer ID yet.
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/retry.sh cargo packager --release -f app
+          app=target/release/Quadrant.app
+          codesign --force --deep --sign - "$app"
+          mkdir -p dist dmg
+          cp -R "$app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Quadrant -srcfolder dmg -ov -format UDZO "dist/Quadrant_${VERSION}_aarch64.dmg"
+          tar -czf "dist/Quadrant_${VERSION}_aarch64.app.tar.gz" -C target/release Quadrant.app
+          echo "UPDATER=app=Quadrant_${VERSION}_aarch64.app.tar.gz" >> "$GITHUB_ENV"
+
+      # Tauri's signer, whose signatures the Tauri app's updater checks too.
+      - name: Sign the updater artifacts
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cd dist
+          entries=()
+          for pair in $UPDATER; do
+            variant="${pair%%=*}"
+            file="${pair#*=}"
+            npx --yes "$TAURI_CLI" signer sign "$file"
+            signature=$(cat "$file.sig")
+            entry="{\"signature\":\"$signature\",\"url\":\"$ASSET_BASE_URL/$TAG/$file\"}"
+            entries+=("\"$PLATFORM-$ARCH-$variant\":$entry")
+            # The plain key is what a client without a variant gets: the
+            # first artifact, the AppImage on Linux, as in Tauri's latest.json.
+            if [ ${#entries[@]} -eq 1 ]; then entries+=("\"$PLATFORM-$ARCH\":$entry"); fi
+          done
+          (IFS=,; echo "{${entries[*]}}") > "../platforms-$PLATFORM-$ARCH.json"
+          cat "../platforms-$PLATFORM-$ARCH.json"
+
+      - name: Upload to the releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLIC_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          if [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+            GH_TOKEN="$PUBLIC_TOKEN" gh release upload "$TAG" dist/* --repo "$RELEASES_REPO" --clobber
+          fi
+
+      - uses: actions/upload-artifact@v4
         with:
-          releaseName: "Quadrant v__VERSION__"
-          releaseBody: "See the assets to download this version and install. Check out the [changelog on my blog](https://blog.mrquantumoff.dev)"
-          releaseDraft: false
-          prerelease: ${{ !endsWith(github.ref_name, 'stable') }}
-          # tauri.cli.conf.json builds quadrantmc and bundles it as a sidecar.
-          args: --config src-tauri/tauri.cli.conf.json ${{ matrix.args }}
-          tauriScript: "bun tauri"
-          tagName: ${{github.ref_name}}
+          name: platforms-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src-gpui/platforms-${{ matrix.platform }}-${{ matrix.arch }}.json
+          if-no-files-found: ignore
+
+  manifest:
+    needs: [prepare, build]
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: platforms-*
+          merge-multiple: true
+
+      - name: Assemble latest.json
+        id: latest
+        run: |
+          if ! ls platforms-*.json >/dev/null 2>&1; then
+            echo "::notice::No signed updater artifacts (TAURI_SIGNING_PRIVATE_KEY isn't set), so no latest.json."
+            exit 0
+          fi
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          jq -s --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, notes: "See the assets to download this version and install.", pub_date: $date, platforms: add}' \
+            platforms-*.json > latest.json
+          cat latest.json
+
+      - name: Upload latest.json
+        if: steps.latest.outputs.built == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLIC_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          if [ "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]; then
+            GH_TOKEN="$PUBLIC_TOKEN" gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber
+          fi
+
+      # Only on QuadrantMC/quadrant or when SUBMIT_UPDATES is `true`. The
+      # release arrives unpublished, and RelMan publishes it.
+      - name: Submit the release to the update server
+        if: (github.repository == 'QuadrantMC/quadrant' || vars.SUBMIT_UPDATES == 'true') && steps.latest.outputs.built == 'true'
+        env:
+          TOKEN: ${{ secrets.VERSION_UPDATE_TRIGGER_TOKEN }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          curl --fail-with-body -X PUT \
+            -H "Authorization: $TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @latest.json \
+            "https://api.usequadrant.dev/api/any/quadrant/add_updates/$CHANNEL/$TAG"
 
   sync_flathub:
     name: Sync Flathub
-    needs: publish-tauri
-    if: endsWith(github.ref_name, '-stable') || endsWith(github.ref_name, '-flatpak')
+    needs: [prepare, manifest]
+    if: needs.prepare.outputs.channel == 'stable'
     uses: ./.github/workflows/flatpak.yml
     secrets: inherit
     with:
@@ -140,8 +339,8 @@ jobs:
 
   publish_aur:
     name: Publish to AUR
-    needs: publish-tauri
-    if: endsWith(github.ref_name, '-stable')
+    needs: [prepare, manifest]
+    if: needs.prepare.outputs.channel == 'stable'
     uses: ./.github/workflows/aur.yml
     secrets: inherit
     with:
@@ -149,35 +348,9 @@ jobs:
 
   publish_winget:
     name: Publish to WinGet
-    needs: publish-tauri
-    if: endsWith(github.ref_name, '-stable')
+    needs: [prepare, manifest]
+    if: needs.prepare.outputs.channel == 'stable'
     uses: ./.github/workflows/winget.yml
     secrets: inherit
     with:
       tag: ${{ github.ref_name }}
-
-  submit_update:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    needs: publish-tauri
-    if: endsWith(github.ref_name, '-flatpak') == false && endsWith(github.ref_name, '-msstore') == false
-    steps:
-      - name: Parse semver string
-        id: semver_parser
-        uses: booxmedialtd/ws-action-parse-semver@3576f3a20a39f8752fe0d8195f5ed384090285dc # v1
-        with:
-          input_string: ${{github.ref_name}}
-      - uses: winterjung/split@a211a1c46e35fcdc4097d59dd6282d4a9859651b # v2
-        id: split
-        with:
-          msg: ${{steps.semver_parser.outputs.prerelease}}
-          separator: "."
-      - env:
-          VERSION: ${{github.ref_name}}
-          CHANNEL: ${{steps.split.outputs._0}}
-          UPDATE_TOKEN: ${{secrets.VERSION_UPDATE_TRIGGER_TOKEN}}
-        run: |
-          # --fail-with-body: a rejected request has to fail the job, or the
-          # release is built and never offered to anyone.
-          curl --fail-with-body --silent --show-error -X PUT \
-            --header "Authorization: $UPDATE_TOKEN" \
-            "https://api.usequadrant.dev/api/any/quadrant/add_updates/$CHANNEL/$VERSION"

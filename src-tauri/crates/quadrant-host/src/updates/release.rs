@@ -9,9 +9,9 @@ use minisign_verify::{PublicKey, Signature};
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-use super::{App, Bundle, Channel, NO_VERSION, Platform, arch, install, target};
+use super::{Bundle, Channel, Platform, arch, install, target};
 
-/// The minisign public key releases of both apps are signed with, base64 as
+/// The minisign public key releases are signed with, base64 as
 /// in Quadrant's `tauri.conf.json`. A build can swap it
 /// (`QUADRANT_UPDATER_PUBKEY`) to test against a throwaway key.
 pub const PUBKEY: &str = match option_env!("QUADRANT_UPDATER_PUBKEY") {
@@ -74,7 +74,6 @@ fn decode_base64(text: &str) -> Result<String> {
 
 /// What a check needs to know about the running app.
 pub struct Updater {
-    pub running: App,
     pub current_version: String,
     pub bundle: Bundle,
     /// The update server, without the `/api/...` path.
@@ -88,28 +87,20 @@ pub struct Updater {
 
 /// A downloaded release whose signature checked out, ready to install.
 pub struct Update {
-    pub app: App,
     pub version: String,
-    running: App,
     bundle: Bundle,
     bytes: Vec<u8>,
 }
 
 impl Updater {
-    /// The URLs to ask for `channel`'s release. The running app asks with
-    /// its version; the other app's release is asked for as a fresh install.
+    /// The URLs to ask for `channel`'s release.
     pub fn urls(&self, channel: Channel) -> Vec<String> {
-        let version = if channel.app() == self.running {
-            self.current_version.as_str()
-        } else {
-            NO_VERSION
-        };
         channel.urls(
             &self.server,
             &Platform {
                 target: target(),
                 arch: arch(),
-                version,
+                version: &self.current_version,
                 variant: self.bundle.variant(),
             },
         )
@@ -129,32 +120,27 @@ impl Updater {
             .read_timeout(Duration::from_secs(60))
             .build()?;
         let Some(release) = fetch(&client, &self.urls(channel)).await? else {
-            log::info!("No {} release on {channel}", channel.app().name());
+            log::info!("No release on {channel}");
             return Ok(None);
         };
-        let app = channel.app();
-        if app == self.running && !release.is_update_for(&self.current_version) {
-            log::info!("{} {} is up to date", app.name(), self.current_version);
+        if !release.is_update_for(&self.current_version) {
+            log::info!("Quadrant {} is up to date", self.current_version);
             return Ok(None);
         }
         release.check_url(self.allow_http)?;
         log::info!(
-            "Downloading {} {} from {}",
-            app.name(),
+            "Downloading Quadrant {} from {}",
             release.version,
             release.url
         );
         let bytes = download(&client, &release.url, &mut progress).await?;
         verify(&bytes, &release.signature, &self.pubkey)?;
         log::info!(
-            "{} {} is downloaded and its signature checks out",
-            app.name(),
+            "Quadrant {} is downloaded and its signature checks out",
             release.version
         );
         Ok(Some(Update {
-            app,
             version: release.version,
-            running: self.running,
             bundle: self.bundle,
             bytes,
         }))
@@ -162,25 +148,18 @@ impl Updater {
 }
 
 impl Update {
-    /// The app this update switches to, when it isn't the running one.
-    pub fn switches_to(&self) -> Option<App> {
-        (self.app != self.running).then_some(self.app)
-    }
-
-    /// Puts the release in place and starts it, replacing the running app
-    /// or installing the other one beside it. `release` lets go of the
+    /// Puts the release in place and starts it in the running app's.
+    /// `release` lets go of the
     /// single instance socket (`Serving::release`) just before the installed
     /// app can start and claim it. Blocks; the caller quits once it returns.
     pub fn install(&self, release: impl FnOnce()) -> Result<()> {
-        install::install(self.app, self.running, self.bundle, &self.bytes, release)
+        install::install(self.bundle, &self.bytes, release)
     }
 
     /// A ready update without a download, for screenshots and tests.
-    pub fn preview(app: App, running: App, version: &str) -> Update {
+    pub fn preview(version: &str) -> Update {
         Update {
-            app,
             version: version.to_string(),
-            running,
             bundle: Bundle::Nsis,
             bytes: Vec::new(),
         }
@@ -275,18 +254,18 @@ mod tests {
     #[test]
     fn reads_the_servers_row() {
         let body = br#"{
-            "product": "quadrant-native", "version": "v26.10.1-gpui-preview.1",
+            "product": "quadrant", "version": "v26.10.1-preview.1",
             "pub_date": "2026-10-20T10:00:00+00:00", "arch": "x86_64",
             "signature": "c2ln", "platform": "windows",
-            "url": "https://github.com/a/b/releases/download/v26.10.1-gpui-preview.1/setup.exe",
-            "branch": "gpui-preview", "public": true, "version_id": "x",
+            "url": "https://github.com/a/b/releases/download/v26.10.1-preview.1/setup.exe",
+            "branch": "preview", "public": true, "version_id": "x",
             "platform_variation": "nsis"
         }"#;
         let release = Release::parse(body).unwrap();
-        assert_eq!(release.version, "26.10.1-gpui-preview.1");
+        assert_eq!(release.version, "26.10.1-preview.1");
         assert_eq!(release.signature, "c2ln");
-        assert!(release.is_update_for("26.10.0-gpui-preview.1"));
-        assert!(!release.is_update_for("26.10.1-gpui-preview.1"));
+        assert!(release.is_update_for("26.10.0-preview.1"));
+        assert!(!release.is_update_for("26.10.1-preview.1"));
         assert!(release.check_url(false).is_ok());
         assert!(Release::parse(b"No supported versions").is_err());
     }
@@ -302,9 +281,8 @@ mod tests {
         assert!(release.check_url(true).is_ok());
     }
 
-    fn updater(running: App) -> Updater {
+    fn updater() -> Updater {
         Updater {
-            running,
             current_version: "26.11.0-stable".into(),
             bundle: Bundle::AppImage,
             server: "https://api.test".into(),
@@ -314,35 +292,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_other_apps_release_is_asked_for_as_a_fresh_install() {
-        let tail = format!("{}/{}", target(), arch());
-        assert_eq!(
-            updater(App::Quadrant).urls(Channel::GpuiPreview),
-            [format!(
-                "https://api.test/api/any/quadrant-native/updates/gpui-preview/{tail}/0.0.0?variant=appimage"
-            )]
-        );
-        assert_eq!(
-            updater(App::Quadrant).urls(Channel::Stable),
-            [format!(
-                "https://api.test/api/any/quadrant/updates/stable/{tail}/26.11.0-stable?variant=appimage"
-            )]
-        );
-        assert_eq!(
-            updater(App::QuadrantNative).urls(Channel::Stable),
-            [format!(
-                "https://api.test/api/any/quadrant/updates/stable/{tail}/0.0.0?variant=appimage"
-            )]
-        );
-    }
-
-    /// A server with `channel`'s release of `app`: FIXTURE, signed as given.
-    fn serve(app: App, channel: &str, version: &str, signature: &str) -> httpmock::MockServer {
+    /// A server with `channel`'s release: FIXTURE, signed as given.
+    fn serve(channel: &str, version: &str, signature: &str) -> httpmock::MockServer {
         let server = httpmock::MockServer::start();
         let url = server.url("/files/setup.exe");
         server.mock(|when, then| {
-            when.path_includes(format!("/api/any/{}/updates/{channel}/", app.slug()));
+            when.path_includes(format!("/api/any/quadrant/updates/{channel}/"));
             then.status(200).json_body(serde_json::json!({
                 "version": format!("v{version}"),
                 "url": url,
@@ -356,65 +311,41 @@ mod tests {
         server
     }
 
-    fn against(server: &httpmock::MockServer, running: App) -> Updater {
+    fn against(server: &httpmock::MockServer) -> Updater {
         Updater {
             server: server.base_url(),
             allow_http: true,
-            ..updater(running)
+            ..updater()
         }
     }
 
     #[tokio::test]
-    async fn a_switch_downloads_and_verifies_the_other_apps_release() {
-        let server = serve(
-            App::QuadrantNative,
-            "gpui-preview",
-            "26.11.1-gpui-preview.1",
-            SIGNATURE,
-        );
+    async fn an_update_is_downloaded_and_verified() {
+        let server = serve("preview", "27.1.0-preview.8", SIGNATURE);
         let mut progress = Vec::new();
-        let update = against(&server, App::Quadrant)
-            .check(Channel::GpuiPreview, |done| progress.push(done))
+        let update = against(&server)
+            .check(Channel::Preview, |done| progress.push(done))
             .await
             .unwrap()
-            .expect("a release to switch to");
-        assert_eq!(update.switches_to(), Some(App::QuadrantNative));
-        assert_eq!(update.version, "26.11.1-gpui-preview.1");
+            .expect("a release to install");
+        assert_eq!(update.version, "27.1.0-preview.8");
         assert_eq!(update.bytes, FIXTURE);
         assert_eq!(progress.first(), Some(&0.));
         assert_eq!(progress.last(), Some(&1.));
     }
 
     #[tokio::test]
-    async fn the_running_version_is_no_update_but_the_other_apps_is_a_switch() {
-        let server = serve(App::Quadrant, "stable", "26.11.0-stable", SIGNATURE);
-        let running = against(&server, App::Quadrant);
-        assert!(
-            running
-                .check(Channel::Stable, |_| {})
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let native = against(&server, App::QuadrantNative);
-        let update = native
-            .check(Channel::Stable, |_| {})
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(update.switches_to(), Some(App::Quadrant));
+    async fn the_running_version_is_no_update() {
+        let server = serve("stable", "26.11.0-stable", SIGNATURE);
+        let update = against(&server).check(Channel::Stable, |_| {}).await;
+        assert!(update.unwrap().is_none());
     }
 
     #[tokio::test]
     async fn a_release_signed_with_another_key_is_refused() {
-        let server = serve(
-            App::QuadrantNative,
-            "gpui-experimental",
-            "1.0.0",
-            OTHER_KEY_SIGNATURE,
-        );
-        let error = against(&server, App::QuadrantNative)
-            .check(Channel::GpuiExperimental, |_| {})
+        let server = serve("stable", "27.1.0-stable", OTHER_KEY_SIGNATURE);
+        let error = against(&server)
+            .check(Channel::Stable, |_| {})
             .await
             .err()
             .expect("a refusal");
@@ -430,21 +361,7 @@ mod tests {
         server.mock(|_, then| {
             then.status(404);
         });
-        let updater = against(&server, App::QuadrantNative);
-        assert!(
-            updater
-                .check(Channel::GpuiPreview, |_| {})
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn an_update_for_the_other_app_is_a_switch() {
-        let own = Update::preview(App::Quadrant, App::Quadrant, "1");
-        assert_eq!(own.switches_to(), None);
-        let other = Update::preview(App::QuadrantNative, App::Quadrant, "1");
-        assert_eq!(other.switches_to(), Some(App::QuadrantNative));
+        let update = against(&server).check(Channel::Preview, |_| {}).await;
+        assert!(update.unwrap().is_none());
     }
 }

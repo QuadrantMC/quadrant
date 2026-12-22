@@ -83,9 +83,6 @@ export const ProgressBarStatus = {
 export type ProgressBarStatusValue =
   (typeof ProgressBarStatus)[keyof typeof ProgressBarStatus];
 
-/** The app a download switches to, or `null` for an update of this one. */
-export type UpdateSwitchPayload = "quadrantNative" | null;
-
 export interface DesktopDialogOptions {
   mode?: "open" | "save";
   multiple?: boolean;

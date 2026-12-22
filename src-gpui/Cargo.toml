@@ -2,7 +2,7 @@
 name = "quadrant"
 # YY.MM.REVISION with the release channel as the pre-release, like Quadrant.
 # The release tag is `v` plus this version.
-version = "27.1.0-gpui-experimental.8"
+version = "27.1.0-preview.8"
 edition = "2024"
 description = "Manage your mods and modpacks with ease."
 authors = ["MrQuantumOFF (Demir Yerli) <me@mrquantumoff.dev>"]
