@@ -24,7 +24,8 @@ version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
 # The packagers look in target/.
 unset CARGO_TARGET_DIR
 export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=symbols
-[ -n "${ETERNAL_API_TOKEN:-}" ] || set -- "$@" --no-default-features
+set --
+[ -n "${ETERNAL_API_TOKEN:-}" ] || set -- --no-default-features
 cargo build --release --locked --features updater "$@"
 bash scripts/stage-sidecars.sh "$@"
 # Nothing below needs them: they are in the binaries now.
@@ -52,7 +53,8 @@ case "$triple" in
     mkdir -p "$tools"
     if [ ! -s "$apprun" ]; then
       url="https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$arch"
-      curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --location --fail --silent --show-error -o "$apprun" "$url"
+      curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --location --fail --silent --show-error -o "$apprun.part" "$url"
+      mv "$apprun.part" "$apprun"
     fi
     chmod 0755 "$apprun"
     # For linuxdeploy: its plugins are AppImages, and CI runners have no FUSE.
