@@ -3919,7 +3919,7 @@ mod tests {
         assert_eq!(
             host.install_roots(ModType::Mod, Some("pack"), None)
                 .unwrap(),
-            [mc_folder.clone()]
+            std::slice::from_ref(&mc_folder)
         );
 
         host.set_config_value("experimentalFeatures", json!(false))

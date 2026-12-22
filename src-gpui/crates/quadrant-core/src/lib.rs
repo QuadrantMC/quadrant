@@ -87,6 +87,13 @@
 //! - `docs/quadrant-core-architecture.md`
 //! - `docs/quadrant-core-api-reference.md`
 //! - `docs/creating-a-quadrant-frontend.md`
+// Tests hold a plain mutex across awaits to keep the environment to
+// themselves; each runs on a runtime of its own.
+#![cfg_attr(
+    test,
+    allow(clippy::await_holding_lock, clippy::cloned_ref_to_slice_refs)
+)]
+
 pub mod account;
 pub mod config;
 pub mod content;

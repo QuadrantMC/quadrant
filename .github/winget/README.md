@@ -63,33 +63,31 @@ winget validate --manifest .github/winget/manifests/q/QuadrantMC/Quadrant/26.8.0
 
 Things that are easy to "clean up" and thereby break:
 
-- **`PackageVersion` keeps the `-stable` suffix.** Tauri writes the full config version into the
+- **`PackageVersion` keeps the `-stable` suffix.** The setup writes the full version into the
   Add/Remove Programs `DisplayVersion` (`26.8.0-stable`). WinGet correlates the installed package
   against that string. Dropping the suffix here would make WinGet read the installed
   `26.8.0-stable` as a prerelease of `26.8.0` and offer a permanent phantom upgrade.
 
-- **`Scope: user`.** `bundle.windows.nsis` has no `installMode`, so Tauri defaults to `currentUser`:
-  installs land in `%LOCALAPPDATA%\Quadrant` with the uninstall key under `HKCU`, and no elevation
-  is needed. If `installMode` ever changes to `perMachine` or `both`, this must change with it.
+- **`Scope: user`.** The setup installs for the current user: into `%LOCALAPPDATA%\Quadrant`, with
+  the uninstall key under `HKCU` and without elevation. That is cargo-packager's default; if
+  `src-gpui/Cargo.toml` ever sets another NSIS `installMode`, this must change with it.
 
-- **`InstallerSwitches.Upgrade: /UPDATE`.** Tauri's NSIS installer treats `/UPDATE` as
-  "reinstall over an existing install": it skips the WebView2 bootstrapper and preserves shortcuts
-  and the autostart registry entry. Without it, every `winget upgrade` resets start-on-login.
+- **`InstallerSwitches.Upgrade: /UPDATE`.** The setup treats `/UPDATE` as "reinstall over an
+  existing install" and preserves shortcuts and the autostart registry entry. Without it, every
+  `winget upgrade` resets start-on-login.
 
 - **No `Silent` / `SilentWithProgress` switches.** For `InstallerType: nullsoft`, WinGet supplies
   `/S` automatically. Declaring them manually is a common review rejection.
 
 - **`ProductCode: Quadrant`.** For a Nullsoft installer this is the Add/Remove Programs registry
-  subkey name, which Tauri derives from `productName` in `tauri.conf.json`.
+  subkey name, which cargo-packager derives from `product-name` in `src-gpui/Cargo.toml`.
 
 ## Known interaction with the built-in updater
 
-Quadrant's own updater stays enabled in WinGet installs — `resolve_autoupdate` in
-`src-tauri/src/lib.rs` only disables it for `--noupdater` and msstore builds. The app therefore
-updates itself ahead of whatever version WinGet knows about.
+Quadrant's own updater stays enabled in WinGet installs: only `--noupdater` and builds without the
+`updater` feature (the Microsoft Store's) turn it off. The app therefore updates itself ahead of
+whatever version WinGet knows about.
 
-This is benign in practice: the updater re-runs the NSIS installer in passive mode, which rewrites
-the same Add/Remove Programs entry, so `winget list` keeps reporting the true installed version.
-It does mean WinGet is effectively install-only for this package. Disabling the updater for WinGet
-installs would need either a `-winget` version suffix handled like `msstore`, or an
-`nsis.installerHooks` script that records a marker the app reads at startup.
+This is benign in practice: the updater re-runs the same setup, which rewrites the same Add/Remove
+Programs entry, so `winget list` keeps reporting the true installed version. It does mean WinGet is
+effectively install-only for this package.

@@ -1,13 +1,13 @@
 # AGENTS.md
 
-The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is its own Cargo workspace, with `quadrant-core` and `quadrant-host` as path dependencies on `../src-tauri/crates`, so a change to the shared crates reaches this app in the same commit. Run cargo from `src-gpui/`. The Tauri app beside it is the functional and visual spec: `../src/components/Pages/*` for screens, `../src/tools.ts` for which backend call a UI action makes, `../Screenshots/*.png` and `../.design-sync/conventions.md` for the look.
+The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`, `quadrant-napi`), which the Tauri app takes from here. Nothing in it may depend on `../src`, `../src-tauri` or the root's JavaScript tooling: CI deletes them first (`scripts/remove-tauri.sh`). Run cargo from `src-gpui/`. The Tauri app beside it is the functional and visual spec: `../src/components/Pages/*` for screens, `../src/tools.ts` for which backend call a UI action makes, `../Screenshots/*.png` and `../.design-sync/conventions.md` for the look.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build, test | `cargo build`, `cargo test` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
-| Lint, format | `cargo clippy --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt` |
+| Build, test | `cargo build`, `cargo test --workspace` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
+| Lint, format | `cargo clippy --workspace --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater` and `perf`; `cargo fmt --all` |
 | Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |
@@ -40,7 +40,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 
 ## Releases and updates
 
-- Identity: Quadrant's, taken over from the Tauri app so that Tauri's updater installs this app in place. Product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` (`quadrantmc` beside it), Linux package `quadrant`, Wayland app id `quadrant_next` (the desktop file's name). Don't change any of these: installers, package upgrades, login items, link handlers and taskbar pins all key on them. Release builds through 27.1.0-gpui-experimental.8 (the standalone `QuadrantMC/quadrant-gpui` repo) were Quadrant-Native, `dev.mrquantumoff.quadrant-native`, binary `quadrant-native`.
+- Identity: Quadrant's, taken over from the Tauri app so that Tauri's updater installs this app in place. Product `Quadrant`, bundle identifier `dev.mrquantumoff.mcmodpackmanager`, binary `quadrant_next` (`quadrantmc` beside it), Linux package `quadrant`, Wayland app id `quadrant_next` (the desktop file's name; in the Flatpak both are the bundle identifier, since its manifest renames the desktop file, and `desktop_id()` follows). Don't change any of these: installers, package upgrades, login items, link handlers and taskbar pins all key on them. Release builds through 27.1.0-gpui-experimental.8 (the standalone `QuadrantMC/quadrant-gpui` repo) were Quadrant-Native, `dev.mrquantumoff.quadrant-native`, binary `quadrant-native`.
 - Versions are Quadrant's `YY.MM.REVISION-<channel>.<n>` in `Cargo.toml`, with the channel `stable` or `preview`, and the Tauri app's files carry the same version; the release tag is `v` plus that version, and CI refuses a tag that doesn't match.
 - Packages must install over the Tauri app's without new dependencies (its updater runs `dpkg -i`, `rpm -U` or the NSIS setup with `/P /R /UPDATE`). After touching packaging, run `scripts/takeover-linux.sh`; CI's `native-takeover.yml` covers Windows and macOS.
 - Never call the production `add_updates` endpoint, create tags or releases, or set secrets by hand; the repository's `.github/workflows/release.yml` does that from a `v*-stable*` or `v*-preview*` tag, and submits to the update server on QuadrantMC/quadrant (or where the variable `SUBMIT_UPDATES` is `true`); RelMan then publishes the release. Only the user tags releases. GETs to the production updates endpoint are harmless.

@@ -69,10 +69,13 @@ const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
 /// Tauri app's, and its updates install over it.
 const PRODUCT_NAME: &str = "Quadrant";
 const BUNDLE_IDENTIFIER: &str = APP_IDENTIFIER;
-/// The Wayland app id. Desktops match it to `quadrant_next.desktop` for the
-/// window's name and icon, so it is the binary's name, as the packages name
-/// the desktop file.
-const WAYLAND_APP_ID: &str = "quadrant_next";
+
+/// The Wayland app id. Desktops match it to the desktop file of that name for
+/// the window's name and icon. Packages call theirs `quadrant_next.desktop`,
+/// after the binary; Flatpak renames it to the app's Flatpak id.
+fn desktop_id() -> String {
+    std::env::var("FLATPAK_ID").unwrap_or_else(|_| "quadrant_next".into())
+}
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -554,7 +557,7 @@ fn open_main_window(
         window_min_size: Some(size(px(800.), px(500.))),
         show: !hidden,
         focus: !hidden && !background,
-        app_id: Some(WAYLAND_APP_ID.into()),
+        app_id: Some(desktop_id()),
         ..Default::default()
     };
     // Perf mode times the real swap chain at the display's own resolution:

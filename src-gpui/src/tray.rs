@@ -408,7 +408,7 @@ mod platform {
 
     impl ksni::Tray for StatusNotifier {
         fn id(&self) -> String {
-            crate::WAYLAND_APP_ID.into()
+            crate::desktop_id()
         }
 
         fn title(&self) -> String {

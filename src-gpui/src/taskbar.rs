@@ -160,8 +160,6 @@ mod platform {
     use gpui_component::Root;
     use zbus::zvariant::Value;
 
-    /// The desktop file the launcher shows the progress on.
-    const APP_URI: &str = "application://quadrant_next.desktop";
     const PATH: &str = "/dev/mrquantumoff/quadrant/LauncherEntry";
 
     /// Hands each change to one background task, which sends them in order
@@ -180,6 +178,8 @@ mod platform {
                             return;
                         }
                     };
+                    // The desktop file the launcher shows the progress on.
+                    let app_uri = format!("application://{}.desktop", crate::desktop_id());
                     while let Some(percent) = changes.next().await {
                         let properties = HashMap::from([
                             (
@@ -194,7 +194,7 @@ mod platform {
                                 PATH,
                                 "com.canonical.Unity.LauncherEntry",
                                 "Update",
-                                &(APP_URI, properties),
+                                &(&app_uri, properties),
                             )
                             .await
                         {

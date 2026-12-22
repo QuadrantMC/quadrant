@@ -60,6 +60,10 @@ WaitFor { $update.HasExited } "the setup"
 Check ((Get-Item $exe).VersionInfo.ProductVersion.Trim() -eq $new) "the installed exe is $new"
 Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $new) "the uninstall entry says $new"
 Check (Test-Path "$installDir\quadrantmc.exe") "quadrantmc is beside it"
+foreach ($file in $exe, "$installDir\quadrantmc.exe") {
+    $imports = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file)) -match "VCRUNTIME140\.dll"
+    Check (-not $imports) "$(Split-Path -Leaf $file) runs without the Visual C++ redistributable"
+}
 Check (-not (Test-Path "$installDir\_up_")) "the Tauri app's resources are gone"
 Check ((Shortcuts) -eq 1 -and (Test-Path $startMenu)) "there is one Start menu shortcut, the Tauri app's"
 Check (-not (Test-Path $desktop)) "the removed desktop shortcut stayed removed"

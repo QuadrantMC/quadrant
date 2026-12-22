@@ -11,7 +11,7 @@ CI runs the whole suite on every pull request via `.github/workflows/validate-de
 
 ### Rust
 
-From `src-tauri/`:
+From `src-gpui/` (and `src-tauri/` for the Tauri shell):
 
 ```sh
 cargo test --workspace
@@ -58,7 +58,7 @@ code as `*.test.ts` / `*.test.tsx`.
 
 `quadrant-core` takes its host services as `&impl Trait` parameters
 (`SettingsStore`, `SecretStore`, `EventSink`, `Shell`, `Notifier`, `RuntimeState`
-in `crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
+in `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
 there is **no mocking framework** and we don't add one. Examples of the fakes are
 inline in `config.rs`, `modpacks.rs`, and `account/id.rs`.
 
@@ -76,7 +76,7 @@ inline in `config.rs`, `modpacks.rs`, and `account/id.rs`.
   test mutex (`PROVIDER_HTTP_TEST_MUTEX` / `ACCOUNT_ENV_TEST_MUTEX`) and clear the
   provider cache before asserting.
 
-`quadrant-host` tests (`crates/quadrant-host/src/lib.rs`) cover the concrete
+`quadrant-host` tests (`src-gpui/crates/quadrant-host/src/lib.rs`) cover the concrete
 port implementations: `JsonFileStore` persistence, the keyring-free paths, and the
 `HostEventBridge` broadcast fan-out.
 

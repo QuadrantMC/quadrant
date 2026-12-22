@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
 
           # WinGet correlates the installed package against the Add/Remove
-          # Programs DisplayVersion, which Tauri writes as the full config
+          # Programs DisplayVersion, which the setup writes as the full
           # version, so the suffix is kept: 26.8.0-stable, not 26.8.0.
           version="${TAG#v}"
           if [ "$version" = "$TAG" ]; then

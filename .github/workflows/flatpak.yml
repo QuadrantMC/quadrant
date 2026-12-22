@@ -160,16 +160,19 @@ jobs:
             git checkout -B "$FLATHUB_BRANCH" upstream/master
           fi
 
-          python3 "$GITHUB_WORKSPACE/scripts/update_flathub_manifest.py" \
-            --tag "$TAG" \
-            --version "$VERSION" \
-            --release-repo "$RELEASE_REPO" \
-            --metainfo-sha "${{ steps.hashes.outputs.metainfo_sha }}" \
-            --amd64-sha "${{ steps.hashes.outputs.amd64_sha }}" \
-            --arm64-sha "${{ steps.hashes.outputs.arm64_sha }}" \
-            --manifest-path "$MANIFEST_PATH"
+          sed \
+            -e "s|@TAG@|${TAG}|g" \
+            -e "s|@VERSION@|${VERSION}|g" \
+            -e "s|@REPO@|${RELEASE_REPO}|g" \
+            -e "s|@SHA256_METAINFO@|${{ steps.hashes.outputs.metainfo_sha }}|g" \
+            -e "s|@SHA256_AMD64@|${{ steps.hashes.outputs.amd64_sha }}|g" \
+            -e "s|@SHA256_ARM64@|${{ steps.hashes.outputs.arm64_sha }}|g" \
+            "$GITHUB_WORKSPACE/src-gpui/packaging/flatpak/$MANIFEST_PATH" > "$MANIFEST_PATH"
+          # Left from the Tauri app's manifest, which needed libappindicator.
+          git rm -rq --ignore-unmatch shared-modules .gitmodules run_quadrant
+          git add "$MANIFEST_PATH"
 
-          if git diff --quiet -- "$MANIFEST_PATH"; then
+          if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -187,7 +190,6 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$MANIFEST_PATH"
           git commit -m "Update Quadrant to $VERSION"
           git push --force-with-lease origin "$FLATHUB_BRANCH"
 

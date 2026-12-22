@@ -1019,6 +1019,16 @@ mod tests {
         assert!(!resolve_autoupdate(None, "26.7.8-msstore"));
     }
 
+    #[cfg(feature = "updater")]
+    #[test]
+    fn tauris_updater_checks_the_hosts_key() {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["plugins"]["updater"]["pubkey"],
+            quadrant_host::updates::PUBKEY
+        );
+    }
+
     fn cli_args() -> Vec<Value> {
         let config: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("tauri.conf.json should be valid JSON");

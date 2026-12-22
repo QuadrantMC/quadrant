@@ -19,15 +19,15 @@ Every desktop package ships `quadrantmc` next to the app.
 
 ## Building
 
-From `src-tauri/`:
+From `src-gpui/`:
 
 ```sh
 cargo build --release -p quadrant-cli
 ```
 
-The crate is `quadrant-cli`; the binary lands in `src-tauri/target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
+The crate is `quadrant-cli`; the binary lands in `src-gpui/target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
 
-Packaging builds bundle it as a Tauri sidecar. `bun run build:tauri` and the release workflows pass `--config src-tauri/tauri.cli.conf.json`, whose `beforeBuildCommand` runs `scripts/build-cli.ts`. That builds `quadrantmc` for the Tauri target and copies it to `src-tauri/binaries/quadrantmc-<target triple>[.exe]`, where `bundle.externalBin` picks it up. The config also adds the Windows installer hooks in `src-tauri/windows/` that manage `PATH`. The base `tauri.conf.json` leaves all of this out, because `tauri-build` fails when an `externalBin` file is missing, which would break `cargo test`, rust-analyzer and `tauri dev`.
+The packages carry it beside the app: `src-gpui/scripts/stage-sidecars.sh` builds it and stages it for them.
 
 ## Global options
 

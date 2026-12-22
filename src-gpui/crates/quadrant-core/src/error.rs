@@ -254,9 +254,9 @@ mod tests {
     #[test]
     fn every_code_has_a_translation_in_every_locale() {
         let locales = [
-            ("en", include_str!("../../../../src/locales/en.json")),
-            ("tr", include_str!("../../../../src/locales/tr.json")),
-            ("uk", include_str!("../../../../src/locales/uk.json")),
+            ("en", include_str!("../../../locales/en.json")),
+            ("tr", include_str!("../../../locales/tr.json")),
+            ("uk", include_str!("../../../locales/uk.json")),
         ];
         for (name, json) in locales {
             let strings: serde_json::Map<String, serde_json::Value> =

@@ -10,8 +10,7 @@ on:
       - "src-gpui/build.rs"
       - "src-gpui/packaging/**"
       - "src-gpui/scripts/**"
-      - "src-tauri/crates/quadrant-host/src/updates/**"
-      - "src-tauri/windows/**"
+      - "src-gpui/crates/quadrant-host/src/updates/**"
       - ".github/workflows/native-takeover.yml"
 
 permissions:
@@ -98,16 +97,10 @@ jobs:
           bash scripts/retry.sh cargo packager --release -f nsis
           pwsh -NoProfile -File scripts/takeover-windows.ps1 -Setup "$(ls target/release/quadrant_next_*_x64-setup.exe)"
 
-      - name: Setup bun
-        if: runner.os == 'Windows'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
       # Its own update, with a throwaway key and a local server.
       - name: Windows self-update
         if: runner.os == 'Windows'
-        run: |
-          (cd .. && bun install --frozen-lockfile)
-          pwsh -NoProfile -File scripts/update-e2e.ps1
+        run: pwsh -NoProfile -File scripts/update-e2e.ps1
 
       - name: Show the self-update logs
         if: failure() && runner.os == 'Windows'

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { isInstalledIn } from "./installedMods";
 import { ModSource, ModType, type LocalMod } from "./intefaces";
-import sameModCases from "../src-tauri/crates/quadrant-core/testdata/same_mod_cases.json";
+import sameModCases from "../src-gpui/crates/quadrant-core/testdata/same_mod_cases.json";
 
 const pack = (mods: LocalMod[]) => ({ mods });
 
