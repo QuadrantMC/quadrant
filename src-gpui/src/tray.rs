@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
-use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowHandle};
+use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowBounds, WindowHandle};
 use gpui_component::Root;
 
 /// The desktop app's tray menu items, untranslated there too.
@@ -32,8 +32,9 @@ pub enum Command {
     Quit,
 }
 
-/// Opens a new main window, for Linux, where hiding closes it.
-type Reopen = Rc<dyn Fn(&mut App) -> Task<Result<WindowHandle<Root>>>>;
+/// Opens a new main window, for Linux, where hiding closes it, with the size
+/// the last one had.
+type Reopen = Rc<dyn Fn(Option<WindowBounds>, &mut App) -> Task<Result<WindowHandle<Root>>>>;
 
 /// The tray and the window it shows and hides.
 struct Tray {
@@ -42,6 +43,10 @@ struct Tray {
     /// The main window; `None` on Linux while it is closed to the tray.
     window: Option<WindowHandle<Root>>,
     hidden: bool,
+    /// The size of the window closed to the tray, and whether it was
+    /// maximized.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    closed_bounds: Option<WindowBounds>,
     #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     reopen: Reopen,
 }
@@ -53,7 +58,7 @@ impl Global for Tray {}
 /// tray without flashing a window. Returns whether a tray was installed.
 pub fn install(
     window: Option<WindowHandle<Root>>,
-    reopen: impl Fn(&mut App) -> Task<Result<WindowHandle<Root>>> + 'static,
+    reopen: impl Fn(Option<WindowBounds>, &mut App) -> Task<Result<WindowHandle<Root>>> + 'static,
     cx: &mut App,
 ) -> bool {
     let (commands, mut received) = futures::channel::mpsc::unbounded();
@@ -70,6 +75,7 @@ pub fn install(
         _icon: icon,
         hidden: window.is_none(),
         window,
+        closed_bounds: None,
         reopen: Rc::new(reopen),
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -92,7 +98,7 @@ pub fn watch_close(window: WindowHandle<Root>, cx: &mut App) {
             }
             if cfg!(target_os = "linux") {
                 // The window closes; the tray opens a new one.
-                forget_window(cx);
+                forget_window(window, cx);
                 return true;
             }
             hide(window, cx);
@@ -176,7 +182,7 @@ async fn run(command: Command, cx: &mut AsyncApp) {
 fn hide(window: &mut Window, cx: &mut App) {
     #[cfg(target_os = "linux")]
     {
-        forget_window(cx);
+        forget_window(window, cx);
         window.remove_window();
     }
     #[cfg(not(target_os = "linux"))]
@@ -187,23 +193,26 @@ fn hide(window: &mut Window, cx: &mut App) {
 }
 
 #[cfg(target_os = "linux")]
-fn forget_window(cx: &mut App) {
+fn forget_window(window: &Window, cx: &mut App) {
     let tray = cx.global_mut::<Tray>();
+    tray.closed_bounds = Some(window.window_bounds());
     tray.window = None;
     tray.hidden = true;
 }
 
 #[cfg(not(target_os = "linux"))]
-fn forget_window(_: &mut App) {}
+fn forget_window(_: &Window, _: &mut App) {}
 
 async fn show(cx: &mut AsyncApp) {
     #[cfg(target_os = "linux")]
     {
         let open = cx.update(|cx| {
-            cx.global::<Tray>()
-                .window
-                .is_none()
-                .then(|| (cx.global::<Tray>().reopen.clone())(cx))
+            let tray = cx.global::<Tray>();
+            if tray.window.is_some() {
+                return None;
+            }
+            let (reopen, bounds) = (tray.reopen.clone(), tray.closed_bounds);
+            Some(reopen(bounds, cx))
         });
         if let Some(open) = open {
             match open.await {

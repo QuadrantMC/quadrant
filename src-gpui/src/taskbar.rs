@@ -3,8 +3,8 @@
 //!
 //! Windows draws it on the taskbar button (`ITaskbarList3`); Linux sends the
 //! Unity `LauncherEntry` signal that the GNOME dash-to-dock, KDE's task
-//! manager and Unity read. macOS has no dock progress here: Tauri draws its own
-//! view into the dock tile, which this app doesn't do (yet).
+//! manager and Unity read; macOS draws a bar over the app's icon in the dock
+//! tile, which has none of its own, as Tauri does.
 
 use gpui::{App, Global, WindowHandle};
 use gpui_component::Root;
@@ -51,9 +51,10 @@ struct Taskbar {
 
 impl Global for Taskbar {}
 
-/// Starts showing progress on `window`'s taskbar button. Interactive runs
-/// only: without it, `progress` and `clear` do nothing.
-pub fn install(window: WindowHandle<Root>, cx: &mut App) {
+/// Starts showing progress on the app's taskbar button, which on Windows is
+/// `window`'s. Interactive runs only: without it, `progress` and `clear` do
+/// nothing.
+pub fn install(window: Option<WindowHandle<Root>>, cx: &mut App) {
     let Some(bar) = platform::Bar::new(window, cx) else {
         return;
     };
@@ -106,8 +107,8 @@ mod platform {
     }
 
     impl Bar {
-        pub fn new(window: WindowHandle<Root>, cx: &mut App) -> Option<Self> {
-            let hwnd = window
+        pub fn new(window: Option<WindowHandle<Root>>, cx: &mut App) -> Option<Self> {
+            let hwnd = window?
                 .update(cx, |_, window, _| {
                     match window.window_handle().ok()?.as_raw() {
                         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
@@ -168,7 +169,7 @@ mod platform {
     pub struct Bar(UnboundedSender<Option<u8>>);
 
     impl Bar {
-        pub fn new(_: WindowHandle<Root>, cx: &mut App) -> Option<Self> {
+        pub fn new(_: Option<WindowHandle<Root>>, cx: &mut App) -> Option<Self> {
             let (sender, mut changes) = unbounded::<Option<u8>>();
             cx.background_executor()
                 .spawn(async move {
@@ -211,7 +212,100 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::cell::Cell;
+
+    use gpui::{App, WindowHandle};
+    use gpui_component::Root;
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+    };
+    use objc2_app_kit::{NSApplication, NSBezierPath, NSColor, NSImageView, NSView};
+    use objc2_foundation::{NSInsetRect, NSObjectProtocol, NSPoint, NSRect, NSSize};
+
+    /// The strip at the bottom of the dock icon the bar is drawn in.
+    const STRIP_HEIGHT: f64 = 15.;
+    const BAR_BOTTOM: f64 = 4.;
+    const BAR_HEIGHT: f64 = 8.;
+
+    define_class!(
+        // SAFETY: NSView has no subclassing requirements, and `BarView`
+        // doesn't implement `Drop`.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "QuadrantDockProgress"]
+        #[ivars = Cell<u8>]
+        struct BarView;
+
+        unsafe impl NSObjectProtocol for BarView {}
+
+        impl BarView {
+            #[unsafe(method(drawRect:))]
+            fn draw_rect(&self, _: NSRect) {
+                let track = NSRect::new(
+                    NSPoint::new(0., BAR_BOTTOM),
+                    NSSize::new(self.bounds().size.width, BAR_HEIGHT),
+                );
+                NSColor::colorWithWhite_alpha(1., 0.6).set();
+                fill_pill(track);
+                let mut filled = NSInsetRect(track, 1., 1.);
+                filled.size.width *= f64::from(self.ivars().get()) / 100.;
+                NSColor::systemBlueColor().set();
+                fill_pill(filled);
+            }
+        }
+    );
+
+    fn fill_pill(rect: NSRect) {
+        let radius = rect.size.height / 2.;
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+    }
+
+    pub struct Bar {
+        /// The app's icon with the bar over it, in place of the dock's own
+        /// icon while a job runs.
+        tile: Retained<NSImageView>,
+        bar: Retained<BarView>,
+        main_thread: MainThreadMarker,
+    }
+
+    impl Bar {
+        pub fn new(_: Option<WindowHandle<Root>>, _: &mut App) -> Option<Self> {
+            let main_thread = MainThreadMarker::new()?;
+            let app = NSApplication::sharedApplication(main_thread);
+            let icon = app.applicationIconImage()?;
+            let tile = NSImageView::imageViewWithImage(&icon, main_thread);
+            let size = app.dockTile().size();
+            tile.setFrame(NSRect::new(NSPoint::new(0., 0.), size));
+            let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(size.width, STRIP_HEIGHT));
+            let bar = BarView::alloc(main_thread).set_ivars(Cell::new(0));
+            // SAFETY: NSView's designated initializer, with its signature.
+            let bar: Retained<BarView> = unsafe { msg_send![super(bar), initWithFrame: frame] };
+            tile.addSubview(&bar);
+            Some(Self {
+                tile,
+                bar,
+                main_thread,
+            })
+        }
+
+        pub fn show(&self, percent: Option<u8>) {
+            let tile = NSApplication::sharedApplication(self.main_thread).dockTile();
+            if let Some(percent) = percent {
+                self.bar.ivars().set(percent);
+                self.bar.setNeedsDisplay(true);
+                tile.setContentView(Some(&self.tile));
+            } else {
+                tile.setContentView(None);
+            }
+            // The dock redraws a tile only when told to.
+            tile.display();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     use gpui::{App, WindowHandle};
     use gpui_component::Root;
@@ -219,7 +313,7 @@ mod platform {
     pub struct Bar;
 
     impl Bar {
-        pub fn new(_: WindowHandle<Root>, _: &mut App) -> Option<Self> {
+        pub fn new(_: Option<WindowHandle<Root>>, _: &mut App) -> Option<Self> {
             None
         }
 

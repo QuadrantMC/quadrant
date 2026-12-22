@@ -540,14 +540,17 @@ fn background_window() -> bool {
 /// can't reach it.
 ///
 /// `--autostart` opens it hidden too, for the tray to show later; Wayland
-/// can't hide a window, so there the tray closes it instead.
+/// can't hide a window, so there the tray closes it instead, and `bounds` are
+/// the closed window's.
 fn open_main_window(
     mode: &Mode,
     autostart: bool,
+    bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> gpui::Task<Result<WindowHandle<Root>>> {
     let hidden = matches!(mode, Mode::Screenshot(_)) || (autostart && !cfg!(target_os = "linux"));
     let background = background_window();
+    let restored = bounds;
     let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
     // With `nativeDecorations` the OS draws the title bar; macOS keeps its
     // traffic lights either way. Only Linux can change this later.
@@ -562,7 +565,7 @@ fn open_main_window(
             traffic_light_position: (!native).then(|| point(px(12.), px(12.))),
         }),
         window_decorations: Some(prefs::window_decorations(Prefs::global(cx))),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(restored.unwrap_or(WindowBounds::Windowed(bounds))),
         window_min_size: Some(size(px(800.), px(500.))),
         show: !hidden,
         focus: !hidden && !background,
@@ -678,10 +681,11 @@ fn main() -> ExitCode {
             && !background_window()
             && tray::install(
                 None,
-                |cx| open_main_window(&Mode::Interactive, false, cx),
+                |bounds, cx| open_main_window(&Mode::Interactive, false, bounds, cx),
                 cx,
             )
         {
+            taskbar::install(None, cx);
             if !args.urls.is_empty() {
                 let _ = links.unbounded_send(args.urls.clone());
             }
@@ -691,7 +695,7 @@ fn main() -> ExitCode {
             app::open_links(inbox, None, cx);
             return;
         }
-        let open = open_main_window(&args.mode, args.autostart, cx);
+        let open = open_main_window(&args.mode, args.autostart, None, cx);
         cx.spawn(async move |cx| {
             let window = match open.await {
                 Ok(window) => window,
@@ -706,12 +710,14 @@ fn main() -> ExitCode {
                 }
                 match args.mode {
                     Mode::Interactive => {
-                        taskbar::install(window, cx);
+                        taskbar::install(Some(window), cx);
                         // Test runs with a real window keep out of the user's tray.
                         if !background_window() {
                             tray::install(
                                 Some(window),
-                                |cx| open_main_window(&Mode::Interactive, false, cx),
+                                |bounds, cx| {
+                                    open_main_window(&Mode::Interactive, false, bounds, cx)
+                                },
                                 cx,
                             );
                         }

@@ -74,6 +74,12 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dw
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
 
+# Already in the tree through gpui; draws progress on the dock icon.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBezierPath", "NSColor", "NSControl", "NSDockTile", "NSGraphics", "NSImage", "NSImageView", "NSResponder", "NSView", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "objc2-core-foundation"] }
+
 # A StatusNotifierItem over D-Bus for Linux trays, Wayland included; no GTK.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
