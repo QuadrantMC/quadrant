@@ -2,7 +2,7 @@ use quadrant_host::{
     QuadrantHost, QuadrantHostOptions,
     app_paths::{self, Launch},
     single_instance::{self, Claim, Serving},
-    updates::{App, Channel},
+    updates::Channel,
 };
 use std::{
     path::PathBuf,
@@ -41,8 +41,8 @@ macro_rules! host_commands {
 #[cfg(feature = "quadrant_id")]
 pub mod account;
 
-mod app_switch;
 pub mod config;
+mod launch;
 pub mod mc_mod;
 pub mod modpacks;
 pub mod other;
@@ -52,13 +52,7 @@ pub struct AppState {
     pub is_update_enabled: bool,
     pub update: Option<tauri_plugin_updater::Update>,
     pub update_bytes: Vec<u8>,
-    /// A downloaded Quadrant-Native, when the channel names it.
-    #[cfg(feature = "updater")]
-    pub switch: Option<quadrant_host::updates::Update>,
 }
-
-/// This app, of the two sharing the data folder.
-const RUNNING: App = App::Quadrant;
 
 /// Decides whether the built-in auto-updater should run for this launch.
 ///
@@ -222,25 +216,11 @@ pub async fn run(launch: Launch) {
     // in `setup` has to re-apply it to move the file it writes.
     let tray_image = context.tray_icon().map(|image| image.clone().to_owned());
 
-    // Before anything opens: the channel may name Quadrant-Native, and
-    // either app may already run for this data folder.
+    // Before anything opens: an instance may already run for this data folder.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let data_dir = app_switch::data_dir(&context.config().identifier);
-    let version = context.config().version.clone().unwrap_or_default();
-    if let Some(data_dir) = &data_dir
-        && app_switch::may_redirect(
-            &args,
-            &version,
-            tauri::is_dev(),
-            flatpak_host_shared_dir().is_some(),
-        )
-        && app_paths::redirect(data_dir, RUNNING, &args, launch)
-    {
-        return;
-    }
+    let data_dir = launch::data_dir(&context.config().identifier);
     let handoff = launch == Launch::Handoff;
-    let claim =
-        data_dir.map(|dir| single_instance::claim(&dir, &app_switch::links(&args), handoff));
+    let claim = data_dir.map(|dir| single_instance::claim(&dir, &launch::links(&args), handoff));
     let primary = match claim {
         Some(Ok(Claim::Forwarded)) => return,
         Some(Ok(Claim::Primary(primary))) => Some(primary),
@@ -256,8 +236,6 @@ pub async fn run(launch: Launch) {
             is_update_enabled: false,
             update: None,
             update_bytes: vec![],
-            #[cfg(feature = "updater")]
-            switch: None,
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
@@ -329,9 +307,9 @@ pub async fn run(launch: Launch) {
                 });
                 app.manage(serving);
             }
-            if app_switch::installed()
+            if launch::installed()
                 && let Some(path) = app_paths::current_executable()
-                && let Err(error) = app_paths::record(&host, RUNNING, &path)
+                && let Err(error) = app_paths::record(&host, &path)
             {
                 log::warn!("Failed to record where Quadrant is installed: {error}");
             }
@@ -353,6 +331,10 @@ pub async fn run(launch: Launch) {
                         }
                     }
                 }
+            }
+
+            if let Err(e) = Channel::migrate_retired(&host) {
+                log::warn!("Failed to move the update channel to preview: {e}");
             }
 
             // Apply the persisted native-decorations preference before the
@@ -737,7 +719,7 @@ async fn recheck_on_a_timer(app: tauri::AppHandle) {
         let waiting = {
             let state = app.state::<Mutex<AppState>>();
             let state = state.lock().await;
-            state.update.is_some() || state.switch.is_some()
+            state.update.is_some()
         };
         if waiting || UpdateWork::is_under_way() {
             continue;
@@ -805,16 +787,8 @@ async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<
             let mut state = state.lock().await;
             state.update = None;
             state.update_bytes.clear();
-            state.switch = None;
         }
-        // The title bar names what the download is for: an update of this
-        // app, or the app the channel switches to.
-        let switch_to = (channel.app() != RUNNING).then(|| channel.app().key());
-        app.emit("updateSwitch", switch_to)?;
         app.emit("updateDownloadProgress", 0)?;
-        if switch_to.is_some() {
-            return check_switch(&app, check).await;
-        }
 
         let update_urls = channel
             .urls(
@@ -914,74 +888,11 @@ fn emit_download_progress(app: &tauri::AppHandle, check: UpdateCheck, progress: 
     }
 }
 
-/// Downloads Quadrant-Native's newest release on `channel`, for the title
-/// bar to offer as a switch.
-#[cfg(feature = "updater")]
-async fn check_switch(app: &tauri::AppHandle, check: UpdateCheck) -> Result<(), anyhow::Error> {
-    let channel = check.channel;
-    let Some(bundle) = app_switch::bundle() else {
-        log::info!(
-            "Not an installed copy; can't switch to {}",
-            channel.app().name()
-        );
-        return Ok(());
-    };
-    let updater = quadrant_host::updates::Updater {
-        running: RUNNING,
-        current_version: app.package_info().version.to_string(),
-        bundle,
-        server: quadrant_host::updates::API_BASE.to_string(),
-        allow_http: false,
-        user_agent: quadrant_core::mc_mod::get_user_agent(),
-        pubkey: quadrant_host::updates::PUBKEY.to_string(),
-    };
-    let mut started = false;
-    let Some(update) = updater
-        .check(channel, |progress| {
-            if !std::mem::replace(&mut started, true) {
-                UNFINISHED_DOWNLOADS.fetch_add(1, Ordering::SeqCst);
-            }
-            emit_download_progress(app, check, progress.into())
-        })
-        .await?
-    else {
-        return Ok(());
-    };
-    let state = app.state::<Mutex<AppState>>();
-    let mut state = state.lock().await;
-    if !may_still_offer(app, check)? {
-        return Ok(());
-    }
-    state.switch = Some(update);
-    app.emit("updateDownloadProgress", 1)?;
-    Ok(())
-}
-
 #[tauri::command]
 async fn install_update(app: tauri::AppHandle) -> Result<(), tauri::Error> {
     let _working = UpdateWork::start();
     let state = app.state::<Mutex<AppState>>();
     let mut state = state.lock().await;
-    #[cfg(feature = "updater")]
-    if let Some(switch) = state.switch.take() {
-        drop(state);
-        // Installs Quadrant-Native beside this app and starts it; this one
-        // quits so the new one becomes the single instance.
-        let serving = app
-            .try_state::<Serving>()
-            .map(|serving| serving.inner().clone());
-        let (switch, result) = tauri::async_runtime::spawn_blocking(move || {
-            let result = switch.install(|| release(serving.as_ref()));
-            (switch, result)
-        })
-        .await?;
-        if let Err(error) = result {
-            app.state::<Mutex<AppState>>().lock().await.switch = Some(switch);
-            return Err(crate::command_error(error));
-        }
-        app.exit(0);
-        return Ok(());
-    }
     let update = state.update.take();
     if update.is_none() {
         return Err(anyhow::anyhow!("No update available").into());

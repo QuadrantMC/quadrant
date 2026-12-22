@@ -55,7 +55,7 @@ use gpui::{
 use gpui_component::Root;
 use quadrant_host::{
     QuadrantHost, QuadrantHostOptions,
-    app_paths::{self, Launch},
+    app_paths::Launch,
     single_instance::{self, Claim, Serving},
     updates,
 };
@@ -361,17 +361,6 @@ fn build_host(
     Ok(host)
 }
 
-/// This app, of the two sharing the data folder: Quadrant, whose releases
-/// it now is.
-const RUNNING: updates::App = updates::App::Quadrant;
-
-/// Whether this launch follows the `channel` setting to Quadrant when it
-/// names Quadrant: an interactive run of an installed copy that updates
-/// itself, on the shared data folder.
-fn follows_channel(args: &Args, installed: bool) -> bool {
-    installed && args.mode == Mode::Interactive && args.data_dir.is_none() && !args.no_updater
-}
-
 /// A launch that runs, rather than handing its links to a running one.
 struct Running {
     backend: Backend,
@@ -440,8 +429,7 @@ impl SingleInstance {
     }
 }
 
-/// `None` when Quadrant or another instance took the launch and this one is
-/// done.
+/// `None` when another instance took the launch and this one is done.
 fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> {
     let args = parse_args(raw_args.clone(), |key| std::env::var_os(key))?.absolute()?;
     let data_dir = data_folder(args.data_dir.as_deref())?;
@@ -452,11 +440,6 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
         .flatten();
     #[cfg(not(feature = "updater"))]
     let bundle = None;
-    if follows_channel(&args, bundle.is_some())
-        && app_paths::redirect(&data_dir, RUNNING, &raw_args, launched)
-    {
-        return Ok(None);
-    }
     let key = single_instance::key(&data_dir);
     let handoff = launched == Launch::Handoff;
     let claim = (args.mode == Mode::Interactive)
@@ -524,6 +507,9 @@ fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
     );
     if let Err(error) = config::migrate_legacy_channel(&host) {
         log::warn!("Couldn't move the old update channel setting: {error:#}");
+    }
+    if let Err(error) = updates::Channel::migrate_retired(&host) {
+        log::warn!("Couldn't move the update channel to preview: {error}");
     }
     let prefs = Prefs::read(&host);
     let themes = color_theme::Themes::scan(&color_theme::folder(&host.options().data_dir));
@@ -951,20 +937,6 @@ mod tests {
             assert_eq!(parsed.data_dir, Some("data".into()));
         }
         assert!(!parse_args(args(&[]), |_| None).unwrap().debug);
-    }
-
-    #[test]
-    fn only_installed_interactive_runs_on_the_shared_folder_follow_the_channel() {
-        let parse = |flags: &[&str]| parse_args(args(flags), |_| None).unwrap();
-        assert!(follows_channel(&parse(&["modrinth://mod/sodium"]), true));
-        assert!(!follows_channel(&parse(&[]), false));
-        assert!(!follows_channel(&parse(&["--noupdater"]), true));
-        assert!(!follows_channel(&parse(&["--data-dir", "sandbox"]), true));
-        let screenshot = Args {
-            mode: Mode::Screenshot("out".into()),
-            ..Args::default()
-        };
-        assert!(!follows_channel(&screenshot, true));
     }
 
     #[cfg(feature = "screenshot")]

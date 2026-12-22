@@ -8,8 +8,7 @@
 //! rather than handing its links to them. Both apps must name it the same
 //! way, so it is only made here.
 //!
-//! An app that starts its successor (an update, a switch to the other app)
-//! releases the socket first with [`Serving::release`], and starts it with
+//! An app that starts its successor (an update) releases the socket first with [`Serving::release`], and starts it with
 //! [`crate::app_paths::Launch::Handoff`], whose claim waits for the socket
 //! instead of handing its links back to the app that is quitting.
 

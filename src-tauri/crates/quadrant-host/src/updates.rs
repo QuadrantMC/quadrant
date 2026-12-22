@@ -1,10 +1,6 @@
-//! Updates for both desktop apps, Quadrant (Tauri) and Quadrant-Native
-//! (GPUI), which share a data folder and its `channel` setting.
-//!
-//! The channel picks the app as well as the release line: a Quadrant channel
-//! running in Quadrant-Native, or the other way round, means "switch apps".
-//! The channel model and the update server's URLs are always here; checking,
-//! verifying and installing a release need the `updates` feature.
+//! Quadrant's updates, for the GPUI app (`src-gpui`) and the Tauri app it
+//! replaces: the `channel` setting, the update server's URLs, and, with the
+//! `updates` feature, checking, verifying and installing a release.
 
 use std::fmt;
 
@@ -24,10 +20,10 @@ pub use release::{PUBKEY, Release, Update, Updater, verify};
 
 /// Quadrant's update server.
 pub const API_BASE: &str = "https://api.usequadrant.dev";
-/// The config key both apps keep the channel under.
+/// The config key the channel is kept under.
 pub const CHANNEL_KEY: &str = "channel";
 /// How often an app with nothing downloaded looks for a release again. Closing
-/// the window hides both apps into the tray, where they can run for days.
+/// the window hides the app into the tray, where it can run for days.
 pub const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How long to wait before the next check after `failures` downloads in a row
@@ -38,12 +34,8 @@ pub fn recheck_after(failures: u32) -> std::time::Duration {
     RECHECK_EVERY * 2_u32.pow(failures.min(6))
 }
 
-/// The version a switch reports, so the server answers with its newest
-/// release of the other app.
-pub const NO_VERSION: &str = "0.0.0";
-
-/// A release version split into what orders it: `26.11.1-gpui-preview.2` is
-/// `([26, 11, 1], "gpui-preview", 2)`.
+/// A release version split into what orders it: `26.11.1-preview.2` is
+/// `([26, 11, 1], "preview", 2)`.
 fn parse_release_version(version: &str) -> Option<([u64; 3], &str, u64)> {
     let version = version.strip_prefix('v').unwrap_or(version);
     let (numbers, suffix) = version.split_once('-').unwrap_or((version, ""));
@@ -89,115 +81,47 @@ pub fn is_update(current: &str, candidate: &str) -> bool {
     }
 }
 
-/// One of the two apps sharing the data folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum App {
-    /// The Tauri app.
-    Quadrant,
-    /// The GPUI app.
-    QuadrantNative,
-}
-
-impl App {
-    /// Its app on the update server.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            App::Quadrant => "quadrant",
-            App::QuadrantNative => "quadrant-native",
-        }
-    }
-
-    /// Its product name, which is also its `.app` and AppImage file name.
-    pub const fn name(self) -> &'static str {
-        match self {
-            App::Quadrant => "Quadrant",
-            App::QuadrantNative => "Quadrant-Native",
-        }
-    }
-
-    /// Its key in the `appPaths` setting.
-    pub const fn key(self) -> &'static str {
-        match self {
-            App::Quadrant => "quadrant",
-            App::QuadrantNative => "quadrantNative",
-        }
-    }
-
-    pub const fn other(self) -> App {
-        match self {
-            App::Quadrant => App::QuadrantNative,
-            App::QuadrantNative => App::Quadrant,
-        }
-    }
-}
+/// Quadrant on the update server.
+const APP: &str = "quadrant";
 
 /// The `channel` setting. Its value is also the channel's name on the update
-/// server, under its app.
+/// server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Channel {
     #[default]
     Stable,
     Preview,
-    GpuiPreview,
-    /// Less stable than `GpuiPreview`.
-    GpuiExperimental,
 }
 
 impl Channel {
     /// In the order the settings list them.
-    pub const ALL: [Channel; 4] = [
-        Channel::Stable,
-        Channel::Preview,
-        Channel::GpuiPreview,
-        Channel::GpuiExperimental,
-    ];
+    pub const ALL: [Channel; 2] = [Channel::Stable, Channel::Preview];
 
-    /// Reads a stored value. Anything unknown is Quadrant's stable channel,
-    /// as an unset one is.
+    /// Reads a stored value. The channels Quadrant-Native had before it
+    /// became Quadrant are its preview; anything else unknown is stable, as
+    /// an unset one is.
     pub fn parse(value: &str) -> Channel {
-        Channel::ALL
-            .into_iter()
-            .find(|channel| channel.as_str() == value)
-            .unwrap_or_default()
+        match value {
+            "preview" => Channel::Preview,
+            _ if is_retired(value) => Channel::Preview,
+            _ => Channel::Stable,
+        }
     }
 
-    /// The stored value and the server's channel name.
+    /// The stored value, the server's channel name and the locale key.
     pub const fn as_str(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
             Channel::Preview => "preview",
-            Channel::GpuiPreview => "gpui-preview",
-            Channel::GpuiExperimental => "gpui-experimental",
         }
     }
 
-    /// The locale key both apps name it with.
-    pub const fn label_key(self) -> &'static str {
-        match self {
-            Channel::Stable => "stable",
-            Channel::Preview => "preview",
-            Channel::GpuiPreview => "gpuiPreview",
-            Channel::GpuiExperimental => "gpuiExperimental",
-        }
-    }
-
-    /// The app this channel's releases are for.
-    pub const fn app(self) -> App {
-        match self {
-            Channel::Stable | Channel::Preview => App::Quadrant,
-            Channel::GpuiPreview | Channel::GpuiExperimental => App::QuadrantNative,
-        }
-    }
-
-    /// The server channels to ask, in order. Quadrant's preview falls back
-    /// to stable, as it always has; Quadrant-Native has no stable channel
-    /// and never reads Quadrant's.
+    /// The server channels to ask, in order: preview falls back to
+    /// stable.
     pub const fn server_channels(self) -> &'static [&'static str] {
         match self {
             Channel::Stable => &["stable"],
             Channel::Preview => &["preview", "stable"],
-            Channel::GpuiPreview => &["gpui-preview"],
-            Channel::GpuiExperimental => &["gpui-experimental"],
         }
     }
 
@@ -214,12 +138,26 @@ impl Channel {
         Channel::from_config(host.get_config_value(CHANNEL_KEY).ok().flatten().as_ref())
     }
 
-    /// The update URLs for this channel's app, in the order to try them.
+    /// Stores `preview` over a channel Quadrant-Native had, so an install of
+    /// it left behind finds that its channel is Quadrant's now. Like any
+    /// repair rather than an edit, it leaves `lastSettingsUpdated` alone.
+    pub fn migrate_retired(host: &QuadrantHost) -> crate::Result<()> {
+        let stored = host.get_config_value(CHANNEL_KEY)?;
+        if stored
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(is_retired)
+        {
+            host.set_config_value(CHANNEL_KEY, Channel::Preview.as_str().into())?;
+        }
+        Ok(())
+    }
+
+    /// This channel's update URLs, in the order to try them.
     /// The parts are plain strings so Tauri's updater can pass its
     /// `{{target}}`-style placeholders.
     pub fn urls(self, base: &str, platform: &Platform<'_>) -> Vec<String> {
         let base = base.trim_end_matches('/');
-        let app = self.app().slug();
         let Platform {
             target,
             arch,
@@ -229,10 +167,15 @@ impl Channel {
         self.server_channels()
             .iter()
             .map(|channel| {
-                format!("{base}/api/any/{app}/updates/{channel}/{target}/{arch}/{version}?variant={variant}")
+                format!("{base}/api/any/{APP}/updates/{channel}/{target}/{arch}/{version}?variant={variant}")
             })
             .collect()
     }
+}
+
+/// Whether `value` is a channel Quadrant-Native had before it became Quadrant.
+pub fn is_retired(value: &str) -> bool {
+    matches!(value, "gpui-preview" | "gpui-experimental")
 }
 
 impl fmt::Display for Channel {
@@ -247,7 +190,7 @@ pub struct Platform<'a> {
     pub target: &'a str,
     /// Tauri's `{{arch}}`.
     pub arch: &'a str,
-    /// The running version, or [`NO_VERSION`] for a switch.
+    /// The running version.
     pub version: &'a str,
     /// Tauri's `{{bundle_type}}`.
     pub variant: &'a str,
@@ -300,24 +243,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn values_map_to_an_app_and_a_server_channel() {
-        let table = [
-            ("stable", App::Quadrant, &["stable"][..]),
-            ("preview", App::Quadrant, &["preview", "stable"][..]),
-            ("gpui-preview", App::QuadrantNative, &["gpui-preview"][..]),
-            (
-                "gpui-experimental",
-                App::QuadrantNative,
-                &["gpui-experimental"][..],
-            ),
-        ];
-        for (value, app, servers) in table {
+    fn values_map_to_the_server_channels() {
+        for (value, servers) in [
+            ("stable", &["stable"][..]),
+            ("preview", &["preview", "stable"][..]),
+        ] {
             let channel = Channel::parse(value);
-            assert_eq!(channel.as_str(), value);
             assert_eq!(channel.to_string(), value);
-            assert_eq!(channel.app(), app, "{value}");
             assert_eq!(channel.server_channels(), servers, "{value}");
         }
+    }
+
+    #[test]
+    fn quadrant_natives_channels_are_preview() {
+        for value in ["gpui-preview", "gpui-experimental"] {
+            assert!(is_retired(value));
+            assert_eq!(Channel::parse(value), Channel::Preview, "{value}");
+        }
+        assert!(Channel::ALL.iter().all(|each| !is_retired(each.as_str())));
+    }
+
+    #[test]
+    fn a_stored_retired_channel_becomes_preview_and_others_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = crate::QuadrantHostOptions::new(dir.path().join("data"), "", "", "");
+        options.mc_folder = Some(dir.path().join("mc"));
+        options.keyring_service_name = "quadrant-host-updates-test".into();
+        let host = QuadrantHost::new(options).unwrap();
+        host.init_config().unwrap();
+        let stamp = host.get_config_value("lastSettingsUpdated").unwrap();
+        for (stored, migrated) in [
+            ("gpui-experimental", "preview"),
+            ("gpui-preview", "preview"),
+            ("stable", "stable"),
+        ] {
+            host.set_config_value(CHANNEL_KEY, stored.into()).unwrap();
+            Channel::migrate_retired(&host).unwrap();
+            let value = host.get_config_value(CHANNEL_KEY).unwrap();
+            assert_eq!(value, Some(migrated.into()));
+        }
+        assert_eq!(host.get_config_value("lastSettingsUpdated").unwrap(), stamp);
     }
 
     #[test]
@@ -328,38 +293,15 @@ mod tests {
     }
 
     #[test]
-    fn unknown_and_unset_values_are_quadrant_stable() {
+    fn unknown_and_unset_values_are_stable() {
         for value in ["", "alpha", "gpuiPreview", "experimental", "Stable"] {
             assert_eq!(Channel::parse(value), Channel::Stable, "{value}");
         }
         assert_eq!(Channel::from_config(None), Channel::Stable);
         assert_eq!(Channel::from_config(Some(&Value::Null)), Channel::Stable);
         assert_eq!(
-            Channel::from_config(Some(&Value::from("gpui-experimental"))),
-            Channel::GpuiExperimental
-        );
-    }
-
-    #[test]
-    fn quadrant_native_never_reads_quadrants_channels() {
-        for channel in Channel::ALL {
-            if channel.app() == App::QuadrantNative {
-                assert!(
-                    channel
-                        .server_channels()
-                        .iter()
-                        .all(|name| name.starts_with("gpui-"))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn label_keys_are_the_locale_keys() {
-        let keys = Channel::ALL.map(Channel::label_key);
-        assert_eq!(
-            keys,
-            ["stable", "preview", "gpuiPreview", "gpuiExperimental"]
+            Channel::from_config(Some(&Value::from("preview"))),
+            Channel::Preview
         );
     }
 
@@ -375,14 +317,10 @@ mod tests {
             ("26.11.0-stable", "v26.11.1-stable", true),
             // A channel switch may land on an older number.
             ("26.11.0-alpha", "26.7.0-stable", true),
-            ("26.11.0-gpui-preview.2", "26.11.0-gpui-preview.3", true),
-            ("26.11.0-gpui-preview.2", "26.11.0-gpui-preview.1", false),
-            ("26.11.0-gpui-preview.2", "26.10.9-gpui-preview.9", false),
-            (
-                "26.11.0-gpui-preview.2",
-                "26.11.0-gpui-experimental.1",
-                true,
-            ),
+            ("27.1.0-preview.7", "27.1.0-preview.8", true),
+            ("27.1.0-preview.8", "27.1.0-preview.7", false),
+            ("27.1.0-preview.8", "26.12.9-preview.9", false),
+            ("27.1.0-preview.8", "27.1.0-stable", true),
             ("0.0.0", "26.7.0-stable", true),
             // Not a Quadrant version: the old rule, any difference.
             ("dev", "26.7.0-stable", true),
@@ -397,15 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn apps_know_each_other() {
-        assert_eq!(App::Quadrant.other(), App::QuadrantNative);
-        assert_eq!(App::QuadrantNative.other(), App::Quadrant);
-        assert_eq!(App::QuadrantNative.slug(), "quadrant-native");
-        assert_eq!(App::QuadrantNative.key(), "quadrantNative");
-    }
-
-    #[test]
-    fn urls_name_the_channels_app_and_fall_back_only_for_quadrant() {
+    fn urls_name_the_channel_and_fall_back_from_preview() {
         let platform = Platform {
             target: "windows",
             arch: "x86_64",
@@ -417,12 +347,6 @@ mod tests {
             [
                 "https://api.test/api/any/quadrant/updates/preview/windows/x86_64/26.11.0-stable?variant=nsis",
                 "https://api.test/api/any/quadrant/updates/stable/windows/x86_64/26.11.0-stable?variant=nsis",
-            ]
-        );
-        assert_eq!(
-            Channel::GpuiExperimental.urls(API_BASE, &platform),
-            [
-                "https://api.usequadrant.dev/api/any/quadrant-native/updates/gpui-experimental/windows/x86_64/26.11.0-stable?variant=nsis"
             ]
         );
         let tauri = Platform {

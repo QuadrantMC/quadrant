@@ -1,6 +1,6 @@
-//! Putting a verified release in place: over the running app, or beside it
-//! when switching to the other app. Each path leaves the installed app
-//! running, or about to run, and expects the caller to quit.
+//! Putting a verified release in place: over the running app. Each path
+//! leaves the installed app running, or about to run, and expects the caller
+//! to quit.
 
 use std::{
     env, fs,
@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 
-use super::{App, Bundle};
+use super::Bundle;
 use crate::app_paths::Launch;
 
 /// How the running copy was installed, or `None` when it shouldn't update
@@ -39,93 +39,44 @@ pub fn detect(package: &str) -> Option<Bundle> {
     }
 }
 
-/// Where a Linux package puts its app, from the package's file listing.
-/// Quadrant-Native's releases up to 27.1.0-gpui-experimental.8 have a binary
-/// of their own; the later ones took over Quadrant's.
-fn listed_binary(listing: &str) -> Option<&'static str> {
-    ["/usr/bin/quadrant-native", "/usr/bin/quadrant_next"]
-        .into_iter()
-        .find(|binary| listing.lines().any(|line| line.ends_with(binary)))
-}
-
-/// Installs `bytes`, the verified artifact of `app` for `bundle`, and
-/// starts it. The running app restarts with its arguments; the other app
-/// starts without any. `release` runs just before the installed app can
-/// start, to let go of the single instance socket it is going to claim.
-pub(super) fn install(
-    app: App,
-    running: App,
-    bundle: Bundle,
-    bytes: &[u8],
-    release: impl FnOnce(),
-) -> Result<()> {
-    let switching = app != running;
-    let args: Vec<_> = if switching {
-        Vec::new()
-    } else {
-        env::args_os().skip(1).collect()
-    };
+/// Installs `bytes`, the verified artifact for `bundle`, and starts it with
+/// the running app's arguments. `release` runs just before the installed app
+/// can start, to let go of the single instance socket it is going to claim.
+pub(super) fn install(bundle: Bundle, bytes: &[u8], release: impl FnOnce()) -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    // Before the install, which can unlink the running binary.
+    let current = env::current_exe()?;
     match bundle {
-        Bundle::Nsis => run_nsis(app, bytes, !switching, release),
+        Bundle::Nsis => run_nsis(bytes, release),
         Bundle::AppImage => {
             let current = PathBuf::from(env::var_os("APPIMAGE").context("APPIMAGE isn't set")?);
-            let target = if switching {
-                beside(&current, &format!("{}.AppImage", app.name()))?
-            } else {
-                current
-            };
-            write_appimage(&target, bytes)?;
+            write_appimage(&current, bytes)?;
             release();
-            launch(&target, &args)
+            launch(&current, &args)
         }
         Bundle::Deb | Bundle::Rpm => {
-            let current = env::current_exe()?;
-            let installed = install_package(app, bytes, bundle)?;
-            let binary = if switching {
-                PathBuf::from(installed.context("the package has no app inside")?)
-            } else {
-                current
-            };
+            install_package(bytes, bundle)?;
             release();
-            launch(&binary, &args)
+            launch(&current, &args)
         }
         Bundle::App => {
-            let current = app_bundle(&env::current_exe()?).context("not running from an .app")?;
-            let target = if switching {
-                beside(&current, &format!("{}.app", app.name()))?
-            } else {
-                current
-            };
-            replace_app(&target, bytes)?;
+            let current = app_bundle(&current).context("not running from an .app")?;
+            replace_app(&current, bytes)?;
             release();
             // LaunchServices doesn't pass the environment on, so the new app
             // starts without the handoff marker; the release covers it.
-            let status = Command::new("open").arg("-n").arg(&target).status()?;
-            ensure!(status.success(), "couldn't start {} ({status})", app.name());
+            let status = Command::new("open").arg("-n").arg(&current).status()?;
+            ensure!(status.success(), "couldn't start Quadrant ({status})");
             Ok(())
         }
     }
 }
 
-/// `name` in the folder holding `path`.
-fn beside(path: &Path, name: &str) -> Result<PathBuf> {
-    Ok(path
-        .parent()
-        .with_context(|| format!("{} has no parent folder", path.display()))?
-        .join(name))
-}
-
-/// Runs the setup passively (`/P`); `/R` starts the installed app when it
-/// is done, in both apps' NSIS templates. An update adds `/UPDATE`, as
-/// Tauri's updater does, so the setup keeps the user's shortcuts as they
-/// are; a switch installs the other app afresh. A setup closes its own app
-/// if it is still running.
-fn run_nsis(app: App, bytes: &[u8], update: bool, release: impl FnOnce()) -> Result<()> {
-    let setup = env::temp_dir().join(format!(
-        "{}-update-{}-setup.exe",
-        app.slug(),
-        std::process::id()
-    ));
+/// Runs the setup passively (`/P`); `/R` starts the installed app when it is
+/// done, and `/UPDATE`, as from Tauri's updater, keeps the user's shortcuts
+/// as they are. The setup closes the app if it is still running.
+fn run_nsis(bytes: &[u8], release: impl FnOnce()) -> Result<()> {
+    let setup = env::temp_dir().join(format!("quadrant-update-{}-setup.exe", std::process::id()));
     fs::write(&setup, bytes).with_context(|| format!("couldn't write {}", setup.display()))?;
     // Start-Process goes through ShellExecute, so a setup that needs
     // elevation asks for it instead of failing.
@@ -139,10 +90,7 @@ fn run_nsis(app: App, bytes: &[u8], update: bool, release: impl FnOnce()) -> Res
         "-WindowStyle",
         "Hidden",
         "-Command",
-        &format!(
-            "Start-Process -FilePath '{quoted}' -ArgumentList {}",
-            nsis_arguments(update)
-        ),
+        &format!("Start-Process -FilePath '{quoted}' -ArgumentList '/P','/R','/UPDATE'"),
     ]);
     #[cfg(windows)]
     {
@@ -155,14 +103,6 @@ fn run_nsis(app: App, bytes: &[u8], update: bool, release: impl FnOnce()) -> Res
     Ok(())
 }
 
-fn nsis_arguments(update: bool) -> &'static str {
-    if update {
-        "'/P','/R','/UPDATE'"
-    } else {
-        "'/P','/R'"
-    }
-}
-
 /// Writes an AppImage to `target` through a staged file, so a running one
 /// is swapped rather than overwritten.
 fn write_appimage(target: &Path, bytes: &[u8]) -> Result<()> {
@@ -172,27 +112,22 @@ fn write_appimage(target: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&staged, target).with_context(|| format!("couldn't write {}", target.display()))
 }
 
-/// Installs or upgrades a system package through polkit.
-fn install_package(app: App, bytes: &[u8], bundle: Bundle) -> Result<Option<&'static str>> {
-    // The channels' versions don't sort by when they came out, and rpm, unlike
-    // dpkg, refuses an older one unless told.
-    let (extension, list, install): (_, &[&str], &[&str]) = match bundle {
-        Bundle::Deb => ("deb", &["dpkg-deb", "-c"], &["dpkg", "-i"]),
-        _ => ("rpm", &["rpm", "-qlp"], &["rpm", "-U", "--oldpackage"]),
+/// Upgrades the system package through polkit.
+fn install_package(bytes: &[u8], bundle: Bundle) -> Result<()> {
+    // Going from preview back to stable can go down a version, which rpm,
+    // unlike dpkg, refuses unless told.
+    let (extension, install): (_, &[&str]) = match bundle {
+        Bundle::Deb => ("deb", &["dpkg", "-i"]),
+        _ => ("rpm", &["rpm", "-U", "--oldpackage"]),
     };
-    let dir = private_temp_dir(app)?;
-    let package = dir.join(format!("{}.{extension}", app.slug()));
+    let dir = private_temp_dir()?;
+    let package = dir.join(format!("quadrant.{extension}"));
     fs::write(&package, bytes)?;
-    let listing = Command::new(list[0])
-        .args(&list[1..])
-        .arg(&package)
-        .output();
     let status = Command::new("pkexec").args(install).arg(&package).status();
     let _ = fs::remove_dir_all(&dir);
     let status = status.context("couldn't run pkexec")?;
     ensure!(status.success(), "the package manager failed ({status})");
-    let listing = listing.with_context(|| format!("couldn't run {}", list[0]))?;
-    Ok(listed_binary(&String::from_utf8_lossy(&listing.stdout)))
+    Ok(())
 }
 
 /// Unpacks an `.app.tar.gz` beside `target` and puts its `.app` there,
@@ -264,16 +199,16 @@ fn make_executable(_: &Path) -> Result<()> {
 /// A temp folder only this user can read, so nobody swaps the package
 /// between writing it and installing it as root.
 #[cfg(unix)]
-fn private_temp_dir(app: App) -> Result<PathBuf> {
+fn private_temp_dir() -> Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt as _;
-    let dir = env::temp_dir().join(format!("{}-update-{}", app.slug(), std::process::id()));
+    let dir = env::temp_dir().join(format!("quadrant-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
     Ok(dir)
 }
 
 #[cfg(not(unix))]
-fn private_temp_dir(_: App) -> Result<PathBuf> {
+fn private_temp_dir() -> Result<PathBuf> {
     Ok(env::temp_dir())
 }
 
@@ -283,32 +218,23 @@ mod tests {
 
     #[test]
     fn finds_the_app_bundle_of_its_binary() {
-        let exe = Path::new("/Applications/Quadrant-Native.app/Contents/MacOS/quadrant-native");
+        let exe = Path::new("/Applications/Quadrant.app/Contents/MacOS/quadrant_next");
         assert_eq!(
             app_bundle(exe),
-            Some(PathBuf::from("/Applications/Quadrant-Native.app"))
+            Some(PathBuf::from("/Applications/Quadrant.app"))
         );
-        assert_eq!(app_bundle(Path::new("/usr/bin/quadrant-native")), None);
+        assert_eq!(app_bundle(Path::new("/usr/bin/quadrant_next")), None);
     }
 
     #[test]
     fn a_build_in_target_doesnt_update_itself() {
-        assert_eq!(detect("quadrant-native"), None);
-    }
-
-    #[test]
-    fn the_other_app_goes_beside_this_one_under_its_own_name() {
-        let current = Path::new("/home/a/Apps/Quadrant.AppImage");
-        assert_eq!(
-            beside(current, "Quadrant-Native.AppImage").unwrap(),
-            Path::new("/home/a/Apps/Quadrant-Native.AppImage")
-        );
+        assert_eq!(detect("quadrant"), None);
     }
 
     #[test]
     fn write_appimage_leaves_an_executable_file() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("Quadrant-Native.AppImage");
+        let target = dir.path().join("Quadrant.AppImage");
         fs::write(&target, b"old").unwrap();
         write_appimage(&target, b"new").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
@@ -319,21 +245,5 @@ mod tests {
             let mode = fs::metadata(&target).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111);
         }
-    }
-
-    #[test]
-    fn an_update_keeps_the_shortcuts_and_a_switch_installs_afresh() {
-        assert_eq!(nsis_arguments(true), "'/P','/R','/UPDATE'");
-        assert_eq!(nsis_arguments(false), "'/P','/R'");
-    }
-
-    #[test]
-    fn a_switch_starts_the_binary_the_package_brings() {
-        let deb = "-rwxr-xr-x root/root 1 2026-12-22 10:00 ./usr/bin/quadrant_next\n\
-                   -rwxr-xr-x root/root 1 2026-12-22 10:00 ./usr/bin/quadrantmc\n";
-        assert_eq!(listed_binary(deb), Some("/usr/bin/quadrant_next"));
-        let rpm = "/usr/bin/quadrant-native\n/usr/share/applications/quadrant-native.desktop\n";
-        assert_eq!(listed_binary(rpm), Some("/usr/bin/quadrant-native"));
-        assert_eq!(listed_binary("/usr/bin/quadrantmc\n"), None);
     }
 }
