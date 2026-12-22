@@ -128,7 +128,7 @@
   "badgeSynced": "Senkronize",
   "cloudMembers": "Quadrant Sync",
   "forcePull": "Zorla çek",
-  "syncRefreshFailed": "Quadrant Sync'teki modpack'leriniz yenilenemedi, bazıları eksik veya güncel olmayabilir. {{error}}",
+  "syncRefreshFailed": "Quadrant Sync'teki modpack'leriniz yenilenemedi, bazıları eksik ya da eski olabilir. {{error}}",
   "shareCodeDetected": "{{code}} bir Quadrant Share kodu gibi görünüyor.",
   "sync": "Senkronize et",
   "modpackUpdated": "Mod paketi başarıyla güncellendi",
