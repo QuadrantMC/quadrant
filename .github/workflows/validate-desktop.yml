@@ -59,7 +59,7 @@ jobs:
   test-rust:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         # For its rust-toolchain.toml.
@@ -99,7 +99,7 @@ jobs:
   test-frontend:
     needs: changes
     if: needs.changes.outputs.renderer == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
