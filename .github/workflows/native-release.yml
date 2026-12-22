@@ -216,11 +216,7 @@ jobs:
           fi
           chmod 0755 "$apprun"
           bash scripts/retry.sh cargo packager --release -f deb,appimage
-          # rpm versions can't contain '-'. As the Tauri app's rpm did, the
-          # pre-release follows a '~', which sorts before the release itself:
-          # 27.1.0-preview.8 is version 27.1.0~preview.8, release 1, so
-          # `rpm -U` upgrades the Tauri app's package and later ones in order.
-          cargo generate-rpm -s "version = \"${VERSION//-/\~}\"" -s 'release = "1"'
+          cargo generate-rpm -s "version = \"$(bash scripts/rpm-version.sh)\"" -s 'release = "1"'
           mkdir -p dist
           # Named as the Tauri app's were, which the store workflows expect.
           for file in target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage; do

@@ -79,7 +79,7 @@ jobs:
             -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
           chmod 0755 "$tools/AppRun-x86_64"
           bash scripts/retry.sh cargo packager --release -f deb,appimage
-          cargo generate-rpm -s 'version = "27.1.0~preview.8"' -s 'release = "1"'
+          cargo generate-rpm -s "version = \"$(bash scripts/rpm-version.sh)\"" -s 'release = "1"'
           mkdir packages
           cp target/release/quadrant_next_*.deb target/release/quadrant_next_*.AppImage target/generate-rpm/quadrant-*.rpm packages/
           bash scripts/takeover-linux.sh packages
