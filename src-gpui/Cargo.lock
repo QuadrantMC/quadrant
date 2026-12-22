@@ -5940,7 +5940,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant"
-version = "27.1.0-gpui-experimental.8"
+version = "27.1.0-preview.8"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -5976,7 +5976,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.0-preview.7"
+version = "27.1.0-preview.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.0-preview.7"
+version = "27.1.0-preview.8"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
