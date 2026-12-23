@@ -126,7 +126,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
             Report::new(&mod_, describe_mod)
         }
         ModCommand::Deps(ModRef { id, source }) => {
-            let deps = unique(provider::get_deps(host, &source, id).await?);
+            let deps = provider::get_deps(host, &source, id).await?;
             Report::new(&deps, |deps| {
                 if deps.is_empty() {
                     "No dependencies.".to_string()
@@ -427,7 +427,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
             Some(name) => find_modpack(host, name).await?.mods,
             None => Vec::new(),
         };
-        for dep in unique(provider::get_deps(host, &mod_.source, mod_.id.clone()).await?) {
+        for dep in provider::get_deps(host, &mod_.source, mod_.id.clone()).await? {
             if installed_mods
                 .iter()
                 .any(|installed| installed.is_same_mod(&as_installed(&dep)))
@@ -532,13 +532,6 @@ fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack])
             .set_config_value(LAST_USED_LOADER, Value::String(loader.to_string()))?;
     }
     Ok(())
-}
-
-/// Providers list a dependency once per file that declares it.
-fn unique(mut mods: Vec<Mod>) -> Vec<Mod> {
-    let mut seen = std::collections::HashSet::new();
-    mods.retain(|mod_| seen.insert((args::source_name(&mod_.source), mod_.id.clone())));
-    mods
 }
 
 fn as_installed(mod_: &Mod) -> InstalledMod {

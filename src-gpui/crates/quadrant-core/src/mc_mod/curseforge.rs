@@ -225,13 +225,16 @@ pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
         .filter(|id| seen.insert(*id))
         .collect();
 
-    let mut mods = Vec::new();
-    for id in ids {
-        let mut dependency = Mod::from(project(&id.to_string()).await?);
-        dependency.modpack = Some(String::new());
-        mods.push(dependency);
-    }
-    Ok(mods)
+    let mut mods: Vec<Project> = projects(&ids).await?;
+    // CurseForge answers in an order of its own.
+    mods.sort_by_key(|found| ids.iter().position(|id| *id == found.id));
+    Ok(mods
+        .into_iter()
+        .map(|project| Mod {
+            modpack: Some(String::new()),
+            ..project.into()
+        })
+        .collect())
 }
 
 pub async fn search_mods_curseforge(args: SearchModsArgs) -> Result<Vec<Mod>> {
@@ -734,44 +737,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dependency_of_several_files_is_listed_once() {
+    async fn dependencies_are_asked_for_once_and_together() {
         let server = ProviderServer::start().await;
-        let file = |ids: &[u32]| {
-            let dependencies: Vec<_> = ids
+        let file = |required: &[u32]| {
+            let mut dependencies: Vec<_> = required
                 .iter()
                 .map(|id| json!({ "modId": id, "relationType": 3 }))
                 .collect();
+            dependencies.push(json!({ "modId": 5, "relationType": 2 }));
             json!({ "dependencies": dependencies })
         };
         server.mock(|when, then| {
             when.method(GET).path("/v1/mods/42");
-            then.status(200).json_body(json!({
-                "data": { "id": 42, "name": "Root", "slug": "root", "latestFiles": [file(&[8, 7]), file(&[7, 8]), file(&[7, 9])] }
-            }));
+            then.status(200).json_body(json!({ "data": {
+                "id": 42,
+                "name": "Root",
+                "slug": "root",
+                "latestFiles": [file(&[8, 7]), file(&[7, 8]), file(&[7, 9])],
+            }}));
         });
-        for id in [7, 8, 9] {
-            server.mock(|when, then| {
-                when.method(GET).path(format!("/v1/mods/{id}"));
-                then.status(200).json_body(json!({
-                    "data": {
-                        "id": id,
-                        "classId": 6,
-                        "name": format!("Library {id}"),
-                        "summary": "",
-                        "downloadCount": 5,
-                        "dateModified": "2024-01-01T00:00:00Z",
-                        "slug": format!("library-{id}"),
-                        "screenshots": [],
-                        "links": { "websiteUrl": "https://example.invalid/mod" },
-                        "logo": { "url": "https://example.invalid/logo.png" }
-                    }
-                }));
-            });
-        }
+        let library = |id: u32| {
+            json!({
+                "id": id,
+                "name": format!("Library {id}"),
+                "slug": format!("library-{id}"),
+                "allowModDistribution": id != 8,
+            })
+        };
+        // It leaves out a project it no longer has.
+        let batch = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/mods")
+                .json_body(json!({ "modIds": [8, 7, 9] }));
+            then.status(200)
+                .json_body(json!({ "data": [library(7), library(8)] }));
+        });
 
         let dependencies = get_mod_deps_curseforge("42".into()).await.unwrap();
-        let ids: Vec<_> = dependencies.iter().map(|each| each.id.as_str()).collect();
-        assert_eq!(ids, ["8", "7", "9"]);
+        batch.assert_calls(1);
+        let shown: Vec<_> = dependencies
+            .iter()
+            .map(|each| (each.id.as_str(), each.downloadable))
+            .collect();
+        assert_eq!(shown, [("8", false), ("7", true)]);
     }
 
     #[tokio::test]
