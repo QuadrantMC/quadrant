@@ -136,6 +136,19 @@ quadrantmc sync share MODPACK_ID
 
 While `autoQuadrantSync` is on, which is the default, any command that changes a synced modpack also pushes it. The change stands even if that push fails, and the reason is printed on stderr. A push skipped because the cloud copy is newer only shows with `-v`.
 
+### Uploaded mods
+
+```sh
+quadrantmc uploads list
+quadrantmc uploads unknown MODPACK
+quadrantmc uploads add MODPACK FILE [--yes]
+quadrantmc uploads delete ID [--yes]
+```
+
+An upload lets a shared or synced modpack carry a jar no provider publishes. Anyone who has its link can download it, and only accounts allowed to upload mods can add one.
+
+`unknown` lists the files in a modpack's folder that the modpack doesn't track, and says of each whether it can be uploaded. It needs no account. A file it reports as published on Modrinth or CurseForge can't be uploaded; `modpack identify` shows how to add it from there. `add` uploads one of the listed files and adds it to the modpack. If the file doesn't fit your limits but someone else uploaded the same one, it asks whether to use their copy, which they can delete at any time, and `--yes` agrees in advance. `list` shows your uploads, their ids and links, and how much of your limits they take. `delete` asks first, since modpacks that use the file can't download it afterwards unless someone else uploaded it too.
+
 ### Settings
 
 ```sh

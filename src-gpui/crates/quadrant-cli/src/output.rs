@@ -57,7 +57,7 @@ impl Report {
     }
 
     /// The text stdout gets, if any.
-    fn rendered(&self, json: bool) -> Result<Option<String>> {
+    pub fn rendered(&self, json: bool) -> Result<Option<String>> {
         Ok(if json {
             self.json
                 .as_ref()

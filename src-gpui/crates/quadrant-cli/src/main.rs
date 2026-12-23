@@ -15,6 +15,7 @@ mod provider;
 mod search;
 mod settings;
 mod sync;
+mod uploads;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -93,6 +94,9 @@ enum Command {
     /// Back modpacks up to Quadrant Sync and collaborate on them.
     #[command(subcommand)]
     Sync(sync::SyncCommand),
+    /// Upload mods no provider publishes and manage your uploads.
+    #[command(subcommand)]
+    Uploads(uploads::UploadsCommand),
     /// Read and change Quadrant settings.
     #[command(subcommand)]
     Settings(settings::SettingsCommand),
@@ -204,6 +208,7 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Account(command) => account::run(command, ctx).await,
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
+        Command::Uploads(command) => uploads::run(command, ctx).await,
         Command::Settings(command) => settings::run(command, ctx).await,
         Command::Open(link) => deeplink::open(link, ctx).await,
         Command::Versions => misc::versions(ctx).await,
