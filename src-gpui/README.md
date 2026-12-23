@@ -84,7 +84,7 @@ Links follow the desktop app's `deepLinks.ts` (`src/deep_link.rs`, with its test
 
 ## Launch at login
 
-Settings' "Launch at login" registers the app the way the desktop app's autostart plugin does, through the same `auto-launch` crate: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-Native-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
+Settings' "Launch at login" registers the app the way the desktop app's autostart plugin does, through the same `auto-launch` crate: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
 
 ## Taskbar progress
 

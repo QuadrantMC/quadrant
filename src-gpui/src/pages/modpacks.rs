@@ -1302,8 +1302,6 @@ impl ModpacksPage {
         }
     }
 
-    /// Shows `name` as exporting, or nothing running with `None`, for
-    /// screenshots. Nothing is exported.
     /// Opens `synced` as a Quadrant Sync download whose mods are still being
     /// asked about, for screenshots. Nothing is asked of the providers.
     #[cfg(feature = "screenshot")]
@@ -1337,6 +1335,8 @@ impl ModpacksPage {
         self.confirm_install(op, &synced.name, review, window, cx);
     }
 
+    /// Shows `name` as exporting, or nothing running with `None`, for
+    /// screenshots. Nothing is exported.
     #[cfg(feature = "screenshot")]
     pub fn preview_exporting(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
         self.running = name
