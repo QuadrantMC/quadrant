@@ -115,18 +115,19 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
 }
 
 fn describe_uploads(uploads: &ModUploads) -> String {
-    if !uploads.can_upload {
-        return "Your account can't upload mods.".to_string();
-    }
     let (usage, limits) = (&uploads.usage, &uploads.limits);
-    let mut text = format!(
-        "{} of {} files, {} of {} used, up to {} per file",
-        usage.file_count,
-        limits.max_file_count,
-        format_size(usage.total_size),
-        format_size(limits.max_total_size),
-        format_size(limits.max_file_size)
-    );
+    let mut text = if uploads.can_upload {
+        format!(
+            "{} of {} files, {} of {} used, up to {} per file",
+            usage.file_count,
+            limits.max_file_count,
+            format_size(usage.total_size),
+            format_size(limits.max_total_size),
+            format_size(limits.max_file_size)
+        )
+    } else {
+        "Your account can't upload mods.".to_string()
+    };
     let rows: Vec<[String; 4]> = uploads
         .files
         .iter()
@@ -349,7 +350,15 @@ mod tests {
              mine.jar  upload-1  2.0 KB  https://example.com/mine.jar"
         );
 
+        // What was uploaded before can still be deleted, and that takes the id.
         uploads.can_upload = false;
+        assert_eq!(
+            describe_uploads(&uploads),
+            "Your account can't upload mods.\n\n\
+             mine.jar  upload-1  2.0 KB  https://example.com/mine.jar"
+        );
+
+        uploads.files.clear();
         assert_eq!(
             describe_uploads(&uploads),
             "Your account can't upload mods."
