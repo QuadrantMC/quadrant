@@ -13,7 +13,7 @@ use crate::{
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
-    prism,
+    prism, settings,
 };
 use anyhow::anyhow;
 use chrono::Utc;
@@ -994,11 +994,11 @@ async fn download_missing_files(
         ));
     }
 
-    for (key, count) in [("modrinthUsage", modrinth), ("curseforgeUsage", curseforge)] {
-        if count > 0 {
-            let current = settings.get_i64(key)?.unwrap_or_default();
-            settings.set_i64(key, current + count)?;
-        }
+    if modrinth + curseforge > 0 {
+        settings.edit(|values| {
+            settings::MODRINTH_USAGE.add(values, modrinth);
+            settings::CURSEFORGE_USAGE.add(values, curseforge);
+        })?;
     }
     Ok(())
 }
@@ -1099,36 +1099,10 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::ensure_default_app_config, ports::SettingsStore};
+    use crate::settings::MemorySettings;
     use httpmock::prelude::*;
-    use serde_json::Value;
-    use std::{cell::RefCell, collections::HashMap, io::Read};
+    use std::{cell::RefCell, io::Read};
     use tempfile::tempdir;
-
-    #[derive(Default)]
-    struct MemoryStore {
-        values: RefCell<HashMap<String, Value>>,
-    }
-
-    impl SettingsStore for MemoryStore {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            Ok(self.values.borrow().get(key).cloned())
-        }
-
-        fn set_value(&self, key: &str, value: Value) -> Result<()> {
-            self.values.borrow_mut().insert(key.to_string(), value);
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(self
-                .values
-                .borrow()
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect())
-        }
-    }
 
     #[derive(Default)]
     struct CollectingEvents {
@@ -1423,8 +1397,7 @@ mod tests {
         });
 
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         install_modpack(
@@ -1468,7 +1441,7 @@ mod tests {
             installed.mods[0].sha512,
             Some(crate::mc_mod::cache::sha512_hex(b"mod-bytes"))
         );
-        assert_eq!(store.get_i64("modrinthUsage").unwrap(), Some(1));
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 1);
         assert!(
             events
                 .events
@@ -1501,8 +1474,7 @@ mod tests {
                 .body(gzipped);
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
 
         install_modpack(
             &mc_folder,
@@ -1546,8 +1518,7 @@ mod tests {
             then.status(404).body("File not found");
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
 
         let error = install_modpack(
             &mc_folder,
@@ -1606,7 +1577,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             pack.clone(),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -1639,7 +1610,7 @@ mod tests {
                     online_mod("two", "https://example.invalid/two/mod.jar".to_string()),
                 ],
             },
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await;
@@ -1672,7 +1643,7 @@ mod tests {
                 install_modpack(
                     &mc_folder,
                     pack,
-                    &MemoryStore::default(),
+                    &MemorySettings::default(),
                     &CollectingEvents::default(),
                 )
                 .await
@@ -1717,7 +1688,7 @@ mod tests {
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
         };
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
         assert!(
             install_modpack(&mc_folder, pack("1.20.1"), &store, &events)
@@ -1938,7 +1909,7 @@ mod tests {
         let error = install_modpack(
             &mc_folder,
             incoming(vec![hashed(new, b"expected bytes")]),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -1990,7 +1961,7 @@ mod tests {
                 hashed(kept, b"kept bytes"),
                 hashed(fresh_mod, b"fresh bytes"),
             ]),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2025,7 +1996,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             incoming(Vec::new()),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2348,7 +2319,7 @@ mod tests {
     async fn install_modpack_rejects_traversal_names_and_file_names() {
         let server = MockServer::start();
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         let unsafe_pack = InstalledModpack {
@@ -2421,7 +2392,7 @@ mod tests {
             install_modpack(
                 &mc_folder,
                 new_pack,
-                &MemoryStore::default(),
+                &MemorySettings::default(),
                 &CollectingEvents::default(),
             )
             .await
@@ -2490,7 +2461,7 @@ mod tests {
                 .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
                 .to_vec(),
         );
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         assert!(
@@ -2578,7 +2549,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             incoming(Vec::new()),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2611,7 +2582,7 @@ mod tests {
                 format!("{}/slow.jar", server.base_url()),
             )],
         };
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
         let install = install_modpack(&mc_folder, pack, &store, &events);
         assert!(
@@ -2631,8 +2602,8 @@ mod tests {
             then.status(200).body("jar");
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        store.set_i64("modrinthUsage", 5).unwrap();
+        let store = MemorySettings::default();
+        store.set(&settings::MODRINTH_USAGE, 5).unwrap();
         let events = CollectingEvents::default();
         let mods = (0..(DOWNLOAD_CONCURRENCY * 2 + 1))
             .map(|index| {
@@ -2666,8 +2637,8 @@ mod tests {
 
         jars.assert_calls(total);
         assert_eq!(
-            store.get_i64("modrinthUsage").unwrap(),
-            Some(5 + total as i64)
+            store.get(&settings::MODRINTH_USAGE).unwrap(),
+            5 + total as i64
         );
         let progress: Vec<f64> = events
             .events
@@ -2966,7 +2937,7 @@ mod tests {
                     mod_loader: ModLoader::Fabric,
                     mods: Vec::new(),
                 },
-                &MemoryStore::default(),
+                &MemorySettings::default(),
                 &CollectingEvents::default(),
             )
             .await,

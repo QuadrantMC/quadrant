@@ -18,6 +18,7 @@ use quadrant_core::{
     content::ContentLocation,
     mc_mod::{MinecraftVersion, Mod, ModType},
     models::{LocalModpack, ModLoader, ModSource},
+    settings::{self, Setting, Values},
 };
 use quadrant_host::{QuadrantHost, get_user_url};
 
@@ -95,10 +96,6 @@ impl InstallRequest {
     }
 }
 
-const LAST_VERSION: &str = "lastUsedVersion";
-const LAST_LOADER: &str = "lastUsedAPI";
-const LAST_MODPACK: &str = "lastUsedModpack";
-
 /// The install choices saved by the last install or search.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
@@ -109,19 +106,16 @@ pub struct Saved {
 
 impl Saved {
     fn load(host: &QuadrantHost) -> Self {
-        let read = |key: &str| {
-            host.get_config_value(key)
-                .ok()
-                .flatten()
-                .and_then(|value| value.as_str().map(str::to_string))
-                .filter(|value| !value.is_empty())
+        let values = host.config_values().unwrap_or_default();
+        let read = |setting: &Setting<Option<String>>| {
+            setting.read(&values).filter(|value| !value.is_empty())
         };
         Self {
-            version: read(LAST_VERSION),
-            loader: read(LAST_LOADER)
+            version: read(&settings::LAST_USED_VERSION),
+            loader: read(&settings::LAST_USED_LOADER)
                 .map(ModLoader::from)
                 .filter(|loader| *loader != ModLoader::Unknown),
-            modpack: read(LAST_MODPACK),
+            modpack: read(&settings::LAST_USED_MODPACK),
         }
     }
 }
@@ -188,35 +182,33 @@ pub enum LastUsed<'a> {
 
 impl LastUsed<'_> {
     /// What to save. No choice is an empty string.
-    fn entries(self) -> Vec<(&'static str, String)> {
-        match self {
-            Self::Pack(modpack) => vec![
-                (LAST_MODPACK, modpack.name.clone()),
-                (LAST_VERSION, modpack.version.clone()),
-                (LAST_LOADER, modpack.mod_loader.to_string()),
-            ],
-            Self::Version(version) => {
-                vec![(LAST_VERSION, version.unwrap_or_default().to_string())]
-            }
+    fn values(self) -> Values {
+        let (modpack, version, loader) = match self {
+            Self::Pack(pack) => (
+                Some(pack.name.clone()),
+                Some(pack.version.clone()),
+                Some(pack.mod_loader.to_string()),
+            ),
+            Self::Version(version) => (None, Some(version.unwrap_or_default().to_string()), None),
             Self::Loader(loader) => {
                 let loader = loader.map(|loader| loader.to_string());
-                vec![(LAST_LOADER, loader.unwrap_or_default())]
+                (None, None, Some(loader.unwrap_or_default()))
             }
-        }
+        };
+        let mut values = Values::new();
+        settings::LAST_USED_MODPACK.write(&mut values, modpack);
+        settings::LAST_USED_VERSION.write(&mut values, version);
+        settings::LAST_USED_LOADER.write(&mut values, loader);
+        values
     }
 }
 
 pub fn remember(cx: &App, used: LastUsed) {
-    let entries = used.entries();
+    let used = used.values();
     Backend::global(cx).run_logged(
         cx,
         "save the last install choices",
-        move |host| async move {
-            for (key, value) in entries {
-                host.set_config_value(key, value.into())?;
-            }
-            Ok(())
-        },
+        move |host| async move { host.change_settings(|values| values.extend(used)) },
     );
 }
 
@@ -1321,9 +1313,8 @@ mod tests {
         let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
         let host = crate::startup::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
         let after = |used: LastUsed| {
-            for (key, value) in used.entries() {
-                host.set_config_value(key, value.into()).unwrap();
-            }
+            host.change_settings(|values| values.extend(used.values()))
+                .unwrap();
             Saved::load(&host)
         };
         let mut saved = Saved {

@@ -4,7 +4,7 @@
 
 It contains the reusable backend logic that used to live directly inside the Tauri app:
 
-- config defaults and Minecraft path resolution
+- the settings with their defaults, and Minecraft path resolution
 - modpack discovery and filesystem operations
 - mod search, install, update checks, cache management, and identification
 - account, sync, share, and settings-sync HTTP logic
@@ -45,7 +45,8 @@ Right now it is a Rust library with explicit host integration points. If your fr
 
 ## Module Map
 
-- `config`: typed defaults and config bootstrapping
+- `config`: where Minecraft's folder is by default
+- `settings`: every setting's key, type, default and place in settings sync
 - `models`: shared data models used across services
 - `events`: typed backend events for progress and frontend refreshes
 - `ports`: host-provided abstractions such as settings, secrets, and events
@@ -72,22 +73,15 @@ The existing Tauri app does this through `src-tauri/src/tauri_adapter.rs`.
 
 ### `SettingsStore`
 
-Persistent key/value configuration.
+Where the values of `config.json` are kept.
 
 Required methods:
 
 - `get_value`
-- `set_value`
 - `entries`
+- `edit`, which makes several changes in one write
 
-Helper methods are already defined on the trait for:
-
-- `get_bool`
-- `get_i64`
-- `get_string`
-- `set_bool`
-- `set_i64`
-- `set_string`
+`get` and `set` are defined on the trait. They take one of the settings declared in `settings`, so a value comes back with its type, or as its default while it is unset.
 
 ### `SecretStore`
 
@@ -124,32 +118,26 @@ use quadrant_core::{
     Result,
     events::BackendEvent,
     ports::{EventSink, SettingsStore},
+    settings::Values,
 };
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap};
+use std::cell::RefCell;
 
 #[derive(Default)]
-struct MemoryStore {
-    values: RefCell<HashMap<String, Value>>,
-}
+struct MemoryStore(RefCell<Values>);
 
 impl SettingsStore for MemoryStore {
     fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        Ok(self.values.borrow().get(key).cloned())
+        Ok(self.0.borrow().get(key).cloned())
     }
 
-    fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        self.values.borrow_mut().insert(key.to_string(), value);
+    fn entries(&self) -> Result<Values> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        change(&mut self.0.borrow_mut());
         Ok(())
-    }
-
-    fn entries(&self) -> Result<Vec<(String, Value)>> {
-        Ok(self
-            .values
-            .borrow()
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect())
     }
 }
 
@@ -160,13 +148,13 @@ impl EventSink for NoopEvents {
 }
 ```
 
-Initialize config defaults:
+Store the defaults of settings that have no value yet:
 
 ```rust
-use quadrant_core::config::ensure_default_app_config;
+use quadrant_core::settings;
 
 let store = MemoryStore::default();
-ensure_default_app_config(&store)?;
+settings::initialize(&store)?;
 ```
 
 Run core operations:
@@ -182,7 +170,7 @@ let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
 From there, the usual integration order is:
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Run `ensure_default_app_config`.
+2. Run `settings::initialize`.
 3. Expose modpack flows.
 4. Expose mod search and install flows.
 5. Add account, sync, share, RSS, and telemetry surfaces.

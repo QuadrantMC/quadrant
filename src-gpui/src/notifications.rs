@@ -17,6 +17,7 @@ use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     account::id::{AccountInfo, Notification},
     models::Article,
+    settings,
 };
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
@@ -360,9 +361,6 @@ impl Op {
     }
 }
 
-/// The config key the panel follows for modpack updates.
-const SHOW_UPDATES: &str = "showModpackUpdateNotifications";
-
 /// The bell, its panel and everything they list. One for the app, so the
 /// snackbar history and the notifications outlive the window.
 pub struct Notifications {
@@ -456,16 +454,14 @@ impl Notifications {
     }
 
     fn read_config(&mut self, cx: &mut Context<Self>) {
-        let task =
-            Backend::global(cx).run(
-                cx,
-                |host| async move { host.get_config_value(SHOW_UPDATES) },
-            );
+        let task = Backend::global(cx).run(cx, |host| async move {
+            host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)
+        });
         self.reading = cx.spawn(async move |this, cx| {
             let show = match task.await {
-                Ok(value) => value.and_then(|value| value.as_bool()).unwrap_or(true),
+                Ok(show) => show,
                 Err(error) => {
-                    log::warn!("Reading {SHOW_UPDATES}: {}", describe(error));
+                    log::warn!("Reading the notification setting: {}", describe(error));
                     return;
                 }
             };
@@ -1153,7 +1149,8 @@ mod tests {
         cx.run_until_parked();
         let (host, notifications) = cx.update(|_, cx| (Backend::global(cx).host(), view(cx)));
         for show in [true, false] {
-            host.set_config_value(SHOW_UPDATES, show.into()).unwrap();
+            host.set_config_value("showModpackUpdateNotifications", show.into())
+                .unwrap();
             notifications.update(&mut cx, |this, cx| this.read_config(cx));
             // Both answers wait by the time the app gets to them.
             std::thread::sleep(std::time::Duration::from_millis(50));

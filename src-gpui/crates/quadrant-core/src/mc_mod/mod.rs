@@ -1681,22 +1681,6 @@ mod tests {
         assert!(agent.contains(env!("CARGO_PKG_VERSION")));
     }
 
-    struct NullSettings;
-
-    impl crate::ports::SettingsStore for NullSettings {
-        fn get_value(&self, _key: &str) -> Result<Option<serde_json::Value>> {
-            Ok(None)
-        }
-
-        fn set_value(&self, _key: &str, _value: serde_json::Value) -> Result<()> {
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, serde_json::Value)>> {
-            Ok(Vec::new())
-        }
-    }
-
     #[derive(Default)]
     struct CollectingEvents {
         events: std::sync::Mutex<Vec<BackendEvent>>,
@@ -1713,7 +1697,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let error = install_mod(
             &[dir.path().to_path_buf()],
-            &NullSettings,
+            &crate::settings::MemorySettings::default(),
             &CollectingEvents::default(),
             "mod".to_string(),
             "1.20.1".to_string(),

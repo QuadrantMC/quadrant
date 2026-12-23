@@ -5,12 +5,13 @@ use clap::Subcommand;
 use quadrant_core::{
     account::id::{AccountInfo, Notification},
     error::is_signed_out,
+    settings,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
-    Ctx, config,
+    Ctx,
     output::{Report, plain},
 };
 
@@ -76,8 +77,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         NotificationsCommand::List { all } => {
             let info = host.account().get_account_info().await?;
-            let show_updates =
-                config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
+            let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
             let identities = identities(&info);
             let mut shown: Vec<Shown> = info
                 .notifications
@@ -123,7 +123,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     let info = host.account().get_account_info().await?;
     let identities = identities(&info);
-    let show_updates = config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
+    let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
     let mut seen: HashSet<String> = info
         .notifications
         .iter()

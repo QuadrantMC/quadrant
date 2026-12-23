@@ -112,7 +112,7 @@ At minimum:
 
 Needed for:
 
-- config bootstrap
+- the settings' first values
 - provider preferences
 - Minecraft folder path
 - usage counters
@@ -157,7 +157,7 @@ Implementation advice:
 A new host should initialize in roughly this order:
 
 1. construct settings, secrets, and event adapters
-2. call `ensure_default_app_config`
+2. call `settings::initialize`
 3. resolve `mcFolder`
 4. warm any caches you need
 5. expose transport handlers for modpacks, mods, account, RSS, and telemetry
@@ -334,7 +334,7 @@ To interoperate with existing Quadrant data, preserve:
 ## Suggested Implementation Order
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Call `ensure_default_app_config`.
+2. Call `settings::initialize`.
 3. Expose modpack operations.
 4. Expose mod search and install operations.
 5. Add event forwarding for progress.
@@ -358,21 +358,19 @@ If you want the frontend to interoperate with existing Quadrant installs, verify
 ```rust
 use quadrant_core::{
     Result,
-    config::ensure_default_app_config,
     modpacks,
     ports::{EventSink, SecretStore, SettingsStore},
+    settings,
 };
 
 fn main() -> Result<()> {
-    let settings = MySettingsStore::new()?;
+    let store = MySettingsStore::new()?;
     let _secrets = MySecretStore::new()?;
     let _events = MyEventSink::new();
 
-    ensure_default_app_config(&settings)?;
+    settings::initialize(&store)?;
 
-    let mc_folder = std::path::PathBuf::from(
-        settings.get_string("mcFolder")?.expect("mcFolder missing"),
-    );
+    let mc_folder = std::path::PathBuf::from(store.get(&settings::MC_FOLDER)?);
     let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
     println!("Loaded {} modpacks", modpacks.len());
 

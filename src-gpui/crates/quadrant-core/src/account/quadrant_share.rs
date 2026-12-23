@@ -10,6 +10,7 @@ use crate::{
     error::ErrorCode,
     models::InstalledModpack,
     ports::{SecretStore, SettingsStore},
+    settings,
 };
 
 /// Response returned after sharing a modpack.
@@ -47,12 +48,12 @@ impl<S: SecretStore> AccountClient<S> {
         mod_config: &InstalledModpack,
     ) -> Result<QuadrantShareSubmissionResponse> {
         log::info!("Sharing modpack: {}", mod_config.name);
-        if !settings_store.get_bool("collectUserData")?.unwrap_or(false) {
+        if !settings_store.get(&settings::COLLECT_USER_DATA)? {
             log::info!("Modpack share aborted: data collection is disabled");
             return Err(ErrorCode::DataSharingRequired.into());
         }
         let submission = QuadrantShareSubmission {
-            hardware_id: settings_store.get_string("hardwareId")?.unwrap_or_default(),
+            hardware_id: settings_store.get(&settings::HARDWARE_ID)?,
             mod_config: serde_json::to_string_pretty(mod_config)?,
         };
         let response = if self.is_signed_in()? {
@@ -92,28 +93,13 @@ mod tests {
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledMod, ModLoader, ModSource},
+        settings::MemorySettings,
     };
     use httpmock::Method::{GET, POST};
-    use serde_json::Value;
+    use serde_json::json;
 
-    struct MemorySettingsStore;
-
-    impl SettingsStore for MemorySettingsStore {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            Ok(match key {
-                "collectUserData" => Some(Value::Bool(true)),
-                "hardwareId" => Some(Value::String("hw-123".to_string())),
-                _ => None,
-            })
-        }
-
-        fn set_value(&self, _key: &str, _value: Value) -> Result<()> {
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(vec![])
-        }
+    fn sharing_allowed() -> MemorySettings {
+        MemorySettings::with(json!({ "collectUserData": true, "hardwareId": "hw-123" }))
     }
 
     fn installed_modpack() -> InstalledModpack {
@@ -146,7 +132,7 @@ mod tests {
         });
 
         let error = client(&MemorySecrets::default())
-            .share_modpack_raw(&MemorySettingsStore, &installed_modpack())
+            .share_modpack_raw(&sharing_allowed(), &installed_modpack())
             .await
             .unwrap_err();
 
@@ -189,7 +175,7 @@ mod tests {
         });
 
         let error = client(&MemorySecrets::default())
-            .share_modpack_raw(&MemorySettingsStore, &installed_modpack())
+            .share_modpack_raw(&sharing_allowed(), &installed_modpack())
             .await
             .unwrap_err();
 

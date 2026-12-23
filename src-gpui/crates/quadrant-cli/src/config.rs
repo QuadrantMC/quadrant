@@ -1,6 +1,7 @@
 //! Reading config values, and turning what someone typed into one.
 
 use anyhow::Result;
+use quadrant_core::settings;
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
 
@@ -10,38 +11,24 @@ pub fn get_string(host: &QuadrantHost, key: &str) -> Result<Option<String>> {
         .and_then(|value| value.as_str().map(str::to_string)))
 }
 
-pub fn get_bool(host: &QuadrantHost, key: &str) -> Result<Option<bool>> {
-    Ok(host
-        .get_config_value(key)?
-        .and_then(|value| value.as_bool()))
-}
+/// What the app stores as text without declaring it a setting.
+const TEXT_KEYS: &[&str] = &["channel", "oauthState", "oauthVerifier"];
 
-/// Settings the app stores as text even when the text looks like JSON, such
-/// as a `1.21` version. Keys missing from a fresh config are listed too.
-const TEXT_KEYS: &[&str] = &[
-    "channel",
-    "hardwareId",
-    "lastPageName",
-    "lastRSSfetched",
-    "lastSettingsUpdated",
-    "lastUsedAPI",
-    "lastUsedModpack",
-    "lastUsedVersion",
-    "locale",
-    "mcFolder",
-    "oauthState",
-    "oauthVerifier",
-    "prismLauncherFolder",
-];
+/// Whether `key` is stored as text even when the text looks like JSON, such as
+/// a `1.21` version.
+fn is_text(key: &str, current: Option<&Value>) -> bool {
+    TEXT_KEYS.contains(&key)
+        || settings::find(key).is_some_and(|setting| setting.holds(&"text".into()))
+        || matches!(current, Some(Value::String(_)))
+}
 
 /// Turns a typed value into what gets stored. JSON literals (`true`, `3`,
 /// `{"a":1}`) are stored as JSON and anything else as text, except that a
 /// text setting stays text.
 pub fn parse_value(key: &str, raw: &str, current: Option<&Value>) -> Value {
-    let is_text = TEXT_KEYS.contains(&key) || matches!(current, Some(Value::String(_)));
     match serde_json::from_str::<Value>(raw) {
         Ok(Value::String(text)) => Value::String(text),
-        Ok(value) if !is_text => value,
+        Ok(value) if !is_text(key, current) => value,
         _ => Value::String(raw.to_string()),
     }
 }

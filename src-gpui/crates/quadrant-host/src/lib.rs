@@ -27,11 +27,10 @@ use quadrant_core::{
         client::{AccountClient, AppCredentials},
         id::{Notification, NotificationCursor, NotificationWsFrame},
         mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-        quadrant_settings_sync::{SYNCED_KEYS, SettingsPull},
+        quadrant_settings_sync::SettingsPull,
         quadrant_share::QuadrantShareSubmissionResponse,
         quadrant_sync::SyncedModpack,
     },
-    config::{ensure_default_app_config, get_mc_folder},
     content::{
         ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID, content_location,
         content_location_header, copy_content_files, delete_content_files, parse_location_id,
@@ -54,6 +53,7 @@ use quadrant_core::{
     pack_dir::PackDir,
     ports::{EventSink, SecretStore, SettingsStore},
     prism::{self, PrismInstance, PrismSyncPlan},
+    settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
 use serde::{Deserialize, Serialize};
@@ -83,12 +83,13 @@ pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
 
-const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 /// A new value for each sign-in, for the other Quadrant processes that share
 /// this folder. The tokens can't tell them, since a refresh replaces those too.
-const LAST_LOGIN_KEY: &str = "lastLogin";
-const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
-const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
+const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
+const CURSOR_CREATED_AT: Setting<Option<String>> =
+    Setting::new("notificationCursorCreatedAt", || None);
+const CURSOR_NOTIFICATION_ID: Setting<Option<String>> =
+    Setting::new("notificationCursorNotificationId", || None);
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
 /// How often the background worker checks whether the access token is there and
 /// due for a proactive refresh. Refresh timing is governed by the stored
@@ -210,7 +211,7 @@ struct JsonFileStore {
 /// The values as last read or written, with the file's stamp at that time.
 #[derive(Default)]
 struct CachedValues {
-    values: HashMap<String, Value>,
+    values: Values,
     stamp: Option<FileStamp>,
 }
 
@@ -242,7 +243,7 @@ impl JsonFileStore {
     /// The values on disk. A file that does not parse (a bad hand edit) is
     /// moved aside to `<name>.corrupt-<unix ms>` and the store starts empty, so
     /// the host fills in defaults instead of failing to start.
-    fn load_or_set_aside(&self) -> Result<HashMap<String, Value>> {
+    fn load_or_set_aside(&self) -> Result<Values> {
         let error = match Self::read_values_from_disk(&self.path) {
             Ok(values) => return Ok(values),
             Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => error,
@@ -272,19 +273,18 @@ impl JsonFileStore {
             "{error:#}. Moved it to {} and started from the defaults",
             backup.display()
         );
-        Ok(HashMap::new())
+        Ok(Values::new())
     }
 
-    fn read_values_from_disk(path: &Path) -> Result<HashMap<String, Value>> {
+    fn read_values_from_disk(path: &Path) -> Result<Values> {
         let raw = match fs::read_to_string(path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(HashMap::new());
+                return Ok(Values::new());
             }
             Err(error) => return Err(error.into()),
         };
-        serde_json::from_str::<HashMap<String, Value>>(&raw)
-            .with_context(|| format!("failed to parse {}", path.display()))
+        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
     }
 
     /// Held around every reload-modify-persist, so a write from another
@@ -329,29 +329,6 @@ impl JsonFileStore {
         }
         self.reload(cached)
     }
-
-    fn edit(&self, change: impl FnOnce(&mut HashMap<String, Value>)) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        change(&mut cached.values);
-        self.persist(&mut cached)
-    }
-
-    fn delete_key(&self, key: &str) -> Result<()> {
-        self.edit(|values| {
-            values.remove(key);
-        })
-    }
-
-    fn persist(&self, cached: &mut CachedValues) -> Result<()> {
-        quadrant_core::modpacks::write_file_atomically(
-            &self.path,
-            serde_json::to_vec_pretty(&Value::Object(cached.values.clone().into_iter().collect()))?,
-        )?;
-        cached.stamp = Some(self.stamp()?);
-        Ok(())
-    }
 }
 
 impl SettingsStore for JsonFileStore {
@@ -361,30 +338,28 @@ impl SettingsStore for JsonFileStore {
         Ok(cached.values.get(key).cloned())
     }
 
-    fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        self.edit(|values| {
-            values.insert(key.to_string(), value);
-        })
-    }
-
-    fn entries(&self) -> Result<Vec<(String, Value)>> {
+    fn entries(&self) -> Result<Values> {
         let mut cached = self.lock_cached()?;
         self.refresh(&mut cached)?;
-        Ok(cached
-            .values
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect())
+        Ok(cached.values.clone())
     }
-}
 
-/// Marks the settings as just edited, if `key` is a synced one. The page
-/// someone is on is synced too, but moving between pages is no edit, and
-/// counting it as one would push this machine's settings over another's.
-fn move_settings_clock(values: &mut HashMap<String, Value>, key: &str) {
-    if SYNCED_KEYS.contains(&key) && !matches!(key, "lastPage" | "lastPageName") {
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        values.insert(LAST_SETTINGS_UPDATED_KEY.to_string(), Value::String(now));
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        let mut cached = self.lock_cached()?;
+        let _lock = self.lock_file()?;
+        self.reload(&mut cached)?;
+        let mut values = cached.values.clone();
+        change(&mut values);
+        if values == cached.values {
+            return Ok(());
+        }
+        quadrant_core::modpacks::write_file_atomically(
+            &self.path,
+            serde_json::to_vec_pretty(&values)?,
+        )?;
+        cached.values = values;
+        cached.stamp = Some(self.stamp()?);
+        Ok(())
     }
 }
 
@@ -541,12 +516,15 @@ impl QuadrantHost {
         quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = JsonFileStore::new(options.data_dir.join(&options.config_store_name))?;
-        ensure_default_app_config(&config_store)?;
+        settings::initialize(&config_store)?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 
         if let Some(mc_folder) = &options.mc_folder {
-            config_store.set_string("mcFolder", mc_folder.to_string_lossy().to_string())?;
+            config_store.set(
+                &settings::MC_FOLDER,
+                mc_folder.to_string_lossy().to_string(),
+            )?;
         }
 
         Ok(Self {
@@ -607,38 +585,53 @@ impl QuadrantHost {
         Ok(())
     }
 
+    /// What a declared setting is, which is its default while it is unset.
+    pub fn setting<T: SettingValue>(&self, setting: &Setting<T>) -> Result<T> {
+        self.inner.config_store.get(setting)
+    }
+
+    /// Every stored value, to read several settings as they are together.
+    pub fn config_values(&self) -> Result<Values> {
+        self.inner.config_store.entries()
+    }
+
+    /// Changes the settings for the person using Quadrant, in one write. If
+    /// that edits a synced setting, the settings clock moves too, so settings
+    /// sync takes the local copy as the newest. What Quadrant stores by itself,
+    /// such as defaults or a pulled cloud copy, goes through the store and
+    /// leaves the clock alone.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        self.inner.config_store.edit(|values| {
+            let before = values.clone();
+            change(values);
+            if settings::is_edit(&before, values) {
+                let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                settings::LAST_SETTINGS_UPDATED.write(values, now);
+            }
+        })
+    }
+
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
         self.inner.config_store.get_value(key)
     }
 
-    /// Stores a config value for the person using Quadrant. Editing a synced
-    /// setting also moves the settings clock, so settings sync takes the local
-    /// copy as the newest. What Quadrant stores by itself, such as defaults or
-    /// a pulled cloud copy, goes through the store and leaves the clock alone.
+    /// [`Self::change_settings`] for one key, declared or not.
     pub fn set_config_value(&self, key: &str, value: Value) -> Result<()> {
-        self.inner.config_store.edit(|values| {
+        self.change_settings(|values| {
             values.insert(key.to_string(), value);
-            move_settings_clock(values, key);
         })
     }
 
     /// Drops a config key entirely, so a later read falls back to the default
-    /// rather than seeing a stored `null`. Moves the settings clock as
-    /// [`Self::set_config_value`] does.
+    /// rather than seeing a stored `null`.
     pub fn remove_config_value(&self, key: &str) -> Result<()> {
-        self.inner.config_store.edit(|values| {
+        self.change_settings(|values| {
             values.remove(key);
-            move_settings_clock(values, key);
         })
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
-        self.inner
-            .config_store
-            .get_string("mcFolder")?
-            .map(PathBuf::from)
-            .or_else(|| get_mc_folder().ok().flatten())
-            .ok_or_else(|| anyhow::Error::from(quadrant_core::error::ErrorCode::NoMinecraftFolder))
+        Ok(self.setting(&settings::MC_FOLDER)?.into())
     }
 
     pub fn get_modpacks_folder(&self) -> Result<PathBuf> {
@@ -658,26 +651,11 @@ impl QuadrantHost {
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
-        let keep_alive_days = self
-            .inner
-            .config_store
-            .get_i64("cacheKeepAlive")?
-            .unwrap_or(quadrant_core::config::default_app_config().cache_keep_alive);
-        quadrant_core::mc_mod::cache::init_cache(keep_alive_days).await
+        quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
     pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
         apply_modpack(&self.get_minecraft_folder()?, &name)
-    }
-
-    /// Whether the user wants Prism Launcher support, which is on unless they
-    /// turned it off.
-    pub fn prism_launcher_enabled(&self) -> Result<bool> {
-        Ok(self
-            .inner
-            .config_store
-            .get_bool("prismLauncher")?
-            .unwrap_or(true))
     }
 
     /// Resolves the Prism instances folder whatever the setting says, for
@@ -686,9 +664,7 @@ impl QuadrantHost {
     /// pointing at a folder that is not there.
     fn prism_instances_dir_for_maintenance(&self) -> Result<Option<PathBuf>> {
         let override_dir = self
-            .inner
-            .config_store
-            .get_string("prismLauncherFolder")?
+            .setting(&settings::PRISM_LAUNCHER_FOLDER)?
             .filter(|folder| !folder.trim().is_empty())
             .map(PathBuf::from);
         Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
@@ -698,7 +674,7 @@ impl QuadrantHost {
     /// feature is off or Prism is not installed where Quadrant can see it. The
     /// single gate every read-only Prism path goes through.
     fn prism_instances_dir(&self) -> Result<Option<PathBuf>> {
-        if !self.prism_launcher_enabled()? {
+        if !self.setting(&settings::PRISM_LAUNCHER)? {
             return Ok(None);
         }
         self.prism_instances_dir_for_maintenance()
@@ -707,7 +683,7 @@ impl QuadrantHost {
     /// The Prism instances folder for callers that act on one instance, which
     /// have to tell a disabled feature apart from a missing Prism install.
     fn require_prism_instances_dir(&self) -> Result<PathBuf> {
-        if !self.prism_launcher_enabled()? {
+        if !self.setting(&settings::PRISM_LAUNCHER)? {
             return Err(anyhow::Error::from(ErrorCode::Forbidden));
         }
         self.prism_instances_dir_for_maintenance()?
@@ -1010,11 +986,7 @@ impl QuadrantHost {
             .iter()
             .flat_map(|manifest| &manifest.mods)
             .find(|mod_| mod_.id == mod_to_update.id);
-        let show_unupgradeable_mods = self
-            .inner
-            .config_store
-            .get_bool("showUnupgradeableMods")?
-            .unwrap_or(false);
+        let show_unupgradeable_mods = self.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
 
         check_mod_updates(
             mod_to_update,
@@ -1084,21 +1056,11 @@ impl QuadrantHost {
     }
 
     pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
-        let curseforge_enabled = self
-            .inner
-            .config_store
-            .get_bool("curseforge")?
-            .unwrap_or(true);
-        let modrinth_enabled = self
-            .inner
-            .config_store
-            .get_bool("modrinth")?
-            .unwrap_or(true);
         identify_modpack(
             &self.get_minecraft_folder()?,
             modpack,
-            curseforge_enabled,
-            modrinth_enabled,
+            self.setting(&settings::CURSEFORGE)?,
+            self.setting(&settings::MODRINTH)?,
         )
         .await
     }
@@ -1165,7 +1127,7 @@ impl QuadrantHost {
             .log_in(&code, &redirect_uri, code_verifier.as_deref())
             .await?;
         let login = Uuid::now_v7().to_string();
-        if let Err(error) = self.inner.config_store.set_string(LAST_LOGIN_KEY, login) {
+        if let Err(error) = self.inner.config_store.set(&LAST_LOGIN, Some(login)) {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         // This may be another account than the last one.
@@ -1281,12 +1243,11 @@ impl QuadrantHost {
     /// The pack's unknown jars, with what blocks their upload and the provider
     /// projects that publish them.
     pub async fn list_unknown_mods(&self, modpack: String) -> Result<UnknownModFiles> {
-        let config = &self.inner.config_store;
         list_unknown_mods(
             &self.get_minecraft_folder()?,
             &modpack,
-            config.get_bool("curseforge")?.unwrap_or(true),
-            config.get_bool("modrinth")?.unwrap_or(true),
+            self.setting(&settings::CURSEFORGE)?,
+            self.setting(&settings::MODRINTH)?,
         )
         .await
     }
@@ -1391,12 +1352,7 @@ impl QuadrantHost {
     }
 
     async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
-        if !self
-            .inner
-            .config_store
-            .get_bool("autoQuadrantSync")?
-            .unwrap_or(true)
-        {
+        if !self.setting(&settings::AUTO_QUADRANT_SYNC)? {
             return Ok(());
         }
         let synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
@@ -1523,7 +1479,7 @@ impl QuadrantHost {
             tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
         let mut failures = 0;
         let mut ticks_to_skip = 0;
-        let last_login = || self.inner.config_store.get_string(LAST_LOGIN_KEY).ok();
+        let last_login = || self.setting(&LAST_LOGIN).ok();
         let login = last_login();
         loop {
             interval.tick().await;
@@ -1772,11 +1728,7 @@ impl QuadrantHost {
         let synced_modpack = self
             .resolve_synced_modpack_from_notification(notification)
             .await?;
-        let auto_quadrant_sync = self
-            .inner
-            .config_store
-            .get_bool("autoQuadrantSync")?
-            .unwrap_or(true);
+        let auto_quadrant_sync = self.setting(&settings::AUTO_QUADRANT_SYNC)?;
 
         if auto_quadrant_sync
             && let Some(local_modpack) =
@@ -1884,12 +1836,7 @@ impl QuadrantHost {
     }
 
     async fn sync_remote_settings(&self) -> Result<()> {
-        if !self
-            .inner
-            .config_store
-            .get_bool("syncSettings")?
-            .unwrap_or(true)
-        {
+        if !self.setting(&settings::SYNC_SETTINGS)? {
             return Ok(());
         }
 
@@ -1912,15 +1859,10 @@ impl QuadrantHost {
     }
 
     fn load_notification_cursor(&self) -> Result<NotificationCursor> {
+        let values = self.inner.config_store.entries()?;
         Ok(NotificationCursor {
-            created_at: self
-                .inner
-                .config_store
-                .get_string(NOTIFICATION_CURSOR_CREATED_AT_KEY)?,
-            notification_id: self
-                .inner
-                .config_store
-                .get_string(NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY)?,
+            created_at: CURSOR_CREATED_AT.read(&values),
+            notification_id: CURSOR_NOTIFICATION_ID.read(&values),
         })
     }
 
@@ -1937,27 +1879,10 @@ impl QuadrantHost {
     }
 
     fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
-        match &cursor.created_at {
-            Some(created_at) => self
-                .inner
-                .config_store
-                .set_string(NOTIFICATION_CURSOR_CREATED_AT_KEY, created_at.clone())?,
-            None => self
-                .inner
-                .config_store
-                .delete_key(NOTIFICATION_CURSOR_CREATED_AT_KEY)?,
-        }
-        match &cursor.notification_id {
-            Some(notification_id) => self.inner.config_store.set_string(
-                NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY,
-                notification_id.clone(),
-            )?,
-            None => self
-                .inner
-                .config_store
-                .delete_key(NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY)?,
-        }
-        Ok(())
+        self.inner.config_store.edit(|values| {
+            CURSOR_CREATED_AT.write(values, cursor.created_at.clone());
+            CURSOR_NOTIFICATION_ID.write(values, cursor.notification_id.clone());
+        })
     }
 }
 
@@ -2234,8 +2159,7 @@ mod tests {
     use super::{
         HostEventBridge, HostEventEnvelope, JsonFileStore, Notification, NotificationCursor,
         NotificationRuntimeState, QuadrantHost, QuadrantHostOptions, Uuid,
-        ensure_default_app_config, is_modpack_membership_notification,
-        merge_notifications_and_collect_updates,
+        is_modpack_membership_notification, merge_notifications_and_collect_updates,
     };
     use quadrant_core::{
         account::KEYRING_SERVICE,
@@ -2249,6 +2173,7 @@ mod tests {
         },
         ports::{EventSink, SettingsStore},
         prism::PrismSyncPlan,
+        settings,
     };
     use serde_json::{Value, json};
     use std::{
@@ -2355,9 +2280,9 @@ mod tests {
     fn json_store_persists_updates() {
         let temp_dir = tempdir().unwrap();
         let store = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store.set(&settings::MODRINTH, false).unwrap();
         let reloaded = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
+        assert!(!reloaded.get(&settings::MODRINTH).unwrap());
     }
 
     #[test]
@@ -2384,9 +2309,9 @@ mod tests {
             assert_eq!(backups.len(), 1);
             assert_eq!(fs::read_to_string(&backups[0]).unwrap(), document);
 
-            store.set_bool("modrinth", true).unwrap();
+            store.set(&settings::MODRINTH, false).unwrap();
             let reloaded = JsonFileStore::new(path).unwrap();
-            assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
+            assert!(!reloaded.get(&settings::MODRINTH).unwrap());
         }
     }
 
@@ -2403,7 +2328,11 @@ mod tests {
             for (index, store) in stores.iter().enumerate() {
                 scope.spawn(move || {
                     for key in 0..40 {
-                        store.set_i64(&format!("key-{index}-{key}"), key).unwrap();
+                        store
+                            .edit(|values| {
+                                values.insert(format!("key-{index}-{key}"), json!(key));
+                            })
+                            .unwrap();
                     }
                 });
             }
@@ -2430,24 +2359,24 @@ mod tests {
         };
         write_aged(r#"{"mcFolder":"/a"}"#, an_hour_ago);
         let store = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/a"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
 
         // Same size and time: the cached copy answers without a parse.
         write_aged(r#"{"mcFolder":"/b"}"#, an_hour_ago);
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/a"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
 
         // Another process's write moves the stamp.
         write_aged(
             r#"{"mcFolder":"/b"}"#,
             an_hour_ago + std::time::Duration::from_secs(60),
         );
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/b"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/b");
 
         let other = JsonFileStore::new(path.clone()).unwrap();
-        other.set_string("mcFolder", "/c".to_string()).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/c"));
+        other.set(&settings::MC_FOLDER, "/c".to_string()).unwrap();
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/c");
         fs::remove_file(&path).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap(), None);
+        assert_eq!(store.get_value("mcFolder").unwrap(), None);
     }
 
     #[test]
@@ -2455,25 +2384,21 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let path = temp_dir.path().join("config.json");
         let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store.set(&settings::MODRINTH, true).unwrap();
 
         for document in ["{\"mcFolder\":", "[]"] {
             fs::write(&path, document).unwrap();
-            assert!(store.set_bool("curseforge", false).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), document);
-            assert!(store.delete_key("modrinth").is_err());
+            assert!(store.set(&settings::CURSEFORGE, false).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), document);
         }
 
         fs::write(&path, r#"{"mcFolder":"/repaired/minecraft"}"#).unwrap();
-        store.set_bool("curseforge", false).unwrap();
+        store.set(&settings::CURSEFORGE, false).unwrap();
         let repaired = JsonFileStore::new(path).unwrap();
         assert_eq!(
-            repaired.get_string("mcFolder").unwrap().as_deref(),
-            Some("/repaired/minecraft")
+            Value::Object(repaired.entries().unwrap()),
+            json!({ "mcFolder": "/repaired/minecraft", "curseforge": false })
         );
-        assert_eq!(repaired.get_bool("curseforge").unwrap(), Some(false));
-        assert_eq!(repaired.get_bool("modrinth").unwrap(), None);
     }
 
     #[test]
@@ -2859,6 +2784,23 @@ mod tests {
     }
 
     #[test]
+    fn several_settings_change_together() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        let clock = clock_after(&host, |host| {
+            host.change_settings(|values| {
+                settings::LAST_PAGE.write(values, 2);
+                settings::UI_SCALE.write(values, 120.into());
+            })
+            .unwrap();
+        });
+        assert!(clock.is_some());
+        assert_eq!(host.setting(&settings::LAST_PAGE).unwrap(), 2);
+        assert_eq!(host.setting(&settings::UI_SCALE).unwrap(), 120.into());
+    }
+
+    #[test]
     fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
         let temp_dir = tempdir().unwrap();
         let (host, _) = sync_host(temp_dir.path());
@@ -2881,8 +2823,13 @@ mod tests {
         }
 
         let defaults = clock_after(&host, |host| {
-            host.inner.config_store.delete_key("silentNews").unwrap();
-            ensure_default_app_config(&host.inner.config_store).unwrap();
+            let store = &host.inner.config_store;
+            store
+                .edit(|values| {
+                    values.remove("silentNews");
+                })
+                .unwrap();
+            settings::initialize(store).unwrap();
             assert_eq!(
                 host.get_config_value("silentNews").unwrap(),
                 Some(json!(false))
@@ -3578,25 +3525,51 @@ mod tests {
         let path = temp_dir.path().join("config.json");
 
         let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set_string("mcFolder", "/tmp/mc").unwrap();
-        store.set_i64("lastPage", 3).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store
+            .edit(|values| {
+                settings::MC_FOLDER.write(values, "/tmp/mc".to_string());
+                settings::LAST_PAGE.write(values, 3);
+                settings::PRISM_LAUNCHER_FOLDER.write(values, Some("/tmp/prism".to_string()));
+            })
+            .unwrap();
 
         let reloaded = JsonFileStore::new(path.clone()).unwrap();
-        let entries = reloaded.entries().unwrap();
-        assert_eq!(entries.len(), 3);
         assert_eq!(
-            reloaded.get_string("mcFolder").unwrap().as_deref(),
-            Some("/tmp/mc")
+            Value::Object(reloaded.entries().unwrap()),
+            json!({ "mcFolder": "/tmp/mc", "lastPage": 3, "prismLauncherFolder": "/tmp/prism" })
         );
-        assert_eq!(reloaded.get_i64("lastPage").unwrap(), Some(3));
-        assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
 
-        reloaded.delete_key("lastPage").unwrap();
+        reloaded
+            .set(&settings::PRISM_LAUNCHER_FOLDER, None)
+            .unwrap();
 
         let after_delete = JsonFileStore::new(path).unwrap();
-        assert_eq!(after_delete.get_i64("lastPage").unwrap(), None);
-        assert_eq!(after_delete.entries().unwrap().len(), 2);
+        assert_eq!(
+            Value::Object(after_delete.entries().unwrap()),
+            json!({ "mcFolder": "/tmp/mc", "lastPage": 3 })
+        );
+    }
+
+    #[test]
+    fn json_store_changes_neither_disk_nor_memory_when_a_write_fails() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("data");
+        let path = folder.join("config.json");
+        let store = JsonFileStore::new(path.clone()).unwrap();
+        store.set(&settings::UI_SCALE, 110.into()).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let failed = store.edit(|values| {
+            settings::UI_SCALE.write(values, 150.into());
+            // Stands in for a disk that fails: nothing can be written where the
+            // folder is gone.
+            fs::rename(&folder, temp_dir.path().join("away")).unwrap();
+        });
+        assert!(failed.is_err());
+        fs::rename(temp_dir.path().join("away"), &folder).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
     }
 
     #[tokio::test]

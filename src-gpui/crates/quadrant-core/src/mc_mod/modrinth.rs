@@ -11,6 +11,7 @@ use crate::{
     error::ErrorCode,
     models::{ModLoader, ModSource},
     ports::{EventSink, SettingsStore},
+    settings,
 };
 
 use super::http::{provider_cached_client, provider_http_client};
@@ -464,8 +465,7 @@ pub async fn download_mod_modrinth(
     let file = get_latest_mod_version_modrinth(id.clone(), minecraft_version, mod_loader, mod_type)
         .await?
         .ok_or(ErrorCode::NoVersion)?;
-    let current_usage = settings.get_i64("modrinthUsage")?.unwrap_or_default();
-    settings.set_i64("modrinthUsage", current_usage + 1)?;
+    settings.edit(|values| settings::MODRINTH_USAGE.add(values, 1))?;
     get_file(file.into(), id, event_sink).await
 }
 

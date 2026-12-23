@@ -5,12 +5,12 @@ use quadrant_core::{
     error::ErrorCode,
     mc_mod::{GlobalSearchModsArgs, Mod, ModType},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    settings,
 };
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
-    Ctx, args, config, i18n,
+    Ctx, args, i18n,
     modpack::find_modpack,
     output::{Report, table},
     provider,
@@ -210,15 +210,10 @@ struct Installed {
     failed_dependencies: Vec<String>,
 }
 
-/// The config keys the install page and search filters remember choices in.
-const LAST_USED_VERSION: &str = "lastUsedVersion";
-const LAST_USED_LOADER: &str = "lastUsedAPI";
-const LAST_USED_MODPACK: &str = "lastUsedModpack";
-
 fn enabled_providers(ctx: &Ctx) -> Result<(bool, bool)> {
     Ok((
-        config::get_bool(&ctx.host, "curseforge")?.unwrap_or(true),
-        config::get_bool(&ctx.host, "modrinth")?.unwrap_or(true),
+        ctx.host.setting(&settings::CURSEFORGE)?,
+        ctx.host.setting(&settings::MODRINTH)?,
     ))
 }
 
@@ -369,9 +364,9 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         .map(|version| version.version)
         .collect();
     let saved = SavedChoices {
-        version: config::get_string(host, LAST_USED_VERSION)?,
-        loader: config::get_string(host, LAST_USED_LOADER)?,
-        modpack: config::get_string(host, LAST_USED_MODPACK)?,
+        version: host.setting(&settings::LAST_USED_VERSION)?,
+        loader: host.setting(&settings::LAST_USED_LOADER)?,
+        modpack: host.setting(&settings::LAST_USED_MODPACK)?,
     };
     let requested = Requested {
         modpack: request.modpack.as_deref(),
@@ -509,29 +504,23 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
 /// Picking a modpack, version or loader on the install page stores it for the
 /// next install; naming one on the command line does the same.
 fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack]) -> Result<()> {
-    if let Some(picked) = request
+    let picked = request
         .modpack
         .as_ref()
-        .and_then(|name| modpacks.iter().find(|modpack| &modpack.name == name))
-    {
-        ctx.host
-            .set_config_value(LAST_USED_VERSION, Value::String(picked.version.clone()))?;
-        ctx.host.set_config_value(
-            LAST_USED_LOADER,
-            Value::String(picked.mod_loader.to_string()),
-        )?;
-        ctx.host
-            .set_config_value(LAST_USED_MODPACK, Value::String(picked.name.clone()))?;
-    }
-    if let Some(version) = &request.version {
-        ctx.host
-            .set_config_value(LAST_USED_VERSION, Value::String(version.clone()))?;
-    }
-    if let Some(loader) = request.loader {
-        ctx.host
-            .set_config_value(LAST_USED_LOADER, Value::String(loader.to_string()))?;
-    }
-    Ok(())
+        .and_then(|name| modpacks.iter().find(|modpack| &modpack.name == name));
+    ctx.host.change_settings(|values| {
+        if let Some(picked) = picked {
+            settings::LAST_USED_MODPACK.write(values, Some(picked.name.clone()));
+        }
+        let version = request.version.as_ref();
+        if let Some(version) = version.or(picked.map(|picked| &picked.version)) {
+            settings::LAST_USED_VERSION.write(values, Some(version.clone()));
+        }
+        let loader = request.loader;
+        if let Some(loader) = loader.or(picked.map(|picked| picked.mod_loader)) {
+            settings::LAST_USED_LOADER.write(values, Some(loader.to_string()));
+        }
+    })
 }
 
 /// Providers list a dependency once per file that declares it.

@@ -22,6 +22,7 @@ Public modules:
 - `ports`
 - `prism`
 - `rss`
+- `settings`
 - `telemetry`
 
 Shared result alias:
@@ -35,21 +36,17 @@ Shared result alias:
 Required:
 
 - `get_value(&self, key: &str) -> Result<Option<Value>>`
-- `set_value(&self, key: &str, value: Value) -> Result<()>`
-- `entries(&self) -> Result<Vec<(String, Value)>>`
+- `entries(&self) -> Result<Values>`
+- `edit(&self, change: impl FnOnce(&mut Values)) -> Result<()>`, which makes every change in one write
 
-Helpers:
+Helpers, for a declared setting:
 
-- `get_bool`
-- `get_i64`
-- `get_string`
-- `set_bool`
-- `set_i64`
-- `set_string`
+- `get(&self, setting: &Setting<T>) -> Result<T>`
+- `set(&self, setting: &Setting<T>, value: T) -> Result<()>`
 
 Expected usage:
 
-- `config`
+- `settings`
 - `mc_mod`
 - `account`
 - `telemetry`
@@ -110,49 +107,23 @@ Nothing in the crate uses this trait. Only the Tauri app implements it, and it g
 - `get_config_dir()`
 - `get_mc_folder()`
 
-### Defaults
+## `settings`
 
-- `default_app_config()`
+Every setting is one `Setting<T>` constant, such as `settings::CURSEFORGE` for `curseforge`. It reads as its type. While the config has nothing of that type for it, it reads as its default, whoever asks.
 
-### Initialization
+- `initialize(store: &impl SettingsStore)` stores a first value for each setting that has none, in one write
+- `Setting::read(&Values)` and `Setting::write(&mut Values, value)` work on the stored values, for several settings at once
+- `find(key)` gives the declaration for a key
+- `is_edit(before, after)` says whether a change makes this computer's settings the newest
 
-- `ensure_default_app_config(store: &impl SettingsStore)`
-
-Important config keys materialized by default:
-
-- `clipIcons`
-- `lastRSSfetched`
-- `curseforge`
-- `modrinth`
-- `curseforgeUsage`
-- `modrinthUsage`
-- `devMode`
-- `hardwareId`
-- `rssFeeds`
-- `silentNews`
-- `autoQuadrantSync`
-- `showUnupgradeableMods`
-- `lastPage`
-- `extendedNavigation`
-- `experimentalFeatures`
-- `prismLauncher`
-- `dontShowUserDataRecommendation`
-- `cacheKeepAlive`
-- `syncSettings`
-- `lastSettingsUpdated`
-- `mcFolder`
-- `collectUserData`
-
-Keys a host may store but that are not materialized by default:
-
-- `prismLauncherFolder`: optional path override for the Prism Launcher data directory. Machine-specific, so it is deliberately excluded from the defaults and from cloud settings sync.
+These are declared but not stored by `initialize`, because being unset means something: `locale`, `lastPageName`, `colorTheme`, `nativeDecorations`, `prismLauncherFolder`, `lastUsedVersion`, `lastUsedAPI` and `lastUsedModpack`. Of those, `lastPageName` and `colorTheme` are synced.
 
 Host note:
 
 - if you want to stay compatible with existing Quadrant data, keep these keys unchanged
-- `ensure_default_app_config` is the expected bootstrap step before calling other services
-- `quadrant-host` exposes `get_config_value`, `set_config_value` and `remove_config_value` (`key`). Clearing a key goes through `remove_config_value`, which drops it from the store so a later read falls back to the default; storing a JSON `null` instead leaves a value behind, and readers such as `prismLauncherFolder` only tolerate that for configs older versions wrote
-- `set_config_value` and `remove_config_value` move `lastSettingsUpdated` when the key is a synced setting other than `lastPage` and `lastPageName`, in the same write. A frontend doesn't have to do it, and what core stores itself (defaults, a pulled cloud copy) leaves it alone
+- `settings::initialize` is the expected bootstrap step before calling other services
+- `quadrant-host` reads a declared setting with `setting`, all values with `config_values`, and changes several in one write with `change_settings`. `get_config_value`, `set_config_value` and `remove_config_value` take a key. Clearing a key goes through `remove_config_value`, which drops it from the store so a later read falls back to the default; storing a JSON `null` instead leaves a value behind, and readers such as `prismLauncherFolder` only tolerate that for configs older versions wrote
+- All three ways to change a value move `lastSettingsUpdated` in the same write when a synced setting other than `lastPage` and `lastPageName` changed. A frontend doesn't have to do it, and what core stores itself (defaults, a pulled cloud copy) leaves it alone
 
 ## `models`
 
@@ -474,7 +445,8 @@ Important types:
 
 - `get_quadrant_settings`
 - `submit_quadrant_settings`
-- `SYNCED_KEYS`
+
+Which settings are synced, and which cloud values are taken, is declared in `settings`. A pull is one write, announced once for each setting. It can switch `collectUserData` off but not on.
 
 Host note:
 
@@ -499,8 +471,8 @@ Important type:
 
 ### App startup
 
-1. `config::ensure_default_app_config`
-2. `config::get_mc_folder`
+1. `settings::initialize`
+2. `settings::MC_FOLDER`
 3. optional account refresh using `account::client`
 4. `modpacks::get_modpacks`
 

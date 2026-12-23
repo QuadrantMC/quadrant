@@ -15,6 +15,7 @@ use crate::{
     error::ErrorCode,
     models::{InstalledMod, ModLoader, ModSource},
     ports::{EventSink, SettingsStore},
+    settings,
 };
 
 use super::{
@@ -526,8 +527,7 @@ pub async fn download_mod_curseforge(
     .await?
     .ok_or(ErrorCode::NoVersion)?;
     let file = UniversalModFile::try_from(file)?;
-    let current_usage = settings.get_i64("curseforgeUsage")?.unwrap_or_default();
-    settings.set_i64("curseforgeUsage", current_usage + 1)?;
+    settings.edit(|values| settings::CURSEFORGE_USAGE.add(values, 1))?;
     get_file(file, id, event_sink).await
 }
 

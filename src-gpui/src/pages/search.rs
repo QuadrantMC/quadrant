@@ -29,6 +29,7 @@ use gpui_component::{
 use quadrant_core::{
     mc_mod::{Mod, ModType, SearchCategory},
     models::{LocalModpack, ModLoader},
+    settings,
 };
 use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
@@ -277,11 +278,11 @@ impl SearchPage {
                 .map(|versions| versions.into_iter().map(|v| v.version).collect())
                 .unwrap_or_default();
             let modpacks = host.get_modpacks(true).await?;
-            let config = |key: &str| host.get_config_value(key).ok().flatten();
+            let config = host.config_values()?;
             let (filters, filters_open) = restore_filters(
-                config("searchFilters").as_ref(),
-                config("curseforge").and_then(|v| v.as_bool()),
-                config("modrinth").and_then(|v| v.as_bool()),
+                config.get("searchFilters"),
+                settings::CURSEFORGE.read(&config),
+                settings::MODRINTH.read(&config),
             );
             Ok(Boot {
                 filters,
@@ -1677,14 +1678,10 @@ async fn search_all(
 
 /// Reads the desktop app's `searchFilters` setting and source toggles.
 /// Anything missing or malformed keeps its default.
-pub fn restore_filters(
-    saved: Option<&Value>,
-    curseforge: Option<bool>,
-    modrinth: Option<bool>,
-) -> (Filters, bool) {
+pub fn restore_filters(saved: Option<&Value>, curseforge: bool, modrinth: bool) -> (Filters, bool) {
     let mut filters = Filters {
-        curseforge: curseforge.unwrap_or(true) && cfg!(feature = "curseforge"),
-        modrinth: modrinth.unwrap_or(true),
+        curseforge: curseforge && cfg!(feature = "curseforge"),
+        modrinth,
         ..Filters::default()
     };
     let Some(saved) = saved else {
@@ -2060,7 +2057,7 @@ mod tests {
         let saved = save_filters(&filters, false);
         assert_eq!(saved["contentType"], "ShaderPack");
         assert_eq!(saved["loader"], "");
-        let (restored, open) = restore_filters(Some(&saved), Some(true), Some(true));
+        let (restored, open) = restore_filters(Some(&saved), true, true);
         assert_eq!(restored, filters);
         assert!(!open);
     }
@@ -2068,13 +2065,13 @@ mod tests {
     #[test]
     fn restoring_reads_the_desktop_apps_legacy_values() {
         let saved = json!({ "contentType": "Shader", "version": "any", "loader": "Fabric" });
-        let (filters, open) = restore_filters(Some(&saved), None, Some(false));
+        let (filters, open) = restore_filters(Some(&saved), true, false);
         assert_eq!(filters.content, ContentType::Shaders);
         assert_eq!(filters.version, None);
         assert_eq!(filters.loader, Some(ModLoader::Fabric));
         assert!(!filters.modrinth);
         assert!(open);
-        let (defaults, open) = restore_filters(None, None, None);
+        let (defaults, open) = restore_filters(None, true, true);
         assert_eq!(defaults, Filters::default());
         assert!(open);
     }

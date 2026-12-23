@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 use clap::Subcommand;
+use quadrant_core::settings;
 
 use crate::{
     Ctx,
@@ -25,7 +26,7 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     // The host reports a disabled feature as a refused request, which reads
     // like a sign-in problem, so say what is actually off.
-    if !host.prism_launcher_enabled()? {
+    if !host.setting(&settings::PRISM_LAUNCHER)? {
         match command {
             PrismCommand::List | PrismCommand::Plan { .. } => ctx.out.note(DISABLED),
             PrismCommand::Apply { .. } | PrismCommand::Detach { .. } => bail!(DISABLED),
