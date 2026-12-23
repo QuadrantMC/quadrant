@@ -9,7 +9,8 @@
 
 use std::sync::LazyLock;
 
-use gpui::{App, Global};
+use anyhow::Result;
+use gpui::{App, Global, Task};
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
 
@@ -144,13 +145,8 @@ impl Prefs {
     /// Re-reads the config, after something other than these setters
     /// changed it.
     pub fn reload(cx: &mut App) {
-        let task = Backend::global(cx).run(cx, |host| async move { Ok(Self::read(&host)) });
-        cx.spawn(async move |cx| {
-            if let Ok(prefs) = task.await {
-                cx.update(|cx| prefs.apply(cx));
-            }
-        })
-        .detach();
+        cx.default_global::<Exchange>().stale = true;
+        run_exchange(cx);
     }
 
     pub fn set_locale(locale: Locale, cx: &mut App) {
@@ -210,51 +206,84 @@ pub fn window_decorations(prefs: &Prefs) -> gpui::WindowDecorations {
     }
 }
 
-/// Settings waiting to be written, in the order they changed. One write
-/// runs at a time, so a burst of zoom steps can't land out of order.
+/// What the config and the window still have to tell each other. One request
+/// runs at a time, so a burst of zoom steps can't be saved out of order, and
+/// an answer that something newer overtook is asked for again instead of
+/// shown.
 #[derive(Default)]
-struct Saving {
-    pending: Vec<(&'static str, Value)>,
+struct Exchange {
+    /// Settings waiting to be written, in the order they changed.
+    unsaved: Vec<(&'static str, Value)>,
+    /// The config changed since it was last read.
+    stale: bool,
     running: bool,
 }
 
-impl Global for Saving {}
+impl Global for Exchange {}
+
+impl Exchange {
+    /// Whether nothing changed since the request that just ended.
+    fn settled(&self) -> bool {
+        self.unsaved.is_empty() && !self.stale
+    }
+}
 
 fn save(cx: &mut App, key: &'static str, value: Value) {
-    let saving = cx.default_global::<Saving>();
-    saving.pending.retain(|(each, _)| *each != key);
-    saving.pending.push((key, value));
-    if std::mem::replace(&mut saving.running, true) {
+    let exchange = cx.default_global::<Exchange>();
+    exchange.unsaved.retain(|(each, _)| *each != key);
+    exchange.unsaved.push((key, value));
+    run_exchange(cx);
+}
+
+fn run_exchange(cx: &mut App) {
+    if std::mem::replace(&mut cx.default_global::<Exchange>().running, true) {
         return;
     }
     cx.spawn(async move |cx| {
-        loop {
-            let batch = cx.update(|cx| {
-                let saving = cx.global_mut::<Saving>();
-                saving.running = !saving.pending.is_empty();
-                std::mem::take(&mut saving.pending)
+        while let Some(request) = cx.update(next_request) {
+            let Ok(Some(read)) = request.await else {
+                continue;
+            };
+            cx.update(|cx| {
+                let exchange = cx.global_mut::<Exchange>();
+                if exchange.settled() {
+                    read.apply(cx);
+                } else {
+                    exchange.stale = true;
+                }
             });
-            if batch.is_empty() {
-                break;
-            }
-            let task = cx.update(|cx| {
-                Backend::global(cx).run(cx, move |host| async move {
-                    batch
-                        .into_iter()
-                        .try_for_each(|(key, value)| host.set_config_value(key, value))
-                })
-            });
-            if let Err(error) = task.await {
-                log::warn!("Failed to save a setting: {error:#}");
-            }
         }
     })
     .detach();
 }
 
+/// Writes what is unsaved and then reads the config again if it is stale.
+fn next_request(cx: &mut App) -> Option<Task<Result<Option<Prefs>>>> {
+    let exchange = cx.global_mut::<Exchange>();
+    exchange.running = !exchange.settled();
+    if !exchange.running {
+        return None;
+    }
+    let unsaved = std::mem::take(&mut exchange.unsaved);
+    let stale = std::mem::take(&mut exchange.stale);
+    Some(Backend::global(cx).run(cx, move |host| async move {
+        for (key, value) in unsaved {
+            if let Err(error) = host.set_config_value(key, value) {
+                log::warn!("Failed to save a setting: {error:#}");
+            }
+        }
+        Ok(stale.then(|| Prefs::read(&host)))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui::{TestAppContext, VisualTestContext};
+
     use super::*;
+    use crate::test_app;
 
     #[test]
     fn clamps_the_ui_scale_like_the_desktop_app() {
@@ -304,5 +333,68 @@ mod tests {
         );
         host.set_config_value(COLOR_THEME_KEY, 3.into()).unwrap();
         assert_eq!(Prefs::read(&host).color_theme, ThemeId::default());
+    }
+
+    /// Opens an empty window and hands over the host behind it.
+    fn open(dir: &std::path::Path, cx: &mut TestAppContext) -> (QuadrantHost, VisualTestContext) {
+        let (_, mut cx) = test_app::open(dir, cx, |_, _| gpui::Empty);
+        cx.run_until_parked();
+        (cx.update(|_, cx| Backend::global(cx).host()), cx)
+    }
+
+    /// Long enough for the host's threads to answer a read that already runs.
+    fn let_the_host_answer() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    #[gpui::test]
+    fn a_setting_changed_during_a_reload_stays_as_it_was_set(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (host, mut cx) = open(temp.path(), cx);
+        let theme = ThemeId::new("custom:from-elsewhere");
+        cx.update(|_, cx| Prefs::reload(cx));
+        let_the_host_answer();
+        cx.update(|_, cx| Prefs::set_color_theme(theme.clone(), cx));
+
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let _watching = cx.update(|_, cx| {
+            let shown = shown.clone();
+            cx.observe_global::<Prefs>(move |cx| {
+                shown
+                    .borrow_mut()
+                    .push(Prefs::global(cx).color_theme.clone())
+            })
+        });
+        test_app::wait_for(&mut cx, "the setting to be saved", |_| {
+            Prefs::read(&host).color_theme == theme
+        });
+        let_the_host_answer();
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| Prefs::global(cx).color_theme.clone()),
+            theme
+        );
+        assert!(
+            shown.borrow().iter().all(|each| *each == theme),
+            "the older answer showed: {:?}",
+            shown.borrow()
+        );
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn the_newest_of_overlapping_reloads_shows(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (host, mut cx) = open(temp.path(), cx);
+        for round in [false, true, false] {
+            host.set_config_value(CLIP_ICONS_KEY, round.into()).unwrap();
+            cx.update(|_, cx| Prefs::reload(cx));
+            let_the_host_answer();
+        }
+        test_app::wait_for(&mut cx, "the newest setting", |cx| {
+            !cx.update(|_, cx| Prefs::global(cx).clip_icons)
+        });
+        let_the_host_answer();
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| Prefs::global(cx).clip_icons));
     }
 }
