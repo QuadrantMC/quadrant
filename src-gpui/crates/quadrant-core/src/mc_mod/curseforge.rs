@@ -999,6 +999,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_update_other_apps_may_not_download_is_not_offered() {
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/mods/79");
+            then.status(200).json_body(json!({ "data": {
+                "id": 79, "name": "Barred", "slug": "barred", "classId": 6
+            }}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/mods/79/files");
+            then.status(200).json_body(json!({ "data": [{
+                "id": 3,
+                "modId": 79,
+                "isAvailable": true,
+                "fileName": "3.jar",
+                "hashes": [],
+                "fileDate": "2024-06-01T00:00:00Z",
+                "fileLength": 1,
+                "downloadUrl": null
+            }]}));
+        });
+        let installed = project("79").await.unwrap();
+        let check = |show_unupgradeable_mods| {
+            crate::mc_mod::check_mod_updates(
+                installed.clone(),
+                "1.20.1".to_string(),
+                ModLoader::Forge,
+                None,
+                show_unupgradeable_mods,
+            )
+        };
+
+        assert!(check(false).await.unwrap().is_none());
+        assert!(check(true).await.unwrap().unwrap().new_version.is_none());
+    }
+
+    #[tokio::test]
     async fn get_latest_mod_version_curseforge_uses_explicit_file_id() {
         let server = ProviderServer::start().await;
 
