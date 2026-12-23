@@ -778,15 +778,20 @@ impl ModpacksPage {
         }
     }
 
+    /// The listed local pack called `name`.
+    pub fn modpack(&self, name: &str) -> Option<LocalModpack> {
+        match &self.modpacks {
+            Loadable::Ready(modpacks) => modpacks.iter().find(|each| each.name == name).cloned(),
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
+        }
+    }
+
     /// Hands an open Details view its pack's re-read manifest.
     fn refresh_details(&mut self, cx: &mut Context<Self>) {
-        let (View::Details { view, .. }, Loadable::Ready(modpacks)) = (&self.view, &self.modpacks)
-        else {
+        let View::Details { view, .. } = &self.view else {
             return;
         };
-        let name = &view.read(cx).modpack().name;
-        if let Some(modpack) = modpacks.iter().find(|modpack| &modpack.name == name) {
-            let modpack = modpack.clone();
+        if let Some(modpack) = self.modpack(&view.read(cx).modpack().name) {
             view.update(cx, |view, cx| view.set_modpack(modpack, cx));
         }
     }
@@ -1185,14 +1190,7 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let found = match (&self.modpacks, name) {
-            (Loadable::Ready(modpacks), Some(name)) => modpacks
-                .iter()
-                .find(|modpack| modpack.name == name)
-                .cloned(),
-            _ => None,
-        };
-        match found {
+        match name.and_then(|name| self.modpack(name)) {
             Some(modpack) if edit => self.open_update_dialog(modpack, window, cx),
             Some(modpack) => self.open_details(modpack, cx),
             None => self.show(View::List, cx),
@@ -1221,11 +1219,8 @@ impl ModpacksPage {
         self.search.update(cx, |input, cx| {
             input.set_value(search.to_string(), window, cx)
         });
-        if let (Loadable::Ready(modpacks), Some(name)) = (&self.modpacks, conflict) {
-            self.sync_conflict = modpacks
-                .iter()
-                .find(|modpack| modpack.name == name)
-                .cloned();
+        if let Some(name) = conflict {
+            self.sync_conflict = self.modpack(name);
         }
         cx.notify();
     }
@@ -1378,7 +1373,7 @@ impl ModpacksPage {
         }
     }
 
-    fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
+    pub fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
             ModpackViewEvent::Back => this.show(View::List, cx),

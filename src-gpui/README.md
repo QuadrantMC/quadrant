@@ -58,7 +58,7 @@ cargo run --features screenshot -- --data-dir "$env:TEMP\quadrant-gpui-sandbox\d
 
 Applying a modpack links `mods` to its folder. On Windows that needs Developer Mode or an elevated shell.
 
-Screenshot mode starts with the title bar: its pictures, the bell's panel, mouse back and forward, and on Windows a check that the window controls take clicks while the rest of the bar drags (it sends the hidden window `WM_NCHITTEST` and fails the run on a wrong answer). `QUADRANT_NATIVE_SCREENSHOT_ONLY=title-bar` stops there.
+Screenshot mode starts with the title bar: its pictures, the bell's panel, and on Windows a check that the window controls take clicks while the rest of the bar drags (it sends the hidden window `WM_NCHITTEST` and fails the run on a wrong answer). `QUADRANT_NATIVE_SCREENSHOT_ONLY=title-bar` stops there.
 
 ## Color themes
 

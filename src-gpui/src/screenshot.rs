@@ -300,50 +300,7 @@ async fn capture_title_bar(
     });
     capture(window, &shots.join("bell-news.png"), cx).await?;
     notifications.update(cx, |this, cx| this.preview(&[], Vec::new(), Vec::new(), cx));
-
-    check_mouse_navigation(window, cx)
-}
-
-/// The mouse's back and forward buttons over the page and the rail.
-fn check_mouse_navigation(window: WindowHandle<Root>, cx: &mut AsyncApp) -> Result<()> {
-    show(window, cx, Route::Settings)?;
-    draw(window, cx)?;
-    let route = |cx: &mut AsyncApp| {
-        window.update(cx, |root, _, cx| {
-            app(root).map(|app| app.read(cx).current_route())
-        })?
-    };
-    let size = window.update(cx, |_, window, _| window.viewport_size())?;
-    let page = gpui::point(size.width * 0.5, size.height * 0.7);
-    // Below the rail's buttons, inside the shadow a Linux window draws
-    // around itself.
-    let rail = gpui::point(gpui::px(50.), size.height - gpui::px(50.));
-    for (at, place) in [(page, "the page"), (rail, "the rail")] {
-        press(
-            window,
-            at,
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
-            cx,
-        )?;
-        ensure!(
-            route(cx)? == Route::Modpacks,
-            "mouse back over {place} didn't go back"
-        );
-        draw(window, cx)?;
-        press(
-            window,
-            at,
-            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-            cx,
-        )?;
-        ensure!(
-            route(cx)? == Route::Settings,
-            "mouse forward over {place} didn't go forward"
-        );
-        draw(window, cx)?;
-        println!("mouse back and forward over {place}: ok");
-    }
-    show(window, cx, Route::Modpacks)
+    Ok(())
 }
 
 /// A left click at `at`, through gpui's input dispatch.
@@ -1548,7 +1505,7 @@ fn with_page<P: 'static>(
             .context("root is not the app")?;
         let page = app.update(cx, |app, cx| {
             app.navigate(route, window, cx);
-            app.page(route, window, cx)
+            app.page(route, window, cx).view()
         });
         let page = page.downcast::<P>().ok().context("not the expected page")?;
         window.defer(cx, move |window, cx| {

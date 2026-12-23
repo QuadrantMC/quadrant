@@ -16,7 +16,7 @@ use crate::{
     deep_link::{self, Action},
     i18n::{describe, t},
     motion, notifications, oauth,
-    pages::{self, ModpacksPage, SearchPage},
+    pages::Page,
     prefs::Prefs,
     route::{History, Route},
     snackbar::{self, Snackbar, SnackbarKind},
@@ -121,7 +121,7 @@ pub struct QuadrantApp {
     history: History,
     /// Pages built so far. A page is built on first visit and kept, so its
     /// state survives navigating away and back.
-    pages: HashMap<Route, AnyView>,
+    pages: HashMap<Route, Page>,
     /// Set by a press on the title bar, so the next mouse move drags the
     /// window on platforms without a native drag region.
     pressed_title_bar: bool,
@@ -197,12 +197,6 @@ impl QuadrantApp {
         }
     }
 
-    /// The open page.
-    #[cfg(feature = "screenshot")]
-    pub fn current_route(&self) -> Route {
-        self.history.current()
-    }
-
     /// The title bar's parts as the last frame laid them out.
     #[cfg(feature = "screenshot")]
     pub fn title_bar_layout(&self) -> TitleBarLayout {
@@ -219,7 +213,7 @@ impl QuadrantApp {
     /// Focuses the open page's search box, when it has one.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.pages.get(&self.history.current()).cloned() {
-            pages::focus_search(&page, window, cx);
+            page.focus_search(window, cx);
         }
     }
 
@@ -236,15 +230,13 @@ impl QuadrantApp {
                 }
                 Action::InstallMod(link) => {
                     self.navigate(Route::Search, window, cx);
-                    let page = self.page(Route::Search, window, cx);
-                    if let Ok(page) = page.downcast::<SearchPage>() {
+                    if let Page::Search(page) = self.page(Route::Search, window, cx) {
                         page.update(cx, |page, cx| page.open_link(link, window, cx));
                     }
                 }
                 Action::ImportModpack(code) => {
                     self.navigate(Route::Modpacks, window, cx);
-                    let page = self.page(Route::Modpacks, window, cx);
-                    if let Ok(page) = page.downcast::<ModpacksPage>() {
+                    if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
                         page.update(cx, |page, cx| page.import_share(code, cx));
                     }
                 }
@@ -277,7 +269,7 @@ impl QuadrantApp {
     ) {
         if direction == NavigationDirection::Back
             && let Some(page) = self.pages.get(&self.history.current()).cloned()
-            && pages::back(&page, cx)
+            && page.back(cx)
         {
             cx.notify();
             return;
@@ -297,18 +289,18 @@ impl QuadrantApp {
     fn entered(&mut self, left: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.entrance = self.entrance.next();
         if let Some(page) = self.pages.get(&left) {
-            pages::hidden(page, cx);
+            page.hidden(cx);
         }
         if let Some(page) = self.pages.get(&self.history.current()) {
-            pages::shown(page, window, cx);
+            page.shown(window, cx);
         }
         cx.notify();
     }
 
-    pub fn page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+    pub fn page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Page {
         self.pages
             .entry(route)
-            .or_insert_with(|| pages::build(route, window, cx))
+            .or_insert_with(|| Page::build(route, window, cx))
             .clone()
     }
 
@@ -418,11 +410,13 @@ impl QuadrantApp {
 
     fn render_title_bar(
         &self,
-        page: &AnyView,
+        page: &Page,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let title = pages::title(page, cx).unwrap_or_else(|| self.history.current().label());
+        let title = page
+            .title(cx)
+            .unwrap_or_else(|| self.history.current().label());
         self.record_layout(h_flex(), LayoutSlot::Bar)
             .id("title-bar")
             .w_full()
@@ -549,7 +543,7 @@ impl Render for QuadrantApp {
                         div()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.render_page(page)),
+                            .child(self.render_page(page.view())),
                     ),
             )
             .child(self.snackbar.clone())
@@ -562,12 +556,15 @@ impl Render for QuadrantApp {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+
     use super::*;
+    use crate::test_app;
 
     #[gpui::test]
-    fn ctrl_f_focuses_the_open_pages_search(cx: &mut gpui::TestAppContext) {
+    fn ctrl_f_focuses_the_open_pages_search(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
             QuadrantApp::new(Route::Modpacks, cx)
         });
         cx.update(|window, cx| {
@@ -582,13 +579,66 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_page_picked_in_the_rail_opens_next_time(cx: &mut gpui::TestAppContext) {
+    fn back_closes_a_pages_own_content_before_it_leaves_the_page(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let pack = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(
+            pack.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Settings, cx)
+        });
+        let open_page = |cx: &mut VisualTestContext| {
+            app.read_with(cx, |app, cx| {
+                let route = app.history.current();
+                (route, app.pages.get(&route).and_then(|page| page.title(cx)))
+            })
+        };
+        let (page, rail) = (point(px(400.), px(300.)), point(px(4.), px(4.)));
+        let press = |at, button, cx: &mut VisualTestContext| {
+            // Until the views' crossfade is over, the page takes no presses.
+            cx.executor().advance_clock(motion::CROSSFADE);
+            cx.run_until_parked();
+            cx.simulate_mouse_down(at, MouseButton::Navigate(button), Modifiers::default());
+            cx.run_until_parked();
+        };
+        app.update_in(&mut cx, |app, window, cx| {
+            app.navigate(Route::Modpacks, window, cx)
+        });
+        test_app::wait_for(&mut cx, "the pack to be listed", |cx| {
+            app.update_in(cx, |app, window, cx| {
+                let Page::Modpacks(page) = app.page(Route::Modpacks, window, cx) else {
+                    unreachable!();
+                };
+                page.update(cx, |page, cx| {
+                    let alpha = page.modpack("Alpha");
+                    alpha.map(|alpha| page.open_details(alpha, cx)).is_some()
+                })
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(open_page(&mut cx), (Route::Modpacks, Some("Alpha".into())));
+        press(page, NavigationDirection::Back, &mut cx);
+        assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
+        for at in [page, rail] {
+            press(at, NavigationDirection::Back, &mut cx);
+            assert_eq!(open_page(&mut cx), (Route::Settings, None));
+            press(at, NavigationDirection::Forward, &mut cx);
+            assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
+        }
+    }
+
+    #[gpui::test]
+    fn the_page_picked_in_the_rail_opens_next_time(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
         let host = cx.update(|_, cx| Backend::global(cx).host());
         assert_eq!(last_page(&host), Route::Modpacks);
         cx.update(|_, cx| remember_page(Route::Settings, cx));
-        crate::test_app::wait_for(&mut cx, "the page to be saved", |_| {
+        test_app::wait_for(&mut cx, "the page to be saved", |_| {
             last_page(&host) == Route::Settings
         });
         host.set_config_value(LAST_PAGE, 2.into()).unwrap();

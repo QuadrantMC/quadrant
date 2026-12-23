@@ -687,7 +687,7 @@ impl Driver {
                     app.update(cx, |app, cx| app.page(self.scenario.route(), window, cx))
                 });
                 if let Some(page) = page {
-                    cx.notify(page.entity_id());
+                    cx.notify(page.view().entity_id());
                 }
             }
             Scenario::SwitchPages => {
@@ -794,7 +794,7 @@ fn navigate(route: Route, window: &mut Window, cx: &mut App) {
 fn page<P: 'static>(route: Route, window: &mut Window, cx: &mut App) -> Entity<P> {
     let app = app(window, cx).expect("the window's root is the app");
     let Ok(page) = app
-        .update(cx, |app, cx| app.page(route, window, cx))
+        .update(cx, |app, cx| app.page(route, window, cx).view())
         .downcast::<P>()
     else {
         panic!("{route:?} shows another page");
