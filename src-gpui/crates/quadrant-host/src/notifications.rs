@@ -1,0 +1,437 @@
+//! The account's notifications: what came since the last time from the history,
+//! and what comes from then on through a socket.
+
+use std::{
+    convert::Infallible,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use anyhow::anyhow;
+use quadrant_core::{
+    Result,
+    account::id::{Notification, NotificationCursor, NotificationWsFrame},
+    events::HostEvent,
+    ports::{EventSink as _, SettingsStore as _},
+    settings::Setting,
+};
+
+use crate::{
+    config_store::ConfigStore, events::Events, keyring::Account, pack_updates::PackUpdates,
+};
+
+mod inbox;
+mod socket;
+
+use inbox::{AnotherAccount, Inbox, by_age};
+use socket::{Backoff, Connection, Socket};
+
+/// How far the history was fetched, so that the next start gets only what came
+/// since.
+const CURSOR_CREATED_AT: Setting<Option<String>> =
+    Setting::new("notificationCursorCreatedAt", || None);
+const CURSOR_NOTIFICATION_ID: Setting<Option<String>> =
+    Setting::new("notificationCursorNotificationId", || None);
+
+/// Follows the notifications of whoever is signed in, shows them and does what
+/// they ask of this computer.
+pub(crate) struct Notifications {
+    account: Arc<Account>,
+    config: ConfigStore,
+    events: Events,
+    updates: PackUpdates,
+    user_agent: String,
+    /// Names this process to the API, which doesn't notify it of its own pushes.
+    connection_id: String,
+    /// Locked while a list of it is published, so the last one is the latest.
+    inbox: Mutex<Inbox>,
+}
+
+impl Notifications {
+    pub(crate) fn new(
+        account: Arc<Account>,
+        config: ConfigStore,
+        events: Events,
+        updates: PackUpdates,
+        user_agent: String,
+        connection_id: String,
+    ) -> Self {
+        Self {
+            account,
+            config,
+            events,
+            updates,
+            user_agent,
+            connection_id,
+            inbox: Mutex::default(),
+        }
+    }
+
+    /// Follows the notifications until they are another account's.
+    pub(crate) async fn watch(&self) {
+        let Err(AnotherAccount) = self.reconnect_forever().await;
+    }
+
+    async fn reconnect_forever(&self) -> std::result::Result<Infallible, AnotherAccount> {
+        let mut backoff = Backoff::default();
+        loop {
+            carry_on("Notification bootstrap failed", self.catch_up().await)?;
+
+            let uptime = match self.connect().await {
+                Ok(mut socket) => {
+                    let ended = self.listen(&mut socket).await;
+                    let uptime = socket.uptime();
+                    carry_on("Notification socket cycle ended", ended)?;
+                    Some(uptime)
+                }
+                Err(error) => {
+                    log::warn!("Notification socket didn't open: {error:#}");
+                    None
+                }
+            };
+
+            carry_on(
+                "Notification catch-up failed after socket cycle",
+                self.catch_up().await,
+            )?;
+            tokio::time::sleep(backoff.next_delay(uptime)).await;
+        }
+    }
+
+    /// Marks a notification as read, for the account and in the list here.
+    pub(crate) async fn read(&self, notification_id: &str) -> Result<()> {
+        self.account.read_notification(notification_id).await?;
+        self.mark_read(notification_id);
+        Ok(())
+    }
+
+    fn mark_read(&self, notification_id: &str) {
+        let mut inbox = self.inbox();
+        if inbox.mark_read(notification_id) {
+            self.show(&inbox);
+        }
+    }
+
+    /// Forgets what was seen, but not how far the history was fetched.
+    pub(crate) fn clear(&self) {
+        *self.inbox() = Inbox::default();
+        self.updates.reset();
+    }
+
+    /// Takes the last account's notifications off the screen and forgets how far
+    /// they were read, so the next one gets all of its own. Signing in does it
+    /// again, so a failure is no reason to fail a sign-out.
+    pub(crate) fn forget(&self) {
+        if let Err(error) = self.save_cursor(NotificationCursor::default()) {
+            log::warn!("Failed to forget the notification cursor: {error:#}");
+        }
+        self.clear();
+        self.show(&self.inbox());
+    }
+
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.inbox.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn show(&self, inbox: &Inbox) {
+        self.events
+            .publish(HostEvent::NotificationsChanged(inbox.list()));
+    }
+
+    /// Takes in what the history has since the last time.
+    async fn catch_up(&self) -> Result<()> {
+        let since = self.saved_cursor()?;
+        let (mut history, next) = self.account.get_notifications_since(since.clone()).await?;
+        if history.is_empty() && next == since {
+            return Ok(());
+        }
+        history.sort_by(by_age);
+        self.save_cursor(next)?;
+        self.take_in(history).await
+    }
+
+    async fn connect(&self) -> Result<Socket> {
+        let token = self.account.access_token()?;
+        let seen = self.saved_cursor()?;
+        let connection = Connection {
+            token: &token,
+            user_agent: &self.user_agent,
+            connection_id: &self.connection_id,
+            since: seen.created_at.as_deref(),
+        };
+        connection.open().await
+    }
+
+    /// Takes in what the socket brings until it fails.
+    async fn listen(&self, socket: &mut Socket) -> Result<()> {
+        loop {
+            self.take_in_frame(&socket.next().await?).await?;
+        }
+    }
+
+    async fn take_in_frame(&self, payload: &str) -> Result<()> {
+        match serde_json::from_str(payload)? {
+            NotificationWsFrame::Connected { server_time } => {
+                log::info!("Notification websocket connected at {server_time}");
+            }
+            NotificationWsFrame::Notification { notification, .. } => {
+                self.take_in(vec![notification]).await?;
+            }
+            NotificationWsFrame::ReplayComplete { truncated, .. } => {
+                if truncated {
+                    self.catch_up().await?;
+                }
+            }
+            NotificationWsFrame::Error { error } => {
+                if error.to_lowercase().contains("lagged") {
+                    self.catch_up().await?;
+                }
+                return Err(anyhow!("notification websocket error frame: {error}"));
+            }
+            NotificationWsFrame::Unknown => {
+                // Newer backends may add event types; ignoring them keeps the
+                // socket alive instead of forcing a reconnect/re-bootstrap loop.
+                log::debug!("Ignoring unknown notification websocket frame: {payload}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows notifications, which run from old to new, and does what they ask
+    /// for. Both can bring one again, and then nothing happens.
+    async fn take_in(&self, notifications: Vec<Notification>) -> Result<()> {
+        let updates = self.updates.pending(&notifications);
+        let news = {
+            let mut inbox = self.inbox();
+            let news = inbox.add(notifications)?;
+            if !news.is_empty() {
+                self.show(&inbox);
+            }
+            news
+        };
+        for modpack_id in modpacks_with_new_members(&news) {
+            self.events
+                .synced_modpacks_changed(Some(modpack_id.to_string()));
+        }
+        for update in updates {
+            self.updates.carry_out(&update).await;
+        }
+        Ok(())
+    }
+
+    fn saved_cursor(&self) -> Result<NotificationCursor> {
+        let values = self.config.entries()?;
+        Ok(NotificationCursor {
+            created_at: CURSOR_CREATED_AT.read(&values),
+            notification_id: CURSOR_NOTIFICATION_ID.read(&values),
+        })
+    }
+
+    fn save_cursor(&self, cursor: NotificationCursor) -> Result<()> {
+        self.config.edit(|values| {
+            CURSOR_CREATED_AT.write(values, cursor.created_at);
+            CURSOR_NOTIFICATION_ID.write(values, cursor.notification_id);
+        })
+    }
+}
+
+/// The next step makes up for a failed one, except for [`AnotherAccount`].
+fn carry_on(failure: &str, result: Result<()>) -> std::result::Result<(), AnotherAccount> {
+    match result.map_err(anyhow::Error::downcast) {
+        Ok(()) => Ok(()),
+        Err(Ok(another_account)) => Err(another_account),
+        Err(Err(error)) => {
+            log::warn!("{failure}: {error:#}");
+            Ok(())
+        }
+    }
+}
+
+/// The cloud modpacks whose members changed, each once.
+fn modpacks_with_new_members(news: &[Notification]) -> Vec<&str> {
+    let mut modpack_ids = Vec::new();
+    for notification in news {
+        if notification.notification_type.as_deref() == Some("modpack_membership")
+            && let Some(modpack_id) = notification.resource_id.as_deref()
+            && !modpack_ids.contains(&modpack_id)
+        {
+            modpack_ids.push(modpack_id);
+        }
+    }
+    modpack_ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{
+        CLOUD_PACK, Fixture, PACK, SYNCED_AT, lists_the_cloud_pack_again, notification,
+        update_notification,
+    };
+    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader};
+    use serde_json::json;
+    use tokio::sync::broadcast;
+
+    fn notifications(fixture: &Fixture) -> Notifications {
+        let account = Arc::new(fixture.folders.account());
+        let config = fixture.folders.config.clone();
+        let events = Events::new();
+        Notifications::new(
+            account.clone(),
+            config.clone(),
+            events.clone(),
+            PackUpdates::new(account, config, events),
+            "Quadrant tests".to_string(),
+            "connection".to_string(),
+        )
+    }
+
+    /// The ids in each list shown so far.
+    fn shown(events: &mut broadcast::Receiver<HostEvent>) -> Vec<Vec<String>> {
+        let ids = |list: Vec<Notification>| list.into_iter().map(|it| it.notification_id);
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                HostEvent::NotificationsChanged(list) => Some(ids(list).collect()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn frame(notification: &Notification) -> String {
+        json!({ "event": "notification", "delivery": "live", "notification": notification })
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn the_history_is_shown_once_and_followed_from_where_it_ended() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "seen");
+        let notifications = notifications(&fixture);
+        let mut events = notifications.events.subscribe();
+
+        notifications.catch_up().await.unwrap();
+        notifications.catch_up().await.unwrap();
+
+        assert_eq!(shown(&mut events), [["seen"]]);
+        let cursor = notifications.saved_cursor().unwrap();
+        assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
+    }
+
+    #[tokio::test]
+    async fn a_notification_from_the_socket_is_shown_until_it_is_forgotten() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let mut events = notifications.events.subscribe();
+
+        let live = frame(&notification("live"));
+        notifications.take_in_frame(&live).await.unwrap();
+        notifications.take_in_frame(&live).await.unwrap();
+        assert_eq!(shown(&mut events), [["live"]]);
+
+        notifications.mark_read("live");
+        notifications.mark_read("live");
+        notifications.mark_read("unknown");
+        let HostEvent::NotificationsChanged(list) = events.try_recv().unwrap() else {
+            panic!("no list");
+        };
+        assert!(list[0].read);
+        assert!(events.try_recv().is_err());
+
+        notifications.forget();
+        assert_eq!(shown(&mut events), [[""; 0]]);
+    }
+
+    #[tokio::test]
+    async fn what_the_socket_left_out_comes_from_the_history() {
+        let truncated = json!({ "event": "replay_complete", "count": 500, "truncated": true });
+        let lagged = json!({ "event": "error", "error": "Receiver lagged behind" });
+        for (gap, stays_open) in [(truncated, true), (lagged, false)] {
+            let fixture = Fixture::new();
+            fixture.serve_notification("access", "missed");
+            let notifications = notifications(&fixture);
+            let mut events = notifications.events.subscribe();
+
+            let taken = notifications.take_in_frame(&gap.to_string()).await;
+
+            assert_eq!(taken.is_ok(), stays_open);
+            assert_eq!(shown(&mut events), [["missed"]]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_from_a_newer_api_is_ignored() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let frame = json!({ "event": "maintenance", "minutes": 5 }).to_string();
+        notifications.take_in_frame(&frame).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_modpack_whose_members_changed_is_listed_again_once() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let mut events = notifications.events.subscribe();
+        let membership = |id: &str, modpack_id: &str| Notification {
+            notification_type: Some("modpack_membership".to_string()),
+            resource_id: Some(modpack_id.to_string()),
+            ..notification(id)
+        };
+        let mut listed_again = || {
+            std::iter::from_fn(|| events.try_recv().ok())
+                .filter_map(|event| match event {
+                    HostEvent::SyncedModpacksChanged { modpack_id } => modpack_id,
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let history = vec![
+            membership("m1", "pack-1"),
+            membership("m2", "pack-1"),
+            membership("m3", "pack-2"),
+            notification("n1"),
+        ];
+        notifications.take_in(history).await.unwrap();
+        assert_eq!(listed_again(), ["pack-1", "pack-2"]);
+
+        let seen = vec![membership("m1", "pack-1")];
+        notifications.take_in(seen).await.unwrap();
+        assert!(listed_again().is_empty());
+    }
+
+    /// The user can then install it from the list of cloud packs, so that has to
+    /// show it.
+    #[tokio::test]
+    async fn an_update_that_cant_be_applied_still_refreshes_the_cloud_packs() {
+        let from_a_newer_quadrant = update_notification(
+            "update",
+            &SyncedModpack {
+                name: PACK.to_string(),
+                minecraft_version: "1.21.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
+                    .to_string(),
+                owners: Vec::new(),
+                last_synced: SYNCED_AT + 100,
+                modpack_id: CLOUD_PACK.to_string(),
+            },
+        );
+        let without_the_pack = Notification {
+            message: "{}".to_string(),
+            ..from_a_newer_quadrant.clone()
+        };
+        // The second one names its pack only by id, and asking for it fails.
+        for update in [from_a_newer_quadrant, without_the_pack] {
+            let fixture = Fixture::new();
+            *fixture.cloud.lock().unwrap() = None;
+            fixture.serve_history("access", &update);
+            let notifications = notifications(&fixture);
+            let mut events = notifications.events.subscribe();
+
+            notifications.catch_up().await.unwrap();
+
+            assert!(lists_the_cloud_pack_again(&mut events));
+            let pack = fixture.folders.pack(PACK).await;
+            assert_eq!(pack.last_synced, SYNCED_AT * 1000);
+        }
+    }
+}
