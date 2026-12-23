@@ -23,6 +23,7 @@ use crate::{
     events,
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
+    local_packs::LocalPacks,
     notifications,
     ops::{self, Ended, InFlight},
     pages::account::TERMS_URL,
@@ -202,6 +203,9 @@ impl ops::Op for Op {
         // Some settings change more than this page.
         Prefs::reload(cx);
         notifications::reload(cx);
+        if let Op::MinecraftFolder(_) = self {
+            LocalPacks::changed(cx);
+        }
     }
 }
 
@@ -927,6 +931,27 @@ mod tests {
             ("prismLauncherFolder", folder.to_string_lossy().into()),
         ];
         wait_until_saved(&page, dir.path(), &expected, &mut cx);
+    }
+
+    #[gpui::test]
+    fn another_minecraft_folder_brings_its_own_modpacks(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let elsewhere = dir.path().join("elsewhere");
+        let pack = elsewhere.join("modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        let manifest = r#"{"name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#;
+        std::fs::write(pack.join("modConfig.json"), manifest).unwrap();
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        crate::test_app::wait_for(&mut cx, "this folder's modpacks", |cx| {
+            packs.read_with(cx, |packs, _| matches!(packs.packs(), Loadable::Ready(_)))
+        });
+        page.update(&mut cx, |page, cx| {
+            page.run(Op::MinecraftFolder(Some(elsewhere)), cx)
+        });
+        crate::test_app::wait_for(&mut cx, "the other folder's modpacks", |cx| {
+            packs.read_with(cx, |packs, _| packs.named("Alpha").is_some())
+        });
     }
 
     #[gpui::test]
