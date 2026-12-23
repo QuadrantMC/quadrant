@@ -666,6 +666,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_bell_opens_its_panel_and_a_press_outside_closes_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Modpacks, cx)
+        });
+        cx.run_until_parked();
+        let bell = cx.debug_bounds("bell").expect("the bell").center();
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| notifications::view(cx).unwrap().read(cx).is_open())
+        };
+        for _ in 0..2 {
+            cx.simulate_click(bell, Modifiers::default());
+            assert!(open(&mut cx));
+            cx.simulate_click(point(px(400.), px(400.)), Modifiers::default());
+            assert!(!open(&mut cx));
+        }
+    }
+
+    #[gpui::test]
     fn the_page_picked_in_the_rail_opens_next_time(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);

@@ -863,6 +863,7 @@ impl Render for Notifications {
                 &[("number", &unread.to_string())],
             ))
         })
+        .debug_selector(|| "bell".into())
         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
         let viewport = window.viewport_size();
         div()
