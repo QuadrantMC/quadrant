@@ -1,23 +1,26 @@
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
+use anyhow::Result;
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, Context, Decorations, DispatchPhase, Entity, Global,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
-    ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Window, WindowControlArea,
-    WindowHandle, actions, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Decorations,
+    DispatchPhase, Entity, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
+    MouseButton, NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent,
+    SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowControlArea,
+    WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
+    size,
 };
-use gpui_component::{Root, h_flex, v_flex};
+use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
+use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     deep_link::{self, Action},
     i18n::{describe, t},
     motion, notifications, oauth,
-    pages::{self, ModpacksPage, SearchPage},
-    prefs::Prefs,
+    pages::Page,
+    prefs::{self, Prefs},
     route::{History, Route},
     snackbar::{self, Snackbar, SnackbarKind},
     theme::{self, Tone},
@@ -28,45 +31,55 @@ use crate::{
 /// The config key the desktop app keeps the rail's last page under.
 const LAST_PAGE: &str = "lastPageName";
 
-/// The page a window opens on: the one last picked in the rail.
-struct LastPage(Route);
-
-impl Global for LastPage {}
-
-/// Reads the page the rail last opened, so the window opens on it as the
-/// desktop app's does. Screenshot and perf runs, and anything unreadable,
-/// start on Apply. Call before opening the window.
-pub fn restore_last_page(interactive: bool, cx: &mut App) {
-    let route = if interactive {
-        let read =
-            Backend::global(cx).run(cx, |host| async move { host.get_config_value(LAST_PAGE) });
-        // A read of the config file the host already holds in memory.
-        cx.foreground_executor()
-            .block_with_timeout(Duration::from_millis(500), read)
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .and_then(|name| name.as_str().and_then(Route::from_name))
-    } else {
-        None
-    };
-    let route = route.unwrap_or(Route::Modpacks);
-    log::debug!("Opening on the {} page", route.name());
-    cx.set_global(LastPage(route));
+/// The page last picked in the rail, for a window to open on as the desktop
+/// app's does; Apply when nothing readable is saved.
+pub fn last_page(host: &QuadrantHost) -> Route {
+    host.get_config_value(LAST_PAGE)
+        .ok()
+        .flatten()
+        .and_then(|name| name.as_str().and_then(Route::from_name))
+        .unwrap_or(Route::Modpacks)
 }
 
 /// Saves `route` as the page to open next time, as the rail does.
-fn remember_page(route: Route, cx: &mut App) {
-    cx.set_global(LastPage(route));
-    let task = Backend::global(cx).run(cx, move |host| async move {
-        config::set(&host, LAST_PAGE, route.name().into())
+fn remember_page(route: Route, cx: &App) {
+    Backend::global(cx).run_logged(cx, "save the last page", move |host| async move {
+        host.set_config_value(LAST_PAGE, route.name().into())
     });
-    cx.spawn(async move |_| {
-        if let Err(error) = task.await {
-            log::warn!("Couldn't save the last page: {error:#}");
-        }
+}
+
+/// The main window as the user gets it.
+pub fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
+    // With `nativeDecorations` the OS draws the title bar; macOS keeps its
+    // traffic lights either way. Only Linux can change this later.
+    let native = Prefs::global(cx).native_decorations;
+    WindowOptions {
+        // Unless the OS draws it, the title bar is drawn by the app; the
+        // title still names the window for the taskbar and window switchers.
+        titlebar: Some(TitlebarOptions {
+            title: Some(crate::PRODUCT_NAME.into()),
+            appears_transparent: !native,
+            traffic_light_position: (!native).then(|| point(px(12.), px(12.))),
+        }),
+        window_decorations: Some(prefs::window_decorations(Prefs::global(cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(800.), px(500.))),
+        app_id: Some(crate::desktop_id()),
+        ..Default::default()
+    }
+}
+
+/// Opens a window with the app in it, on the `start` page.
+pub fn open_window(
+    options: WindowOptions,
+    start: Route,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<Root>>> {
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| QuadrantApp::new(start, cx));
+        cx.new(|cx| Root::new(view, window, cx))
     })
-    .detach();
 }
 
 /// Opens each batch of links `inbox` brings, from this launch, a later one
@@ -122,9 +135,7 @@ pub fn bind_zoom_keys(cx: &mut App) {
     ]);
     cx.on_action(|_: &ZoomIn, cx| Prefs::zoom(1, cx));
     cx.on_action(|_: &ZoomOut, cx| Prefs::zoom(-1, cx));
-    cx.on_action(|_: &ResetZoom, cx| {
-        Prefs::set_ui_scale(crate::prefs::DEFAULT_UI_SCALE.into(), cx)
-    });
+    cx.on_action(|_: &ResetZoom, cx| Prefs::set_ui_scale(prefs::DEFAULT_UI_SCALE.into(), cx));
     cx.on_action(|_: &FocusSearch, cx| {
         // The window is being updated while it dispatches the key.
         cx.defer(|cx| {
@@ -146,7 +157,7 @@ pub struct QuadrantApp {
     history: History,
     /// Pages built so far. A page is built on first visit and kept, so its
     /// state survives navigating away and back.
-    pages: HashMap<Route, AnyView>,
+    pages: HashMap<Route, Page>,
     /// Set by a press on the title bar, so the next mouse move drags the
     /// window on platforms without a native drag region.
     pressed_title_bar: bool,
@@ -156,33 +167,6 @@ pub struct QuadrantApp {
     /// Whether the window opened with the OS title bar. Outside Linux it
     /// keeps what it opened with.
     native_decorations: bool,
-    /// Where the title bar's parts were laid out in the last frame.
-    #[cfg(feature = "screenshot")]
-    title_bar_layout: std::rc::Rc<std::cell::RefCell<TitleBarLayout>>,
-}
-
-/// The title bar's parts as the last frame laid them out, for screenshot
-/// mode's check that the window controls take clicks and the rest drags.
-#[cfg(feature = "screenshot")]
-#[derive(Clone, Debug, Default)]
-pub struct TitleBarLayout {
-    /// The title pill and the cluster on the right.
-    pub bar: Vec<gpui::Bounds<gpui::Pixels>>,
-    /// The window controls' rounded container.
-    pub controls: Option<gpui::Bounds<gpui::Pixels>>,
-    /// The buttons in it: the bell, then minimize and close.
-    pub buttons: Vec<gpui::Bounds<gpui::Pixels>>,
-}
-
-/// Which of the title bar's rows `record_layout` notes.
-#[derive(Clone, Copy)]
-enum LayoutSlot {
-    /// The title pill and the cluster on the right.
-    Bar,
-    /// The update button, if any, and the window controls' container.
-    Cluster,
-    /// The window controls.
-    Controls,
 }
 
 /// A page's entrance animation, after the desktop app's page `motion.div`s.
@@ -205,36 +189,19 @@ impl Entrance {
 }
 
 impl QuadrantApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(start: Route, cx: &mut Context<Self>) -> Self {
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
         Self {
-            history: History::new(
-                cx.try_global::<LastPage>()
-                    .map_or(Route::Modpacks, |last| last.0),
-            ),
+            history: History::new(start),
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
             entrance: Entrance { id: 0, first: true },
             native_decorations: Prefs::global(cx).native_decorations,
-            #[cfg(feature = "screenshot")]
-            title_bar_layout: Default::default(),
         }
-    }
-
-    /// The open page.
-    #[cfg(feature = "screenshot")]
-    pub fn current_route(&self) -> Route {
-        self.history.current()
-    }
-
-    /// The title bar's parts as the last frame laid them out.
-    #[cfg(feature = "screenshot")]
-    pub fn title_bar_layout(&self) -> TitleBarLayout {
-        self.title_bar_layout.borrow().clone()
     }
 
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -247,7 +214,7 @@ impl QuadrantApp {
     /// Focuses the open page's search box, when it has one.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.pages.get(&self.history.current()).cloned() {
-            pages::focus_search(&page, window, cx);
+            page.focus_search(window, cx);
         }
     }
 
@@ -264,15 +231,13 @@ impl QuadrantApp {
                 }
                 Action::InstallMod(link) => {
                     self.navigate(Route::Search, window, cx);
-                    let page = self.page(Route::Search, window, cx);
-                    if let Ok(page) = page.downcast::<SearchPage>() {
+                    if let Page::Search(page) = self.page(Route::Search, window, cx) {
                         page.update(cx, |page, cx| page.open_link(link, window, cx));
                     }
                 }
                 Action::ImportModpack(code) => {
                     self.navigate(Route::Modpacks, window, cx);
-                    let page = self.page(Route::Modpacks, window, cx);
-                    if let Ok(page) = page.downcast::<ModpacksPage>() {
+                    if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
                         page.update(cx, |page, cx| page.import_share(code, cx));
                     }
                 }
@@ -305,7 +270,7 @@ impl QuadrantApp {
     ) {
         if direction == NavigationDirection::Back
             && let Some(page) = self.pages.get(&self.history.current()).cloned()
-            && pages::back(&page, cx)
+            && page.back(cx)
         {
             cx.notify();
             return;
@@ -325,18 +290,18 @@ impl QuadrantApp {
     fn entered(&mut self, left: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.entrance = self.entrance.next();
         if let Some(page) = self.pages.get(&left) {
-            pages::hidden(page, cx);
+            page.hidden(cx);
         }
         if let Some(page) = self.pages.get(&self.history.current()) {
-            pages::shown(page, window, cx);
+            page.shown(window, cx);
         }
         cx.notify();
     }
 
-    pub fn page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+    pub fn page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Page {
         self.pages
             .entry(route)
-            .or_insert_with(|| pages::build(route, window, cx))
+            .or_insert_with(|| Page::build(route, window, cx))
             .clone()
     }
 
@@ -344,25 +309,6 @@ impl QuadrantApp {
     #[cfg(feature = "perf")]
     pub fn forget_pages(&mut self) {
         self.pages.clear();
-    }
-
-    /// Notes where `div`'s children were laid out, in screenshot builds.
-    #[cfg(feature = "screenshot")]
-    fn record_layout(&self, div: gpui::Div, slot: LayoutSlot) -> gpui::Div {
-        let layout = self.title_bar_layout.clone();
-        div.on_children_prepainted(move |bounds, _, _| {
-            let mut layout = layout.borrow_mut();
-            match slot {
-                LayoutSlot::Bar => layout.bar = bounds,
-                LayoutSlot::Cluster => layout.controls = bounds.last().copied(),
-                LayoutSlot::Controls => layout.buttons = bounds,
-            }
-        })
-    }
-
-    #[cfg(not(feature = "screenshot"))]
-    fn record_layout(&self, div: gpui::Div, _: LayoutSlot) -> gpui::Div {
-        div
     }
 
     /// The open page, entering from below as it fades in.
@@ -391,7 +337,7 @@ impl QuadrantApp {
                     )
                     .children(Route::ALL.map(|route| {
                         let label = route.label();
-                        widgets::rail_button(route, route == current, cx)
+                        rail_button(route, route == current, cx)
                             .accessibility_label(label.clone())
                             .tooltip(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -446,12 +392,14 @@ impl QuadrantApp {
 
     fn render_title_bar(
         &self,
-        page: &AnyView,
+        page: &Page,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let title = pages::title(page, cx).unwrap_or_else(|| self.history.current().label());
-        self.record_layout(h_flex(), LayoutSlot::Bar)
+        let title = page
+            .title(cx)
+            .unwrap_or_else(|| self.history.current().label());
+        watched(h_flex(), "bar")
             .id("title-bar")
             .w_full()
             .min_w_0()
@@ -486,9 +434,9 @@ impl QuadrantApp {
                     }
                 }))
             })
-            .child(widgets::title_pill(title))
+            .child(title_pill(title))
             .child(
-                self.record_layout(h_flex(), LayoutSlot::Cluster)
+                watched(h_flex(), "cluster")
                     .flex_shrink_0()
                     .gap_4()
                     .children(update_button(cx).map(|button| clickable(div().child(button))))
@@ -497,10 +445,10 @@ impl QuadrantApp {
     }
 
     fn render_window_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        clickable(self.record_layout(h_flex(), LayoutSlot::Controls))
+        clickable(watched(h_flex(), "controls"))
             .p_2()
             .gap_2()
-            .children(notifications::view(cx))
+            .child(notifications::view(cx))
             // Where the OS draws the window buttons the bell stands alone,
             // without the buttons' rounded container.
             .when(self.draws_window_buttons(window), |this| {
@@ -545,6 +493,49 @@ fn clickable(element: gpui::Div) -> gpui::Div {
     element.occlude()
 }
 
+/// Lets screenshot mode see where `row`, a row of the title bar, puts its
+/// parts, so it can check on Windows that they take clicks and the rest drags.
+fn watched(row: gpui::Div, name: &'static str) -> gpui::Div {
+    #[cfg(feature = "screenshot")]
+    let row = crate::harness::screenshot::watched(row, name);
+    #[cfg(not(feature = "screenshot"))]
+    let _ = name;
+    row
+}
+
+/// A rail button: slate-800, slate-700 when it is the open page, and the
+/// page's accent on hover.
+fn rail_button(route: Route, active: bool, cx: &App) -> Button {
+    let p = theme::palette();
+    let accent = match route {
+        Route::Modpacks => p.rail_modpacks,
+        Route::CurrentModpack => p.rail_current_modpack,
+        Route::Search => p.rail_search,
+        Route::InstalledContent => p.rail_installed_content,
+        Route::Account => p.rail_account,
+        Route::Settings => p.text_muted,
+    };
+    let base = if active { p.control } else { p.surface };
+    widgets::colored(route.id(), (base, accent, p.text), cx)
+        .size_12()
+        .child(Icon::new(route.icon()).size_6())
+}
+
+/// A pill showing the open page's title, top left of the title bar.
+fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .id("page-title")
+        .min_w_0()
+        .px_4()
+        .py_1p5()
+        .rounded_full()
+        .bg(theme::palette().control)
+        .text_lg()
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .truncate()
+        .child(title.into())
+}
+
 /// The self-updater's button, while it has something to show.
 fn update_button(cx: &App) -> Option<AnyElement> {
     #[cfg(feature = "updater")]
@@ -559,7 +550,7 @@ fn update_button(cx: &App) -> Option<AnyElement> {
 impl Render for QuadrantApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "perf")]
-        crate::perf::frame_drawn();
+        crate::harness::perf::frame_drawn();
         let page = self.page(self.history.current(), window, cx);
         let root = h_flex()
             .id("quadrant")
@@ -589,25 +580,30 @@ impl Render for QuadrantApp {
                         div()
                             .flex_1()
                             .overflow_hidden()
-                            .child(self.render_page(page)),
+                            .child(self.render_page(page.view())),
                     ),
             )
             .child(self.snackbar.clone())
             .child(Self::zoom_wheel());
         #[cfg(feature = "perf")]
-        let root = root.child(crate::perf::paint_marker());
+        let root = root.child(crate::harness::perf::paint_marker());
         root
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
     use super::*;
+    use crate::test_app;
 
     #[gpui::test]
-    fn ctrl_f_focuses_the_open_pages_search(cx: &mut gpui::TestAppContext) {
+    fn ctrl_f_focuses_the_open_pages_search(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(cx));
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Modpacks, cx)
+        });
         cx.update(|window, cx| {
             window.activate_window();
             window.blur(cx);
@@ -617,5 +613,91 @@ mod tests {
         cx.simulate_keystrokes("ctrl-f");
         cx.run_until_parked();
         assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+    }
+
+    #[gpui::test]
+    fn back_closes_a_pages_own_content_before_it_leaves_the_page(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(
+            pack.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Settings, cx)
+        });
+        let open_page = |cx: &mut VisualTestContext| {
+            app.read_with(cx, |app, cx| {
+                let route = app.history.current();
+                (route, app.pages.get(&route).and_then(|page| page.title(cx)))
+            })
+        };
+        let (page, rail) = (point(px(400.), px(300.)), point(px(4.), px(4.)));
+        let press = |at, button, cx: &mut VisualTestContext| {
+            // Until the views' crossfade is over, the page takes no presses.
+            cx.executor().advance_clock(motion::CROSSFADE);
+            cx.run_until_parked();
+            cx.simulate_mouse_down(at, MouseButton::Navigate(button), Modifiers::default());
+            cx.run_until_parked();
+        };
+        app.update_in(&mut cx, |app, window, cx| {
+            app.navigate(Route::Modpacks, window, cx)
+        });
+        test_app::wait_for(&mut cx, "the pack to be listed", |cx| {
+            app.update_in(cx, |app, window, cx| {
+                let Page::Modpacks(page) = app.page(Route::Modpacks, window, cx) else {
+                    unreachable!();
+                };
+                page.update(cx, |page, cx| {
+                    let alpha = page.modpack("Alpha");
+                    alpha.map(|alpha| page.open_details(alpha, cx)).is_some()
+                })
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(open_page(&mut cx), (Route::Modpacks, Some("Alpha".into())));
+        press(page, NavigationDirection::Back, &mut cx);
+        assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
+        for at in [page, rail] {
+            press(at, NavigationDirection::Back, &mut cx);
+            assert_eq!(open_page(&mut cx), (Route::Settings, None));
+            press(at, NavigationDirection::Forward, &mut cx);
+            assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
+        }
+    }
+
+    #[gpui::test]
+    fn the_bell_opens_its_panel_and_a_press_outside_closes_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Modpacks, cx)
+        });
+        cx.run_until_parked();
+        let bell = cx.debug_bounds("bell").expect("the bell").center();
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| notifications::view(cx).read(cx).is_open())
+        };
+        for _ in 0..2 {
+            cx.simulate_click(bell, Modifiers::default());
+            assert!(open(&mut cx));
+            cx.simulate_click(point(px(400.), px(400.)), Modifiers::default());
+            assert!(!open(&mut cx));
+        }
+    }
+
+    #[gpui::test]
+    fn the_page_picked_in_the_rail_opens_next_time(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        assert_eq!(last_page(&host), Route::Modpacks);
+        cx.update(|_, cx| remember_page(Route::Settings, cx));
+        test_app::wait_for(&mut cx, "the page to be saved", |_| {
+            last_page(&host) == Route::Settings
+        });
+        host.set_config_value(LAST_PAGE, 2.into()).unwrap();
+        assert_eq!(last_page(&host), Route::Modpacks, "a legacy page number");
     }
 }

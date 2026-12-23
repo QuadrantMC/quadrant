@@ -1,8 +1,8 @@
 //! Small rounded labels.
 
 use gpui::{
-    Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Rgba, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, rems,
+    Div, FontWeight, IntoElement, ParentElement as _, Rgba, SharedString, Styled as _,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{Icon, h_flex};
 
@@ -32,19 +32,4 @@ pub fn synced_badge(label: impl Into<SharedString>) -> impl IntoElement {
         p.synced_badge_fill,
         p.synced_badge_text,
     )
-}
-
-/// A pill showing the open page's title, top left of the title bar.
-pub fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .id("page-title")
-        .min_w_0()
-        .px_4()
-        .py_1p5()
-        .rounded_full()
-        .bg(theme::palette().control)
-        .text_lg()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .truncate()
-        .child(title.into())
 }

@@ -1,13 +1,12 @@
 //! The desktop app's tray (`lib.rs`, "Initializing tray..."): closing the
-//! window hides it and Quadrant-Native keeps running, its background work
-//! included, until the tray's Quit. A left click on the icon brings the
-//! window back; its menu offers "Show/Hide" and "Quit", as the desktop app's
-//! does.
+//! window hides it and Quadrant keeps running, its background work included,
+//! until the tray's Quit. A left click on the icon brings the window back;
+//! its menu offers "Show/Hide" and "Quit", as the desktop app's does.
 //!
 //! The window comes back as it was, pages and all. Windows and macOS can hide
-//! it themselves; on Linux [`crate::hideable`] does. Without a tray (no StatusNotifierWatcher on the Linux
-//! desktop, or the tray failed to start) closing quits, so the app never
-//! lingers out of reach.
+//! it themselves; on Linux [`crate::platform::hideable`] does. Without a tray
+//! (no StatusNotifierWatcher on the Linux desktop, or the tray failed to
+//! start) closing quits, so the app never lingers out of reach.
 
 use std::rc::Rc;
 
@@ -186,7 +185,7 @@ async fn show(cx: &mut AsyncApp) {
 #[cfg(target_os = "linux")]
 async fn bring_back(cx: &mut AsyncApp) -> Result<()> {
     if let Some(window) = cx.update(|cx| cx.global::<Tray>().window) {
-        crate::hideable::show(window.into())?;
+        crate::platform::hideable::show(window.into())?;
         return cx.update(|cx| window.update(cx, |_, window, _| window.refresh()));
     }
     let window = cx.update(|cx| cx.global::<Tray>().open.clone()(cx)).await?;
@@ -459,7 +458,7 @@ mod platform {
         let window = window.window_handle();
         cx.spawn(async move |cx| {
             if cx.update(|cx| cx.global::<super::Tray>().hidden) {
-                crate::hideable::hide(window);
+                crate::platform::hideable::hide(window);
             }
         })
         .detach();

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use gpui::{
     Animation, AnimationExt as _, App, AppContext as _, Context, Entity, FontWeight, Global,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
@@ -373,6 +373,8 @@ pub struct Notifications {
     visible: Vec<usize>,
     news: Vec<Article>,
     show_updates: bool,
+    /// The newest read of the config; replacing it drops an older answer.
+    reading: Task<()>,
     error: Option<SharedString>,
     panel: Panel,
     /// Ops in flight, by the notification they change.
@@ -385,33 +387,39 @@ struct GlobalNotifications(Entity<Notifications>);
 impl Global for GlobalNotifications {}
 
 /// Creates the app's notifications, listening from now on. Call once at
-/// startup, before the window opens. `fetch_news` asks the Quadrant blog for
-/// its posts.
-pub fn install(fetch_news: bool, cx: &mut App) {
-    let notifications = cx.new(|cx| Notifications::new(fetch_news, cx));
+/// startup, before the window opens.
+pub fn install(cx: &mut App) {
+    let notifications = cx.new(Notifications::new);
     cx.set_global(GlobalNotifications(notifications));
 }
 
+/// Asks the Quadrant blog for its posts.
+pub fn fetch_news(cx: &mut App) {
+    view(cx).update(cx, |this, cx| this.fetch_news(cx));
+}
+
+/// Re-reads the config, after the Settings page changed it.
+pub fn reload(cx: &mut App) {
+    view(cx).update(cx, |this, cx| this.read_config(cx));
+}
+
 /// The bell, for the title bar.
-pub fn view(cx: &App) -> Option<Entity<Notifications>> {
-    cx.try_global::<GlobalNotifications>()
-        .map(|global| global.0.clone())
+pub fn view(cx: &App) -> Entity<Notifications> {
+    cx.global::<GlobalNotifications>().0.clone()
 }
 
 /// Adds a snackbar to the history.
 pub fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
-    if let Some(notifications) = view(cx) {
-        notifications.update(cx, |this, cx| {
-            this.history.record(kind, message);
-            if this.panel != Panel::Closed {
-                cx.notify();
-            }
-        });
-    }
+    view(cx).update(cx, |this, cx| {
+        this.history.record(kind, message);
+        if this.panel != Panel::Closed {
+            cx.notify();
+        }
+    });
 }
 
 impl Notifications {
-    fn new(fetch_news: bool, cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         cx.observe(&session, |this, session, cx| {
             // Account notifications are the signed-in account's alone.
@@ -437,15 +445,13 @@ impl Notifications {
             visible: Vec::new(),
             news: Vec::new(),
             show_updates: true,
+            reading: Task::ready(()),
             error: None,
             panel: Panel::Closed,
             running: HashMap::new(),
             session,
         };
         this.read_config(cx);
-        if fetch_news {
-            this.fetch_news(cx);
-        }
         this
     }
 
@@ -455,7 +461,7 @@ impl Notifications {
                 cx,
                 |host| async move { host.get_config_value(SHOW_UPDATES) },
             );
-        cx.spawn(async move |this, cx| {
+        self.reading = cx.spawn(async move |this, cx| {
             let show = match task.await {
                 Ok(value) => value.and_then(|value| value.as_bool()).unwrap_or(true),
                 Err(error) => {
@@ -470,8 +476,7 @@ impl Notifications {
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        });
     }
 
     fn fetch_news(&mut self, cx: &mut Context<Self>) {
@@ -522,6 +527,11 @@ impl Notifications {
 
     pub fn is_open(&self) -> bool {
         matches!(self.panel, Panel::Open(_))
+    }
+
+    #[cfg(test)]
+    pub fn shows_updates(&self) -> bool {
+        self.show_updates
     }
 
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
@@ -860,6 +870,7 @@ impl Render for Notifications {
                 &[("number", &unread.to_string())],
             ))
         })
+        .debug_selector(|| "bell".into())
         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
         let viewport = window.viewport_size();
         div()
@@ -1133,5 +1144,22 @@ mod tests {
         let reopened = closing.toggled();
         assert_eq!(reopened, Panel::Open(2));
         assert_eq!(reopened.settled(1), reopened);
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn the_newest_of_overlapping_config_reads_counts(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(temp.path(), cx, |_, _| gpui::Empty);
+        cx.run_until_parked();
+        let (host, notifications) = cx.update(|_, cx| (Backend::global(cx).host(), view(cx)));
+        for show in [true, false] {
+            host.set_config_value(SHOW_UPDATES, show.into()).unwrap();
+            notifications.update(&mut cx, |this, cx| this.read_config(cx));
+            // Both answers wait by the time the app gets to them.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        crate::test_app::wait_for(&mut cx, "the config to be read", |cx| {
+            notifications.read_with(cx, |this, _| !this.show_updates)
+        });
     }
 }

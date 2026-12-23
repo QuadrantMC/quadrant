@@ -15,17 +15,14 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use gpui::{
-    App, AppContext as _, AsyncApp, Entity, Modifiers, MouseMoveEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, SharedString, Size, TouchPhase, Window, WindowHandle, point, px,
-    size,
-};
-use gpui_component::{Root, WindowExt as _};
+use gpui::{App, Pixels, SharedString, Size, Window, WindowBounds, point, px, size};
+use gpui_component::WindowExt as _;
 use serde_json::json;
 
+use super::stage::{self, BETA_PACK, Stage, move_pointer, navigate};
 use crate::{
-    app::QuadrantApp,
-    pages::{ModpacksPage, SearchPage},
+    app,
+    pages::Page,
     remote_images,
     route::Route,
     snackbar::{self, SnackbarKind},
@@ -48,8 +45,6 @@ const HOVER_SPEED: f32 = 3456.;
 const RAIL_X: Pixels = px(30.);
 /// A search with a full page of results that have icons.
 const SEARCH_QUERY: &str = "sodium";
-/// Longest wait for a search to answer.
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cores' worth of CPU other processes may use during a run before it is
 /// flagged as disturbed. Frame times creep up with load from about here on
 /// this 16-core machine.
@@ -207,22 +202,36 @@ struct Setup {
     scale: f32,
 }
 
-pub fn run(window: WindowHandle<Root>, plan: Plan, cx: &mut App) {
-    cx.spawn(async move |cx| {
-        if let Err(error) = run_plan(window, &plan, cx).await {
-            eprintln!("Error: perf run failed: {error:#}");
-            std::process::exit(1);
+/// Opens the window and measures `plan` in it.
+pub fn run(plan: Plan, cx: &mut App) {
+    let mut options = app::window_options(cx);
+    // Times the real swap chain at the display's own resolution: maximized
+    // when visible; off screen, `place_offscreen` puts the window there once
+    // it exists and shows it without activating it.
+    match plan.placement {
+        Placement::Visible => {
+            options.window_bounds = options
+                .window_bounds
+                .map(|bounds| WindowBounds::Maximized(bounds.get_bounds()));
         }
-        cx.update(|cx| cx.quit());
-    })
-    .detach();
+        Placement::Offscreen => {
+            options.show = false;
+            options.focus = false;
+        }
+    }
+    // gpui caps an unfocused window's animations at 30 fps; the window the
+    // user works in has focus, and a measured one can't count on it.
+    options.inactive_frame_interval = None;
+    Stage::open("perf run", options, cx, async move |stage| {
+        run_plan(stage, &plan).await
+    });
 }
 
-async fn run_plan(window: WindowHandle<Root>, plan: &Plan, cx: &mut AsyncApp) -> Result<()> {
+async fn run_plan(stage: &Stage, plan: &Plan) -> Result<()> {
     std::fs::create_dir_all(&plan.out)?;
     frames::run_at_full_speed();
     let hz = frames::refresh_rate()?;
-    cx.update_window(window.into(), |_, window, _| {
+    stage.update(|window, _| {
         if plan.placement == Placement::Visible {
             window.activate_window();
         }
@@ -233,10 +242,9 @@ async fn run_plan(window: WindowHandle<Root>, plan: &Plan, cx: &mut AsyncApp) ->
     if plan.placement == Placement::Offscreen {
         frames::place_offscreen()?;
     }
-    wait(cx, SETTLE * 2).await;
-    let (scale, viewport) = cx.update_window(window.into(), |_, window, _| {
-        (window.scale_factor(), window.viewport_size())
-    })?;
+    stage.timer(SETTLE * 2).await;
+    let (scale, viewport) =
+        stage.update(|window, _| (window.scale_factor(), window.viewport_size()))?;
     let display = Setup {
         hz,
         period: Duration::from_secs_f64(1. / hz),
@@ -262,8 +270,7 @@ async fn run_plan(window: WindowHandle<Root>, plan: &Plan, cx: &mut AsyncApp) ->
         let mut raw = Vec::new();
         let mut loads = Vec::new();
         for index in 0..plan.runs {
-            let measured =
-                measure(scenario, window, &display, viewport, &mut search_icons, cx).await?;
+            let measured = measure(scenario, stage, &display, viewport, &mut search_icons).await?;
             let stats = stats::summarize(
                 &measured.recording.ticks,
                 display.period,
@@ -386,44 +393,37 @@ impl Measured {
 
 async fn measure(
     scenario: Scenario,
-    window: WindowHandle<Root>,
+    stage: &Stage,
     display: &Setup,
     viewport: Size<Pixels>,
     search_icons: &mut Vec<SharedString>,
-    cx: &mut AsyncApp,
 ) -> Result<Measured> {
     if scenario == Scenario::Idle {
-        return measure_idle(window, cx).await;
+        return measure_idle(stage).await;
     }
-    prepare(
-        scenario,
-        window,
-        viewport,
-        display.placement,
-        search_icons,
-        cx,
-    )
-    .await?;
-    let profiling = start_profile(cx);
+    prepare(scenario, stage, viewport, display.placement, search_icons).await?;
+    let profiling = start_profile(stage)?;
     frames::start();
-    let inactive_frames = drive(scenario, window, viewport, display, cx).await?;
+    let inactive_frames = drive(scenario, stage, viewport, display).await?;
     let recording = frames::stop();
     let profile = finish_profile(profiling);
     match scenario {
-        Scenario::Dialogs => update(window, cx, |window, cx| window.close_all_dialogs(cx))?,
+        Scenario::Dialogs => stage.update(|window, cx| window.close_all_dialogs(cx))?,
         Scenario::Resize => {
             match display.placement {
                 Placement::Visible => frames::maximize(),
                 Placement::Offscreen => frames::place_offscreen()?,
             }
-            wait(cx, SETTLE).await;
+            stage.timer(SETTLE).await;
         }
-        Scenario::Snackbar => wait(cx, snackbar::TIMEOUT).await,
+        Scenario::Snackbar => stage.timer(snackbar::TIMEOUT).await,
         Scenario::Search => {
-            *search_icons = update(window, cx, |window, cx| {
-                page::<SearchPage>(Route::Search, window, cx)
-                    .read(cx)
-                    .icon_urls()
+            *search_icons = stage.search(|page, _, _| {
+                let results = page.answer().unwrap_or_default();
+                results
+                    .iter()
+                    .map(|item| item.mod_icon_url.clone().into())
+                    .collect()
             })?;
         }
         _ => {}
@@ -437,8 +437,8 @@ async fn measure(
 }
 
 #[cfg(feature = "perf-profile")]
-fn start_profile(cx: &mut AsyncApp) -> profile::Profile {
-    cx.update(|cx| profile::start(cx))
+fn start_profile(stage: &Stage) -> Result<profile::Profile> {
+    stage.update(|_, cx| profile::start(cx))
 }
 
 #[cfg(feature = "perf-profile")]
@@ -451,8 +451,8 @@ fn finish_profile(profile: profile::Profile) -> serde_json::Value {
 struct NoProfile;
 
 #[cfg(not(feature = "perf-profile"))]
-fn start_profile(_: &mut AsyncApp) -> NoProfile {
-    NoProfile
+fn start_profile(_: &Stage) -> Result<NoProfile> {
+    Ok(NoProfile)
 }
 
 #[cfg(not(feature = "perf-profile"))]
@@ -461,16 +461,16 @@ fn finish_profile(_: NoProfile) -> serde_json::Value {
 }
 
 /// Every page in turn, untouched: anything drawn is a timer or a poll.
-async fn measure_idle(window: WindowHandle<Root>, cx: &mut AsyncApp) -> Result<Measured> {
+async fn measure_idle(stage: &Stage) -> Result<Measured> {
     let mut recording = frames::Recording::default();
     let mut idle_frames = Vec::new();
     let mut profiles = serde_json::Map::new();
     for route in Route::ALL {
-        update(window, cx, |window, cx| navigate(route, window, cx))?;
-        wait(cx, SETTLE).await;
-        let profiling = start_profile(cx);
+        stage.show(route)?;
+        stage.timer(SETTLE).await;
+        let profiling = start_profile(stage)?;
         frames::start();
-        wait(cx, DURATION).await;
+        stage.timer(DURATION).await;
         let page = frames::stop();
         profiles.insert(format!("{route:?}"), finish_profile(profiling));
         idle_frames.push((route, page.ticks.iter().filter(|tick| tick.drew).count()));
@@ -489,71 +489,43 @@ async fn measure_idle(window: WindowHandle<Root>, cx: &mut AsyncApp) -> Result<M
 
 async fn prepare(
     scenario: Scenario,
-    window: WindowHandle<Root>,
+    stage: &Stage,
     viewport: Size<Pixels>,
     placement: Placement,
     search_icons: &[SharedString],
-    cx: &mut AsyncApp,
 ) -> Result<()> {
-    update(window, cx, |window, cx| {
+    stage.show(scenario.route())?;
+    stage.update(|window, cx| {
         if placement == Placement::Visible {
             window.activate_window();
         }
-        navigate(scenario.route(), window, cx);
         move_pointer(pointer(scenario, viewport), window, cx);
     })?;
     match scenario {
         Scenario::SwitchPages => {
             for route in Route::ALL {
-                update(window, cx, |window, cx| navigate(route, window, cx))?;
+                stage.show(route)?;
             }
-            update(window, cx, |window, cx| {
-                navigate(Route::Modpacks, window, cx)
-            })?;
+            stage.show(Route::Modpacks)?;
         }
         Scenario::Resize if placement == Placement::Visible => frames::restore(),
-        Scenario::Search => return prepare_search(window, search_icons, cx).await,
+        Scenario::Search => return prepare_search(stage, search_icons).await,
         _ => {}
     }
-    wait(cx, SETTLE).await;
+    stage.timer(SETTLE).await;
     Ok(())
 }
 
 /// Waits for the page to boot, drops the icons the last run loaded so they
 /// download and decode again, and searches. Measuring starts as the results
 /// arrive, while their icons are still loading.
-async fn prepare_search(
-    window: WindowHandle<Root>,
-    icons: &[SharedString],
-    cx: &mut AsyncApp,
-) -> Result<()> {
-    wait_for_search(window, cx).await?;
-    update(window, cx, |window, cx| {
-        let search = page::<SearchPage>(Route::Search, window, cx);
-        search.update(cx, |search, cx| search.set_query(SEARCH_QUERY, window, cx));
-        if let Some(images) = remote_images::cache(cx) {
-            images.update(cx, |images, cx| images.forget(icons, window, cx));
-        }
+async fn prepare_search(stage: &Stage, icons: &[SharedString]) -> Result<()> {
+    stage.settle_search().await?;
+    stage.search(|page, window, cx| {
+        page.set_query(SEARCH_QUERY, window, cx);
+        remote_images::cache(cx).update(cx, |images, cx| images.forget(icons, window, cx));
     })?;
-    wait_for_search(window, cx).await
-}
-
-async fn wait_for_search(window: WindowHandle<Root>, cx: &mut AsyncApp) -> Result<()> {
-    let started = Instant::now();
-    loop {
-        let settled = update(window, cx, |window, cx| {
-            page::<SearchPage>(Route::Search, window, cx)
-                .read(cx)
-                .results_settled()
-        })?;
-        if settled {
-            return Ok(());
-        }
-        if started.elapsed() > SEARCH_TIMEOUT {
-            bail!("the search did not answer within {SEARCH_TIMEOUT:?}");
-        }
-        wait(cx, Duration::from_millis(20)).await;
-    }
+    stage.settle_search().await
 }
 
 /// Where the pointer sits while a scenario runs: over the content it scrolls.
@@ -575,10 +547,9 @@ fn pointer(scenario: Scenario, viewport: Size<Pixels>) -> gpui::Point<Pixels> {
 /// need to redo shows up as a cheaper frame.
 async fn drive(
     scenario: Scenario,
-    window: WindowHandle<Root>,
+    stage: &Stage,
     viewport: Size<Pixels>,
     display: &Setup,
-    cx: &mut AsyncApp,
 ) -> Result<u32> {
     let (done, finished) = tokio::sync::oneshot::channel();
     let driver = Driver {
@@ -593,15 +564,16 @@ async fn drive(
         inactive_frames: 0,
         done,
     };
-    update(window, cx, |window, _| driver.schedule(window))?;
-    let timer = cx.background_executor().timer(DURATION * 3);
-    within(finished, timer).await.ok_or_else(|| {
-        anyhow!(
-            "{} stopped getting frames (refresh {:.0} Hz)",
-            scenario.name(),
-            display.hz
-        )
-    })
+    stage.update(|window, _| driver.schedule(window))?;
+    within(finished, stage.timer(DURATION * 3))
+        .await
+        .ok_or_else(|| {
+            anyhow!(
+                "{} stopped getting frames (refresh {:.0} Hz)",
+                scenario.name(),
+                display.hz
+            )
+        })
 }
 
 /// The receiver's value, or `None` if `timer` fires first.
@@ -675,19 +647,9 @@ impl Driver {
                 let target = SCROLL_SPEED * t.min(DURATION.as_secs_f32() - t);
                 let dy = self.scrolled - target;
                 self.scrolled = target;
-                let event = ScrollEvent {
-                    position: pointer(self.scenario, viewport),
-                    delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
-                    modifiers: Modifiers::default(),
-                    touch_phase: TouchPhase::Moved,
-                    source: gpui::ScrollSource::Pointer,
-                };
-                window.dispatch_event(PlatformInput::Scroll(event), cx);
-                let page = app(window, cx).map(|app| {
-                    app.update(cx, |app, cx| app.page(self.scenario.route(), window, cx))
-                });
-                if let Some(page) = page {
-                    cx.notify(page.entity_id());
+                stage::scroll(pointer(self.scenario, viewport), dy, window, cx);
+                if let Some(page) = stage::page(self.scenario.route(), window, cx) {
+                    cx.notify(page.view().entity_id());
                 }
             }
             Scenario::SwitchPages => {
@@ -696,7 +658,7 @@ impl Driver {
             }
             Scenario::SwitchPagesCold => {
                 if self.enter_slot(elapsed, Duration::from_secs(1))
-                    && let Some(app) = app(window, cx)
+                    && let Some(app) = stage::app(window, cx)
                 {
                     app.update(cx, |app, _| app.forget_pages());
                 }
@@ -715,12 +677,15 @@ impl Driver {
                 }
             }
             Scenario::Dialogs => {
-                if self.enter_slot(elapsed, Duration::from_millis(250)) {
-                    let modpacks = page::<ModpacksPage>(Route::Modpacks, window, cx);
+                if self.enter_slot(elapsed, Duration::from_millis(250))
+                    && let Some(Page::Modpacks(modpacks)) = stage::page(Route::Modpacks, window, cx)
+                {
                     match self.slot.unwrap_or(0) % 4 {
                         0 => modpacks.update(cx, |page, cx| page.open_create_dialog(window, cx)),
                         2 => modpacks.update(cx, |page, cx| {
-                            page.preview(Some("Beta Pack"), true, window, cx)
+                            if let Some(modpack) = page.modpack(BETA_PACK) {
+                                page.open_update_dialog(modpack, window, cx);
+                            }
                         }),
                         _ => window.close_all_dialogs(cx),
                     }
@@ -768,49 +733,4 @@ fn resized(elapsed: Duration) -> Size<Pixels> {
     let phase = (elapsed.as_secs_f32() / 2.).fract();
     let wave = 1. - (2. * phase - 1.).abs();
     size(px(1150. + 900. * wave), px(720. + 500. * wave))
-}
-
-fn move_pointer(position: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let event = MouseMoveEvent {
-        position,
-        pressed_button: None,
-        modifiers: Modifiers::default(),
-    };
-    window.dispatch_event(PlatformInput::MouseMove(event), cx);
-}
-
-fn app(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
-    let root = window.root::<Root>()??;
-    root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
-}
-
-fn navigate(route: Route, window: &mut Window, cx: &mut App) {
-    if let Some(app) = app(window, cx) {
-        app.update(cx, |app, cx| app.navigate(route, window, cx));
-    }
-}
-
-/// `route`'s page, built if it hasn't been.
-fn page<P: 'static>(route: Route, window: &mut Window, cx: &mut App) -> Entity<P> {
-    let app = app(window, cx).expect("the window's root is the app");
-    let Ok(page) = app
-        .update(cx, |app, cx| app.page(route, window, cx))
-        .downcast::<P>()
-    else {
-        panic!("{route:?} shows another page");
-    };
-    page
-}
-
-/// Runs `f` on the window outside any draw, with its root free.
-fn update<R>(
-    window: WindowHandle<Root>,
-    cx: &mut AsyncApp,
-    f: impl FnOnce(&mut Window, &mut App) -> R,
-) -> Result<R> {
-    cx.update_window(window.into(), |_, window, cx| f(window, cx))
-}
-
-async fn wait(cx: &mut AsyncApp, duration: Duration) {
-    cx.background_executor().timer(duration).await;
 }

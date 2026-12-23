@@ -24,7 +24,6 @@ use quadrant_host::{QuadrantHost, get_user_url};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     events::{ModProgress, ModStage, watch_mod_progress},
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
@@ -214,7 +213,7 @@ pub fn remember(cx: &App, used: LastUsed) {
         "save the last install choices",
         move |host| async move {
             for (key, value) in entries {
-                config::set(&host, key, value.into())?;
+                host.set_config_value(key, value.into())?;
             }
             Ok(())
         },
@@ -1320,10 +1319,10 @@ mod tests {
     fn the_next_install_starts_from_what_was_used_last() {
         let dir = tempfile::tempdir().unwrap();
         let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
-        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let host = crate::startup::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
         let after = |used: LastUsed| {
             for (key, value) in used.entries() {
-                config::set(&host, key, value.into()).unwrap();
+                host.set_config_value(key, value.into()).unwrap();
             }
             Saved::load(&host)
         };
@@ -1348,7 +1347,7 @@ mod tests {
     fn a_version_list_that_fails_leaves_the_install_possible(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
-        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let host = crate::startup::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let packs = [("Alpha", "1.21.1"), ("Beta", "1.20.1")];
         for (name, version) in packs {

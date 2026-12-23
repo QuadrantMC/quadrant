@@ -567,7 +567,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<AccountPage>, gpui::VisualTestContext) {
         crate::test_app::open(dir, cx, |_, cx| {
-            let host = crate::build_host(
+            let host = crate::startup::build_host(
                 Some(dir.join("data")),
                 Some(dir.join("mc")),
                 None,

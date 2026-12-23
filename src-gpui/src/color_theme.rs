@@ -260,11 +260,7 @@ impl Themes {
     }
 
     pub fn global(cx: &App) -> &Self {
-        static NONE: Themes = Themes {
-            custom: Vec::new(),
-            broken: Vec::new(),
-        };
-        cx.try_global::<Self>().unwrap_or(&NONE)
+        cx.global::<Self>()
     }
 
     /// The picker's list: the built-ins, then the user's.

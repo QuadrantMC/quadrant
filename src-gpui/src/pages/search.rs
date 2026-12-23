@@ -3,6 +3,8 @@
 
 mod controls;
 pub mod logic;
+#[cfg(any(feature = "screenshot", feature = "perf"))]
+mod preview;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -38,7 +40,6 @@ use self::logic::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     deep_link::ModLink,
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
@@ -439,6 +440,15 @@ impl SearchPage {
         self.search(false, cx);
     }
 
+    pub fn select_content(
+        &mut self,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(window, cx, |filters| filters.select_content(content));
+    }
+
     fn load_locations(&self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.filters.content.mod_type();
         self.install_to.update(cx, |picker, cx| {
@@ -446,7 +456,12 @@ impl SearchPage {
         });
     }
 
-    fn pick_target(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_target(
+        &mut self,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let modpack = name.and_then(|name| match &self.modpacks {
             Loadable::Ready(modpacks) => modpacks.iter().find(|m| m.name == name).cloned(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
@@ -495,7 +510,7 @@ impl SearchPage {
         }
         let saved = save_filters(&self.filters, self.filters_open);
         Backend::global(cx).run_logged(cx, "save the search filters", move |host| async move {
-            config::set(&host, "searchFilters", saved)
+            host.set_config_value("searchFilters", saved)
         });
     }
 
@@ -677,7 +692,7 @@ impl SearchPage {
     /// Opens `item`'s install page. With the `origin` of the card pressed,
     /// the page's details grow out of the card, as the desktop app's
     /// `expanded` page does, rather than the page entering from below.
-    fn open_details(
+    pub fn open_details(
         &mut self,
         item: Mod,
         origin: Option<Bounds<Pixels>>,
@@ -753,39 +768,6 @@ impl SearchPage {
         .detach();
     }
 
-    /// Shows the first result not in the target pack as installing at
-    /// `progress` percent, or no install with `None`, for screenshots.
-    /// Nothing is installed.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_installing(&mut self, progress: Option<i32>, cx: &mut Context<Self>) {
-        self.installs.clear();
-        let target = self.target_modpack();
-        if let (Some(progress), Loadable::Ready(results)) = (progress, &self.results)
-            && let Some(first) = results
-                .shown
-                .iter()
-                .find(|item| installed_in(item, target).is_none())
-        {
-            self.installs.insert(first.id.clone(), Some(progress));
-        }
-        cx.notify();
-    }
-
-    /// Shows the results as loading, for screenshots. Nothing is asked.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_searching(&mut self, cx: &mut Context<Self>) {
-        self.searching = Task::ready(());
-        self.results = Loadable::Loading;
-        cx.notify();
-    }
-
-    /// Closes every open install page, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn close_details(&mut self, cx: &mut Context<Self>) {
-        self.details.clear();
-        cx.notify();
-    }
-
     /// The open install page's mod, which the title bar names as the desktop
     /// app does.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
@@ -816,57 +798,6 @@ impl SearchPage {
         self.filters_open = open;
         self.save(cx);
         cx.notify();
-    }
-
-    #[cfg(any(feature = "screenshot", feature = "perf"))]
-    pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.query.update(cx, |input, cx| {
-            input.set_value(query.to_string(), window, cx)
-        });
-        self.search(false, cx);
-    }
-
-    /// Whether the page has booted and its search has answered.
-    #[cfg(feature = "perf")]
-    pub fn results_settled(&self) -> bool {
-        self.booted && !matches!(self.results, Loadable::Loading)
-    }
-
-    /// The icons of the results the page shows.
-    #[cfg(feature = "perf")]
-    pub fn icon_urls(&self) -> Vec<SharedString> {
-        match &self.results {
-            Loadable::Ready(results) => results
-                .shown
-                .iter()
-                .map(|item| item.mod_icon_url.clone().into())
-                .collect(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
-        }
-    }
-
-    #[cfg(feature = "screenshot")]
-    pub fn set_content(
-        &mut self,
-        content: ContentType,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.change(window, cx, |filters| filters.select_content(content));
-    }
-
-    #[cfg(feature = "screenshot")]
-    pub fn set_target(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick_target(Some(name.to_string()), window, cx);
-    }
-
-    #[cfg(feature = "screenshot")]
-    pub fn open_first_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Loadable::Ready(results) = &self.results
-            && let Some(first) = results.shown.first().map(|first| Mod::clone(first))
-        {
-            self.open_details(first, None, None, window, cx);
-        }
     }
 
     fn set_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -1061,9 +992,7 @@ impl SearchPage {
                             false,
                         )
                         .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.change(window, cx, |filters| filters.select_content(content))
-                            },
+                            move |this, _, window, cx| this.select_content(content, window, cx),
                         ))
                     })),
             )
@@ -1683,11 +1612,6 @@ impl<V> InstallPages<V> {
 
     fn close(&mut self) -> Option<V> {
         self.pages.pop()
-    }
-
-    #[cfg(feature = "screenshot")]
-    fn clear(&mut self) {
-        self.pages.clear();
     }
 
     fn is_empty(&self) -> bool {

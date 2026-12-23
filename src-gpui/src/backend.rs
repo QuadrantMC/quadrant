@@ -30,6 +30,12 @@ impl Backend {
         cx.global::<Self>()
     }
 
+    /// For tests that change something behind the app's back.
+    #[cfg(test)]
+    pub fn host(&self) -> QuadrantHost {
+        self.host.clone()
+    }
+
     /// Runs `f` on the tokio runtime and hands its result back as a gpui task.
     ///
     /// This is the only place gpui code meets tokio. Dropping the returned task
@@ -47,9 +53,10 @@ impl Backend {
         cx.background_executor().spawn(async move { job.await? })
     }
 
-    /// Runs a save nobody waits for. A failure (a `config.json` the desktop
-    /// app holds locked, a read-only folder) is logged as `Couldn't {what}`
-    /// instead of being lost with the dropped task.
+    /// Runs a save or a background job nobody waits for. A failure (a
+    /// `config.json` the desktop app holds locked, a read-only folder) is
+    /// logged as `Couldn't {what}` instead of being lost with the dropped
+    /// task.
     pub fn run_logged<Fut>(&self, cx: &App, what: &'static str, f: impl FnOnce(QuadrantHost) -> Fut)
     where
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,

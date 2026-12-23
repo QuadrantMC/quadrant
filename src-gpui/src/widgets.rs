@@ -8,10 +8,10 @@ mod picker;
 mod progress;
 mod toggle;
 
-pub use badge::{badge, synced_badge, title_pill};
+pub use badge::{badge, synced_badge};
 pub use button::{
-    Round, block_button, cancel_button, filled, filled_light, panel_button, pill_button,
-    rail_button, resting_light, round_button, search_button, small_pill_button, wide_button,
+    Round, block_button, cancel_button, colored, filled, filled_light, panel_button, pill_button,
+    resting_light, round_button, search_button, small_pill_button, wide_button,
 };
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};

@@ -35,7 +35,7 @@ pack() {
   printf '{"modConfigVersion":"2","quadrantVersion":"fixture","name":"%s","version":"%s","modLoader":"%s","mods":[%s]}' \
     "$1" "$2" "$3" "$mods" >"$dir/modConfigV2.json"
 }
-# synced <name> <id> <time>, matching store_synced() in src/screenshot.rs.
+# synced <name> <id> <time>, matching store_synced() in src/harness/screenshot/samples.rs.
 synced() {
   printf '{"last_synced":%s,"modpack_id":"%s"}' "$3" "$2" >"$mc/modpacks/$1/quadrantSync.json"
 }

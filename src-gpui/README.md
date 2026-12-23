@@ -58,7 +58,7 @@ cargo run --features screenshot -- --data-dir "$env:TEMP\quadrant-gpui-sandbox\d
 
 Applying a modpack links `mods` to its folder. On Windows that needs Developer Mode or an elevated shell.
 
-Screenshot mode starts with the title bar: its pictures, the bell's panel, mouse back and forward, and on Windows a check that the window controls take clicks while the rest of the bar drags (it sends the hidden window `WM_NCHITTEST` and fails the run on a wrong answer). `QUADRANT_NATIVE_SCREENSHOT_ONLY=title-bar` stops there.
+Screenshot mode takes its pictures scene by scene, and `QUADRANT_NATIVE_SCREENSHOT_ONLY=<scene>` takes only one of them, such as `themes`; a wrong name lists them all. A scene that fails leaves the others alone, but the run then exits with code 1. The first scene, `title-bar`, also checks on Windows that the window controls take clicks while the rest of the bar drags: it sends the hidden window `WM_NCHITTEST` and fails the run on a wrong answer.
 
 ## Color themes
 
@@ -74,7 +74,7 @@ Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The f
 
 ## Tray
 
-As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
 ## Single instance and links
 
@@ -84,7 +84,7 @@ Links follow the desktop app's `deepLinks.ts` (`src/deep_link.rs`, with its test
 
 ## Launch at login
 
-Settings' "Launch at login" registers the app the way the desktop app's autostart plugin does, through the same `auto-launch` crate: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-Native-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
+Settings' "Launch at login" registers the app the way the desktop app's autostart plugin does, through the same `auto-launch` crate: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
 
 ## Taskbar progress
 

@@ -146,18 +146,15 @@ impl CurrentModpackPage {
         self.view = Some((view, changed));
     }
 
-    /// Focuses the applied modpack's mod search box.
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((view, _)) = &self.view {
-            view.update(cx, |view, cx| view.focus_search(window, cx));
-        }
+    /// The applied modpack, once it is read.
+    pub fn view(&self) -> Option<&Entity<ModpackView>> {
+        self.view.as_ref().map(|(view, _)| view)
     }
 
-    /// The Update button of the applied modpack's view, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn toggle_updates(&mut self, cx: &mut Context<Self>) {
-        if let Some((view, _)) = &self.view {
-            view.update(cx, |view, cx| view.toggle_updates(cx));
+    /// Focuses the applied modpack's mod search box.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.view() {
+            view.update(cx, |view, cx| view.focus_search(window, cx));
         }
     }
 }

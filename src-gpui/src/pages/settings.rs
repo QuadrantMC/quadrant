@@ -20,9 +20,10 @@ use crate::{
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, ThemeId, Themes},
-    config, events,
+    events,
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
+    notifications,
     pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
@@ -159,7 +160,7 @@ impl Op {
     pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Set(toggle, on) => {
-                config::set(&host, toggle.key(), Value::Bool(on))?;
+                host.set_config_value(toggle.key(), Value::Bool(on))?;
                 // Like the desktop app: the choice is kept even when the
                 // telemetry server can't be reached, and the failure reported.
                 match (toggle, on) {
@@ -175,14 +176,12 @@ impl Op {
                         quadrant_host::ErrorCode::NoMinecraftFolder,
                     ))?,
                 };
-                config::set(&host, "mcFolder", folder.to_string_lossy().into())
+                host.set_config_value("mcFolder", folder.to_string_lossy().into())
             }
-            Op::PrismFolder(Some(folder)) => config::set(
-                &host,
-                "prismLauncherFolder",
-                folder.to_string_lossy().into(),
-            ),
-            Op::PrismFolder(None) => config::unset(&host, "prismLauncherFolder"),
+            Op::PrismFolder(Some(folder)) => {
+                host.set_config_value("prismLauncherFolder", folder.to_string_lossy().into())
+            }
+            Op::PrismFolder(None) => host.remove_config_value("prismLauncherFolder"),
         }
     }
 }
@@ -362,8 +361,9 @@ impl SettingsPage {
                     let next = this.waiting.remove(place);
                     this.run(next, cx);
                 }
-                // The icon shape and window decorations apply app-wide.
+                // Some settings change more than this page.
                 Prefs::reload(cx);
+                notifications::reload(cx);
                 this.reload(false, cx);
             });
         })
@@ -858,7 +858,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let host = sandbox_host(temp.path());
         for toggle in Toggle::ALL {
-            config::unset(&host, toggle.key()).unwrap();
+            host.remove_config_value(toggle.key()).unwrap();
         }
         let settings = Settings::read(&host).unwrap();
         let on = Toggle::ALL.into_iter().filter(|each| settings.get(*each));
@@ -978,6 +978,21 @@ mod tests {
         crate::test_app::wait_for(&mut cx, "the new theme", |cx| {
             shown(cx) == (turkish, Some(mine.clone()))
         });
+    }
+
+    #[gpui::test]
+    fn the_bell_follows_the_modpack_update_switch(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let bell = cx.update(|_, cx| notifications::view(cx));
+        for on in [false, true] {
+            page.update(&mut cx, |page, cx| {
+                page.run(Op::Set(Toggle::ModpackUpdateNotifications, on), cx)
+            });
+            crate::test_app::wait_for(&mut cx, "the bell to follow", |cx| {
+                bell.read_with(cx, |bell, _| bell.shows_updates()) == on
+            });
+        }
     }
 
     #[test]

@@ -50,6 +50,8 @@ mod cloud;
 
 pub use cloud::parse_share_code;
 mod details;
+#[cfg(feature = "screenshot")]
+mod preview;
 mod prism;
 mod review;
 pub(super) mod watch;
@@ -750,15 +752,20 @@ impl ModpacksPage {
         }
     }
 
+    /// The listed local pack called `name`.
+    pub fn modpack(&self, name: &str) -> Option<LocalModpack> {
+        match &self.modpacks {
+            Loadable::Ready(modpacks) => modpacks.iter().find(|each| each.name == name).cloned(),
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
+        }
+    }
+
     /// Hands an open Details view its pack's re-read manifest.
     fn refresh_details(&mut self, cx: &mut Context<Self>) {
-        let (View::Details { view, .. }, Loadable::Ready(modpacks)) = (&self.view, &self.modpacks)
-        else {
+        let View::Details { view, .. } = &self.view else {
             return;
         };
-        let name = &view.read(cx).modpack().name;
-        if let Some(modpack) = modpacks.iter().find(|modpack| &modpack.name == name) {
-            let modpack = modpack.clone();
+        if let Some(modpack) = self.modpack(&view.read(cx).modpack().name) {
             view.update(cx, |view, cx| view.set_modpack(modpack, cx));
         }
     }
@@ -1119,69 +1126,6 @@ impl ModpacksPage {
         .detach();
     }
 
-    /// Opens `name`'s Details or edit dialog, or goes back to the list, for
-    /// screenshots and perf runs.
-    #[cfg(any(feature = "screenshot", feature = "perf"))]
-    pub fn preview(
-        &mut self,
-        name: Option<&str>,
-        edit: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let found = match (&self.modpacks, name) {
-            (Loadable::Ready(modpacks), Some(name)) => modpacks
-                .iter()
-                .find(|modpack| modpack.name == name)
-                .cloned(),
-            _ => None,
-        };
-        match found {
-            Some(modpack) if edit => self.open_update_dialog(modpack, window, cx),
-            Some(modpack) => self.open_details(modpack, cx),
-            None => self.show(View::List, cx),
-        }
-    }
-
-    /// Shows `synced` as the account's Quadrant Sync packs with the first
-    /// one's panel open, `search` in the search box, and `conflict`'s sync
-    /// refused, for screenshots. Nothing is asked of Quadrant Sync.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_cloud(
-        &mut self,
-        synced: Vec<SyncedModpack>,
-        search: &str,
-        conflict: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.synced_listing = Reload::default();
-        self.open_panels = synced
-            .first()
-            .map(|modpack| modpack.modpack_id.clone())
-            .into_iter()
-            .collect();
-        self.show_synced(Ok(synced));
-        self.search.update(cx, |input, cx| {
-            input.set_value(search.to_string(), window, cx)
-        });
-        if let (Loadable::Ready(modpacks), Some(name)) = (&self.modpacks, conflict) {
-            self.sync_conflict = modpacks
-                .iter()
-                .find(|modpack| modpack.name == name)
-                .cloned();
-        }
-        cx.notify();
-    }
-
-    /// Closes the Quadrant Sync panels, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn close_panels(&mut self, cx: &mut Context<Self>) {
-        self.open_panels.clear();
-        self.rows_stale = true;
-        cx.notify();
-    }
-
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
         self.reviewing += 1;
@@ -1247,61 +1191,6 @@ impl ModpacksPage {
         }
     }
 
-    /// Shows `name` as exporting, or nothing running with `None`, for
-    /// screenshots. Nothing is exported.
-    /// Opens `synced` as a Quadrant Sync download whose mods are still being
-    /// asked about, for screenshots. Nothing is asked of the providers.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_shared(&mut self, synced: &SyncedModpack, cx: &mut Context<Self>) {
-        let Ok(modpack) = synced.to_installed(&synced.name) else {
-            return;
-        };
-        let shared = details::SharedPack::new(modpack, Some(SyncTarget::of(synced)));
-        let keys = shared.keys().to_vec();
-        ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
-        self.show(View::Shared(Box::new(shared)), cx);
-    }
-
-    /// Asks about installing `synced` as its download button would, for
-    /// screenshots. Nothing is installed.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_install_review(
-        &mut self,
-        synced: &SyncedModpack,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(modpack) = synced.to_installed(&synced.name) else {
-            return;
-        };
-        let review = review::Review::of(&modpack.mods, &Default::default());
-        let op = Op::Install {
-            modpack: Box::new(modpack),
-            sync: Some(SyncTarget::of(synced)),
-        };
-        self.confirm_install(op, &synced.name, review, window, cx);
-    }
-
-    #[cfg(feature = "screenshot")]
-    pub fn preview_exporting(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-        self.running = name
-            .map(|name| Op::Export {
-                name: name.to_string(),
-                to: PathBuf::new(),
-            })
-            .into_iter()
-            .collect();
-        cx.notify();
-    }
-
-    /// Scrolls an open Details view down by `distance`, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn scroll_details(&mut self, distance: gpui::Pixels, cx: &mut Context<Self>) {
-        if let View::Details { view, .. } = &self.view {
-            view.update(cx, |view, cx| view.scroll_by(distance, cx));
-        }
-    }
-
     /// Goes back from a pack's mods to the list; false when already there.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         if matches!(self.view, View::List) {
@@ -1323,7 +1212,7 @@ impl ModpacksPage {
         }
     }
 
-    fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
+    pub fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
             ModpackViewEvent::Back => this.show(View::List, cx),

@@ -49,7 +49,7 @@ pub fn forward(cx: &mut App) {
 /// The export's snackbar, as `App.tsx` puts it up for each
 /// `quadrantExportProgress`: a slate one that stays while the export runs and
 /// isn't kept in the history, then an emerald one at 100%.
-fn export_snack(done: f64) -> Snack {
+pub fn export_snack(done: f64) -> Snack {
     let percent = (done * 100.).round().clamp(0., 100.) as u8;
     let finished = done >= 1.;
     Snack {
@@ -88,12 +88,6 @@ fn sync_warning_snack(payload: &serde_json::Value) -> Option<Snack> {
         timeout: Duration::from_millis(15_000),
         remember: true,
     })
-}
-
-/// Puts up the snackbar an export `done` of the way through shows.
-#[cfg(feature = "screenshot")]
-pub fn preview_export(cx: &mut App, done: f64) {
-    snackbar::present(cx, export_snack(done));
 }
 
 /// Events a view reacts to through [`listen`] instead of a snackbar.

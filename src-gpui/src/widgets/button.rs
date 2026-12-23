@@ -13,12 +13,11 @@ use gpui_component::{
 
 use crate::{
     assets::MdIcon,
-    route::Route,
     theme::{self, Colors, Tone},
 };
 
 /// A fully rounded button in `colors`.
-fn colored(id: impl Into<ElementId>, (fill, hover, label): Colors, cx: &App) -> Button {
+pub fn colored(id: impl Into<ElementId>, (fill, hover, label): Colors, cx: &App) -> Button {
     let variant = ButtonCustomVariant::new(cx)
         .color(fill.into())
         .hover(hover.into())
@@ -212,22 +211,4 @@ pub fn block_button(
         .when_some(icon, |this, icon| {
             this.child(Icon::new(icon).flex_shrink_0().size_6())
         })
-}
-
-/// A rail button: slate-800, slate-700 when it is the open page, and the
-/// page's accent on hover.
-pub fn rail_button(route: Route, active: bool, cx: &App) -> Button {
-    let p = theme::palette();
-    let accent = match route {
-        Route::Modpacks => p.rail_modpacks,
-        Route::CurrentModpack => p.rail_current_modpack,
-        Route::Search => p.rail_search,
-        Route::InstalledContent => p.rail_installed_content,
-        Route::Account => p.rail_account,
-        Route::Settings => p.text_muted,
-    };
-    let base = if active { p.control } else { p.surface };
-    colored(route.id(), (base, accent, p.text), cx)
-        .size_12()
-        .child(Icon::new(route.icon()).size_6())
 }
