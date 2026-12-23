@@ -612,15 +612,6 @@ impl QuadrantHost {
         Ok(())
     }
 
-    pub async fn shutdown(&self) -> Result<()> {
-        self.stop_background_workers().await
-    }
-
-    pub fn init_config(&self) -> Result<()> {
-        ensure_default_app_config(&self.inner.config_store)?;
-        self.ensure_override_mc_folder()
-    }
-
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
         self.inner.config_store.get_value(key)
     }
@@ -1273,10 +1264,6 @@ impl QuadrantHost {
         was_running
     }
 
-    pub fn oauth2_client_id(&self) -> String {
-        self.inner.options.oauth_client_id.clone()
-    }
-
     pub async fn get_account_info(&self) -> Result<AccountInfo> {
         get_account_info_with_refresh(
             &self.inner.secret_store,
@@ -1634,15 +1621,6 @@ impl QuadrantHost {
             &self.inner.options.quadrant_api_key,
         )
         .await
-    }
-
-    fn ensure_override_mc_folder(&self) -> Result<()> {
-        if let Some(mc_folder) = &self.inner.options.mc_folder {
-            self.inner
-                .config_store
-                .set_string("mcFolder", mc_folder.to_string_lossy().to_string())?;
-        }
-        Ok(())
     }
 
     /// Pushes a modpack that was just changed here, if it is a synced one and
@@ -2499,7 +2477,8 @@ mod tests {
     use super::{
         HostEventBridge, HostEventEnvelope, JsonFileStore, Notification, NotificationCursor,
         NotificationRuntimeState, QuadrantHost, QuadrantHostOptions, Uuid,
-        is_modpack_membership_notification, merge_notifications_and_collect_updates,
+        ensure_default_app_config, is_modpack_membership_notification,
+        merge_notifications_and_collect_updates,
     };
     use quadrant_core::{
         account::KEYRING_SERVICE,
@@ -3140,7 +3119,7 @@ mod tests {
 
         let defaults = clock_after(&host, |host| {
             host.inner.config_store.delete_key("silentNews").unwrap();
-            host.init_config().unwrap();
+            ensure_default_app_config(&host.inner.config_store).unwrap();
             assert_eq!(
                 host.get_config_value("silentNews").unwrap(),
                 Some(json!(false))

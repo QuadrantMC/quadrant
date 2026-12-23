@@ -680,7 +680,7 @@ async fn the_next_account_starts_without_anything_of_the_last_one() {
             .unwrap();
 
         assert_eq!(next_shown(&mut events).await, ["second account's"]);
-        host.shutdown().await.unwrap();
+        host.stop_background_workers().await.unwrap();
     }
 }
 

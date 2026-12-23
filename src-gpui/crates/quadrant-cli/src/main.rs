@@ -228,7 +228,5 @@ fn build_host(
     if let Some(keyring_service) = keyring_service {
         options.keyring_service_name = keyring_service;
     }
-    let host = QuadrantHost::new(options)?;
-    host.init_config()?;
-    Ok(host)
+    QuadrantHost::new(options)
 }

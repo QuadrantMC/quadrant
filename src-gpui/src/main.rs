@@ -405,9 +405,7 @@ fn build_host(
     if let Some(service) = keyring_service {
         options.keyring_service_name = service;
     }
-    let host = QuadrantHost::new(options)?;
-    host.init_config()?;
-    Ok(host)
+    QuadrantHost::new(options)
 }
 
 /// A launch that runs, rather than handing its links to a running one.

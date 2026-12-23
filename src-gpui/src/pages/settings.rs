@@ -1000,9 +1000,7 @@ mod tests {
         let mut options = QuadrantHostOptions::new(root.join("data"), "", "", "");
         options.mc_folder = Some(root.join("mc"));
         options.keyring_service_name = "quadrant-gpui-tests".into();
-        let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
-        host
+        QuadrantHost::new(options).unwrap()
     }
 
     #[test]

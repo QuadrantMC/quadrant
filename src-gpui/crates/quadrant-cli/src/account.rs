@@ -109,7 +109,7 @@ async fn run_login(ctx: &Ctx, no_browser: bool, state: &str, pkce: &Pkce) -> Res
     let (listener, port) = oauth::bind().await?;
     let redirect_uri = format!("http://127.0.0.1:{port}");
     let url = oauth::authorize_url(
-        &ctx.host.oauth2_client_id(),
+        &ctx.host.options().oauth_client_id,
         &redirect_uri,
         state,
         &pkce.challenge,

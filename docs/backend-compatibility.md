@@ -17,7 +17,6 @@ This document freezes the backend-facing surface while the Rust backend is extra
 - `set_modpack_sync_date`
 - `get_news`
 - `get_minecraft_folder`
-- `init_config`
 - `search_mods`
 - `get_versions`
 - `get_user_url`

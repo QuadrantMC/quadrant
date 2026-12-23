@@ -13,5 +13,8 @@ host_commands! {
 
 #[tauri::command]
 pub fn oauth2_client_id(app: AppHandle) -> String {
-    app.state::<QuadrantHost>().oauth2_client_id()
+    app.state::<QuadrantHost>()
+        .options()
+        .oauth_client_id
+        .clone()
 }

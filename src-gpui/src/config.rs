@@ -81,7 +81,6 @@ mod tests {
         options.mc_folder = Some(temp.path().join("mc"));
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
         let channel = || host.get_config_value("channel").unwrap();
         unset(&host, "channel").unwrap();
 
@@ -105,7 +104,6 @@ mod tests {
         options.mc_folder = Some(temp.path().join("mc"));
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
         let stamp = || {
             host.get_config_value(LAST_SETTINGS_UPDATED)
                 .unwrap()

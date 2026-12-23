@@ -481,7 +481,6 @@ mod tests {
         options.mc_folder = Some(mc.clone());
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
         crate::config::set(&host, "prismLauncherFolder", prism.to_string_lossy().into()).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime

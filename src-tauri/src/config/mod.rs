@@ -70,13 +70,6 @@ pub fn get_default_minecraft_folder() -> Result<String, tauri::Error> {
 }
 
 #[tauri::command]
-pub fn init_config(app: AppHandle) -> Result<(), tauri::Error> {
-    app.state::<QuadrantHost>()
-        .init_config()
-        .map_err(crate::command_error)
-}
-
-#[tauri::command]
 pub fn get_config_value(
     app: AppHandle,
     key: String,
