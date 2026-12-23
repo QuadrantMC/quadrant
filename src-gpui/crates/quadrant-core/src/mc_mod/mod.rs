@@ -336,15 +336,12 @@ pub fn get_user_agent() -> String {
 
 /// Fetches release Minecraft versions from Modrinth.
 pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
-    let response = provider_cached_client()
-        .get(format!(
-            "{}/v2/tag/game_version",
-            modrinth::modrinth_api_base()
-        ))
-        .send()
-        .await?;
-    let body: Vec<MinecraftVersion> = response.json().await?;
-    Ok(body
+    let versions: Vec<MinecraftVersion> = http::json(provider_cached_client().get(format!(
+        "{}/v2/tag/game_version",
+        modrinth::modrinth_api_base()
+    )))
+    .await?;
+    Ok(versions
         .into_iter()
         .filter(|version| version.version_type == "release" && !version.version.is_empty())
         .collect())

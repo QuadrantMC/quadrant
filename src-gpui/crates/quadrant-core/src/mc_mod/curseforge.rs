@@ -21,7 +21,7 @@ use super::{
     GetModArgs, IdentifiedMod, Mod, ModType, SearchCategory, SearchModsArgs, UniversalModFile,
     UnknownJar, check_provider_id, get_file, get_mod_url,
 };
-use crate::mc_mod::http::{provider_cached_client, provider_http_client};
+use crate::mc_mod::http::{json, provider_cached_client, provider_http_client};
 
 pub(crate) fn curseforge_api_base() -> String {
     #[cfg(test)]
@@ -134,13 +134,12 @@ fn fingerprint_cache_key(fingerprints: &[u32]) -> String {
 
 pub async fn get_mod_curseforge(args: GetModArgs) -> Result<Mod> {
     let id = check_provider_id(&args.id, true)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
-        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value = json(
+        provider_cached_client()
+            .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
     let res_data = &res_json["data"];
     let mod_class =
         ModType::from_curseforge_class(res_data["classId"].as_i64().unwrap_or_default());
@@ -195,13 +194,12 @@ pub async fn get_mod_curseforge(args: GetModArgs) -> Result<Mod> {
 
 pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>> {
     let id = check_provider_id(&id, true)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
-        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value = json(
+        provider_cached_client()
+            .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
     let mut owners = Vec::new();
     if let Some(authors) = res_json["data"]["authors"].as_array() {
         for author in authors {
@@ -215,13 +213,12 @@ pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>> {
 
 pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
     let id = check_provider_id(&id, true)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
-        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value = json(
+        provider_cached_client()
+            .get(format!("{}/v1/mods/{}", curseforge_api_base(), id))
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
     // Every file names its own dependencies, so most come up once per file.
     let mut seen = HashSet::new();
     let mods_to_get: Vec<String> = res_json["data"]["latestFiles"]
@@ -326,13 +323,12 @@ pub async fn search_mods_curseforge(args: SearchModsArgs) -> Result<Vec<Mod>> {
         query.iter().map(|(key, value)| (*key, value.as_str())),
     )?;
 
-    let response_json: serde_json::Value = provider_cached_client()
-        .get(raw_uri)
-        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let response_json: serde_json::Value = json(
+        provider_cached_client()
+            .get(raw_uri)
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
 
     let mut mods = Vec::new();
     if let Some(data) = response_json["data"].as_array() {
@@ -408,14 +404,12 @@ pub async fn get_categories_curseforge(mod_type: ModType) -> Result<Vec<SearchCa
         .map(|(key, value)| (*key, value.as_str())),
     )?;
 
-    let response_json: serde_json::Value = provider_cached_client()
-        .get(raw_uri)
-        .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response_json: serde_json::Value = json(
+        provider_cached_client()
+            .get(raw_uri)
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
 
     let mut categories = Vec::new();
     if let Some(data) = response_json["data"].as_array() {
@@ -462,46 +456,44 @@ pub async fn get_latest_mod_version_curseforge(
         query.push(("modLoaderType", curseforge_id.to_string()));
     }
 
-    let response = if file_id.is_some() {
-        provider_cached_client()
-            .get(&url)
-            .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-            .send()
-            .await?
-    } else {
-        let url = reqwest::Url::parse_with_params(
-            url.as_str(),
-            query.iter().map(|(key, value)| (*key, value.as_str())),
-        )?;
+    if file_id.is_some() {
+        let file: ModFileResponse = json(
+            provider_cached_client()
+                .get(&url)
+                .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+        )
+        .await?;
+        return Ok(Some(file.data));
+    }
+
+    let url = reqwest::Url::parse_with_params(
+        url.as_str(),
+        query.iter().map(|(key, value)| (*key, value.as_str())),
+    )?;
+    let files: ModFilesResponse = json(
         provider_cached_client()
             .get(url)
-            .header("X-API-Key", env!("ETERNAL_API_TOKEN"))
-            .send()
-            .await?
+            .header("X-API-Key", env!("ETERNAL_API_TOKEN")),
+    )
+    .await?;
+    let mut data = files.data;
+    if data.is_empty() {
+        return Err(ErrorCode::NoVersion.into());
+    }
+    data.sort_by(|a, b| {
+        let date_a = DateTime::parse_from_rfc3339(&a.file_date).ok();
+        let date_b = DateTime::parse_from_rfc3339(&b.file_date).ok();
+        date_b.cmp(&date_a)
+    });
+    // An author can bar third-party downloads per file, so take the
+    // newest file that has a URL. With none, keep the newest so the
+    // caller reports why it cannot be installed.
+    let has_url = |file: &&ModFile| {
+        file.download_url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty())
     };
-
-    Ok(if file_id.is_some() {
-        Some(response.json::<ModFileResponse>().await?.data)
-    } else {
-        let mut data = response.json::<ModFilesResponse>().await?.data;
-        if data.is_empty() {
-            return Err(ErrorCode::NoVersion.into());
-        }
-        data.sort_by(|a, b| {
-            let date_a = DateTime::parse_from_rfc3339(&a.file_date).ok();
-            let date_b = DateTime::parse_from_rfc3339(&b.file_date).ok();
-            date_b.cmp(&date_a)
-        });
-        // An author can bar third-party downloads per file, so take the
-        // newest file that has a URL. With none, keep the newest so the
-        // caller reports why it cannot be installed.
-        let has_url = |file: &&ModFile| {
-            file.download_url
-                .as_deref()
-                .is_some_and(|url| !url.trim().is_empty())
-        };
-        data.iter().find(has_url).or(data.first()).cloned()
-    })
+    Ok(data.iter().find(has_url).or(data.first()).cloned())
 }
 
 pub async fn download_mod_curseforge(
@@ -706,7 +698,9 @@ mod tests {
         );
     }
 
-    use crate::mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache};
+    use crate::mc_mod::http::{
+        PROVIDER_HTTP_TEST_MUTEX, ProviderServer, clear_provider_http_cache,
+    };
     use crate::models::{InstalledModpack, ModLoader};
     use httpmock::prelude::*;
     use serde_json::json;
@@ -756,6 +750,54 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    fn shown<T: std::fmt::Debug>(result: Result<T>) -> String {
+        crate::error::user_facing(result.unwrap_err()).to_string()
+    }
+
+    /// What each request about project 42 and a search are shown as.
+    async fn every_failure() -> Vec<String> {
+        let id = || "42".to_string();
+        let latest = |file_id: Option<String>| {
+            get_latest_mod_version_curseforge(
+                id(),
+                "1.20.1".to_string(),
+                ModLoader::Forge,
+                ModType::Mod,
+                file_id,
+            )
+        };
+        vec![
+            shown(get_mod_curseforge(curseforge_get_mod_args("42")).await),
+            shown(get_mod_owners_curseforge(id()).await),
+            shown(get_mod_deps_curseforge(id()).await),
+            shown(search_mods_curseforge(curseforge_search_args("jei")).await),
+            shown(get_categories_curseforge(ModType::Mod).await),
+            shown(latest(None).await),
+            shown(latest(Some("1".to_string())).await),
+        ]
+    }
+
+    // CurseForge answers a missing project and a refused key with no body at
+    // all, and a bad request with a JSON problem report.
+    #[tokio::test]
+    async fn a_request_curseforge_refuses_is_an_error_and_not_an_answer() {
+        for (status, body, expected) in [
+            (404, "", "errorNotFound"),
+            (403, "", "errorForbidden"),
+            (503, r#"{"title":"Down for maintenance"}"#, "errorServer"),
+        ] {
+            let server = ProviderServer::start().await;
+            server.mock(|_, then| {
+                then.status(status)
+                    .header("content-type", "application/problem+json")
+                    .body(body);
+            });
+            for shown in every_failure().await {
+                assert_eq!(shown, expected, "{status}");
+            }
+        }
     }
 
     #[tokio::test]

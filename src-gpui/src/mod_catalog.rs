@@ -55,8 +55,8 @@ enum Answer {
     Found(Box<Mod>),
     /// The provider has no record of it.
     Missing,
-    /// The provider couldn't be reached (offline, rate limited, a server
-    /// error) at this moment.
+    /// The provider couldn't be asked (offline, rate limited, refused, a
+    /// server error) at this moment.
     Unreachable(Instant),
 }
 
@@ -74,18 +74,12 @@ enum Reply {
     Unreachable,
 }
 
-/// Whether a failed lookup says nothing about the mod itself.
+/// Whether a failed lookup says nothing about the mod itself, as every failure
+/// does but the few that are an answer about it.
 fn unreachable(error: anyhow::Error) -> bool {
-    matches!(
+    !matches!(
         quadrant_host::user_facing(error).downcast_ref::<ErrorCode>(),
-        Some(
-            ErrorCode::Timeout
-                | ErrorCode::RateLimited
-                | ErrorCode::Server
-                | ErrorCode::Network
-                | ErrorCode::BadResponse
-                | ErrorCode::Busy
-        )
+        Some(ErrorCode::NotFound | ErrorCode::UnsupportedDownload | ErrorCode::CurseforgeDisabled)
     )
 }
 
@@ -254,7 +248,7 @@ async fn curseforge(host: &QuadrantHost, args: GetModArgs) -> anyhow::Result<Mod
 
 #[cfg(not(feature = "curseforge"))]
 async fn curseforge(_: &QuadrantHost, _: GetModArgs) -> anyhow::Result<Mod> {
-    anyhow::bail!("this build has no CurseForge support")
+    Err(ErrorCode::CurseforgeDisabled.into())
 }
 
 #[cfg(test)]
@@ -268,9 +262,12 @@ mod tests {
             ErrorCode::RateLimited,
             ErrorCode::Server,
             ErrorCode::Network,
+            ErrorCode::Forbidden,
         ] {
             assert!(unreachable(code.into()), "{code}");
         }
+        // A status no code stands for, such as 400.
+        assert!(unreachable(anyhow::anyhow!("400 Bad Request")));
         assert!(!unreachable(ErrorCode::NotFound.into()));
         assert!(!unreachable(ErrorCode::UnsupportedDownload.into()));
     }

@@ -13,7 +13,7 @@ use crate::{
     ports::{EventSink, SettingsStore},
 };
 
-use super::http::{provider_cached_client, provider_http_client};
+use super::http::{json, provider_cached_client, provider_http_client};
 use super::{
     GetModArgs, IdentifiedMod, InstalledMod, Mod, ModType, SearchCategory, SearchModsArgs,
     UniversalModFile, UnknownJar, check_provider_id, get_file, get_mod_url,
@@ -81,13 +81,7 @@ pub async fn search_mods_modrinth(args: SearchModsArgs) -> Result<Vec<Mod>> {
         ],
     )?;
 
-    let response_json: serde_json::Value = provider_cached_client()
-        .get(raw_uri)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response_json: serde_json::Value = json(provider_cached_client().get(raw_uri)).await?;
 
     let mut mods = Vec::new();
     if let Some(hits) = response_json["hits"].as_array() {
@@ -153,13 +147,9 @@ pub async fn search_mods_modrinth(args: SearchModsArgs) -> Result<Vec<Mod>> {
 pub async fn get_categories_modrinth(mod_type: ModType) -> Result<Vec<SearchCategory>> {
     let project_type = mod_type.to_string();
 
-    let response_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v2/tag/category", modrinth_api_base()))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response_json: serde_json::Value =
+        json(provider_cached_client().get(format!("{}/v2/tag/category", modrinth_api_base())))
+            .await?;
 
     let mut categories = Vec::new();
     if let Some(tags) = response_json.as_array() {
@@ -202,12 +192,9 @@ fn prettify_slug(slug: &str) -> String {
 
 pub async fn get_mod_modrinth(args: GetModArgs) -> Result<Mod> {
     let id = check_provider_id(&args.id, false)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v2/project/{}", modrinth_api_base(), id))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value =
+        json(provider_cached_client().get(format!("{}/v2/project/{}", modrinth_api_base(), id)))
+            .await?;
     mod_from_project(&res_json, args)
 }
 
@@ -277,12 +264,12 @@ fn mod_from_project(res_json: &serde_json::Value, args: GetModArgs) -> Result<Mo
 
 pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>> {
     let id = check_provider_id(&id, false)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!("{}/v2/project/{}/members", modrinth_api_base(), id))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value = json(provider_cached_client().get(format!(
+        "{}/v2/project/{}/members",
+        modrinth_api_base(),
+        id
+    )))
+    .await?;
     let mut owners = Vec::new();
     if let Some(members) = res_json.as_array() {
         for member in members {
@@ -296,16 +283,12 @@ pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>> {
 
 pub async fn get_mod_deps_modrinth(id: String) -> Result<Vec<Mod>> {
     let id = check_provider_id(&id, false)?;
-    let res_json: serde_json::Value = provider_cached_client()
-        .get(format!(
-            "{}/v2/project/{}/dependencies",
-            modrinth_api_base(),
-            id
-        ))
-        .send()
-        .await?
-        .json()
-        .await?;
+    let res_json: serde_json::Value = json(provider_cached_client().get(format!(
+        "{}/v2/project/{}/dependencies",
+        modrinth_api_base(),
+        id
+    )))
+    .await?;
     // The response already carries every dependency's project, so no lookup
     // per dependency is needed. One of a type Quadrant can't install (a
     // modpack or plugin) is left out instead of failing the whole list.
@@ -433,13 +416,7 @@ pub async fn get_latest_mod_version_modrinth(
         query.iter().map(|(key, value)| (*key, value.as_str())),
     )?;
 
-    let response = provider_cached_client()
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?;
-
-    let mut res_json: Vec<ModrinthVersion> = serde_json::from_str(&response.text().await?)?;
+    let mut res_json: Vec<ModrinthVersion> = json(provider_cached_client().get(url)).await?;
     res_json.sort_by_key(|version| std::cmp::Reverse(version.date_published));
     if res_json.is_empty() {
         return Err(ErrorCode::NoVersion.into());
@@ -524,7 +501,7 @@ pub(crate) async fn identify_modpack_modrinth(jars: &[UnknownJar]) -> Result<Vec
 mod tests {
     use super::*;
     use crate::{
-        mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache},
+        mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, ProviderServer, clear_provider_http_cache},
         models::{InstalledModpack, ModLoader},
     };
     use httpmock::prelude::*;
@@ -575,6 +552,66 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    fn shown<T: std::fmt::Debug>(result: Result<T>) -> String {
+        crate::error::user_facing(result.unwrap_err()).to_string()
+    }
+
+    // Modrinth answers 404 for a deleted project with no body at all.
+    #[tokio::test]
+    async fn what_modrinth_deleted_is_not_found() {
+        let server = ProviderServer::start().await;
+        server.mock(|_, then| {
+            then.status(404);
+        });
+        let id = || "gone".to_string();
+        assert_eq!(
+            shown(get_mod_modrinth(modrinth_get_mod_args("gone")).await),
+            "errorNotFound"
+        );
+        assert_eq!(shown(get_mod_owners_modrinth(id()).await), "errorNotFound");
+        assert_eq!(shown(get_mod_deps_modrinth(id()).await), "errorNotFound");
+    }
+
+    // Its errors are JSON, which once passed for an answer with nothing in it.
+    #[tokio::test]
+    async fn a_request_modrinth_refuses_is_an_error_and_not_an_answer() {
+        let server = ProviderServer::start().await;
+        server.mock(|_, then| {
+            then.status(429).json_body(json!({
+                "error": "ratelimit_error",
+                "description": "You are being rate-limited."
+            }));
+        });
+        let id = || "sodium".to_string();
+        let latest = get_latest_mod_version_modrinth(
+            id(),
+            "1.20.1".to_string(),
+            ModLoader::Fabric,
+            ModType::Mod,
+        );
+        for shown in [
+            shown(get_mod_modrinth(modrinth_get_mod_args("sodium")).await),
+            shown(get_mod_owners_modrinth(id()).await),
+            shown(get_mod_deps_modrinth(id()).await),
+            shown(search_mods_modrinth(modrinth_search_args("sodium")).await),
+            shown(get_categories_modrinth(ModType::Mod).await),
+            shown(crate::mc_mod::get_versions().await.map(|_| ())),
+            shown(latest.await),
+        ] {
+            assert_eq!(shown, "errorRateLimited");
+        }
+    }
+
+    #[tokio::test]
+    async fn modrinth_out_of_reach_is_a_network_error() {
+        let _server = ProviderServer::start().await;
+        ProviderServer::answer_from("http://127.0.0.1:1");
+        assert_eq!(
+            shown(get_mod_modrinth(modrinth_get_mod_args("sodium")).await),
+            "errorNetwork"
+        );
     }
 
     #[tokio::test]
