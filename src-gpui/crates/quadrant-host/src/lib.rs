@@ -4288,6 +4288,30 @@ mod tests {
         assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 
+    /// Before Quadrant knew Prism, the way to use both was to choose an
+    /// instance's folder as the Minecraft folder.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn deleting_a_modpack_keeps_the_mods_of_an_instance_that_is_the_minecraft_folder() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
+        let mc_folder = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
+        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
+        fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        let mods_path = mc_folder.join("mods");
+        fs::create_dir_all(&mods_path).unwrap();
+        fs::write(mods_path.join("loose.jar"), "jar").unwrap();
+        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        assert!(host.get_modpacks(false).await.unwrap()[0].is_applied);
+
+        host.delete_modpack("pack".to_string()).await.unwrap();
+
+        assert!(mods_path.join("loose.jar").exists());
+        assert!(!modpack_path(&mc_folder, "pack").exists());
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn renaming_a_modpack_follows_it_in_every_prism_instance() {

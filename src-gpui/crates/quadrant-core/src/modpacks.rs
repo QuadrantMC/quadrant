@@ -701,18 +701,12 @@ pub fn update_modpack(
     modpack.mods = manifest.mods;
 
     if modpack.name != original_name {
-        let was_applied = modpack.is_applied;
+        let mods_path = mc_folder.join("mods");
+        let was_applied = mods_link_target(&mods_path).is_some_and(|path| path == modpack_folder);
         let renamed_folder = modpack_path(mc_folder, &modpack.name);
         std::fs::rename(&modpack_folder, &renamed_folder)?;
         if was_applied {
-            let mods_path = mc_folder.join("mods");
-            if mods_path.exists() || mods_path.is_symlink() {
-                std::fs::remove_dir_all(&mods_path)?;
-            }
-            #[cfg(target_os = "windows")]
-            std::os::windows::fs::symlink_dir(&renamed_folder, &mods_path)?;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            std::os::unix::fs::symlink(&renamed_folder, &mods_path)?;
+            link_mods_folder(&mods_path, &renamed_folder, &mc_folder.join("modpacks"))?;
         }
     }
 
@@ -727,14 +721,13 @@ pub fn delete_modpack(
 ) -> Result<()> {
     validate_modpack_name(name)?;
     log::info!("Deleting modpack \"{name}\"");
-    let is_applied = existing_modpacks
-        .iter()
-        .find(|modpack| modpack.name == name)
-        .map(|modpack| modpack.is_applied)
-        .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
+    if !existing_modpacks.iter().any(|modpack| modpack.name == name) {
+        return Err(anyhow::Error::from(crate::error::ErrorCode::ModpackMissing));
+    }
 
+    // The listing can be older than `mods`, which may be the user's own by now.
     let mods_folder = mc_folder.join("mods");
-    if is_applied && mods_folder.exists() {
+    if mods_link_target(&mods_folder).is_some_and(|path| path == modpack_path(mc_folder, name)) {
         std::fs::remove_dir_all(mods_folder)?;
     }
 
@@ -3250,6 +3243,40 @@ mod tests {
         );
         // Switching must not delete the previously applied modpack's contents.
         assert!(modpack_path(&mc_folder, "alpha").exists());
+    }
+
+    /// The listing says the pack is applied, but `mods` is a real folder again.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn renaming_or_deleting_a_pack_leaves_a_real_mods_folder_alone() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, &[], "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        let applied = get_modpacks(&mc_folder, false).await.unwrap();
+        assert!(applied[0].is_applied);
+        let mods = mc_folder.join("mods");
+        std::fs::remove_file(&mods).unwrap();
+        std::fs::create_dir(&mods).unwrap();
+        std::fs::write(mods.join("own.jar"), b"jar").unwrap();
+
+        update_modpack(
+            &mc_folder,
+            &applied,
+            "alpha",
+            Some("beta".into()),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(mods.join("own.jar").is_file());
+
+        let applied = [LocalModpack {
+            name: "beta".to_string(),
+            ..applied[0].clone()
+        }];
+        delete_modpack(&mc_folder, &applied, "beta").unwrap();
+        assert!(mods.join("own.jar").is_file());
+        assert!(!modpack_path(&mc_folder, "beta").exists());
     }
 
     #[cfg(not(target_os = "windows"))]
