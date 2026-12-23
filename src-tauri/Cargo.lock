@@ -4453,7 +4453,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.0-preview.8"
+version = "27.1.0-preview.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4483,7 +4483,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.0-preview.8"
+version = "27.1.0-preview.9"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -4512,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant_next"
-version = "27.1.0-preview.8"
+version = "27.1.0-preview.9"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",

@@ -49,6 +49,18 @@
 
   <releases>
 
+    <release date="2026-12-23" version="27.1.0-preview.9" type="development">
+      <description>
+        <p>Changes to a synced modpack reach Quadrant Sync however they are made, and a modpack that was never synced is never uploaded on its own</p>
+        <p>A cloud modpack whose mod list can't be read no longer empties the one on this computer</p>
+        <p>Signing in with quadrantmc no longer lets the settings of a new computer replace the ones in the cloud</p>
+        <p>Renaming or deleting a modpack keeps your own mods folder</p>
+        <p>Downloads that break off are tried again, for single mods and whole modpacks alike</p>
+        <p>Prism Launcher support has its own setting, which is on by default</p>
+        <p>The quadrantmc command can list, add and delete uploaded mods, and its invoke command is gone</p>
+      </description>
+    </release>
+
     <release date="2026-12-22" version="27.1.0-preview.8" type="development">
       <description>
         <p>Quadrant is now a native app: it no longer runs in a web view, and it keeps your settings, modpacks and account</p>
