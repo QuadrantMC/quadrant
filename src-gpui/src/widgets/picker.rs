@@ -18,6 +18,9 @@ pub struct Choice<V> {
     /// A string key to show instead of `title`, looked up as it is shown,
     /// so a fixed choice follows a language change.
     key: Option<&'static str>,
+    /// A string key for what stands in brackets after it, looked up the same
+    /// way.
+    note: Option<&'static str>,
     pub value: V,
 }
 
@@ -26,6 +29,7 @@ impl<V> Choice<V> {
         Self {
             title: title.into(),
             key: None,
+            note: None,
             value,
         }
     }
@@ -35,7 +39,16 @@ impl<V> Choice<V> {
         Self {
             title: SharedString::default(),
             key: Some(key),
+            note: None,
             value,
+        }
+    }
+
+    /// The choice with the string `note` in brackets after its title.
+    pub fn noted(self, note: &'static str) -> Self {
+        Self {
+            note: Some(note),
+            ..self
         }
     }
 }
@@ -44,7 +57,11 @@ impl<V: Clone + PartialEq> SelectItem for Choice<V> {
     type Value = V;
 
     fn title(&self) -> SharedString {
-        self.key.map_or_else(|| self.title.clone(), t)
+        let title = self.key.map_or_else(|| self.title.clone(), t);
+        match self.note {
+            Some(note) => format!("{title} ({})", t(note)).into(),
+            None => title,
+        }
     }
 
     fn value(&self) -> &V {
@@ -130,6 +147,16 @@ mod tests {
     use gpui::InteractiveElement as _;
 
     use super::*;
+
+    #[test]
+    fn a_choice_reads_in_the_language_of_the_moment() {
+        use crate::i18n::{Locale, tests::in_locale};
+
+        let applied = Choice::new("Alpha", ()).noted("currentModpack");
+        let title = |locale| in_locale(locale, || applied.title());
+        assert_eq!(title(Locale::English), "Alpha (Current modpack)");
+        assert_eq!(title(Locale::Turkish), "Alpha (Mevcut mod paketi)");
+    }
 
     struct Page {
         picker: Picker<u8>,

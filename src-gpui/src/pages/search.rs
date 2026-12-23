@@ -344,14 +344,14 @@ impl SearchPage {
 
     /// Fills the target picker with the modpacks as they are now.
     fn offer_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = t("currentModpack");
         let choices: Vec<_> = std::iter::once(no_target())
             .chain(self.packs.read(cx).listed().map(|modpack| {
-                let mut title = pack_label(modpack);
+                let choice = Choice::new(pack_label(modpack), Some(modpack.name.clone()));
                 if modpack.is_applied {
-                    title.push_str(&format!(" ({current})"));
+                    choice.noted("currentModpack")
+                } else {
+                    choice
                 }
-                Choice::new(title, Some(modpack.name.clone()))
             }))
             .collect();
         self.target_picker.update(cx, |picker, cx| {
