@@ -638,9 +638,21 @@ impl ModInstallView {
         .detach();
     }
 
-    fn selected_modpack<'a>(&self, cx: &'a App) -> Option<&'a LocalModpack> {
+    fn selected_modpack(&self, cx: &App) -> Option<Arc<LocalModpack>> {
         let name = self.modpack.read(cx).selected_value()?;
-        self.packs.read(cx).named(name).map(Arc::as_ref)
+        self.packs.read(cx).named(name).cloned()
+    }
+
+    /// How a dependency's card is drawn.
+    fn dependency_status(&self, dep: &Mod, cx: &App) -> CardStatus {
+        let modpack = self.selected_modpack(cx);
+        let modpack = modpack.as_deref();
+        let into = modpack.map(|modpack| modpack.name.as_str());
+        CardStatus {
+            installed: installed_in(dep, modpack).is_some(),
+            running: self.installs.read(cx).running(&dep.id, into, cx),
+            ..CardStatus::default()
+        }
     }
 
     /// The install the form describes, or `None` while it can't be made:
@@ -843,7 +855,6 @@ impl ModInstallView {
         if deps.is_empty() {
             return None;
         }
-        let selected = self.selected_modpack(cx).cloned();
         let on_press: OnCardPress<Self> = Rc::new(|_, press, item, origin, _, cx| match press {
             CardPress::Primary(_) | CardPress::Open => {
                 cx.emit(InstallViewEvent::Open(Box::new(item.clone()), origin))
@@ -854,10 +865,7 @@ impl ModInstallView {
             .iter()
             .enumerate()
             .map(|(index, dep)| {
-                let status = CardStatus {
-                    installed: installed_in(dep, selected.as_ref()).is_some(),
-                    ..CardStatus::default()
-                };
+                let status = self.dependency_status(dep, cx);
                 motion::card_at(
                     mod_card(index, dep, status, None, on_press.clone(), cx),
                     self.card_frame,
@@ -903,7 +911,7 @@ impl ModInstallView {
         let is_mod = item.mod_type == ModType::Mod;
         let picks_targets = self.file_id.is_none();
         let selected = self.selected_modpack(cx);
-        let installed = installed_in(item, selected);
+        let installed = installed_in(item, selected.as_deref());
         let reinstall = installed.is_some();
         let modpack_name = selected.map(|modpack| modpack.name.clone());
         let installing = self.installing(cx);
@@ -1130,6 +1138,7 @@ impl Render for ModInstallView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installs::Running;
     use crate::{
         pages::search::logic::tests::{modpack, result},
         test_app,
@@ -1317,7 +1326,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_dependency_installed_meanwhile_is_marked_installed(cx: &mut gpui::TestAppContext) {
+    fn a_dependencys_card_follows_its_install(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let iris = result("Iris", ModSource::Online, 0, "");
         let sodium = result("Sodium", ModSource::Online, 0, "");
@@ -1333,10 +1342,15 @@ mod tests {
         test_app::wait_for(&mut cx, "the pickers", |cx| {
             view.read_with(cx, |view, cx| view.ready(cx))
         });
-        let installed = |view: &ModInstallView, cx: &App| {
-            installed_in(&sodium, view.selected_modpack(cx)).is_some()
-        };
-        view.read_with(&cx, |view, cx| assert!(!installed(view, cx)));
+        let status = |view: &ModInstallView, cx: &App| view.dependency_status(&sodium, cx);
+        view.update(&mut cx, |view, cx| {
+            assert!(!status(view, cx).installed);
+            let install =
+                InstallRequest::into_target(&sodium, &view.selected_modpack(cx).unwrap(), None);
+            InFlight::start(ModOp::Install(install), cx);
+            let shown = status(view, cx).running;
+            assert_eq!(shown, Some(Running::Download(Progress::default())));
+        });
         let jar = "https://example.com/sodium.jar".to_string();
         let entry = InstalledMod::minimal(sodium.id.clone(), ModSource::Online, jar);
         runtime
@@ -1344,8 +1358,16 @@ mod tests {
             .unwrap();
         cx.update(|_, cx| LocalPacks::changed(cx));
         test_app::wait_for(&mut cx, "the dependency's new state", |cx| {
-            view.read_with(cx, |view, cx| installed(view, cx))
+            view.read_with(cx, |view, cx| status(view, cx).installed)
         });
+        cx.update(|_, cx| {
+            let beta = modpack("Beta", "1.21.1", ModLoader::Fabric);
+            LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![beta]), cx));
+        });
+        let picked = view.read_with(&cx, |view, cx| {
+            view.modpack.read(cx).selected_value().cloned()
+        });
+        assert_eq!(picked, None, "it was deleted");
     }
 
     #[test]

@@ -74,7 +74,7 @@ struct Results {
     /// them so a frame doesn't copy each mod.
     shown: Vec<Rc<Mod>>,
     more: More,
-    /// Installed from these results, by mod id and the location picked for
+    /// Installed since they were found, by mod id and the location picked for
     /// it: their download button retires.
     installed: HashSet<(String, Option<String>)>,
 }

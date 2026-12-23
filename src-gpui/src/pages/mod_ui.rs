@@ -63,8 +63,8 @@ pub struct CardActions {
     pub open_web: bool,
 }
 
-/// `installed` says the target modpack has the mod; `finished` that this
-/// card's own install just completed, which retires its download button.
+/// `installed` says the target modpack has the mod; `finished` that it was
+/// installed since the card appeared, which retires its download button.
 pub fn card_actions(item: &Mod, installed: bool, finished: bool) -> CardActions {
     let can_download =
         item.downloadable && !matches!(item.mod_type, ModType::Modpack | ModType::DataPack);
