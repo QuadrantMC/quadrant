@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
     fmt, fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, Once, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -13,13 +13,13 @@ use std::{
 #[cfg(test)]
 mod account_tests;
 pub mod app_paths;
+mod config_store;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
 pub mod updates;
 
-use anyhow::{Context, anyhow};
-use chrono::{SecondsFormat, Utc};
+use anyhow::anyhow;
 use futures::StreamExt;
 use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
@@ -72,6 +72,8 @@ use url::Url;
 use uuid::Uuid;
 
 pub use quadrant_core::error::{ErrorCode, user_facing};
+
+use config_store::ConfigStore;
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
@@ -148,7 +150,7 @@ pub struct QuadrantHost {
 
 struct QuadrantHostInner {
     options: QuadrantHostOptions,
-    config_store: JsonFileStore,
+    config_store: ConfigStore,
     account: AccountClient<KeyringSecretStore>,
     events: Events,
     /// Names this process to the API, which doesn't notify it of its own pushes.
@@ -187,167 +189,6 @@ impl Session {
     async fn end(self) {
         self.task.abort();
         let _ = self.task.await;
-    }
-}
-
-#[derive(Clone)]
-struct JsonFileStore {
-    path: PathBuf,
-    cached: Arc<Mutex<CachedValues>>,
-}
-
-/// The values as last read or written, with the file's stamp at that time.
-#[derive(Default)]
-struct CachedValues {
-    values: Values,
-    stamp: Option<FileStamp>,
-}
-
-/// What a file's metadata says about its contents. `None` when the file
-/// does not exist.
-type FileStamp = Option<(std::time::SystemTime, u64)>;
-
-/// A file changed this recently may change again within the timestamp
-/// granularity of some file systems, so its stamp proves nothing yet.
-const STAMP_SETTLE_TIME: Duration = Duration::from_secs(2);
-
-impl JsonFileStore {
-    fn new(path: PathBuf) -> Result<Self> {
-        let store = Self {
-            path,
-            cached: Arc::new(Mutex::new(CachedValues::default())),
-        };
-        let values = store.load_or_set_aside()?;
-        store.lock_cached()?.values = values;
-        Ok(store)
-    }
-
-    fn lock_cached(&self) -> Result<MutexGuard<'_, CachedValues>> {
-        self.cached
-            .lock()
-            .map_err(|_| anyhow::Error::from(quadrant_core::error::ErrorCode::Busy))
-    }
-
-    /// The values on disk. A file that does not parse (a bad hand edit) is
-    /// moved aside to `<name>.corrupt-<unix ms>` and the store starts empty, so
-    /// the host fills in defaults instead of failing to start.
-    fn load_or_set_aside(&self) -> Result<Values> {
-        let error = match Self::read_values_from_disk(&self.path) {
-            Ok(values) => return Ok(values),
-            Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => error,
-            Err(error) => return Err(error),
-        };
-        let _lock = self.lock_file()?;
-        // Another process starting at the same time may have done this already.
-        match Self::read_values_from_disk(&self.path) {
-            Ok(values) => return Ok(values),
-            Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => {}
-            Err(error) => return Err(error),
-        }
-        let file_name = self
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let backup = self.path.with_file_name(format!(
-            "{file_name}.corrupt-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-        ));
-        fs::rename(&self.path, &backup)?;
-        log::error!(
-            "{error:#}. Moved it to {} and started from the defaults",
-            backup.display()
-        );
-        Ok(Values::new())
-    }
-
-    fn read_values_from_disk(path: &Path) -> Result<Values> {
-        let raw = match fs::read_to_string(path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Values::new());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-
-    /// Held around every reload-modify-persist, so a write from another
-    /// process sharing the data folder is never overwritten with an older copy.
-    fn lock_file(&self) -> Result<fs::File> {
-        let mut lock_path = self.path.clone().into_os_string();
-        lock_path.push(".lock");
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        Ok(quadrant_core::modpacks::lock_file(Path::new(&lock_path))?)
-    }
-
-    fn stamp(&self) -> Result<FileStamp> {
-        match fs::metadata(&self.path) {
-            Ok(metadata) => Ok(Some((metadata.modified()?, metadata.len()))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn reload(&self, cached: &mut CachedValues) -> Result<()> {
-        // The stamp is taken first, so a write landing during the read leaves
-        // a stamp that no longer matches and the next read loads it.
-        let stamp = self.stamp()?;
-        // Do not let a failed reload turn the next write into an overwrite of
-        // disk contents using a stale in-memory snapshot.
-        cached.values = Self::read_values_from_disk(&self.path)?;
-        cached.stamp = Some(stamp);
-        Ok(())
-    }
-
-    /// Reloads only when the file changed since it was last read or written,
-    /// so the many settings reads per command don't each parse config.json.
-    fn refresh(&self, cached: &mut CachedValues) -> Result<()> {
-        let stamp = self.stamp()?;
-        let settled = stamp.is_none_or(|(modified, _)| {
-            modified.elapsed().is_ok_and(|age| age >= STAMP_SETTLE_TIME)
-        });
-        if settled && cached.stamp == Some(stamp) {
-            return Ok(());
-        }
-        self.reload(cached)
-    }
-}
-
-impl SettingsStore for JsonFileStore {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        let mut cached = self.lock_cached()?;
-        self.refresh(&mut cached)?;
-        Ok(cached.values.get(key).cloned())
-    }
-
-    fn entries(&self) -> Result<Values> {
-        let mut cached = self.lock_cached()?;
-        self.refresh(&mut cached)?;
-        Ok(cached.values.clone())
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        let mut values = cached.values.clone();
-        change(&mut values);
-        if values == cached.values {
-            return Ok(());
-        }
-        quadrant_core::modpacks::write_file_atomically(
-            &self.path,
-            serde_json::to_vec_pretty(&values)?,
-        )?;
-        cached.values = values;
-        cached.stamp = Some(self.stamp()?);
-        Ok(())
     }
 }
 
@@ -456,7 +297,7 @@ impl QuadrantHost {
         fs::create_dir_all(&options.data_dir)?;
         quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
-        let config_store = JsonFileStore::new(options.data_dir.join(&options.config_store_name))?;
+        let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
         settings::initialize(&config_store)?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
@@ -547,19 +388,10 @@ impl QuadrantHost {
     }
 
     /// Changes the settings for the person using Quadrant, in one write. If
-    /// that edits a synced setting, the settings clock moves too, so settings
-    /// sync takes the local copy as the newest. What Quadrant stores by itself,
-    /// such as defaults or a pulled cloud copy, goes through the store and
-    /// leaves the clock alone.
+    /// that edits a synced setting, settings sync takes the copy here as the
+    /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.inner.config_store.edit(|values| {
-            let before = values.clone();
-            change(values);
-            if settings::is_edit(&before, values) {
-                let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-                settings::LAST_SETTINGS_UPDATED.write(values, now);
-            }
-        })
+        self.inner.config_store.change(change)
     }
 
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
@@ -582,7 +414,7 @@ impl QuadrantHost {
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
-        Ok(self.setting(&settings::MC_FOLDER)?.into())
+        self.inner.config_store.minecraft_folder()
     }
 
     pub fn get_modpacks_folder(&self) -> Result<PathBuf> {
@@ -2105,7 +1937,7 @@ async fn open_socket(request: Request) -> Result<NotificationSocket> {
 #[cfg(test)]
 mod tests {
     use super::{
-        JsonFileStore, Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
+        Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
         QuadrantHostOptions, Uuid, is_modpack_membership_notification,
         merge_notifications_and_collect_updates,
     };
@@ -2119,9 +1951,7 @@ mod tests {
             InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
             modpack_path,
         },
-        ports::SettingsStore,
         prism::PrismSyncPlan,
-        settings,
     };
     use serde_json::{Value, json};
     use std::{
@@ -2222,131 +2052,6 @@ mod tests {
             modpack_id: Some("modpack-7".to_string()),
             manifest_error: None,
         }
-    }
-
-    #[test]
-    fn json_store_persists_updates() {
-        let temp_dir = tempdir().unwrap();
-        let store = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        store.set(&settings::MODRINTH, false).unwrap();
-        let reloaded = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        assert!(!reloaded.get(&settings::MODRINTH).unwrap());
-    }
-
-    #[test]
-    fn json_store_sets_unreadable_documents_aside_and_starts_empty() {
-        for document in ["[]", "null", "true", "42", "\"settings\"", "{\"mcFolder\":"] {
-            let temp_dir = tempdir().unwrap();
-            let path = temp_dir.path().join("config.json");
-            fs::write(&path, document).unwrap();
-
-            let store = JsonFileStore::new(path.clone()).unwrap();
-
-            assert!(store.entries().unwrap().is_empty(), "kept {document}");
-            assert!(!path.exists());
-            let backups: Vec<_> = fs::read_dir(temp_dir.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| {
-                    path.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("config.json.corrupt-")
-                })
-                .collect();
-            assert_eq!(backups.len(), 1);
-            assert_eq!(fs::read_to_string(&backups[0]).unwrap(), document);
-
-            store.set(&settings::MODRINTH, false).unwrap();
-            let reloaded = JsonFileStore::new(path).unwrap();
-            assert!(!reloaded.get(&settings::MODRINTH).unwrap());
-        }
-    }
-
-    #[test]
-    fn json_stores_sharing_a_file_keep_each_others_writes() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        // Separate stores have separate in-process locks, like two processes.
-        let stores = [
-            JsonFileStore::new(path.clone()).unwrap(),
-            JsonFileStore::new(path.clone()).unwrap(),
-        ];
-        std::thread::scope(|scope| {
-            for (index, store) in stores.iter().enumerate() {
-                scope.spawn(move || {
-                    for key in 0..40 {
-                        store
-                            .edit(|values| {
-                                values.insert(format!("key-{index}-{key}"), json!(key));
-                            })
-                            .unwrap();
-                    }
-                });
-            }
-        });
-        assert_eq!(
-            JsonFileStore::new(path).unwrap().entries().unwrap().len(),
-            80
-        );
-    }
-
-    #[test]
-    fn json_store_reads_the_file_again_only_when_it_changed() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        let write_aged = |contents: &str, modified: std::time::SystemTime| {
-            fs::write(&path, contents).unwrap();
-            fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(modified)
-                .unwrap();
-        };
-        write_aged(r#"{"mcFolder":"/a"}"#, an_hour_ago);
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
-
-        // Same size and time: the cached copy answers without a parse.
-        write_aged(r#"{"mcFolder":"/b"}"#, an_hour_ago);
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
-
-        // Another process's write moves the stamp.
-        write_aged(
-            r#"{"mcFolder":"/b"}"#,
-            an_hour_ago + std::time::Duration::from_secs(60),
-        );
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/b");
-
-        let other = JsonFileStore::new(path.clone()).unwrap();
-        other.set(&settings::MC_FOLDER, "/c".to_string()).unwrap();
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/c");
-        fs::remove_file(&path).unwrap();
-        assert_eq!(store.get_value("mcFolder").unwrap(), None);
-    }
-
-    #[test]
-    fn json_store_preserves_invalid_disk_contents_on_mutation() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set(&settings::MODRINTH, true).unwrap();
-
-        for document in ["{\"mcFolder\":", "[]"] {
-            fs::write(&path, document).unwrap();
-            assert!(store.set(&settings::CURSEFORGE, false).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), document);
-        }
-
-        fs::write(&path, r#"{"mcFolder":"/repaired/minecraft"}"#).unwrap();
-        store.set(&settings::CURSEFORGE, false).unwrap();
-        let repaired = JsonFileStore::new(path).unwrap();
-        assert_eq!(
-            Value::Object(repaired.entries().unwrap()),
-            json!({ "mcFolder": "/repaired/minecraft", "curseforge": false })
-        );
     }
 
     #[test]
@@ -2702,101 +2407,6 @@ mod tests {
         let options =
             QuadrantHostOptions::new(PathBuf::from("C:/quadrant"), "client", "secret", "api-key");
         assert_eq!(options.keyring_service_name, KEYRING_SERVICE);
-    }
-
-    /// The settings clock after `edit`, or `None` when the edit left it alone.
-    fn clock_after(host: &QuadrantHost, edit: impl FnOnce(&QuadrantHost)) -> Option<String> {
-        const UNTOUCHED: &str = "2001-02-03T04:05:06.789Z";
-        host.set_config_value("lastSettingsUpdated", json!(UNTOUCHED))
-            .unwrap();
-        edit(host);
-        let clock = host.get_config_value("lastSettingsUpdated").unwrap();
-        let clock = clock.unwrap().as_str().unwrap().to_string();
-        (clock != UNTOUCHED).then_some(clock)
-    }
-
-    #[test]
-    fn editing_a_synced_setting_moves_the_settings_clock() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        let set = clock_after(&host, |host| {
-            host.set_config_value("silentNews", json!(true)).unwrap();
-        });
-        let removed = clock_after(&host, |host| {
-            host.remove_config_value("silentNews").unwrap();
-        });
-
-        for clock in [set, removed] {
-            let clock = clock.expect("the edit moves the clock");
-            assert!(clock.starts_with("20") && clock.ends_with('Z'), "{clock}");
-            assert_eq!(clock.len(), "2001-02-03T04:05:06.789Z".len(), "{clock}");
-        }
-        assert_eq!(host.get_config_value("silentNews").unwrap(), None);
-    }
-
-    #[test]
-    fn several_settings_change_together() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        let clock = clock_after(&host, |host| {
-            host.change_settings(|values| {
-                settings::LAST_PAGE.write(values, 2);
-                settings::UI_SCALE.write(values, 120.into());
-            })
-            .unwrap();
-        });
-        assert!(clock.is_some());
-        assert_eq!(host.setting(&settings::LAST_PAGE).unwrap(), 2);
-        assert_eq!(host.setting(&settings::UI_SCALE).unwrap(), 120.into());
-    }
-
-    #[test]
-    fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        for key in [
-            "lastPage",
-            "lastPageName",
-            "oauthState",
-            "oauthVerifier",
-            "mcFolder",
-            "prismLauncherFolder",
-            "lastUsedModpack",
-            "channel",
-        ] {
-            let set = clock_after(&host, |host| {
-                host.set_config_value(key, json!("value")).unwrap();
-            });
-            let removed = clock_after(&host, |host| host.remove_config_value(key).unwrap());
-            assert_eq!((set, removed), (None, None), "{key}");
-        }
-
-        let defaults = clock_after(&host, |host| {
-            let store = &host.inner.config_store;
-            store
-                .edit(|values| {
-                    values.remove("silentNews");
-                })
-                .unwrap();
-            settings::initialize(store).unwrap();
-            assert_eq!(
-                host.get_config_value("silentNews").unwrap(),
-                Some(json!(false))
-            );
-        });
-        assert_eq!(defaults, None);
-
-        let cursor = clock_after(&host, |host| {
-            host.persist_notification_cursor(&NotificationCursor {
-                created_at: Some("2026-12-01T00:00:00Z".to_string()),
-                notification_id: Some("last".to_string()),
-            })
-            .unwrap();
-        });
-        assert_eq!(cursor, None);
     }
 
     #[test]
@@ -3448,65 +3058,6 @@ mod tests {
             .unwrap();
         assert_eq!(url.scheme(), "wss");
         assert_eq!(url.path(), "/custom/api/account/notifications/ws");
-    }
-
-    #[test]
-    fn json_store_entries_and_deletes_round_trip_across_instances() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store
-            .edit(|values| {
-                settings::MC_FOLDER.write(values, "/tmp/mc".to_string());
-                settings::LAST_PAGE.write(values, 3);
-                settings::PRISM_LAUNCHER_FOLDER.write(values, Some("/tmp/prism".to_string()));
-            })
-            .unwrap();
-
-        let reloaded = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(
-            Value::Object(reloaded.entries().unwrap()),
-            json!({ "mcFolder": "/tmp/mc", "lastPage": 3, "prismLauncherFolder": "/tmp/prism" })
-        );
-
-        reloaded
-            .set(&settings::PRISM_LAUNCHER_FOLDER, None)
-            .unwrap();
-
-        let after_delete = JsonFileStore::new(path).unwrap();
-        assert_eq!(
-            Value::Object(after_delete.entries().unwrap()),
-            json!({ "mcFolder": "/tmp/mc", "lastPage": 3 })
-        );
-    }
-
-    #[test]
-    fn json_store_forgets_a_change_it_could_not_write() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set(&settings::UI_SCALE, 110.into()).unwrap();
-        // Old enough for the store to answer from memory afterwards.
-        fs::File::options()
-            .append(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
-            .unwrap();
-
-        let aside = temp_dir.path().join("aside");
-        let failed = store.edit(|values| {
-            settings::UI_SCALE.write(values, 150.into());
-            // Stands in for a disk that fails: no file can replace a folder.
-            fs::rename(&path, &aside).unwrap();
-            fs::create_dir(&path).unwrap();
-        });
-        assert!(failed.is_err());
-        fs::remove_dir(&path).unwrap();
-        fs::rename(&aside, &path).unwrap();
-
-        assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
     }
 
     #[test]
