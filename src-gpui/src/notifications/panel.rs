@@ -126,13 +126,12 @@ impl NotificationsPanel {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         matches!(self.panel, Panel::Open(_))
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.panel, Panel::Open(_)) {
+        if self.is_open() {
             self.toggle(cx);
         }
     }
@@ -442,7 +441,7 @@ impl Render for NotificationsPanel {
             .child(bell)
             // `PopoverBackdrop`: dims the window, and a press on it closes
             // the panel.
-            .when(matches!(self.panel, Panel::Open(_)), |this| {
+            .when(self.is_open(), |this| {
                 this.child(
                     deferred(
                         anchored().position(gpui::Point::default()).child(
