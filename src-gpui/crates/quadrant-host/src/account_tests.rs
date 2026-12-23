@@ -202,33 +202,34 @@ impl Fixture {
         let stored = Mutex::new(SYNCED_AT);
         self.server.mock(|when, then| {
             when.method(POST).path("/quadrant/sync/submit");
-            then.delay(Duration::from_millis(50))
-                .respond_with(move |request| {
-                    let push: Value = serde_json::from_slice(request.body_ref()).unwrap();
-                    let mut stored = stored.lock().unwrap();
-                    if push["last_synced"].as_i64().unwrap() < *stored {
-                        *received.refused.lock().unwrap() += 1;
-                        return HttpMockResponse::builder()
-                            .status(409)
-                            .body("Cloud sync is newer")
-                            .build();
-                    }
-                    *stored += 60;
-                    let answer = SyncedModpack {
-                        name: push["name"].as_str().unwrap().to_string(),
-                        minecraft_version: push["mc_version"].as_str().unwrap().to_string(),
-                        mod_loader: ModLoader::Fabric,
-                        mods: push["mods"].as_str().unwrap().to_string(),
-                        owners: Vec::new(),
-                        last_synced: *stored,
-                        modpack_id: push["modpack_id"].as_str().unwrap_or("created").to_string(),
-                    };
-                    received.accepted.lock().unwrap().push(push);
-                    HttpMockResponse::builder()
-                        .status(200)
-                        .body(serde_json::to_string(&answer).unwrap())
-                        .build()
-                });
+            then.respond_with(move |request| {
+                let push: Value = serde_json::from_slice(request.body_ref()).unwrap();
+                let mut stored = stored.lock().unwrap();
+                if push["last_synced"].as_i64().unwrap() < *stored {
+                    *received.refused.lock().unwrap() += 1;
+                    return HttpMockResponse::builder()
+                        .status(409)
+                        .body("Cloud sync is newer")
+                        .build();
+                }
+                *stored += 60;
+                let answer = SyncedModpack {
+                    name: push["name"].as_str().unwrap().to_string(),
+                    minecraft_version: push["mc_version"].as_str().unwrap().to_string(),
+                    mod_loader: ModLoader::Fabric,
+                    mods: push["mods"].as_str().unwrap().to_string(),
+                    owners: Vec::new(),
+                    last_synced: *stored,
+                    modpack_id: push["modpack_id"].as_str().unwrap_or("created").to_string(),
+                };
+                received.accepted.lock().unwrap().push(push);
+                // Leaves time for a change between a push and its answer.
+                std::thread::sleep(Duration::from_millis(50));
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(serde_json::to_string(&answer).unwrap())
+                    .build()
+            });
         });
         pushes
     }
@@ -679,9 +680,17 @@ async fn a_pack_renamed_during_its_push_keeps_the_new_sync_time() {
     let pushes = fixture.accept_pushes();
     let host = &fixture.host;
 
+    let rename_once_pushed = async {
+        while pushes.count() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(fixture.pack(PACK).await.last_synced, SYNCED_AT * 1000);
+        host.update_modpack(PACK.to_string(), Some("renamed".to_string()), None, None)
+            .await
+    };
     let (registered, renamed) = tokio::join!(
         host.register_mod(named_mod("added"), PACK.to_string()),
-        host.update_modpack(PACK.to_string(), Some("renamed".to_string()), None, None),
+        rename_once_pushed,
     );
 
     registered.unwrap();
