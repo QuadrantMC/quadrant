@@ -7,17 +7,11 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, rems,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    IndexPath, h_flex,
-    scroll::ScrollableElement as _,
-    select::{Select, SelectEvent, SelectItem, SelectState},
-    v_flex,
-};
+use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
 
@@ -33,7 +27,7 @@ use crate::{
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets::{self, Round},
+    widgets::{self, Choice, Picker, Round},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
@@ -202,58 +196,21 @@ pub struct SettingsPage {
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
     autostart: Option<bool>,
-    /// The language picker, made on the first render, which has the window.
-    language: Option<Entity<SelectState<Vec<LanguageItem>>>>,
-    _language_picked: Option<Subscription>,
-    /// The color theme picker and the themes it lists, made like `language`.
-    color_theme: Option<Entity<SelectState<Vec<ThemeItem>>>>,
-    listed_themes: Vec<ThemeItem>,
-    /// [`Themes`] changed since the picker last listed it.
-    themes_changed: bool,
-    _color_theme_picked: Option<Subscription>,
+    language: Picker<Locale>,
+    color_theme: Picker<ThemeId>,
 }
 
-#[derive(Clone)]
-struct LanguageItem(Locale);
-
-impl SelectItem for LanguageItem {
-    type Value = Locale;
-
-    fn title(&self) -> SharedString {
-        self.0.native_name().into()
-    }
-
-    fn value(&self) -> &Locale {
-        &self.0
-    }
-}
-
-#[derive(Clone, PartialEq)]
-struct ThemeItem {
-    id: ThemeId,
-    name: SharedString,
-}
-
-impl SelectItem for ThemeItem {
-    type Value = ThemeId;
-
-    fn title(&self) -> SharedString {
-        self.name.clone()
-    }
-
-    fn value(&self) -> &ThemeId {
-        &self.id
-    }
-}
-
-fn theme_items(cx: &App) -> Vec<ThemeItem> {
+fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
     Themes::global(cx)
         .all()
-        .map(|theme| ThemeItem {
-            id: theme.id.clone(),
-            name: theme.name.clone(),
-        })
+        .map(|theme| Choice::new(theme.name.clone(), theme.id.clone()))
         .collect()
+}
+
+/// The theme in use, which isn't the chosen one when that is missing here.
+fn shown_theme(cx: &App) -> ThemeId {
+    let chosen = &Prefs::global(cx).color_theme;
+    Themes::global(cx).resolve(chosen).id.clone()
 }
 
 /// Puts a fresh scan of the user's themes in place and shows the chosen
@@ -265,28 +222,48 @@ fn rescanned(themes: Themes, cx: &mut App) {
 }
 
 impl SettingsPage {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Settings sync can change keys behind the page's back.
         events::listen_bursts(&["configChanged"], cx, |this, cx| this.reload(false, cx));
-        // The UI scale changes from the zoom shortcuts too.
-        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Themes>(|this, cx| {
-            this.themes_changed = true;
+        // Settings sync and the zoom shortcuts change these too.
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            let locale = Prefs::global(cx).locale;
+            this.language.select(&locale, window, cx);
+            this.color_theme.select(&shown_theme(cx), window, cx);
             cx.notify();
         })
         .detach();
+        cx.observe_global_in::<Themes>(window, |this, window, cx| {
+            this.color_theme
+                .offer(listed_themes(cx), &shown_theme(cx), window, cx);
+            cx.notify();
+        })
+        .detach();
+        let locale = Prefs::global(cx).locale;
+        let language = Picker::new(
+            Locale::ALL
+                .map(|locale| Choice::new(locale.native_name(), locale))
+                .to_vec(),
+            &locale,
+            Prefs::set_locale,
+            window,
+            cx,
+        );
+        let color_theme = Picker::new(
+            listed_themes(cx),
+            &shown_theme(cx),
+            Prefs::set_color_theme,
+            window,
+            cx,
+        );
         let mut page = Self {
             settings: Loadable::Idle,
             reads: 0,
             running: Vec::new(),
             waiting: Vec::new(),
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
-            language: None,
-            _language_picked: None,
-            color_theme: None,
-            listed_themes: Vec::new(),
-            themes_changed: false,
-            _color_theme_picked: None,
+            language,
+            color_theme,
         };
         page.reload(true, cx);
         page
@@ -454,100 +431,9 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn language_select(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<LanguageItem>>> {
-        let current = Prefs::global(cx).locale;
-        if let Some(select) = self.language.clone() {
-            // Kept in step with a language set elsewhere.
-            if select.read(cx).selected_value() != Some(&current) {
-                select.update(cx, |select, cx| {
-                    select.set_selected_value(&current, window, cx)
-                });
-            }
-            return select;
-        }
-        let row = Locale::ALL.iter().position(|each| *each == current);
-        let select = cx.new(|cx| {
-            SelectState::new(
-                Locale::ALL.map(LanguageItem).to_vec(),
-                row.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
-        self._language_picked = Some(cx.subscribe(
-            &select,
-            |_, _, event: &SelectEvent<Vec<LanguageItem>>, cx| {
-                if let SelectEvent::Confirm(Some(locale)) = event {
-                    Prefs::set_locale(*locale, cx);
-                }
-            },
-        ));
-        self.language = Some(select.clone());
-        select
-    }
-
-    fn color_theme_select(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<ThemeItem>>> {
-        let current = Themes::global(cx)
-            .resolve(&Prefs::global(cx).color_theme)
-            .id
-            .clone();
-        if let Some(select) = self.color_theme.clone() {
-            // A rescan changes the list, settings sync the choice.
-            let relisted = std::mem::take(&mut self.themes_changed)
-                .then(|| theme_items(cx))
-                .filter(|items| *items != self.listed_themes);
-            if let Some(items) = &relisted {
-                self.listed_themes = items.clone();
-            }
-            select.update(cx, |select, cx| {
-                if let Some(items) = relisted {
-                    select.set_items(items, window, cx);
-                }
-                if select.selected_value() != Some(&current) {
-                    select.set_selected_value(&current, window, cx);
-                }
-            });
-            return select;
-        }
-        let items = theme_items(cx);
-        let row = items.iter().position(|item| item.id == current);
-        let select = cx.new(|cx| {
-            SelectState::new(
-                items.clone(),
-                row.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
-        self._color_theme_picked = Some(cx.subscribe(
-            &select,
-            |_, _, event: &SelectEvent<Vec<ThemeItem>>, cx| {
-                if let SelectEvent::Confirm(Some(id)) = event {
-                    Prefs::set_color_theme(id.clone(), cx);
-                }
-            },
-        ));
-        self.color_theme = Some(select.clone());
-        self.listed_themes = items;
-        select
-    }
-
-    /// The color theme picker, the language picker's twin, with the button
-    /// to the user's themes beside it and their broken files under it.
-    fn render_color_theme(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let select = self.color_theme_select(window, cx);
+    /// The color theme picker, with the button to the user's themes beside it
+    /// and their broken files under it.
+    fn render_color_theme(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let broken: Vec<_> = Themes::global(cx)
             .broken
             .iter()
@@ -558,105 +444,57 @@ impl SettingsPage {
                 ))
             })
             .collect();
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("colorTheme"))
+        let picker = h_flex()
+            .gap_4()
+            .flex_wrap()
+            .child(self.color_theme.field())
             .child(
-                h_flex()
-                    .my_4()
-                    .gap_4()
-                    .flex_wrap()
-                    .items_center()
-                    .child(
-                        div().w_full().max_w(rems(20.)).child(
-                            Select::new(&select)
-                                .appearance(false)
-                                .h_10()
-                                .rounded_full()
-                                .bg(theme::palette().control),
-                        ),
-                    )
-                    .child(
-                        widgets::pill_button(
-                            "open-themes-folder",
-                            Tone::Control,
-                            t("openThemesFolder"),
-                            Some(MdIcon::Folder),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.open_themes_folder(cx))),
-                    ),
-            )
-            .when(!broken.is_empty(), |this| {
-                this.child(v_flex().gap_2().max_w(rems(40.)).children(broken))
-            })
+                widgets::pill_button(
+                    "open-themes-folder",
+                    Tone::Control,
+                    t("openThemesFolder"),
+                    Some(MdIcon::Folder),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_themes_folder(cx))),
+            );
+        setting(t("colorTheme"), picker).when(!broken.is_empty(), |this| {
+            this.child(v_flex().gap_2().max_w(rems(40.)).children(broken))
+        })
     }
 
-    /// The language picker, as the desktop app's: a bold label over a
-    /// `max-w-xs` select.
-    fn render_language(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let select = self.language_select(window, cx);
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("language"))
-            .child(
-                div().my_4().w_full().max_w(rems(20.)).child(
-                    Select::new(&select)
-                        .appearance(false)
-                        .h_10()
-                        .rounded_full()
-                        .bg(theme::palette().control),
-                ),
-            )
-    }
-
-    /// The UI scale: a bold label over minus, the percent and plus.
+    /// The UI scale: minus, the percent and plus.
     fn render_ui_scale(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = i64::from(Prefs::global(cx).ui_scale);
         let step = i64::from(prefs::UI_SCALE_STEP);
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("uiScale"))
+        let buttons = h_flex()
+            .flex_wrap()
+            .gap_2()
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .my_4()
-                    .gap_2()
-                    .child(
-                        widgets::round_button(
-                            "ui-scale-down",
-                            Tone::Control,
-                            MdIcon::Remove,
-                            Round::Step,
-                            cx,
-                        )
-                        .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
-                    )
-                    .child(
-                        div()
-                            .w_20()
-                            .px_4()
-                            .py_2()
-                            .bg(theme::palette().surface)
-                            .rounded(theme::radius_card())
-                            .text_center()
-                            .child(format!("{scale}%")),
-                    )
-                    .child(
-                        widgets::round_button(
-                            "ui-scale-up",
-                            Tone::Control,
-                            MdIcon::Add,
-                            Round::Step,
-                            cx,
-                        )
-                        .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
-                    ),
+                widgets::round_button(
+                    "ui-scale-down",
+                    Tone::Control,
+                    MdIcon::Remove,
+                    Round::Step,
+                    cx,
+                )
+                .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
             )
+            .child(
+                div()
+                    .w_20()
+                    .px_4()
+                    .py_2()
+                    .bg(theme::palette().surface)
+                    .rounded(theme::radius_card())
+                    .text_center()
+                    .child(format!("{scale}%")),
+            )
+            .child(
+                widgets::round_button("ui-scale-up", Tone::Control, MdIcon::Add, Round::Step, cx)
+                    .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
+            );
+        setting(t("uiScale"), buttons)
     }
 
     /// `toggle`'s switch, then whatever else belongs to it.
@@ -713,7 +551,7 @@ impl SettingsPage {
     }
 
     fn render_settings(
-        &mut self,
+        &self,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -727,9 +565,9 @@ impl SettingsPage {
                     ("runtimeVersion", RUNTIME.1),
                 ],
             )))
-            .children(update_channel(window, cx))
-            .child(self.render_language(window, cx))
-            .child(self.render_color_theme(window, cx))
+            .children(update_channel(window, cx).map(|field| setting(t("updateChannel"), field)))
+            .child(setting(t("language"), self.language.field()))
+            .child(self.render_color_theme(cx))
             .child(self.render_ui_scale(cx))
             .child(
                 panel(settings.mc_folder.clone()).mt_4().child(
@@ -860,14 +698,23 @@ impl SettingsPage {
 }
 
 /// The self-updater's channel picker, while it runs.
-fn update_channel(window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement> {
+fn update_channel(window: &mut Window, cx: &mut App) -> Option<Div> {
     #[cfg(feature = "updater")]
-    return crate::updater::channel_setting(window, cx);
+    return crate::updater::channel_field(window, cx);
     #[cfg(not(feature = "updater"))]
     {
         let _ = (window, cx);
         None
     }
+}
+
+/// A setting that isn't a switch: its bold label over its `field`.
+fn setting(label: SharedString, field: Div) -> Div {
+    v_flex()
+        .my_4()
+        .font_weight(FontWeight::BOLD)
+        .child(label)
+        .child(field.my_4())
 }
 
 /// A setting's `switch` with its bold label.
@@ -959,6 +806,7 @@ impl Render for SettingsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Entity;
     use quadrant_host::QuadrantHostOptions;
 
     #[test]
@@ -1024,7 +872,7 @@ mod tests {
         dir: &std::path::Path,
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
-        let (page, mut cx) = crate::test_app::open(dir, cx, |_, cx| SettingsPage::new(cx));
+        let (page, mut cx) = crate::test_app::open(dir, cx, SettingsPage::new);
         crate::test_app::wait_for(&mut cx, "the settings", |cx| {
             page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
         });
@@ -1081,6 +929,50 @@ mod tests {
         });
         wait_until_saved(&page, dir.path(), &[("devMode", false.into())], &mut cx);
         assert!(page.read_with(&cx, |page, _| !shown(page, Toggle::DevMode)));
+    }
+
+    #[gpui::test]
+    fn the_pickers_follow_a_choice_made_elsewhere(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| {
+                let theme = page.color_theme.selected(cx).cloned();
+                (page.language.selected(cx).copied(), theme)
+            })
+        };
+        let quadrant = ThemeId::default();
+        assert_eq!(
+            shown(&mut cx),
+            (Some(Locale::English), Some(quadrant.clone()))
+        );
+
+        let mine = ThemeId::new("custom:mine");
+        let prefs = Prefs {
+            locale: Locale::Turkish,
+            color_theme: mine.clone(),
+            ..Prefs::default()
+        };
+        // Not `apply`, which would change the language of every test.
+        cx.update(|_, cx| cx.set_global(prefs));
+        let turkish = Some(Locale::Turkish);
+        assert_eq!(
+            shown(&mut cx),
+            (turkish, Some(quadrant)),
+            "there is no such theme yet"
+        );
+
+        let themes = dir.path().join("data/themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(
+            themes.join("mine.json"),
+            color_theme::to_json("Mine", &theme::QUADRANT),
+        )
+        .unwrap();
+        page.update(&mut cx, |page, cx| page.revalidate(cx));
+        crate::test_app::wait_for(&mut cx, "the new theme", |cx| {
+            shown(cx) == (turkish, Some(mine.clone()))
+        });
     }
 
     #[test]

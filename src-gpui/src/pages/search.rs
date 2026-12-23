@@ -50,14 +50,13 @@ use crate::{
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
         mod_install::{InstallRequest, InstallViewEvent, LastUsed, ModInstallView, remember},
         mod_ui::{
-            self, CardPress, CardStatus, Choice, OnCardPress, Primary, card_key, mod_card,
-            pack_label,
+            self, CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, pack_label,
         },
     },
     prefs::Prefs,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Choice},
 };
 
 /// Whether "search further" can fetch more.

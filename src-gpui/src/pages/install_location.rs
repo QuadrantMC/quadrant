@@ -16,7 +16,8 @@ use crate::{
     backend::Backend,
     i18n::{t, t_with},
     loadable::Reload,
-    pages::{installed_content::location_title, mod_ui::Choice},
+    pages::installed_content::location_title,
+    widgets::Choice,
 };
 
 /// Whether this kind of content can be sent to a location of its own.

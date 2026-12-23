@@ -1,5 +1,5 @@
 //! What the Search, mod install and current modpack pages share: the mod
-//! card (the desktop app's `shared/Mod.tsx`) and the select option type.
+//! card (the desktop app's `shared/Mod.tsx`) and what it is made of.
 
 use std::{
     cell::Cell,
@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, button::Button, h_flex, select::SelectItem, v_flex};
+use gpui_component::{Icon, button::Button, h_flex, v_flex};
 use quadrant_core::{
     mc_mod::{Mod, ModType},
     models::{LocalModpack, ModSource},
@@ -38,47 +38,6 @@ pub fn waiting(content: AnyElement) -> AnyElement {
         .bg(theme::palette().surface)
         .child(content)
         .into_any_element()
-}
-
-/// A select option: what it reads as and the value it stands for.
-#[derive(Clone)]
-pub struct Choice<V> {
-    pub title: SharedString,
-    /// A string key to show instead of `title`, looked up as it is shown,
-    /// so a fixed choice follows a language change.
-    key: Option<&'static str>,
-    pub value: V,
-}
-
-impl<V> Choice<V> {
-    pub fn new(title: impl Into<SharedString>, value: V) -> Self {
-        Self {
-            title: title.into(),
-            key: None,
-            value,
-        }
-    }
-
-    /// A choice labelled by the string `key`.
-    pub fn translated(key: &'static str, value: V) -> Self {
-        Self {
-            title: SharedString::default(),
-            key: Some(key),
-            value,
-        }
-    }
-}
-
-impl<V: Clone + PartialEq> SelectItem for Choice<V> {
-    type Value = V;
-
-    fn title(&self) -> SharedString {
-        self.key.map_or_else(|| self.title.clone(), t)
-    }
-
-    fn value(&self) -> &V {
-        &self.value
-    }
 }
 
 /// The main action a card offers.

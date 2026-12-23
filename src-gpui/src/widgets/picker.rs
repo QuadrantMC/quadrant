@@ -1,0 +1,195 @@
+//! One choice out of a list.
+
+use gpui::{
+    App, AppContext as _, Div, Entity, ParentElement as _, SharedString, Styled as _, Subscription,
+    Window, div, rems,
+};
+use gpui_component::{
+    IndexPath,
+    select::{Select, SelectEvent, SelectItem, SelectState},
+};
+
+use crate::{i18n::t, theme};
+
+/// A select option: what it reads as and the value it stands for.
+#[derive(Clone, PartialEq)]
+pub struct Choice<V> {
+    pub title: SharedString,
+    /// A string key to show instead of `title`, looked up as it is shown,
+    /// so a fixed choice follows a language change.
+    key: Option<&'static str>,
+    pub value: V,
+}
+
+impl<V> Choice<V> {
+    pub fn new(title: impl Into<SharedString>, value: V) -> Self {
+        Self {
+            title: title.into(),
+            key: None,
+            value,
+        }
+    }
+
+    /// A choice labelled by the string `key`.
+    pub fn translated(key: &'static str, value: V) -> Self {
+        Self {
+            title: SharedString::default(),
+            key: Some(key),
+            value,
+        }
+    }
+}
+
+impl<V: Clone + PartialEq> SelectItem for Choice<V> {
+    type Value = V;
+
+    fn title(&self) -> SharedString {
+        self.key.map_or_else(|| self.title.clone(), t)
+    }
+
+    fn value(&self) -> &V {
+        &self.value
+    }
+}
+
+/// A setting's select: a pill at most `max-w-xs` wide over a list of choices.
+pub struct Picker<V: Clone + PartialEq + 'static> {
+    state: Entity<SelectState<Vec<Choice<V>>>>,
+    choices: Vec<Choice<V>>,
+    _picked: Subscription,
+}
+
+impl<V: Clone + PartialEq + 'static> Picker<V> {
+    /// A picker showing `selected`, which calls `on_pick` with what the user
+    /// picks.
+    pub fn new(
+        choices: Vec<Choice<V>>,
+        selected: &V,
+        on_pick: impl Fn(V, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let row = choices.iter().position(|choice| choice.value == *selected);
+        let row = row.map(|row| IndexPath::default().row(row));
+        let state = cx.new(|cx| SelectState::new(choices.clone(), row, window, cx));
+        let _picked = cx.subscribe(&state, move |_, event, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                on_pick(value.clone(), cx);
+            }
+        });
+        Self {
+            state,
+            choices,
+            _picked,
+        }
+    }
+
+    /// Shows `value`, which was chosen somewhere else.
+    pub fn select(&self, value: &V, window: &mut Window, cx: &mut App) {
+        if self.selected(cx) != Some(value) {
+            self.state
+                .update(cx, |state, cx| state.set_selected_value(value, window, cx));
+        }
+    }
+
+    /// Lists `choices` from now on, with `selected` shown.
+    pub fn offer(
+        &mut self,
+        choices: Vec<Choice<V>>,
+        selected: &V,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if choices != self.choices {
+            self.choices.clone_from(&choices);
+            self.state
+                .update(cx, |state, cx| state.set_items(choices, window, cx));
+        }
+        self.select(selected, window, cx);
+    }
+
+    pub fn selected<'a>(&self, cx: &'a App) -> Option<&'a V> {
+        self.state.read(cx).selected_value()
+    }
+
+    pub fn field(&self) -> Div {
+        div().w_full().max_w(rems(20.)).child(
+            Select::new(&self.state)
+                .appearance(false)
+                .h_10()
+                .rounded_full()
+                .bg(theme::palette().control),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::InteractiveElement as _;
+
+    use super::*;
+
+    struct Page {
+        picker: Picker<u8>,
+        picked: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl gpui::Render for Page {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            self.picker.field().debug_selector(|| "picker".into())
+        }
+    }
+
+    fn choices(values: &[u8]) -> Vec<Choice<u8>> {
+        values
+            .iter()
+            .map(|value| Choice::new(value.to_string(), *value))
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_picker_reports_only_what_the_user_picks(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let log = picked.clone();
+            let on_pick = move |value, _: &mut App| log.borrow_mut().push(value);
+            Page {
+                picker: Picker::new(choices(&[1, 2, 3]), &2, on_pick, window, cx),
+                picked,
+            }
+        });
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| page.picker.selected(cx).copied())
+        };
+        assert_eq!(shown(&mut cx), Some(2));
+
+        page.update_in(&mut cx, |page, window, cx| {
+            page.picker.select(&3, window, cx)
+        });
+        assert_eq!(shown(&mut cx), Some(3));
+
+        page.update_in(&mut cx, |page, window, cx| {
+            page.picker.offer(choices(&[0, 3, 4]), &3, window, cx)
+        });
+        assert_eq!(shown(&mut cx), Some(3), "it moved up in the list");
+
+        page.update_in(&mut cx, |page, window, cx| {
+            page.picker.offer(choices(&[4, 5]), &5, window, cx)
+        });
+        assert_eq!(shown(&mut cx), Some(5));
+        assert!(page.read_with(&cx, |page, _| page.picked.borrow().is_empty()));
+
+        let picker = cx.debug_bounds("picker").unwrap();
+        cx.simulate_click(picker.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("up enter");
+        assert_eq!(shown(&mut cx), Some(4));
+        assert_eq!(page.read_with(&cx, |page, _| page.picked.take()), [4]);
+    }
+}

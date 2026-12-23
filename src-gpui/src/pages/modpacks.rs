@@ -35,7 +35,6 @@ use crate::{
     motion,
     pages::{
         mod_grid::HintedList,
-        mod_ui::Choice,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
         search::logic::LOADERS,
     },
@@ -44,7 +43,7 @@ use crate::{
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
     theme::{self, Tone},
-    widgets::{self, Round},
+    widgets::{self, Choice, Round},
 };
 
 mod cloud;

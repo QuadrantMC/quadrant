@@ -33,8 +33,7 @@ use crate::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
         mod_ui::{
-            self, CardPress, CardStatus, Choice, OnCardPress, mod_card, pack_label, source_label,
-            type_key,
+            self, CardPress, CardStatus, OnCardPress, mod_card, pack_label, source_label, type_key,
         },
         search::logic::{Provider, installed_in, loader_options},
     },
@@ -42,7 +41,7 @@ use crate::{
     remote_images,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Choice},
 };
 
 /// One install of one mod, the only change the install and search pages
