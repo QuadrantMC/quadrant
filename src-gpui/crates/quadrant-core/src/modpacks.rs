@@ -179,7 +179,7 @@ pub async fn get_modpacks(mc_folder: &Path, hide_free: bool) -> Result<Vec<Local
         if hide_free && pack.name() == "free" {
             continue;
         }
-        modpacks.extend(list_modpack(mc_folder, &pack).await?);
+        modpacks.extend(list_modpack(&pack).await?);
     }
     Ok(modpacks)
 }
@@ -192,13 +192,13 @@ pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalMod
     if !pack.path().is_dir() {
         return Ok(None);
     }
-    list_modpack(mc_folder, &pack).await
+    list_modpack(&pack).await
 }
 
 /// What a frontend shows of a pack. Names the manifest lacks are fetched and
 /// written back to it, so this can wait for the network: a change to a pack
 /// reads its [`PackDir`] instead.
-async fn list_modpack(mc_folder: &Path, pack: &PackDir) -> Result<Option<LocalModpack>> {
+async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     let folder = pack.path();
     // One unreadable pack must not blank the whole listing.
     let jars = match crate::mc_mod::jar_names(&folder) {
@@ -217,7 +217,7 @@ async fn list_modpack(mc_folder: &Path, pack: &PackDir) -> Result<Option<LocalMo
         version: "-".to_string(),
         mods: Vec::new(),
         mod_loader: ModLoader::Unknown,
-        is_applied: GameDir::minecraft(mc_folder).runs(pack),
+        is_applied: GameDir::minecraft(pack.mc_folder()).runs(pack),
         last_synced: 0,
         modpack_id: None,
         unknown_mods: !jars.is_empty(),
@@ -429,7 +429,7 @@ pub fn update_modpack(
     let mut pack = PackDir::open(mc_folder, modpack)?;
     log::info!("Updating modpack \"{modpack}\": {change:?}");
     if let Some(name) = change.name.filter(|name| name != modpack) {
-        pack = rename_modpack(mc_folder, prism_instances, &pack, &name)?;
+        pack = rename_modpack(&pack, prism_instances, &name)?;
     }
     pack.edit_or_create(|manifest| {
         if let Some(version) = change.version {
@@ -444,14 +444,9 @@ pub fn update_modpack(
 
 /// Renames a pack's folder and the links to it. The manifest takes the new
 /// name when it is next written.
-fn rename_modpack(
-    mc_folder: &Path,
-    prism_instances: Option<&Path>,
-    pack: &PackDir,
-    name: &str,
-) -> Result<PackDir> {
+fn rename_modpack(pack: &PackDir, prism_instances: Option<&Path>, name: &str) -> Result<PackDir> {
     validate_new_modpack_name(name)?;
-    let renamed = PackDir::at(mc_folder, name);
+    let renamed = PackDir::at(pack.mc_folder(), name);
     let (old_folder, new_folder) = (pack.path(), renamed.path());
     let lock = pack.lock()?;
     // A broken manifest can't take the new name, so it refuses the rename too.
@@ -467,7 +462,7 @@ fn rename_modpack(
     }
 
     // Asked before the rename, which leaves every link to the pack dangling.
-    let minecraft = GameDir::minecraft(mc_folder);
+    let minecraft = GameDir::minecraft(pack.mc_folder());
     let minecraft_runs_it = minecraft.runs(pack);
     let instances = prism::instances_running(prism_instances, pack);
     std::fs::rename(&old_folder, &new_folder)?;
@@ -2883,7 +2878,7 @@ mod tests {
         assert!(modpack_path(&mc_folder, "alpha").exists());
     }
 
-    /// The listing says the pack is applied, but `mods` is a real folder again.
+    /// The pack was applied, but `mods` is a real folder again.
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn renaming_or_deleting_a_pack_leaves_a_real_mods_folder_alone() {
