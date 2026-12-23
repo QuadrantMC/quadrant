@@ -483,15 +483,15 @@ impl ModInstallView {
             self.fill_locations(choices.locations, &modpacks, window, cx);
             self.pickers = Loadable::Ready(());
         } else if matches!(self.pickers, Loadable::Ready(())) {
-            let picked = self.modpack.read(cx).selected_value().cloned();
-            self.offer_modpacks(&modpacks, picked.as_ref(), window, cx);
+            self.offer_modpacks(&modpacks, window, cx);
         }
     }
 
+    /// Lists `modpacks` in their picker, which keeps the picked one while it
+    /// is among them.
     fn offer_modpacks(
         &self,
         modpacks: &[Arc<LocalModpack>],
-        picked: Option<&String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -501,9 +501,6 @@ impl ModInstallView {
                 .map(|modpack| Choice::new(pack_label(modpack), modpack.name.clone()))
                 .collect();
             select.set_items(SearchableVec::new(choices), window, cx);
-            if let Some(name) = picked {
-                select.set_selected_value(name, window, cx);
-            }
         });
     }
 
@@ -553,7 +550,11 @@ impl ModInstallView {
             select.set_items(SearchableVec::new(choices), window, cx);
             select.set_selected_value(&targets.loader, window, cx);
         });
-        self.offer_modpacks(modpacks, targets.modpack.as_ref(), window, cx);
+        self.offer_modpacks(modpacks, window, cx);
+        if let Some(name) = &targets.modpack {
+            self.modpack
+                .update(cx, |select, cx| select.set_selected_value(name, window, cx));
+        }
     }
 
     /// Offers the content locations a pack can go to. Following the target

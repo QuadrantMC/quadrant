@@ -354,10 +354,11 @@ impl SearchPage {
                 }
             }))
             .collect();
+        let target = self.filters.target.clone();
         self.target_picker.update(cx, |picker, cx| {
-            picker.set_items(SearchableVec::new(choices), window, cx)
+            picker.set_items(SearchableVec::new(choices), window, cx);
+            picker.set_selected_value(&target, window, cx);
         });
-        self.sync_pickers(window, cx);
     }
 
     /// Re-reads the "Install to" locations as the page is shown again, once
@@ -2009,6 +2010,31 @@ mod tests {
                 .advance_clock(std::time::Duration::from_millis(50));
             pick(cx).is_some()
         });
+    }
+
+    #[gpui::test]
+    fn a_changed_modpack_leaves_what_is_typed_into_a_picker(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.watch = None;
+            page.version_picker.update(cx, |picker, cx| {
+                let versions = ["1.21.1", "1.20.1"].map(|v| Choice::new(v, Some(v.to_string())));
+                picker.set_items(SearchableVec::new(versions.to_vec()), window, cx);
+                picker.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("1.20");
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| {
+                let alpha = modpack("Alpha", "1.21.1", ModLoader::Quilt);
+                packs.found(Ok(vec![alpha]), cx)
+            });
+        });
+        cx.simulate_keystrokes("down enter");
+        let picked = page.read_with(&cx, |page, _| page.filters.version.clone());
+        assert_eq!(picked.as_deref(), Some("1.20.1"));
     }
 
     /// Search with Sodium found for the modpack Alpha.
