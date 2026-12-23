@@ -768,6 +768,55 @@ async fn an_update_pulled_from_the_cloud_is_not_pushed_back() {
     assert_eq!(pushes.count(), 0);
 }
 
+/// The user can then install it from the list of cloud packs, so that has to
+/// show it.
+#[tokio::test]
+async fn an_update_that_cant_be_applied_still_refreshes_the_cloud_packs() {
+    let from_a_newer_quadrant = json!({
+        "notification_type": "modpack_sync",
+        "modpack": SyncedModpack {
+            name: PACK.to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
+                .to_string(),
+            owners: Vec::new(),
+            last_synced: SYNCED_AT + 100,
+            modpack_id: "modpack-7".to_string(),
+        },
+    });
+    // The second one names its pack only by id, and asking for it fails.
+    for message in [from_a_newer_quadrant.to_string(), "{}".to_string()] {
+        let fixture = Fixture::new();
+        *fixture.cloud.lock().unwrap() = None;
+        fixture.serve_history(
+            "access",
+            json!({
+                "notification_id": "update",
+                "user_id": "user",
+                "notification_type": "modpack_sync",
+                "resource_id": "modpack-7",
+                "message": message,
+                "created_at": "2026-12-01T00:00:00Z",
+                "created_at_unix": 1_796_083_200,
+                "read": false,
+            }),
+        );
+        let mut events = fixture.host.subscribe_events();
+
+        fixture
+            .host
+            .bootstrap_notifications(&Default::default())
+            .await
+            .unwrap();
+
+        let refresh = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|envelope| envelope.event == "refreshSyncedModpacks");
+        assert_eq!(refresh.expect("a refresh").payload, "modpack-7");
+        assert_eq!(fixture.pack(PACK).await.last_synced, SYNCED_AT * 1000);
+    }
+}
+
 /// Moving the clock to now instead would push the copy just pulled back over
 /// what another machine changes meanwhile.
 #[tokio::test]

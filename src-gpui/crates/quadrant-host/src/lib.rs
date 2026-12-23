@@ -1758,6 +1758,17 @@ impl QuadrantHost {
     }
 
     async fn handle_modpack_sync_notification(&self, notification: &Notification) -> Result<()> {
+        let applied = self.apply_synced_update(notification).await;
+        // The cloud copy is newer whatever became of the update here, and the
+        // list of cloud packs is where the user can install it.
+        self.inner.event_sink.emit(
+            REFRESH_SYNCED_MODPACKS_EVENT,
+            notification.resource_id.as_deref().unwrap_or_default(),
+        );
+        applied
+    }
+
+    async fn apply_synced_update(&self, notification: &Notification) -> Result<()> {
         let synced_modpack = self
             .resolve_synced_modpack_from_notification(notification)
             .await?;
@@ -1774,10 +1785,6 @@ impl QuadrantHost {
             self.maybe_apply_remote_modpack_update(&local_modpack, &synced_modpack)
                 .await?;
         }
-
-        self.inner
-            .event_sink
-            .emit(REFRESH_SYNCED_MODPACKS_EVENT, synced_modpack.modpack_id);
         Ok(())
     }
 
