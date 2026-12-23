@@ -1,0 +1,210 @@
+//! `--screenshot <dir>` (feature `screenshot`): renders the window's own frames
+//! to PNGs and quits. It reads gpui's scene, not the screen, so other windows
+//! never end up in the picture. The window stays hidden, so the user's clicks
+//! can't land on it while it is driven.
+
+mod account;
+mod actions;
+mod camera;
+#[cfg(windows)]
+mod hit_test;
+mod modpacks;
+mod mods;
+mod motion;
+mod samples;
+mod settings;
+mod store;
+mod title_bar;
+
+use std::{path::PathBuf, time::Duration};
+
+use anyhow::{Context as _, Result};
+use gpui::{App, Pixels, Size, px, size};
+
+use super::stage::Stage;
+use crate::app;
+use camera::Camera;
+
+pub use title_bar::watched;
+
+/// Long enough for the first host calls to answer and the page to redraw.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// Long enough for an install page's own requests and its pictures to arrive.
+const NETWORK_SETTLE: Duration = Duration::from_secs(8);
+
+/// The window most pictures show, the size a run opens it at.
+const WINDOW: Size<Pixels> = size(px(1150.), px(720.));
+
+/// A set of pictures. Each starts from the window as a run opens it, on the
+/// list of modpacks, and makes whatever else it needs, so that
+/// `QUADRANT_NATIVE_SCREENSHOT_ONLY=<name>` can take it alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scene {
+    /// The title bar and the notification panel.
+    TitleBar,
+    /// The list of modpacks, its menus and dialogs, and a pack's Details.
+    Modpacks,
+    /// Every kind of snackbar.
+    Snackbars,
+    /// Search, an install page and the update check of Current modpack.
+    Mods,
+    /// The grids that follow the window's width.
+    Widths,
+    /// A card at work beside idle ones.
+    Busy,
+    /// A pack's Details scrolled, and the list on the way back.
+    Details,
+    /// The last row of a long list, at several widths.
+    Reach,
+    /// The "Install to" picker for resource packs.
+    InstallTo,
+    Settings,
+    /// The settings that change the whole window.
+    Prefs,
+    Themes,
+    InstalledContent,
+    Account,
+    /// Quadrant Sync and Quadrant Share on the list of modpacks.
+    Cloud,
+    /// Frames from the page transitions.
+    Motion,
+    /// The title bar's update button.
+    #[cfg(feature = "updater")]
+    Updater,
+    /// The list of modpacks shown again after a setting changed.
+    Revalidate,
+}
+
+impl Scene {
+    const ALL: &[Scene] = &[
+        Scene::TitleBar,
+        Scene::Modpacks,
+        Scene::Snackbars,
+        Scene::Mods,
+        Scene::Widths,
+        Scene::Busy,
+        Scene::Details,
+        Scene::Reach,
+        Scene::InstallTo,
+        Scene::Settings,
+        Scene::Prefs,
+        Scene::Themes,
+        Scene::InstalledContent,
+        Scene::Account,
+        Scene::Cloud,
+        Scene::Motion,
+        #[cfg(feature = "updater")]
+        Scene::Updater,
+        Scene::Revalidate,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Scene::TitleBar => "title-bar",
+            Scene::Modpacks => "modpacks",
+            Scene::Snackbars => "snackbars",
+            Scene::Mods => "mods",
+            Scene::Widths => "widths",
+            Scene::Busy => "busy",
+            Scene::Details => "details",
+            Scene::Reach => "reach",
+            Scene::InstallTo => "install-to",
+            Scene::Settings => "settings",
+            Scene::Prefs => "prefs",
+            Scene::Themes => "themes",
+            Scene::InstalledContent => "installed-content",
+            Scene::Account => "account",
+            Scene::Cloud => "cloud",
+            Scene::Motion => "motion",
+            #[cfg(feature = "updater")]
+            Scene::Updater => "updater",
+            Scene::Revalidate => "revalidate",
+        }
+    }
+
+    /// The scenes to take: all of them, or the one `only` names.
+    fn picked(only: Option<&str>) -> Result<Vec<Scene>> {
+        let Some(only) = only else {
+            return Ok(Self::ALL.to_vec());
+        };
+        let scene = Self::ALL.iter().find(|scene| scene.name() == only);
+        let scene = scene.with_context(|| {
+            let names: Vec<_> = Self::ALL.iter().map(|scene| scene.name()).collect();
+            format!("no scene {only}; pick one of {}", names.join(", "))
+        })?;
+        Ok(vec![*scene])
+    }
+
+    async fn shoot(self, stage: &Stage, camera: &Camera) -> Result<()> {
+        match self {
+            Scene::TitleBar => title_bar::title_bar(stage, camera).await,
+            Scene::Modpacks => modpacks::list(stage, camera).await,
+            Scene::Snackbars => title_bar::snackbars(stage, camera).await,
+            Scene::Mods => mods::pages(stage, camera).await,
+            Scene::Widths => mods::widths(stage, camera).await,
+            Scene::Busy => mods::busy(stage, camera).await,
+            Scene::Details => modpacks::details(stage, camera).await,
+            Scene::Reach => modpacks::reach(stage, camera).await,
+            Scene::InstallTo => mods::install_to(stage, camera).await,
+            Scene::Settings => settings::page(stage, camera).await,
+            Scene::Prefs => settings::prefs(stage, camera).await,
+            Scene::Themes => settings::themes(stage, camera).await,
+            Scene::InstalledContent => mods::installed_content(stage, camera).await,
+            Scene::Account => account::page(stage, camera).await,
+            Scene::Cloud => account::cloud(stage, camera).await,
+            Scene::Motion => motion::transitions(stage, camera).await,
+            #[cfg(feature = "updater")]
+            Scene::Updater => title_bar::updater(stage, camera).await,
+            Scene::Revalidate => modpacks::revalidate(stage, camera).await,
+        }
+    }
+}
+
+/// Whether this runs in the compositor `scripts/store-screenshots.sh` starts,
+/// which shows nothing but this window. The window is visible there and only
+/// the published pictures are taken, or every picture when
+/// `QUADRANT_NATIVE_SCREENSHOT_ALL` is set (`scripts/screenshots-linux.sh`).
+fn in_private_session() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::var("WAYLAND_DISPLAY")
+            .is_ok_and(|display| display.starts_with("quadrant-shots-"))
+}
+
+/// Opens the window and renders everything into `dir`. Outside a private
+/// session the window never shows or takes focus, so the user's clicks can't
+/// reach it.
+pub fn run(dir: PathBuf, cx: &mut App) {
+    let mut options = app::window_options(cx);
+    options.show = in_private_session();
+    options.focus = options.show;
+    Stage::open("screenshot", options, cx, async move |stage| {
+        let camera = Camera::new(dir)?;
+        if in_private_session() && std::env::var_os("QUADRANT_NATIVE_SCREENSHOT_ALL").is_none() {
+            return store::published(stage, &camera).await;
+        }
+        let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
+        for scene in Scene::picked(only.as_deref())? {
+            stage.reset().await?;
+            scene
+                .shoot(stage, &camera)
+                .await
+                .with_context(|| scene.name())?;
+        }
+        Ok(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_is_picked_by_its_name() {
+        assert_eq!(Scene::picked(None).unwrap(), Scene::ALL);
+        for scene in Scene::ALL {
+            assert_eq!(Scene::picked(Some(scene.name())).unwrap(), [*scene]);
+        }
+        assert!(Scene::picked(Some("title")).is_err());
+    }
+}

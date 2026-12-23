@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Result, anyhow, bail};
 
 #[cfg(feature = "perf")]
-use crate::perf;
+use crate::harness::perf;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {

@@ -11,6 +11,8 @@ mod console;
 mod crash;
 mod deep_link;
 mod events;
+#[cfg(any(feature = "screenshot", feature = "perf"))]
+mod harness;
 mod i18n;
 mod loadable;
 mod mod_catalog;
@@ -18,15 +20,11 @@ mod motion;
 mod notifications;
 mod oauth;
 mod pages;
-#[cfg(feature = "perf")]
-mod perf;
 mod platform;
 mod prefs;
 mod remote_images;
 mod report;
 mod route;
-#[cfg(feature = "screenshot")]
-mod screenshot;
 mod session;
 mod snackbar;
 mod startup;
@@ -308,11 +306,11 @@ fn main() -> ExitCode {
             run(app, services, |cx| desktop.start(cx));
         }
         #[cfg(feature = "screenshot")]
-        Mode::Screenshot(dir) => run(app, services, |cx| screenshot::run(dir, cx)),
+        Mode::Screenshot(dir) => run(app, services, |cx| harness::screenshot::run(dir, cx)),
         #[cfg(not(feature = "screenshot"))]
         Mode::Screenshot(_) => unreachable!("only screenshot builds take --screenshot"),
         #[cfg(feature = "perf")]
-        Mode::Perf(plan) => run(app, services, |cx| perf::run(plan, cx)),
+        Mode::Perf(plan) => run(app, services, |cx| harness::perf::run(plan, cx)),
     }
     ExitCode::SUCCESS
 }

@@ -34,6 +34,9 @@ use crate::{
     theme::{self, Tone},
 };
 
+#[cfg(feature = "screenshot")]
+mod preview;
+
 /// How long an armed delete waits for its confirming click.
 const ARM_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -581,35 +584,6 @@ impl InstalledContentPage {
                 self.open_sections.remove(index);
             }
             None => self.open_sections.push(section),
-        }
-        cx.notify();
-    }
-
-    /// Opens every section and ticks the first file, so a screenshot shows
-    /// the rows and the selection bar.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_selection(&mut self, cx: &mut Context<Self>) {
-        let Loadable::Ready(locations) = &self.locations else {
-            return;
-        };
-        for location in locations {
-            for section in &location.sections {
-                let section_ref = SectionRef {
-                    location: location.id.clone(),
-                    mod_type: section.mod_type,
-                };
-                if let Some(file) = section.files.first()
-                    && self.selection.is_empty()
-                {
-                    self.selection.push(SelectedFile {
-                        section: section_ref.clone(),
-                        file_name: file.file_name.clone(),
-                    });
-                }
-                if !self.open_sections.contains(&section_ref) {
-                    self.open_sections.push(section_ref);
-                }
-            }
         }
         cx.notify();
     }

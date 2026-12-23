@@ -511,6 +511,17 @@ impl ModpacksPage {
             .child(details)
     }
 
+    /// Opens or closes the Quadrant Sync panel of the pack with `modpack_id`.
+    pub fn toggle_panel(&mut self, modpack_id: &str, cx: &mut Context<Self>) {
+        match self.open_panels.iter().position(|id| id == modpack_id) {
+            Some(index) => {
+                self.open_panels.remove(index);
+            }
+            None => self.open_panels.push(modpack_id.to_string()),
+        }
+        cx.notify();
+    }
+
     /// The folding Quadrant Sync panel of a card: members, kicking, inviting,
     /// deleting the cloud copy, and for an installed pack a force pull.
     pub(super) fn render_sync_panel(
@@ -532,15 +543,7 @@ impl ModpacksPage {
             .cursor_pointer()
             .on_click(cx.listener({
                 let id = id.clone();
-                move |this, _, _, cx| {
-                    match this.open_panels.iter().position(|each| *each == id) {
-                        Some(index) => {
-                            this.open_panels.remove(index);
-                        }
-                        None => this.open_panels.push(id.clone()),
-                    }
-                    cx.notify();
-                }
+                move |this, _, _, cx| this.toggle_panel(&id, cx)
             }))
             .child(
                 div()
@@ -754,7 +757,7 @@ impl ModpacksPage {
     }
 
     /// The desktop app's question when the cloud copy is newer than this one.
-    pub(super) fn confirm_sync_anyway(
+    pub fn confirm_sync_anyway(
         &mut self,
         modpack: LocalModpack,
         window: &mut Window,

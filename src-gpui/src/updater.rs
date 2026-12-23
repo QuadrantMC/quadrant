@@ -390,12 +390,6 @@ impl Updater {
         });
         cx.set_global(GlobalUpdater(updater));
     }
-
-    /// A ready release, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn preview_update(version: &str) -> Arc<Update> {
-        Arc::new(Update::preview(version))
-    }
 }
 
 /// Checks against Quadrant's update server for this copy.

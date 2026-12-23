@@ -10,7 +10,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
-mod search;
+pub mod search;
 mod settings;
 
 pub use account::AccountPage;
@@ -18,8 +18,6 @@ pub use current_modpack::CurrentModpackPage;
 pub use installed_content::InstalledContentPage;
 pub use modpacks::{ModpacksPage, parse_share_code};
 pub use search::SearchPage;
-#[cfg(feature = "screenshot")]
-pub use search::logic::ContentType;
 pub use settings::SettingsPage;
 
 use crate::route::Route;

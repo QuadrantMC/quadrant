@@ -738,13 +738,6 @@ impl ModpackView {
         &self.modpack
     }
 
-    /// Scrolls the mods down by `distance`, for screenshots.
-    #[cfg(feature = "screenshot")]
-    pub fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
-        self.list.state().scroll_by(distance);
-        cx.notify();
-    }
-
     /// Plays the cards' entrance again, as the desktop app's cards mount
     /// again each time their page is shown.
     pub fn replay_entrance(&mut self, cx: &mut Context<Self>) {

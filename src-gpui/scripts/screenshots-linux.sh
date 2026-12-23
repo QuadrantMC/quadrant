@@ -3,6 +3,7 @@
 # over made-up folders (what scripts/sandbox.ps1 writes), so nothing of the
 # user's is read, changed or shown. Needs bubblewrap, KWin and Spectacle.
 # Usage: scripts/screenshots-linux.sh <output folder>
+# QUADRANT_NATIVE_SCREENSHOT_ONLY=<scene> takes only that scene's pictures.
 set -euo pipefail
 mkdir -p "$1"
 out=$(realpath "$1")
@@ -50,6 +51,7 @@ bwrap --dev-bind / / --tmpfs /home --bind "$root/home" /home/alex --ro-bind "$so
   --die-with-parent --unshare-pid --proc /proc --clearenv --setenv PATH "$PATH" --setenv HOME /home/alex \
   --setenv USER alex --setenv LANG en_US.UTF-8 --setenv LC_ALL en_US.UTF-8 --setenv TZ UTC \
   --setenv XDG_RUNTIME_DIR "/run/user/$UID" --setenv KWIN_SCREENSHOT_NO_PERMISSION_CHECKS 1 --setenv QUADRANT_NATIVE_SCREENSHOT_ALL 1 --chdir /mnt \
+  ${QUADRANT_NATIVE_SCREENSHOT_ONLY:+--setenv QUADRANT_NATIVE_SCREENSHOT_ONLY "$QUADRANT_NATIVE_SCREENSHOT_ONLY"} \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "$session" >"$root/log" 2>&1 || { tail -40 "$root/log"; cp -r "$root"/out/. "$out"; exit 1; }
 grep -iE "panick|error|failed" "$root/log" | head -20 || true
 cp -r "$root"/out/. "$out"; find "$out" -name '*.png' | wc -l

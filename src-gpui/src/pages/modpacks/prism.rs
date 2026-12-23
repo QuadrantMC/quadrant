@@ -346,17 +346,6 @@ fn muted(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
-#[cfg(feature = "screenshot")]
-impl super::ModpacksPage {
-    /// Opens `modpack`'s Prism Launcher menu, as a click on its button does,
-    /// or closes the open one.
-    pub fn preview_prism_menu(&mut self, modpack: Option<&str>, cx: &mut Context<Self>) {
-        let modpack = modpack.map(str::to_string);
-        self.prism
-            .update(cx, |menus, cx| menus.set_open(modpack, cx));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

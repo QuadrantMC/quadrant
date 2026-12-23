@@ -165,33 +165,6 @@ pub struct QuadrantApp {
     /// Whether the window opened with the OS title bar. Outside Linux it
     /// keeps what it opened with.
     native_decorations: bool,
-    /// Where the title bar's parts were laid out in the last frame.
-    #[cfg(feature = "screenshot")]
-    title_bar_layout: std::rc::Rc<std::cell::RefCell<TitleBarLayout>>,
-}
-
-/// The title bar's parts as the last frame laid them out, for screenshot
-/// mode's check that the window controls take clicks and the rest drags.
-#[cfg(feature = "screenshot")]
-#[derive(Clone, Debug, Default)]
-pub struct TitleBarLayout {
-    /// The title pill and the cluster on the right.
-    pub bar: Vec<gpui::Bounds<gpui::Pixels>>,
-    /// The window controls' rounded container.
-    pub controls: Option<gpui::Bounds<gpui::Pixels>>,
-    /// The buttons in it: the bell, then minimize and close.
-    pub buttons: Vec<gpui::Bounds<gpui::Pixels>>,
-}
-
-/// Which of the title bar's rows `record_layout` notes.
-#[derive(Clone, Copy)]
-enum LayoutSlot {
-    /// The title pill and the cluster on the right.
-    Bar,
-    /// The update button, if any, and the window controls' container.
-    Cluster,
-    /// The window controls.
-    Controls,
 }
 
 /// A page's entrance animation, after the desktop app's page `motion.div`s.
@@ -226,15 +199,7 @@ impl QuadrantApp {
             snackbar: snackbar::view(cx),
             entrance: Entrance { id: 0, first: true },
             native_decorations: Prefs::global(cx).native_decorations,
-            #[cfg(feature = "screenshot")]
-            title_bar_layout: Default::default(),
         }
-    }
-
-    /// The title bar's parts as the last frame laid them out.
-    #[cfg(feature = "screenshot")]
-    pub fn title_bar_layout(&self) -> TitleBarLayout {
-        self.title_bar_layout.borrow().clone()
     }
 
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -344,25 +309,6 @@ impl QuadrantApp {
         self.pages.clear();
     }
 
-    /// Notes where `div`'s children were laid out, in screenshot builds.
-    #[cfg(feature = "screenshot")]
-    fn record_layout(&self, div: gpui::Div, slot: LayoutSlot) -> gpui::Div {
-        let layout = self.title_bar_layout.clone();
-        div.on_children_prepainted(move |bounds, _, _| {
-            let mut layout = layout.borrow_mut();
-            match slot {
-                LayoutSlot::Bar => layout.bar = bounds,
-                LayoutSlot::Cluster => layout.controls = bounds.last().copied(),
-                LayoutSlot::Controls => layout.buttons = bounds,
-            }
-        })
-    }
-
-    #[cfg(not(feature = "screenshot"))]
-    fn record_layout(&self, div: gpui::Div, _: LayoutSlot) -> gpui::Div {
-        div
-    }
-
     /// The open page, entering from below as it fades in.
     fn render_page(&self, page: AnyView) -> impl IntoElement {
         motion::entering(
@@ -451,7 +397,7 @@ impl QuadrantApp {
         let title = page
             .title(cx)
             .unwrap_or_else(|| self.history.current().label());
-        self.record_layout(h_flex(), LayoutSlot::Bar)
+        watched(h_flex(), "bar")
             .id("title-bar")
             .w_full()
             .min_w_0()
@@ -488,7 +434,7 @@ impl QuadrantApp {
             })
             .child(theme::title_pill(title))
             .child(
-                self.record_layout(h_flex(), LayoutSlot::Cluster)
+                watched(h_flex(), "cluster")
                     .flex_shrink_0()
                     .gap_4()
                     .children(update_button(cx).map(|button| clickable(div().child(button))))
@@ -497,7 +443,7 @@ impl QuadrantApp {
     }
 
     fn render_window_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        clickable(self.record_layout(h_flex(), LayoutSlot::Controls))
+        clickable(watched(h_flex(), "controls"))
             .p_2()
             .gap_2()
             .children(notifications::view(cx))
@@ -533,6 +479,16 @@ fn clickable(element: gpui::Div) -> gpui::Div {
     element.occlude()
 }
 
+/// Lets screenshot mode see where `row`, a row of the title bar, puts its
+/// parts, so it can check on Windows that they take clicks and the rest drags.
+fn watched(row: gpui::Div, name: &'static str) -> gpui::Div {
+    #[cfg(feature = "screenshot")]
+    let row = crate::harness::screenshot::watched(row, name);
+    #[cfg(not(feature = "screenshot"))]
+    let _ = name;
+    row
+}
+
 /// The self-updater's button, while it has something to show.
 fn update_button(cx: &App) -> Option<AnyElement> {
     #[cfg(feature = "updater")]
@@ -547,7 +503,7 @@ fn update_button(cx: &App) -> Option<AnyElement> {
 impl Render for QuadrantApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "perf")]
-        crate::perf::frame_drawn();
+        crate::harness::perf::frame_drawn();
         let page = self.page(self.history.current(), window, cx);
         let root = h_flex()
             .id("quadrant")
@@ -583,7 +539,7 @@ impl Render for QuadrantApp {
             .child(self.snackbar.clone())
             .child(Self::zoom_wheel());
         #[cfg(feature = "perf")]
-        let root = root.child(crate::perf::paint_marker());
+        let root = root.child(crate::harness::perf::paint_marker());
         root
     }
 }
