@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, Once, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -69,11 +69,7 @@ pub(crate) struct Fixture {
 impl Fixture {
     /// A signed-in host that syncs automatically, with one synced pack.
     pub(crate) fn new() -> Self {
-        static MEMORY_KEYRING: Once = Once::new();
-        MEMORY_KEYRING.call_once(|| {
-            keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
-            *crate::KEYRING_STORE_READY.lock().unwrap() = true;
-        });
+        crate::keyring::use_memory();
         let server = MockServer::start();
         let api = ApiBase::set(&server.base_url());
         let dir = tempfile::tempdir().unwrap();
@@ -115,9 +111,7 @@ impl Fixture {
 
     /// The keyring entries, which every Quadrant process shares.
     pub(crate) fn secrets(&self) -> KeyringSecretStore {
-        KeyringSecretStore {
-            service_name: self.host.options().keyring_service_name.clone(),
-        }
+        KeyringSecretStore::new(self.host.options().keyring_service_name.clone())
     }
 
     fn store_tokens(&self, access_token: &str) {

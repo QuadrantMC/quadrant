@@ -14,6 +14,8 @@ use std::{
 mod account_tests;
 pub mod app_paths;
 mod config_store;
+mod events;
+mod keyring;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
@@ -21,7 +23,6 @@ pub mod updates;
 
 use anyhow::anyhow;
 use futures::StreamExt;
-use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
     Result,
     account::{
@@ -54,7 +55,7 @@ use quadrant_core::{
         replaced_by_install, review_incoming_mods, set_modpack_sync_date, update_modpack,
     },
     pack_dir::PackDir,
-    ports::{EventSink, SecretStore, SettingsStore},
+    ports::{EventSink, SettingsStore},
     prism::{self, PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
@@ -71,9 +72,12 @@ use tokio_tungstenite::{
 use url::Url;
 use uuid::Uuid;
 
+pub use keyring::KeyringSecretStore;
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;
+use events::Events;
+use keyring::Account;
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
@@ -101,10 +105,6 @@ const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
 const MODPACK_SYNC_NOTIFICATION_TYPE: &str = "modpack_sync";
 const MODPACK_MEMBERSHIP_NOTIFICATION_TYPE: &str = "modpack_membership";
 static LOGGER_INIT: Once = Once::new();
-/// Only success is remembered: the Secret Service can come up after an app
-/// that starts with the session, and a later call should find it.
-static KEYRING_STORE_READY: Mutex<bool> = Mutex::new(false);
-
 #[derive(Debug, Clone)]
 pub struct QuadrantHostOptions {
     pub data_dir: PathBuf,
@@ -151,7 +151,7 @@ pub struct QuadrantHost {
 struct QuadrantHostInner {
     options: QuadrantHostOptions,
     config_store: ConfigStore,
-    account: AccountClient<KeyringSecretStore>,
+    account: Account,
     events: Events,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
@@ -192,103 +192,6 @@ impl Session {
     }
 }
 
-/// Keeps an account's tokens in the system's keyring.
-pub struct KeyringSecretStore {
-    service_name: String,
-}
-
-impl SecretStore for KeyringSecretStore {
-    fn get_secret(&self, key: &str) -> Result<Option<String>> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        map_keyring_secret_result(entry.get_password())
-    }
-
-    fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        entry.set_password(value)?;
-        Ok(())
-    }
-
-    fn delete_secret(&self, key: &str) -> Result<()> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-fn ensure_keyring_store() -> Result<()> {
-    ensure_initialized(&KEYRING_STORE_READY, init_keyring_store)
-}
-
-fn ensure_initialized<E: std::fmt::Display>(
-    ready: &Mutex<bool>,
-    init: impl FnOnce() -> std::result::Result<(), E>,
-) -> Result<()> {
-    let mut ready = ready.lock().unwrap_or_else(PoisonError::into_inner);
-    if !*ready {
-        init().map_err(|error| anyhow!("failed to initialize keyring store: {error}"))?;
-        *ready = true;
-    }
-    Ok(())
-}
-
-fn init_keyring_store() -> std::result::Result<(), KeyringError> {
-    #[cfg(target_os = "windows")]
-    {
-        set_default_store(windows_native_keyring_store::Store::new()?);
-        return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        set_default_store(apple_native_keyring_store::keychain::Store::new()?);
-        return Ok(());
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        set_default_store(dbus_secret_service_keyring_store::Store::new()?);
-        return Ok(());
-    }
-
-    #[allow(unreachable_code)]
-    Err(KeyringError::NotSupportedByStore(
-        "no production keyring store is configured for this platform".to_string(),
-    ))
-}
-
-fn map_keyring_secret_result(
-    result: std::result::Result<String, KeyringError>,
-) -> Result<Option<String>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(KeyringError::NoEntry) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Hands every event to whoever listens at the moment.
-#[derive(Clone)]
-struct Events(broadcast::Sender<HostEvent>);
-
-impl Events {
-    fn new() -> Self {
-        Self(broadcast::Sender::new(256))
-    }
-}
-
-impl EventSink for Events {
-    fn publish(&self, event: HostEvent) {
-        // It fails only while nobody listens.
-        let _ = self.0.send(event);
-    }
-}
-
 impl QuadrantHost {
     pub fn new(options: QuadrantHostOptions) -> Result<Self> {
         LOGGER_INIT.call_once(|| {
@@ -312,9 +215,7 @@ impl QuadrantHost {
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 account: AccountClient::new(
-                    KeyringSecretStore {
-                        service_name: options.keyring_service_name.clone(),
-                    },
+                    KeyringSecretStore::new(options.keyring_service_name.clone()),
                     AppCredentials {
                         user_agent: options.user_agent.clone(),
                         client_id: options.oauth_client_id.clone(),
@@ -346,16 +247,11 @@ impl QuadrantHost {
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
-        self.inner.events.0.subscribe()
+        self.inner.events.subscribe()
     }
 
     fn publish(&self, event: HostEvent) {
         self.inner.events.publish(event);
-    }
-
-    /// Tells the frontends to list one cloud modpack again, or all of them.
-    fn synced_modpacks_changed(&self, modpack_id: Option<String>) {
-        self.publish(HostEvent::SyncedModpacksChanged { modpack_id });
     }
 
     /// Starts watching notifications and keeping the settings synced and the
@@ -959,7 +855,9 @@ impl QuadrantHost {
             submission.modpack_id.as_deref(),
         )?;
 
-        self.synced_modpacks_changed(submission.modpack_id);
+        self.inner
+            .events
+            .synced_modpacks_changed(submission.modpack_id);
         Ok(())
     }
 
@@ -1155,7 +1053,7 @@ impl QuadrantHost {
             // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {
                 log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
-                self.synced_modpacks_changed(Some(modpack_id));
+                self.inner.events.synced_modpacks_changed(Some(modpack_id));
                 Ok(())
             }
             result => result,
@@ -1316,7 +1214,7 @@ impl QuadrantHost {
         }
 
         for modpack_id in merge_outcome.membership_modpack_ids {
-            self.synced_modpacks_changed(Some(modpack_id));
+            self.inner.events.synced_modpacks_changed(Some(modpack_id));
         }
 
         for notification in merge_outcome.modpack_sync_notifications {
@@ -1414,7 +1312,7 @@ impl QuadrantHost {
                 if is_modpack_membership_notification(&notification)
                     && let Some(modpack_id) = notification.resource_id
                 {
-                    self.synced_modpacks_changed(Some(modpack_id));
+                    self.inner.events.synced_modpacks_changed(Some(modpack_id));
                 }
             }
             NotificationWsFrame::ReplayComplete { truncated, .. } => {
@@ -1478,7 +1376,9 @@ impl QuadrantHost {
         let applied = self.apply_synced_update(notification).await;
         // The cloud copy is newer whatever became of the update here, and the
         // list of cloud packs is where the user can install it.
-        self.synced_modpacks_changed(notification.resource_id.clone());
+        self.inner
+            .events
+            .synced_modpacks_changed(notification.resource_id.clone());
         applied
     }
 
@@ -1959,25 +1859,6 @@ mod tests {
         path::{Path, PathBuf},
     };
     use tempfile::tempdir;
-
-    #[test]
-    fn keyring_initialization_is_retried_until_it_succeeds() {
-        let ready = std::sync::Mutex::new(false);
-        let mut calls = 0;
-        let mut init = |succeed: bool| {
-            calls += 1;
-            if succeed {
-                Ok(())
-            } else {
-                Err("no secret service")
-            }
-        };
-
-        assert!(super::ensure_initialized(&ready, || init(false)).is_err());
-        assert!(super::ensure_initialized(&ready, || init(true)).is_ok());
-        assert!(super::ensure_initialized(&ready, || init(false)).is_ok());
-        assert_eq!(calls, 2);
-    }
 
     #[test]
     fn failed_token_refreshes_back_off() {
