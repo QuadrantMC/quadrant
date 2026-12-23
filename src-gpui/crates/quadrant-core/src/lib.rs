@@ -19,6 +19,8 @@
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
+//! - [`search`]: which providers a search asks and how their results are ordered
+//! - [`install_target`]: the modpack, game version and loader a mod is installed for
 //! - [`account`]: account, sync, share, and settings-sync logic
 //! - [`rss`]: Quadrant news feed fetching
 //! - [`telemetry`]: telemetry payload construction and submission
