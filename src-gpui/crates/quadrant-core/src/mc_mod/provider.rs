@@ -195,7 +195,7 @@ impl Provider {
                 let section = match mod_type {
                     ModType::Mod => "mc-mods",
                     ModType::ResourcePack => "texture-packs",
-                    ModType::ShaderPack => "customization",
+                    ModType::ShaderPack => "shaders",
                     ModType::Modpack => "modpacks",
                     ModType::DataPack => "data-packs",
                     ModType::Unknown => "",
@@ -243,7 +243,7 @@ mod tests {
             ),
             (
                 ModType::ShaderPack,
-                "https://curseforge.com/minecraft/customization/jei",
+                "https://curseforge.com/minecraft/shaders/jei",
             ),
             (
                 ModType::Modpack,
