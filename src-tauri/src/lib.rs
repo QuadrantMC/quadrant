@@ -272,8 +272,9 @@ pub async fn run(launch: Launch) {
                 loop {
                     match host_events.recv().await {
                         Ok(event) => {
-                            let (name, payload) = events::wire(event);
-                            let _ = app_handle.emit(name, payload);
+                            if let Some((name, payload)) = events::wire(event) {
+                                let _ = app_handle.emit(name, payload);
+                            }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                             log::warn!("Dropped {skipped} host events while forwarding to Tauri");

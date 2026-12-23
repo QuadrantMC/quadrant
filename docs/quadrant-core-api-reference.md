@@ -94,7 +94,7 @@ Nothing in the crate uses this trait. Only the Tauri app implements it, and it g
 - `SettingChanged(String)`, with the key
 - `ModpackSyncWarning(ModpackSyncWarning)`
 
-`quadrant-host` publishes the rest on its own: `ModpackShared`, `NotificationsChanged`, `AccountChanged` and `SyncedModpacksChanged { modpack_id }`, which has no id when any modpack may have changed.
+`quadrant-host` publishes the rest on its own: `ModpackPushFailed { modpack }`, `ModpackShared`, `NotificationsChanged`, `AccountChanged` and `SyncedModpacksChanged { modpack_id }`, which has no id when any modpack may have changed.
 
 ### `ModProgress`
 

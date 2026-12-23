@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
 use quadrant_core::events::{HostEvent, ModpackSyncWarning, Progress};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -26,6 +26,10 @@ pub struct SettingsChanged;
 
 /// How long no other setting has to change before [`SettingsChanged`].
 const SETTLE: Duration = Duration::from_millis(50);
+
+/// How long the snackbar of a change stays up before the one about its push
+/// takes its place. The push fails just before the change reports its success.
+const AFTER_THE_CHANGE: Duration = Duration::from_secs(2);
 
 impl EventEmitter<HostEvent> for HostEvents {}
 impl EventEmitter<SettingsChanged> for HostEvents {}
@@ -83,6 +87,14 @@ fn show(event: &HostEvent, cx: &mut App) {
         HostEvent::ModpackSyncWarning(warning) => {
             snackbar::present(cx, sync_warning_snack(warning))
         }
+        HostEvent::ModpackPushFailed { modpack } => {
+            let text = t_with("modpackPushFailed", &[("name", modpack)]);
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(AFTER_THE_CHANGE).await;
+                cx.update(|cx| snackbar::present(cx, warning_snack(text)));
+            })
+            .detach();
+        }
         HostEvent::ModpackShared(shared) => {
             let uses_left = shared.uses_left.to_string();
             let text = t_with("copiedToClipboard", &[("amount", &uses_left)]);
@@ -128,6 +140,10 @@ fn sync_warning_snack(warning: &ModpackSyncWarning) -> Snack {
     } else {
         t_with("modpackSyncNeedsReview", &[name])
     };
+    warning_snack(text)
+}
+
+fn warning_snack(text: SharedString) -> Snack {
     Snack {
         kind: SnackbarKind::Warning,
         message: Message::Text(text),
@@ -218,6 +234,29 @@ mod tests {
         assert_eq!(
             cx.update(|_, cx| snackbar::text(cx)).as_deref(),
             Some("Copied to clipboard, 9 uses left")
+        );
+    }
+
+    #[gpui::test]
+    fn a_failed_push_is_shown_after_the_change_it_carried(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let modpack = "Alpha".to_string();
+        report(HostEvent::ModpackPushFailed { modpack }, &mut cx);
+        cx.update(|_, cx| snackbar::show(cx, SnackbarKind::Success, "Installed"));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| snackbar::text(cx)).as_deref(),
+            Some("Installed")
+        );
+
+        cx.executor().advance_clock(AFTER_THE_CHANGE);
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| snackbar::text(cx)).as_deref(),
+            Some(
+                "Quadrant couldn't sync the changes to Alpha. They will be sent with its next change."
+            )
         );
     }
 

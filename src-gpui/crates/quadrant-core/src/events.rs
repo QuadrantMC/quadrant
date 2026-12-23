@@ -92,6 +92,12 @@ pub enum HostEvent {
     /// Settings sync stored another value for the setting with this key.
     SettingChanged(String),
     ModpackSyncWarning(ModpackSyncWarning),
+    /// The latest change to a synced modpack couldn't be pushed. The push of
+    /// its next change carries this one too. Published once until a push of
+    /// the modpack goes through.
+    ModpackPushFailed {
+        modpack: String,
+    },
     ModpackShared(QuadrantShareSubmissionResponse),
     /// The account's notifications, all as they are now.
     NotificationsChanged(Vec<Notification>),

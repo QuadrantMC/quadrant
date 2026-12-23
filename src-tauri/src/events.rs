@@ -3,8 +3,9 @@
 use quadrant_core::events::{HostEvent, ModStage};
 use serde_json::{Value, json};
 
-pub fn wire(event: HostEvent) -> (&'static str, Value) {
-    match event {
+/// `None` for an event the React code doesn't know.
+pub fn wire(event: HostEvent) -> Option<(&'static str, Value)> {
+    let message = match event {
         HostEvent::ModProgress(install) => (
             match install.stage {
                 ModStage::Download => "modDownloadProgress",
@@ -30,7 +31,9 @@ pub fn wire(event: HostEvent) -> (&'static str, Value) {
             "refreshSyncedModpacks",
             json!(modpack_id.unwrap_or_default()),
         ),
-    }
+        HostEvent::ModpackPushFailed { .. } => return None,
+    };
+    Some(message)
 }
 
 #[cfg(test)]
@@ -45,7 +48,7 @@ mod tests {
     /// The payload as text, so that a whole number and a fraction differ.
     #[track_caller]
     fn assert_wire(event: HostEvent, name: &str, payload: &str) {
-        let (sent_name, sent) = wire(event);
+        let (sent_name, sent) = wire(event).unwrap();
         assert_eq!((sent_name, sent.to_string().as_str()), (name, payload));
     }
 
@@ -112,7 +115,7 @@ mod tests {
             unverified_mods: vec!["Sodium".to_string(), "Lithium".to_string()],
             uploaded_mods: vec!["Shared.jar".to_string()],
         });
-        let (name, payload) = wire(warning);
+        let (name, payload) = wire(warning).unwrap();
         assert_eq!(name, "modpackSyncWarning");
         assert_eq!(
             payload,
@@ -151,7 +154,7 @@ mod tests {
             created_at_unix: 1_796_083_200,
             read: false,
         };
-        let (name, payload) = wire(HostEvent::NotificationsChanged(vec![notification]));
+        let (name, payload) = wire(HostEvent::NotificationsChanged(vec![notification])).unwrap();
         assert_eq!(name, "refreshNotifications");
         assert_eq!(
             payload,
@@ -189,5 +192,11 @@ mod tests {
             r#""modpack-7""#,
         );
         assert_wire(changed(None), "refreshSyncedModpacks", r#""""#);
+    }
+
+    #[test]
+    fn a_failed_push_is_not_sent() {
+        let modpack = "Alpha".to_string();
+        assert_eq!(wire(HostEvent::ModpackPushFailed { modpack }), None);
     }
 }

@@ -1,9 +1,9 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Once,
+        Arc, Mutex, MutexGuard, Once, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -166,6 +166,8 @@ struct QuadrantHostInner {
     /// Up to which of those changes each modpack's last automatic push went.
     /// Locked for the whole push, so there is only ever one.
     pushed_changes: AsyncMutex<HashMap<String, u64>>,
+    /// The modpacks whose failed push was reported and that weren't pushed since.
+    reported_unpushed: Mutex<HashSet<String>>,
 }
 
 /// The background work for whoever is signed in and the notifications it has
@@ -226,7 +228,7 @@ impl JsonFileStore {
         Ok(store)
     }
 
-    fn lock_cached(&self) -> Result<std::sync::MutexGuard<'_, CachedValues>> {
+    fn lock_cached(&self) -> Result<MutexGuard<'_, CachedValues>> {
         self.cached
             .lock()
             .map_err(|_| anyhow::Error::from(quadrant_core::error::ErrorCode::Busy))
@@ -392,9 +394,7 @@ fn ensure_initialized<E: std::fmt::Display>(
     ready: &Mutex<bool>,
     init: impl FnOnce() -> std::result::Result<(), E>,
 ) -> Result<()> {
-    let mut ready = ready
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ready = ready.lock().unwrap_or_else(PoisonError::into_inner);
     if !*ready {
         init().map_err(|error| anyhow!("failed to initialize keyring store: {error}"))?;
         *ready = true;
@@ -492,6 +492,7 @@ impl QuadrantHost {
                 session: AsyncMutex::default(),
                 modpack_changes: AtomicU64::new(0),
                 pushed_changes: AsyncMutex::default(),
+                reported_unpushed: Mutex::default(),
                 config_store,
                 options,
             }),
@@ -1136,6 +1137,7 @@ impl QuadrantHost {
             .account()
             .sync_modpack(&modpack, overwrite, &self.inner.connection_id)
             .await?;
+        self.reported_unpushed().remove(&modpack.name);
 
         self.persist_sync_metadata(
             &modpack.name,
@@ -1270,8 +1272,9 @@ impl QuadrantHost {
 
     /// Pushes a modpack that was just changed here, if it is a synced one and
     /// `autoQuadrantSync` is on. The change is on disk by now and stands
-    /// whatever happens to the push, so a failure is only logged. Only a push
-    /// the user asks for may put a modpack in the cloud that isn't there.
+    /// whatever happens to the push, so a failure is an event and not an error.
+    /// Only a push the user asks for may put a modpack in the cloud that isn't
+    /// there.
     ///
     /// A push carries the whole modpack. Changes made while one is running
     /// wait for it, and the next push then takes all of them.
@@ -1291,9 +1294,24 @@ impl QuadrantHost {
             Err(error) if is_modpack_missing(&error) => {
                 log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
             }
-            Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
-            Ok(()) => {}
+            Err(error) => {
+                log::error!("Failed to sync \"{modpack_name}\": {error:#}");
+                let modpack = modpack_name.to_string();
+                if self.reported_unpushed().insert(modpack.clone()) {
+                    self.publish(HostEvent::ModpackPushFailed { modpack });
+                }
+            }
+            Ok(()) => {
+                self.reported_unpushed().remove(modpack_name);
+            }
         }
+    }
+
+    fn reported_unpushed(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.inner
+            .reported_unpushed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {

@@ -258,6 +258,7 @@
   "reviewInstallAnyway": "Yine de kur",
   "modpackSyncNeedsReview": "{{name}} güncellemesi için incelemeniz gerekiyor",
   "modpackSyncUnverified": "{{name}} güncellendi, ancak Quadrant dosyalarından {{amount}} tanesini doğrulayamadı.",
+  "modpackPushFailed": "Quadrant, {{name}} üzerindeki değişiklikleri eşitleyemedi. Bir sonraki değişiklikle birlikte gönderilecekler.",
   "modpackUnreadable": "Quadrant bu modpack'in modConfigV2.json dosyasını okuyamıyor ({{error}}). Bu modpack'i değiştirmeden veya senkronize etmeden önce dosyayı düzeltin ya da modpack'i kaldırın.",
   "searchModsInModpack": "Bu modpack'teki modları ara…",
   "clearSearch": "Aramayı temizle",

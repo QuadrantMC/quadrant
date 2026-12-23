@@ -688,6 +688,40 @@ async fn a_change_stands_when_its_push_fails() {
     let pack = fixture.pack(PACK).await;
     let ids: Vec<_> = pack.mods.iter().map(|installed| &installed.id).collect();
     assert_eq!(ids, ["conflicting", "signed-out"]);
+    // The user is told of the server's failure alone.
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+}
+
+#[tokio::test]
+async fn a_failing_push_is_reported_once_until_a_push_goes_through() {
+    let fixture = Fixture::new();
+    let mut events = fixture.host.subscribe_events();
+    let change = async |id: &str| {
+        let added = named_mod(id);
+        fixture.host.register_mod(added, PACK.to_string()).await
+    };
+    let pushes = fixture.accept_pushes();
+    let away = || fixture.cloud.lock().unwrap().take();
+    let reachable = away();
+
+    change("first").await.unwrap();
+    change("second").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+
+    let by_hand = fixture.pack(PACK).await;
+    fixture.host.sync_modpack(by_hand, false).await.unwrap();
+    change("third").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+
+    *fixture.cloud.lock().unwrap() = reachable;
+    change("fourth").await.unwrap();
+    assert_eq!(
+        pushes.last_mods(),
+        ["first", "fourth", "kept", "second", "third"]
+    );
+    away();
+    change("fifth").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
 }
 
 #[tokio::test]
@@ -842,6 +876,16 @@ fn lists_the_cloud_pack_again(events: &mut broadcast::Receiver<HostEvent>) -> bo
         modpack_id: Some("modpack-7".to_string()),
     };
     std::iter::from_fn(|| events.try_recv().ok()).any(|event| event == changed)
+}
+
+/// The modpacks whose failed push was reported so far.
+fn failed_pushes(events: &mut broadcast::Receiver<HostEvent>) -> Vec<String> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            HostEvent::ModpackPushFailed { modpack } => Some(modpack),
+            _ => None,
+        })
+        .collect()
 }
 
 async fn next_event(

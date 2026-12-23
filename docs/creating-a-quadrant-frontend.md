@@ -254,6 +254,7 @@ Your frontend needs to respond to:
 - `ExportProgress`
 - `SettingChanged`
 - `ModpackSyncWarning`
+- `ModpackPushFailed`
 - `ModpackShared`
 - `NotificationsChanged`
 - `AccountChanged`
