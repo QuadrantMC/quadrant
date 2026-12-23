@@ -1,6 +1,6 @@
 //! Quadrant Sync and Quadrant Share on the Apply page, after the desktop app's
-//! `mergeModpacks`, `syncDates`, `SyncedModpack`, `CloudMembersPanel` and the
-//! share code banner. All of it needs a signed-in Quadrant ID.
+//! `SyncedModpack`, `CloudMembersPanel` and the share code banner. All of it
+//! needs a signed-in Quadrant ID.
 
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
