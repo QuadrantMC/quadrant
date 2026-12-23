@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
+    error::ErrorCode,
     models::{ModLoader, ModSource},
     ports::{EventSink, SettingsStore},
 };
@@ -226,7 +227,7 @@ fn mod_from_project(res_json: &serde_json::Value, args: GetModArgs) -> Result<Mo
         "mod" => ModType::Mod,
         "resourcepack" => ModType::ResourcePack,
         "shader" => ModType::ShaderPack,
-        _ => return Err(anyhow::anyhow!("Unsupported Mod Type")),
+        _ => return Err(ErrorCode::UnsupportedDownload.into()),
     };
 
     Ok(Mod {
@@ -441,7 +442,7 @@ pub async fn get_latest_mod_version_modrinth(
     let mut res_json: Vec<ModrinthVersion> = serde_json::from_str(&response.text().await?)?;
     res_json.sort_by_key(|version| std::cmp::Reverse(version.date_published));
     if res_json.is_empty() {
-        return Err(anyhow::anyhow!("noVersion"));
+        return Err(ErrorCode::NoVersion.into());
     }
     Ok(res_json[0]
         .files
@@ -462,7 +463,7 @@ pub async fn download_mod_modrinth(
     log::info!("Downloading Modrinth mod {id} for {minecraft_version} ({mod_loader:?})");
     let file = get_latest_mod_version_modrinth(id.clone(), minecraft_version, mod_loader, mod_type)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("noVersion"))?;
+        .ok_or(ErrorCode::NoVersion)?;
     let current_usage = settings.get_i64("modrinthUsage")?.unwrap_or_default();
     settings.set_i64("modrinthUsage", current_usage + 1)?;
     get_file(file.into(), id, event_sink).await

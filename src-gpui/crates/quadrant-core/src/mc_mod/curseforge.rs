@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
+    error::ErrorCode,
     models::{InstalledMod, ModLoader, ModSource},
     ports::{EventSink, SettingsStore},
 };
@@ -484,7 +485,7 @@ pub async fn get_latest_mod_version_curseforge(
     } else {
         let mut data = response.json::<ModFilesResponse>().await?.data;
         if data.is_empty() {
-            return Err(anyhow::anyhow!("noVersion"));
+            return Err(ErrorCode::NoVersion.into());
         }
         data.sort_by(|a, b| {
             let date_a = DateTime::parse_from_rfc3339(&a.file_date).ok();
@@ -523,7 +524,7 @@ pub async fn download_mod_curseforge(
         file_id,
     )
     .await?
-    .ok_or_else(|| anyhow::anyhow!("noVersion"))?;
+    .ok_or(ErrorCode::NoVersion)?;
     let file = UniversalModFile::try_from(file)?;
     let current_usage = settings.get_i64("curseforgeUsage")?.unwrap_or_default();
     settings.set_i64("curseforgeUsage", current_usage + 1)?;

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
+    error::ErrorCode,
     events::{BackendEvent, ModProgressPayload},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     ports::{EventSink, SettingsStore},
@@ -629,7 +630,9 @@ pub async fn install_mod(
         }
         // Online mods have no provider to resolve a file from. Fail cleanly so
         // the caller's promise settles instead of panicking the command task.
-        ModSource::Online | ModSource::Quadrant => return Err(anyhow!("unsupportedDownload")),
+        ModSource::Online | ModSource::Quadrant => {
+            return Err(ErrorCode::UnsupportedDownload.into());
+        }
     };
 
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
@@ -869,7 +872,7 @@ pub fn install_local_file(
 
     let (target_path, mut updated_modpack, manifest_folder, old_file_paths) = match mod_type {
         ModType::Mod => {
-            let modpack_name = modpack.ok_or_else(|| anyhow!("modpackRequired"))?;
+            let modpack_name = modpack.ok_or(ErrorCode::ModpackRequired)?;
             crate::modpacks::validate_modpack_name(&modpack_name)?;
             let modpack_folder = crate::models::modpack_path(mc_folder, &modpack_name);
             let manifest = crate::modpacks::read_manifest(&modpack_folder, &modpack_name)?
@@ -897,7 +900,7 @@ pub fn install_local_file(
             mc_folder
                 .join(
                     crate::content::content_subfolder(mod_type)
-                        .ok_or_else(|| anyhow!("unsupportedDownload"))?,
+                        .ok_or(ErrorCode::UnsupportedDownload)?,
                 )
                 .join(&target_file_name),
             None,
@@ -908,9 +911,9 @@ pub fn install_local_file(
         // through the single-file mod path (modpacks use the import flow; data
         // packs are per-world). The UI surfaces "open in web" for these instead.
         ModType::Modpack | ModType::DataPack => {
-            return Err(anyhow!("unsupportedDownload"));
+            return Err(ErrorCode::UnsupportedDownload.into());
         }
-        ModType::Unknown => return Err(anyhow!("unsupportedDownload")),
+        ModType::Unknown => return Err(ErrorCode::UnsupportedDownload.into()),
     };
 
     if let Some(parent) = target_path.parent() {
@@ -972,7 +975,7 @@ pub async fn install_remote_file(
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
     if !source.is_provider() {
-        return Err(anyhow!("unsupportedDownload"));
+        return Err(ErrorCode::UnsupportedDownload.into());
     }
     ensure_downloadable(&file)?;
     crate::modpacks::safe_download_file_name(&file.download_url, &source)?;

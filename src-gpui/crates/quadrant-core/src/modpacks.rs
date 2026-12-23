@@ -842,7 +842,7 @@ pub fn delete_mod(
         .map(|mod_| mod_.id.clone())
         .collect();
     if to_delete_ids.is_empty() {
-        return Err(anyhow!("No mods found"));
+        return Err(crate::error::ErrorCode::ModMissing.into());
     }
 
     // Entries whose download URL fails the current policy (legacy manifests,
@@ -3205,7 +3205,8 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(delete_mod(&mc_folder, &listed, "alpha", "other-mod").is_err());
+        let error = delete_mod(&mc_folder, &listed, "alpha", "other-mod").unwrap_err();
+        assert_eq!(error.to_string(), "errorModMissing");
     }
 
     #[cfg(not(target_os = "windows"))]

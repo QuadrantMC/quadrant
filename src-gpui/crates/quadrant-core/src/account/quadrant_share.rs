@@ -10,6 +10,7 @@ use crate::{
         id::{parse_success_body, response_preview},
         send_with_token_refresh,
     },
+    error::ErrorCode,
     models::InstalledModpack,
     ports::{SecretStore, SettingsStore},
 };
@@ -77,7 +78,7 @@ pub async fn share_modpack_raw(
     let data_collection_enabled = settings_store.get_bool("collectUserData")?.unwrap_or(false);
     if !data_collection_enabled {
         log::info!("Modpack share aborted: data collection is disabled");
-        return Err(anyhow::anyhow!("enableDataSharing"));
+        return Err(ErrorCode::DataSharingRequired.into());
     }
 
     // Signed-in shares go to the `/id` endpoint with a bearer token; anonymous
