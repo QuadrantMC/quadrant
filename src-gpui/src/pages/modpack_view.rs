@@ -1347,10 +1347,7 @@ impl Render for ModpackView {
         let query = self.query(cx);
         let (rows, shown, trailers) = match self.grid_cards() {
             Some(cards) => {
-                let columns = match self.mode {
-                    Mode::Updates => mod_grid::update_columns(width),
-                    Mode::Mods | Mode::Identify | Mode::Uploads => mod_grid::modpack_columns(width),
-                };
+                let columns = mod_grid::modpack_columns(width);
                 let total = unfinished(cards, self.mode, &self.finished).len();
                 let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
                 let shown = shown_cards(merged, self.mode, &self.finished, &query);

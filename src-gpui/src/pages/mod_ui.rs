@@ -16,7 +16,7 @@ use gpui::{
 use gpui_component::{Icon, button::Button, h_flex, select::SelectItem, v_flex};
 use quadrant_core::{
     mc_mod::{Mod, ModType},
-    models::ModSource,
+    models::{LocalModpack, ModSource},
 };
 
 use crate::{
@@ -156,6 +156,17 @@ pub fn source_label(source: &ModSource) -> SharedString {
         ModSource::Quadrant => t("uploadedModSource"),
         ModSource::Online => SharedString::default(),
     }
+}
+
+/// How the pickers of the Search and install pages name a modpack.
+pub fn pack_label(modpack: &LocalModpack) -> String {
+    let LocalModpack {
+        name,
+        mod_loader,
+        version,
+        ..
+    } = modpack;
+    format!("{name} · {mod_loader} · {version}")
 }
 
 /// The install page's label for what a project is, keyed as the desktop

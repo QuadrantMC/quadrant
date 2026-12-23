@@ -48,8 +48,11 @@ use crate::{
     pages::{
         install_location::LocationPicker,
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
-        mod_install::{InstallRequest, InstallViewEvent, ModInstallView, remember},
-        mod_ui::{self, CardPress, CardStatus, Choice, OnCardPress, Primary, card_key, mod_card},
+        mod_install::{InstallRequest, InstallViewEvent, LastUsed, ModInstallView, remember},
+        mod_ui::{
+            self, CardPress, CardStatus, Choice, OnCardPress, Primary, card_key, mod_card,
+            pack_label,
+        },
     },
     prefs::Prefs,
     snackbar::{self, SnackbarKind},
@@ -198,10 +201,7 @@ impl SearchPage {
                     return;
                 };
                 let version = version.clone();
-                remember(
-                    cx,
-                    vec![("lastUsedVersion", version.clone().unwrap_or_default())],
-                );
+                remember(cx, LastUsed::Version(version.as_deref()));
                 let target = this.target_modpack().cloned();
                 this.change(window, cx, |filters| {
                     filters.set_version(version, target.as_ref())
@@ -346,10 +346,7 @@ impl SearchPage {
         let current = t("currentModpack");
         let choices: Vec<_> = std::iter::once(no_target())
             .chain(modpacks.iter().map(|modpack| {
-                let mut title = format!(
-                    "{} · {} · {}",
-                    modpack.name, modpack.mod_loader, modpack.version
-                );
+                let mut title = pack_label(modpack);
                 if modpack.is_applied {
                     title.push_str(&format!(" ({current})"));
                 }
@@ -456,14 +453,7 @@ impl SearchPage {
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
         });
         if let Some(modpack) = &modpack {
-            remember(
-                cx,
-                vec![
-                    ("lastUsedModpack", modpack.name.clone()),
-                    ("lastUsedVersion", modpack.version.clone()),
-                    ("lastUsedAPI", modpack.mod_loader.to_string()),
-                ],
-            );
+            remember(cx, LastUsed::Pack(modpack));
         }
         self.change(window, cx, |filters| {
             filters.select_target(modpack.as_ref())
@@ -476,13 +466,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        remember(
-            cx,
-            vec![(
-                "lastUsedAPI",
-                loader.map(|loader| loader.to_string()).unwrap_or_default(),
-            )],
-        );
+        remember(cx, LastUsed::Loader(loader));
         let target = self.target_modpack().cloned();
         self.change(window, cx, |filters| {
             filters.set_loader(loader, target.as_ref())
@@ -1202,12 +1186,9 @@ impl SearchPage {
                                     .child(section.title()),
                             )
                             .child(
-                                Icon::new(MdIcon::ExpandMore)
+                                widgets::fold_arrow(folded)
                                     .size(rems(1.0625))
-                                    .text_color(theme::palette().text_muted)
-                                    .when(folded, |icon| {
-                                        icon.rotate(gpui::radians(std::f32::consts::PI))
-                                    }),
+                                    .text_color(theme::palette().text_muted),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 match this.folded.iter().position(|h| h == &header) {

@@ -1,10 +1,13 @@
 //! The boxes that content and warnings stand in.
 
 use gpui::{
-    Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div, rems,
+    Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, rems,
 };
 
-use crate::theme;
+use gpui_component::Icon;
+
+use crate::{assets::MdIcon, theme};
 
 /// A `rounded-[28px]` slate-800 panel, as the filters, results and install
 /// panels are drawn.
@@ -12,6 +15,14 @@ pub fn panel() -> Div {
     div()
         .rounded(theme::PANEL_RADIUS)
         .bg(theme::palette().surface)
+}
+
+/// The desktop app's `MdExpandMore` beside a heading that folds, pointing up
+/// when `turned`.
+pub fn fold_arrow(turned: bool) -> Icon {
+    Icon::new(MdIcon::ExpandMore).when(turned, |icon| {
+        icon.rotate(gpui::radians(std::f32::consts::PI))
+    })
 }
 
 /// The amber note the desktop app uses for "already installed" and the

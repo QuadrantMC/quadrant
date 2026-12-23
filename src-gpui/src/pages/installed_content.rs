@@ -931,7 +931,7 @@ impl InstalledContentPage {
                             .text_color(theme::palette().text_muted)
                             .child(files.len().to_string()),
                     )
-                    .child(expand_icon(open).size_5()),
+                    .child(widgets::fold_arrow(open).size_5()),
             )
             .when(locations.len() > 1 && !files.is_empty(), |this| {
                 this.child(self.copy_menu(
@@ -1076,7 +1076,7 @@ impl InstalledContentPage {
                     cx.notify();
                 }))
                 .child(header)
-                .child(expand_icon(open).size_6())
+                .child(widgets::fold_arrow(open).size_6())
                 .into_any_element()
         } else {
             header.into_any_element()
@@ -1233,13 +1233,6 @@ impl InstalledContentPage {
                 })),
             )
     }
-}
-
-/// The desktop app's `MdExpandMore`, turned over while its panel is open.
-fn expand_icon(open: bool) -> Icon {
-    Icon::new(MdIcon::ExpandMore).when(open, |icon| {
-        icon.rotate(gpui::radians(std::f32::consts::PI))
-    })
 }
 
 impl Render for InstalledContentPage {

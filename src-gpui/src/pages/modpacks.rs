@@ -18,7 +18,7 @@ use gpui_component::{
     Disableable as _, IndexPath, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
-    select::{SearchableVec, Select, SelectItem, SelectState},
+    select::{SearchableVec, Select, SelectState},
     v_flex,
 };
 use quadrant_core::models::{LocalModpack, ModLoader};
@@ -35,7 +35,9 @@ use crate::{
     motion,
     pages::{
         mod_grid::HintedList,
+        mod_ui::Choice,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
+        search::logic::LOADERS,
     },
     prefs::Prefs,
     session::Session,
@@ -55,23 +57,6 @@ pub(super) mod watch;
 
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
-
-/// Loader choices in the order the desktop app offers them.
-const LOADERS: [ModLoader; 13] = [
-    ModLoader::Fabric,
-    ModLoader::Forge,
-    ModLoader::NeoForge,
-    ModLoader::Babric,
-    ModLoader::BtaBabric,
-    ModLoader::JavaAgent,
-    ModLoader::LegacyFabric,
-    ModLoader::LiteLoader,
-    ModLoader::RisugamisModLoader,
-    ModLoader::NilLoader,
-    ModLoader::Ornithe,
-    ModLoader::Quilt,
-    ModLoader::Rift,
-];
 
 /// The scratch modpack "Clear" swaps in so no mods are applied.
 const FREE_MODPACK: &str = "free";
@@ -413,21 +398,6 @@ pub fn metadata_line(modpack: &LocalModpack) -> String {
     line
 }
 
-#[derive(Clone)]
-struct LoaderItem(ModLoader);
-
-impl SelectItem for LoaderItem {
-    type Value = ModLoader;
-
-    fn title(&self) -> SharedString {
-        self.0.to_string().into()
-    }
-
-    fn value(&self) -> &ModLoader {
-        &self.0
-    }
-}
-
 /// The version field: a list when the release list loaded, otherwise free
 /// text so a modpack can still be created offline.
 #[derive(Clone)]
@@ -453,7 +423,7 @@ impl VersionField {
 struct ModpackForm {
     name: Entity<InputState>,
     version: VersionField,
-    loader: Entity<SelectState<Vec<LoaderItem>>>,
+    loader: Entity<SelectState<Vec<Choice<ModLoader>>>>,
 }
 
 impl ModpackForm {
@@ -1032,8 +1002,10 @@ impl ModpacksPage {
         let form = ModpackForm {
             name: name_input,
             version,
-            loader: cx
-                .new(|cx| SelectState::new(LOADERS.map(LoaderItem).to_vec(), loader, window, cx)),
+            loader: cx.new(|cx| {
+                let loaders = LOADERS.map(|loader| Choice::new(loader.to_string(), loader));
+                SelectState::new(loaders.to_vec(), loader, window, cx)
+            }),
         };
         let original = editing.map(|modpack| modpack.name);
         let is_create = original.is_none();

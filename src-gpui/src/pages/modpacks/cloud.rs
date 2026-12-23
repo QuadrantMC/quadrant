@@ -8,7 +8,6 @@ use chrono::{Local, TimeZone as _};
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     button::Button,
@@ -524,13 +523,7 @@ impl ModpacksPage {
                     .font_weight(FontWeight::BOLD)
                     .child(t("cloudMembers")),
             )
-            .child(
-                gpui_component::Icon::new(MdIcon::ExpandMore)
-                    .size_6()
-                    .when(open, |icon| {
-                        icon.rotate(gpui::radians(std::f32::consts::PI))
-                    }),
-            );
+            .child(widgets::fold_arrow(open).size_6());
         let body = open.then(|| {
             let members = synced.owners.iter().map(|owner| {
                 let label: SharedString = if owner.admin {

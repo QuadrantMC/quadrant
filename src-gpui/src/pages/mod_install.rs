@@ -33,7 +33,8 @@ use crate::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
         mod_ui::{
-            self, CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label, type_key,
+            self, CardPress, CardStatus, Choice, OnCardPress, mod_card, pack_label, source_label,
+            type_key,
         },
         search::logic::{Provider, installed_in, loader_options},
     },
@@ -96,6 +97,10 @@ impl InstallRequest {
     }
 }
 
+const LAST_VERSION: &str = "lastUsedVersion";
+const LAST_LOADER: &str = "lastUsedAPI";
+const LAST_MODPACK: &str = "lastUsedModpack";
+
 /// The install choices saved by the last install or search.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
@@ -114,11 +119,11 @@ impl Saved {
                 .filter(|value| !value.is_empty())
         };
         Self {
-            version: read("lastUsedVersion"),
-            loader: read("lastUsedAPI")
+            version: read(LAST_VERSION),
+            loader: read(LAST_LOADER)
                 .map(ModLoader::from)
                 .filter(|loader| *loader != ModLoader::Unknown),
-            modpack: read("lastUsedModpack"),
+            modpack: read(LAST_MODPACK),
         }
     }
 }
@@ -174,9 +179,37 @@ pub fn initial_targets(
     }
 }
 
-/// Saves install choices for the next install and search, as the desktop
-/// app's `lastUsed*` settings.
-pub fn remember(cx: &App, entries: Vec<(&'static str, String)>) {
+/// An install choice the user made, for the next install and search to start
+/// from, as the desktop app's `lastUsed*` settings.
+pub enum LastUsed<'a> {
+    /// A modpack, with its version and its loader.
+    Pack(&'a LocalModpack),
+    Version(Option<&'a str>),
+    Loader(Option<ModLoader>),
+}
+
+impl LastUsed<'_> {
+    /// What to save. No choice is an empty string.
+    fn entries(self) -> Vec<(&'static str, String)> {
+        match self {
+            Self::Pack(modpack) => vec![
+                (LAST_MODPACK, modpack.name.clone()),
+                (LAST_VERSION, modpack.version.clone()),
+                (LAST_LOADER, modpack.mod_loader.to_string()),
+            ],
+            Self::Version(version) => {
+                vec![(LAST_VERSION, version.unwrap_or_default().to_string())]
+            }
+            Self::Loader(loader) => {
+                let loader = loader.map(|loader| loader.to_string());
+                vec![(LAST_LOADER, loader.unwrap_or_default())]
+            }
+        }
+    }
+}
+
+pub fn remember(cx: &App, used: LastUsed) {
+    let entries = used.entries();
     Backend::global(cx).run_logged(
         cx,
         "save the last install choices",
@@ -371,15 +404,14 @@ impl ModInstallView {
                     return;
                 };
                 let version: &String = version;
-                remember(cx, vec![("lastUsedVersion", version.clone())]);
+                remember(cx, LastUsed::Version(Some(version)));
                 cx.notify();
             }),
             cx.subscribe(&loader, |_, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(loader)) = event else {
                     return;
                 };
-                let loader: &ModLoader = loader;
-                remember(cx, vec![("lastUsedAPI", loader.to_string())]);
+                remember(cx, LastUsed::Loader(Some(*loader)));
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
@@ -553,15 +585,7 @@ impl ModInstallView {
         self.modpack.update(cx, |select, cx| {
             let choices: Vec<_> = modpacks
                 .iter()
-                .map(|modpack| {
-                    Choice::new(
-                        format!(
-                            "{} · {} · {}",
-                            modpack.name, modpack.mod_loader, modpack.version
-                        ),
-                        modpack.name.clone(),
-                    )
-                })
+                .map(|modpack| Choice::new(pack_label(modpack), modpack.name.clone()))
                 .collect();
             select.set_items(SearchableVec::new(choices), window, cx);
             if let Some(name) = &targets.modpack {
@@ -613,21 +637,13 @@ impl ModInstallView {
         let Some(modpack) = setup.modpacks.iter().find(|modpack| &modpack.name == name) else {
             return;
         };
-        let (version, loader) = (modpack.version.clone(), modpack.mod_loader);
         self.version.update(cx, |select, cx| {
-            select.set_selected_value(&version, window, cx)
+            select.set_selected_value(&modpack.version, window, cx)
         });
         self.loader.update(cx, |select, cx| {
-            select.set_selected_value(&loader, window, cx)
+            select.set_selected_value(&modpack.mod_loader, window, cx)
         });
-        remember(
-            cx,
-            vec![
-                ("lastUsedVersion", version),
-                ("lastUsedAPI", loader.to_string()),
-                ("lastUsedModpack", name.clone()),
-            ],
-        );
+        remember(cx, LastUsed::Pack(modpack));
         cx.notify();
     }
 
@@ -1299,6 +1315,34 @@ mod tests {
             known_versions(&packs, &saved),
             ["1.19.4", "1.20.1", "1.21.1"]
         );
+    }
+
+    #[test]
+    fn the_next_install_starts_from_what_was_used_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
+        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let after = |used: LastUsed| {
+            for (key, value) in used.entries() {
+                config::set(&host, key, value.into()).unwrap();
+            }
+            Saved::load(&host)
+        };
+        let mut saved = Saved {
+            version: Some("1.21.1".into()),
+            loader: Some(ModLoader::Fabric),
+            modpack: Some("Alpha".into()),
+        };
+        let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        assert_eq!(after(LastUsed::Pack(&alpha)), saved);
+        saved.version = Some("1.20.1".into());
+        assert_eq!(after(LastUsed::Version(Some("1.20.1"))), saved);
+        saved.version = None;
+        assert_eq!(after(LastUsed::Version(None)), saved);
+        saved.loader = Some(ModLoader::Quilt);
+        assert_eq!(after(LastUsed::Loader(Some(ModLoader::Quilt))), saved);
+        saved.loader = None;
+        assert_eq!(after(LastUsed::Loader(None)), saved);
     }
 
     #[gpui::test]
