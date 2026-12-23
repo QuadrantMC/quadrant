@@ -101,6 +101,7 @@ pub mod content;
 pub mod error;
 pub mod events;
 pub mod game_dir;
+pub mod install_target;
 pub mod links;
 pub mod mc_mod;
 pub mod models;

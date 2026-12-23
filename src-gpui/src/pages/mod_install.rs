@@ -16,6 +16,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
+    install_target::{InstallChoices, install_target},
     mc_mod::{MinecraftVersion, Mod, ModType},
     models::{LocalModpack, ModLoader, ModSource},
     search::Provider,
@@ -100,81 +101,19 @@ const LAST_VERSION: &str = "lastUsedVersion";
 const LAST_LOADER: &str = "lastUsedAPI";
 const LAST_MODPACK: &str = "lastUsedModpack";
 
-/// The install choices saved by the last install or search.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Saved {
-    pub version: Option<String>,
-    pub loader: Option<ModLoader>,
-    pub modpack: Option<String>,
-}
-
-impl Saved {
-    fn load(host: &QuadrantHost) -> Self {
-        let read = |key: &str| {
-            host.get_config_value(key)
-                .ok()
-                .flatten()
-                .and_then(|value| value.as_str().map(str::to_string))
-                .filter(|value| !value.is_empty())
-        };
-        Self {
-            version: read(LAST_VERSION),
-            loader: read(LAST_LOADER)
-                .map(ModLoader::from)
-                .filter(|loader| *loader != ModLoader::Unknown),
-            modpack: read(LAST_MODPACK),
-        }
-    }
-}
-
-/// Where the page proposes to install, before the user changes anything.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Targets {
-    pub version: String,
-    pub loader: ModLoader,
-    pub modpack: Option<String>,
-}
-
-/// Reconciles the opener's target and the saved choices with what exists,
-/// so a deleted pack or an unlisted version never reaches the install. A
-/// mod falls back to the saved, then the applied, then the first modpack;
-/// packs follow only the opener's target.
-pub fn initial_targets(
-    mod_type: ModType,
-    modpacks: &[LocalModpack],
-    versions: &[String],
-    explicit: Option<&str>,
-    saved: &Saved,
-) -> Targets {
-    let find = |name: Option<&str>| {
-        name.and_then(|name| modpacks.iter().find(|modpack| modpack.name == name))
+/// The choices saved by the last install or search.
+fn last_used(host: &QuadrantHost) -> InstallChoices {
+    let read = |key: &str| {
+        host.get_config_value(key)
+            .ok()
+            .flatten()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|value| !value.is_empty())
     };
-    let explicit = find(explicit);
-    let target = if mod_type == ModType::Mod {
-        explicit
-            .or_else(|| find(saved.modpack.as_deref()))
-            .or_else(|| modpacks.iter().find(|modpack| modpack.is_applied))
-            .or_else(|| modpacks.first())
-    } else {
-        explicit
-    };
-    let wanted = explicit
-        .map(|modpack| modpack.version.clone())
-        .or_else(|| saved.version.clone());
-    let version = wanted
-        .filter(|wanted| versions.contains(wanted))
-        .or_else(|| target.map(|modpack| modpack.version.clone()))
-        .or_else(|| versions.first().cloned())
-        .unwrap_or_default();
-    let loader = explicit
-        .map(|modpack| modpack.mod_loader)
-        .or(saved.loader)
-        .or_else(|| target.map(|modpack| modpack.mod_loader))
-        .unwrap_or(ModLoader::Unknown);
-    Targets {
-        version,
-        loader,
-        modpack: target.map(|modpack| modpack.name.clone()),
+    InstallChoices {
+        modpack: read(LAST_MODPACK),
+        version: read(LAST_VERSION),
+        loader: read(LAST_LOADER).map(ModLoader::from),
     }
 }
 
@@ -241,7 +180,7 @@ struct Setup {
 struct Choices {
     versions: Vec<String>,
     modpacks: Vec<LocalModpack>,
-    saved: Saved,
+    saved: InstallChoices,
     locations: Vec<ContentLocation>,
 }
 
@@ -257,7 +196,7 @@ impl Choices {
             install_location::list_for(host, mod_type),
         );
         let modpacks = modpacks?;
-        let saved = Saved::load(host);
+        let saved = last_used(host);
         let versions = match versions {
             Ok(versions) => versions
                 .into_iter()
@@ -279,7 +218,7 @@ impl Choices {
 
 /// The versions the user already works with, to offer while the full list
 /// can't be read: the last one picked, the applied modpack's, the others'.
-fn known_versions(modpacks: &[LocalModpack], saved: &Saved) -> Vec<String> {
+fn known_versions(modpacks: &[LocalModpack], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
     let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
     let mut versions = Vec::new();
@@ -539,17 +478,15 @@ impl ModInstallView {
         &self,
         versions: &[String],
         modpacks: &[LocalModpack],
-        saved: &Saved,
+        saved: &InstallChoices,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let targets = initial_targets(
-            self.item.mod_type,
-            modpacks,
-            versions,
-            self.explicit_target.as_deref(),
-            saved,
-        );
+        let asked = InstallChoices {
+            modpack: self.explicit_target.clone(),
+            ..InstallChoices::default()
+        };
+        let targets = install_target(self.item.mod_type, modpacks, versions, &asked, saved);
         let mut version_choices: Vec<_> = versions
             .iter()
             .map(|version| Choice::new(version.clone(), version.clone()))
@@ -1212,93 +1149,6 @@ mod tests {
     use super::*;
     use crate::pages::search::logic::tests::{modpack, result};
 
-    fn versions() -> Vec<String> {
-        ["1.21.1", "1.20.1"].map(String::from).to_vec()
-    }
-
-    #[test]
-    fn the_openers_target_wins() {
-        let packs = [
-            modpack("Alpha", "1.21.1", ModLoader::Fabric),
-            modpack("Beta", "1.20.1", ModLoader::Forge),
-        ];
-        let saved = Saved {
-            version: Some("1.21.1".into()),
-            loader: Some(ModLoader::Quilt),
-            modpack: Some("Alpha".into()),
-        };
-        assert_eq!(
-            initial_targets(ModType::Mod, &packs, &versions(), Some("Beta"), &saved),
-            Targets {
-                version: "1.20.1".into(),
-                loader: ModLoader::Forge,
-                modpack: Some("Beta".into()),
-            }
-        );
-    }
-
-    #[test]
-    fn a_mod_falls_back_to_saved_then_applied_then_first() {
-        let mut packs = vec![
-            modpack("Alpha", "1.21.1", ModLoader::Fabric),
-            modpack("Beta", "1.20.1", ModLoader::Forge),
-        ];
-        let saved = Saved {
-            modpack: Some("Gone".into()),
-            ..Saved::default()
-        };
-        let first = initial_targets(ModType::Mod, &packs, &versions(), None, &saved);
-        assert_eq!(first.modpack.as_deref(), Some("Alpha"));
-        packs[1].is_applied = true;
-        let applied = initial_targets(ModType::Mod, &packs, &versions(), Some("Gone"), &saved);
-        assert_eq!(
-            applied,
-            Targets {
-                version: "1.20.1".into(),
-                loader: ModLoader::Forge,
-                modpack: Some("Beta".into()),
-            }
-        );
-    }
-
-    #[test]
-    fn an_unlisted_saved_version_gives_way() {
-        let packs = [modpack("Alpha", "1.21.1", ModLoader::Fabric)];
-        let saved = Saved {
-            version: Some("0.0.1".into()),
-            loader: Some(ModLoader::Quilt),
-            modpack: None,
-        };
-        let targets = initial_targets(ModType::Mod, &packs, &versions(), None, &saved);
-        assert_eq!(targets.version, "1.21.1");
-        assert_eq!(targets.loader, ModLoader::Quilt);
-    }
-
-    #[test]
-    fn packs_follow_only_the_openers_target() {
-        let mut packs = vec![modpack("Alpha", "1.20.1", ModLoader::Fabric)];
-        packs[0].is_applied = true;
-        let targets = initial_targets(
-            ModType::ShaderPack,
-            &packs,
-            &versions(),
-            None,
-            &Saved::default(),
-        );
-        assert_eq!(
-            targets,
-            Targets {
-                version: "1.21.1".into(),
-                loader: ModLoader::Unknown,
-                modpack: None,
-            }
-        );
-        assert_eq!(
-            initial_targets(ModType::Mod, &[], &[], None, &Saved::default()).version,
-            ""
-        );
-    }
-
     #[test]
     fn the_versions_in_use_stand_in_for_the_full_list() {
         let mut packs = [
@@ -1307,7 +1157,7 @@ mod tests {
             modpack("Gamma", "1.21.1", ModLoader::Fabric),
         ];
         packs[1].is_applied = true;
-        let mut saved = Saved::default();
+        let mut saved = InstallChoices::default();
         assert_eq!(known_versions(&packs, &saved), ["1.20.1", "1.21.1"]);
         saved.version = Some("1.19.4".into());
         assert_eq!(
@@ -1325,9 +1175,9 @@ mod tests {
             for (key, value) in used.entries() {
                 host.set_config_value(key, value.into()).unwrap();
             }
-            Saved::load(&host)
+            last_used(&host)
         };
-        let mut saved = Saved {
+        let mut saved = InstallChoices {
             version: Some("1.21.1".into()),
             loader: Some(ModLoader::Fabric),
             modpack: Some("Alpha".into()),

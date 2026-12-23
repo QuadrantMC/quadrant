@@ -16,6 +16,7 @@ Public modules:
 - `config`
 - `content`
 - `events`
+- `install_target`
 - `links`
 - `mc_mod`
 - `models`
@@ -324,6 +325,10 @@ What a search asks of each provider and how their answers become one list. Pure 
 - `plan_providers(enabled, selected, open_source, loader)` gives a `ProviderQuery` per provider to ask; `locked_to` and `rules_out` say why one is left out
 - `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
 - `order_results(lists, sort)` merges one list per provider by `SortBy`
+
+## `install_target`
+
+- `install_target(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
 
 ## `content`
 
