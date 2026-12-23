@@ -17,6 +17,7 @@ use crate::{
     i18n::{describe, t, t_with},
     loadable::Loadable,
     motion, oauth,
+    ops::{self, InFlight, op_button},
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -29,17 +30,25 @@ const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
 pub const TERMS_URL: &str = "https://usequadrant.dev/terms";
 
-/// A change to the sign-in. At most one runs at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    SignOut,
-}
+#[derive(Clone)]
+struct SignOut;
 
-impl Op {
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
-        match self {
-            Op::SignOut => host.clear_account_token().await,
+impl ops::Op for SignOut {
+    type Done = ();
+
+    fn waits_for(&self, _: &Self) -> bool {
+        true
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+        host.clear_account_token().await
+    }
+
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        if let Err(error) = result {
+            snackbar::show(cx, SnackbarKind::Error, error.clone());
         }
+        Session::global(cx).update(cx, |session, cx| session.refresh(cx));
     }
 }
 
@@ -61,7 +70,6 @@ struct Attempt {
 
 pub struct AccountPage {
     session: Entity<Session>,
-    running: Option<Op>,
     sign_in: SignIn,
     /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
@@ -75,6 +83,7 @@ pub struct AccountPage {
 
 impl AccountPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        InFlight::<SignOut>::follow(cx);
         let session = Session::global(cx);
         let session_changed = cx.observe(&session, |this, session, cx| {
             // An earlier attempt or a login link can sign in first. The one
@@ -87,7 +96,6 @@ impl AccountPage {
         });
         let mut page = Self {
             session,
-            running: None,
             sign_in: SignIn::Idle,
             uploads: None,
             managing_uploads: false,
@@ -172,26 +180,6 @@ impl AccountPage {
                 .uploads
                 .as_ref()
                 .is_some_and(|uploads| uploads.read(cx).has_files())
-    }
-
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        self.running = Some(op);
-        let task = Backend::global(cx).run(cx, move |host| op.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = None;
-                if let Err(error) = result {
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
-                }
-                this.session.update(cx, |session, cx| session.refresh(cx));
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Whether a sign-in was started that hasn't opened the browser yet.
@@ -318,13 +306,16 @@ impl AccountPage {
                     .flex_wrap()
                     .mt_4()
                     .gap_4()
-                    .child(
-                        widgets::pill_button("sign-out", Tone::Destructive, t("signout"), None, cx)
-                            .flex_1()
-                            .loading(self.running == Some(Op::SignOut))
-                            .disabled(self.running.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.run(Op::SignOut, cx))),
-                    )
+                    .child({
+                        let button = widgets::pill_button(
+                            "sign-out",
+                            Tone::Destructive,
+                            t("signout"),
+                            None,
+                            cx,
+                        );
+                        op_button(button.flex_1(), SignOut, ops::start, cx)
+                    })
                     .child(
                         widgets::pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
                             .flex_1()

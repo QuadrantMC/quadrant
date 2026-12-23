@@ -3,13 +3,15 @@
 //! way to delete it.
 
 use gpui::{
-    ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
+    App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::account::mod_uploads::{ModUpload, ModUploads};
 #[cfg(test)]
 use quadrant_core::account::mod_uploads::{UploadLimits, UploadUsage};
+use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
@@ -17,6 +19,7 @@ use crate::{
     dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
+    ops::{Ended, InFlight, Op, op_button},
     pages::{
         installed_content::{format_date, format_size},
         mod_uploads::usage_line,
@@ -26,23 +29,47 @@ use crate::{
     web, widgets,
 };
 
+/// Deletes the upload with this id.
+#[derive(Clone)]
+struct Delete(String);
+
+impl Op for Delete {
+    type Done = ();
+
+    fn waits_for(&self, running: &Self) -> bool {
+        self.0 == running.0
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+        host.account().delete_mod_upload(&self.0).await
+    }
+
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        if let Err(error) = result {
+            snackbar::show(cx, SnackbarKind::Error, error.clone());
+        }
+    }
+}
+
 pub struct UploadsSection {
     uploads: Loadable<ModUploads>,
     /// Why the last listing after the first one failed; the list it would
     /// have replaced stays.
     refresh_failed: Option<SharedString>,
-    /// Uploads being deleted, by id.
-    deleting: Vec<String>,
     /// The newest listing; replacing it drops a stale answer.
     listing: Task<()>,
 }
 
 impl UploadsSection {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let ops = InFlight::follow(cx);
+        cx.subscribe(&ops, |this: &mut Self, _, _: &Ended<Delete>, cx| {
+            this.refresh(cx)
+        })
+        .detach();
         let mut section = Self {
             uploads: Loadable::Loading,
             refresh_failed: None,
-            deleting: Vec::new(),
             listing: Task::ready(()),
         };
         section.refresh(cx);
@@ -81,36 +108,18 @@ impl UploadsSection {
         }
     }
 
-    fn delete(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.deleting.contains(&id) {
-            return;
-        }
-        self.deleting.push(id.clone());
-        let task = Backend::global(cx).run(cx, {
-            let id = id.clone();
-            move |host| async move { host.account().delete_mod_upload(&id).await }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.deleting.retain(|deleting| *deleting != id);
-                if let Err(error) = result {
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
-                }
-                this.refresh(cx);
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn confirm_delete(&mut self, upload: &ModUpload, window: &mut Window, cx: &mut Context<Self>) {
-        let section = cx.entity();
-        let id = upload.id.clone();
-        let title = t_with("uploadedModDeleteTitle", &[("name", &upload.file_name)]);
+    fn confirm_delete(
+        file_name: &str,
+        delete: Delete,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = t_with("uploadedModDeleteTitle", &[("name", file_name)]);
         Ask::destructive(title, t("delete")).open(
             dialog::text(t("uploadedModDeleteText")),
-            move |_, cx| section.update(cx, |section, cx| section.delete(id, cx)),
+            move |_, cx| {
+                InFlight::start(delete, cx);
+            },
             window,
             cx,
         );
@@ -143,8 +152,7 @@ impl Render for UploadsSection {
                 .into_any_element(),
             Loadable::Ready(uploads) => {
                 let rows = uploads.files.iter().enumerate().map(|(index, upload)| {
-                    let deleting = self.deleting.contains(&upload.id);
-                    let pressed = upload.clone();
+                    let file_name = upload.file_name.clone();
                     let link = upload.download_url.clone();
                     let download = upload.download_url.clone();
                     h_flex()
@@ -210,22 +218,23 @@ impl Render for UploadsSection {
                                     .h_9()
                                     .on_click(move |_, _, cx| web::open_external(&download, cx)),
                                 )
-                                .child(
-                                    widgets::small_pill_button(
+                                .child({
+                                    let button = widgets::small_pill_button(
                                         ("delete-upload", index),
                                         Tone::Destructive,
                                         t("delete"),
                                         Some(MdIcon::Delete),
                                         cx,
-                                    )
-                                    .h_9()
-                                    .loading(deleting)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.confirm_delete(&pressed, window, cx)
+                                    );
+                                    op_button(
+                                        button.h_9(),
+                                        Delete(upload.id.clone()),
+                                        move |_: &mut Self, delete, window, cx| {
+                                            Self::confirm_delete(&file_name, delete, window, cx)
                                         },
-                                    )),
-                                ),
+                                        cx,
+                                    )
+                                }),
                         )
                 });
                 v_flex()
@@ -295,7 +304,6 @@ impl UploadsSection {
                 files,
             }),
             refresh_failed: None,
-            deleting: Vec::new(),
             listing: Task::ready(()),
         }
     }
