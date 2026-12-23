@@ -1,12 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     convert::Infallible,
     fmt, fs,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, MutexGuard, Once, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Once},
     time::Duration,
 };
 
@@ -18,6 +15,8 @@ mod content;
 mod events;
 mod keyring;
 mod modpacks;
+mod pack_pushes;
+mod pack_updates;
 mod prism;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
@@ -35,24 +34,23 @@ use quadrant_core::{
         client::{AccountClient, AppCredentials},
         id::{Notification, NotificationCursor, NotificationWsFrame},
         mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-        notice::{Body, Notice},
         quadrant_settings_sync::SettingsPull,
         quadrant_share::QuadrantShareSubmissionResponse,
-        quadrant_sync::{CloudLink, SyncedModpack},
+        quadrant_sync::CloudLink,
     },
     content::ContentLocation,
-    error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
-    events::{HostEvent, ModpackSyncWarning},
+    error::is_signed_out,
+    events::HostEvent,
     mc_mod::{
         IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, get_user_agent,
         identify_modpack, install_mod, install_remote_file,
     },
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     modpacks::{
-        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes,
-        check_manifest_readable, create_modpack, delete_mod, delete_modpack, export_modpack_to,
-        get_modpacks, install_modpack, install_synced_modpack, register_mod, replaced_by_install,
-        review_incoming_mods, set_modpack_sync_date, update_modpack,
+        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
+        delete_mod, delete_modpack, export_modpack_to, get_modpacks, install_modpack,
+        install_synced_modpack, register_mod, replaced_by_install, set_modpack_sync_date,
+        update_modpack,
     },
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
@@ -80,6 +78,8 @@ use content::InstalledContent;
 use events::Events;
 use keyring::Account;
 use modpacks::require_modpack;
+use pack_pushes::PackPushes;
+use pack_updates::{PackUpdates, is_update};
 use prism::PrismLauncher;
 
 /// A new value for each sign-in, for the other Quadrant processes that share
@@ -101,7 +101,6 @@ const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The API pings every 30 seconds, so this much silence means the connection
 /// is gone even though no error reached the socket.
 const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
-const MODPACK_SYNC_NOTIFICATION_TYPE: &str = "modpack_sync";
 const MODPACK_MEMBERSHIP_NOTIFICATION_TYPE: &str = "modpack_membership";
 static LOGGER_INIT: Once = Once::new();
 #[derive(Debug, Clone)]
@@ -152,19 +151,14 @@ struct QuadrantHostInner {
     config_store: ConfigStore,
     prism: PrismLauncher,
     content: InstalledContent,
-    account: Account,
+    pushes: PackPushes,
+    updates: PackUpdates,
+    account: Arc<Account>,
     events: Events,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
     /// Set from [`QuadrantHost::start_background_workers`] until they stop.
     session: AsyncMutex<Option<Session>>,
-    /// How many times a modpack was changed here since the start.
-    modpack_changes: AtomicU64,
-    /// Up to which of those changes each modpack's last automatic push went.
-    /// Locked for the whole push, so there is only ever one.
-    pushed_changes: AsyncMutex<HashMap<String, u64>>,
-    /// The modpacks whose failed push was reported and that weren't pushed since.
-    reported_unpushed: Mutex<HashSet<String>>,
 }
 
 /// The background work for whoever is signed in and the notifications it has
@@ -177,6 +171,7 @@ struct Session {
 
 impl Session {
     fn start(host: QuadrantHost) -> Self {
+        host.inner.updates.reset();
         let notifications = Arc::<AsyncMutex<NotificationRuntimeState>>::default();
         let seen = Arc::clone(&notifications);
         Self {
@@ -213,26 +208,34 @@ impl QuadrantHost {
             )?;
         }
 
+        let account = Arc::new(Account::new(
+            KeyringSecretStore::new(options.keyring_service_name.clone()),
+            AppCredentials {
+                user_agent: options.user_agent.clone(),
+                client_id: options.oauth_client_id.clone(),
+                client_secret: options.oauth_client_secret.clone(),
+                api_key: options.quadrant_api_key.clone(),
+            },
+        ));
+        let events = Events::new();
+        let connection_id = Uuid::now_v7().to_string();
         let prism = PrismLauncher::new(config_store.clone());
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 content: InstalledContent::new(config_store.clone(), prism.clone()),
                 prism,
-                account: AccountClient::new(
-                    KeyringSecretStore::new(options.keyring_service_name.clone()),
-                    AppCredentials {
-                        user_agent: options.user_agent.clone(),
-                        client_id: options.oauth_client_id.clone(),
-                        client_secret: options.oauth_client_secret.clone(),
-                        api_key: options.quadrant_api_key.clone(),
-                    },
+                pushes: PackPushes::new(
+                    account.clone(),
+                    config_store.clone(),
+                    events.clone(),
+                    connection_id.clone(),
                 ),
-                events: Events::new(),
-                connection_id: Uuid::now_v7().to_string(),
+                updates: PackUpdates::new(account.clone(), config_store.clone(), events.clone()),
+                account,
+                events,
+                connection_id,
                 session: AsyncMutex::default(),
-                modpack_changes: AtomicU64::new(0),
-                pushed_changes: AsyncMutex::default(),
-                reported_unpushed: Mutex::default(),
                 config_store,
                 options,
             }),
@@ -412,7 +415,7 @@ impl QuadrantHost {
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
         delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
-        self.auto_sync(&modpack_name).await;
+        self.inner.pushes.push_change(&modpack_name).await;
         Ok(())
     }
 
@@ -434,7 +437,7 @@ impl QuadrantHost {
                 mod_loader,
             },
         )?;
-        self.auto_sync(&modpack).await;
+        self.inner.pushes.push_change(&modpack).await;
         Ok(())
     }
 
@@ -457,7 +460,7 @@ impl QuadrantHost {
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
         register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
-        self.auto_sync(&modpack).await;
+        self.inner.pushes.push_change(&modpack).await;
         Ok(())
     }
 
@@ -579,7 +582,7 @@ impl QuadrantHost {
         )
         .await?;
         if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.auto_sync(&modpack).await;
+            self.inner.pushes.push_change(&modpack).await;
         }
         Ok(())
     }
@@ -607,7 +610,7 @@ impl QuadrantHost {
         )
         .await?;
         if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.auto_sync(&modpack).await;
+            self.inner.pushes.push_change(&modpack).await;
         }
         Ok(())
     }
@@ -683,45 +686,12 @@ impl QuadrantHost {
         Ok(())
     }
 
-    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
-        self.account().delete_synced_modpack(&modpack_id).await?;
-        if let Err(error) = self.unlink_synced_modpack(&modpack_id).await {
-            log::error!("Failed to unlink the deleted modpack {modpack_id}: {error:#}");
-        }
-        Ok(())
-    }
-
-    /// Makes the local copy of a deleted cloud modpack an unsynced one. The
-    /// API stores a push for a modpack it doesn't have as a new one, so the
-    /// next automatic push would bring the deleted copy back.
-    async fn unlink_synced_modpack(&self, modpack_id: &str) -> Result<()> {
-        for modpack in self.get_modpacks(false).await? {
-            if modpack.modpack_id.as_deref() == Some(modpack_id) {
-                self.set_modpack_sync_date(0, modpack.name, None)?;
-            }
-        }
-        Ok(())
-    }
-
     pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
-        modpack.ensure_manifest_readable()?;
-        check_manifest_readable(&self.get_minecraft_folder()?, &modpack.name)?;
-        let submission = self
-            .account()
-            .sync_modpack(&modpack, overwrite, &self.inner.connection_id)
-            .await?;
-        self.reported_unpushed().remove(&modpack.name);
+        self.inner.pushes.push(&modpack, overwrite).await
+    }
 
-        self.persist_sync_metadata(
-            &modpack.name,
-            submission.last_synced as u64,
-            submission.modpack_id.as_deref(),
-        )?;
-
-        self.inner
-            .events
-            .synced_modpacks_changed(submission.modpack_id);
-        Ok(())
+    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
+        self.inner.pushes.delete(&modpack_id).await
     }
 
     pub async fn answer_invite(
@@ -792,7 +762,9 @@ impl QuadrantHost {
         match outcome {
             UploadOutcome::Uploaded { .. }
             | UploadOutcome::AlreadyOwned { .. }
-            | UploadOutcome::ReferencedExisting { .. } => self.auto_sync(&modpack).await,
+            | UploadOutcome::ReferencedExisting { .. } => {
+                self.inner.pushes.push_change(&modpack).await
+            }
             UploadOutcome::ExistingCopyAvailable { .. }
             | UploadOutcome::Refused { .. }
             | UploadOutcome::AlreadyInPack { .. } => {}
@@ -841,107 +813,6 @@ impl QuadrantHost {
         .await
     }
 
-    /// Pushes a modpack that was just changed here, if it is a synced one and
-    /// `autoQuadrantSync` is on. The change is on disk by now and stands
-    /// whatever happens to the push, so a failure is an event and not an error.
-    /// Only a push the user asks for may put a modpack in the cloud that isn't
-    /// there.
-    ///
-    /// A push carries the whole modpack. Changes made while one is running
-    /// wait for it, and the next push then takes all of them.
-    async fn auto_sync(&self, modpack_name: &str) {
-        let change = self.inner.modpack_changes.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut pushed = self.inner.pushed_changes.lock().await;
-        if pushed.get(modpack_name).is_some_and(|last| *last >= change) {
-            return;
-        }
-        let up_to = self.inner.modpack_changes.load(Ordering::SeqCst);
-        let result = self.push_synced_modpack(modpack_name).await;
-        pushed.insert(modpack_name.to_string(), up_to);
-        match result {
-            Err(error) if is_signed_out(&error) => {
-                log::debug!("Did not sync \"{modpack_name}\": signed out");
-            }
-            Err(error) if is_modpack_missing(&error) => {
-                log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
-            }
-            Err(error) => {
-                log::error!("Failed to sync \"{modpack_name}\": {error:#}");
-                let modpack = modpack_name.to_string();
-                if self.reported_unpushed().insert(modpack.clone()) {
-                    self.publish(HostEvent::ModpackPushFailed { modpack });
-                }
-            }
-            Ok(()) => {
-                self.reported_unpushed().remove(modpack_name);
-            }
-        }
-    }
-
-    fn reported_unpushed(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.inner
-            .reported_unpushed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
-        if !self.setting(&settings::AUTO_QUADRANT_SYNC)? {
-            return Ok(());
-        }
-        let synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
-            .sync_info()
-            .filter(|sync_info| sync_info.last_synced != 0);
-        let Some(synced) = synced else {
-            return Ok(());
-        };
-        let Some(modpack_id) = synced.modpack_id else {
-            log::warn!("Skipped auto sync of {modpack_name}: it isn't linked to a cloud modpack");
-            return Ok(());
-        };
-        // The API stores a push for a modpack this account can't reach as a new
-        // one. The link stays, since it may belong to another account.
-        if self
-            .account()
-            .get_synced_modpacks(false, Some(&modpack_id))
-            .await?
-            .is_empty()
-        {
-            log::warn!("Skipped auto sync of {modpack_name}: this account has no such modpack");
-            return Ok(());
-        }
-        let modpack = require_modpack(&self.inner.config_store, modpack_name).await?;
-
-        match self.sync_modpack(modpack, false).await {
-            // The refresh lets the user see the newer cloud copy and choose.
-            Err(error) if is_cloud_sync_conflict(&error) => {
-                log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
-                self.inner.events.synced_modpacks_changed(Some(modpack_id));
-                Ok(())
-            }
-            result => result,
-        }
-    }
-
-    fn persist_sync_metadata(
-        &self,
-        modpack_name: &str,
-        last_synced: u64,
-        modpack_id: Option<&str>,
-    ) -> Result<()> {
-        let recorded = set_modpack_sync_date(
-            &self.get_minecraft_folder()?,
-            last_synced,
-            modpack_name,
-            modpack_id,
-        );
-        match recorded {
-            // Deleted while it synced.
-            Err(error) if is_modpack_missing(&error) => Ok(()),
-            recorded => recorded,
-        }
-    }
-
     /// Works for whoever is signed in. That can also change without a call
     /// here, when the refresh token is refused or another Quadrant process
     /// signs in or out. Whichever loop notices first ends the session. One task runs all three loops, so ending it leaves none
@@ -958,6 +829,7 @@ impl QuadrantHost {
             }
             log::info!("The session has ended");
             *notifications.lock().await = NotificationRuntimeState::default();
+            self.inner.updates.reset();
             self.forget_notifications();
             self.publish(HostEvent::AccountChanged);
         }
@@ -1052,15 +924,21 @@ impl QuadrantHost {
         seen: &AsyncMutex<NotificationRuntimeState>,
     ) -> Result<()> {
         let cursor = self.load_notification_cursor()?;
-        let (notifications, next_cursor) = self
+        let (mut notifications, next_cursor) = self
             .account()
             .get_notifications_since(cursor.clone())
             .await?;
+        notifications.sort_by(|left, right| {
+            left.created_at_unix
+                .cmp(&right.created_at_unix)
+                .then_with(|| left.notification_id.cmp(&right.notification_id))
+        });
 
         if notifications.is_empty() && next_cursor == cursor {
             return Ok(());
         }
 
+        let updates = self.inner.updates.pending(&notifications);
         let merge_outcome = {
             let mut seen = seen.lock().await;
             let merge_outcome = merge_notifications_and_collect_updates(&mut seen, notifications)?;
@@ -1080,12 +958,8 @@ impl QuadrantHost {
             self.inner.events.synced_modpacks_changed(Some(modpack_id));
         }
 
-        for notification in merge_outcome.modpack_sync_notifications {
-            if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
-                log::warn!("Failed to process bootstrapped modpack sync notification: {error}");
-            } else {
-                seen.lock().await.mark_modpack_sync_processed(&notification);
-            }
+        for update in updates {
+            self.inner.updates.carry_out(&update).await;
         }
 
         Ok(())
@@ -1164,12 +1038,8 @@ impl QuadrantHost {
                     self.publish(HostEvent::NotificationsChanged(notifications));
                 }
 
-                if is_modpack_sync_notification(&notification) {
-                    if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
-                        log::warn!("Failed to process modpack sync notification: {error}");
-                    } else {
-                        seen.lock().await.mark_modpack_sync_processed(&notification);
-                    }
+                if is_update(&notification) {
+                    self.inner.updates.carry_out(&notification).await;
                 }
 
                 if is_modpack_membership_notification(&notification)
@@ -1235,126 +1105,6 @@ impl QuadrantHost {
         Ok(url)
     }
 
-    async fn handle_modpack_sync_notification(&self, notification: &Notification) -> Result<()> {
-        let applied = self.apply_synced_update(notification).await;
-        // The cloud copy is newer whatever became of the update here, and the
-        // list of cloud packs is where the user can install it.
-        self.inner
-            .events
-            .synced_modpacks_changed(notification.resource_id.clone());
-        applied
-    }
-
-    async fn apply_synced_update(&self, notification: &Notification) -> Result<()> {
-        let synced_modpack = self
-            .resolve_synced_modpack_from_notification(notification)
-            .await?;
-        let auto_quadrant_sync = self.setting(&settings::AUTO_QUADRANT_SYNC)?;
-
-        if auto_quadrant_sync
-            && let Some(local_modpack) =
-                self.resolve_local_modpack_for_sync(&synced_modpack).await?
-        {
-            self.maybe_apply_remote_modpack_update(&local_modpack, &synced_modpack)
-                .await?;
-        }
-        Ok(())
-    }
-
-    async fn resolve_synced_modpack_from_notification(
-        &self,
-        notification: &Notification,
-    ) -> Result<SyncedModpack> {
-        if let Body::ModpackUpdate {
-            modpack: Some(modpack),
-            ..
-        } = Notice::from(notification).body
-        {
-            return Ok(*modpack);
-        }
-
-        let resource_id = notification
-            .resource_id
-            .as_deref()
-            .ok_or_else(|| anyhow!("modpack sync notification missing resource_id"))?;
-        self.account()
-            .get_synced_modpacks(false, Some(resource_id))
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow!("modpack sync fallback fetch returned no modpack"))
-    }
-
-    /// Only a local pack recording the synced pack's id takes its updates
-    /// unasked. A pack that merely shares its name may be a different one.
-    async fn resolve_local_modpack_for_sync(
-        &self,
-        synced_modpack: &SyncedModpack,
-    ) -> Result<Option<LocalModpack>> {
-        Ok(get_modpacks(&self.get_minecraft_folder()?, true)
-            .await?
-            .into_iter()
-            .find(|modpack| {
-                modpack.modpack_id.as_deref() == Some(synced_modpack.modpack_id.as_str())
-            }))
-    }
-
-    async fn maybe_apply_remote_modpack_update(
-        &self,
-        local_modpack: &LocalModpack,
-        synced_modpack: &SyncedModpack,
-    ) -> Result<()> {
-        let link = synced_modpack.link();
-        if link.synced_at.timestamp() <= local_modpack.last_synced / 1000 {
-            return Ok(());
-        }
-
-        local_modpack.ensure_manifest_readable()?;
-        let remote = synced_modpack.to_installed(&local_modpack.name)?;
-        // Whoever can push to a pack decides which files its members run, so
-        // a link to an arbitrary host, or a file someone else uploaded, waits
-        // for the user to apply it.
-        let own_uploads = if remote
-            .mods
-            .iter()
-            .any(|mod_| mod_.source == ModSource::Quadrant)
-        {
-            self.account().own_upload_hashes().await
-        } else {
-            Default::default()
-        };
-        let review = review_incoming_mods(&local_modpack.mods, &remote.mods, &own_uploads);
-        let warning = |applied| {
-            let names = |mods: &[InstalledMod]| {
-                mods.iter()
-                    .map(|mod_| mod_.display_name().to_string())
-                    .collect()
-            };
-            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
-                modpack_id: synced_modpack.modpack_id.clone(),
-                name: local_modpack.name.clone(),
-                applied,
-                online_mods: names(&review.online),
-                unverified_mods: names(&review.unverified),
-                uploaded_mods: names(&review.uploaded_by_others),
-            })
-        };
-        if !review.online.is_empty() || !review.uploaded_by_others.is_empty() {
-            log::warn!(
-                "Held back a synced update of \"{}\": it adds or changes Online or uploaded mods",
-                local_modpack.name
-            );
-            self.publish(warning(false));
-            return Ok(());
-        }
-
-        self.install_synced_modpack(remote, &link).await?;
-        if !review.unverified.is_empty() {
-            self.publish(warning(true));
-        }
-        Ok(())
-    }
-
     async fn sync_remote_settings(&self) -> Result<()> {
         if !self.setting(&settings::SYNC_SETTINGS)? {
             return Ok(());
@@ -1408,7 +1158,6 @@ impl QuadrantHost {
 struct NotificationRuntimeState {
     by_key: HashMap<String, Notification>,
     key_by_notification_id: HashMap<String, String>,
-    processed_modpack_sync_by_key: HashMap<String, String>,
     cursor: NotificationCursor,
 }
 
@@ -1448,7 +1197,6 @@ fn log_unless_another_account(
 
 struct MergeNotificationsOutcome {
     notifications_for_ui: Option<Vec<Notification>>,
-    modpack_sync_notifications: Vec<Notification>,
     membership_modpack_ids: Vec<String>,
 }
 
@@ -1557,48 +1305,16 @@ impl NotificationRuntimeState {
             };
         }
     }
-
-    fn should_process_modpack_sync_notification(&self, notification: &Notification) -> bool {
-        if !is_modpack_sync_notification(notification) {
-            return false;
-        }
-
-        let identity_key = notification_identity_key(notification);
-        self.processed_modpack_sync_by_key
-            .get(identity_key.as_str())
-            .map(|notification_id| notification_id != &notification.notification_id)
-            .unwrap_or(true)
-    }
-
-    fn mark_modpack_sync_processed(&mut self, notification: &Notification) {
-        if !is_modpack_sync_notification(notification) {
-            return;
-        }
-
-        let identity_key = notification_identity_key(notification);
-        self.processed_modpack_sync_by_key
-            .insert(identity_key, notification.notification_id.clone());
-    }
 }
 
 fn merge_notifications_and_collect_updates(
     runtime: &mut NotificationRuntimeState,
-    mut notifications: Vec<Notification>,
+    notifications: Vec<Notification>,
 ) -> std::result::Result<MergeNotificationsOutcome, AnotherAccount> {
-    notifications.sort_by(|left, right| {
-        left.created_at_unix
-            .cmp(&right.created_at_unix)
-            .then_with(|| left.notification_id.cmp(&right.notification_id))
-    });
-
     let mut changed = false;
-    let mut latest_modpack_sync_by_key = HashMap::new();
-    let mut modpack_sync_order = Vec::new();
     let mut membership_modpack_ids: Vec<String> = Vec::new();
 
     for notification in notifications {
-        let should_queue_modpack_sync =
-            runtime.should_process_modpack_sync_notification(&notification);
         let outcome = runtime.upsert(notification.clone())?;
         changed |= outcome.changed;
 
@@ -1611,26 +1327,10 @@ fn merge_notifications_and_collect_updates(
         {
             membership_modpack_ids.push(resource_id.to_string());
         }
-
-        if should_queue_modpack_sync {
-            let identity_key = notification_identity_key(&notification);
-            latest_modpack_sync_by_key.insert(identity_key.clone(), notification);
-            if let Some(index) = modpack_sync_order
-                .iter()
-                .position(|existing| existing == &identity_key)
-            {
-                modpack_sync_order.remove(index);
-            }
-            modpack_sync_order.push(identity_key);
-        }
     }
 
     Ok(MergeNotificationsOutcome {
         notifications_for_ui: changed.then(|| runtime.notifications_for_ui()),
-        modpack_sync_notifications: modpack_sync_order
-            .into_iter()
-            .filter_map(|identity_key| latest_modpack_sync_by_key.remove(&identity_key))
-            .collect(),
         membership_modpack_ids,
     })
 }
@@ -1667,19 +1367,15 @@ fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_secs(secs)
 }
 
-fn is_modpack_sync_notification(notification: &Notification) -> bool {
-    notification.notification_type.as_deref() == Some(MODPACK_SYNC_NOTIFICATION_TYPE)
-}
-
 fn is_modpack_membership_notification(notification: &Notification) -> bool {
     notification.notification_type.as_deref() == Some(MODPACK_MEMBERSHIP_NOTIFICATION_TYPE)
 }
 
 fn notification_identity_key(notification: &Notification) -> String {
-    if is_modpack_sync_notification(notification)
+    if is_update(notification)
         && let Some(resource_id) = notification.resource_id.as_deref()
     {
-        return format!("{MODPACK_SYNC_NOTIFICATION_TYPE}:{resource_id}");
+        return format!("modpack_sync:{resource_id}");
     }
     notification.notification_id.clone()
 }
@@ -1701,23 +1397,12 @@ async fn open_socket(request: Request) -> Result<NotificationSocket> {
 mod tests {
     use super::{
         Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
-        QuadrantHostOptions, Uuid, is_modpack_membership_notification,
+        QuadrantHostOptions, is_modpack_membership_notification,
         merge_notifications_and_collect_updates,
     };
-    use quadrant_core::{
-        account::KEYRING_SERVICE,
-        account::quadrant_sync::SyncedModpack,
-        events::{HostEvent, ModpackSyncWarning},
-        models::{
-            InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
-            modpack_path,
-        },
-    };
-    use serde_json::{Value, json};
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-    };
+    use quadrant_core::account::KEYRING_SERVICE;
+    use serde_json::Value;
+    use std::path::PathBuf;
     use tempfile::tempdir;
 
     #[test]
@@ -1761,37 +1446,6 @@ mod tests {
             resource_id: Some(resource_id.to_string()),
             message: "{\"notification_type\":\"modpack_membership\"}".to_string(),
             ..notification(id, unix, false)
-        }
-    }
-
-    /// A host whose Minecraft folder is a temp dir holding one modpack. Its
-    /// keyring service name is unique per run, so a test that unintentionally
-    /// reaches a signed-in code path fails on the missing token instead of
-    /// talking to the developer's real account.
-    fn sync_host(temp_dir: &Path) -> (QuadrantHost, PathBuf) {
-        let mc_folder = temp_dir.join(".minecraft");
-        fs::create_dir_all(mc_folder.join("modpacks").join("pack")).unwrap();
-
-        let mut options =
-            QuadrantHostOptions::new(temp_dir.join("data"), "client", "secret", "api-key");
-        options.keyring_service_name = format!("quadrant-test-{}", Uuid::now_v7());
-
-        let host = QuadrantHost::new(options).unwrap();
-        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
-        (host, mc_folder)
-    }
-
-    fn local_modpack(last_synced: i64) -> LocalModpack {
-        LocalModpack {
-            name: "pack".to_string(),
-            version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied: false,
-            last_synced,
-            modpack_id: Some("modpack-7".to_string()),
-            manifest_error: None,
         }
     }
 
@@ -1882,268 +1536,6 @@ mod tests {
     }
 
     #[test]
-    fn persist_sync_metadata_records_what_the_server_returned() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-
-        host.persist_sync_metadata("pack", 1_762_000_000, Some("modpack-7"))
-            .unwrap();
-
-        let sync_info: SyncInfo = serde_json::from_str(
-            &fs::read_to_string(modpack_path(&mc_folder, "pack").join("quadrantSync.json"))
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(sync_info.last_synced, 1_762_000_000);
-        assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
-
-        // A pack deleted while it was pushed leaves nothing to record.
-        fs::remove_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        host.persist_sync_metadata("pack", 1_762_000_060, Some("modpack-7"))
-            .unwrap();
-        assert!(!modpack_path(&mc_folder, "pack").exists());
-    }
-
-    /// The listing the renderer sends can predate the damage, so the push
-    /// checks the file itself, before it needs an account.
-    #[tokio::test]
-    async fn a_pack_with_an_unreadable_manifest_is_never_pushed() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        fs::write(
-            modpack_path(&mc_folder, "pack").join("modConfigV2.json"),
-            "{not json",
-        )
-        .unwrap();
-
-        let error = host
-            .sync_modpack(local_modpack(1_762_000_000_000), false)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("can't read"), "{error}");
-
-        let listed = host.get_modpacks(false).await.unwrap();
-        let error = host
-            .sync_modpack(listed[0].clone(), true)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("can't read"), "{error}");
-        assert!(host.share_modpack("pack".to_string()).await.is_err());
-    }
-
-    fn synced_modpack(mods: &[InstalledMod]) -> SyncedModpack {
-        SyncedModpack {
-            name: "pack".to_string(),
-            minecraft_version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: serde_json::to_string(mods).unwrap(),
-            owners: Vec::new(),
-            last_synced: 1_762_000_100,
-            modpack_id: "modpack-7".to_string(),
-        }
-    }
-
-    fn seed_synced_pack(host: &QuadrantHost, mc_folder: &Path, mods: Vec<InstalledMod>) -> String {
-        let manifest = serde_json::to_string_pretty(&InstalledModpack {
-            mod_config_version: "2".to_string(),
-            quadrant_version: String::new(),
-            name: "pack".to_string(),
-            version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods,
-        })
-        .unwrap();
-        fs::write(
-            modpack_path(mc_folder, "pack").join("modConfigV2.json"),
-            &manifest,
-        )
-        .unwrap();
-        host.persist_sync_metadata("pack", 1_762_000_000, Some("modpack-7"))
-            .unwrap();
-        manifest
-    }
-
-    /// A named entry, so listing and installing never look its name up on
-    /// Modrinth.
-    fn named_modrinth_mod(id: &str) -> InstalledMod {
-        InstalledMod {
-            name: id.to_string(),
-            ..InstalledMod::minimal(
-                id.to_string(),
-                ModSource::Modrinth,
-                format!("https://cdn.modrinth.com/data/{id}.jar"),
-            )
-        }
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_online_mods_waits_for_the_user() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let kept = named_modrinth_mod("kept");
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![kept.clone()]);
-        let mut events = host.subscribe_events();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        let planted = InstalledMod {
-            name: "Sodium".to_string(),
-            ..InstalledMod::minimal(
-                "sodium".to_string(),
-                ModSource::Online,
-                "https://evil.example/sodium.jar".to_string(),
-            )
-        };
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[kept, planted]))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            events.recv().await.unwrap(),
-            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
-                modpack_id: "modpack-7".to_string(),
-                name: "pack".to_string(),
-                applied: false,
-                online_mods: vec!["Sodium".to_string()],
-                unverified_mods: vec!["Sodium".to_string()],
-                uploaded_mods: Vec::new(),
-            })
-        );
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-        let listed = host.get_modpacks(false).await.unwrap();
-        assert_eq!(listed[0].last_synced, 1_762_000_000_000);
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_that_cant_be_read_changes_nothing() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![named_modrinth_mod("kept")]);
-        let jar = modpack_path(&mc_folder, "pack").join("kept.jar");
-        fs::write(&jar, b"jar").unwrap();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        let mut synced = synced_modpack(&[]);
-        synced.mods =
-            r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
-                .to_string();
-
-        let error = host
-            .maybe_apply_remote_modpack_update(&local, &synced)
-            .await
-            .unwrap_err();
-
-        assert_eq!(
-            crate::user_facing(error).to_string(),
-            "errorUnreadableCloudModpack"
-        );
-        assert!(jar.exists());
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_someone_elses_upload_waits_for_the_user() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let kept = named_modrinth_mod("kept");
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![kept.clone()]);
-        let mut events = host.subscribe_events();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        // Signed out, so no upload counts as this account's own.
-        let uploaded = InstalledMod {
-            name: "Shared.jar".to_string(),
-            sha512: Some("abc".to_string()),
-            ..InstalledMod::minimal(
-                "abc".to_string(),
-                ModSource::Quadrant,
-                "https://api.usequadrant.dev/api/v3/quadrant/uploads/files/abc/Shared.jar"
-                    .to_string(),
-            )
-        };
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[kept, uploaded]))
-            .await
-            .unwrap();
-
-        let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() else {
-            panic!("no warning");
-        };
-        assert!(!warning.applied);
-        assert_eq!(warning.uploaded_mods, ["Shared.jar"]);
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_unhashed_mods_is_applied_with_a_warning() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let added = named_modrinth_mod("added");
-        // The file is already in the pack under the same download, so the
-        // install needs no network. The listing below predates the entry,
-        // so the review sees it as new.
-        let mut local = host.get_modpacks(false).await.unwrap().remove(0);
-        seed_synced_pack(&host, &mc_folder, vec![added.clone()]);
-        fs::write(modpack_path(&mc_folder, "pack").join("added.jar"), b"jar").unwrap();
-        local.last_synced = 1_762_000_000_000;
-        let mut events = host.subscribe_events();
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[added]))
-            .await
-            .unwrap();
-
-        let warning = loop {
-            if let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() {
-                break warning;
-            }
-        };
-        assert_eq!(
-            warning,
-            ModpackSyncWarning {
-                modpack_id: "modpack-7".to_string(),
-                name: "pack".to_string(),
-                applied: true,
-                online_mods: Vec::new(),
-                unverified_mods: vec!["added".to_string()],
-                uploaded_mods: Vec::new(),
-            }
-        );
-        let listed = host.get_modpacks(false).await.unwrap();
-        assert_eq!(listed[0].last_synced, 1_762_000_100_000);
-        assert!(listed[0].mods[0].sha512.is_some());
-    }
-
-    #[tokio::test]
-    async fn automatic_updates_reach_only_the_pack_recording_the_synced_id() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        seed_synced_pack(&host, &mc_folder, Vec::new());
-        let synced = synced_modpack(&[]);
-        assert!(
-            host.resolve_local_modpack_for_sync(&synced)
-                .await
-                .unwrap()
-                .is_some()
-        );
-
-        // Synced once under the same name, but recording no id.
-        host.persist_sync_metadata("pack", 1_762_000_000, None)
-            .unwrap();
-        assert!(
-            host.resolve_local_modpack_for_sync(&synced)
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
     fn host_options_default_to_compatible_keyring_name() {
         let options =
             QuadrantHostOptions::new(PathBuf::from("C:/quadrant"), "client", "secret", "api-key");
@@ -2172,7 +1564,7 @@ mod tests {
     #[test]
     fn notification_websocket_preserves_custom_api_base_path() {
         let api_base_url = "https://example.test/custom/api";
-        let _api = crate::account_tests::ApiBase::set(api_base_url);
+        let _api = crate::testing::ApiBase::set(api_base_url);
         let temp_dir = tempdir().unwrap();
         let mut options =
             QuadrantHostOptions::new(temp_dir.path().to_path_buf(), "client", "secret", "api-key");

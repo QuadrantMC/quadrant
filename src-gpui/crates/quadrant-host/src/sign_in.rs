@@ -291,7 +291,7 @@ mod tests {
     use quadrant_core::ports::SecretStore as _;
     use tokio::{sync::oneshot, task::JoinHandle};
 
-    use crate::{QuadrantHostOptions, account_tests::Fixture};
+    use crate::{QuadrantHostOptions, testing::Fixture};
 
     /// A sign-in whose browser has been opened.
     struct Attempt {
@@ -371,7 +371,11 @@ mod tests {
     }
 
     fn token(fixture: &Fixture) -> String {
-        let token = fixture.secrets().get_secret("accountToken").unwrap();
+        let token = fixture
+            .folders
+            .secrets()
+            .get_secret("accountToken")
+            .unwrap();
         token.unwrap()
     }
 
