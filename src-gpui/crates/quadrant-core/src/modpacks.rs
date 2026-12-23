@@ -25,7 +25,6 @@ use std::{
     collections::HashSet,
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::AtomicU64,
 };
 use zip::write::{ExtendedFileOptions, FileOptions};
 
@@ -54,9 +53,6 @@ pub fn write_file_atomically(
     write_atomically(path.as_ref(), |file| file.write_all(contents.as_ref()))
 }
 
-/// Keeps the names of temp files apart.
-static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
-
 /// Fills a sibling temp file with `write` and renames it over `path`, so the
 /// destination is either the old file or the whole new one. Streaming callers
 /// use this instead of [`write_file_atomically`] to avoid holding the contents
@@ -65,6 +61,8 @@ pub(crate) fn write_atomically(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
@@ -78,7 +76,7 @@ pub(crate) fn write_atomically(
     let temp_path = parent.join(format!(
         ".{file_name}.{}.{}.tmp",
         std::process::id(),
-        TEMP_FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let fill = || -> std::io::Result<()> {
         let mut file = std::fs::File::create(&temp_path)?;
@@ -2776,7 +2774,11 @@ mod tests {
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
     }
 
-    async fn install_cloud_copy(mc_folder: &Path, version: &str) -> Result<LocalModpack> {
+    async fn install_cloud_copy(
+        mc_folder: &Path,
+        version: &str,
+        events: &impl EventSink,
+    ) -> Result<LocalModpack> {
         let pack = InstalledModpack {
             mod_config_version: "2".to_string(),
             quadrant_version: String::new(),
@@ -2789,33 +2791,42 @@ mod tests {
             modpack_id: "cloud".to_string(),
             synced_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
         };
-        let (store, events) = (MemoryStore::default(), CollectingEvents::default());
-        install_synced_modpack(mc_folder, pack, &link, &store, &events).await?;
+        install_synced_modpack(mc_folder, pack, &link, &MemoryStore::default(), events).await?;
         Ok(get_modpack(mc_folder, "pack").await?.unwrap())
     }
 
     #[tokio::test]
     async fn a_cloud_pack_is_linked_as_it_is_installed() {
         let (_dir, mc_folder) = setup_mc_folder();
-        let installed = install_cloud_copy(&mc_folder, "1.21.1").await.unwrap();
+        let installed = install_cloud_copy(&mc_folder, "1.21.1", &CollectingEvents::default())
+            .await
+            .unwrap();
         assert_eq!(installed.modpack_id.as_deref(), Some("cloud"));
         assert_eq!(installed.last_synced, 1_700_000_000_000);
+    }
+
+    /// Puts a folder where the link goes once the pack's files are in place.
+    struct BlocksTheLink(PathBuf);
+
+    impl EventSink for BlocksTheLink {
+        fn publish(&self, event: BackendEvent) {
+            if event == BackendEvent::ModpackDownloadProgress(1.0) {
+                std::fs::create_dir(self.0.join(SYNC_INFO)).unwrap();
+            }
+        }
     }
 
     #[tokio::test]
     async fn a_cloud_pack_that_cant_be_linked_is_an_unsynced_one() {
         let (_dir, mc_folder) = setup_mc_folder();
-        install_cloud_copy(&mc_folder, "1.20.1").await.unwrap();
-        // A folder where the link's temp file goes keeps the link from being
-        // written. Tests running beside this one use up some of the names.
-        let folder = modpack_path(&mc_folder, "pack");
-        let next = TEMP_FILES.load(std::sync::atomic::Ordering::Relaxed);
-        for number in next..next + 1000 {
-            let name = format!(".{SYNC_INFO}.{}.{number}.tmp", std::process::id());
-            std::fs::create_dir(folder.join(name)).unwrap();
-        }
+        install_cloud_copy(&mc_folder, "1.20.1", &CollectingEvents::default())
+            .await
+            .unwrap();
 
-        let error = install_cloud_copy(&mc_folder, "1.21.1").await.unwrap_err();
+        let blocked = BlocksTheLink(modpack_path(&mc_folder, "pack"));
+        let error = install_cloud_copy(&mc_folder, "1.21.1", &blocked)
+            .await
+            .unwrap_err();
         assert_eq!(
             crate::error::user_facing(error).to_string(),
             "errorCloudLinkNotSaved"
