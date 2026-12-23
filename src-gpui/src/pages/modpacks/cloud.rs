@@ -29,6 +29,7 @@ use crate::{
     backend::Backend,
     dialog::{self, Ask},
     i18n::{describe, t, t_with},
+    ops::{InFlight, op_button, opener},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
@@ -238,9 +239,10 @@ impl ModpacksPage {
         sync: Option<SyncTarget>,
         cx: &mut Context<Self>,
     ) -> Button {
-        let installing = self.running_any(
-            |op| matches!(op, Op::Install { modpack: running, .. } if running.name == name),
-        );
+        let installing = self
+            .ops
+            .read(cx)
+            .any(|op| matches!(op, Op::Install { modpack: running, .. } if running.name == name));
         let name = name.to_string();
         let (tone, label) = match (installing, self.install_progress) {
             (true, Some(progress)) => (Tone::Neutral, format!("{:.2}%", progress * 100.).into()),
@@ -274,7 +276,7 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.waits(&op) {
+        if self.ops.read(cx).waits(&op) {
             return;
         }
         self.reviewing += 1;
@@ -292,7 +294,7 @@ impl ModpacksPage {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // An install that started meanwhile made the pack's folder.
-                if this.waits(&op) {
+                if this.ops.read(cx).waits(&op) {
                     return;
                 }
                 let (locals, own_uploads) = match result {
@@ -340,7 +342,7 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         if review.is_empty() {
-            self.run(op, cx)
+            InFlight::start(op, cx);
         } else {
             self.confirm_install(op, name, review, window, cx)
         }
@@ -356,11 +358,12 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = cx.entity();
         let title = t_with("reviewInstallTitle", &[("name", name)]);
         Ask::new(title, t("reviewInstallAnyway")).open(
             move |_, _| review::warnings("install-review", &review),
-            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
+            move |_, cx| {
+                InFlight::start(op, cx);
+            },
             window,
             cx,
         );
@@ -443,18 +446,24 @@ impl ModpacksPage {
             )
             .debug_selector(|| "cloud-download".into());
         let share = {
-            let modpack = modpack.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("cloud-share", index),
                 Tone::Primary,
                 t("share"),
                 Some(MdIcon::Share),
                 cx,
             )
-            .debug_selector(|| "cloud-share".into())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.run(Op::ShareRaw(Box::new((*modpack).clone())), cx)
-            }))
+            .debug_selector(|| "cloud-share".into());
+            // The op holds every mod, so it is only made by the press.
+            let shared = modpack.clone();
+            opener(
+                button,
+                |op| matches!(op, Op::ShareRaw(running) if running.name == modpack.name),
+                move |_: &mut Self, _, cx| {
+                    InFlight::start(Op::ShareRaw(Box::new((*shared).clone())), cx);
+                },
+                cx,
+            )
         };
         let details = {
             let modpack = modpack.clone();
@@ -535,9 +544,7 @@ impl ModpacksPage {
                     owner.username.clone().into()
                 };
                 let kick = can_kick(synced, account, &owner.username).then(|| {
-                    let (id, username) = (id.clone(), owner.username.clone());
-                    let name = synced.name.clone();
-                    widgets::pill_button(
+                    let button = widgets::pill_button(
                         element_id(&format!("kick-{}", owner.username)),
                         Tone::Kick,
                         t("kick"),
@@ -545,23 +552,27 @@ impl ModpacksPage {
                         cx,
                     )
                     .mr_4()
-                    .debug_selector(|| format!("kick-{}", owner.username))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm_run(
-                            Op::Kick {
-                                modpack_id: id.clone(),
-                                username: username.clone(),
-                            },
-                            t_with("confirmKickMember", &[("username", &username)]),
-                            t_with(
-                                "confirmKickMemberText",
-                                &[("username", &username), ("name", &name)],
-                            ),
-                            t("kick"),
-                            window,
-                            cx,
-                        )
-                    }))
+                    .debug_selector(|| format!("kick-{}", owner.username));
+                    let op = Op::Kick {
+                        modpack_id: id.clone(),
+                        username: owner.username.clone(),
+                    };
+                    let (username, name) = (owner.username.clone(), synced.name.clone());
+                    let ask =
+                        move |this: &mut Self, op, window: &mut Window, cx: &mut Context<_>| {
+                            this.confirm_run(
+                                op,
+                                t_with("confirmKickMember", &[("username", &username)]),
+                                t_with(
+                                    "confirmKickMemberText",
+                                    &[("username", &username), ("name", &name)],
+                                ),
+                                t("kick"),
+                                window,
+                                cx,
+                            )
+                        };
+                    op_button(button, op, ask, cx)
                 });
                 h_flex()
                     .my_3()
@@ -591,8 +602,7 @@ impl ModpacksPage {
                     .debug_selector(|| "force-pull".into())
                 });
             let delete = {
-                let (id, name) = (id.clone(), synced.name.clone());
-                widgets::pill_button(
+                let button = widgets::pill_button(
                     element_id("delete-synced"),
                     Tone::Destructive,
                     t("delete"),
@@ -600,31 +610,32 @@ impl ModpacksPage {
                     cx,
                 )
                 .flex_1()
-                .debug_selector(|| "delete-synced".into())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.confirm_run(
-                        Op::DeleteSynced(id.clone()),
-                        t_with("confirmDeleteSyncedModpack", &[("name", &name)]),
-                        t("confirmDeleteSyncedModpackText"),
-                        t("delete"),
-                        window,
-                        cx,
-                    )
-                }))
+                .debug_selector(|| "delete-synced".into());
+                let title = t_with("confirmDeleteSyncedModpack", &[("name", &synced.name)]);
+                let ask = move |this: &mut Self, op, window: &mut Window, cx: &mut Context<_>| {
+                    let text = t("confirmDeleteSyncedModpackText");
+                    this.confirm_run(op, title.clone(), text, t("delete"), window, cx)
+                };
+                op_button(button, Op::DeleteSynced(id.clone()), ask, cx)
             };
             let invite = {
-                let id = id.clone();
-                widgets::pill_button(
+                let button = widgets::pill_button(
                     element_id("invite"),
                     Tone::Positive,
                     t("invite"),
                     Some(MdIcon::PersonAdd),
                     cx,
                 )
-                .flex_1()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_invite_dialog(id.clone(), window, cx)
-                }))
+                .flex_1();
+                let pack = id.clone();
+                opener(
+                    button,
+                    |op| matches!(op, Op::Invite { modpack_id, .. } if *modpack_id == id),
+                    move |this: &mut Self, window, cx| {
+                        this.open_invite_dialog(pack.clone(), window, cx)
+                    },
+                    cx,
+                )
             };
             v_flex().p_4().children(members).child(
                 h_flex()
@@ -653,7 +664,6 @@ impl ModpacksPage {
     ) {
         let username = cx.new(|cx| InputState::new(window, cx).placeholder(t("username")));
         let admin: Entity<bool> = cx.new(|_| false);
-        let page = cx.entity();
         let body = {
             let (username, admin) = (username.clone(), admin.clone());
             move |_: &mut Window, cx: &mut App| {
@@ -688,7 +698,7 @@ impl ModpacksPage {
                     username: username.read(cx).value().trim().to_string(),
                     admin: *admin.read(cx),
                 };
-                page.update(cx, |page, cx| page.run(op, cx));
+                InFlight::start(op, cx);
             },
             window,
             cx,
@@ -702,7 +712,6 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = cx.entity();
         let text = t_with("cloudSyncNewerQuestionText", &[("name", &modpack.name)]);
         Ask::new(t("cloudSyncNewerQuestion"), t("syncAnyway")).open(
             dialog::text(text),
@@ -711,7 +720,7 @@ impl ModpacksPage {
                     modpack,
                     overwrite: true,
                 };
-                page.update(cx, |page, cx| page.run(op, cx));
+                InFlight::start(op, cx);
             },
             window,
             cx,
@@ -724,7 +733,10 @@ impl ModpacksPage {
         code: String,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let resolving = self.running_any(|op| matches!(op, Op::ResolveShare(_)));
+        let resolving = self
+            .ops
+            .read(cx)
+            .any(|op| matches!(op, Op::ResolveShare(_)));
         let label = if resolving {
             t("loadingMore")
         } else {
@@ -740,7 +752,7 @@ impl ModpacksPage {
             .mt_4()
             .on_click(cx.listener({
                 let code = code.clone();
-                move |this, _, _, cx| this.run(Op::ResolveShare(code.clone()), cx)
+                move |this, _, _, cx| this.import_share(code.clone(), cx)
             }));
         v_flex()
             .mx_8()
@@ -953,6 +965,15 @@ mod tests {
         (page, cx)
     }
 
+    fn running_in(cx: &mut App) -> Vec<String> {
+        let ops = InFlight::<Op>::global(cx);
+        ops.read(cx).iter().map(|op| format!("{op:?}")).collect()
+    }
+
+    fn running(cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| running_in(cx))
+    }
+
     fn asks(cx: &mut gpui::VisualTestContext) -> bool {
         cx.update(|window, cx| window.has_active_dialog(cx))
     }
@@ -961,10 +982,10 @@ mod tests {
     fn a_share_never_replaces_a_local_pack_unasked(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
-        let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+        let (_, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
         crate::test_app::wait_for(&mut cx, "an answer", |cx| asks(cx) || !mine.exists());
         assert!(mine.exists(), "the local pack lost its mod unasked");
-        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        assert!(running(&mut cx).is_empty());
     }
 
     #[gpui::test]
@@ -1048,14 +1069,14 @@ mod tests {
     fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let pack = dir.path().join("mc/modpacks/Pack");
-        let (page, mut cx) = open_list(None, dir.path(), cx);
+        let (_, mut cx) = open_list(None, dir.path(), cx);
         press("delete-0", &mut cx);
         assert!(asks(&mut cx));
-        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        assert!(running(&mut cx).is_empty());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(!asks(&mut cx));
-        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        assert!(running(&mut cx).is_empty());
         assert!(pack.exists());
 
         press("delete-0", &mut cx);
@@ -1073,10 +1094,10 @@ mod tests {
             ),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let (page, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+            let (_, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
             press(button, &mut cx);
             assert!(asks(&mut cx), "{button}");
-            assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+            assert!(running(&mut cx).is_empty());
             // Pressed without parking, so the op is still running.
             let at = cx.debug_bounds("confirm").unwrap().center();
             cx.update(|window, cx| {
@@ -1097,8 +1118,7 @@ mod tests {
                 ] {
                     window.dispatch_event(event, cx);
                 }
-                let running = format!("{:?}", page.read(cx).running);
-                assert_eq!(running, format!("[{op}]"));
+                assert_eq!(running_in(cx), [op]);
             });
         }
     }
@@ -1232,10 +1252,10 @@ mod tests {
             ModSource::Online,
             "https://example.com/x.jar".into(),
         );
-        let (page, mut cx) = press_download("Pack", vec![linked], None, None, dir.path(), cx);
+        let (_, mut cx) = press_download("Pack", vec![linked], None, None, dir.path(), cx);
         press_replace(&mut cx);
         assert!(asks(&mut cx), "the review didn't open");
-        assert!(page.read_with(&cx, |page, _| page.running.is_empty()));
+        assert!(running(&mut cx).is_empty());
     }
 
     #[gpui::test]
@@ -1279,7 +1299,7 @@ mod tests {
                     modpack: Box::new(modpack.clone()),
                     sync: None,
                 };
-                page.running.push(op.clone());
+                page.ops.update(cx, |ops, cx| ops.preview([op.clone()], cx));
                 page.review_then_install(op, "Other".into(), Rc::new(modpack), window, cx);
             })
         });
@@ -1333,13 +1353,7 @@ mod tests {
             );
             window.draw(cx).clear(cx);
         });
-        let running = cx.update(|_, cx| {
-            let running = &page.read(cx).running;
-            running
-                .iter()
-                .map(|op| format!("{op:?}"))
-                .collect::<Vec<_>>()
-        });
+        let running = running(&mut cx);
         if running
             .first()
             .is_none_or(|op| !op.starts_with("Update {") && !op.starts_with("Create("))

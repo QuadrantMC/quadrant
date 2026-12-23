@@ -299,6 +299,7 @@ impl Installs {
         let op = self
             .ops
             .read(cx)
+            .iter()
             .find(|op| op.id() == id && modpack.is_some() && op.modpack() == modpack)?;
         Some(match op {
             ModOp::Install(_) | ModOp::Update { .. } => return None,

@@ -1,6 +1,6 @@
 //! The Apply page: local modpacks, after `ApplyPage` in the desktop app.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{mem::discriminant, path::PathBuf, rc::Rc, sync::Arc};
 
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
@@ -34,6 +34,7 @@ use crate::{
     local_packs::{LocalPacks, Watch},
     mod_catalog::ModCatalog,
     motion,
+    ops::{self, Ended, InFlight, op_button, opener},
     pages::{
         mod_grid::HintedList,
         modpack_view::{Back, ModpackView, changeable, unreadable_notice},
@@ -197,10 +198,35 @@ pub enum Outcome {
         modpack: Box<InstalledModpack>,
         code: String,
     },
+    /// The cloud has a newer copy of the modpack, which only an `overwrite`
+    /// replaces.
+    OlderThanCloud,
 }
 
-impl Op {
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
+impl ops::Op for Op {
+    type Done = Outcome;
+
+    fn waits_for(&self, running: &Self) -> bool {
+        let lanes = running.lanes();
+        self.lanes().iter().any(|lane| lanes.contains(lane))
+    }
+
+    fn same(&self, running: &Self) -> bool {
+        match (self, running) {
+            (
+                Op::Kick { username, .. },
+                Op::Kick {
+                    username: other, ..
+                },
+            ) if username != other => false,
+            _ => {
+                discriminant(self) == discriminant(running)
+                    && self.lanes().first() == running.lanes().first()
+            }
+        }
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         match self {
             Op::Apply(name) => host.frontend_apply_modpack(name)?,
             Op::Delete(name) => host.delete_modpack(name).await?,
@@ -237,7 +263,12 @@ impl Op {
                 )));
             }
             Op::Sync { modpack, overwrite } => {
-                host.sync_modpack((*modpack).clone(), overwrite).await?
+                match host.sync_modpack((*modpack).clone(), overwrite).await {
+                    Err(error) if !overwrite && is_cloud_sync_conflict(&error) => {
+                        return Ok(Outcome::OlderThanCloud);
+                    }
+                    synced => synced?,
+                }
             }
             Op::Install { modpack, sync } => {
                 let name = modpack.name.clone();
@@ -275,6 +306,34 @@ impl Op {
         Ok(Outcome::Done)
     }
 
+    fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
+        match self {
+            Op::Install { .. } => taskbar::clear(cx, Job::ModpackDownload),
+            Op::Export { .. } => taskbar::clear(cx, Job::Export),
+            _ => {}
+        }
+        match (self, result) {
+            // The Apply page asks what to do.
+            (_, Ok(Outcome::OlderThanCloud)) => {}
+            (_, Ok(outcome)) => {
+                if let Outcome::Copy(link) = outcome {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                }
+                if let Some((kind, text)) = self.done_text() {
+                    snackbar::show(cx, kind, text);
+                }
+            }
+            (Op::ResolveShare(_), Err(error)) => {
+                log::warn!("Quadrant Share lookup failed: {error}");
+                snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"));
+            }
+            (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
+        }
+        LocalPacks::changed(cx);
+    }
+}
+
+impl Op {
     /// What the snackbar says once it worked, if anything, as the desktop
     /// app says it. A share announces itself through the host's
     /// `quadrantShareSubmission` event, an export through its last
@@ -300,8 +359,8 @@ impl Op {
         }
     }
 
-    /// What this op works on. Of two ops that share a lane, the second
-    /// waits for the first.
+    /// What this op works on, its own target first. Of two ops that share a
+    /// lane, the second waits for the first.
     fn lanes(&self) -> Vec<Lane<'_>> {
         match self {
             Op::Apply(name) => vec![Lane::Modpack(name), Lane::Applied],
@@ -322,29 +381,9 @@ impl Op {
         }
     }
 
-    fn conflicts(&self, other: &Op) -> bool {
-        let lanes = other.lanes();
-        self.lanes().iter().any(|lane| lanes.contains(lane))
-    }
-
-    /// The modpack whose card shows this op as running.
-    fn target(&self) -> Option<&str> {
-        match self {
-            Op::Apply(name)
-            | Op::Delete(name)
-            | Op::Update { from: name, .. }
-            | Op::Export { name, .. }
-            | Op::Share(name) => Some(name),
-            Op::Sync { modpack, .. } => Some(&modpack.name),
-            Op::Create(_)
-            | Op::Clear(_)
-            | Op::ShareRaw(_)
-            | Op::Install { .. }
-            | Op::Kick { .. }
-            | Op::Invite { .. }
-            | Op::DeleteSynced(_)
-            | Op::ResolveShare(_) => None,
-        }
+    /// Whether the create or the edit dialog waits for it.
+    fn saves(&self) -> bool {
+        matches!(self, Op::Create(_) | Op::Update { .. })
     }
 }
 
@@ -464,8 +503,7 @@ pub struct ModpacksPage {
     modpacks: Vec<Arc<LocalModpack>>,
     /// Minecraft release versions, newest first.
     versions: Loadable<Vec<SharedString>>,
-    /// Changes in flight, none sharing a lane.
-    running: Vec<Op>,
+    ops: Entity<InFlight<Op>>,
     search: Entity<InputState>,
     /// Held while the page is shown.
     watch: Option<Watch>,
@@ -504,7 +542,6 @@ pub struct ModpacksPage {
     shared_entrance: motion::CardEntrance,
     shared_frame: Option<(gpui::Pixels, f32)>,
     _session_changed: Subscription,
-    _prism_changed: Subscription,
     _packs_changed: Subscription,
     /// The list view, virtualized: only the cards on screen are drawn.
     list: HintedList,
@@ -556,7 +593,8 @@ impl ModpacksPage {
             this.load_synced(cx)
         });
         events::listen(&["modpackDownloadProgress"], cx, |this, event, cx| {
-            if this.running_any(|op| matches!(op, Op::Install { .. })) {
+            let installs = |op: &Op| matches!(op, Op::Install { .. });
+            if this.ops.read(cx).any(installs) {
                 // Only the op's own answer confirms success.
                 this.install_progress = event.payload.as_f64().map(|done| done.min(0.99));
                 cx.notify();
@@ -569,9 +607,9 @@ impl ModpacksPage {
             })
         })
         .detach();
+        let ops = InFlight::follow(cx);
+        cx.subscribe(&ops, Self::op_ended).detach();
         let prism = cx.new(prism::PrismMenus::new);
-        let prism_changed =
-            cx.subscribe(&prism, |this, _, _: &prism::Changed, cx| this.refresh(cx));
         let packs = LocalPacks::global(cx);
         let packs_changed = cx.observe(&packs, |this, _, cx| {
             this.rows_stale = true;
@@ -582,7 +620,7 @@ impl ModpacksPage {
             packs,
             modpacks: Vec::new(),
             versions: Loadable::Idle,
-            running: Vec::new(),
+            ops,
             search,
             watch: Some(LocalPacks::watch(cx)),
             session,
@@ -603,7 +641,6 @@ impl ModpacksPage {
             prism,
             _search_changed: search_changed,
             _session_changed: session_changed,
-            _prism_changed: prism_changed,
             _packs_changed: packs_changed,
             list: HintedList::new(CARD_HINT),
             rows: Vec::new(),
@@ -713,101 +750,23 @@ impl ModpacksPage {
         .detach();
     }
 
-    fn running_any(&self, matches: impl Fn(&Op) -> bool) -> bool {
-        self.running.iter().any(matches)
-    }
-
-    /// Whether an op of the kind `matches` picks runs on modpack `name`.
-    fn running_on(&self, name: &str, matches: impl Fn(&Op) -> bool) -> bool {
-        self.running_any(|op| op.target() == Some(name) && matches(op))
-    }
-
-    /// Whether an op that shares a lane with `op` is still running.
-    fn waits(&self, op: &Op) -> bool {
-        self.running_any(|running| running.conflicts(op))
-    }
-
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        self.run_then(op, |_, _| {}, cx);
-    }
-
-    fn run_then(
-        &mut self,
-        op: Op,
-        on_done: impl FnOnce(bool, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if self.waits(&op) {
-            on_done(false, cx);
-            return;
-        }
-        if matches!(op, Op::Install { .. }) {
+    /// Does what only the page can once an op ended, which has said so itself.
+    fn op_ended(&mut self, _: Entity<InFlight<Op>>, ended: &Ended<Op>, cx: &mut Context<Self>) {
+        if matches!(ended.op, Op::Install { .. }) {
             self.install_progress = None;
         }
-        self.running.push(op.clone());
-        let task = Backend::global(cx).run(cx, {
-            let op = op.clone();
-            move |host| op.perform(host)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running.retain(|running| !running.conflicts(&op));
-                match &op {
-                    Op::Install { .. } => {
-                        this.install_progress = None;
-                        taskbar::clear(cx, Job::ModpackDownload);
-                    }
-                    Op::Export { .. } => taskbar::clear(cx, Job::Export),
-                    _ => {}
-                }
-                cx.notify();
-                let succeeded = result.is_ok();
-                match result {
-                    Ok(outcome) => {
-                        match outcome {
-                            Outcome::Done => {}
-                            Outcome::Copy(link) => {
-                                cx.write_to_clipboard(ClipboardItem::new_string(link))
-                            }
-                            Outcome::Shared { modpack, code } => this.show(
-                                View::Shared(Box::new(details::SharedPack::from_share(
-                                    *modpack, code,
-                                ))),
-                                cx,
-                            ),
-                        }
-                        if let Some((kind, text)) = op.done_text() {
-                            snackbar::show(cx, kind, text);
-                        }
-                    }
-                    Err(error) => match op {
-                        Op::Sync {
-                            modpack,
-                            overwrite: false,
-                        } if is_cloud_sync_conflict(&error) => {
-                            this.sync_conflict = Some(modpack);
-                        }
-                        Op::ResolveShare(_) => {
-                            log::warn!("Quadrant Share lookup failed: {}", describe(error));
-                            snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"));
-                        }
-                        Op::Create(_) | Op::Update { .. } => {
-                            let message = describe(error);
-                            log::warn!("Saving a modpack failed: {message}");
-                            snackbar::show(cx, SnackbarKind::Error, message);
-                        }
-                        // The desktop app's clear reports nothing.
-                        Op::Clear(_) => log::warn!("Clearing failed: {}", describe(error)),
-                        _ => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                    },
-                }
-                on_done(succeeded, cx);
-                this.refresh(cx);
-                this.load_synced(cx);
-            });
-        })
-        .detach();
+        match (&ended.op, &ended.result) {
+            (_, Ok(Outcome::Shared { modpack, code })) => {
+                let shared = details::SharedPack::from_share((**modpack).clone(), code.clone());
+                self.show(View::Shared(Box::new(shared)), cx);
+            }
+            (Op::Sync { modpack, .. }, Ok(Outcome::OlderThanCloud)) => {
+                self.sync_conflict = Some(modpack.clone());
+            }
+            _ => {}
+        }
+        self.prism.update(cx, |prism, cx| prism.refresh(cx));
+        self.load_synced(cx);
         cx.notify();
     }
 
@@ -821,13 +780,14 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.waits(&op) {
+        if self.ops.read(cx).waits(&op) {
             return;
         }
-        let page = cx.entity();
         Ask::destructive(title, confirm_label).open(
             dialog::text(message),
-            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
+            move |_, cx| {
+                InFlight::start(op, cx);
+            },
             window,
             cx,
         );
@@ -836,7 +796,7 @@ impl ModpacksPage {
     /// Looks a share code up and shows its pack, as a Quadrant Share link
     /// does.
     pub fn import_share(&mut self, code: String, cx: &mut Context<Self>) {
-        self.run(Op::ResolveShare(code), cx);
+        InFlight::start(Op::ResolveShare(code), cx);
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -847,7 +807,7 @@ impl ModpacksPage {
         // As in the desktop app, without a version list there is nothing
         // to clear with, and nothing is said.
         if let Some(version) = newest {
-            self.run(Op::Clear(version.to_string()), cx);
+            InFlight::start(Op::Clear(version.to_string()), cx);
         }
     }
 
@@ -943,7 +903,6 @@ impl ModpacksPage {
         };
         let original = editing.map(|modpack| modpack.name.clone());
         let is_create = original.is_none();
-        let saving = cx.new(|_| false);
         let (title, name_label) = if is_create {
             (t("createModpack"), t("name"))
         } else {
@@ -984,9 +943,9 @@ impl ModpacksPage {
             }
         };
         let ready = {
-            let (form, saving) = (form.clone(), saving.clone());
+            let (form, ops) = (form.clone(), self.ops.clone());
             move |cx: &App| {
-                if *saving.read(cx) {
+                if ops.read(cx).any(Op::saves) {
                     Ready::Working
                 } else if form.invalid_reason(is_create, cx).is_some() {
                     Ready::No
@@ -995,7 +954,6 @@ impl ModpacksPage {
                 }
             }
         };
-        let page = cx.entity();
         let save = move |dialog, window: &mut Window, cx: &mut App| {
             let Ok(new) = form.submit(is_create, cx) else {
                 return;
@@ -1007,25 +965,14 @@ impl ModpacksPage {
                 },
                 None => Op::Create(new),
             };
-            let set_saving = {
-                let saving = saving.clone();
-                move |now, cx: &mut App| {
-                    saving.update(cx, |saving, cx| {
-                        *saving = now;
-                        cx.notify();
-                    })
-                }
-            };
-            set_saving(true, cx);
             let handle = window.window_handle();
-            let saved = move |succeeded, cx: &mut App| {
-                set_saving(false, cx);
-                if succeeded {
+            let saved = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+                if result.is_ok() {
                     let _ =
                         handle.update(cx, |_, window, cx| window.close_dialog_by_id(dialog, cx));
                 }
             };
-            page.update(cx, |page, cx| page.run_then(op, saved, cx));
+            InFlight::start_then(op, saved, cx);
         };
         Ask::new(title.clone(), title).open_form(body, ready, save, window, cx);
     }
@@ -1037,9 +984,9 @@ impl ModpacksPage {
             .unwrap_or_default();
         let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{name}.quadrantExport.zip")));
         cx.spawn(
-            async move |this, cx| match super::dialog_choice(chosen.await) {
+            async move |_, cx| match super::dialog_choice(chosen.await) {
                 Ok(Some(to)) => {
-                    let _ = this.update(cx, |this, cx| this.run(Op::Export { name, to }, cx));
+                    cx.update(|cx| InFlight::start(Op::Export { name, to }, cx));
                 }
                 Ok(None) => {}
                 Err(error) => cx.update(|cx| {
@@ -1157,12 +1104,14 @@ impl ModpacksPage {
                         cx.listener(|this, _, window, cx| this.open_create_dialog(window, cx)),
                     ),
             )
-            .child(
+            .child(opener(
                 widgets::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
                     .accessibility_label(t("clear"))
-                    .tooltip(t("clear"))
-                    .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
-            )
+                    .tooltip(t("clear")),
+                |op| matches!(op, Op::Clear(_)),
+                |this: &mut Self, _, cx| this.clear(cx),
+                cx,
+            ))
             .child(
                 widgets::round_button(
                     "open-folder",
@@ -1202,39 +1151,29 @@ impl ModpacksPage {
     ) -> impl IntoElement {
         let name = SharedString::from(modpack.name.clone());
         let broken = !changeable(modpack);
-        let share = {
-            let name = name.clone();
-            widgets::pill_button(
-                ("share", index),
-                Tone::Primary,
-                t("share"),
-                Some(MdIcon::Share),
-                cx,
-            )
-            .disabled(broken)
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Share(_))))
-            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Share(name.to_string()), cx)))
-        };
+        let share = widgets::pill_button(
+            ("share", index),
+            Tone::Primary,
+            t("share"),
+            Some(MdIcon::Share),
+            cx,
+        )
+        .disabled(broken);
+        let share = op_button(share, Op::Share(modpack.name.clone()), ops::start, cx);
         let sync = account.is_some().then(|| {
-            let modpack = modpack.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("sync", index),
                 Tone::Positive,
                 t("sync"),
                 Some(MdIcon::Sync),
                 cx,
             )
-            .disabled(broken)
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Sync { .. })))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.run(
-                    Op::Sync {
-                        modpack: modpack.clone(),
-                        overwrite: false,
-                    },
-                    cx,
-                )
-            }))
+            .disabled(broken);
+            let op = Op::Sync {
+                modpack: modpack.clone(),
+                overwrite: false,
+            };
+            op_button(button, op, ops::start, cx)
         });
         let mut line = metadata_line(modpack);
         if let Some((synced, _)) = synced {
@@ -1257,65 +1196,69 @@ impl ModpacksPage {
                 cx,
             )
         } else {
-            let name = name.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("apply", index),
                 Tone::Positive,
                 t("apply"),
                 Some(MdIcon::Check),
                 cx,
-            )
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Apply(_))))
-            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Apply(name.to_string()), cx)))
+            );
+            op_button(button, Op::Apply(modpack.name.clone()), ops::start, cx)
         };
         let delete = {
-            let name = name.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("delete", index),
                 Tone::Destructive,
                 t("delete"),
                 Some(MdIcon::Delete),
                 cx,
             )
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Delete(_))))
-            .debug_selector(move || format!("delete-{index}"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.confirm_run(
-                    Op::Delete(name.to_string()),
-                    t_with("confirmDeleteModpack", &[("name", &name)]),
-                    t("confirmDeleteModpackText"),
-                    t("delete"),
-                    window,
-                    cx,
-                )
-            }))
+            .debug_selector(move || format!("delete-{index}"));
+            let title = t_with("confirmDeleteModpack", &[("name", &name)]);
+            op_button(
+                button,
+                Op::Delete(modpack.name.clone()),
+                move |this: &mut Self, op, window, cx| {
+                    let text = t("confirmDeleteModpackText");
+                    this.confirm_run(op, title.clone(), text, t("delete"), window, cx)
+                },
+                cx,
+            )
         };
         let update = {
-            let modpack = modpack.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("update", index),
                 Tone::Primary,
                 t("update"),
                 Some(MdIcon::Edit),
                 cx,
             )
-            .disabled(broken)
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Update { .. })))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_update_dialog(modpack.clone(), window, cx)
-            }))
+            .disabled(broken);
+            let modpack = modpack.clone();
+            opener(
+                button,
+                |op| matches!(op, Op::Update { from, .. } if name == *from),
+                move |this: &mut Self, window, cx| {
+                    this.open_update_dialog(modpack.clone(), window, cx)
+                },
+                cx,
+            )
         };
         let export = {
-            let name = name.clone();
-            widgets::pill_button(
+            let button = widgets::pill_button(
                 ("export", index),
                 Tone::Neutral,
                 t("export"),
                 Some(MdIcon::Archive),
                 cx,
+            );
+            let modpack = name.clone();
+            opener(
+                button,
+                |op| matches!(op, Op::Export { name: running, .. } if name == *running),
+                move |this: &mut Self, _, cx| this.export(modpack.to_string(), cx),
+                cx,
             )
-            .loading(self.running_on(&modpack.name, |op| matches!(op, Op::Export { .. })))
-            .on_click(cx.listener(move |this, _, _, cx| this.export(name.to_string(), cx)))
         };
         let details = {
             let modpack = modpack.clone();
@@ -1616,6 +1559,7 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops::Op as _;
     use quadrant_core::models::InstalledMod;
     use quadrant_host::QuadrantHostOptions;
 
@@ -1639,12 +1583,27 @@ mod tests {
             name: name.into(),
             to: PathBuf::new(),
         };
-        assert!(!export("Alpha").conflicts(&Op::Delete("Beta".into())));
-        assert!(export("Alpha").conflicts(&Op::Delete("Alpha".into())));
+        assert!(!export("Alpha").waits_for(&Op::Delete("Beta".into())));
+        assert!(export("Alpha").waits_for(&Op::Delete("Alpha".into())));
         // Applying swaps the mods folder, whichever pack it applies.
-        assert!(Op::Apply("Alpha".into()).conflicts(&Op::Apply("Beta".into())));
-        assert!(Op::Clear("1.21.1".into()).conflicts(&Op::Apply("Beta".into())));
-        assert!(!Op::Apply("Alpha".into()).conflicts(&export("Beta")));
+        assert!(Op::Apply("Alpha".into()).waits_for(&Op::Apply("Beta".into())));
+        assert!(Op::Clear("1.21.1".into()).waits_for(&Op::Apply("Beta".into())));
+        assert!(!Op::Apply("Alpha".into()).waits_for(&export("Beta")));
+    }
+
+    #[test]
+    fn a_button_shows_only_the_op_it_starts() {
+        let kick = |username: &str| Op::Kick {
+            modpack_id: "one".into(),
+            username: username.into(),
+        };
+        let apply = |name: &str| Op::Apply(name.into());
+        assert!(kick("sam").same(&kick("sam")));
+        assert!(!kick("sam").same(&kick("bob")), "it waits, but isn't it");
+        assert!(kick("sam").waits_for(&kick("bob")));
+        assert!(apply("Alpha").same(&apply("Alpha")));
+        assert!(!apply("Alpha").same(&apply("Beta")));
+        assert!(!Op::Delete("Alpha".into()).same(&apply("Alpha")));
     }
 
     #[test]

@@ -6,9 +6,9 @@
 //! outlives the page it was started from, and a page opened meanwhile shows it
 //! running.
 
-use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, Global, SharedString, Window,
-};
+use std::mem::discriminant;
+
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Window};
 use gpui_component::button::Button;
 use quadrant_host::QuadrantHost;
 
@@ -21,6 +21,12 @@ pub trait Op: Clone + Send + 'static {
     /// Whether `self` can't start while `running` runs. This is the whole
     /// policy of a kind of op.
     fn waits_for(&self, running: &Self) -> bool;
+
+    /// Whether the button that starts `self` is the one that started
+    /// `running`, and so shows it.
+    fn same(&self, running: &Self) -> bool {
+        discriminant(self) == discriminant(running) && self.waits_for(running)
+    }
 
     fn perform(
         self,
@@ -72,12 +78,12 @@ impl<O: Op> InFlight<O> {
         ops
     }
 
-    pub fn find(&self, matches: impl Fn(&O) -> bool) -> Option<&O> {
-        self.running.iter().map(|(_, op)| op).find(|op| matches(op))
+    pub fn iter(&self) -> impl Iterator<Item = &O> {
+        self.running.iter().map(|(_, op)| op)
     }
 
-    pub fn any(&self, matches: impl Fn(&O) -> bool) -> bool {
-        self.find(matches).is_some()
+    pub fn any(&self, matches: impl FnMut(&O) -> bool) -> bool {
+        self.iter().any(matches)
     }
 
     /// Whether `op` can't start now.
@@ -128,15 +134,34 @@ impl<O: Op> InFlight<O> {
     }
 
     /// Shows `op` as running without running it.
-    #[cfg(feature = "screenshot")]
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview(&mut self, ops: impl IntoIterator<Item = O>, cx: &mut Context<Self>) {
         self.running = ops.into_iter().map(|op| (0, op)).collect();
         cx.notify();
     }
 }
 
-/// `button` as one that starts an op: it shows the running ones that `shows`
-/// picks.
+/// `button` as the one that starts `op`: it shows the op while it runs, and a
+/// press hands `op` to `press`, which is [`start`] or asks the user first.
+pub fn op_button<O: Op, V: 'static>(
+    button: Button,
+    op: O,
+    press: impl Fn(&mut V, O, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> Button {
+    let running = InFlight::<O>::global(cx).read(cx).any(|each| op.same(each));
+    button
+        .loading(running)
+        .on_click(cx.listener(move |view, _, window, cx| press(view, op.clone(), window, cx)))
+}
+
+/// What a button that asks nothing gives [`op_button`] to do.
+pub fn start<O: Op, V: 'static>(_: &mut V, op: O, _: &mut Window, cx: &mut Context<V>) {
+    InFlight::start(op, cx);
+}
+
+/// `button` as one whose op only `press` knows, after a form or a file dialog
+/// for example. It shows the running ops that `shows` picks.
 pub fn opener<O: Op, V: 'static>(
     button: Button,
     shows: impl Fn(&O) -> bool,
@@ -146,7 +171,7 @@ pub fn opener<O: Op, V: 'static>(
     let running = InFlight::<O>::global(cx).read(cx).any(shows);
     button
         .loading(running)
-        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| press(view, window, cx)))
+        .on_click(cx.listener(move |view, _, window, cx| press(view, window, cx)))
 }
 
 #[cfg(test)]

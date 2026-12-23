@@ -379,7 +379,7 @@ impl UnknownModUploads {
     }
 
     fn mark_working(&mut self, cx: &App) {
-        let running = self.ops.read(cx);
+        let mut running = self.ops.read(cx).iter();
         if let Some(op) = running.find(|op| op.modpack == self.modpack) {
             self.states.set(&op.file_name, FileState::Working);
         }
