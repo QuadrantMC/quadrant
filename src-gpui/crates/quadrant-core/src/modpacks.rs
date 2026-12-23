@@ -826,6 +826,8 @@ pub fn delete_mod(
     let modpack_folder = modpack_path(mc_folder, modpack_name);
     let _lock = lock_manifests(mc_folder)?;
     if let Some(manifest) = read_manifest(&modpack_folder, modpack_name)? {
+        modpack.version = manifest.version;
+        modpack.mod_loader = manifest.mod_loader;
         modpack.mods = manifest.mods;
     }
     let to_delete_ids: Vec<_> = modpack
@@ -2147,16 +2149,20 @@ mod tests {
         }
     }
 
-    /// Adds an entry behind the back of a listing, as another app sharing the
-    /// game folder would.
-    fn add_entry_elsewhere(mc_folder: &Path, mod_: InstalledMod) {
+    /// Changes the manifest behind the back of a listing, as another app
+    /// sharing the game folder would.
+    fn edit_elsewhere(mc_folder: &Path, change: impl FnOnce(&mut InstalledModpack)) {
         let mut manifest = read_manifest(mc_folder, "alpha");
-        manifest.mods.push(mod_);
+        change(&mut manifest);
         std::fs::write(
             modpack_path(mc_folder, "alpha").join("modConfigV2.json"),
             serde_json::to_string_pretty(&manifest).unwrap(),
         )
         .unwrap();
+    }
+
+    fn add_entry_elsewhere(mc_folder: &Path, mod_: InstalledMod) {
+        edit_elsewhere(mc_folder, |manifest| manifest.mods.push(mod_));
     }
 
     fn entry_ids(mc_folder: &Path) -> Vec<String> {
@@ -2168,7 +2174,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn manifest_edits_from_a_stale_listing_keep_entries_written_since() {
+    async fn manifest_edits_from_a_stale_listing_keep_what_was_written_since() {
         let (_dir, mc_folder) = setup_mc_folder();
         seed_pack(
             &mc_folder,
@@ -2177,12 +2183,19 @@ mod tests {
         );
         let stale = get_modpacks(&mc_folder, false).await.unwrap();
 
+        edit_elsewhere(&mc_folder, |manifest| {
+            manifest.version = "1.20.4".to_string();
+            manifest.mod_loader = ModLoader::Quilt;
+        });
         add_entry_elsewhere(
             &mc_folder,
             online_mod("first", "https://example.com/first.jar".to_string()),
         );
         delete_mod(&mc_folder, &stale, "alpha", "old").unwrap();
+        let manifest = read_manifest(&mc_folder, "alpha");
         assert_eq!(entry_ids(&mc_folder), ["first"]);
+        assert_eq!(manifest.version, "1.20.4");
+        assert_eq!(manifest.mod_loader, ModLoader::Quilt);
 
         add_entry_elsewhere(
             &mc_folder,
