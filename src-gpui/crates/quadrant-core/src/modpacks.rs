@@ -5,6 +5,7 @@ use crate::{
     Result,
     error::ErrorCode,
     events::BackendEvent,
+    game_dir::GameDir,
     mc_mod::enrich_installed_mod,
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
@@ -12,6 +13,7 @@ use crate::{
     },
     pack_dir::{PackDir, SYNC_INFO, validate_modpack_name},
     ports::{EventSink, SettingsStore},
+    prism,
 };
 use anyhow::anyhow;
 use chrono::Utc;
@@ -215,7 +217,7 @@ async fn list_modpack(mc_folder: &Path, pack: &PackDir) -> Result<Option<LocalMo
         version: "-".to_string(),
         mods: Vec::new(),
         mod_loader: ModLoader::Unknown,
-        is_applied: mods_link_target(&mc_folder.join("mods")).is_some_and(|path| path == folder),
+        is_applied: GameDir::minecraft(mc_folder).runs(pack),
         last_synced: 0,
         modpack_id: None,
         unknown_mods: !jars.is_empty(),
@@ -374,98 +376,11 @@ fn record_names(pack: &PackDir, listed: &[InstalledMod]) -> Result<()> {
     })
 }
 
-/// Name prefix of the folder a real `mods` directory is set aside under, shared
-/// with whoever has to find that backup again.
-pub(crate) const MODS_BACKUP_PREFIX: &str = "mods-backup-";
-
-/// What a game directory's `mods` folder links to, or `None` when it is a real
-/// directory. The single place a modpack/game-directory pairing is read from.
-pub(crate) fn mods_link_target(mods_path: &Path) -> Option<PathBuf> {
-    mods_path
-        .is_symlink()
-        .then(|| mods_path.read_link().ok())
-        .flatten()
-}
-
-/// Makes `mods_path` a symlink to `target`, preserving whatever was there.
-///
-/// A timestamped backup of a real `mods` directory is created inside
-/// `backup_parent`.
-pub(crate) fn link_mods_folder(
-    mods_path: &Path,
-    target: &Path,
-    backup_parent: &Path,
-) -> Result<()> {
-    let mut backup = None;
-    if mods_path.is_symlink() {
-        // An existing `mods` symlink. This may be dangling if the modpack it
-        // pointed at was deleted as a directory outside of Quadrant, in which
-        // case `exists()` is false (it follows the link) but the broken link
-        // still occupies the path and would make symlink creation fail with
-        // `AlreadyExists`. Remove it either way before re-linking.
-        std::fs::remove_dir_all(mods_path)?;
-    } else if mods_path.exists() {
-        // A real, non-symlink `mods` directory — back it up rather than delete.
-        let path = backup_parent.join(format!(
-            "{MODS_BACKUP_PREFIX}{}",
-            Utc::now().format("%Y%m%d-%H%M%S")
-        ));
-        std::fs::rename(mods_path, &path)?;
-        backup = Some(path);
-    }
-
-    restore_backup_on_error(
-        create_mods_link(target, mods_path),
-        backup.as_deref(),
-        mods_path,
-    )
-}
-
-#[cfg(target_os = "windows")]
-fn create_mods_link(target: &Path, mods_path: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, mods_path)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn create_mods_link(target: &Path, mods_path: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, mods_path)
-}
-
-/// Puts a backed-up `mods` directory back when creating the link failed, and
-/// reports the original failure.
-///
-/// Creating a symlink needs a privilege Windows does not grant by default, and
-/// without this the jars are left under a backup name with no `mods` folder at
-/// all.
-fn restore_backup_on_error(
-    linked: std::io::Result<()>,
-    backup: Option<&Path>,
-    mods_path: &Path,
-) -> Result<()> {
-    let Err(error) = linked else {
-        return Ok(());
-    };
-    if let Some(backup) = backup
-        && let Err(restore_error) = std::fs::rename(backup, mods_path)
-    {
-        log::error!(
-            "Failed to restore \"{}\" after linking failed: {restore_error}",
-            backup.display()
-        );
-    }
-    Err(error.into())
-}
-
 /// Applies the named modpack by making `<mcFolder>/mods` point at it.
 pub fn apply_modpack(mc_folder: &Path, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Applying modpack \"{name}\"");
-    let _lock = pack.lock()?;
-    link_mods_folder(
-        &mc_folder.join("mods"),
-        &pack.path(),
-        &mc_folder.join("modpacks"),
-    )
+    GameDir::minecraft(mc_folder).link(&pack.lock()?, &pack)
 }
 
 /// Creates a new modpack folder and manifest.
@@ -502,12 +417,19 @@ pub struct PackChange {
     pub mod_loader: Option<ModLoader>,
 }
 
-/// Changes a modpack's name, Minecraft version and mod loader.
-pub fn update_modpack(mc_folder: &Path, modpack: &str, change: PackChange) -> Result<()> {
+/// Changes a modpack's name, Minecraft version and mod loader. A renamed pack
+/// stays applied in the Minecraft folder and in every instance under
+/// `prism_instances`.
+pub fn update_modpack(
+    mc_folder: &Path,
+    prism_instances: Option<&Path>,
+    modpack: &str,
+    change: PackChange,
+) -> Result<()> {
     let mut pack = PackDir::open(mc_folder, modpack)?;
     log::info!("Updating modpack \"{modpack}\": {change:?}");
     if let Some(name) = change.name.filter(|name| name != modpack) {
-        pack = rename_modpack(mc_folder, &pack, &name)?;
+        pack = rename_modpack(mc_folder, prism_instances, &pack, &name)?;
     }
     pack.edit_or_create(|manifest| {
         if let Some(version) = change.version {
@@ -520,13 +442,18 @@ pub fn update_modpack(mc_folder: &Path, modpack: &str, change: PackChange) -> Re
     })
 }
 
-/// Renames a pack's folder and the link to it. The manifest takes the new name
-/// when it is next written.
-fn rename_modpack(mc_folder: &Path, pack: &PackDir, name: &str) -> Result<PackDir> {
+/// Renames a pack's folder and the links to it. The manifest takes the new
+/// name when it is next written.
+fn rename_modpack(
+    mc_folder: &Path,
+    prism_instances: Option<&Path>,
+    pack: &PackDir,
+    name: &str,
+) -> Result<PackDir> {
     validate_new_modpack_name(name)?;
     let renamed = PackDir::at(mc_folder, name);
     let (old_folder, new_folder) = (pack.path(), renamed.path());
-    let _lock = pack.lock()?;
+    let lock = pack.lock()?;
     // A broken manifest can't take the new name, so it refuses the rename too.
     pack.manifest()?;
     // A case-only rename on a case-insensitive file system finds the pack
@@ -539,23 +466,43 @@ fn rename_modpack(mc_folder: &Path, pack: &PackDir, name: &str) -> Result<PackDi
         return Err(anyhow::Error::from(ErrorCode::ModpackExists));
     }
 
-    let mods_path = mc_folder.join("mods");
-    let was_applied = mods_link_target(&mods_path).is_some_and(|path| path == old_folder);
+    // Asked before the rename, which leaves every link to the pack dangling.
+    let minecraft = GameDir::minecraft(mc_folder);
+    let minecraft_runs_it = minecraft.runs(pack);
+    let instances = prism::instances_running(prism_instances, pack);
     std::fs::rename(&old_folder, &new_folder)?;
-    if was_applied {
-        link_mods_folder(&mods_path, &new_folder, &mc_folder.join("modpacks"))?;
+    for instance_dir in instances {
+        // Worth a warning, not a failed rename the user would have to undo.
+        if let Err(error) = GameDir::prism(&instance_dir).link(&lock, &renamed) {
+            log::warn!(
+                "Failed to relink Prism instance \"{}\" to \"{name}\": {error}",
+                instance_dir.display()
+            );
+        }
+    }
+    if minecraft_runs_it {
+        minecraft.link(&lock, &renamed)?;
     }
     Ok(renamed)
 }
 
-/// Deletes a modpack and removes the active `mods` link if needed.
-pub fn delete_modpack(mc_folder: &Path, name: &str) -> Result<()> {
+/// Deletes a modpack and every link to it. The Prism instances that ran it get
+/// their own `mods` folder and components back.
+pub fn delete_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Deleting modpack \"{name}\"");
-    let _lock = pack.lock()?;
-    let mods_folder = mc_folder.join("mods");
-    if mods_link_target(&mods_folder).is_some_and(|path| path == pack.path()) {
-        std::fs::remove_dir_all(mods_folder)?;
+    let lock = pack.lock()?;
+    for instance_dir in prism::instances_running(prism_instances, &pack) {
+        if let Err(error) = prism::detach(&lock, &instance_dir) {
+            log::warn!(
+                "Failed to unlink Prism instance \"{}\": {error}",
+                instance_dir.display()
+            );
+        }
+    }
+    let minecraft = GameDir::minecraft(mc_folder);
+    if minecraft.runs(&pack) {
+        minecraft.unlink(&lock)?;
     }
     std::fs::remove_dir_all(pack.path())?;
     Ok(())
@@ -1193,33 +1140,6 @@ mod tests {
         (dir, mc_folder)
     }
 
-    #[test]
-    fn a_failed_link_gives_the_mods_folder_back() {
-        let (_dir, mc_folder) = setup_mc_folder();
-        let mods_path = mc_folder.join("mods");
-        let backup = mc_folder
-            .join("modpacks")
-            .join("mods-backup-20260101-000000");
-        std::fs::create_dir_all(&backup).unwrap();
-        std::fs::write(backup.join("loose.jar"), "jar").unwrap();
-        let failure = || {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "a privilege is not held",
-            ))
-        };
-
-        assert!(restore_backup_on_error(failure(), Some(&backup), &mods_path).is_err());
-
-        assert!(!backup.exists());
-        assert!(mods_path.join("loose.jar").exists());
-        // Nothing was set aside, so there is nothing to put back.
-        assert!(restore_backup_on_error(failure(), None, &mods_path).is_err());
-        assert!(mods_path.join("loose.jar").exists());
-        assert!(restore_backup_on_error(Ok(()), Some(&backup), &mods_path).is_ok());
-        assert!(mods_path.join("loose.jar").exists());
-    }
-
     fn online_mod(id: &str, download_url: String) -> InstalledMod {
         InstalledMod {
             id: id.to_string(),
@@ -1279,6 +1199,7 @@ mod tests {
 
         update_modpack(
             &mc_folder,
+            None,
             "alpha",
             PackChange {
                 name: Some("beta".to_string()),
@@ -1301,7 +1222,7 @@ mod tests {
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
         assert!(listed[0].mods.is_empty());
 
-        delete_modpack(&mc_folder, "beta").unwrap();
+        delete_modpack(&mc_folder, None, "beta").unwrap();
         assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
     }
 
@@ -1354,11 +1275,11 @@ mod tests {
         assert_waits_for_other_apps(&mc_folder, move || delete_mod(&folder, "alpha", "mod-1"));
         let folder = mc_folder.clone();
         assert_waits_for_other_apps(&mc_folder, move || {
-            update_modpack(&folder, "alpha", to_version("1.21"))
+            update_modpack(&folder, None, "alpha", to_version("1.21"))
         });
         let folder = mc_folder.clone();
         assert_waits_for_other_apps(&mc_folder, move || {
-            update_modpack(&folder, "alpha", renamed_to("beta"))
+            update_modpack(&folder, None, "alpha", renamed_to("beta"))
         });
 
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
@@ -1368,7 +1289,7 @@ mod tests {
         assert_eq!(listed[0].modpack_id.as_deref(), Some("modpack-123"));
 
         let folder = mc_folder.clone();
-        assert_waits_for_other_apps(&mc_folder, move || delete_modpack(&folder, "beta"));
+        assert_waits_for_other_apps(&mc_folder, move || delete_modpack(&folder, None, "beta"));
         assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
     }
 
@@ -1802,14 +1723,16 @@ mod tests {
             name: Some(legacy.clone()),
             ..to_version("1.21")
         };
-        update_modpack(&mc_folder, &legacy, same_name).unwrap();
+        update_modpack(&mc_folder, None, &legacy, same_name).unwrap();
         assert_eq!(read_manifest(&mc_folder, &legacy).version, "1.21");
         install_modpack(&mc_folder, pack("1.21.1"), &store, &events)
             .await
             .unwrap();
         assert_eq!(read_manifest(&mc_folder, &legacy).version, "1.21.1");
 
-        assert!(update_modpack(&mc_folder, &legacy, renamed_to(&format!("{legacy}?"))).is_err());
+        assert!(
+            update_modpack(&mc_folder, None, &legacy, renamed_to(&format!("{legacy}?"))).is_err()
+        );
     }
 
     #[tokio::test]
@@ -1817,7 +1740,7 @@ mod tests {
         let (_dir, mc_folder) = setup_mc_folder();
         create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
 
-        update_modpack(&mc_folder, "alpha", renamed_to("Alpha")).unwrap();
+        update_modpack(&mc_folder, None, "alpha", renamed_to("Alpha")).unwrap();
 
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
         assert_eq!(
@@ -1827,7 +1750,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Alpha"]
         );
-        assert!(update_modpack(&mc_folder, "Alpha", renamed_to("Alpha.")).is_err());
+        assert!(update_modpack(&mc_folder, None, "Alpha", renamed_to("Alpha.")).is_err());
     }
 
     fn read_manifest(mc_folder: &Path, name: &str) -> InstalledModpack {
@@ -1918,7 +1841,7 @@ mod tests {
             &mc_folder,
             &incoming(vec![entry("first"), entry("second"), entry("third")]),
         );
-        update_modpack(&mc_folder, "alpha", to_version("1.21")).unwrap();
+        update_modpack(&mc_folder, None, "alpha", to_version("1.21")).unwrap();
         assert_eq!(entry_ids(&mc_folder), ["first", "second", "third"]);
         assert_eq!(read_manifest(&mc_folder, "alpha").version, "1.21");
         // Registering what another writer already added is still refused.
@@ -2400,7 +2323,7 @@ mod tests {
             name: Some("beta".to_string()),
             ..to_version("1.21")
         };
-        assert!(update_modpack(&mc_folder, "alpha", change).is_err());
+        assert!(update_modpack(&mc_folder, None, "alpha", change).is_err());
         assert_eq!(
             std::fs::read(original_path.join("modConfigV2.json")).unwrap(),
             original
@@ -2861,9 +2784,9 @@ mod tests {
     async fn modpack_operations_reject_missing_targets_and_duplicates() {
         let (_dir, mc_folder) = setup_mc_folder();
 
-        assert!(delete_modpack(&mc_folder, "ghost").is_err());
+        assert!(delete_modpack(&mc_folder, None, "ghost").is_err());
         assert!(apply_modpack(&mc_folder, "ghost").is_err());
-        assert!(update_modpack(&mc_folder, "ghost", to_version("1.21")).is_err());
+        assert!(update_modpack(&mc_folder, None, "ghost", to_version("1.21")).is_err());
         assert!(delete_mod(&mc_folder, "ghost", "mod-1").is_err());
 
         create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
@@ -2932,10 +2855,10 @@ mod tests {
         std::fs::create_dir(&mods).unwrap();
         std::fs::write(mods.join("own.jar"), b"jar").unwrap();
 
-        update_modpack(&mc_folder, "alpha", renamed_to("beta")).unwrap();
+        update_modpack(&mc_folder, None, "alpha", renamed_to("beta")).unwrap();
         assert!(mods.join("own.jar").is_file());
 
-        delete_modpack(&mc_folder, "beta").unwrap();
+        delete_modpack(&mc_folder, None, "beta").unwrap();
         assert!(mods.join("own.jar").is_file());
         assert!(!modpack_path(&mc_folder, "beta").exists());
     }
@@ -2949,7 +2872,7 @@ mod tests {
         let listed = get_modpacks(&mc_folder, false).await.unwrap();
         assert!(listed[0].is_applied);
 
-        delete_modpack(&mc_folder, "alpha").unwrap();
+        delete_modpack(&mc_folder, None, "alpha").unwrap();
         assert!(!mc_folder.join("mods").is_symlink());
         assert!(!modpack_path(&mc_folder, "alpha").exists());
     }
@@ -2975,8 +2898,18 @@ mod tests {
             let error = result.unwrap_err().to_string();
             assert!(error.contains("can't read"), "{error}");
         };
-        refused(update_modpack(&mc_folder, "alpha", to_version("1.21")));
-        refused(update_modpack(&mc_folder, "alpha", renamed_to("beta")));
+        refused(update_modpack(
+            &mc_folder,
+            None,
+            "alpha",
+            to_version("1.21"),
+        ));
+        refused(update_modpack(
+            &mc_folder,
+            None,
+            "alpha",
+            renamed_to("beta"),
+        ));
         refused(
             register_mod(
                 &mc_folder,

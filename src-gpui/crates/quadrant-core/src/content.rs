@@ -1,12 +1,16 @@
 //! The resource packs and shader packs installed in a game directory: listing
 //! them, copying them into another game directory, and deleting them.
 //!
-//! A game directory is either the Minecraft folder or a Prism Launcher
+//! A [`GameDir`] is either the Minecraft folder or a Prism Launcher
 //! instance's, so a location is identified by a string a host can hand back
 //! later ([`parse_location_id`]) instead of by a filesystem path.
 
 use crate::{
-    Result, error::ErrorCode, mc_mod::ModType, models::is_single_path_component,
+    Result,
+    error::ErrorCode,
+    game_dir::{GameDir, remove_link},
+    mc_mod::ModType,
+    models::is_single_path_component,
     modpacks::write_atomically,
 };
 use serde::{Deserialize, Serialize};
@@ -15,9 +19,6 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-
-const RESOURCE_PACKS_DIR: &str = "resourcepacks";
-const SHADER_PACKS_DIR: &str = "shaderpacks";
 
 /// The content types a game directory holds beside `mods`, in the order every
 /// listing reports them.
@@ -93,15 +94,6 @@ pub fn parse_location_id(id: &str) -> Option<LocationRef<'_>> {
         .map(LocationRef::Prism)
 }
 
-/// The folder of a game directory `mod_type` is installed into, if it has one.
-pub fn content_subfolder(mod_type: ModType) -> Option<&'static str> {
-    match mod_type {
-        ModType::ResourcePack => Some(RESOURCE_PACKS_DIR),
-        ModType::ShaderPack => Some(SHADER_PACKS_DIR),
-        _ => None,
-    }
-}
-
 /// Lists what is installed in one folder, sorted case-insensitively by name.
 ///
 /// A folder that is missing or cannot be read is an empty list rather than an
@@ -159,7 +151,7 @@ pub fn content_location(
     id: &str,
     kind: ContentLocationKind,
     name: &str,
-    game_dir: &Path,
+    game_dir: &GameDir,
 ) -> ContentLocation {
     location(id, kind, name, game_dir, list_content_files)
 }
@@ -171,7 +163,7 @@ pub fn content_location_header(
     id: &str,
     kind: ContentLocationKind,
     name: &str,
-    game_dir: &Path,
+    game_dir: &GameDir,
 ) -> ContentLocation {
     location(id, kind, name, game_dir, |_| Vec::new())
 }
@@ -180,20 +172,21 @@ fn location(
     id: &str,
     kind: ContentLocationKind,
     name: &str,
-    game_dir: &Path,
+    game_dir: &GameDir,
     list: impl Fn(&Path) -> Vec<ContentFile>,
 ) -> ContentLocation {
     ContentLocation {
         id: id.to_string(),
         kind,
         name: name.to_string(),
-        path: game_dir.to_string_lossy().into_owned(),
+        path: game_dir.root().to_string_lossy().into_owned(),
         sections: PACK_TYPES
             .into_iter()
             .map(|mod_type| ContentSection {
                 mod_type,
-                files: content_subfolder(mod_type)
-                    .map(|subfolder| list(&game_dir.join(subfolder)))
+                files: game_dir
+                    .content_folder(mod_type)
+                    .map(|folder| list(&folder))
                     .unwrap_or_default(),
             })
             .collect(),
@@ -290,28 +283,13 @@ fn remove_pack(path: &Path) -> Result<()> {
     if file_type.is_symlink() {
         // Removing the link, never what it points at: a pack linked in from
         // elsewhere is unlinked from this game directory, not deleted from disk.
-        remove_symlink(path, &file_type)?;
+        remove_link(path)?;
     } else if file_type.is_dir() {
         std::fs::remove_dir_all(path)?;
     } else {
         std::fs::remove_file(path)?;
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn remove_symlink(path: &Path, file_type: &std::fs::FileType) -> std::io::Result<()> {
-    use std::os::windows::fs::FileTypeExt;
-    if file_type.is_symlink_dir() {
-        std::fs::remove_dir(path)
-    } else {
-        std::fs::remove_file(path)
-    }
-}
-
-#[cfg(not(windows))]
-fn remove_symlink(path: &Path, _file_type: &std::fs::FileType) -> std::io::Result<()> {
-    std::fs::remove_file(path)
 }
 
 /// Whether both paths name the same folder, so that copying a pack onto itself
@@ -364,8 +342,8 @@ mod tests {
 
     fn pack_folders() -> (TempDir, PathBuf, PathBuf) {
         let dir = tempdir().unwrap();
-        let from_dir = dir.path().join("minecraft").join(RESOURCE_PACKS_DIR);
-        let to_dir = dir.path().join("instance").join(RESOURCE_PACKS_DIR);
+        let from_dir = dir.path().join("minecraft").join("resourcepacks");
+        let to_dir = dir.path().join("instance").join("resourcepacks");
         std::fs::create_dir_all(&from_dir).unwrap();
         (dir, from_dir, to_dir)
     }
@@ -415,7 +393,7 @@ mod tests {
             MINECRAFT_LOCATION_ID,
             ContentLocationKind::Minecraft,
             "",
-            &game_dir,
+            &GameDir::minecraft(&game_dir),
         );
 
         assert_eq!(location.id, MINECRAFT_LOCATION_ID);
@@ -437,7 +415,7 @@ mod tests {
             MINECRAFT_LOCATION_ID,
             ContentLocationKind::Minecraft,
             "",
-            &game_dir,
+            &GameDir::minecraft(&game_dir),
         );
 
         assert_eq!(header.path, location.path);
@@ -605,10 +583,7 @@ mod tests {
         std::fs::write(from_dir.join("pack.zip"), "pack").unwrap();
         let file_names = ["pack.zip".to_string()];
 
-        for to_dir in [
-            from_dir.clone(),
-            from_dir.join("..").join(RESOURCE_PACKS_DIR),
-        ] {
+        for to_dir in [from_dir.clone(), from_dir.join("..").join("resourcepacks")] {
             assert!(
                 copy_content_files(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
@@ -712,28 +687,5 @@ mod tests {
         );
         assert!(list_content_files(&dir).is_empty());
         assert!(elsewhere.join("pack.mcmeta").exists());
-    }
-
-    #[test]
-    fn only_resource_packs_and_shaders_have_a_content_folder() {
-        for mod_type in PACK_TYPES {
-            assert!(content_subfolder(mod_type).is_some(), "{mod_type}");
-        }
-        assert_eq!(
-            content_subfolder(ModType::ResourcePack),
-            Some(RESOURCE_PACKS_DIR)
-        );
-        assert_eq!(
-            content_subfolder(ModType::ShaderPack),
-            Some(SHADER_PACKS_DIR)
-        );
-        for mod_type in [
-            ModType::Mod,
-            ModType::Modpack,
-            ModType::DataPack,
-            ModType::Unknown,
-        ] {
-            assert_eq!(content_subfolder(mod_type), None, "{mod_type}");
-        }
     }
 }

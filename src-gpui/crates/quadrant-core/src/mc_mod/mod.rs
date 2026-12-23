@@ -870,7 +870,7 @@ pub fn install_local_file(
         }
         ModType::ResourcePack | ModType::ShaderPack => {
             let folder = mc_folder.join(
-                crate::content::content_subfolder(mod_type)
+                crate::game_dir::content_subfolder(mod_type)
                     .ok_or_else(|| anyhow!("unsupportedDownload"))?,
             );
             std::fs::create_dir_all(&folder)?;

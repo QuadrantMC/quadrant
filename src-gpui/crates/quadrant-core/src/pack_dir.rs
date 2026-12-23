@@ -100,6 +100,10 @@ impl PackDir {
         Ok(packs)
     }
 
+    pub(crate) fn mc_folder(&self) -> &Path {
+        &self.mc_folder
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
