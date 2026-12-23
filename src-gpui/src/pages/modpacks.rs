@@ -892,7 +892,7 @@ impl ModpacksPage {
         let page = cx.entity();
         Ask::destructive(title, confirm_label).open(
             dialog::text(message),
-            move |_, cx| page.update(cx, |page, cx| page.run(op.clone(), cx)),
+            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
             window,
             cx,
         );

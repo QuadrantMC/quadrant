@@ -106,7 +106,7 @@ impl UploadsSection {
         let title = t_with("uploadedModDeleteTitle", &[("name", &upload.file_name)]);
         Ask::destructive(title, t("delete")).open(
             dialog::text(t("uploadedModDeleteText")),
-            move |_, cx| section.update(cx, |section, cx| section.delete(id.clone(), cx)),
+            move |_, cx| section.update(cx, |section, cx| section.delete(id, cx)),
             window,
             cx,
         );

@@ -320,7 +320,7 @@ impl ModpacksPage {
                     dialog::text(t_with("replaceModpackText", &[("name", &name)])),
                     move |window, cx| {
                         page.update(cx, |page, cx| {
-                            page.decide_install(op.clone(), &name, review.clone(), window, cx)
+                            page.decide_install(op, &name, review, window, cx)
                         })
                     },
                     window,
@@ -360,7 +360,7 @@ impl ModpacksPage {
         let title = t_with("reviewInstallTitle", &[("name", name)]);
         Ask::new(title, t("reviewInstallAnyway")).open(
             move |_, _| review::warnings("install-review", &review),
-            move |_, cx| page.update(cx, |page, cx| page.run(op.clone(), cx)),
+            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
             window,
             cx,
         );
@@ -681,7 +681,7 @@ impl ModpacksPage {
             body,
             move |_, cx| {
                 let op = Op::Invite {
-                    modpack_id: modpack_id.clone(),
+                    modpack_id,
                     username: username.read(cx).value().trim().to_string(),
                     admin: *admin.read(cx),
                 };
@@ -705,7 +705,7 @@ impl ModpacksPage {
             dialog::text(text),
             move |_, cx| {
                 let op = Op::Sync {
-                    modpack: Box::new(modpack.clone()),
+                    modpack: Box::new(modpack),
                     overwrite: true,
                 };
                 page.update(cx, |page, cx| page.run(op, cx));

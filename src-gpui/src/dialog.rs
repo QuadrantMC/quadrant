@@ -3,7 +3,7 @@
 //!
 //! The keyboard works alike in all of them. Enter confirms, from a text field
 //! too, unless the focused control takes it: Cancel cancels, a select opens.
-//! Escape and a press outside the dialog cancel.
+//! Escape, the cross and a press outside the dialog cancel.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -32,7 +32,7 @@ pub enum Ready {
     Working,
 }
 
-type OnCancel = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
@@ -49,7 +49,7 @@ impl Ask {
             title: title.into(),
             confirm: confirm.into(),
             destructive: false,
-            on_cancel: Rc::new(|_, _| {}),
+            on_cancel: Box::new(|_, _| {}),
         }
     }
 
@@ -64,8 +64,8 @@ impl Ask {
 
     /// Runs `on_cancel` once the dialog is closed any other way than by
     /// confirming it.
-    pub fn on_cancel(mut self, on_cancel: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_cancel = Rc::new(on_cancel);
+    pub fn on_cancel(mut self, on_cancel: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Box::new(on_cancel);
         self
     }
 
@@ -74,16 +74,19 @@ impl Ask {
     pub fn open<B: IntoElement>(
         self,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
-        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+        on_confirm: impl FnOnce(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let on_confirm = Cell::new(Some(on_confirm));
         self.open_form(
             body,
             |_| Ready::Yes,
             move |id, window, cx| {
-                window.close_dialog_by_id(id, cx);
-                on_confirm(window, cx);
+                if let Some(on_confirm) = on_confirm.take() {
+                    window.close_dialog_by_id(id, cx);
+                    on_confirm(window, cx);
+                }
             },
             window,
             cx,
@@ -102,6 +105,9 @@ impl Ask {
         cx: &mut App,
     ) {
         let ready = Rc::new(ready);
+        // Taken by the first answer: until the next frame a second press still
+        // reaches the closed dialog, and must not close the one that followed.
+        let on_cancel = Rc::new(Cell::new(Some(self.on_cancel)));
         let id = Rc::new(Cell::new(None));
         let confirm = Rc::new({
             let (id, ready) = (id.clone(), ready.clone());
@@ -121,7 +127,7 @@ impl Ask {
             };
             let ready = ready(cx);
             let (entered, pressed) = (confirm.clone(), confirm.clone());
-            let (dismissed, cancelled) = (self.on_cancel.clone(), self.on_cancel.clone());
+            let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
             let confirm_button =
                 widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
                     .debug_selector(|| "confirm".into())
@@ -131,8 +137,10 @@ impl Ask {
             let cancel_button = widgets::cancel_button("cancel", t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
                 .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    cancelled(window, cx);
+                    if let Some(on_cancel) = cancelled.take() {
+                        window.close_dialog(cx);
+                        on_cancel(window, cx);
+                    }
                 });
             let footer = DialogFooter::new().flex_wrap();
             dialog
@@ -152,7 +160,11 @@ impl Ask {
                     entered(window, cx);
                     false
                 })
-                .on_close(move |_, window, cx| dismissed(window, cx))
+                .on_close(move |_, window, cx| {
+                    if let Some(on_cancel) = dismissed.take() {
+                        on_cancel(window, cx);
+                    }
+                })
                 .footer(if self.destructive {
                     footer
                         .w_full()
@@ -277,6 +289,58 @@ mod tests {
                 cx.run_until_parked();
             };
             assert_eq!(answers(&outside), ["cancelled"]);
+            let cross = |cx: &mut VisualTestContext| {
+                let dialog = cx.debug_bounds("dialog-0").unwrap();
+                let at = dialog.top_right() + gpui::point(px(-35.), px(35.));
+                cx.simulate_click(at, Modifiers::default());
+                cx.run_until_parked();
+            };
+            assert_eq!(answers(&cross), ["cancelled"]);
+        }
+    }
+
+    #[gpui::test]
+    fn a_double_click_leaves_the_next_question_open(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = window(dir.path(), cx);
+        for button in ["confirm", "cancel"] {
+            let answers = Answers::default();
+            let next = |answer: &'static str| {
+                let answers = answers.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    answers.borrow_mut().push(answer);
+                    Ask::new("And this?", "Yes").open(text("Next."), |_, _| {}, window, cx);
+                }
+            };
+            cx.update(|window, cx| {
+                Ask::new("Delete?", "Delete")
+                    .on_cancel(next("cancel"))
+                    .open(text("For good."), next("confirm"), window, cx)
+            });
+            cx.run_until_parked();
+            let position = cx.debug_bounds(button).unwrap().center();
+            // Both clicks arrive before a frame is drawn.
+            cx.update(|window, cx| {
+                for click_count in [1, 2] {
+                    let down = gpui::MouseDownEvent {
+                        position,
+                        click_count,
+                        ..Default::default()
+                    };
+                    let up = gpui::MouseUpEvent {
+                        position,
+                        click_count,
+                        ..Default::default()
+                    };
+                    window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+                }
+            });
+            cx.run_until_parked();
+            assert_eq!(*answers.borrow(), [button]);
+            assert!(is_open(&mut cx), "{button}");
+            press("escape", &mut cx);
+            assert!(!is_open(&mut cx), "{button}");
         }
     }
 

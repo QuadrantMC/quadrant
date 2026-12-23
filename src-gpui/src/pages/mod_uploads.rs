@@ -563,7 +563,7 @@ impl UnknownModUploads {
                             let action = FileAction::Upload {
                                 reference_existing: true,
                             };
-                            panel.run(file_name.clone(), action, window, cx);
+                            panel.run(file_name, action, window, cx);
                         }
                     })
                 },
