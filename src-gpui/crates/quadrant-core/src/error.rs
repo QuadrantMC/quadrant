@@ -235,6 +235,12 @@ pub fn is_signed_out(error: &anyhow::Error) -> bool {
     ErrorCode::classify(error) == Some(ErrorCode::SignedOut)
 }
 
+/// Whether an error means the named modpack is not there, for example because
+/// it was renamed or deleted while something else worked on it.
+pub fn is_modpack_missing(error: &anyhow::Error) -> bool {
+    ErrorCode::classify(error) == Some(ErrorCode::ModpackMissing)
+}
+
 /// Converts an error for display by a host: a recognised failure becomes its
 /// [`ErrorCode`] key, anything else passes through unchanged.
 ///

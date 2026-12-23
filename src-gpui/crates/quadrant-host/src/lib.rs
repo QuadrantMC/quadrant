@@ -48,7 +48,7 @@ use quadrant_core::{
         content_location_header, copy_content_files, delete_content_files, parse_location_id,
         prism_location_id,
     },
-    error::{is_cloud_sync_conflict, is_signed_out},
+    error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::BackendEvent,
     game_dir::GameDir,
     mc_mod::{
@@ -739,8 +739,7 @@ impl QuadrantHost {
         prism::list_instances(&instances_dir, &self.get_minecraft_folder()?)
     }
 
-    /// The named modpack from the on-disk listing, which is where the version
-    /// and loader an instance is synced to come from.
+    /// The named modpack as the listing shows it, or `ModpackMissing`.
     async fn require_modpack(&self, name: &str) -> Result<LocalModpack> {
         get_modpack(&self.get_minecraft_folder()?, name)
             .await?
@@ -1944,6 +1943,9 @@ impl QuadrantHost {
             Err(error) if is_signed_out(&error) => {
                 log::debug!("Did not sync \"{modpack_name}\": signed out");
             }
+            Err(error) if is_modpack_missing(&error) => {
+                log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
+            }
             Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
             Ok(()) => {}
         }
@@ -1993,7 +1995,7 @@ impl QuadrantHost {
         );
         match recorded {
             // Deleted while it synced.
-            Err(error) if matches!(error.downcast_ref(), Some(ErrorCode::ModpackMissing)) => Ok(()),
+            Err(error) if is_modpack_missing(&error) => Ok(()),
             recorded => recorded,
         }
     }
