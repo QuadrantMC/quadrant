@@ -250,7 +250,8 @@ pub struct IdentifiedMod {
 /// Ids arrive from deep links and shared manifests, and `..` or a `/` in one
 /// would send the provider's API key to some other endpoint of its host.
 /// CurseForge ids are numbers; Modrinth ids and slugs use the characters of
-/// Modrinth's slug pattern, none of which ends a path segment.
+/// Modrinth's slug pattern, none of which ends a path segment. No provider has
+/// anything under another id, so one is [`ErrorCode::NotFound`].
 pub(crate) fn check_provider_id(id: &str, numeric: bool) -> Result<&str> {
     let valid = !id.is_empty()
         && id.len() <= 64
@@ -262,7 +263,7 @@ pub(crate) fn check_provider_id(id: &str, numeric: bool) -> Result<&str> {
     if valid {
         Ok(id)
     } else {
-        Err(anyhow!("{id:?} is not a valid mod or file id"))
+        Err(anyhow!("{id:?} is not a valid mod or file id").context(ErrorCode::NotFound))
     }
 }
 
@@ -1692,7 +1693,8 @@ mod tests {
             ("a b", false),
             (&"a".repeat(65), false),
         ] {
-            assert!(check_provider_id(id, numeric).is_err(), "{id}");
+            let error = check_provider_id(id, numeric).unwrap_err();
+            assert!(crate::error::is_not_found(&error), "{id}");
         }
     }
 
