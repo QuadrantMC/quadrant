@@ -4,7 +4,7 @@ use crate::mc_mod::cache::file_sha512;
 use crate::{
     Result,
     error::ErrorCode,
-    events::BackendEvent,
+    events::{HostEvent, Progress},
     game_dir::GameDir,
     mc_mod::enrich_installed_mod,
     models::{
@@ -743,7 +743,7 @@ pub fn review_incoming_mods(
 /// A failed install leaves an existing pack and its link alone, and removes the
 /// folder it made for a new one.
 ///
-/// Progress is emitted through [`BackendEvent::ModpackDownloadProgress`].
+/// Progress is emitted through [`HostEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
     mc_folder: &Path,
     mut mod_config: InstalledModpack,
@@ -784,7 +784,7 @@ pub async fn install_modpack(
     std::fs::create_dir(&staging)?;
     let staging = StagingDir(staging);
     download_missing_files(
-        &mut mod_config.mods,
+        &mut mod_config,
         &expected_file_names,
         &modpack_folder,
         &staging.0,
@@ -833,14 +833,17 @@ pub async fn install_modpack(
         folder.installed = true;
     }
 
-    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0));
+    event_sink.publish(HostEvent::ModpackDownloadProgress {
+        modpack: pack.name().to_string(),
+        progress: Progress::DONE,
+    });
     log::info!("Modpack installation complete");
     Ok(())
 }
 
 /// Exports a modpack folder as a Quadrant zip archive at the provided path.
 ///
-/// Progress is emitted through [`BackendEvent::QuadrantExportProgress`].
+/// Progress is emitted through [`HostEvent::ExportProgress`].
 pub fn export_modpack_to(
     mc_folder: &Path,
     modpack: &str,
@@ -879,7 +882,7 @@ pub fn export_modpack_to(
         return result;
     }
 
-    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0));
+    event_sink.publish(HostEvent::ExportProgress(Progress::DONE));
     log::info!("Modpack export complete");
     Ok(())
 }
@@ -921,9 +924,10 @@ fn write_export_archive(
         zip.start_file(file_name, options)?;
         std::io::copy(&mut std::fs::File::open(file.path())?, &mut zip)?;
         // 1.0 is sent once, after the archive is finished and in place.
-        event_sink.publish(BackendEvent::QuadrantExportProgress(
-            (index + 1) as f64 / (total_files + 1) as f64,
-        ));
+        event_sink.publish(HostEvent::ExportProgress(Progress::of(
+            index as u64 + 1,
+            total_files as u64 + 1,
+        )));
     }
 
     zip.finish()?;
@@ -935,10 +939,10 @@ fn write_export_archive(
 const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
-/// already hold, and records each entry's `sha512`. An entry that carries one
+/// already hold, and records each entry's `sha512` in `mod_config`. An entry that carries one
 /// must match it, or nothing is installed.
 async fn download_missing_files(
-    mods: &mut [InstalledMod],
+    mod_config: &mut InstalledModpack,
     file_names: &[String],
     modpack_folder: &Path,
     staging: &Path,
@@ -946,7 +950,8 @@ async fn download_missing_files(
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
-    let total_mods = mods.len();
+    let mods = &mut mod_config.mods;
+    let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
     for (index, (mod_, file_name)) in mods.iter_mut().zip(file_names).enumerate() {
         let final_path = modpack_folder.join(file_name);
@@ -977,7 +982,7 @@ async fn download_missing_files(
 
     // Dropping the stream on the first error cancels the downloads in flight.
     let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
-    let mut downloaded = 0_usize;
+    let mut downloaded = 0;
     let (mut modrinth, mut curseforge) = (0_i64, 0_i64);
     while let Some(result) = downloads.next().await {
         let (index, hash) = result?;
@@ -989,9 +994,10 @@ async fn download_missing_files(
         mods[index].sha512 = Some(hash);
         downloaded += 1;
         // install_modpack sends 1.0 once the files are moved into the pack.
-        event_sink.publish(BackendEvent::ModpackDownloadProgress(
-            downloaded as f64 / (total_mods + 1) as f64,
-        ));
+        event_sink.publish(HostEvent::ModpackDownloadProgress {
+            modpack: mod_config.name.clone(),
+            progress: Progress::of(downloaded, total_mods + 1),
+        });
     }
 
     if modrinth + curseforge > 0 {
@@ -1106,11 +1112,11 @@ mod tests {
 
     #[derive(Default)]
     struct CollectingEvents {
-        events: RefCell<Vec<BackendEvent>>,
+        events: RefCell<Vec<HostEvent>>,
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) {
+        fn publish(&self, event: HostEvent) {
             self.events.borrow_mut().push(event);
         }
     }
@@ -1375,17 +1381,17 @@ mod tests {
         file.read_to_string(&mut contents).unwrap();
         assert_eq!(contents, "jar");
 
-        let progress: Vec<f64> = events
+        let progress: Vec<Progress> = events
             .events
             .borrow()
             .iter()
             .filter_map(|event| match event {
-                BackendEvent::QuadrantExportProgress(value) => Some(*value),
+                HostEvent::ExportProgress(value) => Some(*value),
                 _ => None,
             })
             .collect();
-        assert_eq!(progress.iter().filter(|value| **value >= 1.0).count(), 1);
-        assert_eq!(progress.last(), Some(&1.0));
+        assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
+        assert_eq!(progress.last(), Some(&Progress::DONE));
     }
 
     #[tokio::test]
@@ -1446,7 +1452,10 @@ mod tests {
             events
                 .events
                 .borrow()
-                .contains(&BackendEvent::ModpackDownloadProgress(1.0))
+                .contains(&HostEvent::ModpackDownloadProgress {
+                    modpack: "alpha".to_string(),
+                    progress: Progress::DONE,
+                })
         );
     }
 
@@ -2640,18 +2649,21 @@ mod tests {
             store.get(&settings::MODRINTH_USAGE).unwrap(),
             5 + total as i64
         );
-        let progress: Vec<f64> = events
+        let progress: Vec<Progress> = events
             .events
             .borrow()
             .iter()
             .filter_map(|event| match event {
-                BackendEvent::ModpackDownloadProgress(value) => Some(*value),
+                HostEvent::ModpackDownloadProgress { modpack, progress } => {
+                    assert_eq!(modpack, "many");
+                    Some(*progress)
+                }
                 _ => None,
             })
             .collect();
         assert_eq!(progress.len(), total + 1);
         assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(progress.iter().filter(|value| **value >= 1.0).count(), 1);
+        assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
     }
 

@@ -16,11 +16,10 @@ use httpmock::{
 };
 use quadrant_core::{
     account::{
-        id::{Notification, NotificationCursor},
-        mod_uploads::UploadOutcome,
-        quadrant_settings_sync::SettingsPull,
+        id::NotificationCursor, mod_uploads::UploadOutcome, quadrant_settings_sync::SettingsPull,
         quadrant_sync::SyncedModpack,
     },
+    events::HostEvent,
     mc_mod::{ModType, UniversalModFile, cache},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
     ports::SecretStore,
@@ -29,7 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::{HostEventEnvelope, KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
+use crate::{KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
 
 const PACK: &str = "pack";
 /// When the seeded pack was last synced, in seconds.
@@ -664,9 +663,7 @@ async fn a_change_stands_when_its_push_fails() {
     });
     fixture.install_file("conflicting", ModType::Mod).await;
     newer.assert();
-    let refresh = std::iter::from_fn(|| events.try_recv().ok())
-        .find(|envelope| envelope.event == "refreshSyncedModpacks");
-    assert_eq!(refresh.unwrap().payload, "modpack-7");
+    assert!(lists_the_cloud_pack_again(&mut events));
     newer.delete();
 
     let broken = fixture.server.mock(|when, then| {
@@ -810,9 +807,7 @@ async fn an_update_that_cant_be_applied_still_refreshes_the_cloud_packs() {
             .await
             .unwrap();
 
-        let refresh = std::iter::from_fn(|| events.try_recv().ok())
-            .find(|envelope| envelope.event == "refreshSyncedModpacks");
-        assert_eq!(refresh.expect("a refresh").payload, "modpack-7");
+        assert!(lists_the_cloud_pack_again(&mut events));
         assert_eq!(fixture.pack(PACK).await.last_synced, SYNCED_AT * 1000);
     }
 }
@@ -841,24 +836,41 @@ async fn settings_pulled_from_the_cloud_keep_the_cloud_copys_clock() {
     );
 }
 
-async fn next_event(events: &mut broadcast::Receiver<HostEventEnvelope>, name: &str) -> Value {
-    let named = async {
+/// Whether an event so far tells the frontend that the cloud pack changed.
+fn lists_the_cloud_pack_again(events: &mut broadcast::Receiver<HostEvent>) -> bool {
+    let changed = HostEvent::SyncedModpacksChanged {
+        modpack_id: Some("modpack-7".to_string()),
+    };
+    std::iter::from_fn(|| events.try_recv().ok()).any(|event| event == changed)
+}
+
+async fn next_event(
+    events: &mut broadcast::Receiver<HostEvent>,
+    wanted: impl Fn(&HostEvent) -> bool,
+) -> HostEvent {
+    let next = async {
         loop {
-            let envelope = events.recv().await.unwrap();
-            if envelope.event == name {
-                break envelope.payload;
+            let event = events.recv().await.unwrap();
+            if wanted(&event) {
+                break event;
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(90), named)
+    tokio::time::timeout(Duration::from_secs(90), next)
         .await
-        .unwrap_or_else(|_| panic!("no {name} event"))
+        .expect("no such event")
+}
+
+async fn account_changed(events: &mut broadcast::Receiver<HostEvent>) {
+    next_event(events, |event| *event == HostEvent::AccountChanged).await;
 }
 
 /// The ids of the notifications the frontend is told to show next.
-async fn next_shown(events: &mut broadcast::Receiver<HostEventEnvelope>) -> Vec<String> {
-    let shown = next_event(events, "refreshNotifications").await;
-    let shown: Vec<Notification> = serde_json::from_value(shown).unwrap();
+async fn next_shown(events: &mut broadcast::Receiver<HostEvent>) -> Vec<String> {
+    let shown = |event: &HostEvent| matches!(event, HostEvent::NotificationsChanged(_));
+    let HostEvent::NotificationsChanged(shown) = next_event(events, shown).await else {
+        unreachable!();
+    };
     shown
         .into_iter()
         .map(|notification| notification.notification_id)
@@ -931,7 +943,7 @@ async fn a_refused_token_refresh_ends_the_session() {
         .set_secret("accountTokenRefreshAt", "0")
         .unwrap();
     fixture.host.start_background_workers().await.unwrap();
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
 
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 }
@@ -949,7 +961,7 @@ async fn the_workers_follow_another_process_that_signs_out_and_in() {
     fixture.delete_tokens();
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 
     fixture.store_tokens("second-access");
@@ -977,7 +989,7 @@ async fn the_workers_follow_another_process_that_only_signs_in() {
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
     assert!(next_shown(&mut events).await.is_empty());
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
     tokio::time::resume();
 
     assert_eq!(next_shown(&mut events).await, ["second account's"]);
@@ -1063,7 +1075,10 @@ async fn an_update_signing_out_interrupts_is_made_after_the_next_sign_in() {
     host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
         .await
         .unwrap();
-    next_event(&mut events, "refreshSyncedModpacks").await;
+    next_event(&mut events, |event| {
+        matches!(event, HostEvent::SyncedModpacksChanged { .. })
+    })
+    .await;
     let updated = fixture.pack(PACK).await;
     assert_eq!(updated.last_synced, (SYNCED_AT + 100) * 1000);
     assert_eq!(updated.mods[0].id, sha512);

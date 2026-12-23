@@ -20,7 +20,7 @@ use crate::{
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, ThemeId, Themes},
-    events,
+    events::{HostEvents, SettingsChanged},
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
     notifications,
@@ -201,7 +201,11 @@ fn rescanned(themes: Themes, cx: &mut App) {
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Settings sync can change keys behind the page's back.
-        events::listen_bursts(&["configChanged"], cx, |this, cx| this.reload(false, cx));
+        cx.subscribe(
+            &HostEvents::global(cx),
+            |this, _, _: &SettingsChanged, cx| this.reload(false, cx),
+        )
+        .detach();
         // Settings sync and the zoom shortcuts change these too.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             let locale = Prefs::global(cx).locale;

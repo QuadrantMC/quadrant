@@ -2,11 +2,11 @@
 //! and the host's background workers that only make sense while they are.
 
 use gpui::{App, AppContext as _, Context, Entity, Global};
-use quadrant_core::{account::id::AccountInfo, error::is_signed_out};
+use quadrant_core::{account::id::AccountInfo, error::is_signed_out, events::HostEvent};
 
 use crate::{
     backend::Backend,
-    events,
+    events::HostEvents,
     i18n::describe,
     loadable::{Loadable, Reload},
 };
@@ -42,7 +42,12 @@ impl Session {
 
     fn new(cx: &mut Context<Self>) -> Self {
         // Raised after a sign-in and whenever a token refresh changes things.
-        events::listen(&["recheckAccountToken"], cx, |this, _, cx| this.refresh(cx));
+        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+            if matches!(event, HostEvent::AccountChanged) {
+                this.refresh(cx);
+            }
+        })
+        .detach();
         let mut session = Self {
             account: Loadable::Idle,
             workers: false,

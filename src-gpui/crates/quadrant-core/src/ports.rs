@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    events::BackendEvent,
+    events::HostEvent,
     settings::{Setting, SettingValue, Values},
 };
 use serde_json::Value;
@@ -35,10 +35,10 @@ pub trait SecretStore {
     fn delete_secret(&self, key: &str) -> Result<()>;
 }
 
-/// Publishes typed backend events to the host event system. A host that can't
-/// deliver one logs it: work already done must not fail over a progress report.
+/// Takes the events the backend publishes. It never fails, because work already
+/// done must not fail over a progress report.
 pub trait EventSink {
-    fn publish(&self, event: BackendEvent);
+    fn publish(&self, event: HostEvent);
 }
 
 /// Shell and dialog affordances that remain host-owned.

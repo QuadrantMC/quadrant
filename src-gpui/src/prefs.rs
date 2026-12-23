@@ -15,7 +15,7 @@ use quadrant_host::QuadrantHost;
 use crate::{
     backend::Backend,
     color_theme::{ThemeId, Themes},
-    events,
+    events::{HostEvents, SettingsChanged},
     i18n::{self, Locale},
     theme,
 };
@@ -84,12 +84,8 @@ impl Prefs {
     /// opens, so it opens in the right language, scale and decorations.
     pub fn install(self, cx: &mut App) {
         self.apply(cx);
-        let mut events = Backend::global(cx).subscribe_events();
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |cx| {
-            while events::next_burst(&mut events, &["configChanged"], &executor).await {
-                cx.update(Self::reload);
-            }
+        cx.subscribe(&HostEvents::global(cx), |_, _: &SettingsChanged, cx| {
+            Self::reload(cx)
         })
         .detach();
     }

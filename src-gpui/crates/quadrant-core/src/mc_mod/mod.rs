@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Result,
     error::ErrorCode,
-    events::{BackendEvent, ModProgressPayload},
+    events::{HostEvent, ModProgress, ModStage, Progress},
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
@@ -577,8 +577,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
 /// download and one run of progress events. An empty `install_roots` is
 /// [`ErrorCode::InvalidRequest`](crate::error::ErrorCode::InvalidRequest).
 ///
-/// Progress is emitted through [`BackendEvent::ModDownloadProgress`] and
-/// [`BackendEvent::ModInstallProgress`].
+/// Progress is emitted through [`HostEvent::ModProgress`].
 pub async fn install_mod(
     install_roots: &[PathBuf],
     settings: &impl SettingsStore,
@@ -635,10 +634,14 @@ pub async fn install_mod(
         }
     };
 
-    event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
-        mod_id: id.clone(),
-        progress: 50,
-    }));
+    let installing = |progress| {
+        event_sink.publish(HostEvent::ModProgress(ModProgress {
+            mod_id: id.clone(),
+            stage: ModStage::Install,
+            progress,
+        }))
+    };
+    installing(Progress::new(0.5));
 
     let mod_to_install = enrich_installed_mod(InstalledMod::minimal(
         id.clone(),
@@ -660,10 +663,7 @@ pub async fn install_mod(
     )
     .await?;
 
-    event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
-        mod_id: id,
-        progress: 100,
-    }));
+    installing(Progress::DONE);
 
     Ok(())
 }
@@ -709,6 +709,13 @@ pub async fn get_file(
     event_sink: &impl EventSink,
 ) -> Result<(PathBuf, String)> {
     ensure_downloadable(&file)?;
+    let downloading = |progress| {
+        event_sink.publish(HostEvent::ModProgress(ModProgress {
+            mod_id: id.clone(),
+            stage: ModStage::Download,
+            progress,
+        }))
+    };
     if file.sha1.is_empty() && file.sha512.is_none() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
@@ -726,10 +733,7 @@ pub async fn get_file(
                 // the hash and the refresh. Only the file just hashed is used.
                 match cache::refresh_cache_entry(file.file_name.clone(), sha1).await {
                     Ok(file_path) if file_path == cached_path => {
-                        event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-                            mod_id: id,
-                            progress: 100,
-                        }));
+                        downloading(Progress::DONE);
                         return Ok((file_path, file.download_url));
                     }
                     Ok(_) => log::warn!(
@@ -792,17 +796,7 @@ pub async fn get_file(
             sha512.update(&chunk);
             out.write_all(&chunk).await?;
             received += chunk.len() as u64;
-            let progress = if file.size == 0 {
-                0
-            } else {
-                ((received as f64 / file.size as f64) * 100_f64)
-                    .round()
-                    .clamp(0.0, 99.0) as i32
-            };
-            event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-                mod_id: id.clone(),
-                progress,
-            }));
+            downloading(Progress::of(received, file.size).unfinished());
         }
         out.sync_all().await?;
         (hex::encode(sha1.finalize()), hex::encode(sha512.finalize()))
@@ -811,10 +805,7 @@ pub async fn get_file(
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
     let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, sha1).await?;
-    event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-        mod_id: id,
-        progress: 100,
-    }));
+    downloading(Progress::DONE);
     Ok((file_path, file.download_url))
 }
 
@@ -1683,11 +1674,11 @@ mod tests {
 
     #[derive(Default)]
     struct CollectingEvents {
-        events: std::sync::Mutex<Vec<BackendEvent>>,
+        events: std::sync::Mutex<Vec<HostEvent>>,
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) {
+        fn publish(&self, event: HostEvent) {
             self.events.lock().unwrap().push(event);
         }
     }

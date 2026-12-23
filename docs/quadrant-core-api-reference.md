@@ -67,7 +67,7 @@ Expected usage:
 
 Required:
 
-- `publish(&self, event: BackendEvent)`. A host that can't deliver an event logs it, so no install fails over a progress report
+- `publish(&self, event: HostEvent)`. A host that can't deliver an event logs it, so no install fails over a progress report
 
 Expected usage:
 
@@ -86,19 +86,34 @@ Nothing in the crate uses this trait. Only the Tauri app implements it, and it g
 
 ## `events`
 
-### `BackendEvent`
+### `HostEvent`
 
-- `ModDownloadProgress(ModProgressPayload)`
-- `ModInstallProgress(ModProgressPayload)`
-- `ModpackDownloadProgress(f64)`
-- `QuadrantExportProgress(f64)`
-- `ConfigChanged(String)`, with the key
-- `ModpackSyncWarning { modpack_id, name, applied, online_mods, unverified_mods, uploaded_mods }`
+- `ModProgress(ModProgress)`
+- `ModpackDownloadProgress { modpack, progress }`, with the modpack's name
+- `ExportProgress(Progress)`
+- `SettingChanged(String)`, with the key
+- `ModpackSyncWarning(ModpackSyncWarning)`
 
-### `ModProgressPayload`
+`quadrant-host` publishes the rest on its own: `ModpackShared`, `NotificationsChanged`, `AccountChanged` and `SyncedModpacksChanged { modpack_id }`, which has no id when any modpack may have changed.
+
+### `ModProgress`
 
 - `mod_id: String`
-- `progress: i32`
+- `stage: ModStage`, which is `Download` or `Install`
+- `progress: Progress`
+
+### `ModpackSyncWarning`
+
+- `modpack_id: String`
+- `name: String`
+- `applied: bool`
+- `online_mods: Vec<String>`
+- `unverified_mods: Vec<String>`
+- `uploaded_mods: Vec<String>`
+
+### `Progress`
+
+How much of some work is done. `fraction()` runs from 0 to 1, `percent()` from 0 to 100.
 
 ## `config`
 
@@ -481,13 +496,13 @@ Important type:
 1. `mc_mod::search_mods`
 2. `mc_mod` provider-specific detail fetch
 3. `mc_mod::install_mod`
-4. forward `BackendEvent::ModDownloadProgress` and `BackendEvent::ModInstallProgress`
+4. forward `HostEvent::ModProgress`
 
 ### Export a modpack
 
 1. host chooses destination path
 2. `modpacks::export_modpack_to`
-3. forward `BackendEvent::QuadrantExportProgress`
+3. forward `HostEvent::ExportProgress`
 
 ### Sync or share
 

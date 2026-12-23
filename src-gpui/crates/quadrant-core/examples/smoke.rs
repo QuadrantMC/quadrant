@@ -1,6 +1,6 @@
 use quadrant_core::{
     Result,
-    events::BackendEvent,
+    events::HostEvent,
     modpacks,
     ports::{EventSink, SettingsStore},
     settings::{self, Values},
@@ -29,7 +29,7 @@ impl SettingsStore for MemoryStore {
 struct LoggingEvents;
 
 impl EventSink for LoggingEvents {
-    fn publish(&self, event: BackendEvent) {
+    fn publish(&self, event: HostEvent) {
         println!("{event:?}");
     }
 }

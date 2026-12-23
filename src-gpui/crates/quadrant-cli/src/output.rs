@@ -8,7 +8,8 @@ use std::{
 };
 
 use anyhow::{Error, Result, bail};
-use quadrant_host::{HostEventEnvelope, QuadrantHost};
+use quadrant_core::events::{HostEvent, ModProgress, ModStage};
+use quadrant_host::QuadrantHost;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
@@ -101,7 +102,7 @@ impl Output {
 
     /// Renders the host's progress events on stderr until the returned guard
     /// is dropped.
-    pub fn track_progress(&self, host: &QuadrantHost) -> Progress {
+    pub fn track_progress(&self, host: &QuadrantHost) -> ProgressLine {
         let mut receiver = host.subscribe_events();
         let drew = Arc::new(AtomicBool::new(false));
         let interactive = std::io::stderr().is_terminal();
@@ -131,16 +132,16 @@ impl Output {
                 }
             })
         });
-        Progress { task, drew }
+        ProgressLine { task, drew }
     }
 }
 
-pub struct Progress {
+pub struct ProgressLine {
     task: Option<JoinHandle<()>>,
     drew: Arc<AtomicBool>,
 }
 
-impl Drop for Progress {
+impl Drop for ProgressLine {
     fn drop(&mut self) {
         if let Some(task) = self.task.take() {
             task.abort();
@@ -152,34 +153,28 @@ impl Drop for Progress {
 }
 
 /// The line a progress event is shown as, and whether it reports completion.
-fn progress_line(event: &HostEventEnvelope) -> Option<(String, bool)> {
-    let (label, percent) = match event.event.as_str() {
-        "modDownloadProgress" | "modInstallProgress" => {
-            let verb = if event.event == "modDownloadProgress" {
-                "Downloading"
-            } else {
-                "Installing"
+fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
+    let (label, progress) = match event {
+        HostEvent::ModProgress(ModProgress {
+            mod_id,
+            stage,
+            progress,
+        }) => {
+            let verb = match stage {
+                ModStage::Download => "Downloading",
+                ModStage::Install => "Installing",
             };
-            let id = event.payload.get("modId")?.as_str()?;
-            (
-                format!("{verb} {id}"),
-                event.payload.get("progress")?.as_f64()?,
-            )
+            (format!("{verb} {mod_id}"), progress)
         }
-        // Modpack progress arrives as a fraction of 1, mod progress in percent.
-        "modpackDownloadProgress" => (
-            "Downloading modpack".to_string(),
-            event.payload.as_f64()? * 100.0,
-        ),
-        "quadrantExportProgress" => (
-            "Exporting modpack".to_string(),
-            event.payload.as_f64()? * 100.0,
-        ),
+        HostEvent::ModpackDownloadProgress { progress, .. } => {
+            ("Downloading modpack".to_string(), progress)
+        }
+        HostEvent::ExportProgress(progress) => ("Exporting modpack".to_string(), progress),
         _ => return None,
     };
     Some((
-        format!("{}: {percent:.0}%", plain(&label)),
-        percent >= 100.0,
+        format!("{}: {}%", plain(&label), progress.percent()),
+        progress.is_done(),
     ))
 }
 
@@ -254,41 +249,40 @@ pub fn table<const N: usize>(rows: &[[String; N]]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use quadrant_core::events::Progress;
 
-    fn event(name: &str, payload: Value) -> HostEventEnvelope {
-        HostEventEnvelope {
-            event: name.to_string(),
-            payload,
-        }
-    }
+    use super::*;
 
     #[test]
     fn progress_lines_name_the_mod_and_flag_completion() {
+        let of_mod = |stage, progress| {
+            progress_line(&HostEvent::ModProgress(ModProgress {
+                mod_id: "sodium".to_string(),
+                stage,
+                progress,
+            }))
+        };
+        let line = |text: &str, done| Some((text.to_string(), done));
         assert_eq!(
-            progress_line(&event(
-                "modDownloadProgress",
-                json!({"modId": "sodium", "progress": 40})
-            )),
-            Some(("Downloading sodium: 40%".to_string(), false))
+            of_mod(ModStage::Download, Progress::new(0.4)),
+            line("Downloading sodium: 40%", false)
         );
         assert_eq!(
-            progress_line(&event("quadrantExportProgress", json!(0.5))),
-            Some(("Exporting modpack: 50%".to_string(), false))
+            of_mod(ModStage::Install, Progress::DONE),
+            line("Installing sodium: 100%", true)
         );
         assert_eq!(
-            progress_line(&event("quadrantExportProgress", json!(1.0))),
-            Some(("Exporting modpack: 100%".to_string(), true))
+            progress_line(&HostEvent::ExportProgress(Progress::new(0.5))),
+            line("Exporting modpack: 50%", false)
         );
         assert_eq!(
-            progress_line(&event("modpackDownloadProgress", json!(1))),
-            Some(("Downloading modpack: 100%".to_string(), true))
+            progress_line(&HostEvent::ModpackDownloadProgress {
+                modpack: "Alpha".to_string(),
+                progress: Progress::DONE,
+            }),
+            line("Downloading modpack: 100%", true)
         );
-        assert_eq!(
-            progress_line(&event("refreshNotifications", json!([]))),
-            None
-        );
+        assert_eq!(progress_line(&HostEvent::AccountChanged), None);
     }
 
     #[test]

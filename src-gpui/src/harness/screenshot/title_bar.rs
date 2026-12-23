@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 
 use anyhow::{Context as _, Result};
 use gpui::{Bounds, Pixels, point, px};
+use quadrant_core::events::Progress;
 
 use super::{Camera, SETTLE, Stage, samples};
 use crate::{
@@ -69,8 +70,8 @@ pub async fn snackbars(stage: &Stage, camera: &Camera) -> Result<()> {
     show(SnackbarKind::Success, t("setModpackSuccess"))?;
     camera.take(stage, "snackbar/success.png").await?;
     for (done, name) in [
-        (0.42, "snackbar/export-running.png"),
-        (1., "snackbar/export-done.png"),
+        (Progress::new(0.42), "snackbar/export-running.png"),
+        (Progress::DONE, "snackbar/export-done.png"),
     ] {
         stage.update(|_, cx| snackbar::present(cx, events::export_snack(done)))?;
         camera.take(stage, name).await?;

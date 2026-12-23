@@ -27,6 +27,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    events::{HostEvent, ModStage},
     mc_mod::{Mod, ModType, SearchCategory},
     models::{LocalModpack, ModLoader},
     settings,
@@ -42,7 +43,7 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     deep_link::ModLink,
-    events::{ModStage, watch_mod_progress},
+    events::HostEvents,
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
     mod_catalog::{ModKey, provider_record},
@@ -167,7 +168,6 @@ pub struct SearchPage {
     listing_modpacks: Reload,
     /// Until the saved filters load, changes don't search or save.
     booted: bool,
-    _progress: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -222,15 +222,16 @@ impl SearchPage {
                 let sort = *sort;
                 this.change(window, cx, |filters| filters.sort = sort);
             }),
+            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+                if let HostEvent::ModProgress(install) = event
+                    && install.stage == ModStage::Download
+                    && let Some(done) = this.installs.get_mut(&install.mod_id)
+                {
+                    *done = Some(install.progress.percent().into());
+                    cx.notify();
+                }
+            }),
         ];
-        let progress = watch_mod_progress(cx, |this: &mut Self, progress, cx| {
-            if progress.stage == ModStage::Download
-                && let Some(done) = this.installs.get_mut(&progress.mod_id)
-            {
-                *done = Some(progress.percent);
-                cx.notify();
-            }
-        });
         let mut page = Self {
             query,
             submitted: String::new(),
@@ -262,7 +263,6 @@ impl SearchPage {
             loading_categories: Task::ready(()),
             listing_modpacks: Reload::default(),
             booted: false,
-            _progress: progress,
             _subscriptions: subscriptions,
         };
         page.boot(window, cx);

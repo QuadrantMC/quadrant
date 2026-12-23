@@ -6,8 +6,8 @@ use std::{rc::Rc, time::Instant};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Disableable as _, Icon, h_flex,
@@ -16,6 +16,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
+    events::{HostEvent, ModStage},
     mc_mod::{MinecraftVersion, Mod, ModType},
     models::{LocalModpack, ModLoader, ModSource},
     settings::{self, Setting, Values},
@@ -25,7 +26,7 @@ use quadrant_host::{QuadrantHost, get_user_url};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModProgress, ModStage, watch_mod_progress},
+    events::HostEvents,
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
     motion::{self, CardEntrance, HeroFrame},
@@ -325,7 +326,6 @@ pub struct ModInstallView {
     /// frame.
     entrance: CardEntrance,
     card_frame: Option<(Pixels, f32)>,
-    _progress: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -405,14 +405,19 @@ impl ModInstallView {
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
+            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+                if let HostEvent::ModProgress(install) = event
+                    && install.mod_id == this.item.id
+                {
+                    let percent = install.progress.percent().into();
+                    match install.stage {
+                        ModStage::Download => this.download_progress = percent,
+                        ModStage::Install => this.install_progress = percent,
+                    }
+                    cx.notify();
+                }
+            }),
         ];
-        let id = item.id.clone();
-        let progress = watch_mod_progress(cx, move |this: &mut Self, progress, cx| {
-            if progress.mod_id == id {
-                this.record(progress);
-                cx.notify();
-            }
-        });
         let mut view = Self {
             item,
             explicit_target,
@@ -434,7 +439,6 @@ impl ModInstallView {
             }),
             entrance: CardEntrance::Rest,
             card_frame: None,
-            _progress: progress,
             _subscriptions: subscriptions,
         };
         view.load_setup(window, cx);
@@ -482,13 +486,6 @@ impl ModInstallView {
                 cx.notify();
             }
             _ => cx.emit(InstallViewEvent::Close),
-        }
-    }
-
-    fn record(&mut self, progress: ModProgress) {
-        match progress.stage {
-            ModStage::Download => self.download_progress = progress.percent,
-            ModStage::Install => self.install_progress = progress.percent,
         }
     }
 

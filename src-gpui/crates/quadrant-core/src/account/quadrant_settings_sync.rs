@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::client::{AccountClient, json};
 use crate::{
     Result,
-    events::BackendEvent,
+    events::HostEvent,
     ports::{EventSink, SecretStore, SettingsStore},
     settings::{self, Values},
 };
@@ -88,7 +88,7 @@ impl<S: SecretStore> AccountClient<S> {
         // Without these a synced UI scale or theme would sit unapplied until
         // the next start.
         for key in pulled.keys() {
-            event_sink.publish(BackendEvent::ConfigChanged(key.clone()));
+            event_sink.publish(HostEvent::SettingChanged(key.clone()));
         }
         Ok(SettingsPull::Applied)
     }
@@ -128,10 +128,10 @@ mod tests {
     };
 
     #[derive(Default)]
-    struct Events(std::sync::Mutex<Vec<BackendEvent>>);
+    struct Events(std::sync::Mutex<Vec<HostEvent>>);
 
     impl EventSink for Events {
-        fn publish(&self, event: BackendEvent) {
+        fn publish(&self, event: HostEvent) {
             self.0.lock().unwrap().push(event);
         }
     }
@@ -244,7 +244,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .map(|event| match event {
-                BackendEvent::ConfigChanged(key) => key,
+                HostEvent::SettingChanged(key) => key,
                 other => panic!("unexpected event {other:?}"),
             })
             .collect();

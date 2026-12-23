@@ -46,7 +46,7 @@ Structure:
 
 - UI calls host commands
 - host commands call `quadrant-core`
-- host maps `BackendEvent` back to the UI
+- host maps `HostEvent` back to the UI
 
 ## Option 2: Local Service + Any Frontend
 
@@ -149,7 +149,7 @@ Needed for:
 
 Implementation advice:
 
-- map each `BackendEvent` to your frontend event system
+- map each `HostEvent` to your frontend event system
 - keep payload shapes stable if you want compatibility with the current frontend logic
 
 ## Host Boot Sequence
@@ -217,7 +217,7 @@ export interface QuadrantBackendClient {
 
   getNews(): Promise<Article[]>;
 
-  onBackendEvent(listener: (event: BackendEventEnvelope) => void): () => void;
+  onHostEvent(listener: (event: HostEventMessage) => void): () => void;
 }
 ```
 
@@ -249,25 +249,28 @@ The current frozen contract is documented in:
 
 Your frontend needs to respond to:
 
-- `ModDownloadProgress`
-- `ModInstallProgress`
+- `ModProgress`
 - `ModpackDownloadProgress`
-- `QuadrantExportProgress`
-- `ConfigChanged`
+- `ExportProgress`
+- `SettingChanged`
 - `ModpackSyncWarning`
+- `ModpackShared`
+- `NotificationsChanged`
+- `AccountChanged`
+- `SyncedModpacksChanged`
 
-`quadrant-host` adds events of its own to these, such as `refreshNotifications` and `recheckAccountToken`.
+They are the variants of `HostEvent` in `quadrant-core`. A Rust frontend receives them as they are from `QuadrantHost::subscribe_events`.
 
 Practical recommendation:
 
-- translate typed backend events into a frontend-safe event envelope
+- if the frontend isn't Rust, give each event a name and a JSON payload in one place, as `src-tauri/src/events.rs` does for the Tauri app
 - keep one central event bus in the frontend
 - store long-running progress in shared state, not only component-local state
 
-Example event envelope:
+The events of the Tauri app:
 
 ```ts
-type BackendEventEnvelope =
+type HostEventMessage =
   | {
       type: "modDownloadProgress";
       payload: { modId: string; progress: number };
@@ -275,9 +278,12 @@ type BackendEventEnvelope =
   | { type: "modInstallProgress"; payload: { modId: string; progress: number } }
   | { type: "modpackDownloadProgress"; payload: number }
   | { type: "quadrantExportProgress"; payload: number }
+  | { type: "configChanged"; payload: string }
+  | { type: "modpackSyncWarning"; payload: unknown }
   | { type: "quadrantShareSubmission"; payload: unknown }
   | { type: "refreshNotifications"; payload: unknown }
-  | { type: "recheckAccountToken" };
+  | { type: "recheckAccountToken"; payload: null }
+  | { type: "refreshSyncedModpacks"; payload: string };
 ```
 
 ## Settings Strategy

@@ -180,7 +180,7 @@ That service layer is where the host should:
 - translate transport payloads into Rust types
 - map host errors into frontend-safe responses
 - perform authorization and shell-specific checks
-- convert `BackendEvent` into frontend event names
+- convert `HostEvent` into frontend event names
 
 The current Tauri app follows this shape through thin wrapper commands and the adapter in [src-tauri/src/tauri_adapter.rs](Q:/quadrant/src-tauri/src/tauri_adapter.rs).
 

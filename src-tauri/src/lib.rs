@@ -42,6 +42,7 @@ macro_rules! host_commands {
 pub mod account;
 
 pub mod config;
+mod events;
 mod launch;
 pub mod mc_mod;
 pub mod modpacks;
@@ -271,7 +272,8 @@ pub async fn run(launch: Launch) {
                 loop {
                     match host_events.recv().await {
                         Ok(event) => {
-                            let _ = app_handle.emit(&event.event, event.payload.clone());
+                            let (name, payload) = events::wire(event);
+                            let _ = app_handle.emit(name, payload);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                             log::warn!("Dropped {skipped} host events while forwarding to Tauri");

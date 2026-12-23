@@ -17,6 +17,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
 };
 use gpui_component::button::Button;
+use quadrant_core::events::Progress;
 use quadrant_host::{
     app_paths,
     updates::{self, Channel, Update},
@@ -200,7 +201,7 @@ impl Updater {
                     continue;
                 };
                 let _ = this.update(cx, |this, cx| {
-                    taskbar::progress(cx, Job::Update, done.into());
+                    taskbar::progress(cx, Job::Update, Progress::new(done.into()));
                     let shown = match this.status {
                         Status::Downloading(shown) => (shown * 100.).round(),
                         _ => -1.,

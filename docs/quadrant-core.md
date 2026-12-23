@@ -38,7 +38,7 @@ Use this page as the index for the rest of the documentation set.
 2. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
 3. Call `settings::initialize`.
 4. Expose the backend operations your frontend needs.
-5. Translate `BackendEvent` into frontend-facing events.
+5. Translate `HostEvent` into frontend-facing events.
 6. Keep the storage keys and on-disk layout unchanged if you want compatibility with existing Quadrant data.
 
 ## Host Patterns

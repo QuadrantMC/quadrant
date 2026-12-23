@@ -37,7 +37,7 @@ use quadrant_core::{
         prism_location_id,
     },
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
-    events::BackendEvent,
+    events::{HostEvent, ModpackSyncWarning},
     game_dir::GameDir,
     mc_mod::{
         GetModArgs, GlobalSearchModsArgs, IdentifiedMod, MinecraftVersion, Mod, ModType,
@@ -56,7 +56,7 @@ use quadrant_core::{
     settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::{
     sync::{Mutex as AsyncMutex, broadcast},
@@ -102,8 +102,6 @@ const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The API pings every 30 seconds, so this much silence means the connection
 /// is gone even though no error reached the socket.
 const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
-const REFRESH_SYNCED_MODPACKS_EVENT: &str = "refreshSyncedModpacks";
-const MODPACK_SYNC_WARNING_EVENT: &str = "modpackSyncWarning";
 const MODPACK_SYNC_NOTIFICATION_TYPE: &str = "modpack_sync";
 const MODPACK_MEMBERSHIP_NOTIFICATION_TYPE: &str = "modpack_membership";
 static LOGGER_INIT: Once = Once::new();
@@ -149,12 +147,6 @@ impl QuadrantHostOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct HostEventEnvelope {
-    pub event: String,
-    pub payload: Value,
-}
-
 #[derive(Clone)]
 pub struct QuadrantHost {
     inner: Arc<QuadrantHostInner>,
@@ -164,7 +156,7 @@ struct QuadrantHostInner {
     options: QuadrantHostOptions,
     config_store: JsonFileStore,
     account: AccountClient<KeyringSecretStore>,
-    event_sink: HostEventBridge,
+    events: Events,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
     /// Set from [`QuadrantHost::start_background_workers`] until they stop.
@@ -445,65 +437,20 @@ fn map_keyring_secret_result(
     }
 }
 
+/// Hands every event to whoever listens at the moment.
 #[derive(Clone)]
-struct HostEventBridge {
-    sender: broadcast::Sender<HostEventEnvelope>,
-}
+struct Events(broadcast::Sender<HostEvent>);
 
-impl HostEventBridge {
+impl Events {
     fn new() -> Self {
-        let (sender, _) = broadcast::channel(256);
-        Self { sender }
-    }
-
-    fn subscribe(&self) -> broadcast::Receiver<HostEventEnvelope> {
-        self.sender.subscribe()
-    }
-
-    fn emit(&self, event: &str, payload: impl Serialize) {
-        match serde_json::to_value(payload) {
-            Ok(payload) => {
-                let _ = self.sender.send(HostEventEnvelope {
-                    event: event.to_string(),
-                    payload,
-                });
-            }
-            Err(error) => log::error!("Failed to send the event {event}: {error}"),
-        }
+        Self(broadcast::Sender::new(256))
     }
 }
 
-impl EventSink for HostEventBridge {
-    fn publish(&self, event: BackendEvent) {
-        match event {
-            BackendEvent::ModDownloadProgress(payload) => self.emit("modDownloadProgress", payload),
-            BackendEvent::ModInstallProgress(payload) => self.emit("modInstallProgress", payload),
-            BackendEvent::ModpackDownloadProgress(payload) => {
-                self.emit("modpackDownloadProgress", payload)
-            }
-            BackendEvent::QuadrantExportProgress(payload) => {
-                self.emit("quadrantExportProgress", payload)
-            }
-            BackendEvent::ConfigChanged(key) => self.emit("configChanged", key),
-            BackendEvent::ModpackSyncWarning {
-                modpack_id,
-                name,
-                applied,
-                online_mods,
-                unverified_mods,
-                uploaded_mods,
-            } => self.emit(
-                MODPACK_SYNC_WARNING_EVENT,
-                serde_json::json!({
-                    "modpackId": modpack_id,
-                    "name": name,
-                    "applied": applied,
-                    "onlineMods": online_mods,
-                    "unverifiedMods": unverified_mods,
-                    "uploadedMods": uploaded_mods,
-                }),
-            ),
-        }
+impl EventSink for Events {
+    fn publish(&self, event: HostEvent) {
+        // It fails only while nobody listens.
+        let _ = self.0.send(event);
     }
 }
 
@@ -540,7 +487,7 @@ impl QuadrantHost {
                         api_key: options.quadrant_api_key.clone(),
                     },
                 ),
-                event_sink: HostEventBridge::new(),
+                events: Events::new(),
                 connection_id: Uuid::now_v7().to_string(),
                 session: AsyncMutex::default(),
                 modpack_changes: AtomicU64::new(0),
@@ -562,8 +509,17 @@ impl QuadrantHost {
         &self.inner.account
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEventEnvelope> {
-        self.inner.event_sink.subscribe()
+    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
+        self.inner.events.0.subscribe()
+    }
+
+    fn publish(&self, event: HostEvent) {
+        self.inner.events.publish(event);
+    }
+
+    /// Tells the frontends to list one cloud modpack again, or all of them.
+    fn synced_modpacks_changed(&self, modpack_id: Option<String>) {
+        self.publish(HostEvent::SyncedModpacksChanged { modpack_id });
     }
 
     /// Starts watching notifications and keeping the settings synced and the
@@ -930,14 +886,14 @@ impl QuadrantHost {
             &self.get_minecraft_folder()?,
             mod_config,
             &self.inner.config_store,
-            &self.inner.event_sink,
+            &self.inner.events,
         )
         .await
     }
 
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
-        let event_sink = self.inner.event_sink.clone();
+        let event_sink = self.inner.events.clone();
         tokio::task::spawn_blocking(move || {
             export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
         })
@@ -1014,7 +970,7 @@ impl QuadrantHost {
         install_mod(
             &install_roots,
             &self.inner.config_store,
-            &self.inner.event_sink,
+            &self.inner.events,
             id,
             minecraft_version,
             mod_loader,
@@ -1041,7 +997,7 @@ impl QuadrantHost {
         let install_roots = self.install_roots(mod_type, modpack.as_deref(), None)?;
         install_remote_file(
             &install_roots,
-            &self.inner.event_sink,
+            &self.inner.events,
             file,
             mod_type,
             modpack.clone(),
@@ -1136,9 +1092,7 @@ impl QuadrantHost {
             *session = Some(Session::start(self.clone()));
         }
         drop(session);
-        self.inner
-            .event_sink
-            .emit("recheckAccountToken", Value::Null);
+        self.publish(HostEvent::AccountChanged);
         Ok(())
     }
 
@@ -1149,9 +1103,7 @@ impl QuadrantHost {
             .mark_notification_read_and_snapshot(&notification_id)
             .await
         {
-            self.inner
-                .event_sink
-                .emit("refreshNotifications", notifications);
+            self.publish(HostEvent::NotificationsChanged(notifications));
         }
 
         Ok(())
@@ -1191,12 +1143,7 @@ impl QuadrantHost {
             submission.modpack_id.as_deref(),
         )?;
 
-        // An empty id tells the renderer to refresh the whole list, since there
-        // is no single pack to refresh.
-        self.inner.event_sink.emit(
-            REFRESH_SYNCED_MODPACKS_EVENT,
-            submission.modpack_id.unwrap_or_default(),
-        );
+        self.synced_modpacks_changed(submission.modpack_id);
         Ok(())
     }
 
@@ -1231,9 +1178,7 @@ impl QuadrantHost {
             .account()
             .share_modpack_raw(&self.inner.config_store, &mod_config)
             .await?;
-        self.inner
-            .event_sink
-            .emit("quadrantShareSubmission", &response);
+        self.publish(HostEvent::ModpackShared(response.clone()));
         if let Err(error) = self.send_telemetry().await {
             log::warn!("Share succeeded but follow-up telemetry failed: {error}");
         }
@@ -1280,7 +1225,7 @@ impl QuadrantHost {
 
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {
         self.account()
-            .get_quadrant_settings(&self.inner.config_store, &self.inner.event_sink)
+            .get_quadrant_settings(&self.inner.config_store, &self.inner.events)
             .await
     }
 
@@ -1382,9 +1327,7 @@ impl QuadrantHost {
             // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {
                 log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
-                self.inner
-                    .event_sink
-                    .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+                self.synced_modpacks_changed(Some(modpack_id));
                 Ok(())
             }
             result => result,
@@ -1427,9 +1370,7 @@ impl QuadrantHost {
             log::info!("The session has ended");
             *notifications.lock().await = NotificationRuntimeState::default();
             self.forget_notifications();
-            self.inner
-                .event_sink
-                .emit("recheckAccountToken", Value::Null);
+            self.publish(HostEvent::AccountChanged);
         }
     }
 
@@ -1511,9 +1452,7 @@ impl QuadrantHost {
             return Ok(());
         }
         self.account().refresh().await?;
-        self.inner
-            .event_sink
-            .emit("recheckAccountToken", Value::Null);
+        self.publish(HostEvent::AccountChanged);
         Ok(())
     }
 
@@ -1543,15 +1482,11 @@ impl QuadrantHost {
         self.persist_notification_cursor(&next_cursor)?;
 
         if let Some(notifications) = merge_outcome.notifications_for_ui {
-            self.inner
-                .event_sink
-                .emit("refreshNotifications", notifications);
+            self.publish(HostEvent::NotificationsChanged(notifications));
         }
 
         for modpack_id in merge_outcome.membership_modpack_ids {
-            self.inner
-                .event_sink
-                .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+            self.synced_modpacks_changed(Some(modpack_id));
         }
 
         for notification in merge_outcome.modpack_sync_notifications {
@@ -1635,9 +1570,7 @@ impl QuadrantHost {
                 };
 
                 if let Some(notifications) = notifications_to_emit {
-                    self.inner
-                        .event_sink
-                        .emit("refreshNotifications", notifications);
+                    self.publish(HostEvent::NotificationsChanged(notifications));
                 }
 
                 if is_modpack_sync_notification(&notification) {
@@ -1649,11 +1582,9 @@ impl QuadrantHost {
                 }
 
                 if is_modpack_membership_notification(&notification)
-                    && let Some(modpack_id) = notification.resource_id.as_deref()
+                    && let Some(modpack_id) = notification.resource_id
                 {
-                    self.inner
-                        .event_sink
-                        .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+                    self.synced_modpacks_changed(Some(modpack_id));
                 }
             }
             NotificationWsFrame::ReplayComplete { truncated, .. } => {
@@ -1717,10 +1648,7 @@ impl QuadrantHost {
         let applied = self.apply_synced_update(notification).await;
         // The cloud copy is newer whatever became of the update here, and the
         // list of cloud packs is where the user can install it.
-        self.inner.event_sink.emit(
-            REFRESH_SYNCED_MODPACKS_EVENT,
-            notification.resource_id.as_deref().unwrap_or_default(),
-        );
+        self.synced_modpacks_changed(notification.resource_id.clone());
         applied
     }
 
@@ -1805,21 +1733,21 @@ impl QuadrantHost {
                     .map(|mod_| mod_.display_name().to_string())
                     .collect()
             };
-            BackendEvent::ModpackSyncWarning {
+            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
                 modpack_id: synced_modpack.modpack_id.clone(),
                 name: local_modpack.name.clone(),
                 applied,
                 online_mods: names(&review.online),
                 unverified_mods: names(&review.unverified),
                 uploaded_mods: names(&review.uploaded_by_others),
-            }
+            })
         };
         if !review.online.is_empty() || !review.uploaded_by_others.is_empty() {
             log::warn!(
                 "Held back a synced update of \"{}\": it adds or changes Online or uploaded mods",
                 local_modpack.name
             );
-            self.inner.event_sink.publish(warning(false));
+            self.publish(warning(false));
             return Ok(());
         }
 
@@ -1830,7 +1758,7 @@ impl QuadrantHost {
             Some(synced_modpack.modpack_id.as_str()),
         )?;
         if !review.unverified.is_empty() {
-            self.inner.event_sink.publish(warning(true));
+            self.publish(warning(true));
         }
         Ok(())
     }
@@ -1873,9 +1801,7 @@ impl QuadrantHost {
         if let Err(error) = self.persist_notification_cursor(&NotificationCursor::default()) {
             log::warn!("Failed to forget the notification cursor: {error:#}");
         }
-        self.inner
-            .event_sink
-            .emit("refreshNotifications", Value::Array(Vec::new()));
+        self.publish(HostEvent::NotificationsChanged(Vec::new()));
     }
 
     fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
@@ -2157,21 +2083,21 @@ async fn open_socket(request: Request) -> Result<NotificationSocket> {
 #[cfg(test)]
 mod tests {
     use super::{
-        HostEventBridge, HostEventEnvelope, JsonFileStore, Notification, NotificationCursor,
-        NotificationRuntimeState, QuadrantHost, QuadrantHostOptions, Uuid,
-        is_modpack_membership_notification, merge_notifications_and_collect_updates,
+        JsonFileStore, Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
+        QuadrantHostOptions, Uuid, is_modpack_membership_notification,
+        merge_notifications_and_collect_updates,
     };
     use quadrant_core::{
         account::KEYRING_SERVICE,
         account::quadrant_sync::SyncedModpack,
         content::{ContentLocation, ContentLocationKind, PACK_TYPES},
-        events::{BackendEvent, ModProgressPayload},
+        events::{HostEvent, ModpackSyncWarning},
         mc_mod::ModType,
         models::{
             InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
             modpack_path,
         },
-        ports::{EventSink, SettingsStore},
+        ports::SettingsStore,
         prism::PrismSyncPlan,
         settings,
     };
@@ -2598,17 +2524,15 @@ mod tests {
             .await
             .unwrap();
 
-        let envelope = events.recv().await.unwrap();
-        assert_eq!(envelope.event, "modpackSyncWarning");
         assert_eq!(
-            envelope.payload,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": false,
-                "onlineMods": ["Sodium"],
-                "unverifiedMods": ["Sodium"],
-                "uploadedMods": [],
+            events.recv().await.unwrap(),
+            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
+                modpack_id: "modpack-7".to_string(),
+                name: "pack".to_string(),
+                applied: false,
+                online_mods: vec!["Sodium".to_string()],
+                unverified_mods: vec!["Sodium".to_string()],
+                uploaded_mods: Vec::new(),
             })
         );
         assert_eq!(
@@ -2672,9 +2596,11 @@ mod tests {
             .await
             .unwrap();
 
-        let envelope = events.recv().await.unwrap();
-        assert_eq!(envelope.payload["applied"], json!(false));
-        assert_eq!(envelope.payload["uploadedMods"], json!(["Shared.jar"]));
+        let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() else {
+            panic!("no warning");
+        };
+        assert!(!warning.applied);
+        assert_eq!(warning.uploaded_mods, ["Shared.jar"]);
         assert_eq!(
             fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
             manifest
@@ -2700,21 +2626,20 @@ mod tests {
             .unwrap();
 
         let warning = loop {
-            let envelope = events.recv().await.unwrap();
-            if envelope.event == "modpackSyncWarning" {
-                break envelope.payload;
+            if let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() {
+                break warning;
             }
         };
         assert_eq!(
             warning,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": true,
-                "onlineMods": [],
-                "unverifiedMods": ["added"],
-                "uploadedMods": [],
-            })
+            ModpackSyncWarning {
+                modpack_id: "modpack-7".to_string(),
+                name: "pack".to_string(),
+                applied: true,
+                online_mods: Vec::new(),
+                unverified_mods: vec!["added".to_string()],
+                uploaded_mods: Vec::new(),
+            }
         );
         let listed = host.get_modpacks(false).await.unwrap();
         assert_eq!(listed[0].last_synced, 1_762_000_100_000);
@@ -3498,27 +3423,6 @@ mod tests {
         assert_eq!(url.path(), "/custom/api/account/notifications/ws");
     }
 
-    #[tokio::test]
-    async fn event_subscription_receives_emitted_envelopes() {
-        let temp_dir = tempdir().unwrap();
-        let host = QuadrantHost::new(QuadrantHostOptions::new(
-            temp_dir.path().to_path_buf(),
-            "client",
-            "secret",
-            "api-key",
-        ))
-        .unwrap();
-
-        let mut receiver = host.subscribe_events();
-        host.inner
-            .event_sink
-            .emit("refreshSyncedModpacks", "modpack-1");
-
-        let envelope: HostEventEnvelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "refreshSyncedModpacks");
-        assert_eq!(envelope.payload, Value::String("modpack-1".to_string()));
-    }
-
     #[test]
     fn json_store_entries_and_deletes_round_trip_across_instances() {
         let temp_dir = tempdir().unwrap();
@@ -3572,24 +3476,6 @@ mod tests {
         assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
     }
 
-    #[tokio::test]
-    async fn event_bridge_broadcasts_published_backend_events() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
-
-        bridge.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-            mod_id: "mod-1".to_string(),
-            progress: 50,
-        }));
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "modDownloadProgress");
-        assert_eq!(
-            envelope.payload,
-            json!({ "modId": "mod-1", "progress": 50 })
-        );
-    }
-
     #[test]
     fn host_new_materializes_defaults_and_mc_folder() {
         let temp_dir = tempdir().unwrap();
@@ -3606,47 +3492,6 @@ mod tests {
         assert_eq!(
             host.get_config_value("mcFolder").unwrap(),
             Some(Value::String(mc_folder.to_string_lossy().to_string()))
-        );
-    }
-
-    #[tokio::test]
-    async fn event_bridge_forwards_config_changes() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
-
-        bridge.publish(BackendEvent::ConfigChanged("uiScale".to_string()));
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "configChanged");
-        assert_eq!(envelope.payload, json!("uiScale"));
-    }
-
-    #[tokio::test]
-    async fn event_bridge_forwards_sync_warnings_in_camel_case() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
-
-        bridge.publish(BackendEvent::ModpackSyncWarning {
-            modpack_id: "modpack-7".to_string(),
-            name: "pack".to_string(),
-            applied: true,
-            online_mods: Vec::new(),
-            unverified_mods: vec!["Sodium".to_string(), "Lithium".to_string()],
-            uploaded_mods: vec!["Shared.jar".to_string()],
-        });
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "modpackSyncWarning");
-        assert_eq!(
-            envelope.payload,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": true,
-                "onlineMods": [],
-                "unverifiedMods": ["Sodium", "Lithium"],
-                "uploadedMods": ["Shared.jar"],
-            })
         );
     }
 

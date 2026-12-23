@@ -94,11 +94,10 @@ Secret persistence for things like:
 
 Receives typed backend events such as:
 
-- `ModDownloadProgress`
-- `ModInstallProgress`
+- `ModProgress`
 - `ModpackDownloadProgress`
-- `QuadrantExportProgress`
-- `ConfigChanged`
+- `ExportProgress`
+- `SettingChanged`
 - `ModpackSyncWarning`
 
 ## Quick Start
@@ -116,7 +115,7 @@ Implement the required ports:
 ```rust
 use quadrant_core::{
     Result,
-    events::BackendEvent,
+    events::HostEvent,
     ports::{EventSink, SettingsStore},
     settings::Values,
 };
@@ -144,7 +143,7 @@ impl SettingsStore for MemoryStore {
 struct NoopEvents;
 
 impl EventSink for NoopEvents {
-    fn publish(&self, _event: BackendEvent) {}
+    fn publish(&self, _event: HostEvent) {}
 }
 ```
 
@@ -174,7 +173,7 @@ From there, the usual integration order is:
 3. Expose modpack flows.
 4. Expose mod search and install flows.
 5. Add account, sync, share, RSS, and telemetry surfaces.
-6. Translate `BackendEvent` into your frontend event system.
+6. Translate `HostEvent` into your frontend event system.
 
 ## Smoke Example
 

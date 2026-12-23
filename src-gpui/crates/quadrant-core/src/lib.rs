@@ -38,7 +38,7 @@
 //! ```no_run
 //! use quadrant_core::{
 //!     Result,
-//!     events::BackendEvent,
+//!     events::HostEvent,
 //!     ports::{EventSink, SettingsStore},
 //!     settings::{self, Values},
 //! };
@@ -66,7 +66,7 @@
 //! struct NoopEvents;
 //!
 //! impl EventSink for NoopEvents {
-//!     fn publish(&self, _event: BackendEvent) {}
+//!     fn publish(&self, _event: HostEvent) {}
 //! }
 //!
 //! let store = MemoryStore::default();

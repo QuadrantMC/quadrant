@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     account::id::{AccountInfo, Notification},
+    events::HostEvent,
     models::Article,
     settings,
 };
@@ -25,7 +26,7 @@ use serde_json::Value;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events,
+    events::{HostEvents, SettingsChanged},
     i18n::{describe, t, t_with},
     loadable::Loadable,
     motion,
@@ -428,15 +429,19 @@ impl Notifications {
             cx.notify();
         })
         .detach();
-        events::listen(&["refreshNotifications"], cx, |this, event, cx| {
-            match serde_json::from_value::<Vec<Notification>>(event.payload.clone()) {
-                Ok(notifications) => this.account = newest_first(notifications),
-                Err(error) => log::warn!("Unreadable notifications: {error}"),
+        let events = HostEvents::global(cx);
+        cx.subscribe(&events, |this, _, event, cx| {
+            if let HostEvent::NotificationsChanged(notifications) = event {
+                this.account = newest_first(notifications.clone());
+                this.sift(cx);
+                cx.notify();
             }
-            this.sift(cx);
-            cx.notify();
-        });
-        events::listen_bursts(&["configChanged"], cx, |this, cx| this.read_config(cx));
+        })
+        .detach();
+        cx.subscribe(&events, |this, _, _: &SettingsChanged, cx| {
+            this.read_config(cx)
+        })
+        .detach();
         let mut this = Self {
             history: History::default(),
             account: Vec::new(),
