@@ -546,6 +546,41 @@ async fn a_change_is_pushed_only_for_a_synced_pack_with_auto_sync_on() {
     assert_eq!(pushes.count(), 0);
 }
 
+/// As after `quadrantmc settings unset`, while the app that wrote the defaults
+/// still runs.
+#[tokio::test]
+async fn an_unset_setting_counts_as_its_default() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    let host = &fixture.host;
+    let settings = fixture.server.mock(|when, then| {
+        when.method(GET).path("/quadrant/settings_sync/get");
+        then.status(200).json_body(json!({
+            "settings": "{}",
+            "sync_date": "2100-01-01T00:00:00+00:00",
+        }));
+    });
+    let lookup = fixture.server.mock(|when, then| {
+        when.method(POST).path("/v2/version_files");
+        then.status(200).json_body(json!({}));
+    });
+    for key in ["autoQuadrantSync", "syncSettings", "modrinth"] {
+        host.remove_config_value(key).unwrap();
+    }
+    // Nothing stands in for CurseForge here.
+    host.set_config_value("curseforge", json!(false)).unwrap();
+
+    fixture.install_file("picked", ModType::Mod).await;
+    assert_eq!(pushes.count(), 1);
+
+    host.sync_remote_settings().await.unwrap();
+    settings.assert();
+
+    fs::write(fixture.pack_file("unknown.jar"), b"jar").unwrap();
+    host.identify_modpack(PACK.to_string()).await.unwrap();
+    lookup.assert();
+}
+
 /// The API stores a push for a modpack it no longer has as a new one, so a
 /// link left behind would bring the deleted copy back.
 #[tokio::test]

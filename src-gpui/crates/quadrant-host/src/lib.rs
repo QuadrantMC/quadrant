@@ -1088,12 +1088,12 @@ impl QuadrantHost {
             .inner
             .config_store
             .get_bool("curseforge")?
-            .unwrap_or(false);
+            .unwrap_or(true);
         let modrinth_enabled = self
             .inner
             .config_store
             .get_bool("modrinth")?
-            .unwrap_or(false);
+            .unwrap_or(true);
         identify_modpack(
             &self.get_minecraft_folder()?,
             modpack,
@@ -1285,8 +1285,8 @@ impl QuadrantHost {
         list_unknown_mods(
             &self.get_minecraft_folder()?,
             &modpack,
-            config.get_bool("curseforge")?.unwrap_or(false),
-            config.get_bool("modrinth")?.unwrap_or(false),
+            config.get_bool("curseforge")?.unwrap_or(true),
+            config.get_bool("modrinth")?.unwrap_or(true),
         )
         .await
     }
@@ -1395,7 +1395,7 @@ impl QuadrantHost {
             .inner
             .config_store
             .get_bool("autoQuadrantSync")?
-            .unwrap_or(false)
+            .unwrap_or(true)
         {
             return Ok(());
         }
@@ -1765,7 +1765,7 @@ impl QuadrantHost {
             .inner
             .config_store
             .get_bool("autoQuadrantSync")?
-            .unwrap_or(false);
+            .unwrap_or(true);
 
         if auto_quadrant_sync
             && let Some(local_modpack) =
@@ -1881,7 +1881,7 @@ impl QuadrantHost {
             .inner
             .config_store
             .get_bool("syncSettings")?
-            .unwrap_or(false)
+            .unwrap_or(true)
         {
             return Ok(());
         }

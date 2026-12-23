@@ -73,16 +73,16 @@ macro_rules! toggles {
 toggles! {
     CollectData { key: "collectUserData", label: t("collectData"), when_unset: false },
     ClipIcons { key: "clipIcons", label: t("clipIcons"), when_unset: true },
-    CurseForge { key: "curseforge", label: "CurseForge".into(), when_unset: false },
-    Modrinth { key: "modrinth", label: "Modrinth".into(), when_unset: false },
+    CurseForge { key: "curseforge", label: "CurseForge".into(), when_unset: true },
+    Modrinth { key: "modrinth", label: "Modrinth".into(), when_unset: true },
     NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), when_unset: false },
-    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), when_unset: false },
+    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), when_unset: true },
     ModpackUpdateNotifications {
         key: "showModpackUpdateNotifications",
         label: t("showModpackUpdateNotifications"),
         when_unset: true
     },
-    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), when_unset: false },
+    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), when_unset: true },
     ShowUnupgradeableMods {
         key: "showUnupgradeableMods",
         label: t("showUnupgradeableMods"),
@@ -851,8 +851,8 @@ mod tests {
         }
     }
 
-    /// As after `quadrantmc settings unset`. The host then neither sends usage
-    /// data nor syncs nor asks a provider, so those switches mustn't be on.
+    /// As after `quadrantmc settings unset`. The host then syncs and asks both
+    /// providers but sends no usage data, so the switches have to say so.
     #[test]
     fn an_unset_switch_shows_what_the_host_does() {
         let temp = tempfile::tempdir().unwrap();
@@ -866,7 +866,11 @@ mod tests {
             on.collect::<Vec<_>>(),
             [
                 Toggle::ClipIcons,
+                Toggle::CurseForge,
+                Toggle::Modrinth,
+                Toggle::AutoQuadrantSync,
                 Toggle::ModpackUpdateNotifications,
+                Toggle::SyncSettings,
                 Toggle::PrismLauncher
             ]
         );
