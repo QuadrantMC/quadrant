@@ -11,8 +11,6 @@ mod console;
 mod crash;
 mod deep_link;
 mod events;
-#[cfg(target_os = "linux")]
-mod hideable;
 mod i18n;
 mod loadable;
 mod mod_catalog;
@@ -22,6 +20,7 @@ mod oauth;
 mod pages;
 #[cfg(feature = "perf")]
 mod perf;
+mod platform;
 mod prefs;
 mod remote_images;
 mod report;
@@ -33,7 +32,6 @@ mod snackbar;
 mod taskbar;
 #[cfg(test)]
 mod test_app;
-mod text_cache;
 mod theme;
 mod tray;
 #[cfg(feature = "updater")]
@@ -679,10 +677,7 @@ fn main() -> ExitCode {
     // Links from this launch, from later launches and from macOS's open
     // events, in the order they come.
     let (links, inbox) = futures::channel::mpsc::unbounded::<Vec<String>>();
-    let app = gpui::Application::with_platform(text_cache::platform(
-        gpui_platform::current_platform(false),
-    ))
-    .with_assets(assets::Assets);
+    let app = gpui::Application::with_platform(platform::current()).with_assets(assets::Assets);
     if args.mode == Mode::Interactive {
         let links = links.clone();
         app.on_open_urls(move |urls| {

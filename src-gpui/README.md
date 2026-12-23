@@ -74,7 +74,7 @@ Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The f
 
 ## Tray
 
-As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
 ## Single instance and links
 
