@@ -36,7 +36,7 @@ use crate::{
     motion,
     pages::{
         mod_grid::HintedList,
-        modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
+        modpack_view::{Back, ModpackView, changeable, unreadable_notice},
         search::logic::LOADERS,
     },
     prefs::Prefs,
@@ -493,9 +493,6 @@ pub struct ModpacksPage {
     /// The view the last change of view left, fading out under the new one
     /// until the crossfade ends, and the crossfade's number.
     leaving: Option<(View, usize)>,
-    /// Closed Details whose changes are still running: kept alive so their
-    /// result is shown and the list refreshes when they finish.
-    finishing: Vec<(Entity<ModpackView>, Subscription)>,
     leaving_done: Task<()>,
     /// The open shared pack's read of the account's own uploads.
     trusting: Task<()>,
@@ -598,7 +595,6 @@ impl ModpacksPage {
             install_progress: None,
             sync_conflict: None,
             leaving: None,
-            finishing: Vec::new(),
             leaving_done: Task::ready(()),
             trusting: Task::ready(()),
             reviewing: 0,
@@ -1084,16 +1080,6 @@ impl ModpacksPage {
         if let View::Details { view, .. } = &left {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
-        if let View::Details { view, .. } = &left
-            && view.read(cx).busy(cx)
-        {
-            let events = cx.subscribe(view, |this, _, event, cx| {
-                if matches!(event, ModpackViewEvent::Changed) {
-                    this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
-                }
-            });
-            self.finishing.push((view.clone(), events));
-        }
         if std::mem::discriminant(&left) != std::mem::discriminant(&self.view) {
             let crossfade = self.leaving.as_ref().map_or(0, |(_, id)| id + 1);
             self.leaving = Some((left, crossfade));
@@ -1141,10 +1127,7 @@ impl ModpacksPage {
 
     pub fn open_details(&mut self, modpack: Arc<LocalModpack>, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
-        let events = cx.subscribe(&view, |this, _, event, cx| match event {
-            ModpackViewEvent::Back => this.show(View::List, cx),
-            ModpackViewEvent::Changed => {}
-        });
+        let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Details {
                 view,

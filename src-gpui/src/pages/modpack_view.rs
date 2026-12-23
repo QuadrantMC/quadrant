@@ -44,7 +44,7 @@ use crate::{
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, waiting},
-        mod_uploads::{PackChanged, UnknownModUploads},
+        mod_uploads::UnknownModUploads,
     },
     prefs::Prefs,
     session::Session,
@@ -502,13 +502,8 @@ async fn identify(host: QuadrantHost, modpack: Arc<LocalModpack>) -> anyhow::Res
     Ok(unknowns)
 }
 
-/// What a [`ModpackView`] tells the page it sits in.
-pub enum ModpackViewEvent {
-    /// The back button was pressed.
-    Back,
-    /// An upload changed the modpack.
-    Changed,
-}
+/// The view's back button was pressed.
+pub struct Back;
 
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
@@ -550,13 +545,13 @@ pub struct ModpackView {
     /// Who is signed in, which decides whether uploads are offered.
     session: Entity<Session>,
     _session_changed: Subscription,
-    /// The upload panel, kept once opened so uploads it runs report back.
-    uploads: Option<(Entity<UnknownModUploads>, Subscription)>,
+    /// The upload panel, once it was opened.
+    uploads: Option<Entity<UnknownModUploads>>,
     _packs_changed: Subscription,
     _mods_changed: [Subscription; 2],
 }
 
-impl EventEmitter<ModpackViewEvent> for ModpackView {}
+impl EventEmitter<Back> for ModpackView {}
 
 impl ModpackView {
     /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
@@ -769,15 +764,10 @@ impl ModpackView {
         // view back to the list when it lands.
         self.checking = Task::ready(());
         match &self.uploads {
-            Some((panel, _)) => panel.update(cx, |panel, cx| panel.reopen(cx)),
+            Some(panel) => panel.update(cx, |panel, cx| panel.reopen(cx)),
             None => {
                 let name = self.modpack.name.clone();
-                let panel = cx.new(|cx| UnknownModUploads::new(name, cx));
-                let changed = cx.subscribe(&panel, |_, _, _: &PackChanged, cx| {
-                    LocalPacks::changed(cx);
-                    cx.emit(ModpackViewEvent::Changed);
-                });
-                self.uploads = Some((panel, changed));
+                self.uploads = Some(cx.new(|cx| UnknownModUploads::new(name, cx)));
             }
         }
         cx.notify();
@@ -789,18 +779,10 @@ impl ModpackView {
         if self.mode != Mode::Uploads {
             return;
         }
-        if let Some((panel, _)) = &self.uploads {
+        if let Some(panel) = &self.uploads {
             panel.update(cx, |panel, cx| panel.close(cx));
         }
         self.show_mods(cx);
-    }
-
-    /// Whether an upload is running. The page that closed this view keeps it
-    /// alive until it ends, so the modpack is read again.
-    pub fn busy(&self, cx: &App) -> bool {
-        self.uploads
-            .as_ref()
-            .is_some_and(|(panel, _)| panel.read(cx).working())
     }
 
     /// Drops what a finished change to a mod of this modpack made stale from
@@ -919,7 +901,7 @@ impl ModpackView {
         );
         let back = self.back.then(|| {
             widgets::cancel_button("back", t("cancel"), cx)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ModpackViewEvent::Back)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
         });
         let update = readable.then(|| {
             widgets::pill_button(
@@ -1098,7 +1080,7 @@ impl ModpackView {
                 Loadable::Idle | Loadable::Loading => waiting(spinner()),
             },
             Mode::Uploads => match &self.uploads {
-                Some((panel, _)) => div()
+                Some(panel) => div()
                     .ml_2()
                     .mr_4()
                     .mb_12()

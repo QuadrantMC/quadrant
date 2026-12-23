@@ -10,20 +10,14 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use crate::{
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
-    pages::{
-        mod_ui::waiting,
-        modpack_view::{ModpackView, ModpackViewEvent},
-    },
+    pages::{mod_ui::waiting, modpack_view::ModpackView},
     widgets,
 };
 
 pub struct CurrentModpackPage {
     packs: Entity<LocalPacks>,
     /// The applied modpack's view, kept while the same pack stays applied.
-    view: Option<(Entity<ModpackView>, Subscription)>,
-    /// Views of packs shown before whose changes are still running: kept
-    /// alive so their result is shown.
-    finishing: Vec<(Entity<ModpackView>, Subscription)>,
+    view: Option<Entity<ModpackView>>,
     /// Held while the page is shown.
     watch: Option<Watch>,
     _packs_changed: Subscription,
@@ -39,7 +33,6 @@ impl CurrentModpackPage {
         let mut page = Self {
             packs,
             view: None,
-            finishing: Vec::new(),
             watch: Some(LocalPacks::watch(cx)),
             _packs_changed: packs_changed,
         };
@@ -48,7 +41,7 @@ impl CurrentModpackPage {
     }
 
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
-        if let Some((view, _)) = &self.view {
+        if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.replay_entrance(cx));
         }
         self.watch = Some(LocalPacks::watch(cx));
@@ -58,47 +51,28 @@ impl CurrentModpackPage {
     /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
-        if let Some((view, _)) = &self.view {
+        if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
     }
 
     /// Points the view at the applied modpack, which it then follows by
-    /// itself. Another pack gets a view of its own. A view whose change is
-    /// still running waits for it in `finishing`.
+    /// itself. Another pack gets a view of its own.
     fn show_applied(&mut self, cx: &mut Context<Self>) {
         let applied = self.packs.read(cx).applied().cloned();
-        let shows = |(view, _): &(Entity<ModpackView>, Subscription), cx: &Context<Self>| {
-            applied.as_ref().map(|modpack| &modpack.name) == Some(&view.read(cx).modpack().name)
-        };
-        if let Some(left) = self.view.take_if(|shown| !shows(shown, cx)) {
-            left.0.update(cx, |view, cx| view.close_uploads(cx));
-            if left.0.read(cx).busy(cx) {
-                self.finishing.push(left);
-            }
+        let shown = self.view.as_ref().map(|view| &view.read(cx).modpack().name);
+        if shown == applied.as_ref().map(|modpack| &modpack.name) {
+            return;
         }
-        if self.view.is_none()
-            && let Some(place) = self.finishing.iter().position(|view| shows(view, cx))
-        {
-            self.view = Some(self.finishing.remove(place));
+        if let Some(left) = self.view.take() {
+            left.update(cx, |view, cx| view.close_uploads(cx));
         }
-        if self.view.is_none()
-            && let Some(modpack) = applied
-        {
-            let view = cx.new(|cx| ModpackView::new(modpack, false, cx));
-            let changed = cx.subscribe(&view, |this, _, event, cx| match event {
-                ModpackViewEvent::Changed => {
-                    this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
-                }
-                ModpackViewEvent::Back => {}
-            });
-            self.view = Some((view, changed));
-        }
+        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, cx)));
     }
 
     /// The applied modpack, once it is read.
     pub fn view(&self) -> Option<&Entity<ModpackView>> {
-        self.view.as_ref().map(|(view, _)| view)
+        self.view.as_ref()
     }
 
     /// Focuses the applied modpack's mod search box.
@@ -111,7 +85,7 @@ impl CurrentModpackPage {
 
 impl Render for CurrentModpackPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((view, _)) = &self.view {
+        if let Some(view) = &self.view {
             return div().size_full().child(view.clone()).into_any_element();
         }
         let content = match self.packs.read(cx).packs() {
@@ -222,7 +196,7 @@ mod tests {
         apply("Beta", &mut cx);
         apply("Alpha", &mut cx);
         page.read_with(&cx, |page, cx| {
-            let (view, _) = page.view.as_ref().unwrap();
+            let view = page.view.as_ref().unwrap();
             let shown = view.read(cx).status("fixture-unknown", cx);
             assert_eq!(shown.running, Some(Running::Register));
         });
