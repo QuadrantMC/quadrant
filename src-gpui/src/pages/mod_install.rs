@@ -18,6 +18,7 @@ use quadrant_core::{
     content::ContentLocation,
     mc_mod::{MinecraftVersion, Mod, ModType},
     models::{LocalModpack, ModLoader, ModSource},
+    search::Provider,
 };
 use quadrant_host::{QuadrantHost, get_user_url};
 
@@ -34,7 +35,7 @@ use crate::{
         mod_ui::{
             self, CardPress, CardStatus, OnCardPress, mod_card, pack_label, source_label, type_key,
         },
-        search::logic::{Provider, installed_in, loader_options},
+        search::logic::{installed_in, loader_options},
     },
     prefs::Prefs,
     remote_images,

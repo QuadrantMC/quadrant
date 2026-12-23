@@ -11,7 +11,6 @@ mod notifications;
 mod output;
 mod prism;
 mod provider;
-mod search;
 mod settings;
 mod sync;
 mod uploads;

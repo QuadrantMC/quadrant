@@ -109,6 +109,7 @@ pub mod pack_dir;
 pub mod ports;
 pub mod prism;
 pub mod rss;
+pub mod search;
 pub mod telemetry;
 
 pub use anyhow::{Error, Result};

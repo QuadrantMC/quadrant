@@ -5,6 +5,7 @@ use quadrant_core::{
     error::ErrorCode,
     mc_mod::{GlobalSearchModsArgs, Mod, ModType},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    search::{self, MergedCategory, Provider, SortBy},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -14,7 +15,6 @@ use crate::{
     modpack::find_modpack,
     output::{Report, table},
     provider,
-    search::{self, MergedCategory, SortKey},
 };
 
 #[derive(Debug, Subcommand)]
@@ -75,8 +75,8 @@ pub struct SearchArgs {
     /// Only open-source projects (Modrinth only).
     #[arg(long)]
     open_source: bool,
-    #[arg(long, value_enum, default_value_t = SortKey::Relevance)]
-    sort: SortKey,
+    #[arg(long, value_parser = args::sort_by(), default_value = SortBy::Relevance.value())]
+    sort: SortBy,
     /// Skip this many results from each provider.
     #[arg(long, default_value_t = 0)]
     offset: u32,
@@ -159,22 +159,15 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModCommand::Update { modpack, id } => update(ctx, &modpack, &id).await,
         ModCommand::Categories { source, mod_type } => {
-            let (curseforge, modrinth) = match source {
-                Some(source) => (
-                    source == ModSource::CurseForge,
-                    source == ModSource::Modrinth,
-                ),
-                None => enabled_providers(ctx)?,
-            };
-            let categories = categories(ctx, mod_type, curseforge, modrinth).await?;
+            let providers = providers(ctx, source.as_slice())?;
+            let categories = categories(ctx, mod_type, &providers).await?;
             Report::new(&categories, |categories| {
                 let rows: Vec<[String; 3]> = categories
                     .iter()
                     .map(|category| {
-                        let providers = match (&category.cf_id, &category.mr_id) {
-                            (Some(_), Some(_)) => "both",
-                            (Some(_), None) => "curseforge",
-                            _ => "modrinth",
+                        let providers = match category.only_on() {
+                            None => "both",
+                            Some(provider) => args::source_name(&provider.into()),
                         };
                         [
                             category.header.clone(),
@@ -215,44 +208,49 @@ const LAST_USED_VERSION: &str = "lastUsedVersion";
 const LAST_USED_LOADER: &str = "lastUsedAPI";
 const LAST_USED_MODPACK: &str = "lastUsedModpack";
 
-fn enabled_providers(ctx: &Ctx) -> Result<(bool, bool)> {
-    Ok((
-        config::get_bool(&ctx.host, "curseforge")?.unwrap_or(true),
-        config::get_bool(&ctx.host, "modrinth")?.unwrap_or(true),
-    ))
+/// The providers named with `--source`, or else the ones enabled in the
+/// settings.
+fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
+    if !sources.is_empty() {
+        return Ok([Provider::CurseForge, Provider::Modrinth]
+            .into_iter()
+            .filter(|provider| sources.contains(&(*provider).into()))
+            .collect());
+    }
+    let mut enabled = Vec::new();
+    for provider in Provider::available() {
+        let key = match provider {
+            Provider::CurseForge => "curseforge",
+            Provider::Modrinth => "modrinth",
+        };
+        if config::get_bool(&ctx.host, key)?.unwrap_or(true) {
+            enabled.push(*provider);
+        }
+    }
+    Ok(enabled)
 }
 
 async fn categories(
     ctx: &Ctx,
     mod_type: ModType,
-    curseforge: bool,
-    modrinth: bool,
+    providers: &[Provider],
 ) -> Result<Vec<MergedCategory>> {
-    let fetch = |enabled: bool, source: ModSource| async move {
-        if enabled {
+    let fetch = |provider: Provider| async move {
+        if providers.contains(&provider) {
             ctx.host
-                .get_categories(source, args::type_wire_name(mod_type))
+                .get_categories(provider.into(), args::type_wire_name(mod_type))
                 .await
         } else {
             Ok(Vec::new())
         }
     };
-    let (cf, mr) = futures::join!(
-        fetch(curseforge, ModSource::CurseForge),
-        fetch(modrinth, ModSource::Modrinth)
-    );
-    Ok(search::merge_categories(&cf?, &mr?))
+    let (curseforge, modrinth) =
+        futures::join!(fetch(Provider::CurseForge), fetch(Provider::Modrinth));
+    Ok(search::merge_categories(&curseforge?, &modrinth?))
 }
 
 async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
-    let (curseforge, modrinth) = if search.sources.is_empty() {
-        enabled_providers(ctx)?
-    } else {
-        (
-            search.sources.contains(&ModSource::CurseForge),
-            search.sources.contains(&ModSource::Modrinth),
-        )
-    };
+    let providers = providers(ctx, &search.sources)?;
     let target = match &search.modpack {
         Some(name) => Some(find_modpack(&ctx.host, name).await?),
         None => None,
@@ -268,47 +266,42 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
         .or_else(|| target.as_ref().map(|modpack| modpack.mod_loader))
         .filter(|_| is_mod);
 
-    let selected = if search.categories.is_empty() {
+    let known = if search.categories.is_empty() {
         Vec::new()
     } else {
-        let known = categories(ctx, search.mod_type, curseforge, modrinth).await?;
-        search
-            .categories
-            .iter()
-            .map(|wanted| {
-                search::find_category(&known, wanted)
-                    .cloned()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "unknown category {wanted:?}; `quadrantmc mod categories` lists them"
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?
+        categories(ctx, search.mod_type, &providers).await?
     };
+    let selected = search
+        .categories
+        .iter()
+        .map(|wanted| {
+            search::find_category(&known, wanted).ok_or_else(|| {
+                anyhow!("unknown category {wanted:?}; `quadrantmc mod categories` lists them")
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
 
-    let providers =
-        search::plan_providers(curseforge, modrinth, &selected, search.open_source, loader);
-    if providers.is_empty() {
+    let plan = search::plan_providers(&providers, &selected, search.open_source, loader);
+    if plan.is_empty() {
         bail!("no provider can run this search; check --source, --open-source and --loader");
     }
 
     // Results only count as auto-installable into a modpack they match.
-    let filter_on = target.as_ref().is_some_and(|modpack| {
-        version == modpack.version && (!is_mod || loader == Some(modpack.mod_loader))
-    });
+    let filter_on = target
+        .as_ref()
+        .is_some_and(|modpack| search::fits(modpack, search.mod_type, &version, loader));
     let query = search.query.unwrap_or_default().trim().to_lowercase();
-    let requests = providers.into_iter().map(|provider| {
+    let requests = plan.into_iter().map(|asked| {
         ctx.host.search_mods(GlobalSearchModsArgs {
-            source: provider.source,
+            source: asked.provider.into(),
             query: query.clone(),
             mod_type: args::type_wire_name(search.mod_type),
             filter_on,
             game_version: version.clone(),
             mod_loader: loader.map(|loader| loader.to_string()).unwrap_or_default(),
-            categories: provider.categories,
+            categories: asked.categories,
             open_source: search.open_source,
-            sort_by: search.sort.as_str().to_string(),
+            sort_by: search.sort.value().to_string(),
             offset: search.offset,
         })
     });
@@ -336,7 +329,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
             .warn(format!("A provider failed: {}", i18n::describe(error)));
     }
 
-    let mut results = search::order_results(lists, search.sort);
+    let mut results = search::order_results(&lists, search.sort);
     results.truncate(search.limit);
     Report::new(&results, |results| {
         if results.is_empty() {

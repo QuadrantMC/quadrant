@@ -37,7 +37,6 @@ use crate::{
     pages::{
         mod_grid::HintedList,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
-        search::logic::LOADERS,
     },
     prefs::Prefs,
     session::Session,
@@ -982,7 +981,11 @@ impl ModpacksPage {
         };
         let loader = editing
             .as_ref()
-            .and_then(|modpack| LOADERS.iter().position(|each| *each == modpack.mod_loader))
+            .and_then(|modpack| {
+                ModLoader::KNOWN
+                    .iter()
+                    .position(|each| *each == modpack.mod_loader)
+            })
             .map(|row| IndexPath::default().row(row));
         let name = editing.as_ref().map(|modpack| modpack.name.clone());
         let name_input =
@@ -1005,7 +1008,8 @@ impl ModpacksPage {
             name: name_input,
             version,
             loader: cx.new(|cx| {
-                let loaders = LOADERS.map(|loader| Choice::new(loader.to_string(), loader));
+                let loaders =
+                    ModLoader::KNOWN.map(|loader| Choice::new(loader.to_string(), loader));
                 SelectState::new(loaders.to_vec(), loader, window, cx)
             }),
         };

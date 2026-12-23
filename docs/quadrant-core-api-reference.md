@@ -23,6 +23,7 @@ Public modules:
 - `ports`
 - `prism`
 - `rss`
+- `search`
 - `telemetry`
 
 Shared result alias:
@@ -299,6 +300,15 @@ What the links Quadrant answers ask for. Parsing only: a program follows them.
 - `Link::parse(raw)` reads a `curseforge:`, `modrinth:` or `quadrantnext:` link or a Quadrant Share address
 - `parse_share_code(input)` reads a bare code or a share link, `share_link(code)` writes one
 - whoever follows a `Link::SignIn` still checks its `state` against the sign-in it started
+
+## `search`
+
+What a search asks of each provider and how their answers become one list. Pure functions; the caller sends the requests.
+
+- `merge_categories(curseforge, modrinth)` pairs the providers' categories into `MergedCategory` rows, `find_category(merged, wanted)` finds one by name, key or id
+- `plan_providers(enabled, selected, open_source, loader)` gives a `ProviderQuery` per provider to ask; `locked_to` and `rules_out` say why one is left out
+- `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
+- `order_results(lists, sort)` merges one list per provider by `SortBy`
 
 ## `content`
 
