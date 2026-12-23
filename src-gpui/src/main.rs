@@ -122,7 +122,7 @@ impl SingleInstance {
 
 /// A run the user drives: one window, which closes into the tray and which
 /// links and later launches bring back.
-struct Desktop {
+struct UserRun {
     args: Args,
     /// The data folder in use, resolved.
     data_dir: PathBuf,
@@ -138,7 +138,7 @@ struct Desktop {
     inbox: UnboundedReceiver<Vec<String>>,
 }
 
-impl Desktop {
+impl UserRun {
     /// Starts what works in the background and opens the window.
     fn start(self, cx: &mut App) {
         if self.recovered {
@@ -296,7 +296,7 @@ fn main() -> ExitCode {
                 let _ = opened.unbounded_send(urls);
             });
             app.on_reopen(tray::reopen_from_os);
-            let desktop = Desktop {
+            let user_run = UserRun {
                 args,
                 data_dir,
                 start_page: services.last_page,
@@ -306,7 +306,7 @@ fn main() -> ExitCode {
                 links,
                 inbox,
             };
-            run(app, services, |cx| desktop.start(cx));
+            run(app, services, |cx| user_run.start(cx));
         }
         #[cfg(feature = "screenshot")]
         Mode::Screenshot(dir) => run(app, services, |cx| harness::screenshot::run(dir, cx)),
