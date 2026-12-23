@@ -12,7 +12,8 @@ use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
-    theme::{self, Palette, Round, Tone},
+    theme::{self, Palette, Tone},
+    widgets::{self, Round},
 };
 
 /// How long a snackbar stays up, as `useReportSuccess` and `useReportError` set it.
@@ -281,7 +282,7 @@ impl Render for Snackbar {
             .max_w(max_width)
             .child(
                 h_flex().gap_3().child(content(kind, &message)).child(
-                    theme::round_button(
+                    widgets::round_button(
                         "snackbar-clear",
                         Tone::Scrim,
                         MdIcon::Clear,

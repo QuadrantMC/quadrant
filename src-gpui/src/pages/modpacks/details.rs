@@ -41,6 +41,7 @@ use crate::{
     report::{PackOrigin, REPORT_EMAIL, report_link},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// About one row of cards, for the scrollbar until rows are measured.
@@ -345,7 +346,7 @@ impl ModpacksPage {
                 sync_id: shared.sync.as_ref().map(|sync| sync.modpack_id.as_str()),
             },
         );
-        let report = theme::pill_button(
+        let report = widgets::pill_button(
             "shared-report",
             Tone::Inset,
             t("reportContent"),
@@ -362,7 +363,7 @@ impl ModpacksPage {
                 t_with("reportContentSent", &[("email", REPORT_EMAIL)]),
             );
         });
-        let back = theme::cancel_button("back", t("cancel"), cx)
+        let back = widgets::cancel_button("back", t("cancel"), cx)
             .on_click(cx.listener(|this, _, _, cx| this.show(View::List, cx)));
         let header = v_flex()
             .debug_selector(|| "shared-header".into())
@@ -413,7 +414,7 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
         .gap_3()
         .text_sm()
         .text_color(theme::palette().text_soft)
-        .child(theme::spinner("loading-mods"))
+        .child(widgets::spinner("loading-mods"))
         .child(t_with(
             "loadingMods",
             &[

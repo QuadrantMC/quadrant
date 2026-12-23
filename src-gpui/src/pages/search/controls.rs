@@ -1,0 +1,171 @@
+//! The controls of the filters sidebar and the pager.
+
+use gpui::{
+    App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px, rems, rgb,
+};
+use gpui_component::{Icon, button::Button, h_flex};
+
+use crate::{
+    assets::MdIcon,
+    theme::{self, Tone},
+    widgets,
+};
+
+/// An `h-8` option on `button`, which is blue-600 when it is `picked` and
+/// slate-700 otherwise.
+fn option<E: Styled + IntoElement + ParentElement>(
+    button: E,
+    label: impl Into<SharedString>,
+    icon: Option<MdIcon>,
+    picked: bool,
+) -> E {
+    button
+        .h_8()
+        .px_3()
+        .font_weight(FontWeight::BOLD)
+        .when(!picked, |this| this.text_color(theme::palette().text_badge))
+        .child(
+            h_flex()
+                .gap_1p5()
+                .text_size(rems(13. / theme::FONT_SIZE))
+                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
+                .child(label.into()),
+        )
+}
+
+/// An option as a plain element, for Search's many filter options and its
+/// pager, drawn on every frame of the page. A `disabled` one neither lights up
+/// nor presses; give it no click.
+pub fn option_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: Option<MdIcon>,
+    picked: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let tone = if picked { Tone::Primary } else { Tone::Control };
+    let button = if disabled {
+        widgets::resting_light(id, tone)
+    } else {
+        widgets::filled_light(id, tone)
+    };
+    option(button, label, icon, picked)
+}
+
+/// A source toggle: a brand dot and the provider's name, outlined blue
+/// while it is searched and dashed when something rules it out.
+pub fn source_toggle(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    dot: u32,
+    active: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .min_h(rems(2.625))
+        .px_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded_full()
+        .text_size(rems(13.5 / theme::FONT_SIZE))
+        .font_weight(FontWeight::EXTRA_BOLD);
+    let p = theme::palette();
+    let styled = if disabled {
+        base.bg(p.surface)
+            .border_1()
+            .border_dashed()
+            .border_color(p.control)
+            .text_color(p.text_disabled)
+    } else if active {
+        base.bg(p.control)
+            .border_2()
+            .border_color(p.primary)
+            .cursor_pointer()
+    } else {
+        base.bg(p.surface)
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .text_color(p.text_subtle)
+            .cursor_pointer()
+    };
+    styled
+        .child(div().size_2p5().flex_none().rounded_full().bg(rgb(dot)))
+        .child(label)
+}
+
+/// A filter section's heading.
+pub fn filter_label(label: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .mb_2p5()
+        .text_size(rems(13. / theme::FONT_SIZE))
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .text_color(theme::palette().text_muted)
+        .child(label.into())
+}
+
+/// A filter checkbox: a `rounded-[7px]` square, filled blue with a check
+/// when picked.
+pub fn filter_checkbox(picked: bool, disabled: bool) -> impl IntoElement {
+    let p = theme::palette();
+    let border = if disabled {
+        p.control
+    } else if picked {
+        p.primary
+    } else {
+        p.text_subtle
+    };
+    div()
+        .flex_none()
+        .size_5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(border)
+        .when(picked && !disabled, |this| {
+            this.bg(p.primary)
+                .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_accent))
+        })
+}
+
+/// An on/off switch: a white knob on slate-700, or on blue-600 when on.
+pub fn filter_switch(on: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(rems(2.625))
+        .h_6()
+        .p_0p5()
+        .rounded_full()
+        .bg(if on {
+            theme::palette().primary
+        } else {
+            theme::palette().control
+        })
+        .flex()
+        .when(on, |this| this.justify_end())
+        .child(div().size_5().rounded_full().bg(rgb(0xffffff)))
+}
+
+/// A round pager button for the first and last page.
+pub fn page_icon_button(id: &'static str, icon: MdIcon, cx: &App) -> Button {
+    option(
+        widgets::filled(id, Tone::Control, cx),
+        "",
+        Some(icon),
+        false,
+    )
+    .size_9()
+    .px_0()
+}
+
+/// A pager pill for the previous and next page.
+pub fn page_button(id: &'static str, label: SharedString, disabled: bool) -> Stateful<Div> {
+    option_chip(id, label, None, false, disabled).h_9().px_4()
+}

@@ -20,8 +20,9 @@ use crate::{
     prefs::Prefs,
     route::{History, Route},
     snackbar::{self, Snackbar, SnackbarKind},
-    theme::{self, Round, Tone},
+    theme::{self, Tone},
     tray,
+    widgets::{self, Round},
 };
 
 /// The config key the desktop app keeps the rail's last page under.
@@ -390,7 +391,7 @@ impl QuadrantApp {
                     )
                     .children(Route::ALL.map(|route| {
                         let label = route.label();
-                        theme::rail_button(route, route == current, cx)
+                        widgets::rail_button(route, route == current, cx)
                             .accessibility_label(label.clone())
                             .tooltip(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -485,7 +486,7 @@ impl QuadrantApp {
                     }
                 }))
             })
-            .child(theme::title_pill(title))
+            .child(widgets::title_pill(title))
             .child(
                 self.record_layout(h_flex(), LayoutSlot::Cluster)
                     .flex_shrink_0()
@@ -506,7 +507,7 @@ impl QuadrantApp {
                 this.rounded_full()
                     .bg(theme::palette().surface)
                     .child(
-                        theme::round_button(
+                        widgets::round_button(
                             "minimize",
                             Tone::Control,
                             MdIcon::Minimize,
@@ -517,7 +518,7 @@ impl QuadrantApp {
                         .on_click(|_, window, _| window.minimize_window()),
                     )
                     .child(
-                        theme::round_button(
+                        widgets::round_button(
                             "close",
                             Tone::Control,
                             MdIcon::Close,

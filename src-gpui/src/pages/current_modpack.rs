@@ -16,7 +16,7 @@ use crate::{
         modpack_view::{ModpackView, ModpackViewEvent},
         modpacks::{digest, watch},
     },
-    theme,
+    widgets,
 };
 
 pub struct CurrentModpackPage {
@@ -182,7 +182,7 @@ impl Render for CurrentModpackPage {
         }
         let content = match &self.modpack {
             Loadable::Idle | Loadable::Loading => {
-                waiting(theme::circular_progress("progress").into_any_element())
+                waiting(widgets::circular_progress("progress").into_any_element())
             }
             Loadable::Failed(error) => waiting(error.clone().into_any_element()),
             Loadable::Ready(_) => div().child("-").into_any_element(),

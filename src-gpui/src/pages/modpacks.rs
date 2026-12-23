@@ -41,7 +41,8 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
-    theme::{self, Round, Tone},
+    theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 mod cloud;
@@ -1375,20 +1376,20 @@ impl ModpacksPage {
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
             .child(
-                theme::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
+                widgets::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
                     .icon(gpui_component::Icon::new(MdIcon::Add).size_5())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_create_dialog(window, cx)),
                     ),
             )
             .child(
-                theme::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
+                widgets::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
                     .accessibility_label(t("clear"))
                     .tooltip(t("clear"))
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
             )
             .child(
-                theme::round_button(
+                widgets::round_button(
                     "open-folder",
                     Tone::Control,
                     MdIcon::Folder,
@@ -1400,7 +1401,7 @@ impl ModpacksPage {
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
             )
             .child(
-                theme::round_button(
+                widgets::round_button(
                     "refresh",
                     Tone::Control,
                     MdIcon::Refresh,
@@ -1428,7 +1429,7 @@ impl ModpacksPage {
         let broken = !changeable(modpack);
         let share = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("share", index),
                 Tone::Primary,
                 t("share"),
@@ -1441,7 +1442,7 @@ impl ModpacksPage {
         };
         let sync = account.is_some().then(|| {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("sync", index),
                 Tone::Positive,
                 t("sync"),
@@ -1473,7 +1474,7 @@ impl ModpacksPage {
                 .into_any_element()
         });
         let apply = if modpack.is_applied {
-            theme::pill_button(
+            widgets::pill_button(
                 ("apply", index),
                 Tone::Done,
                 t("applied"),
@@ -1482,7 +1483,7 @@ impl ModpacksPage {
             )
         } else {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("apply", index),
                 Tone::Positive,
                 t("apply"),
@@ -1494,7 +1495,7 @@ impl ModpacksPage {
         };
         let delete = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("delete", index),
                 Tone::Destructive,
                 t("delete"),
@@ -1516,7 +1517,7 @@ impl ModpacksPage {
         };
         let update = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("update", index),
                 Tone::Primary,
                 t("update"),
@@ -1531,7 +1532,7 @@ impl ModpacksPage {
         };
         let export = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("export", index),
                 Tone::Neutral,
                 t("export"),
@@ -1543,7 +1544,7 @@ impl ModpacksPage {
         };
         let details = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("details", index),
                 Tone::Neutral,
                 t("details"),
@@ -1569,14 +1570,14 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(name),
                     )
-                    .child(theme::badge(
+                    .child(widgets::badge(
                         t("badgeLocal"),
                         Some(MdIcon::Computer),
                         theme::palette().control,
                         theme::palette().text_badge,
                     ))
                     .when(synced.is_some(), |this| {
-                        this.child(theme::synced_badge(t("badgeSynced")))
+                        this.child(widgets::synced_badge(t("badgeSynced")))
                     }),
             )
             .child(div().text_color(theme::palette().text_muted).child(line))
@@ -1676,7 +1677,7 @@ impl ModpacksPage {
             ListRow::SyncFailed(error) => div()
                 .mx_8()
                 .debug_selector(|| "sync-failed".into())
-                .child(theme::warning_box(error))
+                .child(widgets::warning_box(error))
                 .into_any_element(),
             ListRow::Status => panel(self.render_status(cx)),
             ListRow::Card {
@@ -1716,7 +1717,7 @@ impl ModpacksPage {
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.modpacks {
             Loadable::Idle | Loadable::Loading => {
-                status_row(theme::circular_progress("progress").into_any_element())
+                status_row(widgets::circular_progress("progress").into_any_element())
             }
             Loadable::Failed(error) => status_row(
                 v_flex()
@@ -1724,7 +1725,7 @@ impl ModpacksPage {
                     .gap_2()
                     .child(error.clone())
                     .child(
-                        theme::pill_button(
+                        widgets::pill_button(
                             "retry",
                             Tone::Neutral,
                             "Try again",

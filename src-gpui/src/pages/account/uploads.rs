@@ -23,7 +23,7 @@ use crate::{
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    web,
+    web, widgets,
 };
 
 pub struct UploadsSection {
@@ -135,7 +135,7 @@ impl Render for UploadsSection {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .mt_2()
                 .justify_center()
-                .child(theme::circular_progress("uploads-progress"))
+                .child(widgets::circular_progress("uploads-progress"))
                 .into_any_element(),
             Loadable::Ready(uploads) => {
                 let rows = uploads.files.iter().enumerate().map(|(index, upload)| {
@@ -174,7 +174,7 @@ impl Render for UploadsSection {
                                 .flex_wrap()
                                 .gap_2()
                                 .child(
-                                    theme::small_pill_button(
+                                    widgets::small_pill_button(
                                         ("copy-upload-link", index),
                                         Tone::Neutral,
                                         t("uploadedModCopyLink"),
@@ -196,7 +196,7 @@ impl Render for UploadsSection {
                                     ),
                                 )
                                 .child(
-                                    theme::small_pill_button(
+                                    widgets::small_pill_button(
                                         ("download-upload", index),
                                         Tone::Neutral,
                                         t("uploadedModDownload"),
@@ -207,7 +207,7 @@ impl Render for UploadsSection {
                                     .on_click(move |_, _, cx| web::open_external(&download, cx)),
                                 )
                                 .child(
-                                    theme::small_pill_button(
+                                    widgets::small_pill_button(
                                         ("delete-upload", index),
                                         Tone::Destructive,
                                         t("delete"),

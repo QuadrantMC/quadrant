@@ -32,6 +32,7 @@ use crate::{
     i18n::{describe, t, t_with},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// The address a Quadrant Share code is opened at.
@@ -196,7 +197,7 @@ pub(super) fn unreadable_notice(modpack: &CloudManifest) -> Option<impl IntoElem
         div()
             .my_2()
             .debug_selector(|| "cloud-unreadable".into())
-            .child(theme::warning_box(error)),
+            .child(widgets::warning_box(error)),
     )
 }
 
@@ -247,7 +248,7 @@ impl ModpacksPage {
             (true, None) => (Tone::Neutral, "0.00%".into()),
             (false, _) => (Tone::Positive, label),
         };
-        theme::pill_button(id, tone, label, Some(MdIcon::Download), cx).on_click(cx.listener(
+        widgets::pill_button(id, tone, label, Some(MdIcon::Download), cx).on_click(cx.listener(
             move |this, _, window, cx| {
                 let op = Op::Install {
                     modpack: Box::new(InstalledModpack {
@@ -405,13 +406,13 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(synced.name.clone()),
                     )
-                    .child(theme::badge(
+                    .child(widgets::badge(
                         t("badgeCloud"),
                         Some(MdIcon::Cloud),
                         theme::palette().cloud_badge_fill,
                         theme::palette().cloud_badge_text,
                     ))
-                    .child(theme::synced_badge(t("badgeSynced"))),
+                    .child(widgets::synced_badge(t("badgeSynced"))),
             )
             .child(
                 div()
@@ -444,7 +445,7 @@ impl ModpacksPage {
             .debug_selector(|| "cloud-download".into());
         let share = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("cloud-share", index),
                 Tone::Primary,
                 t("share"),
@@ -458,7 +459,7 @@ impl ModpacksPage {
         };
         let details = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("cloud-details", index),
                 Tone::Neutral,
                 t("details"),
@@ -540,7 +541,7 @@ impl ModpacksPage {
                 let kick = can_kick(synced, account, &owner.username).then(|| {
                     let (id, username) = (id.clone(), owner.username.clone());
                     let name = synced.name.clone();
-                    theme::pill_button(
+                    widgets::pill_button(
                         element_id(&format!("kick-{}", owner.username)),
                         Tone::Kick,
                         t("kick"),
@@ -595,7 +596,7 @@ impl ModpacksPage {
                 });
             let delete = {
                 let (id, name) = (id.clone(), synced.name.clone());
-                theme::pill_button(
+                widgets::pill_button(
                     element_id("delete-synced"),
                     Tone::Destructive,
                     t("delete"),
@@ -617,7 +618,7 @@ impl ModpacksPage {
             };
             let invite = {
                 let id = id.clone();
-                theme::pill_button(
+                widgets::pill_button(
                     element_id("invite"),
                     Tone::Positive,
                     t("invite"),
@@ -668,7 +669,7 @@ impl ModpacksPage {
                     .child(
                         h_flex()
                             .items_center()
-                            .child(theme::setting_switch("invite-admin", is_admin).on_click(
+                            .child(widgets::setting_switch("invite-admin", is_admin).on_click(
                                 move |_, window, cx| {
                                     admin.update(cx, |admin, _| *admin = !*admin);
                                     window.refresh();
@@ -738,7 +739,7 @@ impl ModpacksPage {
         } else {
             Tone::Positive
         };
-        let button = theme::pill_button("share-download", tone, label, None, cx)
+        let button = widgets::pill_button("share-download", tone, label, None, cx)
             .w_full()
             .mt_4()
             .on_click(cx.listener({

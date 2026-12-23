@@ -31,7 +31,8 @@ use crate::{
     pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
-    theme::{self, Round, Tone},
+    theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
@@ -471,7 +472,7 @@ impl SettingsPage {
             .items_center()
             .font_weight(FontWeight::BOLD)
             .child(
-                theme::setting_switch("launchAtLogin", on)
+                widgets::setting_switch("launchAtLogin", on)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx))),
             )
             .child(div().flex_1().min_w_0().ml_4().child(t("launchAtLogin")))
@@ -575,7 +576,7 @@ impl SettingsPage {
             .broken
             .iter()
             .map(|broken| {
-                theme::warning_note(t_with(
+                widgets::warning_note(t_with(
                     "brokenColorTheme",
                     &[("file", &broken.file), ("error", &broken.error)],
                 ))
@@ -601,7 +602,7 @@ impl SettingsPage {
                         ),
                     )
                     .child(
-                        theme::pill_button(
+                        widgets::pill_button(
                             "open-themes-folder",
                             Tone::Control,
                             t("openThemesFolder"),
@@ -650,7 +651,7 @@ impl SettingsPage {
                     .my_4()
                     .gap_2()
                     .child(
-                        theme::round_button(
+                        widgets::round_button(
                             "ui-scale-down",
                             Tone::Control,
                             MdIcon::Remove,
@@ -670,7 +671,7 @@ impl SettingsPage {
                             .child(format!("{scale}%")),
                     )
                     .child(
-                        theme::round_button(
+                        widgets::round_button(
                             "ui-scale-up",
                             Tone::Control,
                             MdIcon::Add,
@@ -688,7 +689,7 @@ impl SettingsPage {
             .items_center()
             .font_weight(FontWeight::BOLD)
             .child(
-                theme::setting_switch(toggle.key(), on).on_click(
+                widgets::setting_switch(toggle.key(), on).on_click(
                     cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)),
                 ),
             )
@@ -706,7 +707,7 @@ impl SettingsPage {
                 .into_any_element()
         };
         let link_button = |id: &'static str, tone, label: SharedString, _cx: &mut Context<Self>| {
-            theme::block_button(id, tone, label, None)
+            widgets::block_button(id, tone, label, None)
                 .w_auto()
                 .max_w_full()
                 .min_h_10()
@@ -733,7 +734,7 @@ impl SettingsPage {
                         .flex_wrap()
                         .gap_4()
                         .child(
-                            theme::block_button(
+                            widgets::block_button(
                                 "reset-mc-folder",
                                 Tone::Control,
                                 t("resetMinecraftFolder"),
@@ -750,7 +751,7 @@ impl SettingsPage {
                             ),
                         )
                         .child(
-                            theme::block_button(
+                            widgets::block_button(
                                 "override-mc-folder",
                                 Tone::Control,
                                 t("overrideMinecraftFolder"),
@@ -875,7 +876,7 @@ impl SettingsPage {
                     ),
             )
             .child(
-                theme::pill_button(
+                widgets::pill_button(
                     "choose-prism-folder",
                     Tone::Control,
                     t("choosePrismLauncherFolder"),
@@ -892,7 +893,7 @@ impl SettingsPage {
                 })),
             )
             .child(
-                theme::pill_button(
+                widgets::pill_button(
                     "reset-prism-folder",
                     Tone::Control,
                     t("resetPrismLauncherFolder"),
@@ -943,7 +944,7 @@ impl Render for SettingsPage {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_8()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             Loadable::Failed(error) => h_flex()
                 .p_8()

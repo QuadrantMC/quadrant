@@ -29,6 +29,7 @@ use crate::{
     pages::installed_content::format_size,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// What a jar's row offers.
@@ -584,7 +585,7 @@ impl UnknownModUploads {
         let busy = self.busy();
         let button =
             |id: (&'static str, usize), tone: Tone, label: SharedString, icon, cx: &App| {
-                theme::small_pill_button(id, tone, label, icon, cx)
+                widgets::small_pill_button(id, tone, label, icon, cx)
                     .h_9()
                     .disabled(busy)
             };
@@ -700,7 +701,7 @@ impl UnknownModUploads {
                             ),
                     )
                     .when(*state == FileState::Working, |this| {
-                        this.child(theme::spinner(("upload-working", index)))
+                        this.child(widgets::spinner(("upload-working", index)))
                     })
                     .children(buttons),
             )
@@ -762,7 +763,7 @@ impl Render for UnknownModUploads {
                     .justify_center()
                     .rounded(theme::radius_card())
                     .bg(p.surface)
-                    .child(theme::circular_progress("uploads-progress"))
+                    .child(widgets::circular_progress("uploads-progress"))
                     .into_any_element();
             }
         };
@@ -822,7 +823,7 @@ impl Render for UnknownModUploads {
                             .child(usage_line(&listing.uploads)),
                     )
                     .child(
-                        theme::small_pill_button(
+                        widgets::small_pill_button(
                             "upload-all",
                             Tone::Positive,
                             upload_all_label,

@@ -31,7 +31,8 @@ use crate::{
     loadable::{Loadable, Reload},
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
-    theme::{self, Round, Tone},
+    theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 /// How long an armed delete waits for its confirming click.
@@ -658,14 +659,14 @@ impl InstalledContentPage {
         let busy = self.running.is_some();
         let bulk = label.is_some();
         let button = match label {
-            Some(label) => theme::small_pill_button(
+            Some(label) => widgets::small_pill_button(
                 control.id("copy"),
                 Tone::Control,
                 label,
                 Some(MdIcon::ContentCopy),
                 cx,
             ),
-            None => theme::round_button(
+            None => widgets::round_button(
                 control.id("copy"),
                 Tone::Control,
                 MdIcon::ContentCopy,
@@ -728,13 +729,13 @@ impl InstalledContentPage {
         let id = control.id("delete");
         let button = match (armed, text) {
             (true, _) => {
-                theme::small_pill_button(id, Tone::Danger, armed_text, Some(MdIcon::Delete), cx)
+                widgets::small_pill_button(id, Tone::Danger, armed_text, Some(MdIcon::Delete), cx)
             }
             (false, Some(text)) => {
-                theme::small_pill_button(id, Tone::Destructive, text, Some(MdIcon::Delete), cx)
+                widgets::small_pill_button(id, Tone::Destructive, text, Some(MdIcon::Delete), cx)
             }
             (false, None) => {
-                theme::round_button(id, Tone::Destructive, MdIcon::Delete, Round::Toolbar, cx)
+                widgets::round_button(id, Tone::Destructive, MdIcon::Delete, Round::Toolbar, cx)
             }
         };
         let loading = self.running.as_ref().map(Op::control) == Some(&control);
@@ -774,7 +775,7 @@ impl InstalledContentPage {
                     .child(t_count("installedContentSelected", count, &[])),
             )
             .child(
-                theme::small_pill_button(
+                widgets::small_pill_button(
                     "clear-selection",
                     Tone::Control,
                     t("installedContentClearSelection"),
@@ -835,7 +836,7 @@ impl InstalledContentPage {
             .rounded(theme::radius_card())
             .bg(theme::palette().page)
             .child(
-                theme::checkbox(control.id("tick"), selected)
+                widgets::checkbox(control.id("tick"), selected)
                     .when(busy, |this| this.opacity(0.5))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.running.is_none() {
@@ -947,7 +948,7 @@ impl InstalledContentPage {
                 ))
             })
             .child(
-                theme::small_pill_button(
+                widgets::small_pill_button(
                     Control::CopyAll(section.clone()).id("open"),
                     Tone::Control,
                     t("installedContentOpenFolder"),
@@ -981,7 +982,7 @@ impl InstalledContentPage {
                 h_flex()
                     .mt_3()
                     .child(
-                        theme::small_pill_button(
+                        widgets::small_pill_button(
                             Control::CopyAll(section.clone()).id("select-all"),
                             Tone::Control,
                             t("installedContentSelectAll"),
@@ -1107,7 +1108,7 @@ impl InstalledContentPage {
             (Row::Status, _) => h_flex()
                 .p_8()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             (Row::Location { location, part }, Loadable::Ready(locations)) => {
                 self.render_slice(locations, location, part, (place(before), place(after)), cx)
@@ -1215,7 +1216,7 @@ impl InstalledContentPage {
                     .child(t("installedContent")),
             )
             .child(
-                theme::round_button(
+                widgets::round_button(
                     "refresh",
                     Tone::Control,
                     MdIcon::Refresh,

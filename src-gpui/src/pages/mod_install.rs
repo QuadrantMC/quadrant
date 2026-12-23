@@ -32,13 +32,16 @@ use crate::{
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
-        mod_ui::{CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label, type_key},
+        mod_ui::{
+            self, CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label, type_key,
+        },
         search::logic::{Provider, installed_in, loader_options},
     },
     prefs::Prefs,
     remote_images,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// One install of one mod, the only change the install and search pages
@@ -781,7 +784,7 @@ impl ModInstallView {
             Loadable::Ready(details) => details.owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
         };
-        theme::panel()
+        widgets::panel()
             .p_5()
             .min_w_0()
             .when(revealed, |this| this.bg(gpui::transparent_black()))
@@ -789,7 +792,7 @@ impl ModInstallView {
                 h_flex()
                     .items_start()
                     .gap_4()
-                    .child(theme::mod_icon(
+                    .child(mod_ui::mod_icon(
                         &item.mod_icon_url,
                         &item.name,
                         rems(4.),
@@ -815,7 +818,7 @@ impl ModInstallView {
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::palette().text_muted)
-                                    .child(theme::source_pill(
+                                    .child(mod_ui::source_pill(
                                         t_with(type_key, &[("source", &source)]),
                                         &item.source,
                                     ))
@@ -934,7 +937,7 @@ impl ModInstallView {
             })
             .collect();
         Some(
-            theme::panel()
+            widgets::panel()
                 .p_5()
                 .min_w_0()
                 .flex()
@@ -1006,7 +1009,7 @@ impl ModInstallView {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_4()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             Loadable::Failed(error) => div().child(error.clone()).into_any_element(),
             Loadable::Ready(_) => v_flex()
@@ -1036,19 +1039,19 @@ impl ModInstallView {
         } else {
             Tone::Control
         };
-        theme::panel()
+        widgets::panel()
             .p_5()
             .flex()
             .flex_col()
             .gap_3()
             .child(body)
-            .when_some(note, |this, note| this.child(theme::warning_note(note)))
+            .when_some(note, |this, note| this.child(widgets::warning_note(note)))
             .when(showing_progress, |this| {
                 this.child(
                     v_flex()
                         .gap_1p5()
-                        .child(theme::progress_bar(self.download_progress))
-                        .child(theme::progress_bar(self.install_progress)),
+                        .child(widgets::progress_bar(self.download_progress))
+                        .child(widgets::progress_bar(self.install_progress)),
                 )
             })
             .child(
@@ -1057,7 +1060,7 @@ impl ModInstallView {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        theme::wide_button(
+                        widgets::wide_button(
                             "install",
                             install_tone,
                             t(if reinstall { "reinstall" } else { "download" }),
@@ -1071,7 +1074,7 @@ impl ModInstallView {
                     )
                     .child({
                         let url = item.url.clone();
-                        theme::wide_button(
+                        widgets::wide_button(
                             "open-web",
                             Tone::Control,
                             t("openInTheWeb"),
@@ -1146,7 +1149,7 @@ impl Render for ModInstallView {
         };
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
-            theme::cancel_button("cancel", t("cancel"), cx)
+            widgets::cancel_button("cancel", t("cancel"), cx)
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
         v_flex()

@@ -19,6 +19,7 @@ use gpui_component::{
 use crate::{
     i18n::t,
     theme::{self, Tone},
+    widgets,
 };
 
 /// Whether a form can be confirmed.
@@ -122,12 +123,12 @@ impl Ask {
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (self.on_cancel.clone(), self.on_cancel.clone());
             let confirm_button =
-                theme::pill_button("confirm", tone, self.confirm.clone(), None, cx)
+                widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
                     .debug_selector(|| "confirm".into())
                     .loading(ready == Ready::Working)
                     .disabled(ready != Ready::Yes)
                     .on_click(move |_, window, cx| pressed(window, cx));
-            let cancel_button = theme::cancel_button("cancel", t("cancel"), cx)
+            let cancel_button = widgets::cancel_button("cancel", t("cancel"), cx)
                 .debug_selector(|| "cancel".into())
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);

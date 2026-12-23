@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 
 use gpui::{
-    Anchor, AnyElement, App, Context, ElementId, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Task, Window, div, prelude::FluentBuilder as _, px, rems,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
+    rems,
 };
 use gpui_component::{Icon, h_flex, popover::Popover};
 use quadrant_core::prism::{PrismInstance, PrismSyncPlan};
@@ -22,6 +23,7 @@ use crate::{
     loadable::Loadable,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// One change to one instance. Both carry the modpack whose menu it came
@@ -259,7 +261,7 @@ impl PrismMenus {
             .running
             .as_ref()
             .is_some_and(|op| op.modpack() == modpack);
-        let button = theme::pill_button(
+        let button = widgets::pill_button(
             element_id("prism-button", modpack),
             Tone::Neutral,
             t("prismLauncher"),
@@ -287,8 +289,38 @@ impl PrismMenus {
             .on_open_change(on_open_change)
             .trigger(button)
             .content(content);
-        Some(theme::menu_panel(popover).into_any_element())
+        Some(menu_panel(popover).into_any_element())
     }
+}
+
+/// The floating panel of a Headless UI menu (`menuPanelClass`): a `p-2` bold
+/// slate-800 panel with the card radius, at most `max-w-80` wide.
+fn menu_panel<E: Styled>(panel: E) -> E {
+    panel
+        .p_2()
+        .max_w(rems(20.))
+        .rounded(theme::radius_card())
+        .bg(theme::palette().surface)
+        .font_weight(FontWeight::BOLD)
+}
+
+/// One entry of such a panel (`menuItemClass`): slate-700 under the pointer,
+/// half transparent while disabled. The layout inside is the caller's.
+fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .px_4()
+        .py_2()
+        .rounded(theme::radius_card())
+        .map(|this| {
+            if disabled {
+                this.opacity(0.5)
+            } else {
+                this.cursor_pointer()
+                    .hover(|style| style.bg(theme::palette().control))
+            }
+        })
 }
 
 fn element_id(kind: &str, modpack: &str) -> ElementId {
@@ -308,7 +340,7 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
         .map(|instance| {
             let op = Op::toggle(modpack, instance);
             let this = this.clone();
-            theme::menu_item(element_id("prism-instance", &instance.id), busy)
+            menu_item(element_id("prism-instance", &instance.id), busy)
                 .flex()
                 .flex_col()
                 .items_start()

@@ -30,7 +30,8 @@ use crate::{
     motion,
     session::Session,
     snackbar::{self, Message, SnackbarKind},
-    theme::{self, Round, Tone},
+    theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 // The snackbar history (`snackbar.ts`).
@@ -582,7 +583,7 @@ impl Notifications {
                         .justify_between()
                         .child(history_entry(first).flex_1().min_w_0())
                         .child(
-                            theme::panel_button(
+                            widgets::panel_button(
                                 "notifications-clear",
                                 Tone::Control,
                                 t("pureClear"),
@@ -615,7 +616,7 @@ impl Notifications {
                 let buttons = match action {
                     Action::None => None,
                     Action::Read => Some(
-                        theme::panel_button(
+                        widgets::panel_button(
                             SharedString::from(format!("notification-read-{id}")),
                             Tone::Positive,
                             t("read"),
@@ -662,7 +663,7 @@ impl Notifications {
                             let op = answer(accept);
                             // Two `w-full` buttons share the row in CSS;
                             // here each takes half.
-                            theme::panel_button(
+                            widgets::panel_button(
                                 SharedString::from(format!("{key}-{id}")),
                                 tone,
                                 t(label),
@@ -748,7 +749,7 @@ impl Notifications {
                             .rounded(theme::radius_card())
                             .bg(theme::palette().surface)
                             .child(
-                                theme::panel_button(
+                                widgets::panel_button(
                                     SharedString::from(format!("news-read-{}", article.guid)),
                                     Tone::Primary,
                                     t("read"),
@@ -846,7 +847,7 @@ impl Render for Notifications {
             .visible()
             .filter(|notification| !notification.read)
             .count();
-        let bell = theme::round_button(
+        let bell = widgets::round_button(
             "notifications",
             Bell::of(unread, &self.news).tone(),
             MdIcon::Notifications,

@@ -38,6 +38,7 @@ use crate::{
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
     theme::{self, Tone},
+    widgets,
 };
 
 const USER_AGENT: &str = concat!("QuadrantMC/quadrant/v", env!("CARGO_PKG_VERSION"));
@@ -423,7 +424,7 @@ pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
     let updater = Updater::global(cx)?;
     let button = match updater.read(cx).status() {
         Status::Idle => return None,
-        Status::Downloading(done) => theme::pill_button(
+        Status::Downloading(done) => widgets::pill_button(
             "app-update",
             Tone::Control,
             format!("{:.0}%", done * 100.),
@@ -439,7 +440,7 @@ pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
 
 fn ready_button(cx: &App) -> Button {
     let label = t("appUpdate");
-    theme::pill_button(
+    widgets::pill_button(
         "app-update",
         Tone::Positive,
         label.clone(),
