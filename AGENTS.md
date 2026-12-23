@@ -38,7 +38,7 @@ Builds read `QUADRANT_API_KEY`, `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CL
 
 See **[TESTING.md](TESTING.md)** for the full strategy. Quick reference:
 
-- **Rust**: `#[cfg(test)]` modules live next to the code. Run `ETERNAL_API_TOKEN=dev cargo test --workspace` from `src-gpui/` (`quadrant-core` alone compiles credential-free). DI is via `&impl SettingsStore/SecretStore/EventSink` port params, so tests pass hand-rolled fakes; I/O uses `tempfile`; HTTP uses `httpmock` against the test-only `QUADRANT_TEST_*_API_BASE` / runtime `QUADRANT_API_BASE_URL` seams (serialize on the module's test mutex + clear the shared cache).
+- **Rust**: `#[cfg(test)]` modules live next to the code. Run `ETERNAL_API_TOKEN=dev cargo test --workspace` from `src-gpui/` (`quadrant-core` alone compiles credential-free). DI is via `&impl SettingsStore/SecretStore/EventSink` port params, so tests pass hand-rolled fakes; I/O uses `tempfile`; HTTP uses `httpmock` against the test-only `QUADRANT_TEST_*_API_BASE` / runtime `QUADRANT_API_BASE_URL` seams (provider tests start a `ProviderServer`, account tests lock their module's test mutex).
 - **The Tauri app, after a crate change**, also from `src-gpui/`, for its toolchain: `QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev cargo test --workspace --features updater --manifest-path ../src-tauri/Cargo.toml`. On Linux it needs `libsecret-1-dev` and Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 - **Its renderer, if you had to touch it**: `bun install`, then `bun run lint`, `bun run build` (type-checks) and `bun run test`. Use bun (`bun@1.4.4`), never npm, yarn or pnpm.
 

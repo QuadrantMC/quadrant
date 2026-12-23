@@ -336,7 +336,7 @@ async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool {
                 modpack.mods[index] = enriched;
                 changed = true;
             }
-            // Nothing to learn without the provider (CurseForge compiled out).
+            // The provider has no name for it either.
             Ok(_) => {
                 failures.insert(key, now);
             }

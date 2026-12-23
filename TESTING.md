@@ -65,13 +65,12 @@ they talk to, in `account/client.rs` (`testing`).
   Functions take `mc_folder: &Path`, so tests point them at a temp dir. `cache.rs`
   reads a global cache dir; a test-only `QUADRANT_TEST_CACHE_DIR` override
   seam redirects it (guarded by a test mutex).
-- **HTTP** (`mc_mod/modrinth.rs`, `mc_mod/curseforge.rs`, `account/*`): tested with
-  `httpmock`. Providers read their base URL from a test-only env seam
-  (`QUADRANT_TEST_MODRINTH_API_BASE`, `QUADRANT_TEST_CURSEFORGE_API_BASE`); the
-  account backend honors `QUADRANT_API_BASE_URL` at runtime. **Important:** these
-  tests share a process-global HTTP client + cache, so each must lock the module's
-  test mutex (`PROVIDER_HTTP_TEST_MUTEX` / `ACCOUNT_ENV_TEST_MUTEX`) and clear the
-  provider cache before asserting.
+- **HTTP** (`mc_mod/*`, `account/*`): tested with `httpmock`. Provider tests start a
+  `mc_mod::http::ProviderServer`: it sends both providers' requests to one mock server
+  through a test-only env seam (`QUADRANT_TEST_MODRINTH_API_BASE`,
+  `QUADRANT_TEST_CURSEFORGE_API_BASE`), empties the process-wide HTTP cache and keeps
+  other provider tests waiting. The account backend honors `QUADRANT_API_BASE_URL` at
+  runtime, and its tests must lock `ACCOUNT_ENV_TEST_MUTEX`.
 
 `quadrant-host` tests (`src-gpui/crates/quadrant-host/src/lib.rs`) cover the concrete
 port implementations: `JsonFileStore` persistence, the keyring-free paths, and the
@@ -79,10 +78,11 @@ port implementations: `JsonFileStore` persistence, the keyring-free paths, and t
 `account_tests.rs` beside it: its `Fixture` starts one `httpmock` server as the
 Quadrant API and Modrinth, keeps the keyring in memory and seeds the mod cache, so an
 install runs whole without a network. quadrant-core's `test-support` feature, which
-only the host's dev-dependencies enable, gives it core's own Modrinth and cache seams.
+only the host's dev-dependencies enable, gives it core's own provider and cache seams.
 
 The thin Tauri command layer (`src-tauri/src`) is deliberately not unit-tested — its
-commands are one-line delegations to `QuadrantHost`.
+commands are one-line delegations to `QuadrantHost` or `quadrant-core`. Only the search
+page's words, which it turns into a `SearchQuery`, have a test.
 
 ### The Tauri app's renderer — mock the Tauri boundary at the facade
 
