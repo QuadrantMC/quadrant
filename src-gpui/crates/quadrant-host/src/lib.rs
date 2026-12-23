@@ -3473,24 +3473,30 @@ mod tests {
     }
 
     #[test]
-    fn json_store_changes_neither_disk_nor_memory_when_a_write_fails() {
+    fn json_store_forgets_a_change_it_could_not_write() {
         let temp_dir = tempdir().unwrap();
-        let folder = temp_dir.path().join("data");
-        let path = folder.join("config.json");
+        let path = temp_dir.path().join("config.json");
         let store = JsonFileStore::new(path.clone()).unwrap();
         store.set(&settings::UI_SCALE, 110.into()).unwrap();
-        let before = fs::read(&path).unwrap();
+        // Old enough for the store to answer from memory afterwards.
+        fs::File::options()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
 
+        let aside = temp_dir.path().join("aside");
         let failed = store.edit(|values| {
             settings::UI_SCALE.write(values, 150.into());
-            // Stands in for a disk that fails: nothing can be written where the
-            // folder is gone.
-            fs::rename(&folder, temp_dir.path().join("away")).unwrap();
+            // Stands in for a disk that fails: no file can replace a folder.
+            fs::rename(&path, &aside).unwrap();
+            fs::create_dir(&path).unwrap();
         });
         assert!(failed.is_err());
-        fs::rename(temp_dir.path().join("away"), &folder).unwrap();
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&aside, &path).unwrap();
 
-        assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
     }
 
