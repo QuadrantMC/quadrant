@@ -15,6 +15,7 @@ mod provider;
 mod search;
 mod settings;
 mod sync;
+mod uploads;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -93,6 +94,9 @@ enum Command {
     /// Back modpacks up to Quadrant Sync and collaborate on them.
     #[command(subcommand)]
     Sync(sync::SyncCommand),
+    /// Upload mods no provider publishes and manage your uploads.
+    #[command(subcommand)]
+    Uploads(uploads::UploadsCommand),
     /// Read and change Quadrant settings.
     #[command(subcommand)]
     Settings(settings::SettingsCommand),
@@ -105,16 +109,6 @@ enum Command {
     /// Inspect or send usage telemetry.
     #[command(subcommand)]
     Telemetry(misc::TelemetryCommand),
-    /// Call a host command directly with a JSON payload.
-    Invoke {
-        /// Host command name, as listed by --list.
-        command: Option<String>,
-        /// JSON payload with camelCase fields.
-        payload: Option<String>,
-        /// List the host commands.
-        #[arg(long, conflicts_with = "command")]
-        list: bool,
-    },
 }
 
 /// What every command handler gets: the host and where its output goes.
@@ -204,16 +198,12 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Account(command) => account::run(command, ctx).await,
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
+        Command::Uploads(command) => uploads::run(command, ctx).await,
         Command::Settings(command) => settings::run(command, ctx).await,
         Command::Open(link) => deeplink::open(link, ctx).await,
         Command::Versions => misc::versions(ctx).await,
         Command::News => misc::news(ctx).await,
         Command::Telemetry(command) => misc::telemetry(command, ctx).await,
-        Command::Invoke {
-            command,
-            payload,
-            list,
-        } => misc::invoke(command, payload, list, ctx).await,
     }
 }
 
@@ -238,7 +228,5 @@ fn build_host(
     if let Some(keyring_service) = keyring_service {
         options.keyring_service_name = keyring_service;
     }
-    let host = QuadrantHost::new(options)?;
-    host.init_config()?;
-    Ok(host)
+    QuadrantHost::new(options)
 }

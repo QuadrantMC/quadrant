@@ -144,23 +144,13 @@ Needed for:
 - mod install progress
 - modpack download progress
 - export progress
-- notification refresh events
-- account refresh events
+- settings changed by a pulled cloud copy
+- automatic modpack updates that need the user
 
 Implementation advice:
 
 - map each `BackendEvent` to your frontend event system
 - keep payload shapes stable if you want compatibility with the current frontend logic
-
-## Optional Host Capabilities
-
-These are still useful even though not all are deeply used by the extracted logic yet:
-
-- `Shell`
-- `Notifier`
-- `RuntimeState`
-
-You will almost certainly still need equivalents in a real host app.
 
 ## Host Boot Sequence
 
@@ -263,9 +253,10 @@ Your frontend needs to respond to:
 - `ModInstallProgress`
 - `ModpackDownloadProgress`
 - `QuadrantExportProgress`
-- `QuadrantShareSubmission`
-- `RefreshNotifications`
-- `RecheckAccountToken`
+- `ConfigChanged`
+- `ModpackSyncWarning`
+
+`quadrant-host` adds events of its own to these, such as `refreshNotifications` and `recheckAccountToken`.
 
 Practical recommendation:
 

@@ -565,7 +565,7 @@ pub fn delete_mod(mc_folder: &Path, modpack: &str, mod_id: &str) -> Result<()> {
             .into_iter()
             .partition(|mod_| mod_.id == mod_id);
         if deleted.is_empty() {
-            return Err(anyhow!("No mods found"));
+            return Err(crate::error::ErrorCode::ModMissing.into());
         }
         for mod_ in deleted {
             // Entries whose download URL fails the current policy (legacy
@@ -833,7 +833,7 @@ pub async fn install_modpack(
         folder.installed = true;
     }
 
-    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0))?;
+    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0));
     log::info!("Modpack installation complete");
     Ok(())
 }
@@ -879,7 +879,7 @@ pub fn export_modpack_to(
         return result;
     }
 
-    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0))?;
+    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0));
     log::info!("Modpack export complete");
     Ok(())
 }
@@ -923,7 +923,7 @@ fn write_export_archive(
         // 1.0 is sent once, after the archive is finished and in place.
         event_sink.publish(BackendEvent::QuadrantExportProgress(
             (index + 1) as f64 / (total_files + 1) as f64,
-        ))?;
+        ));
     }
 
     zip.finish()?;
@@ -991,7 +991,7 @@ async fn download_missing_files(
         // install_modpack sends 1.0 once the files are moved into the pack.
         event_sink.publish(BackendEvent::ModpackDownloadProgress(
             downloaded as f64 / (total_mods + 1) as f64,
-        ))?;
+        ));
     }
 
     for (key, count) in [("modrinthUsage", modrinth), ("curseforgeUsage", curseforge)] {
@@ -1136,9 +1136,8 @@ mod tests {
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) -> Result<()> {
+        fn publish(&self, event: BackendEvent) {
             self.events.borrow_mut().push(event);
-            Ok(())
         }
     }
 
@@ -2832,7 +2831,8 @@ mod tests {
             .await
             .unwrap();
         assert!(register_mod(&mc_folder, "alpha", mod_).await.is_err());
-        assert!(delete_mod(&mc_folder, "alpha", "other-mod").is_err());
+        let error = delete_mod(&mc_folder, "alpha", "other-mod").unwrap_err();
+        assert_eq!(error.to_string(), "errorModMissing");
     }
 
     #[cfg(not(target_os = "windows"))]

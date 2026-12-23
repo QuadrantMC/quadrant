@@ -20,7 +20,6 @@ use quadrant_core::{
         mod_uploads::UploadOutcome,
         quadrant_settings_sync::SettingsPull,
         quadrant_sync::SyncedModpack,
-        set_token_refresh_deadline,
     },
     mc_mod::{ModType, UniversalModFile, cache},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
@@ -30,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::{HostEventEnvelope, QuadrantHost, QuadrantHostOptions};
+use crate::{HostEventEnvelope, KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
 
 const PACK: &str = "pack";
 /// When the seeded pack was last synced, in seconds.
@@ -60,6 +59,9 @@ impl Drop for ApiBase {
 struct Fixture {
     host: QuadrantHost,
     mc_folder: PathBuf,
+    /// The ids of the packs this account reaches in the cloud, or `None`
+    /// while the API is down.
+    cloud: Arc<Mutex<Option<Vec<&'static str>>>>,
     server: MockServer,
     _dir: tempfile::TempDir,
     _api: ApiBase,
@@ -92,21 +94,43 @@ impl Fixture {
         let fixture = Self {
             host,
             mc_folder,
+            cloud: Arc::new(Mutex::new(Some(vec!["modpack-7"]))),
             server,
             _dir: dir,
             _api: api,
         };
         fixture.sign_in();
+        fixture.serve_cloud();
         fixture.write_pack(&[named_mod("kept")]);
         fixture.mark_synced();
         fixture
     }
 
     fn sign_in(&self) {
-        let secrets = &self.host.inner.secret_store;
-        secrets.set_secret("accountToken", "access").unwrap();
+        self.store_tokens("access");
+        // Not due for a refresh.
+        self.secrets()
+            .set_secret("accountTokenRefreshAt", &i64::MAX.to_string())
+            .unwrap();
+    }
+
+    /// The keyring entries, which every Quadrant process shares.
+    fn secrets(&self) -> KeyringSecretStore {
+        KeyringSecretStore {
+            service_name: self.host.options().keyring_service_name.clone(),
+        }
+    }
+
+    fn store_tokens(&self, access_token: &str) {
+        let secrets = self.secrets();
+        secrets.set_secret("accountToken", access_token).unwrap();
         secrets.set_secret("refreshToken", "refresh").unwrap();
-        set_token_refresh_deadline(secrets, 3600).unwrap();
+    }
+
+    fn delete_tokens(&self) {
+        let secrets = self.secrets();
+        secrets.delete_secret("accountToken").unwrap();
+        secrets.delete_secret("refreshToken").unwrap();
     }
 
     fn pack_file(&self, name: &str) -> PathBuf {
@@ -140,6 +164,36 @@ impl Fixture {
         self.host.require_modpack(name).await.unwrap()
     }
 
+    fn serve_cloud(&self) {
+        let cloud = self.cloud.clone();
+        self.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/sync/get");
+            then.respond_with(move |request| {
+                let Some(reachable) = cloud.lock().unwrap().clone() else {
+                    return HttpMockResponse::builder().status(503).build();
+                };
+                let asked = request.query_params();
+                let packs: Vec<_> = reachable
+                    .into_iter()
+                    .filter(|id| asked.contains(&("modpack_id".to_string(), id.to_string())))
+                    .map(|id| SyncedModpack {
+                        name: PACK.to_string(),
+                        minecraft_version: "1.21.1".to_string(),
+                        mod_loader: ModLoader::Fabric,
+                        mods: "[]".to_string(),
+                        owners: Vec::new(),
+                        last_synced: SYNCED_AT,
+                        modpack_id: id.to_string(),
+                    })
+                    .collect();
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(serde_json::to_string(&packs).unwrap())
+                    .build()
+            });
+        });
+    }
+
     /// Takes pushes the way the API does, refusing one made from an older
     /// copy than the last.
     fn accept_pushes(&self) -> Pushes {
@@ -167,7 +221,7 @@ impl Fixture {
                         mods: push["mods"].as_str().unwrap().to_string(),
                         owners: Vec::new(),
                         last_synced: *stored,
-                        modpack_id: push["modpack_id"].as_str().unwrap().to_string(),
+                        modpack_id: push["modpack_id"].as_str().unwrap_or("created").to_string(),
                     };
                     received.accepted.lock().unwrap().push(push);
                     HttpMockResponse::builder()
@@ -516,6 +570,52 @@ async fn a_pack_deleted_from_the_cloud_is_not_pushed_there_again() {
     assert_eq!((pack.last_synced, pack.modpack_id), (0, None));
 }
 
+/// The API stores a push for a modpack this account can't reach as a new one.
+/// That is what it gets once the pack was deleted on another machine, the
+/// user was removed from it, or another account signed in here.
+#[tokio::test]
+async fn an_automatic_push_never_creates_a_cloud_pack() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    let link = || async {
+        let pack = fixture.pack(PACK).await;
+        (pack.last_synced, pack.modpack_id)
+    };
+    let linked = (SYNCED_AT * 1000, Some("modpack-7".to_string()));
+
+    *fixture.cloud.lock().unwrap() = Some(vec!["someone-elses"]);
+    fixture.install_file("out-of-reach", ModType::Mod).await;
+    assert_eq!((pushes.count(), link().await), (0, linked.clone()));
+
+    *fixture.cloud.lock().unwrap() = None;
+    fixture.install_file("offline", ModType::Mod).await;
+    assert_eq!((pushes.count(), link().await), (0, linked));
+
+    // Back in reach, so the link still works.
+    *fixture.cloud.lock().unwrap() = Some(vec!["modpack-7"]);
+    fixture.install_file("back", ModType::Mod).await;
+    assert_eq!(
+        pushes.last_mods(),
+        ["back", "kept", "offline", "out-of-reach"]
+    );
+}
+
+/// A modpack synced by an old version has no cloud id, and the API would match
+/// it by name or store it as a new one.
+#[tokio::test]
+async fn a_synced_pack_without_a_cloud_id_is_only_pushed_by_hand() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    fixture
+        .host
+        .persist_sync_metadata(PACK, SYNCED_AT as u64, None)
+        .unwrap();
+
+    fixture.install_file("later", ModType::Mod).await;
+
+    assert_eq!(pushes.count(), 0);
+}
+
 /// The change is on disk by then, so reporting it as failed would be wrong.
 #[tokio::test]
 async fn a_change_stands_when_its_push_fails() {
@@ -544,9 +644,7 @@ async fn a_change_stands_when_its_push_fails() {
         .unwrap();
     broken.assert();
 
-    let secrets = &fixture.host.inner.secret_store;
-    secrets.delete_secret("accountToken").unwrap();
-    secrets.delete_secret("refreshToken").unwrap();
+    fixture.delete_tokens();
     fixture
         .host
         .register_mod(named_mod("signed-out"), PACK.to_string())
@@ -693,14 +791,17 @@ async fn the_next_account_starts_without_anything_of_the_last_one() {
 
         if signs_out_first {
             host.clear_account_token().await.unwrap();
+            assert!(next_shown(&mut events).await.is_empty());
             assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
         }
         host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
             .await
             .unwrap();
 
+        // An account without notifications would show nothing itself.
+        assert!(next_shown(&mut events).await.is_empty());
         assert_eq!(next_shown(&mut events).await, ["second account's"]);
-        host.shutdown().await.unwrap();
+        host.stop_background_workers().await.unwrap();
     }
 }
 
@@ -732,7 +833,10 @@ async fn a_refused_token_refresh_ends_the_session() {
     next_shown(&mut events).await;
     fixture.host.stop_background_workers().await.unwrap();
 
-    set_token_refresh_deadline(&fixture.host.inner.secret_store, 0).unwrap();
+    fixture
+        .secrets()
+        .set_secret("accountTokenRefreshAt", "0")
+        .unwrap();
     fixture.host.start_background_workers().await.unwrap();
     next_event(&mut events, "recheckAccountToken").await;
 
@@ -749,18 +853,40 @@ async fn the_workers_follow_another_process_that_signs_out_and_in() {
     fixture.host.start_background_workers().await.unwrap();
     next_shown(&mut events).await;
 
-    let secrets = &fixture.host.inner.secret_store;
-    secrets.delete_secret("accountToken").unwrap();
-    secrets.delete_secret("refreshToken").unwrap();
+    fixture.delete_tokens();
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
     next_event(&mut events, "recheckAccountToken").await;
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 
-    secrets.set_secret("accountToken", "second-access").unwrap();
-    secrets.set_secret("refreshToken", "refresh").unwrap();
+    fixture.store_tokens("second-access");
     tokio::time::advance(Duration::from_secs(60)).await;
     tokio::time::resume();
+    assert_eq!(next_shown(&mut events).await, ["second account's"]);
+}
+
+/// The workers never find the keyring empty then.
+#[tokio::test]
+async fn the_workers_follow_another_process_that_only_signs_in() {
+    let fixture = Fixture::new();
+    fixture.serve_notification("access", "first account's");
+    fixture.serve_notification("second-access", "second account's");
+    fixture.accept_sign_in("second-access");
+    let mut events = fixture.host.subscribe_events();
+    fixture.host.start_background_workers().await.unwrap();
+    assert_eq!(next_shown(&mut events).await, ["first account's"]);
+
+    let other_process = QuadrantHost::new(fixture.host.options().clone()).unwrap();
+    other_process
+        .oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    // The clock now runs as fast as the workers can wait.
+    tokio::time::pause();
+    assert!(next_shown(&mut events).await.is_empty());
+    next_event(&mut events, "recheckAccountToken").await;
+    tokio::time::resume();
+
     assert_eq!(next_shown(&mut events).await, ["second account's"]);
 }
 

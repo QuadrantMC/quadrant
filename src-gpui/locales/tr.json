@@ -186,6 +186,7 @@
   "errorModpackExists": "Bu isimde bir modpack zaten var. Farklı bir isim seçin.",
   "errorInvalidModpackName": "Bu isim modpack için kullanılamaz. Eğik çizgi içermeyen basit bir isim deneyin.",
   "errorModAlreadyRegistered": "Bu mod o modpack'te zaten var.",
+  "errorModMissing": "O mod artık modpack'te değil.",
   "errorFileAccess": "Quadrant o dosyaya erişemiyor. Klasörün izinlerini kontrol edip tekrar deneyin.",
   "errorFileInUse": "O dosyayı başka bir program kullanıyor. Minecraft'ı kapatıp tekrar deneyin.",
   "errorDiskFull": "Diskte yeterli boş alan yok. Biraz yer açıp tekrar deneyin.",

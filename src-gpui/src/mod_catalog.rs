@@ -272,7 +272,7 @@ mod tests {
             assert!(unreachable(code.into()), "{code}");
         }
         assert!(!unreachable(ErrorCode::NotFound.into()));
-        assert!(!unreachable(anyhow::anyhow!("Unsupported Mod Type")));
+        assert!(!unreachable(ErrorCode::UnsupportedDownload.into()));
     }
 
     #[test]

@@ -43,13 +43,6 @@ httpmock = "0.9.0"
 keyring-core = { version = "1.0.1" }
 log = "0.4.35"
 moka = { version = "0.12.16", features = ["future"] }
-napi = { version = "3.16.1", default-features = false, features = [
-    "napi8",
-    "tokio_rt",
-    "serde-json",
-] }
-napi-build = "2.6.0"
-napi-derive = "3.7.0"
 once_cell = "1.21.4"
 open = "5.4.5"
 reqwest = { version = "0.13.5", features = [

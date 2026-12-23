@@ -74,6 +74,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
         SyncCommand::List => {
             let locals = host.get_modpacks(true).await?;
             let listed: Vec<Listed> = host
+                .account()
                 .get_synced_modpacks(true, None)
                 .await?
                 .into_iter()
@@ -155,7 +156,8 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             username,
             admin,
         } => {
-            host.invite_member(modpack_id, username.clone(), admin)
+            host.account()
+                .invite_member(&modpack_id, &username, admin)
                 .await?;
             Ok(Report::message(format!("Invited {username}.")))
         }
@@ -163,7 +165,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             modpack_id,
             username,
         } => {
-            host.kick_member(modpack_id, username.clone()).await?;
+            host.account().kick_member(&modpack_id, &username).await?;
             Ok(Report::message(format!("Removed {username}.")))
         }
         SyncCommand::Delete { modpack_id, yes } => {
@@ -189,7 +191,8 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
 
 async fn synced_modpack(ctx: &Ctx, modpack_id: &str, show_owners: bool) -> Result<SyncedModpack> {
     ctx.host
-        .get_synced_modpacks(show_owners, Some(modpack_id.to_string()))
+        .account()
+        .get_synced_modpacks(show_owners, Some(modpack_id))
         .await?
         .into_iter()
         .find(|synced| synced.modpack_id == modpack_id)

@@ -70,12 +70,12 @@ Expected usage:
 
 Required:
 
-- `publish(&self, event: BackendEvent) -> Result<()>`
+- `publish(&self, event: BackendEvent)`. A host that can't deliver an event logs it, so no install fails over a progress report
 
 Expected usage:
 
 - progress events during downloads and exports
-- frontend refresh events
+- settings changed by a pulled cloud copy
 
 ### `Shell`
 
@@ -85,19 +85,7 @@ Current purpose:
 - open filesystem paths
 - choose export paths
 
-This trait exists for hosts, but current extracted logic uses it less than `SettingsStore` and `EventSink`.
-
-### `Notifier`
-
-Current purpose:
-
-- host-side notifications for update and sync flows
-
-### `RuntimeState`
-
-Current purpose:
-
-- bridge in-process host state such as updater flags or dedupe state
+Nothing in the crate uses this trait. Only the Tauri app implements it, and it goes with that app.
 
 ## `events`
 
@@ -107,9 +95,8 @@ Current purpose:
 - `ModInstallProgress(ModProgressPayload)`
 - `ModpackDownloadProgress(f64)`
 - `QuadrantExportProgress(f64)`
-- `QuadrantShareSubmission(Value)`
-- `RefreshNotifications(Value)`
-- `RecheckAccountToken`
+- `ConfigChanged(String)`, with the key
+- `ModpackSyncWarning { modpack_id, name, applied, online_mods, unverified_mods, uploaded_mods }`
 
 ### `ModProgressPayload`
 
@@ -126,7 +113,6 @@ Current purpose:
 ### Defaults
 
 - `default_app_config()`
-- `default_update_config()`
 
 ### Initialization
 
@@ -363,7 +349,7 @@ Operational notes:
 
 Type note:
 
-- `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends and N-API consumers send
+- `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
 
 ### General operations
 
@@ -412,34 +398,36 @@ Only available with the `curseforge` feature.
 #### `mc_mod::cache`
 
 - `init_cache`
-- `file_hash`
 - `get_cache_index`
-- `add_cache_index`
 
 ## `account`
 
-### Shared helpers
+Every request is a method of `account::client::AccountClient<S>`, where `S` is the host's `SecretStore`. A host makes one with `AccountClient::new(secrets, AppCredentials { .. })`; `quadrant-host` hands out its own as `host.account()`. Where the host has a method of the same name, call that one: it also keeps the local modpacks, settings and notifications in step.
 
-- `set_secret(secret_store, key, value)`
-- `get_account_token(secret_store)`
-- `get_refresh_token(secret_store)`
-- `clear_account_token(secret_store)`
+What a refused request is shown as:
+
+- 429 and 5xx always become their `ErrorCode`, whoever wrote the body
+- any other status shows the server's plain text if it sent any, else its `ErrorCode` if it has one
+- the uploads routes give some statuses their own `ErrorCode`
+
+### `account::client`
+
+- `is_signed_in`
+- `access_token`, only for the notification socket, which the client doesn't open
+- `needs_refresh`, `refresh`. A request answered with 401 already refreshes and tries again
+- `log_in`
+- `sign_out`
 
 ### `account::id`
 
-- `try_refresh_token`
 - `get_account_info`
-- `get_account_info_with_refresh`
-- `oauth2_login`
+- `get_notifications_since`
 - `read_notification`
-- `determine_pending_modpack_updates`
 
 Important types:
 
 - `AccountInfo`
 - `Notification`
-- `OAuth2Response`
-- `PendingModpackUpdate`
 
 ### `account::quadrant_sync`
 
@@ -470,10 +458,9 @@ Important types:
 
 ### `account::mod_uploads`
 
-- `list_unknown_mods`
+- `list_unknown_mods`, a plain function, since it needs no account
 - `get_mod_uploads`
 - `delete_mod_upload`
-- `lookup_upload`
 - `upload_unknown_mod`
 - `own_upload_hashes`
 
@@ -514,7 +501,7 @@ Important type:
 
 1. `config::ensure_default_app_config`
 2. `config::get_mc_folder`
-3. optional account refresh using `account::id`
+3. optional account refresh using `account::client`
 4. `modpacks::get_modpacks`
 
 ### Install a mod
@@ -538,7 +525,7 @@ Important type:
 
 ### Apply a modpack to a Prism Launcher instance
 
-Exposed by `quadrant-host` as the `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`) commands. All four are behind `prismLauncher`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
+`QuadrantHost` has a method for each, with a Tauri command of the same name: `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`). All four are behind `prismLauncher`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
 
 1. check the `prismLauncher` config key
 2. `prism::find_data_dir` with the `prismLauncherFolder` override, then `prism::instances_dir`
@@ -553,7 +540,7 @@ Renaming or deleting a modpack maintains the links Quadrant made: `modpacks::upd
 
 ### List, install into, copy between, and clear out content locations
 
-Exposed by `quadrant-host` as the `get_installed_content` (`includeFiles`, default true), `copy_content` (`fromLocation`, `toLocation`, `modType`, `fileNames`) and `delete_content` (`location`, `modType`, `fileNames`) commands. Passing `includeFiles: false` returns the locations with every section's `files` empty and reads no pack folder, which is what a caller that only needs ids and names should send. Opening a listed folder is a shell concern, so `content_folder(locationId, modType)` is host API only and the Tauri shell wraps it in `open_content_folder`.
+`QuadrantHost` has a method for each, with a Tauri command of the same name: `get_installed_content` (`includeFiles`, default true), `copy_content` (`fromLocation`, `toLocation`, `modType`, `fileNames`) and `delete_content` (`location`, `modType`, `fileNames`). Passing `includeFiles: false` returns the locations with every section's `files` empty and reads no pack folder, which is what a caller that only needs ids and names should send. Opening a listed folder is a shell concern, so `content_folder(locationId, modType)` is host API only and the Tauri shell wraps it in `open_content_folder`.
 
 1. `content::content_location`, or `content::content_location_header`, for the Minecraft folder
 2. `prism::list_instances`, then `GameDir::prism` and `content::prism_location_id` per instance

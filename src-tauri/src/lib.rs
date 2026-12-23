@@ -281,8 +281,7 @@ pub async fn run(launch: Launch) {
                 }
             });
             app.manage(host.clone());
-            log::info!("Initializing app...\nInitializing config...");
-            host.init_config()?;
+            log::info!("Initializing app...");
             config::allow_watching_minecraft_folder(app.handle());
             let backfill_host = host.clone();
             tauri::async_runtime::spawn(async move {
@@ -540,7 +539,6 @@ pub async fn run(launch: Launch) {
             mc_mod::content::open_content_folder,
             mc_mod::content::copy_content,
             mc_mod::content::delete_content,
-            config::init_config,
             config::get_config_value,
             config::set_config_value,
             config::remove_config_value,

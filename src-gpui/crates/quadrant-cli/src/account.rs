@@ -46,7 +46,7 @@ pub async fn run(command: AccountCommand, ctx: &Ctx) -> Result<Report> {
         }
         AccountCommand::Info => {
             ctx.require_account_build()?;
-            let info = host.get_account_info().await?;
+            let info = host.account().get_account_info().await?;
             Report::new(&info, info_table)
         }
         AccountCommand::Open => Ok(browse(ctx, ACCOUNT_URL)),
@@ -109,7 +109,7 @@ async fn run_login(ctx: &Ctx, no_browser: bool, state: &str, pkce: &Pkce) -> Res
     let (listener, port) = oauth::bind().await?;
     let redirect_uri = format!("http://127.0.0.1:{port}");
     let url = oauth::authorize_url(
-        &ctx.host.oauth2_client_id(),
+        &ctx.host.options().oauth_client_id,
         &redirect_uri,
         state,
         &pkce.challenge,
@@ -170,7 +170,7 @@ async fn finish_login(
     verifier: Option<String>,
 ) -> Result<Report> {
     ctx.host.oauth2_login(code, redirect_uri, verifier).await?;
-    let info = ctx.host.get_account_info().await?;
+    let info = ctx.host.account().get_account_info().await?;
     Report::new(&info, |info| format!("Signed in as {}.", info.name))
 }
 

@@ -58,13 +58,6 @@ pub struct AppConfig {
     pub collect_user_data: bool,
 }
 
-/// Typed representation of the persisted update configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateConfig {
-    /// Selected update channel, such as `stable`.
-    pub channel: String,
-}
-
 /// Resolves the base directory used to derive the Minecraft folder.
 pub fn get_config_dir() -> Result<Option<PathBuf>> {
     #[cfg(target_os = "windows")]
@@ -134,13 +127,6 @@ pub fn default_app_config() -> AppConfig {
             target_os = "windows",
             target_os = "linux"
         )),
-    }
-}
-
-/// Builds the default updater configuration.
-pub fn default_update_config() -> UpdateConfig {
-    UpdateConfig {
-        channel: "stable".to_string(),
     }
 }
 

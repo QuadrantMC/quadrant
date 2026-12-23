@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Progress payload used by mod download and install events.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -20,12 +19,6 @@ pub enum BackendEvent {
     ModpackDownloadProgress(f64),
     /// Reports progress while exporting a modpack archive.
     QuadrantExportProgress(f64),
-    /// Emits the share submission payload used by the existing frontend flow.
-    QuadrantShareSubmission(Value),
-    /// Signals that the host should refresh notifications.
-    RefreshNotifications(Value),
-    /// Signals that the host should re-check account token state.
-    RecheckAccountToken,
     /// Signals that a settings key was changed by the backend (for example by
     /// cloud settings sync) so frontend subscribers can re-read it.
     ConfigChanged(String),

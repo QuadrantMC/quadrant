@@ -285,7 +285,7 @@ impl ModpacksPage {
         let task = Backend::global(cx).run(cx, move |host| async move {
             let locals = host.get_modpacks(false).await?;
             let own_uploads = match uploaded {
-                true => host.own_upload_hashes().await,
+                true => host.account().own_upload_hashes().await,
                 false => HashSet::new(),
             };
             Ok((locals, own_uploads))

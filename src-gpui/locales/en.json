@@ -186,6 +186,7 @@
   "errorModpackExists": "A modpack with that name already exists. Choose a different name.",
   "errorInvalidModpackName": "That name can't be used for a modpack. Try a simple name without slashes.",
   "errorModAlreadyRegistered": "This mod is already in that modpack.",
+  "errorModMissing": "That mod is no longer in the modpack.",
   "errorFileAccess": "Quadrant isn't allowed to touch that file. Check the folder's permissions and try again.",
   "errorFileInUse": "Another program is using that file. Close Minecraft and try again.",
   "errorDiskFull": "There isn't enough free disk space. Free some up and try again.",

@@ -67,7 +67,7 @@ async fn wait_and_exchange(
     let (listener, port) = bind().await?;
     let redirect_uri = format!("http://127.0.0.1:{port}");
     let _ = browser.send(authorize_url(
-        &host.oauth2_client_id(),
+        &host.options().oauth_client_id,
         &redirect_uri,
         state,
         &pkce.challenge,

@@ -75,7 +75,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     match command {
         NotificationsCommand::List { all } => {
-            let info = host.get_account_info().await?;
+            let info = host.account().get_account_info().await?;
             let show_updates =
                 config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
             let identities = identities(&info);
@@ -104,7 +104,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
 }
 
 async fn answer(ctx: &Ctx, id: String, accept: bool) -> Result<Report> {
-    let info = ctx.host.get_account_info().await?;
+    let info = ctx.host.account().get_account_info().await?;
     let notification = info
         .notifications
         .iter()
@@ -121,7 +121,7 @@ async fn answer(ctx: &Ctx, id: String, accept: bool) -> Result<Report> {
 
 async fn watch(ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
-    let info = host.get_account_info().await?;
+    let info = host.account().get_account_info().await?;
     let identities = identities(&info);
     let show_updates = config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
     let mut seen: HashSet<String> = info
@@ -165,7 +165,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                 // Raised for a refreshed token as well as for a lost sign-in,
                 // after which nothing more would come.
                 Ok(event) if event.event == "recheckAccountToken" => {
-                    if let Err(error) = host.get_account_info().await
+                    if let Err(error) = host.account().get_account_info().await
                         && is_signed_out(&error)
                     {
                         return Err(error);

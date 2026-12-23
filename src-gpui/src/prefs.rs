@@ -274,7 +274,6 @@ mod tests {
         options.mc_folder = Some(temp.path().join("mc"));
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
         assert_eq!(Prefs::read(&host), Prefs::default());
 
         config::set(&host, LOCALE_KEY, "uk".into()).unwrap();

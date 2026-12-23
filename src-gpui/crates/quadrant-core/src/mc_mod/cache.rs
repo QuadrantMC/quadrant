@@ -139,6 +139,7 @@ fn prune_cache(cache_dir: &Path, keep_alive_days: i64) -> Result<(), anyhow::Err
 }
 
 /// Computes the SHA-1 hash of a file payload.
+#[cfg(any(test, feature = "test-support"))]
 pub fn file_hash(file_bytes: &[u8]) -> String {
     let mut hasher = Sha1::new();
     hasher.update(file_bytes);
@@ -185,8 +186,8 @@ pub async fn get_cache_index(file_hash: String) -> Result<Option<CacheIndex>, an
         .find(|index| index.file_hash == file_hash && Path::new(&index.file_name).is_file()))
 }
 
-/// Stores a file in the shared cache or refreshes an existing cache entry,
-/// writing the file again when its entry outlived it.
+/// Stores a file in the shared cache, for tests to install from.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn add_cache_index(
     file_name: String,
     file_bytes: &[u8],
@@ -198,9 +199,9 @@ pub async fn add_cache_index(
     .await
 }
 
-/// [`add_cache_index`] for a file already downloaded to `download` (from
-/// [`download_path`]), which is moved into the cache instead of read into
-/// memory. `download` is gone afterwards either way.
+/// Moves a file downloaded to `download` (from [`download_path`]) into the
+/// shared cache or refreshes an existing cache entry, storing the file again
+/// when its entry outlived it. `download` is gone afterwards either way.
 pub(crate) async fn add_cache_file(
     file_name: String,
     download: &Path,

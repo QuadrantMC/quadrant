@@ -104,9 +104,8 @@ Receives typed backend events such as:
 - `ModInstallProgress`
 - `ModpackDownloadProgress`
 - `QuadrantExportProgress`
-- `QuadrantShareSubmission`
-- `RefreshNotifications`
-- `RecheckAccountToken`
+- `ConfigChanged`
+- `ModpackSyncWarning`
 
 ## Quick Start
 
@@ -157,9 +156,7 @@ impl SettingsStore for MemoryStore {
 struct NoopEvents;
 
 impl EventSink for NoopEvents {
-    fn publish(&self, _event: BackendEvent) -> Result<()> {
-        Ok(())
-    }
+    fn publish(&self, _event: BackendEvent) {}
 }
 ```
 

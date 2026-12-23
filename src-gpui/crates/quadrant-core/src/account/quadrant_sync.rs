@@ -2,12 +2,13 @@
 
 use anyhow::Context as _;
 use chrono::Utc;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::client::{AccountClient, json, refusal};
 use crate::{
     Result,
-    account::{account_http_client, backend_base_url, send_with_token_refresh},
     error::ErrorCode,
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, quadrant_version},
     ports::SecretStore,
@@ -75,312 +76,144 @@ pub struct SyncSubmission {
     pub last_synced: i64,
 }
 
-/// Fetches synced modpacks visible to the current account.
-pub async fn get_synced_modpacks(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    show_owners: bool,
-    modpack_id: Option<String>,
-) -> Result<Vec<SyncedModpack>> {
-    log::debug!("Fetching synced modpacks (show_owners={show_owners}, modpack_id={modpack_id:?})");
-    let mut query = vec![("show_owners", show_owners.to_string())];
-    if let Some(modpack_id) = modpack_id {
-        query.push(("modpack_id", modpack_id));
+impl<S: SecretStore> AccountClient<S> {
+    /// The synced modpacks this account is a member of, or only the one with
+    /// `modpack_id` if it is.
+    pub async fn get_synced_modpacks(
+        &self,
+        show_owners: bool,
+        modpack_id: Option<&str>,
+    ) -> Result<Vec<SyncedModpack>> {
+        log::debug!(
+            "Fetching synced modpacks (show_owners={show_owners}, modpack_id={modpack_id:?})"
+        );
+        let show_owners = show_owners.to_string();
+        let mut query = vec![("show_owners", show_owners.as_str())];
+        query.extend(modpack_id.map(|modpack_id| ("modpack_id", modpack_id)));
+        json(
+            self.send(Method::GET, "quadrant/sync/get", |request| {
+                request.query(&query)
+            })
+            .await?,
+        )
+        .await
     }
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            account_http_client()
-                .get(format!("{}/quadrant/sync/get", backend_base_url()))
-                .query(query.as_slice())
-                .bearer_auth(token)
-                .header("User-Agent", user_agent)
-                .send()
-        },
-    )
-    .await?;
-    if !response.status().is_success() {
-        return Err(anyhow::anyhow!(response.text().await?));
-    }
-    Ok(response.json().await?)
-}
 
-/// Removes a collaborator from a synced modpack.
-pub async fn kick_member(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    modpack_id: String,
-    username: String,
-) -> Result<()> {
-    log::info!("Kicking member {username} from modpack {modpack_id}");
-    let body = json!({ "modpack_id": modpack_id, "username": username });
-    let res = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            account_http_client()
-                .delete(format!("{}/quadrant/sync/kick", backend_base_url()))
-                .bearer_auth(token)
-                .json(&body)
-                .header("User-Agent", user_agent)
-                .send()
-        },
-    )
-    .await?;
-    if res.status() != 200 {
-        return Err(anyhow::anyhow!(res.text().await?));
+    /// Removes a member from a synced modpack.
+    pub async fn kick_member(&self, modpack_id: &str, username: &str) -> Result<()> {
+        log::info!("Kicking member {username} from modpack {modpack_id}");
+        self.send_json(
+            Method::DELETE,
+            "quadrant/sync/kick",
+            &json!({ "modpack_id": modpack_id, "username": username }),
+        )
+        .await
     }
-    Ok(())
-}
 
-/// Invites a collaborator to a synced modpack.
-pub async fn invite_member(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    modpack_id: String,
-    username: String,
-    admin: bool,
-) -> Result<()> {
-    log::info!("Inviting member {username} to modpack {modpack_id} (admin={admin})");
-    let body = json!({ "modpack_id": modpack_id, "username": username, "admin": admin });
-    let res = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            account_http_client()
-                .post(format!("{}/quadrant/sync/invite", backend_base_url()))
-                .bearer_auth(token)
-                .json(&body)
-                .header("User-Agent", user_agent)
-                .send()
-        },
-    )
-    .await?;
-    if res.status() != 200 {
-        return Err(anyhow::anyhow!(res.text().await?));
+    /// Invites a user to a synced modpack.
+    pub async fn invite_member(&self, modpack_id: &str, username: &str, admin: bool) -> Result<()> {
+        log::info!("Inviting member {username} to modpack {modpack_id} (admin={admin})");
+        self.send_json(
+            Method::POST,
+            "quadrant/sync/invite",
+            &json!({ "modpack_id": modpack_id, "username": username, "admin": admin }),
+        )
+        .await
     }
-    Ok(())
-}
 
-/// Permanently deletes a synced modpack from the cloud.
-pub async fn delete_synced_modpack(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    modpack_id: String,
-) -> Result<()> {
-    log::info!("Deleting synced modpack {modpack_id}");
-    let body = json!({ "modpack_id": modpack_id });
-    let res = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            account_http_client()
-                .delete(format!("{}/quadrant/sync/delete", backend_base_url()))
-                .bearer_auth(token)
-                .json(&body)
-                .header("User-Agent", user_agent)
-                .send()
-        },
-    )
-    .await?;
-    if res.status() != 200 {
-        return Err(anyhow::anyhow!(res.text().await?));
+    /// Permanently deletes a synced modpack from the cloud.
+    pub async fn delete_synced_modpack(&self, modpack_id: &str) -> Result<()> {
+        log::info!("Deleting synced modpack {modpack_id}");
+        self.send_json(
+            Method::DELETE,
+            "quadrant/sync/delete",
+            &json!({ "modpack_id": modpack_id }),
+        )
+        .await
     }
-    Ok(())
-}
 
-/// Uploads local modpack state to Quadrant Sync and returns what the backend recorded.
-///
-/// The submitted `last_synced` is the pack's stored sync time, not the current
-/// clock: the backend compares it against the cloud copy to detect a conflict.
-pub async fn sync_modpack(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    modpack: LocalModpack,
-    overwrite: bool,
-    connection_id: Option<&str>,
-) -> Result<SyncSubmission> {
-    log::info!(
-        "Syncing modpack \"{}\" (overwrite={overwrite})",
-        modpack.name
-    );
-    let mut body = json!({
-        "name": modpack.name,
-        "mc_version": modpack.version,
-        "mod_loader": modpack.mod_loader.to_string(),
-        "overwrite": overwrite,
-        "mods": serde_json::to_string(&modpack.mods)?,
-        "last_synced": modpack.last_synced / 1000,
-    });
-    if let Some(modpack_id) = modpack.modpack_id.as_deref() {
-        body["modpack_id"] = json!(modpack_id);
+    /// Accepts or declines an invitation to a synced modpack.
+    pub async fn answer_invite(&self, modpack_id: &str, answer: bool) -> Result<()> {
+        log::info!("Answering invite for modpack {modpack_id}: accepted={answer}");
+        self.send_json(
+            Method::POST,
+            "quadrant/sync/respond",
+            &json!({ "modpack_id": modpack_id, "accept": answer }),
+        )
+        .await
     }
-    let connection_id = connection_id.filter(|value| !value.is_empty());
-    let res = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            let mut request = account_http_client()
-                .post(format!("{}/quadrant/sync/submit", backend_base_url()))
-                .bearer_auth(token)
-                .json(&body)
-                .header("User-Agent", user_agent);
-            if let Some(connection_id) = connection_id {
-                request = request.header("X-Quadrant-Connection-Id", connection_id);
-            }
-            request.send()
-        },
-    )
-    .await?;
-    if !res.status().is_success() {
-        let body = res.text().await?;
-        if body.trim() == CLOUD_SYNC_NEWER_BODY {
-            return Err(ErrorCode::CloudSyncNewer.into());
+
+    /// Uploads a local modpack to Quadrant Sync and returns what the backend
+    /// recorded.
+    ///
+    /// The submitted `last_synced` is the pack's stored sync time, not the current
+    /// clock: the backend compares it against the cloud copy to detect a conflict.
+    pub async fn sync_modpack(
+        &self,
+        modpack: &LocalModpack,
+        overwrite: bool,
+        connection_id: &str,
+    ) -> Result<SyncSubmission> {
+        log::info!(
+            "Syncing modpack \"{}\" (overwrite={overwrite})",
+            modpack.name
+        );
+        let mut body = json!({
+            "name": modpack.name,
+            "mc_version": modpack.version,
+            "mod_loader": modpack.mod_loader.to_string(),
+            "overwrite": overwrite,
+            "mods": serde_json::to_string(&modpack.mods)?,
+            "last_synced": modpack.last_synced / 1000,
+        });
+        if let Some(modpack_id) = &modpack.modpack_id {
+            body["modpack_id"] = json!(modpack_id);
         }
-        return Err(anyhow::anyhow!(body));
-    }
-
-    // The submission succeeded even if a server answers without the stored
-    // modpack; falling back keeps that sync from being reported as a failure.
-    Ok(match res.json::<SyncedModpack>().await {
-        Ok(synced) => SyncSubmission {
-            modpack_id: Some(synced.modpack_id),
-            last_synced: synced.last_synced,
-        },
-        Err(error) => {
-            log::warn!("Sync submit response was not a synced modpack: {error}");
-            SyncSubmission {
-                modpack_id: modpack.modpack_id,
-                last_synced: Utc::now().timestamp(),
-            }
+        let path = "quadrant/sync/submit";
+        let response = self
+            .send(Method::POST, path, |request| {
+                request
+                    .json(&body)
+                    .header("X-Quadrant-Connection-Id", connection_id)
+            })
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await?;
+            return Err(if body.trim() == CLOUD_SYNC_NEWER_BODY {
+                ErrorCode::CloudSyncNewer.into()
+            } else {
+                refusal(path, status, &body)
+            });
         }
-    })
-}
 
-/// Accepts or declines an invitation to a synced modpack.
-pub async fn answer_invite(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    modpack_id: String,
-    answer: bool,
-) -> Result<()> {
-    log::info!("Answering invite for modpack {modpack_id}: accepted={answer}");
-    let body = json!({ "modpack_id": modpack_id, "accept": answer });
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            account_http_client()
-                .post(format!("{}/quadrant/sync/respond", backend_base_url()))
-                .bearer_auth(token)
-                .json(&body)
-                .header("User-Agent", user_agent)
-                .send()
-        },
-    )
-    .await?;
-    if !response.status().is_success() {
-        return Err(anyhow::anyhow!(response.text().await?));
+        // The submission succeeded even if a server answers without the stored
+        // modpack; falling back keeps that sync from being reported as a failure.
+        Ok(match response.json::<SyncedModpack>().await {
+            Ok(synced) => SyncSubmission {
+                modpack_id: Some(synced.modpack_id),
+                last_synced: synced.last_synced,
+            },
+            Err(error) => {
+                log::warn!("Sync submit response was not a synced modpack: {error}");
+                SyncSubmission {
+                    modpack_id: modpack.modpack_id.clone(),
+                    last_synced: Utc::now().timestamp(),
+                }
+            }
+        })
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SyncSubmission, SyncedModpack, get_synced_modpacks, sync_modpack};
+    use super::*;
     use crate::{
-        Result,
+        account::client::testing::{Api, MemorySecrets, client},
         error::{is_cloud_sync_conflict, user_facing},
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
-        ports::SecretStore,
+        models::ModSource,
     };
-    use httpmock::{
-        Method::{GET, POST},
-        MockServer,
-    };
-    use serde_json::json;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    struct MemorySecretStore;
-
-    impl SecretStore for MemorySecretStore {
-        fn get_secret(&self, key: &str) -> Result<Option<String>> {
-            match key {
-                "accountToken" => Ok(Some("token-123".to_string())),
-                _ => Ok(None),
-            }
-        }
-
-        fn set_secret(&self, _key: &str, _value: &str) -> Result<()> {
-            Ok(())
-        }
-
-        fn delete_secret(&self, _key: &str) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Secret store that persists writes, so a token refresh performed mid-request
-    /// is observable on the retry.
-    struct StatefulSecretStore {
-        values: Mutex<HashMap<String, String>>,
-    }
-
-    impl StatefulSecretStore {
-        fn with_tokens(access: &str, refresh: &str) -> Self {
-            let mut values = HashMap::new();
-            values.insert("accountToken".to_string(), access.to_string());
-            values.insert("refreshToken".to_string(), refresh.to_string());
-            Self {
-                values: Mutex::new(values),
-            }
-        }
-    }
-
-    impl SecretStore for StatefulSecretStore {
-        fn get_secret(&self, key: &str) -> Result<Option<String>> {
-            Ok(self.values.lock().unwrap().get(key).cloned())
-        }
-
-        fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-            self.values
-                .lock()
-                .unwrap()
-                .insert(key.to_string(), value.to_string());
-            Ok(())
-        }
-
-        fn delete_secret(&self, key: &str) -> Result<()> {
-            self.values.lock().unwrap().remove(key);
-            Ok(())
-        }
-    }
+    use httpmock::Method::{GET, POST};
 
     fn local_modpack() -> LocalModpack {
         LocalModpack {
@@ -414,60 +247,38 @@ mod tests {
     }
 
     async fn submit(modpack: LocalModpack) -> Result<SyncSubmission> {
-        sync_modpack(
-            &MemorySecretStore,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            modpack,
-            false,
-            None,
-        )
-        .await
+        client(&MemorySecrets::signed_in())
+            .sync_modpack(&modpack, false, "connection")
+            .await
     }
 
     #[tokio::test]
     async fn sync_modpack_sends_quadrant_connection_header_when_present() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(POST)
                 .path("/quadrant/sync/submit")
-                .header("authorization", "Bearer token-123")
+                .header("authorization", "Bearer access")
                 .header("x-quadrant-connection-id", "client-connection-123");
             then.status(200).body("ok");
         });
 
-        sync_modpack(
-            &MemorySecretStore,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            local_modpack(),
-            true,
-            Some("client-connection-123"),
-        )
-        .await
-        .unwrap();
+        client(&MemorySecrets::signed_in())
+            .sync_modpack(&local_modpack(), true, "client-connection-123")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
     async fn sync_modpack_refreshes_token_on_unauthorized_and_retries() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         // First attempt with the stale token is rejected.
         let _unauthorized = server.mock(|when, then| {
             when.method(POST)
                 .path("/quadrant/sync/submit")
-                .header("authorization", "Bearer stale-token");
+                .header("authorization", "Bearer access");
             then.status(401).body("token expired");
         });
         // The refresh exchange mints a new access token.
@@ -489,66 +300,41 @@ mod tests {
             then.status(200).body("ok");
         });
 
-        let store = StatefulSecretStore::with_tokens("stale-token", "stale-refresh");
-        sync_modpack(
-            &store,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            local_modpack(),
-            true,
-            None,
-        )
-        .await
-        .unwrap();
+        let secrets = MemorySecrets::signed_in();
+        client(&secrets)
+            .sync_modpack(&local_modpack(), true, "connection")
+            .await
+            .unwrap();
 
         // The refreshed token was persisted for subsequent requests.
-        assert_eq!(
-            store.get_secret("accountToken").unwrap().unwrap(),
-            "fresh-token"
-        );
+        assert_eq!(secrets.get("accountToken").as_deref(), Some("fresh-token"));
     }
 
     #[tokio::test]
     async fn sync_modpack_surfaces_auth_failure_body() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         // 403 (not 401) so the response body surfaces directly without the
         // account token refresh path kicking in.
         let _mock = server.mock(|when, then| {
             when.method(POST)
                 .path("/quadrant/sync/submit")
-                .header("authorization", "Bearer token-123");
+                .header("authorization", "Bearer access");
             then.status(403)
                 .header("content-type", "text/plain")
                 .body("invalid token");
         });
 
-        let error = sync_modpack(
-            &MemorySecretStore,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            local_modpack(),
-            false,
-            None,
-        )
-        .await
-        .unwrap_err();
+        let error = client(&MemorySecrets::signed_in())
+            .sync_modpack(&local_modpack(), false, "connection")
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "invalid token");
     }
 
     #[tokio::test]
     async fn sync_modpack_submits_the_stored_sync_time_and_a_compact_mod_list() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let mut modpack = local_modpack();
         modpack.last_synced = 1_700_000_000_000;
@@ -580,11 +366,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_modpack_omits_modpack_id_when_the_pack_has_none() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let mut modpack = local_modpack();
         modpack.modpack_id = None;
@@ -618,11 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_modpack_reports_what_the_server_recorded() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(POST).path("/quadrant/sync/submit");
@@ -642,11 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_modpack_falls_back_to_the_local_id_when_the_body_is_not_a_modpack() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(POST).path("/quadrant/sync/submit");
@@ -707,11 +481,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_modpack_classifies_a_cloud_sync_conflict() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(POST).path("/quadrant/sync/submit");
@@ -727,11 +497,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_modpack_leaves_other_rejections_unclassified() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(POST).path("/quadrant/sync/submit");
@@ -747,11 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_synced_modpacks_surfaces_a_failure_body() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(GET).path("/quadrant/sync/get");
@@ -760,46 +522,30 @@ mod tests {
                 .body("invalid token");
         });
 
-        let error = get_synced_modpacks(
-            &MemorySecretStore,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            true,
-            None,
-        )
-        .await
-        .unwrap_err();
+        let error = client(&MemorySecrets::signed_in())
+            .get_synced_modpacks(true, None)
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "invalid token");
     }
 
     #[tokio::test]
     async fn get_synced_modpacks_errors_on_malformed_payload() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
+        let server = Api::start();
 
         let _mock = server.mock(|when, then| {
             when.method(GET)
                 .path("/quadrant/sync/get")
                 .query_param("show_owners", "true")
-                .header("authorization", "Bearer token-123");
+                .header("authorization", "Bearer access");
             then.status(200)
                 .header("content-type", "application/json")
                 .body(r#"{"unexpected":"shape"}"#);
         });
 
-        get_synced_modpacks(
-            &MemorySecretStore,
-            "test-agent",
-            "test-client-id",
-            "test-client-secret",
-            true,
-            None,
-        )
-        .await
-        .unwrap_err();
+        client(&MemorySecrets::signed_in())
+            .get_synced_modpacks(true, None)
+            .await
+            .unwrap_err();
     }
 }

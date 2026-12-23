@@ -80,7 +80,7 @@ impl Session {
 
     fn check(&mut self, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move {
-            signed_in(host.get_account_info().await)
+            signed_in(host.account().get_account_info().await)
         });
         self.checking.start(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -161,7 +161,7 @@ mod tests {
         options.keyring_service_name = "quadrant-gpui-tests-signed-out".into();
         let host = QuadrantHost::new(options).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let checked = runtime.block_on(host.get_account_info());
+        let checked = runtime.block_on(host.account().get_account_info());
         assert!(signed_in(checked).unwrap().is_none());
         assert!(signed_in(Err(anyhow::anyhow!("offline"))).is_err());
     }

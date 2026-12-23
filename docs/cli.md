@@ -1,6 +1,6 @@
 # quadrantmc
 
-`quadrantmc` does from a terminal what the desktop app does: modpacks, mod search and installs, resource and shader packs, Prism Launcher links, Quadrant ID, Sync, Share and settings. It is a thin layer over `quadrant-host`, the same backend the desktop app and the Node addon use.
+`quadrantmc` does from a terminal what the desktop app does: modpacks, mod search and installs, resource and shader packs, Prism Launcher links, Quadrant ID, Sync, Share and settings. It is a thin layer over `quadrant-host`, the same backend the desktop app uses.
 
 By default it works on the desktop app's data. Settings, modpacks and the Quadrant ID login are shared, so a modpack made in one shows up in the other.
 
@@ -134,7 +134,20 @@ quadrantmc sync share MODPACK_ID
 
 `sync push` refuses to overwrite a newer cloud copy unless `--force` is passed. `sync pull` installs the cloud copy under the name of the local modpack it is linked to, and like `modpack import` it asks before replacing a local modpack.
 
-While `autoQuadrantSync` is on, which is the default, any command that changes a synced modpack also pushes it. The change stands even if that push fails, and the reason is printed on stderr. A push skipped because the cloud copy is newer only shows with `-v`.
+While `autoQuadrantSync` is on, which is the default, any command that changes a synced modpack also pushes it. The change stands even if that push fails, and the reason is printed on stderr. An automatic push never adds a modpack to the cloud. It is skipped when the cloud copy was deleted, when your account can't reach it, or when the modpack was last synced by a version that didn't record its cloud id. `sync push` still pushes such a modpack. A push skipped for one of these reasons, or because the cloud copy is newer, only shows with `-v`.
+
+### Uploaded mods
+
+```sh
+quadrantmc uploads list
+quadrantmc uploads unknown MODPACK
+quadrantmc uploads add MODPACK FILE [--yes]
+quadrantmc uploads delete ID [--yes]
+```
+
+An upload lets a shared or synced modpack carry a jar no provider publishes. Anyone who has its link can download it, and only accounts allowed to upload mods can add one.
+
+`unknown` lists the files in a modpack's folder that the modpack doesn't track, and says of each whether it can be uploaded. It needs no account. A file it reports as published on Modrinth or CurseForge can't be uploaded; `modpack identify` shows how to add it from there. `add` uploads one of the listed files and adds it to the modpack. If the file doesn't fit your limits but someone else uploaded the same one, it asks whether to use their copy, which they can delete at any time, and `--yes` agrees in advance. `list` shows your uploads, their ids and links, and how much of your limits they take. `delete` asks first, since modpacks that use the file can't download it afterwards unless someone else uploaded it too.
 
 ### Settings
 
@@ -156,17 +169,28 @@ quadrantmc open LINK [--modpack NAME] [--version V] [--loader L] [--name NAME] [
 quadrantmc versions
 quadrantmc news
 quadrantmc telemetry info | send | remove
-quadrantmc invoke --list
-quadrantmc invoke COMMAND [JSON]
 ```
 
 `open` takes the links the app registers for: `curseforge://install?addonId=…`, `modrinth://mod/<id>` (also `resourcepack`, `shader`, and wrapped `modrinth://https://modrinth.com/mod/<id>` links), `quadrantnext://modrinth|curseforge|modpack|login…`, and `https://usequadrant.dev/modpack/<code>`. Mod links install like `mod install`, modpack links import like `modpack import`, and login links finish a sign-in started by `account login`.
 
-`invoke` calls a host command directly with a camelCase JSON payload, for anything the other commands don't cover:
+### Instead of `invoke`
 
-```sh
-quadrantmc invoke get_config_value '{"key":"mcFolder"}'
-```
+Versions up to 27.1.0-preview.8 also had `quadrantmc invoke COMMAND [JSON]`, which called a host command by its internal name. It is gone. Scripts that used it call the command for the job and add `--json` to read the result. The ones whose names differ most:
+
+| `invoke` | Now |
+|---|---|
+| `get_config_value`, `set_config_value`, `remove_config_value` | `settings get`, `settings set`, `settings unset` |
+| `get_minecraft_folder`, `get_modpacks_folder` | `settings mc-folder`, `modpack folder` |
+| `frontend_apply_modpack` | `modpack apply` |
+| `check_mod_updates` | `modpack updates` |
+| `install_modpack` | `modpack import`, or `sync pull` for a synced modpack |
+| `get_installed_content` | `content list` |
+| `get_prism_instances`, `get_prism_sync_plans` | `prism list`, `prism plan` |
+| `get_mod_uploads`, `list_unknown_mods`, `upload_unknown_mod`, `delete_mod_upload` | `uploads list`, `uploads unknown`, `uploads add`, `uploads delete` |
+| `get_synced_modpacks`, `sync_modpack` | `sync list`, `sync push` |
+| `share_modpack`, `get_quadrant_share_modpack` | `modpack share`, `modpack import` |
+| `answer_invite` | `notifications accept`, `notifications decline` |
+| `get_quadrant_settings`, `submit_quadrant_settings` | `settings pull`, `settings push` |
 
 ## Examples
 

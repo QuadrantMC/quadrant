@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
+    error::ErrorCode,
     events::{BackendEvent, ModProgressPayload},
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
@@ -40,7 +41,7 @@ pub(crate) use jar::is_jar;
 pub enum ModType {
     Mod,
     ResourcePack,
-    /// Older frontends and N-API consumers send `Shader`, so both labels have
+    /// Older frontends send `Shader`, so both labels have
     /// to arrive as a shader pack.
     #[serde(alias = "Shader")]
     ShaderPack,
@@ -629,13 +630,15 @@ pub async fn install_mod(
         }
         // Online mods have no provider to resolve a file from. Fail cleanly so
         // the caller's promise settles instead of panicking the command task.
-        ModSource::Online | ModSource::Quadrant => return Err(anyhow!("unsupportedDownload")),
+        ModSource::Online | ModSource::Quadrant => {
+            return Err(ErrorCode::UnsupportedDownload.into());
+        }
     };
 
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id.clone(),
         progress: 50,
-    }))?;
+    }));
 
     let mod_to_install = enrich_installed_mod(InstalledMod::minimal(
         id.clone(),
@@ -660,7 +663,9 @@ pub async fn install_mod(
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
-    }))
+    }));
+
+    Ok(())
 }
 
 /// Installs one downloaded file into every root. A [`ModType::Mod`] goes into
@@ -721,12 +726,10 @@ pub async fn get_file(
                 // the hash and the refresh. Only the file just hashed is used.
                 match cache::refresh_cache_entry(file.file_name.clone(), sha1).await {
                     Ok(file_path) if file_path == cached_path => {
-                        event_sink.publish(BackendEvent::ModDownloadProgress(
-                            ModProgressPayload {
-                                mod_id: id,
-                                progress: 100,
-                            },
-                        ))?;
+                        event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
+                            mod_id: id,
+                            progress: 100,
+                        }));
                         return Ok((file_path, file.download_url));
                     }
                     Ok(_) => log::warn!(
@@ -799,7 +802,7 @@ pub async fn get_file(
             event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
                 mod_id: id.clone(),
                 progress,
-            }))?;
+            }));
         }
         out.sync_all().await?;
         (hex::encode(sha1.finalize()), hex::encode(sha512.finalize()))
@@ -811,7 +814,7 @@ pub async fn get_file(
     event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
-    }))?;
+    }));
     Ok((file_path, file.download_url))
 }
 
@@ -860,7 +863,7 @@ pub fn install_local_file(
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload))?;
     match mod_type {
         ModType::Mod => {
-            let modpack = modpack.ok_or_else(|| anyhow!("modpackRequired"))?;
+            let modpack = modpack.ok_or(ErrorCode::ModpackRequired)?;
             put_in_pack(
                 &PackDir::open(mc_folder, &modpack)?,
                 &file,
@@ -871,7 +874,7 @@ pub fn install_local_file(
         ModType::ResourcePack | ModType::ShaderPack => {
             let folder = mc_folder.join(
                 crate::game_dir::content_subfolder(mod_type)
-                    .ok_or_else(|| anyhow!("unsupportedDownload"))?,
+                    .ok_or(ErrorCode::UnsupportedDownload)?,
             );
             std::fs::create_dir_all(&folder)?;
             copy_into_place(&file, &folder.join(file_name))?;
@@ -880,7 +883,7 @@ pub fn install_local_file(
         // through the single-file mod path (modpacks use the import flow; data
         // packs are per-world). The UI surfaces "open in web" for these instead.
         ModType::Modpack | ModType::DataPack | ModType::Unknown => {
-            return Err(anyhow!("unsupportedDownload"));
+            return Err(ErrorCode::UnsupportedDownload.into());
         }
     }
     log::info!("Installed mod {id} ({mod_type:?}) from {source:?}");
@@ -958,7 +961,7 @@ pub async fn install_remote_file(
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
     if !source.is_provider() {
-        return Err(anyhow!("unsupportedDownload"));
+        return Err(ErrorCode::UnsupportedDownload.into());
     }
     ensure_downloadable(&file)?;
     crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
@@ -1700,9 +1703,8 @@ mod tests {
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) -> Result<()> {
+        fn publish(&self, event: BackendEvent) {
             self.events.lock().unwrap().push(event);
-            Ok(())
         }
     }
 

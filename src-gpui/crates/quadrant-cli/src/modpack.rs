@@ -538,7 +538,7 @@ pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> R
     let code = deeplink::parse_share_code(code)
         .ok_or_else(|| anyhow!("expected a 7-digit share code or a {SHARE_URL}<code> link"))?;
     ctx.require_api_key()?;
-    let mut modpack = ctx.host.get_quadrant_share_modpack(code).await?;
+    let mut modpack = ctx.host.account().get_quadrant_share_modpack(&code).await?;
     if let Some(name) = name {
         modpack.name = valid_name(&name)?;
     }

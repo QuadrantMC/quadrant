@@ -100,7 +100,6 @@ mod tests {
         options.mc_folder = Some(dir.path().join("mc"));
         options.keyring_service_name = "quadrant-host-app-paths-test".into();
         let host = QuadrantHost::new(options).unwrap();
-        host.init_config().unwrap();
         let stamp = host.get_config_value("lastSettingsUpdated").unwrap();
 
         record(&host, Path::new("/opt/quadrant")).unwrap();

@@ -20,7 +20,6 @@ export const HOST_COMMANDS = [
   "get_default_minecraft_folder",
   "get_modpacks_folder",
   "open_modpacks_folder",
-  "init_config",
   "get_config_value",
   "set_config_value",
   "remove_config_value",

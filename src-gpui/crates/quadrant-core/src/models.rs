@@ -232,11 +232,6 @@ impl ModLoader {
             | Self::Unknown => None,
         }
     }
-
-    /// Returns the CurseForge mod loader identifier used by legacy call sites.
-    pub fn to_curseforge_id(&self) -> i64 {
-        self.curseforge_id().unwrap_or(0)
-    }
 }
 
 impl std::fmt::Display for ModLoader {
@@ -594,8 +589,6 @@ mod tests {
         ] {
             assert_eq!(loader.curseforge_id(), None, "{loader}");
         }
-        assert_eq!(ModLoader::Forge.to_curseforge_id(), 1);
-        assert_eq!(ModLoader::Unknown.to_curseforge_id(), 0);
     }
 
     #[test]

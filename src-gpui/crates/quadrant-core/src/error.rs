@@ -19,12 +19,16 @@ pub enum ErrorCode {
     Network,
     BadResponse,
     Checksum,
+    NoVersion,
+    UnsupportedDownload,
     UnsafeDownload,
     CurseforgeDisabled,
     ModpackMissing,
+    ModpackRequired,
     ModpackExists,
     InvalidModpackName,
     ModAlreadyRegistered,
+    ModMissing,
     ContentMissing,
     FileAccess,
     FileInUse,
@@ -38,6 +42,7 @@ pub enum ErrorCode {
     PrismLoaderVersionNotFound,
     CloudSyncNewer,
     UnreadableCloudModpack,
+    DataSharingRequired,
     UploadsUnavailable,
     UploadsNotEnabled,
     UploadBanned,
@@ -55,7 +60,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 44] = [
+    pub const ALL: [ErrorCode; 49] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -67,12 +72,16 @@ impl ErrorCode {
         Self::Network,
         Self::BadResponse,
         Self::Checksum,
+        Self::NoVersion,
+        Self::UnsupportedDownload,
         Self::UnsafeDownload,
         Self::CurseforgeDisabled,
         Self::ModpackMissing,
+        Self::ModpackRequired,
         Self::ModpackExists,
         Self::InvalidModpackName,
         Self::ModAlreadyRegistered,
+        Self::ModMissing,
         Self::ContentMissing,
         Self::FileAccess,
         Self::FileInUse,
@@ -86,6 +95,7 @@ impl ErrorCode {
         Self::PrismLoaderVersionNotFound,
         Self::CloudSyncNewer,
         Self::UnreadableCloudModpack,
+        Self::DataSharingRequired,
         Self::UploadsUnavailable,
         Self::UploadsNotEnabled,
         Self::UploadBanned,
@@ -115,12 +125,16 @@ impl ErrorCode {
             Self::Network => "errorNetwork",
             Self::BadResponse => "errorBadResponse",
             Self::Checksum => "errorChecksum",
+            Self::NoVersion => "noVersion",
+            Self::UnsupportedDownload => "unsupportedDownload",
             Self::UnsafeDownload => "errorUnsafeDownload",
             Self::CurseforgeDisabled => "errorCurseforgeDisabled",
             Self::ModpackMissing => "errorModpackMissing",
+            Self::ModpackRequired => "modpackRequired",
             Self::ModpackExists => "errorModpackExists",
             Self::InvalidModpackName => "errorInvalidModpackName",
             Self::ModAlreadyRegistered => "errorModAlreadyRegistered",
+            Self::ModMissing => "errorModMissing",
             Self::ContentMissing => "errorContentMissing",
             Self::FileAccess => "errorFileAccess",
             Self::FileInUse => "errorFileInUse",
@@ -134,6 +148,7 @@ impl ErrorCode {
             Self::PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
             Self::CloudSyncNewer => "errorCloudSyncNewer",
             Self::UnreadableCloudModpack => "errorUnreadableCloudModpack",
+            Self::DataSharingRequired => "enableDataSharing",
             Self::UploadsUnavailable => "errorUploadsUnavailable",
             Self::UploadsNotEnabled => "errorUploadsNotEnabled",
             Self::UploadBanned => "errorUploadBanned",
@@ -356,7 +371,7 @@ mod tests {
 
     #[test]
     fn unrecognised_errors_pass_through() {
-        let error = Err::<(), _>(anyhow!("noVersion"))
+        let error = Err::<(), _>(anyhow!("not a known failure"))
             .context("checking updates")
             .unwrap_err();
         assert_eq!(user_facing(error).to_string(), "checking updates");

@@ -45,9 +45,10 @@ pub trait SecretStore {
     fn delete_secret(&self, key: &str) -> Result<()>;
 }
 
-/// Publishes typed backend events to the host event system.
+/// Publishes typed backend events to the host event system. A host that can't
+/// deliver one logs it: work already done must not fail over a progress report.
 pub trait EventSink {
-    fn publish(&self, event: BackendEvent) -> Result<()>;
+    fn publish(&self, event: BackendEvent);
 }
 
 /// Shell and dialog affordances that remain host-owned.
@@ -55,15 +56,4 @@ pub trait Shell {
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_path(&self, path: &Path) -> Result<()>;
     fn choose_export_path(&self, suggested_name: &str) -> Result<Option<PathBuf>>;
-}
-
-/// Host-side user notification abstraction.
-pub trait Notifier {
-    fn notify(&self, title: &str, body: &str) -> Result<()>;
-}
-
-/// Mutable in-process host state that should not live in persisted settings.
-pub trait RuntimeState {
-    fn get_value(&self, key: &str) -> Result<Option<Value>>;
-    fn set_value(&self, key: &str, value: Value) -> Result<()>;
 }

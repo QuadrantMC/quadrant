@@ -72,10 +72,8 @@ Defines host-supplied interfaces:
 - `SecretStore`
 - `EventSink`
 - `Shell`
-- `Notifier`
-- `RuntimeState`
 
-Not every extracted service currently uses every trait. The trait set is intentionally broader so the host boundary is explicit.
+No service in the crate uses `Shell`. It is there for the Tauri app, and goes with it.
 
 ### `modpacks`
 
@@ -113,8 +111,7 @@ Submodules:
 
 Owns account and cloud features:
 
-- token storage contract helpers
-- OAuth token exchange and refresh
+- the client every account request goes through: tokens, the app's credentials, refresh and retry, and what a refusal is shown as
 - account info and notification state fetch
 - synced modpack APIs
 - share APIs
@@ -122,6 +119,7 @@ Owns account and cloud features:
 
 Submodules:
 
+- `client`
 - `id`
 - `quadrant_sync`
 - `quadrant_share`
