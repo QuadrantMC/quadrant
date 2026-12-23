@@ -8,7 +8,7 @@ use std::{
 use chrono::prelude::*;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use sha1::{Digest, Sha1};
+use sha2::Digest;
 use tokio::sync::Mutex;
 
 static CACHE_WRITE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
@@ -140,10 +140,7 @@ fn prune_cache(cache_dir: &Path, keep_alive_days: i64) -> Result<(), anyhow::Err
 /// Computes the SHA-1 hash of a file payload.
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_hash(file_bytes: &[u8]) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(file_bytes);
-    let hash = hasher.finalize();
-    hex::encode(hash)
+    hex::encode(sha1::Sha1::digest(file_bytes))
 }
 
 /// Lowercase hex SHA-512 of a payload, the `sha512` a modpack entry records.
