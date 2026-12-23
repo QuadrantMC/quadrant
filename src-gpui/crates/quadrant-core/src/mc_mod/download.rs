@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha512;
 use tokio::io::AsyncWriteExt;
 
-use super::http::provider_http_client;
+use super::http::{check_status, provider_http_client};
 use crate::{
     Result,
     error::{ErrorCode, is_temporary},
@@ -87,8 +87,7 @@ pub(crate) fn hash_file(path: &Path) -> std::io::Result<Hashes> {
 /// Streams `url` into the file `to` and calls `on_bytes` with how much has
 /// arrived. What may go away by itself is tried again from the start, so
 /// `on_bytes` can go back to a smaller number. A server that refuses the file
-/// is [`ErrorCode::DownloadRefused`]: these downloads use no account, so
-/// signing in wouldn't help.
+/// is [`ErrorCode::DownloadRefused`].
 pub(crate) async fn fetch(url: &str, to: &Path, mut on_bytes: impl FnMut(u64)) -> Result<Hashes> {
     for delay in RETRY_DELAYS {
         match fetch_once(url, to, &mut on_bytes).await {
@@ -103,16 +102,8 @@ pub(crate) async fn fetch(url: &str, to: &Path, mut on_bytes: impl FnMut(u64)) -
 }
 
 async fn fetch_once(url: &str, to: &Path, on_bytes: &mut impl FnMut(u64)) -> Result<Hashes> {
-    let response = provider_http_client()
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()
-        .map_err(|error| match error.status().map(|status| status.as_u16()) {
-            Some(401 | 403) => anyhow::Error::from(error).context(ErrorCode::DownloadRefused),
-            _ => error.into(),
-        })?;
-    let mut body = response.bytes_stream();
+    let response = provider_http_client().get(url).send().await?;
+    let mut body = check_status(response, ErrorCode::DownloadRefused)?.bytes_stream();
     let mut file = tokio::fs::File::create(to).await?;
     let mut hasher = Hasher::default();
     let mut received = 0;

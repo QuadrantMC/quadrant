@@ -122,8 +122,23 @@ impl Api {
             // The cache passes on only the text of a request that failed.
             reqwest_middleware::Error::Middleware(error) => error.context(ErrorCode::Network),
         })?;
-        Ok(response.error_for_status()?.json().await?)
+        Ok(check_status(response, ErrorCode::Server)?.json().await?)
     }
+}
+
+/// `response`, unless its status is an error. The providers don't know the
+/// user's account, so a request they refuse is `refused` and not
+/// [`ErrorCode::Forbidden`], whose text asks to sign in again.
+pub(crate) fn check_status(
+    response: reqwest::Response,
+    refused: ErrorCode,
+) -> Result<reqwest::Response> {
+    response.error_for_status().map_err(|error| {
+        match error.status().map(|status| status.as_u16()) {
+            Some(401 | 403) => anyhow::Error::from(error).context(refused),
+            _ => error.into(),
+        }
+    })
 }
 
 /// The elements of a provider's list that can be read, so an odd one costs

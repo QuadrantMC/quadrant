@@ -537,7 +537,7 @@ mod tests {
     async fn a_request_curseforge_refuses_is_an_error_and_not_an_answer() {
         for (status, body, expected) in [
             (404, "", "errorNotFound"),
-            (403, "", "errorForbidden"),
+            (403, "", "errorServer"),
             (503, r#"{"title":"Down for maintenance"}"#, "errorServer"),
         ] {
             let server = ProviderServer::start().await;
