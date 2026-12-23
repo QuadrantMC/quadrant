@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use gpui::{Pixels, Point, point, px};
 
 use super::{
@@ -8,9 +8,10 @@ use super::{
 };
 use crate::route::Route;
 
-/// Inside the first Search result card in a 1150px wide window with the
-/// filters open, on its description.
-const FIRST_RESULT: Point<Pixels> = point(px(560.), px(355.));
+/// Inside the second Search result card in a 1150px wide window with the
+/// filters open, on its description. That result is Modrinth's; the first is
+/// CurseForge's, where a mod that forbids downloads by other apps won't open.
+const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
 
 /// Frames from the page transitions: a page entering as it opens, part way
 /// in, and at rest; a pack's Details crossfading in over the list and back;
@@ -44,7 +45,13 @@ pub async fn transitions(stage: &Stage, camera: &Camera) -> Result<()> {
         })
         .await?;
 
-    let results = |stage: &Stage| stage.search(|page, _, cx| page.back(cx)).map(drop);
+    let results = |stage: &Stage| {
+        ensure!(
+            stage.search(|page, _, cx| page.back(cx))?,
+            "no install page was open"
+        );
+        Ok(())
+    };
     search_resource_packs(stage).await?;
     camera
         .take(stage, "motion/search-before-install.png")
@@ -63,7 +70,7 @@ pub async fn transitions(stage: &Stage, camera: &Camera) -> Result<()> {
         .timeline(
             stage,
             "motion/hero-open",
-            |stage| stage.press(FIRST_RESULT, 2),
+            |stage| stage.press(SECOND_RESULT, 2),
             &[30, 80, 160, 250, 400, 900],
         )
         .await?;
