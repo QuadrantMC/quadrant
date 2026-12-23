@@ -1,8 +1,7 @@
 //! The desktop app's tray (`lib.rs`, "Initializing tray..."): closing the
-//! window hides it and Quadrant-Native keeps running, its background work
-//! included, until the tray's Quit. A left click on the icon brings the
-//! window back; its menu offers "Show/Hide" and "Quit", as the desktop app's
-//! does.
+//! window hides it and Quadrant keeps running, its background work included,
+//! until the tray's Quit. A left click on the icon brings the window back;
+//! its menu offers "Show/Hide" and "Quit", as the desktop app's does.
 //!
 //! The window comes back as it was, pages and all. Windows and macOS can hide
 //! it themselves; on Linux [`crate::platform::hideable`] does. Without a tray
