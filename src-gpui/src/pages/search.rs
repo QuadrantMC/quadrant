@@ -25,9 +25,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::{
-        GlobalSearchModsArgs, Mod, ModType, Provider, SearchCategory, get_versions, search_mods,
-    },
+    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, get_versions},
     models::{LocalModpack, ModLoader},
 };
 use serde_json::{Value, json};
@@ -1713,13 +1711,11 @@ fn result_columns(panel_width: Pixels) -> usize {
 /// Runs the requests side by side, answering in request order. A failed
 /// provider contributes an empty list so a further page still lines up;
 /// only all failing is an error.
-async fn search_all(
-    requests: Vec<(Provider, GlobalSearchModsArgs)>,
-) -> anyhow::Result<Vec<Vec<Mod>>> {
+async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> anyhow::Result<Vec<Vec<Mod>>> {
     let answers = futures::future::join_all(
         requests
             .into_iter()
-            .map(async |(provider, args)| (provider, search_mods(args).await)),
+            .map(async |(provider, query)| (provider, provider.search(query).await)),
     )
     .await;
     let mut lists = Vec::with_capacity(answers.len());

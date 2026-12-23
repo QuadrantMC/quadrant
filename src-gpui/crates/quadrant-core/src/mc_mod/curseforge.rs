@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    IdentifiedMod, Mod, ModType, Provider, SearchCategory, SearchModsArgs, UniversalModFile,
+    IdentifiedMod, Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, UniversalModFile,
     UnknownJar, check_provider_id,
 };
 use crate::mc_mod::http::{Api, List};
@@ -231,69 +231,51 @@ pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
     Ok(mods.into_iter().map(Mod::from).collect())
 }
 
-pub(super) async fn search(args: SearchModsArgs) -> Result<Vec<Mod>> {
-    let mod_type = ModType::from(args.mod_type.clone());
-
-    let (sort_field, sort_order) = match args.sort_by.as_str() {
-        "downloads" => ("6", "desc"), // TotalDownloads
-        "updated" => ("3", "desc"),   // LastUpdated
-        "name" => ("4", "asc"),       // Name
-        _ => ("2", "desc"),           // Popularity (relevance default)
+pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
+    let mod_type = query.mod_type;
+    let (sort_field, sort_order) = match query.sort {
+        SortBy::Downloads => ("6", "desc"), // TotalDownloads
+        SortBy::Updated => ("3", "desc"),   // LastUpdated
+        SortBy::Name => ("4", "asc"),       // Name
+        SortBy::Relevance => ("2", "desc"), // Popularity
     };
 
-    let mut query = vec![
+    let mut params = vec![
         ("gameId", MINECRAFT_ID.to_string()),
-        ("searchFilter", args.query.clone()),
+        ("searchFilter", query.text),
         ("sortField", sort_field.to_string()),
         ("sortOrder", sort_order.to_string()),
         ("classId", mod_type.curseforge_id().to_string()),
         // Zero-based pagination offset. CurseForge caps `index + pageSize` at
         // 10000, and `pageSize` itself at 50.
-        ("index", args.offset.to_string()),
+        ("index", query.offset.to_string()),
         ("pageSize", "50".to_string()),
     ];
-
-    let has_concrete_game_version = !args.game_version.is_empty() && args.game_version != "any";
-
-    if has_concrete_game_version {
-        let mut game_version = args.game_version.clone();
-        // Resource packs, shaders and data packs are indexed on CurseForge by
-        // the major.minor version only.
-        if mod_type != ModType::Mod && mod_type != ModType::Modpack {
-            let trimmed_version = game_version.split('.').collect::<Vec<&str>>();
-            if trimmed_version.len() >= 2 {
-                game_version = format!("{}.{}", trimmed_version[0], trimmed_version[1]);
+    if let Some(version) = query.minecraft_version {
+        if matches!(mod_type, ModType::Mod | ModType::Modpack) {
+            params.push(("gameVersion", version));
+            let loader = query.mod_loader.filter(|it| *it != ModLoader::Unknown);
+            if let Some(loader) = loader {
+                let Some(id) = loader.curseforge_id() else {
+                    return Ok(Vec::new());
+                };
+                params.push(("modLoaderType", id.to_string()));
             }
-        }
-        query.push(("gameVersion", game_version));
-    }
-
-    if has_concrete_game_version && (mod_type == ModType::Mod || mod_type == ModType::Modpack) {
-        let mod_loader_type = ModLoader::from(args.mod_loader.clone());
-        if mod_loader_type != ModLoader::Unknown {
-            let Some(curseforge_id) = mod_loader_type.curseforge_id() else {
-                return Ok(Vec::new());
-            };
-            query.push(("modLoaderType", curseforge_id.to_string()));
+        } else {
+            // Resource packs, shaders and data packs are indexed on CurseForge
+            // by the major.minor version only.
+            let version: Vec<&str> = version.split('.').take(2).collect();
+            params.push(("gameVersion", version.join(".")));
         }
     }
-
-    if !args.categories.is_empty() {
-        let ids = args
-            .categories
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(",");
-        query.push(("categoryIds", format!("[{ids}]")));
+    if !query.categories.is_empty() {
+        params.push(("categoryIds", format!("[{}]", query.categories.join(","))));
     }
-    // CurseForge search exposes no open-source facet; that filter is
-    // Modrinth-only and the frontend restricts the source set accordingly.
 
-    let found: Answer<List<Project>> = API.get("/v1/mods/search", &query).await?;
+    let found: Answer<List<Project>> = API.get("/v1/mods/search", &params).await?;
     let mods = found.data.into_iter().map(|project| {
         let mut found = Mod::from(project);
-        found.autoinstallable = args.filter_on && found.downloadable;
+        found.autoinstallable = query.installable && found.downloadable;
         found
     });
     Ok(mods.collect())
@@ -491,17 +473,17 @@ mod tests {
     use httpmock::prelude::*;
     use tempfile::tempdir;
 
-    fn curseforge_search_args(query: &str) -> SearchModsArgs {
-        SearchModsArgs {
-            query: query.to_string(),
-            mod_type: "mod".to_string(),
-            filter_on: false,
-            game_version: String::new(),
-            mod_loader: String::new(),
+    fn search_for(text: &str) -> SearchQuery {
+        SearchQuery {
+            text: text.to_string(),
+            mod_type: ModType::Mod,
+            minecraft_version: None,
+            mod_loader: None,
             categories: Vec::new(),
             open_source: false,
-            sort_by: "relevance".to_string(),
+            sort: SortBy::Relevance,
             offset: 0,
+            installable: false,
         }
     }
 
@@ -542,7 +524,7 @@ mod tests {
             shown(project("42").await),
             shown(owners("42").await),
             shown(dependencies("42").await),
-            shown(search(curseforge_search_args("jei")).await),
+            shown(search(search_for("jei")).await),
             shown(categories(ModType::Mod).await),
             shown(latest(None).await),
             shown(latest(Some("1")).await),
@@ -599,9 +581,12 @@ mod tests {
             ]}));
         });
 
-        let mut args = curseforge_search_args("odd");
-        args.filter_on = true;
-        let mods = super::search(args).await.unwrap();
+        let mods = search(SearchQuery {
+            installable: true,
+            ..search_for("odd")
+        })
+        .await
+        .unwrap();
         let ids: Vec<_> = mods.iter().map(|found| found.id.as_str()).collect();
         assert_eq!(ids, ["6", "7"]);
         assert_eq!(mods[0].url, "https://curseforge.com/minecraft/mc-mods/bare");
@@ -874,14 +859,16 @@ mod tests {
             }));
         });
 
-        let mut args = curseforge_search_args("jei");
-        args.game_version = "1.20.1".to_string();
-        args.mod_loader = "Forge".to_string();
-        args.categories = vec!["423".to_string(), "5191".to_string()];
-        args.sort_by = "updated".to_string();
-        args.offset = 50;
-
-        let mods = super::search(args).await.unwrap();
+        let mods = super::search(SearchQuery {
+            minecraft_version: Some("1.20.1".to_string()),
+            mod_loader: Some(ModLoader::Forge),
+            categories: vec!["423".to_string(), "5191".to_string()],
+            sort: SortBy::Updated,
+            offset: 50,
+            ..search_for("jei")
+        })
+        .await
+        .unwrap();
         search.assert();
 
         assert_eq!(mods.len(), 1);
@@ -903,7 +890,7 @@ mod tests {
                 .body("search backend exploded");
         });
 
-        search(curseforge_search_args("broken")).await.unwrap_err();
+        search(search_for("broken")).await.unwrap_err();
     }
 
     #[tokio::test]

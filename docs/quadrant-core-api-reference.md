@@ -342,8 +342,7 @@ Operational notes:
 - `Mod`
 - `MinecraftVersion`
 - `UniversalModFile`
-- `GlobalSearchModsArgs`
-- `SearchModsArgs`
+- `SearchQuery`, `SortBy`
 - `GetModArgs`
 - `IdentifiedMod`
 
@@ -354,7 +353,6 @@ Type note:
 ### General operations
 
 - `get_versions()`
-- `search_mods(args)`
 - `check_mod_updates(mod_to_update, minecraft_version, mod_loader, installed, show_unupgradeable_mods)`
 - `install_mod(install_roots, settings, event_sink, ...)`
 - `install_remote_file(install_roots, event_sink, ...)`
@@ -370,7 +368,7 @@ Install note:
 Modrinth or CurseForge. `ModSource::provider()` gives the one to ask about an entry, or the `ErrorCode` that says why there is none: `UnsupportedDownload` for a link or an upload, `CurseforgeDisabled` in a build without the `curseforge` feature. `ModSource::site()` names the provider whose page the entry is on even when this build can't ask it.
 
 - `available()`, `is_available()`, `label()`, `supports(loader)`
-- `search(args)`
+- `search(query)`
 - `categories(mod_type)`
 - `project(args)`
 - `owners(id)`
@@ -493,7 +491,7 @@ Important type:
 
 ### Install a mod
 
-1. `mc_mod::search_mods`
+1. `mc_mod::Provider::search`
 2. `mc_mod::Provider::project`, for the details
 3. `mc_mod::install_mod`
 4. forward `BackendEvent::ModDownloadProgress` and `BackendEvent::ModInstallProgress`

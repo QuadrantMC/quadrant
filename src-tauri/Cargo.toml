@@ -16,6 +16,7 @@ anyhow = "1.0.104"
 dirs = "7.0.0"
 log = "0.4.35"
 open = "5.4.5"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2.12.5", features = ["tray-icon", "config-json5"] }
 tauri-build = { version = "2.7.4", features = [] }
@@ -65,6 +66,7 @@ quadrant-core = { path = "../src-gpui/crates/quadrant-core" }
 quadrant-host = { path = "../src-gpui/crates/quadrant-host", features = ["single-instance"] }
 
 tauri-plugin-opener = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 dirs = { workspace = true }

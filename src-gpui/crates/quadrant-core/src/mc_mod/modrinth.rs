@@ -12,7 +12,7 @@ use crate::{
 
 use super::http::{Api, List};
 use super::{
-    IdentifiedMod, InstalledMod, Mod, ModType, Provider, SearchCategory, SearchModsArgs,
+    IdentifiedMod, InstalledMod, Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy,
     UniversalModFile, UnknownJar, check_provider_id,
 };
 
@@ -111,62 +111,49 @@ impl Project {
     }
 }
 
-pub(super) async fn search(args: SearchModsArgs) -> Result<Vec<Mod>> {
-    let mod_type = ModType::from(args.mod_type.clone());
+pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
+    let mod_type = query.mod_type;
 
     // Facet groups are AND-ed together; identifiers within a single group are
     // OR-ed. `project_type` scopes the content type, loader/version/open-source
     // each constrain further, and the selected categories form one OR group.
-    let mut facet_groups: Vec<String> = vec![format!("[\"project_type:{mod_type}\"]")];
-
-    if !args.game_version.is_empty() && args.game_version != "any" {
-        facet_groups.push(format!("[\"versions:{}\"]", args.game_version));
+    let mut facets = vec![vec![format!("project_type:{mod_type}")]];
+    if let Some(version) = query.minecraft_version {
+        facets.push(vec![format!("versions:{version}")]);
+    }
+    if let Some(loader) = query.mod_loader.and_then(|loader| loader.modrinth_slug()) {
+        facets.push(vec![format!("categories:{loader}")]);
+    }
+    if !query.categories.is_empty() {
+        let categories = query.categories.iter();
+        facets.push(categories.map(|id| format!("categories:{id}")).collect());
+    }
+    if query.open_source {
+        facets.push(vec!["open_source:true".to_string()]);
     }
 
-    let loader = ModLoader::from(args.mod_loader.clone());
-    if loader != ModLoader::Unknown
-        && let Some(loader_slug) = loader.modrinth_slug()
-    {
-        facet_groups.push(format!("[\"categories:{loader_slug}\"]"));
-    }
-
-    if !args.categories.is_empty() {
-        let inner = args
-            .categories
-            .iter()
-            .map(|category| format!("\"categories:{category}\""))
-            .collect::<Vec<_>>()
-            .join(",");
-        facet_groups.push(format!("[{inner}]"));
-    }
-
-    if args.open_source {
-        facet_groups.push("[\"open_source:true\"]".to_string());
-    }
-
-    let facets_param = format!("[{}]", facet_groups.join(","));
-
-    let index = match args.sort_by.as_str() {
-        "downloads" => "downloads",
-        "updated" => "updated",
-        _ => "relevance",
+    let index = match query.sort {
+        SortBy::Downloads => "downloads",
+        SortBy::Updated => "updated",
+        // It can't sort by name.
+        SortBy::Relevance | SortBy::Name => "relevance",
     };
 
     #[derive(Deserialize)]
     struct Found {
         hits: List<Project>,
     }
-    let query = [
-        ("query", args.query),
+    let params = [
+        ("query", query.text),
         ("limit", "100".to_string()),
-        ("offset", args.offset.to_string()),
+        ("offset", query.offset.to_string()),
         ("index", index.to_string()),
-        ("facets", facets_param),
+        ("facets", serde_json::to_string(&facets)?),
     ];
-    let found: Found = API.get("/v2/search", &query).await?;
+    let found: Found = API.get("/v2/search", &params).await?;
     let mods = found.hits.into_iter().map(|hit| Mod {
         version: String::new(),
-        autoinstallable: args.filter_on,
+        autoinstallable: query.installable,
         ..hit.into_mod(mod_type)
     });
     Ok(mods.collect())
@@ -408,17 +395,17 @@ mod tests {
     use httpmock::prelude::*;
     use tempfile::tempdir;
 
-    fn modrinth_search_args(query: &str) -> SearchModsArgs {
-        SearchModsArgs {
-            query: query.to_string(),
-            mod_type: "mod".to_string(),
-            filter_on: false,
-            game_version: String::new(),
-            mod_loader: String::new(),
+    fn search_for(text: &str) -> SearchQuery {
+        SearchQuery {
+            text: text.to_string(),
+            mod_type: ModType::Mod,
+            minecraft_version: None,
+            mod_loader: None,
             categories: Vec::new(),
             open_source: false,
-            sort_by: "relevance".to_string(),
+            sort: SortBy::Relevance,
             offset: 0,
+            installable: false,
         }
     }
 
@@ -476,7 +463,7 @@ mod tests {
             shown(project("sodium").await),
             shown(owners("sodium").await),
             shown(dependencies("sodium").await),
-            shown(search(modrinth_search_args("sodium")).await),
+            shown(search(search_for("sodium")).await),
             shown(categories(ModType::Mod).await),
             shown(crate::mc_mod::get_versions().await.map(|_| ())),
             shown(latest.await),
@@ -519,7 +506,7 @@ mod tests {
             ]}));
         });
 
-        let mods = search(modrinth_search_args("odd")).await.unwrap();
+        let mods = search(search_for("odd")).await.unwrap();
         let names: Vec<_> = mods.iter().map(|found| found.name.as_str()).collect();
         assert_eq!(names, ["Bare", "Odd"]);
         assert_eq!(mods[0].url, "https://modrinth.com/mod/bare");
@@ -703,15 +690,17 @@ mod tests {
             }));
         });
 
-        let mut args = modrinth_search_args("sodium");
-        args.game_version = "1.20.1".to_string();
-        args.mod_loader = "Fabric".to_string();
-        args.categories = vec!["optimization".to_string(), "utility".to_string()];
-        args.open_source = true;
-        args.sort_by = "downloads".to_string();
-        args.offset = 20;
-
-        let mods = super::search(args).await.unwrap();
+        let mods = super::search(SearchQuery {
+            minecraft_version: Some("1.20.1".to_string()),
+            mod_loader: Some(ModLoader::Fabric),
+            categories: vec!["optimization".to_string(), "utility".to_string()],
+            open_source: true,
+            sort: SortBy::Downloads,
+            offset: 20,
+            ..search_for("sodium")
+        })
+        .await
+        .unwrap();
         search.assert();
 
         assert_eq!(mods.len(), 1);
@@ -735,7 +724,7 @@ mod tests {
             then.status(500).body("search backend exploded");
         });
 
-        let error = search(modrinth_search_args("broken")).await.unwrap_err();
+        let error = search(search_for("broken")).await.unwrap_err();
         assert!(error.to_string().contains("500"));
     }
 
@@ -750,7 +739,7 @@ mod tests {
                 .body("{not-json");
         });
 
-        search(modrinth_search_args("malformed")).await.unwrap_err();
+        search(search_for("malformed")).await.unwrap_err();
     }
 
     #[tokio::test]

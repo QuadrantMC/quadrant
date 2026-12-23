@@ -42,14 +42,6 @@ pub fn pack_type(raw: &str) -> Result<ModType, String> {
     }
 }
 
-/// The spelling the desktop frontend sends a content type in.
-pub fn type_wire_name(mod_type: ModType) -> String {
-    serde_json::to_value(mod_type)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_default()
-}
-
 /// The lowercase name a person types for a source.
 pub fn source_name(source: &ModSource) -> &'static str {
     match source {

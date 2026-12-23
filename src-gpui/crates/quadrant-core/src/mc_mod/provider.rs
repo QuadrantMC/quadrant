@@ -1,9 +1,6 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{
-    GetModArgs, Mod, ModType, SearchCategory, SearchModsArgs, UniversalModFile, curseforge,
-    modrinth,
-};
+use super::{GetModArgs, Mod, ModType, SearchCategory, UniversalModFile, curseforge, modrinth};
 use crate::{
     Result,
     error::ErrorCode,
@@ -14,6 +11,34 @@ use crate::{
 pub enum Provider {
     CurseForge,
     Modrinth,
+}
+
+/// What to look for.
+#[derive(Clone, Debug)]
+pub struct SearchQuery {
+    pub text: String,
+    pub mod_type: ModType,
+    pub minecraft_version: Option<String>,
+    pub mod_loader: Option<ModLoader>,
+    /// Ids of the provider's own categories. A result is in at least one.
+    pub categories: Vec<String>,
+    /// Only open-source projects. CurseForge can't tell and ignores it.
+    pub open_source: bool,
+    pub sort: SortBy,
+    /// How many results to skip.
+    pub offset: u32,
+    /// Whether what is found fits the modpack it would go into, so a card can
+    /// offer to install it at once.
+    pub installable: bool,
+}
+
+/// The order a provider ranks its results in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortBy {
+    Relevance,
+    Downloads,
+    Name,
+    Updated,
 }
 
 impl From<Provider> for ModSource {
@@ -77,10 +102,11 @@ impl Provider {
         }
     }
 
-    pub async fn search(self, args: SearchModsArgs) -> Result<Vec<Mod>> {
+    /// A page of results.
+    pub async fn search(self, query: SearchQuery) -> Result<Vec<Mod>> {
         match self {
-            Self::CurseForge => curseforge::search(args).await,
-            Self::Modrinth => modrinth::search(args).await,
+            Self::CurseForge => curseforge::search(query).await,
+            Self::Modrinth => modrinth::search(query).await,
         }
     }
 

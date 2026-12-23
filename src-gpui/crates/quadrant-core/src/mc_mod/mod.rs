@@ -29,7 +29,7 @@ mod modrinth;
 mod provider;
 
 pub(crate) use jar::is_jar;
-pub use provider::Provider;
+pub use provider::{Provider, SearchQuery, SortBy};
 
 /// Broad category of downloadable Minecraft content.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy)]
@@ -197,71 +197,12 @@ impl UniversalModFile {
     }
 }
 
-/// Cross-provider search input used by the host API surface.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GlobalSearchModsArgs {
-    /// Source provider to query.
-    pub source: ModSource,
-    /// Free-text search query.
-    pub query: String,
-    /// Requested content type.
-    pub mod_type: String,
-    /// Whether results should be treated as auto-installable into the current
-    /// modpack context (mirrors the "match current modpack" toggle).
-    #[serde(default)]
-    pub filter_on: bool,
-    /// Explicit Minecraft version to filter on. Empty or `"any"` disables it.
-    #[serde(default)]
-    pub game_version: String,
-    /// Explicit mod loader to filter on. Empty/`Unknown` disables it.
-    #[serde(default)]
-    pub mod_loader: String,
-    /// Provider-specific category identifiers (CurseForge numeric ids as
-    /// strings, or Modrinth tag slugs). Matched as OR.
-    #[serde(default)]
-    pub categories: Vec<String>,
-    /// Restrict to open-source projects (Modrinth only).
-    #[serde(default)]
-    pub open_source: bool,
-    /// Sort key: `relevance` | `downloads` | `name` | `updated`.
-    #[serde(default)]
-    pub sort_by: String,
-    /// Zero-based offset into the provider's result set, for pagination /
-    /// "search further". `0` returns the first page.
-    #[serde(default)]
-    pub offset: u32,
-}
-
-/// Provider-local search input.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct SearchModsArgs {
-    /// Free-text search query.
-    pub query: String,
-    /// Requested content type.
-    pub mod_type: String,
-    /// Whether results should be treated as auto-installable.
-    pub filter_on: bool,
-    /// Explicit Minecraft version to filter on. Empty or `"any"` disables it.
-    pub game_version: String,
-    /// Explicit mod loader to filter on. Empty/`Unknown` disables it.
-    pub mod_loader: String,
-    /// Provider-specific category identifiers, matched as OR.
-    pub categories: Vec<String>,
-    /// Restrict to open-source projects (Modrinth only).
-    pub open_source: bool,
-    /// Sort key: `relevance` | `downloads` | `name` | `updated`.
-    pub sort_by: String,
-    /// Zero-based offset into the provider's result set, for pagination.
-    pub offset: u32,
-}
-
 /// A selectable search facet exposed by a provider (category, resolution,
 /// feature, or performance tag).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchCategory {
-    /// Provider-specific identifier passed back in `SearchModsArgs::categories`
+    /// Provider-specific identifier passed back in [`SearchQuery::categories`]
     /// (CurseForge numeric id as a string, or Modrinth tag slug).
     pub id: String,
     /// Human-readable display label.
@@ -396,28 +337,6 @@ pub async fn check_mod_updates(
     }
 
     Ok(Some(new_mod))
-}
-
-/// Searches mods from the requested provider and sorts them by download count.
-pub async fn search_mods(args: GlobalSearchModsArgs) -> Result<Vec<Mod>> {
-    let search_args = SearchModsArgs {
-        query: args.query,
-        mod_type: args.mod_type,
-        filter_on: args.filter_on,
-        game_version: args.game_version,
-        mod_loader: args.mod_loader,
-        categories: args.categories,
-        open_source: args.open_source,
-        sort_by: args.sort_by,
-        offset: args.offset,
-    };
-
-    // Final ordering is applied client-side across the merged provider results,
-    // so no server-side re-sort is imposed here.
-    match args.source.provider() {
-        Ok(provider) => provider.search(search_args).await,
-        Err(_) => Ok(Vec::new()),
-    }
 }
 
 /// Fetches full mod metadata from the upstream provider to enrich an `InstalledMod`

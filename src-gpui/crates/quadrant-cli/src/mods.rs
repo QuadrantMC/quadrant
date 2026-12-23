@@ -3,7 +3,7 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{self, GetModArgs, GlobalSearchModsArgs, Mod, ModType, Provider},
+    mc_mod::{self, GetModArgs, Mod, ModType, Provider, SearchQuery},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
 };
 use serde::Serialize;
@@ -259,8 +259,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     let version = search
         .version
         .or_else(|| target.as_ref().map(|modpack| modpack.version.clone()))
-        .filter(|version| version != "any")
-        .unwrap_or_default();
+        .filter(|version| version != "any" && !version.is_empty());
     let loader = search
         .loader
         .or_else(|| target.as_ref().map(|modpack| modpack.mod_loader))
@@ -292,23 +291,28 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     }
 
     // Results only count as auto-installable into a modpack they match.
-    let filter_on = target.as_ref().is_some_and(|modpack| {
-        version == modpack.version && (!is_mod || loader == Some(modpack.mod_loader))
+    let installable = target.as_ref().is_some_and(|modpack| {
+        version.as_ref() == Some(&modpack.version)
+            && (!is_mod || loader == Some(modpack.mod_loader))
     });
-    let query = search.query.unwrap_or_default().trim().to_lowercase();
-    let requests = providers.into_iter().map(|provider| {
-        mc_mod::search_mods(GlobalSearchModsArgs {
-            source: provider.source,
-            query: query.clone(),
-            mod_type: args::type_wire_name(search.mod_type),
-            filter_on,
-            game_version: version.clone(),
-            mod_loader: loader.map(|loader| loader.to_string()).unwrap_or_default(),
-            categories: provider.categories,
+    let text = search.query.unwrap_or_default().trim().to_lowercase();
+    let requests = providers.into_iter().map(async |planned| {
+        // A build without CurseForge finds nothing there.
+        let Ok(provider) = planned.source.provider() else {
+            return Ok(Vec::new());
+        };
+        let query = SearchQuery {
+            text: text.clone(),
+            mod_type: search.mod_type,
+            minecraft_version: version.clone(),
+            mod_loader: loader,
+            categories: planned.categories,
             open_source: search.open_source,
-            sort_by: search.sort.as_str().to_string(),
+            sort: search.sort.into(),
             offset: search.offset,
-        })
+            installable,
+        };
+        provider.search(query).await
     });
 
     let mut lists = Vec::new();
