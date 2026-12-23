@@ -15,6 +15,7 @@ mod content;
 mod events;
 mod keyring;
 mod modpacks;
+mod mods;
 mod pack_pushes;
 mod pack_updates;
 mod prism;
@@ -33,26 +34,12 @@ use quadrant_core::{
         KEYRING_SERVICE,
         client::{AccountClient, AppCredentials},
         id::{Notification, NotificationCursor, NotificationWsFrame},
-        mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
         quadrant_settings_sync::SettingsPull,
-        quadrant_share::QuadrantShareSubmissionResponse,
-        quadrant_sync::CloudLink,
     },
     content::ContentLocation,
     error::is_signed_out,
     events::HostEvent,
-    mc_mod::{
-        IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, get_user_agent,
-        identify_modpack, install_mod, install_remote_file,
-    },
-    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
-    modpacks::{
-        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
-        delete_mod, delete_modpack, export_modpack_to, get_modpacks, install_modpack,
-        install_synced_modpack, register_mod, replaced_by_install, set_modpack_sync_date,
-        update_modpack,
-    },
-    pack_dir::PackDir,
+    mc_mod::{ModType, get_user_agent},
     ports::{EventSink, SettingsStore},
     prism::{PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},
@@ -77,7 +64,6 @@ use config_store::ConfigStore;
 use content::InstalledContent;
 use events::Events;
 use keyring::Account;
-use modpacks::require_modpack;
 use pack_pushes::PackPushes;
 use pack_updates::{PackUpdates, is_update};
 use prism::PrismLauncher;
@@ -324,24 +310,10 @@ impl QuadrantHost {
         Ok(self.get_minecraft_folder()?.join("modpacks"))
     }
 
-    pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
-        get_modpacks(&self.get_minecraft_folder()?, hide_free).await
-    }
-
-    /// Records the file hashes older manifests lack. Hosts run it in the
-    /// background at every launch; see [`backfill_mod_hashes`].
-    pub async fn backfill_mod_hashes(&self) -> Result<usize> {
-        backfill_mod_hashes(&self.get_minecraft_folder()?).await
-    }
-
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
         quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
-    }
-
-    pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
-        apply_modpack(&self.get_minecraft_folder()?, &name)
     }
 
     /// Lists Prism instances, or nothing when the feature is off or Prism is
@@ -413,218 +385,6 @@ impl QuadrantHost {
         self.inner.content.delete(location, mod_type, &file_names)
     }
 
-    pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
-        self.inner.pushes.push_change(&modpack_name).await;
-        Ok(())
-    }
-
-    pub async fn update_modpack(
-        &self,
-        modpack_source: String,
-        name: Option<String>,
-        version: Option<String>,
-        mod_loader: Option<ModLoader>,
-    ) -> Result<()> {
-        let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
-        update_modpack(
-            &self.get_minecraft_folder()?,
-            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
-            &modpack_source,
-            PackChange {
-                name,
-                version,
-                mod_loader,
-            },
-        )?;
-        self.inner.pushes.push_change(&modpack).await;
-        Ok(())
-    }
-
-    pub async fn create_modpack(
-        &self,
-        name: String,
-        version: String,
-        mod_loader: ModLoader,
-    ) -> Result<()> {
-        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
-    }
-
-    pub async fn delete_modpack(&self, name: String) -> Result<()> {
-        delete_modpack(
-            &self.get_minecraft_folder()?,
-            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
-            &name,
-        )
-    }
-
-    pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
-        register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
-        self.inner.pushes.push_change(&modpack).await;
-        Ok(())
-    }
-
-    pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
-        install_modpack(
-            &self.get_minecraft_folder()?,
-            mod_config,
-            &self.inner.config_store,
-            &self.inner.events,
-        )
-        .await
-    }
-
-    /// Installs a cloud pack and links it to its cloud copy, as one change.
-    pub async fn install_synced_modpack(
-        &self,
-        mod_config: InstalledModpack,
-        link: &CloudLink,
-    ) -> Result<()> {
-        install_synced_modpack(
-            &self.get_minecraft_folder()?,
-            mod_config,
-            link,
-            &self.inner.config_store,
-            &self.inner.events,
-        )
-        .await
-    }
-
-    /// See [`replaced_by_install`].
-    pub fn replaced_by_install(&self, name: &str, cloud_id: Option<&str>) -> Result<Replaced> {
-        replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
-    }
-
-    /// Applies an empty pack for Minecraft `version`, so that no mods are.
-    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
-        // Made anew every time, so one that got mods or is for an old version
-        // still clears the mods folder. There is none the first time.
-        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
-        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
-            .await?;
-        self.frontend_apply_modpack(FREE_MODPACK.to_string())
-    }
-
-    pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
-        let mc_folder = self.get_minecraft_folder()?;
-        let event_sink = self.inner.events.clone();
-        tokio::task::spawn_blocking(move || {
-            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
-        })
-        .await?
-    }
-
-    pub fn set_modpack_sync_date(
-        &self,
-        time: u64,
-        modpack: String,
-        modpack_id: Option<String>,
-    ) -> Result<()> {
-        set_modpack_sync_date(
-            &self.get_minecraft_folder()?,
-            time,
-            &modpack,
-            modpack_id.as_deref(),
-        )
-    }
-
-    pub async fn check_mod_updates(
-        &self,
-        mod_to_update: Mod,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        modpack_name: String,
-    ) -> Result<Option<Mod>> {
-        let manifest = PackDir::open(&self.get_minecraft_folder()?, &modpack_name)?.manifest()?;
-        let installed = manifest
-            .iter()
-            .flat_map(|manifest| &manifest.mods)
-            .find(|mod_| mod_.id == mod_to_update.id);
-        let show_unupgradeable_mods = self.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
-
-        check_mod_updates(
-            mod_to_update,
-            minecraft_version,
-            mod_loader,
-            installed,
-            show_unupgradeable_mods,
-        )
-        .await
-    }
-
-    pub async fn install_mod(
-        &self,
-        id: String,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        source: ModSource,
-        modpack: Option<String>,
-        mod_type: ModType,
-        file_id: Option<String>,
-        content_location: Option<String>,
-    ) -> Result<()> {
-        let install_roots = self.inner.content.install_roots(
-            mod_type,
-            modpack.as_deref(),
-            content_location.as_deref(),
-        )?;
-        install_mod(
-            &install_roots,
-            &self.inner.config_store,
-            &self.inner.events,
-            id,
-            minecraft_version,
-            mod_loader,
-            source,
-            modpack.clone(),
-            mod_type,
-            file_id,
-        )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.inner.pushes.push_change(&modpack).await;
-        }
-        Ok(())
-    }
-
-    pub async fn install_remote_file(
-        &self,
-        file: UniversalModFile,
-        mod_type: ModType,
-        modpack: Option<String>,
-        source: ModSource,
-        id: String,
-    ) -> Result<()> {
-        let install_roots = self
-            .inner
-            .content
-            .install_roots(mod_type, modpack.as_deref(), None)?;
-        install_remote_file(
-            &install_roots,
-            &self.inner.events,
-            file,
-            mod_type,
-            modpack.clone(),
-            source,
-            id,
-        )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.inner.pushes.push_change(&modpack).await;
-        }
-        Ok(())
-    }
-
-    pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
-        identify_modpack(
-            &self.get_minecraft_folder()?,
-            modpack,
-            self.setting(&settings::CURSEFORGE)?,
-            self.setting(&settings::MODRINTH)?,
-        )
-        .await
-    }
-
     /// Signs out: asks the server to end the session, then deletes the local
     /// tokens. A server that can't be reached or refuses doesn't keep the user
     /// signed in here.
@@ -686,14 +446,6 @@ impl QuadrantHost {
         Ok(())
     }
 
-    pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
-        self.inner.pushes.push(&modpack, overwrite).await
-    }
-
-    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
-        self.inner.pushes.delete(&modpack_id).await
-    }
-
     pub async fn answer_invite(
         &self,
         modpack_id: String,
@@ -702,74 +454,6 @@ impl QuadrantHost {
     ) -> Result<()> {
         self.account().answer_invite(&modpack_id, answer).await?;
         self.read_notification(notification_id).await
-    }
-
-    pub async fn share_modpack(
-        &self,
-        modpack_name: String,
-    ) -> Result<QuadrantShareSubmissionResponse> {
-        let modpack = require_modpack(&self.inner.config_store, &modpack_name).await?;
-        modpack.ensure_manifest_readable()?;
-        self.share_modpack_raw(modpack.into()).await
-    }
-
-    pub async fn share_modpack_raw(
-        &self,
-        mut mod_config: InstalledModpack,
-    ) -> Result<QuadrantShareSubmissionResponse> {
-        // Renderer-built configs (e.g. the Sync tab) omit the manifest metadata,
-        // which serde otherwise defaults to a V1 config.
-        mod_config.mod_config_version = "2".to_string();
-        mod_config.quadrant_version = quadrant_core::models::quadrant_version();
-        let response = self
-            .account()
-            .share_modpack_raw(&self.inner.config_store, &mod_config)
-            .await?;
-        self.publish(HostEvent::ModpackShared(response.clone()));
-        if let Err(error) = self.send_telemetry().await {
-            log::warn!("Share succeeded but follow-up telemetry failed: {error}");
-        }
-        Ok(response)
-    }
-
-    /// The pack's unknown jars, with what blocks their upload and the provider
-    /// projects that publish them.
-    pub async fn list_unknown_mods(&self, modpack: String) -> Result<UnknownModFiles> {
-        list_unknown_mods(
-            &self.get_minecraft_folder()?,
-            &modpack,
-            self.setting(&settings::CURSEFORGE)?,
-            self.setting(&settings::MODRINTH)?,
-        )
-        .await
-    }
-
-    pub async fn upload_unknown_mod(
-        &self,
-        modpack: String,
-        file_name: String,
-        reference_existing: bool,
-    ) -> Result<UploadOutcome> {
-        let outcome = self
-            .account()
-            .upload_unknown_mod(
-                &self.get_minecraft_folder()?,
-                &modpack,
-                &file_name,
-                reference_existing,
-            )
-            .await?;
-        match outcome {
-            UploadOutcome::Uploaded { .. }
-            | UploadOutcome::AlreadyOwned { .. }
-            | UploadOutcome::ReferencedExisting { .. } => {
-                self.inner.pushes.push_change(&modpack).await
-            }
-            UploadOutcome::ExistingCopyAvailable { .. }
-            | UploadOutcome::Refused { .. }
-            | UploadOutcome::AlreadyInPack { .. } => {}
-        }
-        Ok(outcome)
     }
 
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {

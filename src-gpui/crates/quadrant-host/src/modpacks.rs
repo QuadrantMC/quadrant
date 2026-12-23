@@ -1,8 +1,180 @@
-//! The modpacks in the Minecraft folder.
+//! What the host does with whole modpacks: the ones in the Minecraft folder,
+//! their copies in the cloud and the links that share them.
 
-use quadrant_core::{Result, error::ErrorCode, models::LocalModpack, modpacks::get_modpack};
+use std::path::PathBuf;
 
-use crate::config_store::ConfigStore;
+use quadrant_core::{
+    Result,
+    account::{quadrant_share::QuadrantShareSubmissionResponse, quadrant_sync::CloudLink},
+    error::ErrorCode,
+    events::HostEvent,
+    models::{InstalledModpack, LocalModpack, ModLoader},
+    modpacks::{
+        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
+        delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
+        install_synced_modpack, replaced_by_install, set_modpack_sync_date, update_modpack,
+    },
+    ports::EventSink as _,
+};
+
+use crate::{QuadrantHost, config_store::ConfigStore};
+
+impl QuadrantHost {
+    pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
+        get_modpacks(&self.get_minecraft_folder()?, hide_free).await
+    }
+
+    pub async fn create_modpack(
+        &self,
+        name: String,
+        version: String,
+        mod_loader: ModLoader,
+    ) -> Result<()> {
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
+    }
+
+    pub async fn update_modpack(
+        &self,
+        modpack_source: String,
+        name: Option<String>,
+        version: Option<String>,
+        mod_loader: Option<ModLoader>,
+    ) -> Result<()> {
+        let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
+        update_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            &modpack_source,
+            PackChange {
+                name,
+                version,
+                mod_loader,
+            },
+        )?;
+        self.inner.pushes.push_change(&modpack).await;
+        Ok(())
+    }
+
+    pub async fn delete_modpack(&self, name: String) -> Result<()> {
+        delete_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            &name,
+        )
+    }
+
+    pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
+        install_modpack(
+            &self.get_minecraft_folder()?,
+            mod_config,
+            &self.inner.config_store,
+            &self.inner.events,
+        )
+        .await
+    }
+
+    /// Installs a cloud pack and links it to its cloud copy, as one change.
+    pub async fn install_synced_modpack(
+        &self,
+        mod_config: InstalledModpack,
+        link: &CloudLink,
+    ) -> Result<()> {
+        install_synced_modpack(
+            &self.get_minecraft_folder()?,
+            mod_config,
+            link,
+            &self.inner.config_store,
+            &self.inner.events,
+        )
+        .await
+    }
+
+    /// See [`replaced_by_install`].
+    pub fn replaced_by_install(&self, name: &str, cloud_id: Option<&str>) -> Result<Replaced> {
+        replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
+    }
+
+    pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
+        apply_modpack(&self.get_minecraft_folder()?, &name)
+    }
+
+    /// Applies an empty pack for Minecraft `version`, so that no mods are.
+    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
+        // Made anew every time, so one that got mods or is for an old version
+        // still clears the mods folder. There is none the first time.
+        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
+            .await?;
+        self.frontend_apply_modpack(FREE_MODPACK.to_string())
+    }
+
+    pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
+        let mc_folder = self.get_minecraft_folder()?;
+        let event_sink = self.inner.events.clone();
+        tokio::task::spawn_blocking(move || {
+            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
+        })
+        .await?
+    }
+
+    /// Records the file hashes older manifests lack. Hosts run it in the
+    /// background at every launch; see [`backfill_mod_hashes`].
+    pub async fn backfill_mod_hashes(&self) -> Result<usize> {
+        backfill_mod_hashes(&self.get_minecraft_folder()?).await
+    }
+
+    pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
+        self.inner.pushes.push(&modpack, overwrite).await
+    }
+
+    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
+        self.inner.pushes.delete(&modpack_id).await
+    }
+
+    pub fn set_modpack_sync_date(
+        &self,
+        time: u64,
+        modpack: String,
+        modpack_id: Option<String>,
+    ) -> Result<()> {
+        set_modpack_sync_date(
+            &self.get_minecraft_folder()?,
+            time,
+            &modpack,
+            modpack_id.as_deref(),
+        )
+    }
+
+    pub async fn share_modpack(
+        &self,
+        modpack_name: String,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        let modpack = require_modpack(&self.inner.config_store, &modpack_name).await?;
+        modpack.ensure_manifest_readable()?;
+        self.share_modpack_raw(modpack.into()).await
+    }
+
+    pub async fn share_modpack_raw(
+        &self,
+        mut mod_config: InstalledModpack,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        // Renderer-built configs (e.g. the Sync tab) omit the manifest metadata,
+        // which serde otherwise defaults to a V1 config.
+        mod_config.mod_config_version = "2".to_string();
+        mod_config.quadrant_version = quadrant_core::models::quadrant_version();
+        let response = self
+            .account()
+            .share_modpack_raw(&self.inner.config_store, &mod_config)
+            .await?;
+        self.inner
+            .events
+            .publish(HostEvent::ModpackShared(response.clone()));
+        if let Err(error) = self.send_telemetry().await {
+            log::warn!("Share succeeded but follow-up telemetry failed: {error}");
+        }
+        Ok(response)
+    }
+}
 
 /// The named modpack as the listing shows it, or `ModpackMissing`.
 pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<LocalModpack> {
