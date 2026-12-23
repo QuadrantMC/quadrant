@@ -1,6 +1,6 @@
 //! The Apply page: local modpacks, after `ApplyPage` in the desktop app.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
@@ -31,6 +31,7 @@ use crate::{
     events,
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
+    local_packs::{LocalPacks, Watch},
     mod_catalog::ModCatalog,
     motion,
     pages::{
@@ -54,13 +55,12 @@ mod details;
 mod preview;
 mod prism;
 mod review;
-pub(super) mod watch;
 
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
 
 /// The scratch modpack "Clear" swaps in so no mods are applied.
-const FREE_MODPACK: &str = "free";
+pub const FREE_MODPACK: &str = "free";
 
 /// Strips characters invalid in modpack folder names, matching
 /// `ModpackEditDialog.tsx`.
@@ -164,7 +164,7 @@ pub enum Op {
     ShareRaw(Box<InstalledModpack>),
     /// Pushes a modpack to Quadrant Sync; `overwrite` replaces a newer cloud copy.
     Sync {
-        modpack: Box<LocalModpack>,
+        modpack: Arc<LocalModpack>,
         overwrite: bool,
     },
     /// Downloads a pack from Quadrant Sync or Quadrant Share.
@@ -236,7 +236,9 @@ impl Op {
                     shared.code
                 )));
             }
-            Op::Sync { modpack, overwrite } => host.sync_modpack(*modpack, overwrite).await?,
+            Op::Sync { modpack, overwrite } => {
+                host.sync_modpack((*modpack).clone(), overwrite).await?
+            }
             Op::Install { modpack, sync } => {
                 let name = modpack.name.clone();
                 host.install_modpack(*modpack).await?;
@@ -367,7 +369,7 @@ fn sync_account(account: Option<&AccountInfo>) -> Option<AccountInfo> {
 }
 
 /// The applied pack first, then the most recently synced, then by name.
-pub fn sort_modpacks(mut modpacks: Vec<LocalModpack>) -> Vec<LocalModpack> {
+pub fn sort_modpacks(mut modpacks: Vec<Arc<LocalModpack>>) -> Vec<Arc<LocalModpack>> {
     modpacks.sort_by(|a, b| {
         b.is_applied
             .cmp(&a.is_applied)
@@ -375,14 +377,6 @@ pub fn sort_modpacks(mut modpacks: Vec<LocalModpack>) -> Vec<LocalModpack> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     modpacks
-}
-
-/// A digest of a listing, which changes whenever anything shown would.
-pub(super) fn digest(modpacks: &[LocalModpack]) -> anyhow::Result<u64> {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(modpacks)?.hash(&mut hasher);
-    Ok(hasher.finish())
 }
 
 /// "1.21.1 | Fabric | 3 Mod(s)", plus the local sync date once there is one.
@@ -465,20 +459,16 @@ enum View {
 
 pub struct ModpacksPage {
     view: View,
-    modpacks: Loadable<Vec<LocalModpack>>,
+    packs: Entity<LocalPacks>,
+    /// The modpacks as the list orders them, made with `rows`.
+    modpacks: Vec<Arc<LocalModpack>>,
     /// Minecraft release versions, newest first.
     versions: Loadable<Vec<SharedString>>,
     /// Changes in flight, none sharing a lane.
     running: Vec<Op>,
     search: Entity<InputState>,
-    /// The newest listing request; replacing it drops a stale one's answer.
-    listing: Reload,
-    /// The digest of the listing `modpacks` holds, to tell a fresh answer
-    /// from a repeat.
-    listed: Option<u64>,
-    /// Apply.tsx's watch on the Minecraft folder and `modpacks/`, while the
-    /// page is shown.
-    folders: Option<Task<()>>,
+    /// Held while the page is shown.
+    watch: Option<Watch>,
     session: Entity<Session>,
     /// The signed-in account, when it has Quadrant Sync. Without one, every
     /// Sync control is hidden rather than disabled.
@@ -497,7 +487,7 @@ pub struct ModpacksPage {
     /// How far the running download is, from the host's progress events.
     install_progress: Option<f64>,
     /// A sync the cloud refused for being older, waiting for the dialog.
-    sync_conflict: Option<LocalModpack>,
+    sync_conflict: Option<Arc<LocalModpack>>,
     prism: Entity<prism::PrismMenus>,
     _search_changed: Subscription,
     /// The view the last change of view left, fading out under the new one
@@ -518,6 +508,7 @@ pub struct ModpacksPage {
     shared_frame: Option<(gpui::Pixels, f32)>,
     _session_changed: Subscription,
     _prism_changed: Subscription,
+    _packs_changed: Subscription,
     /// The list view, virtualized: only the cards on screen are drawn.
     list: HintedList,
     /// What the list's items are, as of the last frame.
@@ -584,15 +575,19 @@ impl ModpacksPage {
         let prism = cx.new(prism::PrismMenus::new);
         let prism_changed =
             cx.subscribe(&prism, |this, _, _: &prism::Changed, cx| this.refresh(cx));
+        let packs = LocalPacks::global(cx);
+        let packs_changed = cx.observe(&packs, |this, _, cx| {
+            this.rows_stale = true;
+            cx.notify();
+        });
         let mut page = Self {
             view: View::List,
-            modpacks: Loadable::Idle,
+            packs,
+            modpacks: Vec::new(),
             versions: Loadable::Idle,
             running: Vec::new(),
             search,
-            listing: Reload::default(),
-            listed: None,
-            folders: None,
+            watch: Some(LocalPacks::watch(cx)),
             session,
             account: None,
             synced: Loadable::Idle,
@@ -613,11 +608,10 @@ impl ModpacksPage {
             _search_changed: search_changed,
             _session_changed: session_changed,
             _prism_changed: prism_changed,
+            _packs_changed: packs_changed,
             list: HintedList::new(CARD_HINT),
             rows: Vec::new(),
         };
-        page.refresh(cx);
-        page.folders = Some(watch::folders(cx, Self::folder_changed));
         page.load_versions(cx);
         page.load_synced(cx);
         page
@@ -678,95 +672,29 @@ impl ModpacksPage {
         }
     }
 
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Reads the modpacks and their Prism Launcher instances again.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        self.list_modpacks(cx);
+        LocalPacks::changed(cx);
     }
 
-    /// Reads the modpacks again. A loaded list stays on screen while it
-    /// reloads, so acting on a card doesn't blank the page, and an answer
-    /// that matches it changes nothing and draws nothing.
-    fn list_modpacks(&mut self, cx: &mut Context<Self>) {
-        let shown = matches!(self.modpacks, Loadable::Ready(_));
-        self.modpacks.reload();
-        let task = Backend::global(cx).run(cx, |host| async move {
-            let modpacks = sort_modpacks(host.get_modpacks(true).await?);
-            let digest = digest(&modpacks)?;
-            Ok((modpacks, digest))
-        });
-        self.listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let digest = result.as_ref().ok().map(|(_, digest)| *digest);
-                let unchanged = digest.is_some()
-                    && digest == this.listed
-                    && matches!(this.modpacks, Loadable::Ready(_));
-                log::debug!(
-                    "Modpack listing {}",
-                    if unchanged { "unchanged" } else { "changed" }
-                );
-                if !unchanged {
-                    this.listed = digest;
-                    this.modpacks = Loadable::from_result(result.map(|(modpacks, _)| modpacks));
-                    this.rows_stale = true;
-                    this.refresh_details(cx);
-                    cx.notify();
-                }
-                if this.listing.landed() {
-                    this.refresh(cx);
-                }
-            });
-        }));
-        if !shown {
-            cx.notify();
-        }
-    }
-
-    /// Something changed in the Minecraft folder or under `modpacks/`.
-    fn folder_changed(&mut self, cx: &mut Context<Self>) {
-        if self.listing.ask() {
-            self.list_modpacks(cx);
-        }
-    }
-
-    /// Lists the modpacks, their Prism Launcher instances and the Sync packs
-    /// again as the page is shown again, and watches the folders while it
-    /// is.
+    /// Lists the Prism Launcher instances and the Sync packs again as the
+    /// page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
-        if self.listing.ask() {
-            self.refresh(cx);
-        }
+        self.watch = Some(LocalPacks::watch(cx));
+        self.prism.update(cx, |prism, cx| prism.refresh(cx));
         if self.synced_listing.ask() {
             self.load_synced(cx);
         }
-        self.folders = Some(watch::folders(cx, Self::folder_changed));
     }
 
-    /// Once the page is hidden it stops watching the folders, and an open
-    /// pack's upload panel closes.
+    /// Once the page is hidden the folders needn't be watched for it, and an
+    /// open pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
-        self.folders = None;
+        self.watch = None;
         self.reviewing += 1;
         if let View::Details { view, .. } = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
-        }
-    }
-
-    /// The listed local pack called `name`.
-    pub fn modpack(&self, name: &str) -> Option<LocalModpack> {
-        match &self.modpacks {
-            Loadable::Ready(modpacks) => modpacks.iter().find(|each| each.name == name).cloned(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        }
-    }
-
-    /// Hands an open Details view its pack's re-read manifest.
-    fn refresh_details(&mut self, cx: &mut Context<Self>) {
-        let View::Details { view, .. } = &self.view else {
-            return;
-        };
-        if let Some(modpack) = self.modpack(&view.read(cx).modpack().name) {
-            view.update(cx, |view, cx| view.set_modpack(modpack, cx));
         }
     }
 
@@ -862,7 +790,7 @@ impl ModpacksPage {
                             modpack,
                             overwrite: false,
                         } if is_cloud_sync_conflict(&error) => {
-                            this.sync_conflict = Some(*modpack);
+                            this.sync_conflict = Some(modpack);
                         }
                         Op::ResolveShare(_) => {
                             log::warn!("Quadrant Share lookup failed: {}", describe(error));
@@ -948,7 +876,7 @@ impl ModpacksPage {
     /// The desktop app's `ModpackEditDialog` on an existing modpack.
     pub fn open_update_dialog(
         &mut self,
-        modpack: LocalModpack,
+        modpack: Arc<LocalModpack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -958,7 +886,7 @@ impl ModpacksPage {
     /// Creates a modpack, or updates `editing` when there is one.
     fn open_form(
         &mut self,
-        editing: Option<LocalModpack>,
+        editing: Option<Arc<LocalModpack>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1017,7 +945,7 @@ impl ModpacksPage {
                 SelectState::new(loaders.to_vec(), loader, window, cx)
             }),
         };
-        let original = editing.map(|modpack| modpack.name);
+        let original = editing.map(|modpack| modpack.name.clone());
         let is_create = original.is_none();
         let saving = cx.new(|_| false);
         let (title, name_label) = if is_create {
@@ -1161,7 +1089,6 @@ impl ModpacksPage {
         {
             let events = cx.subscribe(view, |this, _, event, cx| {
                 if matches!(event, ModpackViewEvent::Changed) {
-                    this.refresh(cx);
                     this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
                 }
             });
@@ -1212,11 +1139,11 @@ impl ModpacksPage {
         }
     }
 
-    pub fn open_details(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
+    pub fn open_details(&mut self, modpack: Arc<LocalModpack>, cx: &mut Context<Self>) {
         let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
             ModpackViewEvent::Back => this.show(View::List, cx),
-            ModpackViewEvent::Changed => this.refresh(cx),
+            ModpackViewEvent::Changed => {}
         });
         self.show(
             View::Details {
@@ -1285,7 +1212,7 @@ impl ModpacksPage {
     fn render_card(
         &self,
         index: usize,
-        modpack: &LocalModpack,
+        modpack: &Arc<LocalModpack>,
         synced: Option<(&SyncedModpack, &cloud::CloudManifest)>,
         account: Option<&AccountInfo>,
         cx: &mut Context<Self>,
@@ -1319,7 +1246,7 @@ impl ModpacksPage {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.run(
                     Op::Sync {
-                        modpack: Box::new(modpack.clone()),
+                        modpack: modpack.clone(),
                         overwrite: false,
                     },
                     cx,
@@ -1475,14 +1402,14 @@ impl ModpacksPage {
         let mut rows = vec![ListRow::Toolbar];
         rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
         rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
-        if let Loadable::Ready(modpacks) = &self.modpacks {
+        if let Loadable::Ready(_) = self.packs.read(cx).packs() {
             let synced = self.synced_slice();
-            let cards = cloud::merge_modpacks(modpacks, synced, &query)
+            let cards = cloud::merge_modpacks(&self.modpacks, synced, &query)
                 .into_iter()
                 .enumerate()
                 .map(|(index, row)| ListRow::Card {
                     index,
-                    local: row.local.map(|local| place_in(modpacks, local)),
+                    local: row.local.map(|local| place_in(&self.modpacks, local)),
                     synced: row.synced.map(|cloud| place_in(synced, cloud)),
                 });
             rows.extend(cards);
@@ -1507,6 +1434,7 @@ impl ModpacksPage {
             return;
         }
         let rows = if std::mem::take(&mut self.rows_stale) {
+            self.modpacks = sort_modpacks(self.packs.read(cx).listed().cloned().collect());
             self.list_rows(cx)
         } else {
             self.rows.clone()
@@ -1550,9 +1478,6 @@ impl ModpacksPage {
                 local,
                 synced,
             } => {
-                let Loadable::Ready(modpacks) = &self.modpacks else {
-                    return div().into_any_element();
-                };
                 let account = self.account.as_ref();
                 let synced = match (&self.synced, synced) {
                     (Loadable::Ready(list), Some(place)) => Some(list.get(place)),
@@ -1560,7 +1485,7 @@ impl ModpacksPage {
                 };
                 let card = match (local, synced, account) {
                     (Some(local), synced, account) => self
-                        .render_card(index, &modpacks[local], synced, account, cx)
+                        .render_card(index, &self.modpacks[local], synced, account, cx)
                         .into_any_element(),
                     (None, Some((synced, pack)), Some(account)) => self
                         .render_cloud_card(index, synced, pack, account, cx)
@@ -1580,7 +1505,7 @@ impl ModpacksPage {
 
     /// The list's one item while it loads, failed or found nothing.
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
-        match &self.modpacks {
+        match self.packs.read(cx).packs() {
             Loadable::Idle | Loadable::Loading => {
                 status_row(widgets::circular_progress("progress").into_any_element())
             }
@@ -1758,12 +1683,16 @@ mod tests {
 
     #[test]
     fn applied_first_then_recently_synced_then_by_name() {
-        let sorted = sort_modpacks(vec![
-            modpack("beta", false, 0),
-            modpack("Alpha", false, 0),
-            modpack("synced", false, 5),
-            modpack("applied", true, 0),
-        ]);
+        let sorted = sort_modpacks(
+            [
+                modpack("beta", false, 0),
+                modpack("Alpha", false, 0),
+                modpack("synced", false, 5),
+                modpack("applied", true, 0),
+            ]
+            .map(Arc::new)
+            .to_vec(),
+        );
         let names: Vec<_> = sorted.iter().map(|modpack| modpack.name.as_str()).collect();
         assert_eq!(names, ["applied", "synced", "Alpha", "beta"]);
     }

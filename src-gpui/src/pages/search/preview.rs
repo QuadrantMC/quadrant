@@ -34,12 +34,12 @@ impl SearchPage {
     /// `progress` percent, or no install with `None`. Nothing is installed.
     pub fn preview_installing(&mut self, progress: Option<i32>, cx: &mut Context<Self>) {
         self.installs.clear();
-        let target = self.target_modpack();
+        let target = self.target_modpack(cx);
         if let (Some(progress), Loadable::Ready(results)) = (progress, &self.results)
             && let Some(first) = results
                 .shown
                 .iter()
-                .find(|item| super::installed_in(item, target).is_none())
+                .find(|item| super::installed_in(item, target.as_deref()).is_none())
         {
             self.installs.insert(first.id.clone(), Some(progress));
         }

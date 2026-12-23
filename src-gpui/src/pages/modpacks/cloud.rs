@@ -2,7 +2,7 @@
 //! `mergeModpacks`, `syncDates`, `SyncedModpack`, `CloudMembersPanel` and the
 //! share code banner. All of it needs a signed-in Quadrant ID.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
@@ -40,7 +40,7 @@ pub const SHARE_URL: &str = "https://usequadrant.dev/modpack/";
 /// One row of the list: a local modpack, its Quadrant Sync record, or both.
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
-    pub local: Option<&'a LocalModpack>,
+    pub local: Option<&'a Arc<LocalModpack>>,
     pub synced: Option<&'a SyncedModpack>,
 }
 
@@ -63,7 +63,7 @@ fn pairs_with(local: &LocalModpack, synced: &SyncedModpack) -> bool {
 /// installed, newest sync first. Pairing comes before the search, so a search
 /// for a cloud name still finds its renamed local copy.
 pub fn merge_modpacks<'a>(
-    local: &'a [LocalModpack],
+    local: &'a [Arc<LocalModpack>],
     synced: &'a [SyncedModpack],
     query: &str,
 ) -> Vec<Row<'a>> {
@@ -698,7 +698,7 @@ impl ModpacksPage {
     /// The desktop app's question when the cloud copy is newer than this one.
     pub fn confirm_sync_anyway(
         &mut self,
-        modpack: LocalModpack,
+        modpack: Arc<LocalModpack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -708,7 +708,7 @@ impl ModpacksPage {
             dialog::text(text),
             move |_, cx| {
                 let op = Op::Sync {
-                    modpack: Box::new(modpack),
+                    modpack,
                     overwrite: true,
                 };
                 page.update(cx, |page, cx| page.run(op, cx));
@@ -764,8 +764,8 @@ mod tests {
         models::{InstalledMod, ModLoader, ModSource, SyncInfo},
     };
 
-    fn local(name: &str, id: Option<&str>) -> LocalModpack {
-        LocalModpack {
+    fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
+        Arc::new(LocalModpack {
             name: name.into(),
             version: "1.21.1".into(),
             mod_loader: ModLoader::Fabric,
@@ -775,7 +775,7 @@ mod tests {
             last_synced: 0,
             modpack_id: id.map(Into::into),
             manifest_error: None,
-        }
+        })
     }
 
     fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {

@@ -16,6 +16,7 @@ mod events;
 mod harness;
 mod i18n;
 mod loadable;
+mod local_packs;
 mod mod_catalog;
 mod motion;
 mod notifications;

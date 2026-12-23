@@ -596,7 +596,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
-    use crate::test_app;
+    use crate::{local_packs::LocalPacks, test_app};
 
     #[gpui::test]
     fn ctrl_f_focuses_the_open_pages_search(cx: &mut TestAppContext) {
@@ -651,7 +651,7 @@ mod tests {
                     unreachable!();
                 };
                 page.update(cx, |page, cx| {
-                    let alpha = page.modpack("Alpha");
+                    let alpha = LocalPacks::global(cx).read(cx).named("Alpha").cloned();
                     alpha.map(|alpha| page.open_details(alpha, cx)).is_some()
                 })
             })

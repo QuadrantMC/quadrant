@@ -5,7 +5,7 @@
 //! card shows what the manifest records until Modrinth or CurseForge answers
 //! for it through the [`ModCatalog`].
 
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use chrono::{Local, TimeZone as _};
 use futures::{StreamExt as _, stream};
@@ -37,6 +37,7 @@ use crate::{
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
     loadable::Loadable,
+    local_packs::LocalPacks,
     mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
     motion::{self, CardEntrance},
     pages::{
@@ -498,7 +499,7 @@ pub fn header_row(
 /// Asks about [`CONCURRENCY`] mods at a time, in the cards' order.
 async fn check_updates(
     host: QuadrantHost,
-    modpack: LocalModpack,
+    modpack: Arc<LocalModpack>,
     cards: Vec<Mod>,
 ) -> anyhow::Result<Vec<Mod>> {
     let checks: Vec<_> = stream::iter(cards)
@@ -527,7 +528,7 @@ async fn check_updates(
 
 /// Looks each found file up, [`CONCURRENCY`] at a time, and groups the
 /// proposals by file in the order they were found.
-async fn identify(host: QuadrantHost, modpack: LocalModpack) -> anyhow::Result<Vec<Unknown>> {
+async fn identify(host: QuadrantHost, modpack: Arc<LocalModpack>) -> anyhow::Result<Vec<Unknown>> {
     let found = host.identify_modpack(modpack.name.clone()).await?;
     let lookups: Vec<_> = stream::iter(found)
         .map(|found| {
@@ -581,16 +582,19 @@ async fn identify(host: QuadrantHost, modpack: LocalModpack) -> anyhow::Result<V
 pub enum ModpackViewEvent {
     /// The back button was pressed.
     Back,
-    /// A change to the modpack finished; its manifest should be re-read.
+    /// A change to the modpack finished.
     Changed,
 }
 
 pub struct ModpackView {
-    modpack: LocalModpack,
+    modpack: Arc<LocalModpack>,
     /// Shows a way back, for a Details view.
     back: bool,
     /// The manifest's mods as cards, most downloaded first.
     cards: Vec<Mod>,
+    /// The manifest changed since `cards` were made. The next frame makes
+    /// them again, so a view that isn't shown costs nothing.
+    cards_stale: bool,
     mode: Mode,
     updates: Loadable<Vec<Mod>>,
     unknowns: Loadable<Vec<Unknown>>,
@@ -617,9 +621,6 @@ pub struct ModpackView {
     /// Filter input for searching mods in this pack; created on first render
     /// since `InputState` needs a `Window`.
     search: Option<Entity<InputState>>,
-    /// Set when `set_modpack` receives a different pack name so the input
-    /// clears on the next render.
-    clear_search: bool,
     _search_changed: Option<Subscription>,
     _prefs_changed: Option<Subscription>,
     catalog: Entity<ModCatalog>,
@@ -630,12 +631,14 @@ pub struct ModpackView {
     /// The upload panel, kept once opened so uploads it runs report back.
     uploads: Option<(Entity<UnknownModUploads>, Subscription)>,
     _progress: Task<()>,
+    _packs_changed: Subscription,
 }
 
 impl EventEmitter<ModpackViewEvent> for ModpackView {}
 
 impl ModpackView {
-    pub fn new(modpack: LocalModpack, back: bool, cx: &mut Context<Self>) -> Self {
+    /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
+    pub fn new(modpack: Arc<LocalModpack>, back: bool, cx: &mut Context<Self>) -> Self {
         let catalog = ModCatalog::global(cx);
         let catalog_changed = cx.observe(&catalog, |this: &mut Self, _, cx| {
             this.merged = None;
@@ -651,13 +654,21 @@ impl ModpackView {
         });
         let session = Session::global(cx);
         let session_changed = cx.observe(&session, |_, _, cx| cx.notify());
-        let cards = installed_cards(&modpack);
-        let keys = catalog_keys(&cards);
-        catalog.update(cx, |catalog, cx| catalog.want(keys, cx));
-        Self {
+        let packs = LocalPacks::global(cx);
+        let packs_changed = cx.observe(&packs, |this: &mut Self, packs, cx| {
+            if let Some(modpack) = packs.read(cx).named(&this.modpack.name)
+                && !Arc::ptr_eq(modpack, &this.modpack)
+            {
+                this.modpack = modpack.clone();
+                this.cards_stale = true;
+                cx.notify();
+            }
+        });
+        let mut view = Self {
             modpack,
             back,
-            cards,
+            cards: Vec::new(),
+            cards_stale: true,
             mode: Mode::Mods,
             updates: Loadable::Idle,
             unknowns: Loadable::Idle,
@@ -672,7 +683,6 @@ impl ModpackView {
             entrance: CardEntrance::Pending,
             card_frame: None,
             search: None,
-            clear_search: false,
             _search_changed: None,
             _prefs_changed: None,
             catalog,
@@ -681,7 +691,10 @@ impl ModpackView {
             _session_changed: session_changed,
             uploads: None,
             _progress: progress,
-        }
+            _packs_changed: packs_changed,
+        };
+        view.deal_cards(cx);
+        view
     }
 
     /// Creates the search input once a `Window` is available, subscribing to
@@ -708,12 +721,6 @@ impl ModpackView {
             self.search = Some(search);
             self._search_changed = Some(changed);
             self._prefs_changed = Some(prefs);
-        }
-        if self.clear_search {
-            self.clear_search = false;
-            if let Some(search) = &self.search {
-                search.update(cx, |input, cx| input.set_value(String::new(), window, cx));
-            }
         }
     }
 
@@ -746,22 +753,16 @@ impl ModpackView {
         cx.notify();
     }
 
-    /// Shows the re-read manifest of the same modpack.
-    pub fn set_modpack(&mut self, modpack: LocalModpack, cx: &mut Context<Self>) {
-        if self.modpack.name != modpack.name {
-            self.clear_search = true;
-            self.uploads = None;
-            if self.mode == Mode::Uploads {
-                self.mode = Mode::Mods;
-            }
+    /// Makes the cards again if the manifest changed.
+    fn deal_cards(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.cards_stale) {
+            return;
         }
-        self.cards = installed_cards(&modpack);
+        self.cards = installed_cards(&self.modpack);
         self.merged = None;
-        self.modpack = modpack;
         let keys = catalog_keys(&self.cards);
         self.catalog
             .update(cx, |catalog, cx| catalog.want(keys, cx));
-        cx.notify();
     }
 
     /// Goes back to the list and drops the check of the mode it leaves.
@@ -775,6 +776,7 @@ impl ModpackView {
     /// The Update button: checks every mod, or goes back to the list.
     pub fn toggle_updates(&mut self, cx: &mut Context<Self>) {
         self.close_uploads(cx);
+        self.deal_cards(cx);
         if self.mode == Mode::Updates {
             self.show_mods(cx);
             return;
@@ -848,6 +850,7 @@ impl ModpackView {
                 let name = self.modpack.name.clone();
                 let panel = cx.new(|cx| UnknownModUploads::new(name, cx));
                 let changed = cx.subscribe(&panel, |_, _, _: &PackChanged, cx| {
+                    LocalPacks::changed(cx);
                     cx.emit(ModpackViewEvent::Changed);
                 });
                 self.uploads = Some((panel, changed));
@@ -904,6 +907,7 @@ impl ModpackView {
                     }
                     Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                 }
+                LocalPacks::changed(cx);
                 cx.emit(ModpackViewEvent::Changed);
                 cx.notify();
             });
@@ -1333,6 +1337,7 @@ fn spinner() -> AnyElement {
 impl Render for ModpackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_search(window, cx);
+        self.deal_cards(cx);
         let width = window.viewport_size().width;
         self.row_heights.next_frame(width);
         self.card_frame = self.entrance.frame(window);
@@ -1458,7 +1463,7 @@ mod tests {
                     "1.21.1",
                     quadrant_core::models::ModLoader::Fabric,
                 );
-                ModpackView::new(modpack, false, cx)
+                ModpackView::new(Arc::new(modpack), false, cx)
             });
             view.update(&mut cx, |view, cx| {
                 toggle(view, cx);

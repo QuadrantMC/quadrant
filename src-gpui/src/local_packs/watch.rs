@@ -1,7 +1,7 @@
 //! `Apply.tsx`'s watch: the Minecraft folder itself (the `mods` link flips
 //! on apply) and the `modpacks` tree, where installs and sync dates land
 //! several levels deep. Changes are gathered for 50ms, as Tauri's watch
-//! debounces them, before the page hears of them.
+//! debounces them, before anyone hears of them.
 
 use std::{path::Path, time::Duration};
 
@@ -15,14 +15,14 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use crate::backend::Backend;
 
 /// Tauri's `delayMs: 50`.
-const DEBOUNCE: Duration = Duration::from_millis(50);
+pub(super) const DEBOUNCE: Duration = Duration::from_millis(50);
 
-/// How often a page re-reads when the folder can't be watched (an inotify
+/// How often the modpacks are read again when the folder can't be watched (an inotify
 /// limit, a network drive, an unresolved folder).
 const POLL: Duration = Duration::from_secs(30);
 
 /// Watches the Minecraft folder for as long as the returned task is kept,
-/// and calls `changed` on the view after each burst of changes. When the
+/// and calls `changed` after each burst of changes. When the
 /// folder can't be watched it calls `changed` every [`POLL`] instead.
 pub fn folders<T: 'static>(
     cx: &mut Context<T>,
