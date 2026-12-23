@@ -494,9 +494,8 @@ pub async fn run(launch: Launch) {
             }
 
             log::info!("Updating Minecraft versions...");
-            let version_host = host.clone();
             let _task = tokio::task::spawn(async move {
-                let _res = version_host.get_versions().await;
+                let _res = quadrant_core::mc_mod::get_versions().await;
                 match _res {
                     Ok(_) => {}
                     Err(e) => {

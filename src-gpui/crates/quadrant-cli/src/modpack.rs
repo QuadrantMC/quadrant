@@ -5,7 +5,7 @@ use clap::Subcommand;
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{GetModArgs, Mod},
+    mc_mod::{GetModArgs, Mod, get_versions},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, modpack_path},
     modpacks::review_incoming_mods,
 };
@@ -15,7 +15,6 @@ use serde::Serialize;
 use crate::{
     Ctx, args, deeplink,
     output::{Report, confirm, sync_date, table},
-    provider,
 };
 
 /// The modpack `modpack clear` applies, which has no mods.
@@ -184,7 +183,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             let name = valid_name(&name)?;
             let version = match version {
                 Some(version) => version,
-                None => latest_version(host).await?,
+                None => latest_version().await?,
             };
             host.create_modpack(name.clone(), version.clone(), loader)
                 .await?;
@@ -225,7 +224,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             let _ = host.delete_modpack(FREE_MODPACK.to_string()).await;
             host.create_modpack(
                 FREE_MODPACK.to_string(),
-                latest_version(host).await?,
+                latest_version().await?,
                 ModLoader::Unknown,
             )
             .await?;
@@ -331,8 +330,8 @@ pub async fn find_modpack(host: &QuadrantHost, name: &str) -> Result<LocalModpac
         .ok_or_else(|| ErrorCode::ModpackMissing.into())
 }
 
-pub async fn latest_version(host: &QuadrantHost) -> Result<String> {
-    host.get_versions()
+async fn latest_version() -> Result<String> {
+    get_versions()
         .await?
         .into_iter()
         .next()
@@ -350,16 +349,28 @@ fn apply(ctx: &Ctx, name: &str) -> Result<()> {
     result
 }
 
+/// A mod looked up as an entry of a modpack, as `ModpackView` does.
+pub fn modpack_entry(id: &str, modpack: &LocalModpack) -> GetModArgs {
+    GetModArgs {
+        id: id.to_string(),
+        downloadable: false,
+        show_previous_version: false,
+        deletable: true,
+        version_target: String::new(),
+        mod_loader: modpack.mod_loader,
+        modpack: modpack.name.clone(),
+        selectable: false,
+        select_url: None,
+    }
+}
+
 /// Looks every mod of the modpack up on its provider, dropping the ones that
 /// can't be found, as `ModpackView` does, but naming them on stderr. Returns
 /// the mods found and the ones that weren't.
 async fn lookup_mods(ctx: &Ctx, modpack: &LocalModpack) -> (Vec<Mod>, Vec<String>) {
-    let lookups = modpack.mods.iter().map(|mod_| {
-        provider::get_mod(
-            &ctx.host,
-            &mod_.source,
-            provider::modpack_entry(&mod_.id, modpack),
-        )
+    let lookups = modpack.mods.iter().map(async |mod_| {
+        let provider = mod_.source.provider()?;
+        provider.project(modpack_entry(&mod_.id, modpack)).await
     });
     let mut mods = Vec::new();
     let mut failed = Vec::new();
@@ -475,17 +486,11 @@ async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
 
     let mut files = Vec::new();
     for (file_name, installed) in by_file {
-        let lookups = installed.iter().map(|candidate| {
-            provider::get_mod(
-                host,
-                &candidate.source,
-                GetModArgs {
-                    selectable: true,
-                    select_url: Some(candidate.download_url.clone()),
-                    deletable: false,
-                    ..provider::modpack_entry(&candidate.id, &modpack)
-                },
-            )
+        let lookups = installed.iter().map(async |candidate| {
+            let provider = candidate.source.provider()?;
+            provider
+                .project(modpack_entry(&candidate.id, &modpack))
+                .await
         });
         let candidates = installed
             .iter()

@@ -342,58 +342,46 @@ Operational notes:
 - `Mod`
 - `MinecraftVersion`
 - `UniversalModFile`
-- `GlobalSearchModsArgs`
-- `SearchModsArgs`
+- `SearchQuery`, `SortBy`
 - `GetModArgs`
 - `IdentifiedMod`
 
 Type note:
 
 - `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
+- `InstalledMod::mod_type` also loads an empty or unknown word, as `Unknown`, because old manifests have them
+- `ModType::modrinth_name()` is the word Modrinth uses in its searches and links
 
 ### General operations
 
 - `get_versions()`
-- `search_mods(args, settings)`
 - `check_mod_updates(mod_to_update, minecraft_version, mod_loader, installed, show_unupgradeable_mods)`
 - `install_mod(install_roots, settings, event_sink, ...)`
 - `install_remote_file(install_roots, event_sink, ...)`
 - `identify_modpack(mc_folder, modpack, curseforge_enabled, modrinth_enabled)`
-- `get_mod_url(slug, mod_type, source)`
-- `get_user_url(username, source)`
 - `get_user_agent()`
 
 Install note:
 
 - `install_mod` and `install_remote_file` take a slice of install roots. They resolve, download and enrich once and then place the file into every root, so progress events fire once per install rather than once per root. An empty slice is `InvalidRequest`. A `Mod` goes into a modpack and always has exactly one root.
+- A single install and a pack install download the same way. A lost connection, a timeout, a 429 and a 5xx are tried twice more; a 401 or 403 is `DownloadRefused`.
 
-Feature note:
+### `Provider`
 
-- CurseForge-specific APIs require the `curseforge` feature
+Modrinth or CurseForge. `ModSource::provider()` gives the one to ask about an entry, or the `ErrorCode` that says why there is none: `UnsupportedDownload` for a link or an upload, `CurseforgeDisabled` in a build without the `curseforge` feature. `ModSource::site()` names the provider whose page the entry is on even when this build can't ask it.
 
-### Provider submodules
+- `available()`, `is_available()`, `label()`, `supports(loader)`
+- `search(query)`
+- `categories(mod_type)`
+- `project(args)`
+- `owners(id)`
+- `dependencies(id)`
+- `mod_url(slug, mod_type)`
+- `user_url(username)`
 
-#### `mc_mod::modrinth`
+An error status is an error whatever its body says: a project the provider no longer has is `NotFound`, and a request it refuses is never an empty list.
 
-- `search_mods_modrinth`
-- `get_mod_modrinth`
-- `get_mod_owners_modrinth`
-- `get_mod_deps_modrinth`
-- `get_latest_mod_version_modrinth`
-- `download_mod_modrinth`
-- `identify_modpack_modrinth`
-
-#### `mc_mod::curseforge`
-
-Only available with the `curseforge` feature.
-
-- `get_mod_curseforge`
-- `get_mod_owners_curseforge`
-- `get_mod_deps_curseforge`
-- `search_mods_curseforge`
-- `get_latest_mod_version_curseforge`
-- `download_mod_curseforge`
-- `identify_modpack_curseforge`
+### Submodules
 
 #### `mc_mod::cache`
 
@@ -506,8 +494,8 @@ Important type:
 
 ### Install a mod
 
-1. `mc_mod::search_mods`
-2. `mc_mod` provider-specific detail fetch
+1. `mc_mod::Provider::search`
+2. `mc_mod::Provider::project`, for the details
 3. `mc_mod::install_mod`
 4. forward `BackendEvent::ModDownloadProgress` and `BackendEvent::ModInstallProgress`
 

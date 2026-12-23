@@ -4520,6 +4520,7 @@ dependencies = [
  "open",
  "quadrant-core",
  "quadrant-host",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

@@ -480,7 +480,7 @@ impl Notifications {
     }
 
     fn fetch_news(&mut self, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move { host.get_news().await });
+        let task = Backend::global(cx).run(cx, |_| quadrant_core::rss::get_news());
         cx.spawn(async move |this, cx| match task.await {
             Ok(news) => {
                 let _ = this.update(cx, |this, cx| {

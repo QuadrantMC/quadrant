@@ -136,7 +136,7 @@ fn file_names(locations: &[ContentLocation], id: &str, mod_type: ModType) -> Res
         .iter()
         .find(|section| section.mod_type == mod_type)
     else {
-        bail!("{id} has no {mod_type} folder");
+        bail!("{id} has no {} folder", mod_type.modrinth_name());
     };
     Ok(section
         .files

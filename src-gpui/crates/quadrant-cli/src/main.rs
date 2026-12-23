@@ -11,7 +11,6 @@ mod notifications;
 mod oauth;
 mod output;
 mod prism;
-mod provider;
 mod search;
 mod settings;
 mod sync;
@@ -201,8 +200,8 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Uploads(command) => uploads::run(command, ctx).await,
         Command::Settings(command) => settings::run(command, ctx).await,
         Command::Open(link) => deeplink::open(link, ctx).await,
-        Command::Versions => misc::versions(ctx).await,
-        Command::News => misc::news(ctx).await,
+        Command::Versions => misc::versions().await,
+        Command::News => misc::news().await,
         Command::Telemetry(command) => misc::telemetry(command, ctx).await,
     }
 }

@@ -5,7 +5,7 @@
 use chrono::DateTime;
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{GlobalSearchModsArgs, Mod, ModType, SearchCategory},
+    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy},
     models::{LocalModpack, ModLoader, ModSource},
 };
 
@@ -13,48 +13,6 @@ use crate::{assets::MdIcon, i18n::t};
 
 /// Results are paged client-side over the merged provider lists.
 pub const PAGE_SIZE: usize = 25;
-
-/// A provider the search can ask.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Provider {
-    CurseForge,
-    Modrinth,
-}
-
-impl Provider {
-    /// The providers this build can search, in request order. CurseForge
-    /// needs the `curseforge` feature.
-    pub fn available() -> &'static [Provider] {
-        if cfg!(feature = "curseforge") {
-            &[Provider::CurseForge, Provider::Modrinth]
-        } else {
-            &[Provider::Modrinth]
-        }
-    }
-
-    pub fn source(self) -> ModSource {
-        match self {
-            Provider::CurseForge => ModSource::CurseForge,
-            Provider::Modrinth => ModSource::Modrinth,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Provider::CurseForge => "CurseForge",
-            Provider::Modrinth => "Modrinth",
-        }
-    }
-
-    /// Whether `loader` can be asked of this provider. CurseForge knows only
-    /// the loaders it has an id for.
-    pub fn supports(self, loader: ModLoader) -> bool {
-        match self {
-            Provider::CurseForge => loader.curseforge_id().is_some(),
-            Provider::Modrinth => loader.modrinth_slug().is_some(),
-        }
-    }
-}
 
 /// What kind of content the search is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,15 +34,6 @@ impl ContentType {
             ContentType::Mods => ModType::Mod,
             ContentType::ResourcePacks => ModType::ResourcePack,
             ContentType::Shaders => ModType::ShaderPack,
-        }
-    }
-
-    /// The `modType` string the providers expect, as the desktop app sends it.
-    fn request_name(self) -> &'static str {
-        match self {
-            ContentType::Mods => "Mod",
-            ContentType::ResourcePacks => "ResourcePack",
-            ContentType::Shaders => "ShaderPack",
         }
     }
 
@@ -122,7 +71,7 @@ pub enum Sort {
 impl Sort {
     pub const ALL: [Sort; 4] = [Sort::Relevance, Sort::Downloads, Sort::Name, Sort::Updated];
 
-    /// The key the providers take as `sortBy`.
+    /// What the saved filters call it.
     pub fn value(self) -> &'static str {
         match self {
             Sort::Relevance => "relevance",
@@ -138,6 +87,17 @@ impl Sort {
             Sort::Downloads => "sortDownloads",
             Sort::Name => "sortName",
             Sort::Updated => "sortUpdated",
+        }
+    }
+}
+
+impl From<Sort> for SortBy {
+    fn from(sort: Sort) -> Self {
+        match sort {
+            Sort::Relevance => Self::Relevance,
+            Sort::Downloads => Self::Downloads,
+            Sort::Name => Self::Name,
+            Sort::Updated => Self::Updated,
         }
     }
 }
@@ -386,7 +346,7 @@ impl Default for Filters {
         Self {
             content: ContentType::Mods,
             sort: Sort::Relevance,
-            curseforge: cfg!(feature = "curseforge"),
+            curseforge: Provider::CurseForge.is_available(),
             modrinth: true,
             version: None,
             loader: None,
@@ -421,7 +381,7 @@ impl Filters {
                 self.curseforge
                     && lock != Some(Provider::Modrinth)
                     && !self.open_source
-                    && Provider::available().contains(&provider)
+                    && provider.is_available()
             }
             Provider::Modrinth => self.modrinth && lock != Some(Provider::CurseForge),
         }
@@ -567,7 +527,7 @@ impl Filters {
         categories: &[MergedCategory],
         target: Option<&LocalModpack>,
         offsets: &[usize],
-    ) -> Vec<(Provider, GlobalSearchModsArgs)> {
+    ) -> Vec<(Provider, SearchQuery)> {
         let loader = self.loader.filter(|_| self.content.has_loader());
         let installable = target.is_some_and(|target| {
             self.version.as_deref() == Some(target.version.as_str())
@@ -578,28 +538,27 @@ impl Filters {
             .filter(|provider| loader.is_none_or(|loader| provider.supports(loader)))
             .enumerate()
             .map(|(index, provider)| {
-                let args = GlobalSearchModsArgs {
-                    source: provider.source(),
-                    query: query.trim().to_lowercase(),
-                    mod_type: self.content.request_name().to_string(),
-                    filter_on: installable,
-                    game_version: self.version.clone().unwrap_or_default(),
-                    mod_loader: loader.map(|loader| loader.to_string()).unwrap_or_default(),
+                let query = SearchQuery {
+                    text: query.trim().to_lowercase(),
+                    mod_type: self.content.mod_type(),
+                    minecraft_version: self.version.clone().filter(|it| !it.is_empty()),
+                    mod_loader: loader,
                     categories: self
                         .selected_categories(categories)
                         .filter_map(|category| category.id_for(provider))
                         .map(str::to_string)
                         .collect(),
                     open_source: self.open_source,
-                    sort_by: self.sort.value().to_string(),
+                    sort: self.sort.into(),
                     offset: offsets
                         .get(index)
                         .copied()
                         .unwrap_or(0)
                         .try_into()
                         .unwrap_or(u32::MAX),
+                    installable,
                 };
-                (provider, args)
+                (provider, query)
             })
             .collect()
     }
@@ -814,14 +773,13 @@ pub mod tests {
         let requests = filters.requests("  Sodium ", &categories, None, &[30]);
         let modrinth = &requests.last().unwrap().1;
         assert_eq!(requests.last().unwrap().0, Provider::Modrinth);
-        assert_eq!(modrinth.source, ModSource::Modrinth);
-        assert_eq!(modrinth.query, "sodium");
-        assert_eq!(modrinth.mod_type, "Mod");
-        assert_eq!(modrinth.game_version, "1.21.1");
-        assert_eq!(modrinth.mod_loader, "Fabric");
+        assert_eq!(modrinth.text, "sodium");
+        assert_eq!(modrinth.mod_type, ModType::Mod);
+        assert_eq!(modrinth.minecraft_version.as_deref(), Some("1.21.1"));
+        assert_eq!(modrinth.mod_loader, Some(ModLoader::Fabric));
         assert_eq!(modrinth.categories, ["worldgen"]);
-        assert_eq!(modrinth.sort_by, "downloads");
-        assert!(!modrinth.filter_on);
+        assert_eq!(modrinth.sort, SortBy::Downloads);
+        assert!(!modrinth.installable);
         assert_eq!(requests[0].1.offset, 30);
     }
 
@@ -835,8 +793,8 @@ pub mod tests {
         assert_eq!(filters.loader, None);
         filters.loader = Some(ModLoader::Rift);
         let requests = filters.requests("", &[], None, &[]);
-        assert_eq!(requests[0].1.mod_type, "ShaderPack");
-        assert_eq!(requests[0].1.mod_loader, "");
+        assert_eq!(requests[0].1.mod_type, ModType::ShaderPack);
+        assert_eq!(requests[0].1.mod_loader, None);
         assert!(filters.chips(&[]).is_empty());
     }
 
@@ -848,13 +806,13 @@ pub mod tests {
         assert_eq!(filters.version.as_deref(), Some("1.21.1"));
         assert_eq!(filters.loader, Some(ModLoader::Fabric));
         let requests = filters.requests("", &[], Some(&pack), &[]);
-        assert!(requests[0].1.filter_on);
+        assert!(requests[0].1.installable);
 
         filters.set_loader(Some(ModLoader::Fabric), Some(&pack));
         assert_eq!(filters.target.as_deref(), Some("Alpha"));
         filters.set_version(Some("1.20.1".into()), Some(&pack));
         assert_eq!(filters.target, None);
-        assert!(!filters.requests("", &[], Some(&pack), &[])[0].1.filter_on);
+        assert!(!filters.requests("", &[], Some(&pack), &[])[0].1.installable);
     }
 
     #[test]

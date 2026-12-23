@@ -16,6 +16,7 @@ use quadrant_core::{
         LimitReason, ModUploads, UnknownModFile, UnknownModFiles, UploadBlocker, UploadLimits,
         UploadOutcome,
     },
+    mc_mod::Provider,
     models::{InstalledMod, ModSource},
 };
 use quadrant_host::QuadrantHost;
@@ -204,11 +205,7 @@ fn describe_not_added(why: &NotAdded) -> SharedString {
 }
 
 fn provider_name(source: &ModSource) -> &'static str {
-    if *source == ModSource::CurseForge {
-        "CurseForge"
-    } else {
-        "Modrinth"
-    }
+    source.site().map(Provider::label).unwrap_or_default()
 }
 
 /// "Modrinth, CurseForge": each provider that publishes a file, once.

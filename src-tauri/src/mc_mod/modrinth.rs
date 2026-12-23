@@ -1,9 +1,24 @@
-use crate::mc_mod::{GetModArgs, Mod};
+use quadrant_core::mc_mod::Provider;
 
-pub use quadrant_core::mc_mod::modrinth::{ModrinthFile, ModrinthHash};
+use crate::{
+    command_error,
+    mc_mod::{GetModArgs, Mod},
+};
 
-host_commands! {
-    get_mod_modrinth(args: GetModArgs) -> Mod;
-    get_mod_owners_modrinth(id: String) -> Vec<String>;
-    get_mod_deps_modrinth(id: String) -> Vec<Mod>;
+#[tauri::command]
+pub async fn get_mod_modrinth(args: GetModArgs) -> Result<Mod, tauri::Error> {
+    let found = Provider::Modrinth.project(args).await;
+    found.map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>, tauri::Error> {
+    let owners = Provider::Modrinth.owners(&id).await;
+    owners.map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn get_mod_deps_modrinth(id: String) -> Result<Vec<Mod>, tauri::Error> {
+    let dependencies = Provider::Modrinth.dependencies(&id).await;
+    dependencies.map_err(command_error)
 }

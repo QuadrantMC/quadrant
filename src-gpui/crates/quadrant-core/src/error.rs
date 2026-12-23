@@ -256,6 +256,19 @@ pub fn is_modpack_missing(error: &anyhow::Error) -> bool {
     ErrorCode::classify(error) == Some(ErrorCode::ModpackMissing)
 }
 
+/// Whether an error means the server doesn't have what was asked for.
+pub(crate) fn is_not_found(error: &anyhow::Error) -> bool {
+    ErrorCode::classify(error) == Some(ErrorCode::NotFound)
+}
+
+/// Whether an error may go away by itself, so that asking again can help.
+pub(crate) fn is_temporary(error: &anyhow::Error) -> bool {
+    matches!(
+        ErrorCode::classify(error),
+        Some(ErrorCode::Timeout | ErrorCode::RateLimited | ErrorCode::Server | ErrorCode::Network)
+    )
+}
+
 /// Converts an error for display by a host: a recognised failure becomes its
 /// [`ErrorCode`] key, anything else passes through unchanged.
 ///

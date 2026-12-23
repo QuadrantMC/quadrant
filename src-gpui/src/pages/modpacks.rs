@@ -5,6 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
     error::is_cloud_sync_conflict,
+    mc_mod::get_versions,
     models::InstalledModpack,
 };
 
@@ -772,8 +773,8 @@ impl ModpacksPage {
 
     fn load_versions(&mut self, cx: &mut Context<Self>) {
         self.versions = Loadable::Loading;
-        let task = Backend::global(cx).run(cx, |host| async move {
-            let versions = host.get_versions().await?;
+        let task = Backend::global(cx).run(cx, |_| async move {
+            let versions = get_versions().await?;
             Ok(versions
                 .into_iter()
                 .map(|version| SharedString::from(version.version))

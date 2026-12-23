@@ -3,7 +3,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::anyhow;
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,27 +16,23 @@ use crate::{
 
 #[cfg(test)]
 use cache::file_hash;
-use cache::{copy_hashing, get_cache_index, sha512_hex};
-#[cfg(feature = "curseforge")]
-use curseforge::{
-    download_mod_curseforge, get_latest_mod_version_curseforge, search_mods_curseforge,
-};
-use http::{provider_cached_client, provider_http_client};
-use modrinth::{download_mod_modrinth, get_latest_mod_version_modrinth, search_mods_modrinth};
+use cache::get_cache_index;
+use download::{Hashes, copy_hashing, fetch, hash_file};
 
 pub mod cache;
-#[cfg(feature = "curseforge")]
-pub mod curseforge;
-#[cfg(feature = "curseforge")]
-pub mod curseforge_fingerprint;
+mod curseforge;
+mod curseforge_fingerprint;
+pub(crate) mod download;
 pub(crate) mod http;
 mod jar;
-pub mod modrinth;
+mod modrinth;
+mod provider;
 
 pub(crate) use jar::is_jar;
+pub use provider::{Provider, SearchQuery, SortBy};
 
 /// Broad category of downloadable Minecraft content.
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy, Default)]
 pub enum ModType {
     Mod,
     ResourcePack,
@@ -47,6 +42,7 @@ pub enum ModType {
     ShaderPack,
     Modpack,
     DataPack,
+    #[default]
     Unknown,
 }
 
@@ -76,6 +72,18 @@ impl ModType {
         }
     }
 
+    /// Modrinth's word for this content type, in its searches and page links.
+    pub fn modrinth_name(self) -> &'static str {
+        match self {
+            Self::Mod => "mod",
+            Self::ResourcePack => "resourcepack",
+            Self::ShaderPack => "shader",
+            Self::Modpack => "modpack",
+            Self::DataPack => "datapack",
+            Self::Unknown => "unknown",
+        }
+    }
+
     /// Maps a CurseForge class identifier into a `ModType`.
     pub fn from_curseforge_class(class_id: i64) -> Self {
         match class_id {
@@ -86,20 +94,6 @@ impl ModType {
             6945 => Self::DataPack,
             _ => Self::Unknown,
         }
-    }
-}
-
-impl std::fmt::Display for ModType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = match *self {
-            Self::Mod => "mod",
-            Self::ResourcePack => "resourcepack",
-            Self::ShaderPack => "shader",
-            Self::Modpack => "modpack",
-            Self::DataPack => "datapack",
-            Self::Unknown => "unknown",
-        };
-        f.write_str(label)
     }
 }
 
@@ -167,7 +161,8 @@ pub struct UniversalModFile {
     pub id: Option<String>,
     /// File name to store locally.
     pub file_name: String,
-    /// Direct download URL.
+    /// Direct download URL, empty when the author bars other apps from
+    /// downloading the file.
     pub download_url: String,
     /// Expected SHA-1 file hash.
     pub sha1: String,
@@ -179,81 +174,26 @@ pub struct UniversalModFile {
 }
 
 impl UniversalModFile {
+    fn is_barred(&self) -> bool {
+        self.download_url.trim().is_empty()
+    }
+
     /// Whether `bytes` are this file. Every provider file names at least one
     /// hash, so a file without any is refused rather than trusted.
     #[cfg(test)]
     fn matches(&self, bytes: &[u8]) -> bool {
-        self.matches_hashes(&file_hash(bytes), &sha512_hex(bytes))
+        self.matches_hashes(&Hashes::of(bytes))
     }
 
-    /// [`Self::matches`] for a file whose SHA-1 and SHA-512 are known.
-    fn matches_hashes(&self, sha1: &str, sha512: &str) -> bool {
-        let sha1_matches = self.sha1.is_empty() || sha1.eq_ignore_ascii_case(&self.sha1);
+    /// [`Self::matches`] for a file whose hashes are known.
+    fn matches_hashes(&self, hashes: &Hashes) -> bool {
+        let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
         let sha512_matches = self
             .sha512
             .as_ref()
-            .is_none_or(|expected| sha512.eq_ignore_ascii_case(expected));
+            .is_none_or(|expected| hashes.sha512.eq_ignore_ascii_case(expected));
         (!self.sha1.is_empty() || self.sha512.is_some()) && sha1_matches && sha512_matches
     }
-}
-
-/// Cross-provider search input used by the host API surface.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GlobalSearchModsArgs {
-    /// Source provider to query.
-    pub source: ModSource,
-    /// Free-text search query.
-    pub query: String,
-    /// Requested content type.
-    pub mod_type: String,
-    /// Whether results should be treated as auto-installable into the current
-    /// modpack context (mirrors the "match current modpack" toggle).
-    #[serde(default)]
-    pub filter_on: bool,
-    /// Explicit Minecraft version to filter on. Empty or `"any"` disables it.
-    #[serde(default)]
-    pub game_version: String,
-    /// Explicit mod loader to filter on. Empty/`Unknown` disables it.
-    #[serde(default)]
-    pub mod_loader: String,
-    /// Provider-specific category identifiers (CurseForge numeric ids as
-    /// strings, or Modrinth tag slugs). Matched as OR.
-    #[serde(default)]
-    pub categories: Vec<String>,
-    /// Restrict to open-source projects (Modrinth only).
-    #[serde(default)]
-    pub open_source: bool,
-    /// Sort key: `relevance` | `downloads` | `name` | `updated`.
-    #[serde(default)]
-    pub sort_by: String,
-    /// Zero-based offset into the provider's result set, for pagination /
-    /// "search further". `0` returns the first page.
-    #[serde(default)]
-    pub offset: u32,
-}
-
-/// Provider-local search input.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct SearchModsArgs {
-    /// Free-text search query.
-    pub query: String,
-    /// Requested content type.
-    pub mod_type: String,
-    /// Whether results should be treated as auto-installable.
-    pub filter_on: bool,
-    /// Explicit Minecraft version to filter on. Empty or `"any"` disables it.
-    pub game_version: String,
-    /// Explicit mod loader to filter on. Empty/`Unknown` disables it.
-    pub mod_loader: String,
-    /// Provider-specific category identifiers, matched as OR.
-    pub categories: Vec<String>,
-    /// Restrict to open-source projects (Modrinth only).
-    pub open_source: bool,
-    /// Sort key: `relevance` | `downloads` | `name` | `updated`.
-    pub sort_by: String,
-    /// Zero-based offset into the provider's result set, for pagination.
-    pub offset: u32,
 }
 
 /// A selectable search facet exposed by a provider (category, resolution,
@@ -261,7 +201,7 @@ pub struct SearchModsArgs {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchCategory {
-    /// Provider-specific identifier passed back in `SearchModsArgs::categories`
+    /// Provider-specific identifier passed back in [`SearchQuery::categories`]
     /// (CurseForge numeric id as a string, or Modrinth tag slug).
     pub id: String,
     /// Human-readable display label.
@@ -310,7 +250,8 @@ pub struct IdentifiedMod {
 /// Ids arrive from deep links and shared manifests, and `..` or a `/` in one
 /// would send the provider's API key to some other endpoint of its host.
 /// CurseForge ids are numbers; Modrinth ids and slugs use the characters of
-/// Modrinth's slug pattern, none of which ends a path segment.
+/// Modrinth's slug pattern, none of which ends a path segment. No provider has
+/// anything under another id, so one is [`ErrorCode::NotFound`].
 pub(crate) fn check_provider_id(id: &str, numeric: bool) -> Result<&str> {
     let valid = !id.is_empty()
         && id.len() <= 64
@@ -322,7 +263,7 @@ pub(crate) fn check_provider_id(id: &str, numeric: bool) -> Result<&str> {
     if valid {
         Ok(id)
     } else {
-        Err(anyhow!("{id:?} is not a valid mod or file id"))
+        Err(anyhow!("{id:?} is not a valid mod or file id").context(ErrorCode::NotFound))
     }
 }
 
@@ -336,15 +277,9 @@ pub fn get_user_agent() -> String {
 
 /// Fetches release Minecraft versions from Modrinth.
 pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
-    let response = provider_cached_client()
-        .get(format!(
-            "{}/v2/tag/game_version",
-            modrinth::modrinth_api_base()
-        ))
-        .send()
-        .await?;
-    let body: Vec<MinecraftVersion> = response.json().await?;
-    Ok(body
+    let versions: http::List<MinecraftVersion> =
+        modrinth::API.get("/v2/tag/game_version", &[]).await?;
+    Ok(versions
         .into_iter()
         .filter(|version| version.version_type == "release" && !version.version.is_empty())
         .collect())
@@ -359,54 +294,37 @@ pub async fn check_mod_updates(
     installed: Option<&InstalledMod>,
     show_unupgradeable_mods: bool,
 ) -> Result<Option<Mod>> {
-    let mut new_mod = mod_to_update.clone();
+    let provider = match mod_to_update.source.provider() {
+        Ok(provider) => Some(provider),
+        Err(ErrorCode::CurseforgeDisabled) => return Ok(None),
+        Err(_) => None,
+    };
+    let mut new_mod = Mod {
+        show_previous_version: true,
+        deleteable: false,
+        // Online and uploaded mods cannot be re-downloaded through a provider,
+        // so never offer one-click install for them.
+        autoinstallable: provider.is_some(),
+        ..mod_to_update
+    };
 
-    new_mod.show_previous_version = true;
-    new_mod.deleteable = false;
-    // Online and uploaded mods cannot be re-downloaded through a provider, so
-    // never offer one-click install for them.
-    new_mod.autoinstallable = mod_to_update.source.is_provider();
-
-    match mod_to_update.source {
-        ModSource::CurseForge => {
-            #[cfg(feature = "curseforge")]
-            {
-                if let Some(latest_file) = get_latest_mod_version_curseforge(
-                    mod_to_update.id,
-                    minecraft_version,
-                    mod_loader,
-                    mod_to_update.mod_type,
-                    None,
-                )
-                .await?
-                {
-                    // A file the author barred from third-party download is
-                    // not an update the user can install.
-                    match UniversalModFile::try_from(latest_file) {
-                        Ok(file) => new_mod.new_version = Some(file),
-                        Err(_) if !show_unupgradeable_mods => return Ok(None),
-                        Err(_) => {}
-                    }
-                }
-            }
-            #[cfg(not(feature = "curseforge"))]
-            {
-                return Ok(None);
-            }
-        }
-        ModSource::Modrinth => {
-            if let Some(latest_file) = get_latest_mod_version_modrinth(
-                mod_to_update.id,
+    if let Some(provider) = provider {
+        let latest = provider
+            .latest_file(
+                &new_mod.id,
                 minecraft_version,
                 mod_loader,
-                mod_to_update.mod_type,
+                new_mod.mod_type,
+                None,
             )
-            .await?
-            {
-                new_mod.new_version = Some(latest_file.into());
-            }
+            .await?;
+        match latest {
+            // Not an update the user can install.
+            Some(file) if file.is_barred() && !show_unupgradeable_mods => return Ok(None),
+            Some(file) if file.is_barred() => {}
+            Some(file) => new_mod.new_version = Some(file),
+            None => {}
         }
-        ModSource::Online | ModSource::Quadrant => {}
     }
 
     if let (Some(installed), Some(new_file)) = (installed, new_mod.new_version.clone()) {
@@ -421,146 +339,33 @@ pub async fn check_mod_updates(
     Ok(Some(new_mod))
 }
 
-/// Searches mods from the requested provider and sorts them by download count.
-pub async fn search_mods(args: GlobalSearchModsArgs) -> Result<Vec<Mod>> {
-    let search_args = SearchModsArgs {
-        query: args.query,
-        mod_type: args.mod_type,
-        filter_on: args.filter_on,
-        game_version: args.game_version,
-        mod_loader: args.mod_loader,
-        categories: args.categories,
-        open_source: args.open_source,
-        sort_by: args.sort_by,
-        offset: args.offset,
-    };
-
-    let mods = match args.source {
-        ModSource::CurseForge => {
-            #[cfg(feature = "curseforge")]
-            {
-                search_mods_curseforge(search_args).await?
-            }
-            #[cfg(not(feature = "curseforge"))]
-            {
-                Vec::new()
-            }
-        }
-        ModSource::Modrinth => search_mods_modrinth(search_args).await?,
-        ModSource::Online | ModSource::Quadrant => Vec::new(),
-    };
-
-    // Final ordering is applied client-side across the merged provider results,
-    // so no server-side re-sort is imposed here.
-    Ok(mods)
-}
-
-/// Lists the selectable category/facet tags a provider exposes for a content
-/// type, used to populate the search filter sidebar.
-pub async fn get_categories(source: ModSource, mod_type: String) -> Result<Vec<SearchCategory>> {
-    match source {
-        ModSource::CurseForge => {
-            #[cfg(feature = "curseforge")]
-            {
-                curseforge::get_categories_curseforge(ModType::from(mod_type)).await
-            }
-            #[cfg(not(feature = "curseforge"))]
-            {
-                let _ = mod_type;
-                Ok(Vec::new())
-            }
-        }
-        ModSource::Modrinth => modrinth::get_categories_modrinth(ModType::from(mod_type)).await,
-        ModSource::Online | ModSource::Quadrant => Ok(Vec::new()),
-    }
-}
-
-/// Builds the canonical provider page URL for a mod or content item.
-pub fn get_mod_url(slug: String, mod_type: ModType, source: ModSource) -> String {
-    let base_url = match source {
-        ModSource::CurseForge => "https://curseforge.com/minecraft",
-        ModSource::Modrinth => "https://modrinth.com",
-        ModSource::Online | ModSource::Quadrant => "",
-    };
-
-    let mod_type = match source {
-        ModSource::CurseForge => match mod_type {
-            ModType::Mod => "mc-mods",
-            ModType::ResourcePack => "texture-packs",
-            ModType::ShaderPack => "customization",
-            ModType::Modpack => "modpacks",
-            ModType::DataPack => "data-packs",
-            ModType::Unknown => "",
-        },
-        ModSource::Modrinth => match mod_type {
-            ModType::Mod => "mod",
-            ModType::ResourcePack => "resourcepack",
-            ModType::ShaderPack => "shader",
-            ModType::Modpack => "modpack",
-            ModType::DataPack => "datapack",
-            ModType::Unknown => "unknown",
-        },
-        ModSource::Online | ModSource::Quadrant => "",
-    };
-
-    format!("{}/{}/{}", base_url, mod_type, slug)
-}
-
-/// Builds the canonical provider page URL for a user or author profile.
-pub fn get_user_url(username: String, source: ModSource) -> String {
-    let base_url = match source {
-        ModSource::CurseForge => "https://curseforge.com/members",
-        ModSource::Modrinth => "https://modrinth.com/user",
-        ModSource::Online | ModSource::Quadrant => "",
-    };
-
-    format!("{}/{}", base_url, username)
-}
-
 /// Fetches full mod metadata from the upstream provider to enrich an `InstalledMod`
 /// that only has basic fields populated.
 pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     if !mod_.name.is_empty() {
         return Ok(mod_);
     }
-    let args = GetModArgs {
-        id: mod_.id.clone(),
-        downloadable: false,
-        show_previous_version: false,
-        deletable: false,
-        version_target: String::new(),
-        mod_loader: ModLoader::Unknown,
-        modpack: String::new(),
-        selectable: false,
-        select_url: None,
+    let Ok(provider) = mod_.source.provider() else {
+        return Ok(mod_);
     };
-    let details = match mod_.source {
-        ModSource::Modrinth => modrinth::get_mod_modrinth(args).await,
-        ModSource::CurseForge => {
-            #[cfg(feature = "curseforge")]
-            {
-                curseforge::get_mod_curseforge(args).await
-            }
-            #[cfg(not(feature = "curseforge"))]
-            {
-                return Ok(mod_);
-            }
-        }
-        ModSource::Online | ModSource::Quadrant => return Ok(mod_),
-    }?;
-    let mod_type_str = match details.mod_type {
-        ModType::Mod => "Mod",
-        ModType::ResourcePack => "ResourcePack",
-        ModType::ShaderPack => "ShaderPack",
-        ModType::Modpack => "Modpack",
-        ModType::DataPack => "DataPack",
-        ModType::Unknown => "Unknown",
-    };
+    let details = provider
+        .project(GetModArgs {
+            id: mod_.id.clone(),
+            downloadable: false,
+            show_previous_version: false,
+            deletable: false,
+            version_target: String::new(),
+            mod_loader: ModLoader::Unknown,
+            modpack: String::new(),
+            selectable: false,
+            select_url: None,
+        })
+        .await?;
     Ok(InstalledMod {
         name: details.name,
         download_count: details.download_count,
         version: details.version,
-        mod_type: mod_type_str.to_string(),
+        mod_type: details.mod_type,
         slug: details.slug,
         thumbnail_urls: details.thumbnail_urls,
         description: details.description,
@@ -589,51 +394,29 @@ pub async fn install_mod(
     source: ModSource,
     modpack: Option<String>,
     mod_type: ModType,
-    #[allow(unused_variables)] file_id: Option<String>,
+    file_id: Option<String>,
 ) -> Result<()> {
     if install_roots.is_empty() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
-    log::info!("Installing mod {id} from {source:?} (type={mod_type:?})");
-    let download_path = match source {
-        ModSource::CurseForge => {
-            #[cfg(feature = "curseforge")]
-            {
-                download_mod_curseforge(
-                    settings,
-                    event_sink,
-                    id.clone(),
-                    minecraft_version,
-                    mod_loader,
-                    mod_type,
-                    file_id,
-                )
-                .await?
-            }
-            #[cfg(not(feature = "curseforge"))]
-            {
-                return Err(anyhow::Error::from(
-                    crate::error::ErrorCode::CurseforgeDisabled,
-                ));
-            }
-        }
-        ModSource::Modrinth => {
-            download_mod_modrinth(
-                settings,
-                event_sink,
-                id.clone(),
-                minecraft_version,
-                mod_loader,
-                mod_type,
-            )
-            .await?
-        }
-        // Online mods have no provider to resolve a file from. Fail cleanly so
-        // the caller's promise settles instead of panicking the command task.
-        ModSource::Online | ModSource::Quadrant => {
-            return Err(ErrorCode::UnsupportedDownload.into());
-        }
-    };
+    log::info!(
+        "Installing mod {id} from {source:?} for {minecraft_version} (type={mod_type:?}, loader={mod_loader:?}, file_id={file_id:?})"
+    );
+    let provider = source.provider()?;
+    let file = provider
+        .latest_file(
+            &id,
+            minecraft_version,
+            mod_loader,
+            mod_type,
+            file_id.as_deref(),
+        )
+        .await?
+        .ok_or(ErrorCode::NoVersion)?;
+    ensure_downloadable(&file)?;
+    let usage = provider.usage_setting();
+    settings.set_i64(usage, settings.get_i64(usage)?.unwrap_or_default() + 1)?;
+    let download_path = get_file(file, id.clone(), event_sink).await?;
 
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id.clone(),
@@ -693,10 +476,8 @@ async fn place_in_every_root(
     .await?
 }
 
-/// Files also arrive from the frontend, where a provider's missing download
-/// URL (the author barred third-party downloads) is an empty string.
 fn ensure_downloadable(file: &UniversalModFile) -> Result<()> {
-    if file.download_url.trim().is_empty() {
+    if file.is_barred() {
         return Err(crate::error::ErrorCode::ThirdPartyDownloadDisabled.into());
     }
     Ok(())
@@ -718,13 +499,13 @@ pub async fn get_file(
         let cached_path = PathBuf::from(&cached_file.file_name);
         let hashed = {
             let cached_path = cached_path.clone();
-            tokio::task::spawn_blocking(move || cache::file_hashes(&cached_path)).await?
+            tokio::task::spawn_blocking(move || hash_file(&cached_path)).await?
         };
         match hashed {
-            Ok((sha1, sha512)) if file.matches_hashes(&sha1, &sha512) => {
+            Ok(hashes) if file.matches_hashes(&hashes) => {
                 // The entry can lose its file, or point at another one, between
                 // the hash and the refresh. Only the file just hashed is used.
-                match cache::refresh_cache_entry(file.file_name.clone(), sha1).await {
+                match cache::refresh_cache_entry(file.file_name.clone(), hashes.sha1).await {
                     Ok(file_path) if file_path == cached_path => {
                         event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
                             mod_id: id,
@@ -762,55 +543,25 @@ pub async fn get_file(
         "Cache miss for mod {id}, downloading from {}",
         file.download_url
     );
-    let request = provider_http_client().get(&file.download_url).build()?;
-    let response = provider_http_client()
-        .execute(request)
-        .await?
-        .error_for_status()
-        .map_err(|error| match error.status().map(|status| status.as_u16()) {
-            Some(401 | 403) => {
-                anyhow::Error::from(error).context(crate::error::ErrorCode::DownloadRefused)
-            }
-            _ => error.into(),
-        })?;
-
-    // Streamed to disk and hashed as it arrives, so a large shader pack is
-    // never held in memory.
     let download = PartialDownload(cache::download_path()?);
-    let (sha1, sha512) = {
-        use sha1::Digest;
-        use tokio::io::AsyncWriteExt;
-
-        let mut out = tokio::fs::File::create(&download.0).await?;
-        let mut sha1 = sha1::Sha1::new();
-        let mut sha512 = sha2::Sha512::new();
-        let mut received = 0_u64;
-        let mut body = response.bytes_stream();
-        while let Some(next) = body.next().await {
-            let chunk = next?;
-            sha1.update(&chunk);
-            sha512.update(&chunk);
-            out.write_all(&chunk).await?;
-            received += chunk.len() as u64;
-            let progress = if file.size == 0 {
-                0
-            } else {
-                ((received as f64 / file.size as f64) * 100_f64)
-                    .round()
-                    .clamp(0.0, 99.0) as i32
-            };
-            event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-                mod_id: id.clone(),
-                progress,
-            }));
-        }
-        out.sync_all().await?;
-        (hex::encode(sha1.finalize()), hex::encode(sha512.finalize()))
-    };
-    if !file.matches_hashes(&sha1, &sha512) {
+    let hashes = fetch(&file.download_url, &download.0, |received| {
+        let progress = if file.size == 0 {
+            0
+        } else {
+            ((received as f64 / file.size as f64) * 100_f64)
+                .round()
+                .clamp(0.0, 99.0) as i32
+        };
+        event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
+            mod_id: id.clone(),
+            progress,
+        }));
+    })
+    .await?;
+    if !file.matches_hashes(&hashes) {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
-    let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, sha1).await?;
+    let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, hashes.sha1).await?;
     event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
@@ -935,7 +686,7 @@ fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     let mut source_file = std::fs::File::open(file)?;
     let mut sha512 = String::new();
     crate::modpacks::write_atomically(target, |target| {
-        sha512 = copy_hashing(&mut source_file, target)?;
+        sha512 = copy_hashing(&mut source_file, target)?.sha512;
         Ok(())
     })?;
     Ok(sha512)
@@ -960,9 +711,7 @@ pub async fn install_remote_file(
     if install_roots.is_empty() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
-    if !source.is_provider() {
-        return Err(ErrorCode::UnsupportedDownload.into());
-    }
+    source.site().ok_or(ErrorCode::UnsupportedDownload)?;
     ensure_downloadable(&file)?;
     crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
     let downloaded_file = get_file(file, id.clone(), event_sink).await?;
@@ -1044,7 +793,7 @@ fn is_changed_upload(entry: &InstalledMod, file: &Path) -> bool {
         && cached_sha512(file).is_ok_and(|sha512| sha512 != entry.id)
 }
 
-/// [`cache::file_sha512`], remembered until the file's size or modification
+/// A file's SHA-512, remembered until the file's size or modification
 /// time changes: every listing of a pack asks for its uploaded jars.
 fn cached_sha512(file: &Path) -> std::io::Result<String> {
     type Hashed = (u64, std::time::SystemTime, String);
@@ -1064,7 +813,7 @@ fn cached_sha512(file: &Path) -> std::io::Result<String> {
     {
         return Ok(sha512.clone());
     }
-    let sha512 = cache::file_sha512(file)?;
+    let sha512 = hash_file(file)?.sha512;
     hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
     Ok(sha512)
 }
@@ -1091,9 +840,8 @@ pub(crate) async fn identify_jars(
     if jars.is_empty() {
         return found;
     }
-    #[cfg(feature = "curseforge")]
-    if curseforge_enabled {
-        match curseforge::identify_modpack_curseforge(jars).await {
+    if curseforge_enabled && Provider::CurseForge.is_available() {
+        match curseforge::identify(jars).await {
             Ok((mods, barred)) => {
                 found.mods = mods;
                 found.barred_on_curseforge = barred;
@@ -1104,10 +852,8 @@ pub(crate) async fn identify_jars(
             }
         }
     }
-    #[cfg(not(feature = "curseforge"))]
-    let _ = curseforge_enabled;
     if modrinth_enabled {
-        match modrinth::identify_modpack_modrinth(jars).await {
+        match modrinth::identify(jars).await {
             Ok(mut mods) => found.mods.append(&mut mods),
             Err(error) => found.modrinth_error = Some(error),
         }
@@ -1124,15 +870,12 @@ pub(crate) struct UnknownJar {
     pub is_jar: bool,
     pub sha1: String,
     pub sha512: String,
-    #[cfg(feature = "curseforge")]
     pub fingerprint: u32,
 }
 
 /// Reads and hashes the pack's unknown jars once, on a blocking thread, for
 /// every provider to look up.
 pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<UnknownJar>> {
-    use sha1::Digest;
-
     let listed = crate::modpacks::get_modpack(mc_folder, modpack)
         .await?
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
@@ -1147,12 +890,12 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
                     continue;
                 }
             };
+            let Hashes { sha1, sha512 } = Hashes::of(&contents);
             jars.push(UnknownJar {
                 size: contents.len() as u64,
                 is_jar: is_jar(&modpack_folder.join(&file_name)),
-                sha1: hex::encode(sha1::Sha1::digest(&contents)),
-                sha512: sha512_hex(&contents),
-                #[cfg(feature = "curseforge")]
+                sha1,
+                sha512,
                 fingerprint: curseforge_fingerprint::compute_hash(&contents),
                 file_name,
             });
@@ -1593,85 +1336,13 @@ mod tests {
     }
 
     #[test]
-    fn mod_type_display_labels() {
-        assert_eq!(ModType::Mod.to_string(), "mod");
-        assert_eq!(ModType::ResourcePack.to_string(), "resourcepack");
-        assert_eq!(ModType::ShaderPack.to_string(), "shader");
-        assert_eq!(ModType::Modpack.to_string(), "modpack");
-        assert_eq!(ModType::DataPack.to_string(), "datapack");
-        assert_eq!(ModType::Unknown.to_string(), "unknown");
-    }
-
-    #[test]
-    fn get_mod_url_builds_curseforge_urls() {
-        let cases = [
-            (ModType::Mod, "https://curseforge.com/minecraft/mc-mods/jei"),
-            (
-                ModType::ResourcePack,
-                "https://curseforge.com/minecraft/texture-packs/jei",
-            ),
-            (
-                ModType::ShaderPack,
-                "https://curseforge.com/minecraft/customization/jei",
-            ),
-            (
-                ModType::Modpack,
-                "https://curseforge.com/minecraft/modpacks/jei",
-            ),
-            (
-                ModType::DataPack,
-                "https://curseforge.com/minecraft/data-packs/jei",
-            ),
-            (ModType::Unknown, "https://curseforge.com/minecraft//jei"),
-        ];
-        for (mod_type, expected) in cases {
-            assert_eq!(
-                get_mod_url("jei".to_string(), mod_type, ModSource::CurseForge),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn get_mod_url_builds_modrinth_urls() {
-        let cases = [
-            (ModType::Mod, "https://modrinth.com/mod/sodium"),
-            (
-                ModType::ResourcePack,
-                "https://modrinth.com/resourcepack/sodium",
-            ),
-            (ModType::ShaderPack, "https://modrinth.com/shader/sodium"),
-            (ModType::Modpack, "https://modrinth.com/modpack/sodium"),
-            (ModType::DataPack, "https://modrinth.com/datapack/sodium"),
-            (ModType::Unknown, "https://modrinth.com/unknown/sodium"),
-        ];
-        for (mod_type, expected) in cases {
-            assert_eq!(
-                get_mod_url("sodium".to_string(), mod_type, ModSource::Modrinth),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn get_mod_url_online_has_no_base() {
-        assert_eq!(
-            get_mod_url("thing".to_string(), ModType::Mod, ModSource::Online),
-            "//thing"
-        );
-    }
-
-    #[test]
-    fn get_user_url_builds_provider_profile_urls() {
-        assert_eq!(
-            get_user_url("dev".to_string(), ModSource::CurseForge),
-            "https://curseforge.com/members/dev"
-        );
-        assert_eq!(
-            get_user_url("dev".to_string(), ModSource::Modrinth),
-            "https://modrinth.com/user/dev"
-        );
-        assert_eq!(get_user_url("dev".to_string(), ModSource::Online), "/dev");
+    fn modrinth_has_a_word_for_every_content_type() {
+        assert_eq!(ModType::Mod.modrinth_name(), "mod");
+        assert_eq!(ModType::ResourcePack.modrinth_name(), "resourcepack");
+        assert_eq!(ModType::ShaderPack.modrinth_name(), "shader");
+        assert_eq!(ModType::Modpack.modrinth_name(), "modpack");
+        assert_eq!(ModType::DataPack.modrinth_name(), "datapack");
+        assert_eq!(ModType::Unknown.modrinth_name(), "unknown");
     }
 
     #[test]
@@ -1731,16 +1402,12 @@ mod tests {
     #[tokio::test]
     async fn install_remote_file_downloads_once_and_places_the_file_in_every_root() {
         let _guard = crate::mc_mod::cache::tests::set_cache_dir();
-        let _http = crate::mc_mod::http::PROVIDER_HTTP_TEST_MUTEX.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let roots = [dir.path().join("minecraft"), dir.path().join("instance")];
         let bytes = b"pack bytes";
-        let server = httpmock::MockServer::start();
         // The name lookup after the install gets a 404 instead of reaching
         // Modrinth.
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
-        }
+        let server = http::ProviderServer::start().await;
         let download = server.mock(|when, then| {
             when.method(httpmock::Method::GET).path("/Faithful.zip");
             then.status(200).body(bytes);
@@ -1765,9 +1432,6 @@ mod tests {
             "faithful".to_string(),
         )
         .await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
-        }
 
         installed.unwrap();
         download.assert_calls(1);
@@ -2029,24 +1693,18 @@ mod tests {
             ("a b", false),
             (&"a".repeat(65), false),
         ] {
-            assert!(check_provider_id(id, numeric).is_err(), "{id}");
+            let error = check_provider_id(id, numeric).unwrap_err();
+            assert!(crate::error::is_not_found(&error), "{id}");
         }
     }
 
     #[tokio::test]
     async fn modrinth_dependencies_refuse_an_id_that_leaves_the_project_path() {
-        let _http = crate::mc_mod::http::PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        let server = httpmock::MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
-        }
+        let server = http::ProviderServer::start().await;
         let any = server.mock(|_, then| {
             then.status(200).json_body(serde_json::json!({}));
         });
-        let result = modrinth::get_mod_deps_modrinth("../../v2/search?x=".to_string()).await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
-        }
+        let result = Provider::Modrinth.dependencies("../../v2/search?x=").await;
         assert!(result.is_err());
         any.assert_calls(0);
     }

@@ -6,8 +6,8 @@ use crate::{
     output::{Report, table},
 };
 
-pub async fn versions(ctx: &Ctx) -> Result<Report> {
-    let versions = ctx.host.get_versions().await?;
+pub async fn versions() -> Result<Report> {
+    let versions = quadrant_core::mc_mod::get_versions().await?;
     Report::new(&versions, |versions| {
         versions
             .iter()
@@ -17,8 +17,8 @@ pub async fn versions(ctx: &Ctx) -> Result<Report> {
     })
 }
 
-pub async fn news(ctx: &Ctx) -> Result<Report> {
-    let articles = ctx.host.get_news().await?;
+pub async fn news() -> Result<Report> {
+    let articles = quadrant_core::rss::get_news().await?;
     Report::new(&articles, |articles| {
         articles
             .iter()

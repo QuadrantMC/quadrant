@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use clap::ValueEnum;
 use quadrant_core::{
-    mc_mod::{Mod, SearchCategory},
+    mc_mod::{Mod, SearchCategory, SortBy},
     models::{ModLoader, ModSource},
 };
 use serde::Serialize;
@@ -165,13 +165,13 @@ pub enum SortKey {
     Updated,
 }
 
-impl SortKey {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Relevance => "relevance",
-            Self::Downloads => "downloads",
-            Self::Name => "name",
-            Self::Updated => "updated",
+impl From<SortKey> for SortBy {
+    fn from(sort: SortKey) -> Self {
+        match sort {
+            SortKey::Relevance => Self::Relevance,
+            SortKey::Downloads => Self::Downloads,
+            SortKey::Name => Self::Name,
+            SortKey::Updated => Self::Updated,
         }
     }
 }

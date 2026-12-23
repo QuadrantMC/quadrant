@@ -149,8 +149,8 @@ pub fn start_background_jobs(args: &Args, cx: &App) {
             host.send_telemetry().await
         });
     }
-    backend.run_logged(cx, "update the Minecraft versions", |host| async move {
-        let versions = host.get_versions().await?;
+    backend.run_logged(cx, "update the Minecraft versions", |_| async move {
+        let versions = quadrant_core::mc_mod::get_versions().await?;
         log::debug!("Refreshed {} Minecraft versions", versions.len());
         Ok(())
     });
