@@ -70,9 +70,7 @@
 //! struct NoopEvents;
 //!
 //! impl EventSink for NoopEvents {
-//!     fn publish(&self, _event: BackendEvent) -> Result<()> {
-//!         Ok(())
-//!     }
+//!     fn publish(&self, _event: BackendEvent) {}
 //! }
 //!
 //! let store = MemoryStore::default();

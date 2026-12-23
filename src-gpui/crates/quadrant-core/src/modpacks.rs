@@ -1139,7 +1139,7 @@ pub async fn install_modpack(
         folder.installed = true;
     }
 
-    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0))?;
+    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0));
     log::info!("Modpack installation complete");
     Ok(())
 }
@@ -1185,7 +1185,7 @@ pub fn export_modpack_to(
         return result;
     }
 
-    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0))?;
+    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0));
     log::info!("Modpack export complete");
     Ok(())
 }
@@ -1229,7 +1229,7 @@ fn write_export_archive(
         // 1.0 is sent once, after the archive is finished and in place.
         event_sink.publish(BackendEvent::QuadrantExportProgress(
             (index + 1) as f64 / (total_files + 1) as f64,
-        ))?;
+        ));
     }
 
     zip.finish()?;
@@ -1297,7 +1297,7 @@ async fn download_missing_files(
         // install_modpack sends 1.0 once the files are moved into the pack.
         event_sink.publish(BackendEvent::ModpackDownloadProgress(
             downloaded as f64 / (total_mods + 1) as f64,
-        ))?;
+        ));
     }
 
     for (key, count) in [("modrinthUsage", modrinth), ("curseforgeUsage", curseforge)] {
@@ -1443,9 +1443,8 @@ mod tests {
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) -> Result<()> {
+        fn publish(&self, event: BackendEvent) {
             self.events.borrow_mut().push(event);
-            Ok(())
         }
     }
 

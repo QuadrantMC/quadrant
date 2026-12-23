@@ -70,7 +70,7 @@ Expected usage:
 
 Required:
 
-- `publish(&self, event: BackendEvent) -> Result<()>`
+- `publish(&self, event: BackendEvent)`. A host that can't deliver an event logs it, so no install fails over a progress report
 
 Expected usage:
 

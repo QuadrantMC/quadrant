@@ -118,13 +118,13 @@ pub async fn get_quadrant_settings(
                 // Frontend subscribers only learn about changes through this
                 // event; without it a synced UI scale or theme sits unapplied
                 // until the next restart.
-                event_sink.publish(BackendEvent::ConfigChanged(key.clone()))?;
+                event_sink.publish(BackendEvent::ConfigChanged(key.clone()));
             }
         }
         settings_store.set_string("lastSettingsUpdated", sync_time.to_rfc3339())?;
         event_sink.publish(BackendEvent::ConfigChanged(
             "lastSettingsUpdated".to_string(),
-        ))?;
+        ));
         return Ok(SettingsPull::Applied);
     }
 
@@ -234,9 +234,7 @@ mod tests {
     struct NoopEvents;
 
     impl EventSink for NoopEvents {
-        fn publish(&self, _event: BackendEvent) -> Result<()> {
-            Ok(())
-        }
+        fn publish(&self, _event: BackendEvent) {}
     }
 
     const CLOUD_SYNC_DATE: &str = "2025-01-01T00:00:00+00:00";
@@ -376,9 +374,8 @@ mod tests {
         struct CollectingEvents(std::sync::Mutex<Vec<BackendEvent>>);
 
         impl EventSink for CollectingEvents {
-            fn publish(&self, event: BackendEvent) -> Result<()> {
+            fn publish(&self, event: BackendEvent) {
                 self.0.lock().unwrap().push(event);
-                Ok(())
             }
         }
 

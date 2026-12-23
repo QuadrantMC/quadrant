@@ -36,9 +36,8 @@ impl SettingsStore for MemoryStore {
 struct LoggingEvents;
 
 impl EventSink for LoggingEvents {
-    fn publish(&self, event: BackendEvent) -> Result<()> {
+    fn publish(&self, event: BackendEvent) {
         println!("{event:?}");
-        Ok(())
     }
 }
 

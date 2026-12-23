@@ -45,9 +45,10 @@ pub trait SecretStore {
     fn delete_secret(&self, key: &str) -> Result<()>;
 }
 
-/// Publishes typed backend events to the host event system.
+/// Publishes typed backend events to the host event system. A host that can't
+/// deliver one logs it: work already done must not fail over a progress report.
 pub trait EventSink {
-    fn publish(&self, event: BackendEvent) -> Result<()>;
+    fn publish(&self, event: BackendEvent);
 }
 
 /// Shell and dialog affordances that remain host-owned.

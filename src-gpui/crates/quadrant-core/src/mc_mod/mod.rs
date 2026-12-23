@@ -635,7 +635,7 @@ pub async fn install_mod(
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id.clone(),
         progress: 50,
-    }))?;
+    }));
 
     let mod_to_install = enrich_installed_mod(InstalledMod::minimal(
         id.clone(),
@@ -660,7 +660,7 @@ pub async fn install_mod(
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
-    }))?;
+    }));
 
     Ok(updated_modpack)
 }
@@ -724,12 +724,10 @@ pub async fn get_file(
                 // the hash and the refresh. Only the file just hashed is used.
                 match cache::refresh_cache_entry(file.file_name.clone(), sha1).await {
                     Ok(file_path) if file_path == cached_path => {
-                        event_sink.publish(BackendEvent::ModDownloadProgress(
-                            ModProgressPayload {
-                                mod_id: id,
-                                progress: 100,
-                            },
-                        ))?;
+                        event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
+                            mod_id: id,
+                            progress: 100,
+                        }));
                         return Ok((file_path, file.download_url));
                     }
                     Ok(_) => log::warn!(
@@ -802,7 +800,7 @@ pub async fn get_file(
             event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
                 mod_id: id.clone(),
                 progress,
-            }))?;
+            }));
         }
         out.sync_all().await?;
         (hex::encode(sha1.finalize()), hex::encode(sha512.finalize()))
@@ -814,7 +812,7 @@ pub async fn get_file(
     event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
-    }))?;
+    }));
     Ok((file_path, file.download_url))
 }
 
@@ -1728,9 +1726,8 @@ mod tests {
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) -> Result<()> {
+        fn publish(&self, event: BackendEvent) {
             self.events.lock().unwrap().push(event);
-            Ok(())
         }
     }
 
