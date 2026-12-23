@@ -200,7 +200,9 @@ fn put_back_on_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{content::PACK_TYPES, models::modpack_path, pack_dir::lock_packs};
+    #[cfg(not(target_os = "windows"))]
+    use crate::pack_dir::lock_packs;
+    use crate::{content::PACK_TYPES, models::modpack_path};
     use tempfile::{TempDir, tempdir};
 
     fn setup_mc_folder() -> (TempDir, PathBuf) {
