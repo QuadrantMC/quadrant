@@ -555,7 +555,6 @@ impl UnknownModUploads {
                 last = Some((file_name, state));
             }
             let _ = panel.update_in(cx, |panel, window, cx| {
-                let shown = panel.opening == opening;
                 if added > 0 {
                     snackbar::show(
                         cx,
@@ -564,14 +563,16 @@ impl UnknownModUploads {
                     );
                 }
                 if let Some((file_name, state)) = last
-                    && !shown
+                    && !panel.open
                     && !matches!(state, FileState::Added(_))
                 {
                     report(file_name, &state, cx);
                 }
-                if shown {
+                if panel.opening == opening {
                     panel.batch = None;
                     panel.refresh(cx);
+                }
+                if panel.open {
                     panel.ask_next(window, cx);
                 }
             });
