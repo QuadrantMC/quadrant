@@ -3,7 +3,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::anyhow;
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,12 +16,13 @@ use crate::{
 
 #[cfg(test)]
 use cache::file_hash;
-use cache::{copy_hashing, get_cache_index, sha512_hex};
-use http::provider_http_client;
+use cache::get_cache_index;
+use download::{Hashes, copy_hashing, fetch, hash_file};
 
 pub mod cache;
 mod curseforge;
 mod curseforge_fingerprint;
+pub(crate) mod download;
 pub(crate) mod http;
 mod jar;
 mod modrinth;
@@ -182,16 +182,16 @@ impl UniversalModFile {
     /// hash, so a file without any is refused rather than trusted.
     #[cfg(test)]
     fn matches(&self, bytes: &[u8]) -> bool {
-        self.matches_hashes(&file_hash(bytes), &sha512_hex(bytes))
+        self.matches_hashes(&Hashes::of(bytes))
     }
 
-    /// [`Self::matches`] for a file whose SHA-1 and SHA-512 are known.
-    fn matches_hashes(&self, sha1: &str, sha512: &str) -> bool {
-        let sha1_matches = self.sha1.is_empty() || sha1.eq_ignore_ascii_case(&self.sha1);
+    /// [`Self::matches`] for a file whose hashes are known.
+    fn matches_hashes(&self, hashes: &Hashes) -> bool {
+        let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
         let sha512_matches = self
             .sha512
             .as_ref()
-            .is_none_or(|expected| sha512.eq_ignore_ascii_case(expected));
+            .is_none_or(|expected| hashes.sha512.eq_ignore_ascii_case(expected));
         (!self.sha1.is_empty() || self.sha512.is_some()) && sha1_matches && sha512_matches
     }
 }
@@ -498,13 +498,13 @@ pub async fn get_file(
         let cached_path = PathBuf::from(&cached_file.file_name);
         let hashed = {
             let cached_path = cached_path.clone();
-            tokio::task::spawn_blocking(move || cache::file_hashes(&cached_path)).await?
+            tokio::task::spawn_blocking(move || hash_file(&cached_path)).await?
         };
         match hashed {
-            Ok((sha1, sha512)) if file.matches_hashes(&sha1, &sha512) => {
+            Ok(hashes) if file.matches_hashes(&hashes) => {
                 // The entry can lose its file, or point at another one, between
                 // the hash and the refresh. Only the file just hashed is used.
-                match cache::refresh_cache_entry(file.file_name.clone(), sha1).await {
+                match cache::refresh_cache_entry(file.file_name.clone(), hashes.sha1).await {
                     Ok(file_path) if file_path == cached_path => {
                         event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
                             mod_id: id,
@@ -542,55 +542,25 @@ pub async fn get_file(
         "Cache miss for mod {id}, downloading from {}",
         file.download_url
     );
-    let request = provider_http_client().get(&file.download_url).build()?;
-    let response = provider_http_client()
-        .execute(request)
-        .await?
-        .error_for_status()
-        .map_err(|error| match error.status().map(|status| status.as_u16()) {
-            Some(401 | 403) => {
-                anyhow::Error::from(error).context(crate::error::ErrorCode::DownloadRefused)
-            }
-            _ => error.into(),
-        })?;
-
-    // Streamed to disk and hashed as it arrives, so a large shader pack is
-    // never held in memory.
     let download = PartialDownload(cache::download_path()?);
-    let (sha1, sha512) = {
-        use sha1::Digest;
-        use tokio::io::AsyncWriteExt;
-
-        let mut out = tokio::fs::File::create(&download.0).await?;
-        let mut sha1 = sha1::Sha1::new();
-        let mut sha512 = sha2::Sha512::new();
-        let mut received = 0_u64;
-        let mut body = response.bytes_stream();
-        while let Some(next) = body.next().await {
-            let chunk = next?;
-            sha1.update(&chunk);
-            sha512.update(&chunk);
-            out.write_all(&chunk).await?;
-            received += chunk.len() as u64;
-            let progress = if file.size == 0 {
-                0
-            } else {
-                ((received as f64 / file.size as f64) * 100_f64)
-                    .round()
-                    .clamp(0.0, 99.0) as i32
-            };
-            event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-                mod_id: id.clone(),
-                progress,
-            }));
-        }
-        out.sync_all().await?;
-        (hex::encode(sha1.finalize()), hex::encode(sha512.finalize()))
-    };
-    if !file.matches_hashes(&sha1, &sha512) {
+    let hashes = fetch(&file.download_url, &download.0, |received| {
+        let progress = if file.size == 0 {
+            0
+        } else {
+            ((received as f64 / file.size as f64) * 100_f64)
+                .round()
+                .clamp(0.0, 99.0) as i32
+        };
+        event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
+            mod_id: id.clone(),
+            progress,
+        }));
+    })
+    .await?;
+    if !file.matches_hashes(&hashes) {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
-    let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, sha1).await?;
+    let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, hashes.sha1).await?;
     event_sink.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
@@ -715,7 +685,7 @@ fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     let mut source_file = std::fs::File::open(file)?;
     let mut sha512 = String::new();
     crate::modpacks::write_atomically(target, |target| {
-        sha512 = copy_hashing(&mut source_file, target)?;
+        sha512 = copy_hashing(&mut source_file, target)?.sha512;
         Ok(())
     })?;
     Ok(sha512)
@@ -822,7 +792,7 @@ fn is_changed_upload(entry: &InstalledMod, file: &Path) -> bool {
         && cached_sha512(file).is_ok_and(|sha512| sha512 != entry.id)
 }
 
-/// [`cache::file_sha512`], remembered until the file's size or modification
+/// A file's SHA-512, remembered until the file's size or modification
 /// time changes: every listing of a pack asks for its uploaded jars.
 fn cached_sha512(file: &Path) -> std::io::Result<String> {
     type Hashed = (u64, std::time::SystemTime, String);
@@ -842,7 +812,7 @@ fn cached_sha512(file: &Path) -> std::io::Result<String> {
     {
         return Ok(sha512.clone());
     }
-    let sha512 = cache::file_sha512(file)?;
+    let sha512 = hash_file(file)?.sha512;
     hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
     Ok(sha512)
 }
@@ -905,8 +875,6 @@ pub(crate) struct UnknownJar {
 /// Reads and hashes the pack's unknown jars once, on a blocking thread, for
 /// every provider to look up.
 pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<UnknownJar>> {
-    use sha1::Digest;
-
     let listed = crate::modpacks::get_modpack(mc_folder, modpack)
         .await?
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
@@ -921,11 +889,12 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
                     continue;
                 }
             };
+            let Hashes { sha1, sha512 } = Hashes::of(&contents);
             jars.push(UnknownJar {
                 size: contents.len() as u64,
                 is_jar: is_jar(&modpack_folder.join(&file_name)),
-                sha1: hex::encode(sha1::Sha1::digest(&contents)),
-                sha512: sha512_hex(&contents),
+                sha1,
+                sha512,
                 fingerprint: curseforge_fingerprint::compute_hash(&contents),
                 file_name,
             });

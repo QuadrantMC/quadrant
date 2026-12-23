@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashSet,
-    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -152,32 +151,6 @@ pub fn sha512_hex(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha512::digest(bytes))
 }
 
-/// Copies `reader` into `writer` and returns the lowercase hex SHA-512 of the
-/// bytes copied, so a file is hashed exactly as it is written.
-pub(crate) fn copy_hashing(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-) -> std::io::Result<String> {
-    let mut hasher = sha2::Sha512::new();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let read = match reader.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        hasher.update(&buffer[..read]);
-        writer.write_all(&buffer[..read])?;
-    }
-    Ok(hex::encode(hasher.finalize()))
-}
-
-/// Lowercase hex SHA-512 of a file on disk, read in chunks.
-pub(crate) fn file_sha512(path: &Path) -> std::io::Result<String> {
-    copy_hashing(&mut std::fs::File::open(path)?, &mut std::io::sink())
-}
-
 /// Looks up a cached file by content hash. Read-only: the index is written
 /// atomically, so it needs no lock.
 pub async fn get_cache_index(file_hash: String) -> Result<Option<CacheIndex>, anyhow::Error> {
@@ -237,25 +210,6 @@ pub(crate) fn download_path() -> std::io::Result<PathBuf> {
         std::process::id(),
         COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     )))
-}
-
-/// Lowercase hex SHA-1 and SHA-512 of a file on disk, read in chunks.
-pub(crate) fn file_hashes(path: &Path) -> std::io::Result<(String, String)> {
-    let mut file = std::fs::File::open(path)?;
-    let mut sha1 = Sha1::new();
-    let mut sha512 = sha2::Sha512::new();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let read = match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        sha1.update(&buffer[..read]);
-        sha512.update(&buffer[..read]);
-    }
-    Ok((hex::encode(sha1.finalize()), hex::encode(sha512.finalize())))
 }
 
 async fn add_cache_entry(

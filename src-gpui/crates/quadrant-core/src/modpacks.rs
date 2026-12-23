@@ -1,12 +1,14 @@
 //! Local modpack filesystem operations and import/export flows.
 
-use crate::mc_mod::cache::file_sha512;
 use crate::{
     Result,
-    error::ErrorCode,
+    error::{ErrorCode, is_not_found},
     events::BackendEvent,
     game_dir::GameDir,
-    mc_mod::enrich_installed_mod,
+    mc_mod::{
+        download::{fetch, hash_file},
+        enrich_installed_mod,
+    },
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
         UnreadableManifest, is_portable_file_name, modpack_path,
@@ -18,7 +20,6 @@ use crate::{
 use anyhow::anyhow;
 use chrono::Utc;
 use futures::StreamExt;
-use sha2::Digest;
 use std::{
     collections::HashSet,
     io::Write,
@@ -525,7 +526,9 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
         .filter(|path| path.is_file());
     let mut installed_sha512 = None;
     if let Some(path) = installed_file {
-        let sha512 = tokio::task::spawn_blocking(move || file_sha512(&path)).await??;
+        let sha512 = tokio::task::spawn_blocking(move || hash_file(&path))
+            .await??
+            .sha512;
         // An uploaded file is named by its hash, so an entry whose file no
         // longer hashes to its id would install something else than the jar
         // the server keeps.
@@ -626,7 +629,7 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
         .filter(|mod_| mod_.sha512.is_none())
         .filter_map(|mod_| {
             let path = folder.join(crate::mc_mod::download_file_name(&mod_.download_url)?);
-            let hash = file_sha512(&path).ok()?;
+            let hash = hash_file(&path).ok()?.sha512;
             Some((mod_.download_url, hash))
         })
         .collect();
@@ -958,8 +961,9 @@ async fn download_missing_files(
             })
         });
         if same_download && final_path.is_file() {
-            let local_hash =
-                tokio::task::spawn_blocking(move || file_sha512(&final_path)).await??;
+            let local_hash = tokio::task::spawn_blocking(move || hash_file(&final_path))
+                .await??
+                .sha512;
             match &mod_.sha512 {
                 Some(expected) if !expected.eq_ignore_ascii_case(&local_hash) => {}
                 _ => {
@@ -1004,34 +1008,21 @@ async fn download_missing_files(
 /// Streams one entry's file to `file` and returns its SHA-512, failing with
 /// [`ErrorCode::Checksum`] when the entry records a different one.
 async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
-    use tokio::io::AsyncWriteExt;
-
     safe_download_file_name(&mod_.download_url, &mod_.source)?;
-    let response = crate::mc_mod::http::provider_http_client()
-        .get(&mod_.download_url)
-        .send()
-        .await?;
-    if mod_.source == ModSource::Quadrant && response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(anyhow::Error::from(ErrorCode::UploadDeleted));
-    }
-    let mut bytes = response.error_for_status()?.bytes_stream();
-    let mut file = tokio::fs::File::create(file).await?;
-    let mut hasher = sha2::Sha512::new();
-    while let Some(item) = bytes.next().await {
-        let item = item?;
-        hasher.update(&item);
-        file.write_all(&item).await?;
-    }
-    file.flush().await?;
-    let hash = hex::encode(hasher.finalize());
+    let sha512 = match fetch(&mod_.download_url, &file, |_| {}).await {
+        Err(error) if mod_.source == ModSource::Quadrant && is_not_found(&error) => {
+            return Err(error.context(ErrorCode::UploadDeleted));
+        }
+        fetched => fetched?.sha512,
+    };
     if mod_
         .sha512
         .as_ref()
-        .is_some_and(|expected| !expected.eq_ignore_ascii_case(&hash))
+        .is_some_and(|expected| !expected.eq_ignore_ascii_case(&sha512))
     {
         return Err(anyhow::Error::from(ErrorCode::Checksum));
     }
-    Ok(hash)
+    Ok(sha512)
 }
 
 /// A pack folder an install made, removed again unless the install finishes:
@@ -1573,6 +1564,30 @@ mod tests {
         assert_eq!(
             crate::error::user_facing(error).to_string(),
             "errorUploadDeleted"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_pack_download_does_not_ask_to_sign_in() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/refused.jar");
+            then.status(403);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+
+        let error = install_modpack(
+            &mc_folder,
+            incoming(vec![online_mod("refused", server.url("/refused.jar"))]),
+            &MemoryStore::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorDownloadRefused"
         );
     }
 
@@ -2426,7 +2441,7 @@ mod tests {
             .is_err()
         );
 
-        failed_download.assert();
+        failed_download.assert_calls(3);
         assert_eq!(
             std::fs::read_to_string(pack_folder.join("modConfigV2.json")).unwrap(),
             old_manifest

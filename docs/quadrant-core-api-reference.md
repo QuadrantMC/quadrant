@@ -364,6 +364,7 @@ Type note:
 Install note:
 
 - `install_mod` and `install_remote_file` take a slice of install roots. They resolve, download and enrich once and then place the file into every root, so progress events fire once per install rather than once per root. An empty slice is `InvalidRequest`. A `Mod` goes into a modpack and always has exactly one root.
+- A single install and a pack install download the same way. A lost connection, a timeout, a 429 and a 5xx are tried twice more; a 401 or 403 is `DownloadRefused`.
 
 ### `Provider`
 
