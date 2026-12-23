@@ -694,7 +694,7 @@ mod tests {
     use crate::mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache};
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
-    use crate::modpacks::{PackChange, delete_modpack, update_modpack};
+    use crate::modpacks::{PackChange, create_modpack, delete_modpack, update_modpack};
     use httpmock::prelude::*;
     use tempfile::{TempDir, tempdir};
 
@@ -1448,6 +1448,26 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
+    fn a_renamed_modpack_keeps_its_instances_and_their_components() {
+        let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
+        let components = std::fs::read(instance.join(PACK_MANIFEST)).unwrap();
+
+        rename_pack(&mc_folder, &instances_dir).unwrap();
+
+        assert_eq!(
+            list_instances(&instances_dir, &mc_folder).unwrap()[0]
+                .applied_modpack
+                .as_deref(),
+            Some("renamed")
+        );
+        assert_eq!(
+            std::fs::read(instance.join(PACK_MANIFEST)).unwrap(),
+            components
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
     fn a_renamed_or_deleted_modpack_takes_an_instance_with_damaged_components_along() {
         let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
         std::fs::write(instance.join(PACK_MANIFEST), "{not json").unwrap();
@@ -1636,6 +1656,48 @@ mod tests {
 
         assert_eq!(find_data_dir(Some(data_dir.clone())), Some(data_dir));
         assert_eq!(find_data_dir(Some(dir.path().join("missing"))), None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn applying_moves_an_instance_to_the_version_and_loader_the_modpack_has_now() {
+        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
+        clear_provider_http_cache().await;
+        let server = MockServer::start();
+        unsafe {
+            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
+        }
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/net.neoforged/index.json");
+            then.status(200).json_body(json!({
+                "versions": [{
+                    "version": "21.1.251",
+                    "releaseTime": "2026-09-18T16:17:21+00:00",
+                    "requires": [{ "uid": MINECRAFT_UID, "equals": "1.21.1" }]
+                }]
+            }));
+        });
+        let (_dir, mc_folder, instances_dir) = setup_dirs();
+        let components = pack_with(json!([
+            { "uid": MINECRAFT_UID, "version": "1.20.1" },
+            { "uid": "net.fabricmc.fabric-loader", "version": "0.16.9" }
+        ]));
+        let instance = write_instance(&instances_dir, "alpha", "Alpha", &components);
+        create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::NeoForge).unwrap();
+        let pack = PackDir::open(&mc_folder, "pack").unwrap();
+
+        let applied = apply_modpack_to_instance(&pack, &instance).await;
+        unsafe {
+            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
+        }
+        clear_provider_http_cache().await;
+
+        applied.unwrap();
+        let instances = list_instances(&instances_dir, &mc_folder).unwrap();
+        assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
+        assert_eq!(instances[0].minecraft_version.as_deref(), Some("1.21.1"));
+        assert_eq!(instances[0].mod_loader, ModLoader::NeoForge);
+        assert_eq!(instances[0].mod_loader_version.as_deref(), Some("21.1.251"));
     }
 
     #[tokio::test]
