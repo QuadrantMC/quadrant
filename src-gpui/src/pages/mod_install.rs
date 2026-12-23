@@ -6,8 +6,8 @@ use std::{rc::Rc, sync::Arc, time::Instant};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Disableable as _, Icon, h_flex,
@@ -24,11 +24,12 @@ use quadrant_host::{QuadrantHost, get_user_url};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModProgress, ModStage, watch_mod_progress},
     i18n::{compact_count, describe, t, t_with},
+    installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
     motion::{self, CardEntrance, HeroFrame},
+    ops::{Ended, InFlight, opener},
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
@@ -39,62 +40,9 @@ use crate::{
     },
     prefs::Prefs,
     remote_images,
-    snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Choice},
 };
-
-/// One install of one mod, the only change the install and search pages
-/// make.
-#[derive(Clone, Debug, PartialEq)]
-pub struct InstallRequest {
-    pub id: String,
-    pub source: ModSource,
-    pub mod_type: ModType,
-    pub version: String,
-    pub loader: ModLoader,
-    /// The modpack a mod goes into. A pack follows it to wherever it is
-    /// applied, or without one goes to the Minecraft folder.
-    pub modpack: Option<String>,
-    /// A content location a pack goes to instead, from the "Install to"
-    /// picker. Never set for a mod.
-    pub content_location: Option<String>,
-    /// A specific file, from a link, instead of the newest for the version
-    /// and loader.
-    pub file_id: Option<String>,
-}
-
-impl InstallRequest {
-    /// A one-click install from a search result into `target`, as the
-    /// desktop app's card does when the result is auto-installable. A pack
-    /// goes to `location` when the user picked one.
-    pub fn into_target(item: &Mod, target: &LocalModpack, location: Option<String>) -> Self {
-        Self {
-            id: item.id.clone(),
-            source: item.source.clone(),
-            mod_type: item.mod_type,
-            version: target.version.clone(),
-            loader: target.mod_loader,
-            modpack: Some(target.name.clone()),
-            content_location: location.filter(|_| is_pack(item.mod_type)),
-            file_id: None,
-        }
-    }
-
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
-        host.install_mod(
-            self.id,
-            self.version,
-            self.loader,
-            self.source,
-            self.modpack,
-            self.mod_type,
-            self.file_id,
-            self.content_location,
-        )
-        .await
-    }
-}
 
 const LAST_VERSION: &str = "lastUsedVersion";
 const LAST_LOADER: &str = "lastUsedAPI";
@@ -226,9 +174,6 @@ pub enum InstallViewEvent {
     Close,
     /// Open the install page of a dependency, from its card's bounds.
     Open(Box<Mod>, Bounds<Pixels>),
-    /// The install ended, with or without an error. An opener that kept the
-    /// page alive for it lets go.
-    Finished,
 }
 
 /// What the pickers offer beside the modpacks.
@@ -308,9 +253,9 @@ pub struct ModInstallView {
     /// The location the opener picked, while it is still listed.
     opener_location: Option<String>,
     install_to: Entity<LocationPicker>,
-    running: Option<InstallRequest>,
-    download_progress: i32,
-    install_progress: i32,
+    installs: Entity<Installs>,
+    /// How far the last install seen here came, which stays up after it.
+    progress: Progress,
     /// Its own, so each install page starts at the top.
     scroll: ScrollHandle,
     /// The page growing out of the card that opened it, or shrinking back.
@@ -319,7 +264,6 @@ pub struct ModInstallView {
     /// frame.
     entrance: CardEntrance,
     card_frame: Option<(Pixels, f32)>,
-    _progress: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -383,7 +327,18 @@ impl ModInstallView {
         let modpack: Entity<PickVersion> = cx.new(|cx| SelectState::new(empty(), None, window, cx));
         let install_to = cx.new(|cx| LocationPicker::new(window, cx));
         let packs = LocalPacks::global(cx);
+        let installs = Installs::global(cx);
+        let ops = InFlight::<ModOp>::global(cx);
         let subscriptions = vec![
+            cx.observe(&installs, |this, _, cx| {
+                this.follow_install(cx);
+                cx.notify();
+            }),
+            cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, _| {
+                if ended.op.downloads() && ended.op.id() == this.item.id && ended.result.is_ok() {
+                    this.progress = Progress::FULL;
+                }
+            }),
             cx.subscribe(&version, |_, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(version)) = event else {
                     return;
@@ -405,13 +360,6 @@ impl ModInstallView {
                 cx.notify();
             }),
         ];
-        let id = item.id.clone();
-        let progress = watch_mod_progress(cx, move |this: &mut Self, progress, cx| {
-            if progress.mod_id == id {
-                this.record(progress);
-                cx.notify();
-            }
-        });
         let mut view = Self {
             item,
             explicit_target,
@@ -425,9 +373,8 @@ impl ModInstallView {
             modpack,
             opener_location,
             install_to,
-            running: None,
-            download_progress: 0,
-            install_progress: 0,
+            installs,
+            progress: Progress::default(),
             scroll: ScrollHandle::new(),
             hero: origin.map(|origin| Hero {
                 origin,
@@ -435,9 +382,9 @@ impl ModInstallView {
             }),
             entrance: CardEntrance::Rest,
             card_frame: None,
-            _progress: progress,
             _subscriptions: subscriptions,
         };
+        view.follow_install(cx);
         view.load_choices(window, cx);
         view.load_details(cx);
         view
@@ -486,11 +433,16 @@ impl ModInstallView {
         }
     }
 
-    fn record(&mut self, progress: ModProgress) {
-        match progress.stage {
-            ModStage::Download => self.download_progress = progress.percent,
-            ModStage::Install => self.install_progress = progress.percent,
+    fn follow_install(&mut self, cx: &App) {
+        if let Some(progress) = self.installs.read(cx).download(&self.item.id, cx) {
+            self.progress = progress;
         }
+    }
+
+    /// Whether the mod is being installed or updated, from here or elsewhere.
+    pub fn installing(&self, cx: &App) -> bool {
+        let installs = self.installs.read(cx);
+        installs.download(&self.item.id, cx).is_some()
     }
 
     fn load_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -739,39 +691,9 @@ impl ModInstallView {
     }
 
     pub fn install(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
+        if let Some(request) = self.request(cx) {
+            InFlight::start(ModOp::Install(request), cx);
         }
-        let Some(request) = self.request(cx) else {
-            return;
-        };
-        self.running = Some(request.clone());
-        self.download_progress = 0;
-        self.install_progress = 0;
-        let task = Backend::global(cx).run(cx, move |host| request.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = None;
-                match result {
-                    Ok(()) => {
-                        snackbar::show(cx, SnackbarKind::Success, t("downloadSuccess"));
-                        LocalPacks::changed(cx);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                cx.emit(InstallViewEvent::Finished);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Whether an install is running. The opener keeps a closed page alive
-    /// until it ends, so its result is still reported.
-    pub fn installing(&self) -> bool {
-        self.running.is_some()
     }
 
     /// The details panel; without its background while `revealed`, when
@@ -983,8 +905,9 @@ impl ModInstallView {
         let installed = installed_in(item, selected);
         let reinstall = installed.is_some();
         let modpack_name = selected.map(|modpack| modpack.name.clone());
-        let can_install = self.running.is_none() && self.request(cx).is_some();
-        let showing_progress = self.running.is_some() || self.download_progress > 0;
+        let installing = self.installing(cx);
+        let can_install = !installing && self.request(cx).is_some();
+        let showing_progress = installing || self.progress.download > 0;
         let note = installed.map(|installed_from| {
             let modpack = modpack_name.clone().unwrap_or_default();
             if installed_from == item.source {
@@ -1056,8 +979,8 @@ impl ModInstallView {
                 this.child(
                     v_flex()
                         .gap_1p5()
-                        .child(widgets::progress_bar(self.download_progress))
-                        .child(widgets::progress_bar(self.install_progress)),
+                        .child(widgets::progress_bar(self.progress.download))
+                        .child(widgets::progress_bar(self.progress.install)),
                 )
             })
             .child(
@@ -1065,19 +988,24 @@ impl ModInstallView {
                     .mt_1()
                     .flex_wrap()
                     .gap_2()
-                    .child(
-                        widgets::wide_button(
+                    .child({
+                        let id = item.id.clone();
+                        let button = widgets::wide_button(
                             "install",
                             install_tone,
                             t(if reinstall { "reinstall" } else { "download" }),
                             MdIcon::Download,
                             cx,
+                        );
+                        opener(
+                            button,
+                            move |op: &ModOp| op.downloads() && op.id() == id,
+                            |this: &mut Self, _, cx| this.install(cx),
+                            cx,
                         )
                         .flex_1()
-                        .loading(self.running.is_some())
                         .disabled(!can_install)
-                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
-                    )
+                    })
                     .child({
                         let url = item.url.clone();
                         widgets::wide_button(

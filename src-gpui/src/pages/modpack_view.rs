@@ -5,7 +5,7 @@
 //! card shows what the manifest records until Modrinth or CurseForge answers
 //! for it through the [`ModCatalog`].
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use chrono::{Local, TimeZone as _};
 use futures::{StreamExt as _, stream};
@@ -26,7 +26,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::id::AccountInfo,
-    mc_mod::{GetModArgs, Mod, ModType, UniversalModFile},
+    mc_mod::{GetModArgs, Mod, ModType},
     models::{InstalledMod, LocalModpack, ModSource},
 };
 use quadrant_host::{QuadrantHost, get_mod_url};
@@ -34,12 +34,13 @@ use quadrant_host::{QuadrantHost, get_mod_url};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModStage, watch_mod_progress},
-    i18n::{describe, t, t_with},
+    i18n::{t, t_with},
+    installs::{Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
     mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
     motion::{self, CardEntrance},
+    ops::InFlight,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, waiting},
@@ -54,83 +55,6 @@ use crate::{
 
 /// About one row of cards, for the scrollbar until rows are measured.
 const ROW_HINT: Pixels = px(190.);
-
-/// A change to one mod of the modpack. Changes to different mods run side by
-/// side; a mod with a change running takes no other until it finishes.
-#[derive(Clone, Debug)]
-pub enum Op {
-    Delete {
-        modpack: String,
-        id: String,
-    },
-    /// Installs the newer file an update check found.
-    Update {
-        modpack: String,
-        id: String,
-        source: ModSource,
-        mod_type: ModType,
-        file: UniversalModFile,
-    },
-    /// Records an unknown file as the mod the user picked for it.
-    Register {
-        modpack: String,
-        id: String,
-        source: ModSource,
-        download_url: String,
-    },
-}
-
-impl Op {
-    /// The update an update check's result offers, if it has a file.
-    pub fn update(modpack: &str, item: &Mod) -> Option<Self> {
-        Some(Op::Update {
-            modpack: modpack.to_string(),
-            id: item.id.clone(),
-            source: item.source.clone(),
-            mod_type: item.mod_type,
-            file: item.new_version.clone()?,
-        })
-    }
-
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
-        match self {
-            Op::Delete { modpack, id } => host.delete_mod(modpack, id).await,
-            Op::Update {
-                modpack,
-                id,
-                source,
-                mod_type,
-                file,
-            } => {
-                host.install_remote_file(file, mod_type, Some(modpack), source, id)
-                    .await
-            }
-            Op::Register {
-                modpack,
-                id,
-                source,
-                download_url,
-            } => {
-                host.register_mod(InstalledMod::minimal(id, source, download_url), modpack)
-                    .await
-            }
-        }
-    }
-
-    fn id(&self) -> &str {
-        match self {
-            Op::Delete { id, .. } | Op::Update { id, .. } | Op::Register { id, .. } => id,
-        }
-    }
-
-    fn done_text(&self) -> SharedString {
-        match self {
-            Op::Delete { .. } => t("modDeleted"),
-            Op::Update { .. } => t("downloadSuccess"),
-            Op::Register { .. } => t("modIdentified"),
-        }
-    }
-}
 
 /// What the view lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -582,7 +506,7 @@ async fn identify(host: QuadrantHost, modpack: Arc<LocalModpack>) -> anyhow::Res
 pub enum ModpackViewEvent {
     /// The back button was pressed.
     Back,
-    /// A change to the modpack finished.
+    /// An upload changed the modpack.
     Changed,
 }
 
@@ -598,10 +522,8 @@ pub struct ModpackView {
     mode: Mode,
     updates: Loadable<Vec<Mod>>,
     unknowns: Loadable<Vec<Unknown>>,
-    running: Vec<Op>,
-    /// Download progress of running updates, by mod id.
-    progress: HashMap<String, i32>,
-    /// Updates installed from here, whose cards go away.
+    installs: Entity<Installs>,
+    /// Updates installed since they were found, whose cards go away.
     finished: Vec<String>,
     /// The newest update check or identification; replacing it drops a
     /// stale answer.
@@ -630,8 +552,8 @@ pub struct ModpackView {
     _session_changed: Subscription,
     /// The upload panel, kept once opened so uploads it runs report back.
     uploads: Option<(Entity<UnknownModUploads>, Subscription)>,
-    _progress: Task<()>,
     _packs_changed: Subscription,
+    _mods_changed: [Subscription; 2],
 }
 
 impl EventEmitter<ModpackViewEvent> for ModpackView {}
@@ -644,14 +566,17 @@ impl ModpackView {
             this.merged = None;
             cx.notify();
         });
-        let progress = watch_mod_progress(cx, |this: &mut Self, progress, cx| {
-            if progress.stage == ModStage::Download
-                && this.running.iter().any(|op| op.id() == progress.mod_id)
-            {
-                this.progress.insert(progress.mod_id, progress.percent);
-                cx.notify();
-            }
-        });
+        let installs = Installs::global(cx);
+        let ops = InFlight::<ModOp>::global(cx);
+        let mods_changed = [
+            cx.observe(&installs, |_, _, cx| cx.notify()),
+            cx.subscribe(&ops, |this: &mut Self, _, ended, cx| {
+                if ended.result.is_ok() {
+                    this.settle(&ended.op);
+                    cx.notify();
+                }
+            }),
+        ];
         let session = Session::global(cx);
         let session_changed = cx.observe(&session, |_, _, cx| cx.notify());
         let packs = LocalPacks::global(cx);
@@ -672,8 +597,7 @@ impl ModpackView {
             mode: Mode::Mods,
             updates: Loadable::Idle,
             unknowns: Loadable::Idle,
-            running: Vec::new(),
-            progress: HashMap::new(),
+            installs,
             finished: Vec::new(),
             checking: Task::ready(()),
             list: GridList::new(ROW_HINT),
@@ -690,8 +614,8 @@ impl ModpackView {
             session,
             _session_changed: session_changed,
             uploads: None,
-            _progress: progress,
             _packs_changed: packs_changed,
+            _mods_changed: mods_changed,
         };
         view.deal_cards(cx);
         view
@@ -871,57 +795,22 @@ impl ModpackView {
         self.show_mods(cx);
     }
 
-    /// Whether a change is running. The page that closed this view keeps it
-    /// alive until the change ends, so its result is still reported.
+    /// Whether an upload is running. The page that closed this view keeps it
+    /// alive until it ends, so the modpack is read again.
     pub fn busy(&self, cx: &App) -> bool {
-        !self.running.is_empty()
-            || self
-                .uploads
-                .as_ref()
-                .is_some_and(|(panel, _)| panel.read(cx).working())
+        self.uploads
+            .as_ref()
+            .is_some_and(|(panel, _)| panel.read(cx).working())
     }
 
-    fn running_on(&self, id: &str) -> bool {
-        self.running.iter().any(|op| op.id() == id)
-    }
-
-    pub fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        if self.running_on(op.id()) {
-            return;
-        }
-        self.running.push(op.clone());
-        let done_text = op.done_text();
-        let task = Backend::global(cx).run(cx, {
-            let op = op.clone();
-            move |host| op.perform(host)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running.retain(|running| running.id() != op.id());
-                this.progress.remove(op.id());
-                match result {
-                    Ok(()) => {
-                        this.settle(&op);
-                        snackbar::show(cx, SnackbarKind::Success, done_text);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                LocalPacks::changed(cx);
-                cx.emit(ModpackViewEvent::Changed);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Drops what a finished op made stale from the update and identify
-    /// lists.
-    fn settle(&mut self, op: &Op) {
+    /// Drops what a finished change to a mod of this modpack made stale from
+    /// the update and identify lists.
+    fn settle(&mut self, op: &ModOp) {
         match op {
-            Op::Update { id, .. } => self.finished.push(id.clone()),
-            Op::Register { id, .. } => {
+            ModOp::Update { modpack, id, .. } if *modpack == self.modpack.name => {
+                self.finished.push(id.clone())
+            }
+            ModOp::Register { modpack, id, .. } if *modpack == self.modpack.name => {
                 if let Loadable::Ready(unknowns) = &mut self.unknowns {
                     unknowns.retain(|unknown| {
                         !unknown.proposals.iter().any(|proposal| &proposal.id == id)
@@ -931,19 +820,19 @@ impl ModpackView {
                     }
                 }
             }
-            Op::Delete { .. } => {}
+            _ => {}
         }
     }
 
     fn press(&mut self, press: CardPress, item: &Mod, cx: &mut Context<Self>) {
         let modpack = self.modpack.name.clone();
         let op = match press {
-            CardPress::Delete => Some(Op::Delete {
+            CardPress::Delete => Some(ModOp::Delete {
                 modpack,
                 id: item.id.clone(),
             }),
-            CardPress::Primary(Primary::Update) => Op::update(&modpack, item),
-            CardPress::Select => Some(Op::Register {
+            CardPress::Primary(Primary::Update) => ModOp::update(&modpack, item),
+            CardPress::Select => Some(ModOp::Register {
                 modpack,
                 id: item.id.clone(),
                 source: item.source.clone(),
@@ -952,7 +841,7 @@ impl ModpackView {
             CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => None,
         };
         if let Some(op) = op {
-            self.run(op, cx);
+            InFlight::start(op, cx);
         }
     }
 
@@ -968,15 +857,14 @@ impl ModpackView {
     /// `item` as its provider knows it, and how its card is drawn.
     fn shown(&self, item: &Mod, cx: &App) -> (Rc<Mod>, CardStatus) {
         let item = with_record(item, self.catalog.read(cx).get(&item.source, &item.id));
-        let status = self.status(&item.id);
+        let status = self.status(&item.id, cx);
         (Rc::new(item), status)
     }
 
-    fn status(&self, id: &str) -> CardStatus {
+    pub fn status(&self, id: &str, cx: &App) -> CardStatus {
+        let installs = self.installs.read(cx);
         CardStatus {
-            progress: self
-                .running_on(id)
-                .then(|| self.progress.get(id).copied().unwrap_or(0)),
+            running: installs.running(id, Some(&self.modpack.name), cx),
             ..CardStatus::default()
         }
     }
@@ -1245,7 +1133,7 @@ impl ModpackView {
                 let shown: Vec<(Rc<Mod>, CardStatus)> = self.shown[cards.clone()]
                     .iter()
                     .filter_map(|&card| merged.get(card))
-                    .map(|card| (card.clone(), self.status(&card.id)))
+                    .map(|card| (card.clone(), self.status(&card.id, cx)))
                     .collect();
                 let key = self.row_heights.key(
                     shape.rows.columns,

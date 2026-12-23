@@ -15,6 +15,7 @@ mod settings;
 
 pub use account::AccountPage;
 pub use current_modpack::CurrentModpackPage;
+pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 pub use modpacks::{FREE_MODPACK, ModpacksPage, parse_share_code};
 pub use search::SearchPage;

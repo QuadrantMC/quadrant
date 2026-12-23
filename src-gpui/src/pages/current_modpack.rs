@@ -133,7 +133,9 @@ impl Render for CurrentModpackPage {
 mod tests {
     use super::*;
     use crate::{
-        pages::modpack_view::{Op, installed_card, installed_cards, summary},
+        installs::{ModOp, Running},
+        ops::{InFlight, Op as _},
+        pages::modpack_view::{installed_card, installed_cards, summary},
         snackbar, test_app,
     };
     use quadrant_core::{
@@ -171,15 +173,14 @@ mod tests {
         let (page, mut cx) = test_app::open(dir, cx, |_, cx| CurrentModpackPage::new(cx));
         page.update(&mut cx, |page, cx| page.hidden(cx));
         apply("Alpha", &mut cx);
-        page.update(&mut cx, |page, cx| {
-            let register = Op::Register {
+        cx.update(|_, cx| {
+            let register = ModOp::Register {
                 modpack: "Alpha".into(),
                 id: "fixture-unknown".into(),
                 source: ModSource::Online,
                 download_url: "https://example.com/files/unknown.jar".into(),
             };
-            let (view, _) = page.view.as_ref().unwrap();
-            view.update(cx, |view, cx| view.run(register, cx));
+            assert!(InFlight::start(register, cx));
         });
         (page, cx)
     }
@@ -202,7 +203,7 @@ mod tests {
     fn a_change_is_reported_after_its_pack_left_the_page(cx: &mut gpui::TestAppContext) {
         for unreadable in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let (page, mut cx) = open_identifying(dir.path(), cx);
+            let (_, mut cx) = open_identifying(dir.path(), cx);
             if unreadable {
                 found(Err(anyhow::anyhow!("unreadable")), &mut cx);
             } else {
@@ -211,7 +212,6 @@ mod tests {
             test_app::wait_for(&mut cx, "the result", |cx| {
                 cx.update(|_, cx| snackbar::text(cx)) == Some(crate::i18n::t("modIdentified"))
             });
-            assert!(page.read_with(&cx, |page, _| page.finishing.is_empty()));
         }
     }
 
@@ -223,7 +223,8 @@ mod tests {
         apply("Alpha", &mut cx);
         page.read_with(&cx, |page, cx| {
             let (view, _) = page.view.as_ref().unwrap();
-            assert!(view.read(cx).busy(cx));
+            let shown = view.read(cx).status("fixture-unknown", cx);
+            assert_eq!(shown.running, Some(Running::Register));
         });
     }
 
@@ -258,7 +259,7 @@ mod tests {
     #[test]
     fn an_update_needs_a_file() {
         let mut card = installed_card(&installed("a", "Iris", 0), "Alpha");
-        assert!(Op::update("Alpha", &card).is_none());
+        assert!(ModOp::update("Alpha", &card).is_none());
         card.new_version = Some(UniversalModFile {
             id: None,
             file_name: "iris.jar".into(),
@@ -268,8 +269,8 @@ mod tests {
             size: 0,
         });
         assert!(matches!(
-            Op::update("Alpha", &card),
-            Some(Op::Update { .. })
+            ModOp::update("Alpha", &card),
+            Some(ModOp::Update { .. })
         ));
     }
 
@@ -296,7 +297,7 @@ mod tests {
 
         runtime
             .block_on(
-                Op::Register {
+                ModOp::Register {
                     modpack: "Alpha".into(),
                     id: "fixture-unknown".into(),
                     source: ModSource::Online,
@@ -309,7 +310,7 @@ mod tests {
 
         runtime
             .block_on(
-                Op::Delete {
+                ModOp::Delete {
                     modpack: "Alpha".into(),
                     id: "fixture-unknown".into(),
                 }

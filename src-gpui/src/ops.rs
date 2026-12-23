@@ -1,0 +1,241 @@
+//! The changes the user asks for, while they run.
+//!
+//! An [`Op`] says which others it waits for, how it runs, and what the user
+//! and the stores are told once it ends. [`InFlight`] is what runs them. There
+//! is one per kind of op for the whole app and not one per page, so a change
+//! outlives the page it was started from, and a page opened meanwhile shows it
+//! running.
+
+use gpui::{
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, Global, SharedString, Window,
+};
+use gpui_component::button::Button;
+use quadrant_host::QuadrantHost;
+
+use crate::{backend::Backend, i18n::describe};
+
+pub trait Op: Clone + Send + 'static {
+    /// What a finished op hands back.
+    type Done: Send + 'static;
+
+    /// Whether `self` can't start while `running` runs. This is the whole
+    /// policy of a kind of op.
+    fn waits_for(&self, running: &Self) -> bool;
+
+    fn perform(
+        self,
+        host: QuadrantHost,
+    ) -> impl Future<Output = anyhow::Result<Self::Done>> + Send + 'static;
+
+    /// Tells the user how it ended, and the stores what it changed. This runs
+    /// even when no page is left to show it. What only a page needs to do,
+    /// it does when it hears [`Ended`].
+    fn ended(&self, result: &Result<Self::Done, SharedString>, cx: &mut App);
+}
+
+/// What [`InFlight`] emits once an op ended and was reported.
+pub struct Ended<O: Op> {
+    pub op: O,
+    pub result: Result<O::Done, SharedString>,
+}
+
+pub struct InFlight<O: Op> {
+    /// No two of these wait for each other.
+    running: Vec<(usize, O)>,
+    started: usize,
+}
+
+struct GlobalInFlight<O: Op>(Entity<InFlight<O>>);
+
+impl<O: Op> Global for GlobalInFlight<O> {}
+
+impl<O: Op> EventEmitter<Ended<O>> for InFlight<O> {}
+
+impl<O: Op> InFlight<O> {
+    pub fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(ops) = cx.try_global::<GlobalInFlight<O>>() {
+            return ops.0.clone();
+        }
+        let ops = cx.new(|_| Self {
+            running: Vec::new(),
+            started: 0,
+        });
+        cx.set_global(GlobalInFlight(ops.clone()));
+        ops
+    }
+
+    /// [`Self::global`] for a view, which is drawn again whenever an op
+    /// starts or ends.
+    pub fn follow<V: 'static>(cx: &mut Context<V>) -> Entity<Self> {
+        let ops = Self::global(cx);
+        cx.observe(&ops, |_, _, cx| cx.notify()).detach();
+        ops
+    }
+
+    pub fn find(&self, matches: impl Fn(&O) -> bool) -> Option<&O> {
+        self.running.iter().map(|(_, op)| op).find(|op| matches(op))
+    }
+
+    pub fn any(&self, matches: impl Fn(&O) -> bool) -> bool {
+        self.find(matches).is_some()
+    }
+
+    /// Whether `op` can't start now.
+    pub fn waits(&self, op: &O) -> bool {
+        self.any(|running| op.waits_for(running))
+    }
+
+    /// Runs `op`, or ignores it when it would have to wait. Answers which.
+    pub fn start(op: O, cx: &mut App) -> bool {
+        Self::start_then(op, |_, _| {}, cx)
+    }
+
+    /// [`Self::start`] for a caller that has to know how this one op ended,
+    /// such as the dialog it was started from.
+    pub fn start_then(
+        op: O,
+        then: impl FnOnce(&Result<O::Done, SharedString>, &mut App) + 'static,
+        cx: &mut App,
+    ) -> bool {
+        let ops = Self::global(cx);
+        if ops.read(cx).waits(&op) {
+            return false;
+        }
+        let id = ops.update(cx, |ops, cx| {
+            ops.started += 1;
+            ops.running.push((ops.started, op.clone()));
+            cx.notify();
+            ops.started
+        });
+        let task = Backend::global(cx).run(cx, {
+            let op = op.clone();
+            move |host| op.perform(host)
+        });
+        cx.spawn(async move |cx| {
+            let result = task.await.map_err(describe);
+            cx.update(|cx| {
+                ops.update(cx, |ops, cx| {
+                    ops.running.retain(|(running, _)| *running != id);
+                    cx.notify();
+                });
+                op.ended(&result, cx);
+                then(&result, cx);
+                ops.update(cx, |_, cx| cx.emit(Ended { op, result }));
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// Shows `op` as running without running it.
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, ops: impl IntoIterator<Item = O>, cx: &mut Context<Self>) {
+        self.running = ops.into_iter().map(|op| (0, op)).collect();
+        cx.notify();
+    }
+}
+
+/// `button` as one that starts an op: it shows the running ones that `shows`
+/// picks.
+pub fn opener<O: Op, V: 'static>(
+    button: Button,
+    shows: impl Fn(&O) -> bool,
+    press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> Button {
+    let running = InFlight::<O>::global(cx).read(cx).any(shows);
+    button
+        .loading(running)
+        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| press(view, window, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        snackbar::{self, SnackbarKind},
+        test_app,
+    };
+    use gpui::{Empty, IntoElement, Render, TestAppContext, VisualTestContext};
+
+    /// Writes "done" for one target, or fails for "bad".
+    #[derive(Clone, Debug, PartialEq)]
+    struct Write(&'static str);
+
+    impl Op for Write {
+        type Done = String;
+
+        fn waits_for(&self, running: &Self) -> bool {
+            self == running
+        }
+
+        async fn perform(self, _: QuadrantHost) -> anyhow::Result<String> {
+            anyhow::ensure!(self.0 != "bad", "it is bad");
+            Ok(format!("{} done", self.0))
+        }
+
+        fn ended(&self, result: &Result<String, SharedString>, cx: &mut App) {
+            let (kind, text) = match result {
+                Ok(text) => (SnackbarKind::Success, text.clone().into()),
+                Err(error) => (SnackbarKind::Error, error.clone()),
+            };
+            snackbar::show(cx, kind, text);
+        }
+    }
+
+    struct Page {
+        heard: Vec<bool>,
+    }
+
+    impl Page {
+        fn new(cx: &mut Context<Self>) -> Self {
+            let ops = InFlight::<Write>::follow(cx);
+            cx.subscribe(&ops, |page: &mut Self, _, ended: &Ended<Write>, _| {
+                page.heard.push(ended.result.is_ok())
+            })
+            .detach();
+            Self { heard: Vec::new() }
+        }
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Empty
+        }
+    }
+
+    fn idle(cx: &mut VisualTestContext) {
+        test_app::wait_for(cx, "the ops", |cx| {
+            cx.update(|_, cx| !InFlight::<Write>::global(cx).read(cx).any(|_| true))
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn an_op_waits_only_for_what_it_says_it_does(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| Page::new(cx));
+        cx.update(|_, cx| {
+            assert!(InFlight::start(Write("one"), cx));
+            assert!(!InFlight::start(Write("one"), cx), "it still runs");
+            assert!(InFlight::start(Write("two"), cx), "side by side");
+        });
+        idle(&mut cx);
+        assert_eq!(page.read_with(&cx, |page, _| page.heard.len()), 2);
+        assert!(cx.update(|_, cx| InFlight::start(Write("one"), cx)));
+    }
+
+    #[gpui::test]
+    fn an_op_is_reported_without_its_page(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| Page { heard: Vec::new() });
+        let failure = describe(anyhow::anyhow!("it is bad"));
+        for (op, said) in [(Write("one"), "one done".into()), (Write("bad"), failure)] {
+            let page = cx.update(|_, cx| cx.new(Page::new));
+            cx.update(|_, cx| InFlight::start(op, cx));
+            drop(page);
+            idle(&mut cx);
+            assert_eq!(cx.update(|_, cx| snackbar::text(cx)), Some(said));
+        }
+    }
+}
