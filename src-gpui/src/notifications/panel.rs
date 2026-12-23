@@ -313,7 +313,7 @@ impl NotificationsPanel {
                         div()
                             .w_full()
                             .font_weight(FontWeight::NORMAL)
-                            .child(plain_text(&article.summary)),
+                            .child(article.plain_summary()),
                     )
                     .child(
                         h_flex()
@@ -480,36 +480,6 @@ fn text(body: &Body) -> SharedString {
     }
 }
 
-/// An RSS summary's text, as the desktop app reads it out of the HTML.
-fn plain_text(html: &str) -> String {
-    let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
-                text.push(' ');
-            }
-            _ if !in_tag => text.push(c),
-            _ => {}
-        }
-    }
-    let text = [
-        ("&nbsp;", " "),
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&#39;", "'"),
-        ("&#039;", "'"),
-        ("&apos;", "'"),
-        ("&amp;", "&"),
-    ]
-    .iter()
-    .fold(text, |text, (entity, plain)| text.replace(entity, plain));
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use quadrant_core::account::id::{AccountInfo, Notification};
@@ -596,14 +566,6 @@ mod tests {
         assert_eq!(Bell::of(0, &[article(false), article(true)]), Bell::News);
         assert_eq!(Bell::of(0, &[article(false)]), Bell::Quiet);
         assert_eq!(Bell::of(0, &[]), Bell::Quiet);
-    }
-
-    #[test]
-    fn summaries_lose_their_markup() {
-        assert_eq!(
-            plain_text("<p>New <b>sync</b> &amp; share</p>\n<p>Read&nbsp;more</p>"),
-            "New sync & share Read more"
-        );
     }
 
     #[test]

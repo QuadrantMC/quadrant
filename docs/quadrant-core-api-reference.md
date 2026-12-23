@@ -500,6 +500,7 @@ Host note:
 ## `rss`
 
 - `get_news() -> Result<Vec<Article>>`
+- `Article::plain_summary()`, since a summary is HTML
 
 ## `telemetry`
 

@@ -29,37 +29,12 @@ pub async fn news(ctx: &Ctx) -> Result<Report> {
                     article.title,
                     article.date.format("%Y-%m-%d"),
                     article.link,
-                    strip_html(&article.summary)
+                    article.plain_summary()
                 )
             })
             .collect::<Vec<_>>()
             .join("\n\n")
     })
-}
-
-/// Article summaries are HTML; the desktop app renders their text only.
-pub fn strip_html(html: &str) -> String {
-    let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for character in html.chars() {
-        match character {
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
-                text.push(' ');
-            }
-            _ if !in_tag => text.push(character),
-            _ => {}
-        }
-    }
-    let text = text
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Subcommand)]
@@ -105,18 +80,5 @@ pub async fn telemetry(command: TelemetryCommand, ctx: &Ctx) -> Result<Report> {
             ctx.host.remove_telemetry().await?;
             Ok(Report::message("Telemetry removed."))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strip_html_keeps_text_and_decodes_entities() {
-        assert_eq!(
-            strip_html("<p>Hello&nbsp;<b>world</b> &amp; friends</p>\n<p>Bye</p>"),
-            "Hello world & friends Bye"
-        );
     }
 }
