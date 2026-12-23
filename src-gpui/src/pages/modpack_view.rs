@@ -151,11 +151,9 @@ pub struct Unknown {
 /// An installed mod as a card, from what its manifest entry records: what
 /// the card shows until its provider answers.
 pub fn installed_card(installed: &InstalledMod, modpack: &str) -> Mod {
-    let mod_type = ModType::from(installed.mod_type.clone());
-    let mod_type = if mod_type == ModType::Unknown {
-        ModType::Mod
-    } else {
-        mod_type
+    let mod_type = match installed.mod_type {
+        ModType::Unknown => ModType::Mod,
+        mod_type => mod_type,
     };
     let url = match installed.source.site() {
         Some(site) if !installed.slug.is_empty() => site.mod_url(&installed.slug, mod_type),

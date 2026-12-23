@@ -117,7 +117,7 @@ pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
     // Facet groups are AND-ed together; identifiers within a single group are
     // OR-ed. `project_type` scopes the content type, loader/version/open-source
     // each constrain further, and the selected categories form one OR group.
-    let mut facets = vec![vec![format!("project_type:{mod_type}")]];
+    let mut facets = vec![vec![format!("project_type:{}", mod_type.modrinth_name())]];
     if let Some(version) = query.minecraft_version {
         facets.push(vec![format!("versions:{version}")]);
     }
@@ -171,7 +171,7 @@ pub(super) async fn categories(mod_type: ModType) -> Result<Vec<SearchCategory>>
         header: String,
     }
 
-    let project_type = mod_type.to_string();
+    let project_type = mod_type.modrinth_name();
     let tags: List<Tag> = API.get("/v2/tag/category", &[]).await?;
     Ok(tags
         .into_iter()

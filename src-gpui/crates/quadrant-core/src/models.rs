@@ -1,5 +1,6 @@
 //! Shared serialization-friendly data models used across core services.
 
+use crate::mc_mod::ModType;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::Value;
@@ -53,9 +54,10 @@ pub struct InstalledMod {
     /// Mod version label (e.g. "1.2.3").
     #[serde(default)]
     pub version: String,
-    /// Broad content type ("Mod", "ResourcePack", "ShaderPack", "Unknown").
-    #[serde(default)]
-    pub mod_type: String,
+    /// Broad content type. Entries that were never enriched recorded an empty
+    /// one, and older versions their own words.
+    #[serde(default, deserialize_with = "any_mod_type")]
+    pub mod_type: ModType,
     /// Source provider of the mod.
     pub source: ModSource,
     /// Provider slug used to build URLs.
@@ -79,6 +81,10 @@ pub struct InstalledMod {
     /// synced packs from older versions have none, so it stays optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha512: Option<String>,
+}
+
+fn any_mod_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ModType, D::Error> {
+    String::deserialize(deserializer).map(ModType::from)
 }
 
 impl InstalledMod {
@@ -106,7 +112,7 @@ impl InstalledMod {
             name: String::new(),
             download_count: 0,
             version: String::new(),
-            mod_type: String::new(),
+            mod_type: ModType::Unknown,
             slug: String::new(),
             thumbnail_urls: Vec::new(),
             description: String::new(),
@@ -629,7 +635,7 @@ mod tests {
             id: "AANobbMI".to_string(),
             download_count: 7,
             version: "0.5.8".to_string(),
-            mod_type: "Mod".to_string(),
+            mod_type: ModType::Mod,
             source: ModSource::Modrinth,
             slug: "sodium".to_string(),
             thumbnail_urls: vec!["https://example.invalid/thumb.png".to_string()],
@@ -685,6 +691,36 @@ mod tests {
         assert_eq!(value["sha512"], json!("ab".repeat(64)));
         let round_tripped: InstalledMod = serde_json::from_value(value).unwrap();
         assert_eq!(round_tripped.sha512, hashed.sha512);
+    }
+
+    #[test]
+    fn a_manifest_entry_loads_whatever_its_type_says() {
+        let recorded = |mod_type: serde_json::Value| {
+            let entry: InstalledMod = serde_json::from_value(json!({
+                "id": "abc",
+                "source": "ModSource.modRinth",
+                "downloadUrl": "https://cdn.modrinth.com/pack.zip",
+                "modType": mod_type
+            }))
+            .unwrap();
+            let rewritten = serde_json::to_value(&entry).unwrap()["modType"].clone();
+            (entry.mod_type, rewritten)
+        };
+        for (word, mod_type, rewritten) in [
+            ("Mod", ModType::Mod, "Mod"),
+            ("ResourcePack", ModType::ResourcePack, "ResourcePack"),
+            ("ShaderPack", ModType::ShaderPack, "ShaderPack"),
+            ("Shader", ModType::ShaderPack, "ShaderPack"),
+            ("Unknown", ModType::Unknown, "Unknown"),
+            ("", ModType::Unknown, "Unknown"),
+            ("Plugin", ModType::Unknown, "Unknown"),
+        ] {
+            assert_eq!(
+                recorded(json!(word)),
+                (mod_type, json!(rewritten)),
+                "{word:?}"
+            );
+        }
     }
 
     #[test]

@@ -242,7 +242,7 @@ mod tests {
             ModType::DataPack,
             ModType::Unknown,
         ] {
-            assert_eq!(game_dir.content_folder(mod_type), None, "{mod_type}");
+            assert_eq!(game_dir.content_folder(mod_type), None, "{mod_type:?}");
         }
     }
 

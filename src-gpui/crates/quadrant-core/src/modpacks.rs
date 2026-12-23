@@ -1097,7 +1097,7 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::ensure_default_app_config, ports::SettingsStore};
+    use crate::{config::ensure_default_app_config, mc_mod::ModType, ports::SettingsStore};
     use httpmock::prelude::*;
     use serde_json::Value;
     use std::{cell::RefCell, collections::HashMap, io::Read};
@@ -1154,7 +1154,7 @@ mod tests {
             name: id.to_string(),
             download_count: 0,
             version: String::new(),
-            mod_type: String::new(),
+            mod_type: ModType::Unknown,
             slug: String::new(),
             thumbnail_urls: Vec::new(),
             description: String::new(),
@@ -1440,7 +1440,7 @@ mod tests {
                     name: "Test Mod".to_string(),
                     download_count: 0,
                     version: String::new(),
-                    mod_type: String::new(),
+                    mod_type: ModType::Unknown,
                     slug: String::new(),
                     thumbnail_urls: Vec::new(),
                     description: String::new(),

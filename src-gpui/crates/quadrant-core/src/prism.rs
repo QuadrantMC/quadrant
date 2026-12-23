@@ -1634,7 +1634,7 @@ mod tests {
                     Some(GameDir::prism(&instance))
                 ),
                 [mc_folder.clone()],
-                "{mod_type}"
+                "{mod_type:?}"
             );
         }
         // Without Prism the modpack is only followed into the Minecraft folder.

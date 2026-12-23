@@ -203,7 +203,7 @@ mod tests {
         snackbar, test_app,
     };
     use quadrant_core::{
-        mc_mod::UniversalModFile,
+        mc_mod::{ModType, UniversalModFile},
         models::{InstalledMod, ModLoader, ModSource},
     };
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
@@ -216,7 +216,7 @@ mod tests {
         );
         entry.name = name.into();
         entry.slug = name.to_lowercase();
-        entry.mod_type = "Mod".into();
+        entry.mod_type = ModType::Mod;
         entry.download_count = downloads;
         entry
     }

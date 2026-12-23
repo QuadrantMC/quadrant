@@ -32,7 +32,7 @@ pub(crate) use jar::is_jar;
 pub use provider::{Provider, SearchQuery, SortBy};
 
 /// Broad category of downloadable Minecraft content.
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy)]
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy, Default)]
 pub enum ModType {
     Mod,
     ResourcePack,
@@ -42,6 +42,7 @@ pub enum ModType {
     ShaderPack,
     Modpack,
     DataPack,
+    #[default]
     Unknown,
 }
 
@@ -71,6 +72,18 @@ impl ModType {
         }
     }
 
+    /// Modrinth's word for this content type, in its searches and page links.
+    pub fn modrinth_name(self) -> &'static str {
+        match self {
+            Self::Mod => "mod",
+            Self::ResourcePack => "resourcepack",
+            Self::ShaderPack => "shader",
+            Self::Modpack => "modpack",
+            Self::DataPack => "datapack",
+            Self::Unknown => "unknown",
+        }
+    }
+
     /// Maps a CurseForge class identifier into a `ModType`.
     pub fn from_curseforge_class(class_id: i64) -> Self {
         match class_id {
@@ -81,20 +94,6 @@ impl ModType {
             6945 => Self::DataPack,
             _ => Self::Unknown,
         }
-    }
-}
-
-impl std::fmt::Display for ModType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = match *self {
-            Self::Mod => "mod",
-            Self::ResourcePack => "resourcepack",
-            Self::ShaderPack => "shader",
-            Self::Modpack => "modpack",
-            Self::DataPack => "datapack",
-            Self::Unknown => "unknown",
-        };
-        f.write_str(label)
     }
 }
 
@@ -361,19 +360,11 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
             select_url: None,
         })
         .await?;
-    let mod_type_str = match details.mod_type {
-        ModType::Mod => "Mod",
-        ModType::ResourcePack => "ResourcePack",
-        ModType::ShaderPack => "ShaderPack",
-        ModType::Modpack => "Modpack",
-        ModType::DataPack => "DataPack",
-        ModType::Unknown => "Unknown",
-    };
     Ok(InstalledMod {
         name: details.name,
         download_count: details.download_count,
         version: details.version,
-        mod_type: mod_type_str.to_string(),
+        mod_type: details.mod_type,
         slug: details.slug,
         thumbnail_urls: details.thumbnail_urls,
         description: details.description,
@@ -1375,13 +1366,13 @@ mod tests {
     }
 
     #[test]
-    fn mod_type_display_labels() {
-        assert_eq!(ModType::Mod.to_string(), "mod");
-        assert_eq!(ModType::ResourcePack.to_string(), "resourcepack");
-        assert_eq!(ModType::ShaderPack.to_string(), "shader");
-        assert_eq!(ModType::Modpack.to_string(), "modpack");
-        assert_eq!(ModType::DataPack.to_string(), "datapack");
-        assert_eq!(ModType::Unknown.to_string(), "unknown");
+    fn modrinth_has_a_word_for_every_content_type() {
+        assert_eq!(ModType::Mod.modrinth_name(), "mod");
+        assert_eq!(ModType::ResourcePack.modrinth_name(), "resourcepack");
+        assert_eq!(ModType::ShaderPack.modrinth_name(), "shader");
+        assert_eq!(ModType::Modpack.modrinth_name(), "modpack");
+        assert_eq!(ModType::DataPack.modrinth_name(), "datapack");
+        assert_eq!(ModType::Unknown.modrinth_name(), "unknown");
     }
 
     #[test]

@@ -12,7 +12,9 @@ use super::client::{AccountClient, json, preview, refusal};
 use crate::{
     Result,
     error::ErrorCode,
-    mc_mod::{IdentifiedMod, download_file_name, has_jar_extension, identify_jars, unknown_jars},
+    mc_mod::{
+        IdentifiedMod, ModType, download_file_name, has_jar_extension, identify_jars, unknown_jars,
+    },
     models::{InstalledMod, ModSource, is_portable_file_name},
     modpacks::{register_mod, safe_download_file_name},
     pack_dir::PackDir,
@@ -351,7 +353,7 @@ async fn register_upload(
     }
     let entry = InstalledMod {
         name: file_name.to_string(),
-        mod_type: "Mod".to_string(),
+        mod_type: ModType::Mod,
         sha512: Some(sha512.to_string()),
         ..InstalledMod::minimal(
             sha512.to_string(),

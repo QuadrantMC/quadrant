@@ -359,7 +359,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     ) {
         bail!(
             "Quadrant can't install {} projects; only mods, resource packs and shader packs",
-            mod_.mod_type
+            mod_.mod_type.modrinth_name()
         );
     }
 
@@ -731,7 +731,10 @@ fn describe_mod(mod_: &Mod) -> String {
             "source".to_string(),
             args::source_name(&mod_.source).to_string(),
         ],
-        ["type".to_string(), mod_.mod_type.to_string()],
+        [
+            "type".to_string(),
+            mod_.mod_type.modrinth_name().to_string(),
+        ],
         ["downloads".to_string(), mod_.download_count.to_string()],
         ["license".to_string(), mod_.license.clone()],
         ["updated".to_string(), mod_.date_modified.clone()],

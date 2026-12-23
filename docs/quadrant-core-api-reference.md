@@ -349,6 +349,8 @@ Operational notes:
 Type note:
 
 - `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
+- `InstalledMod::mod_type` also loads an empty or unknown word, as `Unknown`, because old manifests have them
+- `ModType::modrinth_name()` is the word Modrinth uses in its searches and links
 
 ### General operations
 

@@ -202,7 +202,7 @@ impl Provider {
                 };
                 format!("https://curseforge.com/minecraft/{section}/{slug}")
             }
-            Self::Modrinth => format!("https://modrinth.com/{mod_type}/{slug}"),
+            Self::Modrinth => format!("https://modrinth.com/{}/{slug}", mod_type.modrinth_name()),
         }
     }
 
