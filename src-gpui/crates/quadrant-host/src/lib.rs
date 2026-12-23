@@ -1985,17 +1985,17 @@ impl QuadrantHost {
         last_synced: u64,
         modpack_id: Option<&str>,
     ) -> Result<()> {
-        let modpack_folder = self.get_modpacks_folder()?.join(modpack_name);
-        if !modpack_folder.exists() {
-            return Ok(());
-        }
-
-        set_modpack_sync_date(
+        let recorded = set_modpack_sync_date(
             &self.get_minecraft_folder()?,
             last_synced,
             modpack_name,
             modpack_id,
-        )
+        );
+        match recorded {
+            // Deleted while it synced.
+            Err(error) if matches!(error.downcast_ref(), Some(ErrorCode::ModpackMissing)) => Ok(()),
+            recorded => recorded,
+        }
     }
 
     /// Works for whoever is signed in. An account can also go without
@@ -3406,6 +3406,12 @@ mod tests {
         .unwrap();
         assert_eq!(sync_info.last_synced, 1_762_000_000);
         assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
+
+        // A pack deleted while it was pushed leaves nothing to record.
+        fs::remove_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        host.persist_sync_metadata("pack", 1_762_000_060, Some("modpack-7"))
+            .unwrap();
+        assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 
     /// The listing the renderer sends can predate the damage, so the push

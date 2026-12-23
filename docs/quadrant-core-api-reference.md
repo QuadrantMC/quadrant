@@ -248,6 +248,8 @@ Operational notes:
 
 - `set_modpack_sync_date(mc_folder, time, modpack, modpack_id)`
 
+A pack renamed while it synced is found by the cloud modpack it is linked to.
+
 ### Download and export
 
 - `install_modpack(mc_folder, mod_config, settings, event_sink)`

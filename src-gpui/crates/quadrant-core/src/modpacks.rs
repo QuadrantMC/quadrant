@@ -11,7 +11,7 @@ use crate::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
         UnreadableManifest, is_portable_file_name, modpack_path,
     },
-    pack_dir::{PackDir, SYNC_INFO, validate_modpack_name},
+    pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
     prism,
 };
@@ -659,19 +659,33 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
     })
 }
 
-/// Persists the sync metadata for a modpack.
+/// Persists the sync metadata for a modpack. One that was renamed while it
+/// synced is found by the cloud modpack it is linked to: without the new time
+/// its next push would look like one from an old copy.
 pub fn set_modpack_sync_date(
     mc_folder: &Path,
     time: u64,
     modpack: &str,
     modpack_id: Option<&str>,
 ) -> Result<()> {
-    let pack = PackDir::open(mc_folder, modpack)?;
+    validate_modpack_name(modpack)?;
     let info = SyncInfo {
         last_synced: time as i64,
         modpack_id: modpack_id.map(ToOwned::to_owned),
     };
-    pack.set_sync_info(&pack.lock()?, &info)
+    let lock = lock_packs(mc_folder)?;
+    let mut pack = PackDir::at(mc_folder, modpack);
+    if !pack.path().is_dir() {
+        let is_linked = |pack: &PackDir| {
+            let linked_to = pack.sync_info().and_then(|info| info.modpack_id);
+            linked_to.is_some() && linked_to == info.modpack_id
+        };
+        pack = PackDir::all(mc_folder)?
+            .into_iter()
+            .find(is_linked)
+            .ok_or(ErrorCode::ModpackMissing)?;
+    }
+    pack.set_sync_info(&lock, &info)
 }
 
 /// The entries of an incoming mod list that deserve a warning before it is
@@ -2528,6 +2542,32 @@ mod tests {
 
         assert!(!folder.join("placed.jar").exists());
         assert!(folder.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn a_sync_time_goes_to_the_named_pack_or_the_one_with_its_cloud_link() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        for name in ["alpha", "beta"] {
+            create_modpack(&mc_folder, name, "1.21", ModLoader::Fabric).unwrap();
+        }
+        set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud-1")).unwrap();
+        update_modpack(&mc_folder, None, "alpha", renamed_to("renamed")).unwrap();
+        let time_of = |name: &str| {
+            let pack = PackDir::open(&mc_folder, name).unwrap();
+            pack.sync_info().map(|info| info.last_synced)
+        };
+
+        set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud-1")).unwrap();
+        assert_eq!(time_of("renamed"), Some(43));
+
+        assert!(set_modpack_sync_date(&mc_folder, 44, "alpha", Some("cloud-2")).is_err());
+        assert!(set_modpack_sync_date(&mc_folder, 44, "alpha", None).is_err());
+        assert_eq!(time_of("renamed"), Some(43));
+        assert_eq!(time_of("beta"), None);
+
+        set_modpack_sync_date(&mc_folder, 45, "beta", Some("cloud-1")).unwrap();
+        assert_eq!(time_of("renamed"), Some(43));
+        assert_eq!(time_of("beta"), Some(45));
     }
 
     #[tokio::test]
