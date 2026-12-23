@@ -173,6 +173,27 @@ mod tests {
     use crate::test_app;
 
     #[gpui::test]
+    fn views_receive_what_the_host_publishes(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        std::fs::create_dir(dir.path().join("mc/modpacks/Alpha")).unwrap();
+        let archive = dir.path().join("Alpha.zip");
+        let exported = Rc::new(Cell::new(false));
+        let done = exported.clone();
+        let _following = cx.update(|_, cx| {
+            Backend::global(cx).run_logged(cx, "export", move |host| async move {
+                host.export_modpack_to("Alpha".to_string(), archive).await
+            });
+            cx.subscribe(&HostEvents::global(cx), move |_, event: &HostEvent, _| {
+                if *event == HostEvent::ExportProgress(Progress::DONE) {
+                    done.set(true);
+                }
+            })
+        });
+        test_app::wait_for(&mut cx, "the export to be reported", |_| exported.get());
+    }
+
+    #[gpui::test]
     fn settings_that_change_together_are_announced_once(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
