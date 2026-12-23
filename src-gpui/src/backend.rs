@@ -53,9 +53,10 @@ impl Backend {
         cx.background_executor().spawn(async move { job.await? })
     }
 
-    /// Runs a save nobody waits for. A failure (a `config.json` the desktop
-    /// app holds locked, a read-only folder) is logged as `Couldn't {what}`
-    /// instead of being lost with the dropped task.
+    /// Runs a save or a background job nobody waits for. A failure (a
+    /// `config.json` the desktop app holds locked, a read-only folder) is
+    /// logged as `Couldn't {what}` instead of being lost with the dropped
+    /// task.
     pub fn run_logged<Fut>(&self, cx: &App, what: &'static str, f: impl FnOnce(QuadrantHost) -> Fut)
     where
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,

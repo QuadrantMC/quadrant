@@ -446,7 +446,7 @@ impl QuadrantApp {
         clickable(watched(h_flex(), "controls"))
             .p_2()
             .gap_2()
-            .children(notifications::view(cx))
+            .child(notifications::view(cx))
             // Where the OS draws the window buttons the bell stands alone,
             // without the buttons' rounded container.
             .when(self.draws_window_buttons(window), |this| {
@@ -630,7 +630,7 @@ mod tests {
         cx.run_until_parked();
         let bell = cx.debug_bounds("bell").expect("the bell").center();
         let open = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| notifications::view(cx).unwrap().read(cx).is_open())
+            cx.update(|_, cx| notifications::view(cx).read(cx).is_open())
         };
         for _ in 0..2 {
             cx.simulate_click(bell, Modifiers::default());

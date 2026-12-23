@@ -39,10 +39,9 @@ pub async fn title_bar(stage: &Stage, camera: &Camera) -> Result<()> {
 
     let preview = |snackbars: &[_], account, news| {
         stage.update(|_, cx| {
-            let notifications = notifications::view(cx).context("no notifications")?;
-            notifications.update(cx, |this, cx| this.preview(snackbars, account, news, cx));
-            anyhow::Ok(())
-        })?
+            notifications::view(cx)
+                .update(cx, |this, cx| this.preview(snackbars, account, news, cx))
+        })
     };
     preview(
         &samples::snackbars(),

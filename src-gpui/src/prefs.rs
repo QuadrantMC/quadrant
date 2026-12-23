@@ -7,8 +7,6 @@
 //! re-reads the config after the settings page or settings sync changed it.
 //! Views that keep a string or a shape across frames observe the global.
 
-use std::sync::LazyLock;
-
 use anyhow::Result;
 use gpui::{App, Global, Task};
 use quadrant_host::QuadrantHost;
@@ -95,8 +93,7 @@ impl Prefs {
     }
 
     pub fn global(cx: &App) -> &Self {
-        static DEFAULT: LazyLock<Prefs> = LazyLock::new(Prefs::default);
-        cx.try_global::<Self>().unwrap_or(&DEFAULT)
+        cx.global::<Self>()
     }
 
     /// Applies `self` and keeps following settings sync. Before the window

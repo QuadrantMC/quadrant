@@ -394,27 +394,22 @@ pub fn install(cx: &mut App) {
 
 /// Asks the Quadrant blog for its posts.
 pub fn fetch_news(cx: &mut App) {
-    if let Some(notifications) = view(cx) {
-        notifications.update(cx, |this, cx| this.fetch_news(cx));
-    }
+    view(cx).update(cx, |this, cx| this.fetch_news(cx));
 }
 
 /// The bell, for the title bar.
-pub fn view(cx: &App) -> Option<Entity<Notifications>> {
-    cx.try_global::<GlobalNotifications>()
-        .map(|global| global.0.clone())
+pub fn view(cx: &App) -> Entity<Notifications> {
+    cx.global::<GlobalNotifications>().0.clone()
 }
 
 /// Adds a snackbar to the history.
 pub fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
-    if let Some(notifications) = view(cx) {
-        notifications.update(cx, |this, cx| {
-            this.history.record(kind, message);
-            if this.panel != Panel::Closed {
-                cx.notify();
-            }
-        });
-    }
+    view(cx).update(cx, |this, cx| {
+        this.history.record(kind, message);
+        if this.panel != Panel::Closed {
+            cx.notify();
+        }
+    });
 }
 
 impl Notifications {
@@ -1144,8 +1139,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (_, mut cx) = crate::test_app::open(temp.path(), cx, |_, _| gpui::Empty);
         cx.run_until_parked();
-        let (host, notifications) =
-            cx.update(|_, cx| (Backend::global(cx).host(), view(cx).unwrap()));
+        let (host, notifications) = cx.update(|_, cx| (Backend::global(cx).host(), view(cx)));
         for show in [true, false] {
             host.set_config_value(SHOW_UPDATES, show.into()).unwrap();
             notifications.update(&mut cx, |this, cx| this.read_config(cx));
