@@ -984,7 +984,7 @@ mod tests {
     fn the_bell_follows_the_modpack_update_switch(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open(dir.path(), cx);
-        let bell = cx.update(|_, cx| notifications::view(cx));
+        let bell = cx.update(|_, cx| notifications::Notifications::global(cx));
         for on in [false, true] {
             page.update(&mut cx, |page, cx| {
                 page.run(Op::Set(Toggle::ModpackUpdateNotifications, on), cx)

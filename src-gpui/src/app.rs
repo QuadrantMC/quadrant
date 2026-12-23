@@ -19,7 +19,8 @@ use crate::{
     backend::Backend,
     deep_link,
     i18n::t,
-    motion, notifications,
+    motion,
+    notifications::panel::NotificationsPanel,
     pages::Page,
     prefs::{self, Prefs},
     route::{History, Route},
@@ -164,6 +165,7 @@ pub struct QuadrantApp {
     /// window on platforms without a native drag region.
     pressed_title_bar: bool,
     snackbar: Entity<Snackbar>,
+    notifications: Entity<NotificationsPanel>,
     /// The open page's entrance, replayed whenever another page opens.
     entrance: Entrance,
     /// Whether the window opened with the OS title bar. Outside Linux it
@@ -201,6 +203,7 @@ impl QuadrantApp {
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
+            notifications: cx.new(NotificationsPanel::new),
             entrance: Entrance { id: 0, first: true },
             native_decorations: Prefs::global(cx).native_decorations,
         }
@@ -451,7 +454,7 @@ impl QuadrantApp {
         clickable(watched(h_flex(), "controls"))
             .p_2()
             .gap_2()
-            .child(notifications::view(cx))
+            .child(self.notifications.clone())
             // Where the OS draws the window buttons the bell stands alone,
             // without the buttons' rounded container.
             .when(self.draws_window_buttons(window), |this| {
@@ -674,13 +677,13 @@ mod tests {
     #[gpui::test]
     fn the_bell_opens_its_panel_and_a_press_outside_closes_it(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
             QuadrantApp::new(Route::Modpacks, cx)
         });
         cx.run_until_parked();
         let bell = cx.debug_bounds("bell").expect("the bell").center();
         let open = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| notifications::view(cx).read(cx).is_open())
+            app.read_with(cx, |app, cx| app.notifications.read(cx).is_open())
         };
         for _ in 0..2 {
             cx.simulate_click(bell, Modifiers::default());

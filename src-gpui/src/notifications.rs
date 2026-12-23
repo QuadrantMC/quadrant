@@ -1,101 +1,21 @@
-//! The desktop app's notifications (`Notifications.tsx`): the bell in the
-//! title bar and the panel it opens, with what the snackbar has shown, the
-//! signed-in account's notifications and the Quadrant blog's news.
-//!
-//! The bell turns red while an account notification shown in the panel is
-//! unread, else blue while a news post is new.
+//! What the desktop app's notifications (`Notifications.tsx`) list of the
+//! signed-in account and the Quadrant blog. [`panel`] shows it.
 
 use std::collections::HashMap;
 
-use gpui::{
-    Animation, AnimationExt as _, App, AppContext as _, Context, Entity, FontWeight, Global,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, rems,
-};
-use gpui_component::{h_flex, v_flex};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{
     account::{
         id::{AccountInfo, Notification},
-        notice::{Body, Notice, Reader},
+        notice::{Notice, Reader},
     },
     models::Article,
 };
 use quadrant_host::QuadrantHost;
 
-use crate::{
-    assets::MdIcon,
-    backend::Backend,
-    events,
-    i18n::{describe, t, t_with},
-    loadable::Loadable,
-    motion,
-    session::Session,
-    snackbar::{self, Message, SnackbarKind},
-    theme::{self, Tone},
-    widgets::{self, Round},
-};
+use crate::{backend::Backend, events, i18n::describe, loadable::Loadable, session::Session};
 
-// The snackbar history (`snackbar.ts`).
-
-/// How many snackbars the panel remembers (`SNACKBAR_HISTORY_LIMIT`).
-pub const HISTORY_LIMIT: usize = 5;
-
-/// A snackbar the panel lists, and how many times it came up in a row of
-/// repeats.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HistoryEntry {
-    pub id: u64,
-    pub kind: SnackbarKind,
-    pub message: Message,
-    pub count: usize,
-}
-
-/// Every snackbar shown, oldest first: a repeat of the same message and
-/// kind counts up and moves to the end, and only the newest
-/// [`HISTORY_LIMIT`] are kept (`appendSnackbarHistory`).
-#[derive(Debug, Default)]
-pub struct History {
-    entries: Vec<HistoryEntry>,
-    next_id: u64,
-}
-
-impl History {
-    pub fn record(&mut self, kind: SnackbarKind, message: Message) {
-        let repeat = self
-            .entries
-            .iter()
-            .position(|entry| entry.kind == kind && entry.message == message);
-        match repeat {
-            Some(index) => {
-                let mut entry = self.entries.remove(index);
-                entry.count += 1;
-                self.entries.push(entry);
-            }
-            None => {
-                self.next_id += 1;
-                self.entries.push(HistoryEntry {
-                    id: self.next_id,
-                    kind,
-                    message,
-                    count: 1,
-                });
-            }
-        }
-        let excess = self.entries.len().saturating_sub(HISTORY_LIMIT);
-        self.entries.drain(..excess);
-    }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    pub fn entries(&self) -> &[HistoryEntry] {
-        &self.entries
-    }
-}
-
-// Account notifications.
+pub mod panel;
 
 /// The host's notifications, newest first.
 fn newest_first(mut notifications: Vec<Notification>) -> Vec<Notice> {
@@ -109,109 +29,6 @@ fn reader(account: &Loadable<Option<AccountInfo>>) -> Reader {
         Loadable::Idle | Loadable::Loading => Reader::Checking,
         Loadable::Ready(Some(info)) => Reader::from(info),
         Loadable::Ready(None) | Loadable::Failed(_) => Reader::Known(Vec::new()),
-    }
-}
-
-/// A notification as the panel words it.
-fn text(body: &Body) -> SharedString {
-    match body {
-        Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone().into(),
-        Body::Invite { inviter, .. } => t_with(
-            "invited",
-            &[("name", inviter.as_deref().unwrap_or_default())],
-        ),
-    }
-}
-
-/// The bell's colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bell {
-    /// red-700: an account notification is unread.
-    Unread,
-    /// blue-600: a news post is new.
-    News,
-    /// slate-700
-    Quiet,
-}
-
-impl Bell {
-    pub fn of(unread: usize, news: &[Article]) -> Self {
-        if unread > 0 {
-            Self::Unread
-        } else if news.iter().any(|article| article.new) {
-            Self::News
-        } else {
-            Self::Quiet
-        }
-    }
-
-    fn tone(self) -> Tone {
-        match self {
-            Self::Unread => Tone::Alert,
-            Self::News => Tone::Primary,
-            Self::Quiet => Tone::Control,
-        }
-    }
-}
-
-/// An RSS summary's text, as the desktop app reads it out of the HTML.
-pub fn plain_text(html: &str) -> String {
-    let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
-                text.push(' ');
-            }
-            _ if !in_tag => text.push(c),
-            _ => {}
-        }
-    }
-    let text = [
-        ("&nbsp;", " "),
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&#39;", "'"),
-        ("&#039;", "'"),
-        ("&apos;", "'"),
-        ("&amp;", "&"),
-    ]
-    .iter()
-    .fold(text, |text, (entity, plain)| text.replace(entity, plain));
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-// The panel.
-
-/// Whether the panel shows. Each opening counts up, so its entrance and
-/// exit play afresh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
-    Closed,
-    Open(usize),
-    /// Playing its exit; gone after [`motion::ENTER`].
-    Closing(usize),
-}
-
-impl Panel {
-    pub fn toggled(self) -> Self {
-        match self {
-            Self::Open(id) => Self::Closing(id),
-            Self::Closed => Self::Open(1),
-            Self::Closing(id) => Self::Open(id + 1),
-        }
-    }
-
-    /// The panel once the exit of opening `id` has played.
-    pub fn settled(self, id: usize) -> Self {
-        if self == Self::Closing(id) {
-            Self::Closed
-        } else {
-            self
-        }
     }
 }
 
@@ -256,18 +73,16 @@ impl Op {
 /// The config key the panel follows for modpack updates.
 const SHOW_UPDATES: &str = "showModpackUpdateNotifications";
 
-/// The bell, its panel and everything they list. One for the app, so the
-/// snackbar history and the notifications outlive the window.
+/// One for the app, so what it holds outlives the window.
 pub struct Notifications {
-    history: History,
     /// The signed-in account's, newest first.
     notices: Vec<Notice>,
     news: Vec<Article>,
     show_updates: bool,
     /// The newest read of the config; replacing it drops an older answer.
     reading: Task<()>,
+    /// Why the last op failed.
     error: Option<SharedString>,
-    panel: Panel,
     /// Ops in flight, by the notification they change.
     running: HashMap<String, Op>,
     session: Entity<Session>,
@@ -286,30 +101,19 @@ pub fn install(cx: &mut App) {
 
 /// Asks the Quadrant blog for its posts.
 pub fn fetch_news(cx: &mut App) {
-    view(cx).update(cx, |this, cx| this.fetch_news(cx));
+    Notifications::global(cx).update(cx, |this, cx| this.fetch_news(cx));
 }
 
 /// Re-reads the config, after the Settings page changed it.
 pub fn reload(cx: &mut App) {
-    view(cx).update(cx, |this, cx| this.read_config(cx));
-}
-
-/// The bell, for the title bar.
-pub fn view(cx: &App) -> Entity<Notifications> {
-    cx.global::<GlobalNotifications>().0.clone()
-}
-
-/// Adds a snackbar to the history.
-pub fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
-    view(cx).update(cx, |this, cx| {
-        this.history.record(kind, message);
-        if this.panel != Panel::Closed {
-            cx.notify();
-        }
-    });
+    Notifications::global(cx).update(cx, |this, cx| this.read_config(cx));
 }
 
 impl Notifications {
+    pub fn global(cx: &App) -> Entity<Self> {
+        cx.global::<GlobalNotifications>().0.clone()
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         cx.observe(&session, |this, session, cx| {
@@ -329,13 +133,11 @@ impl Notifications {
         });
         events::listen_bursts(&["configChanged"], cx, |this, cx| this.read_config(cx));
         let mut this = Self {
-            history: History::default(),
             notices: Vec::new(),
             news: Vec::new(),
             show_updates: true,
             reading: Task::ready(()),
             error: None,
-            panel: Panel::Closed,
             running: HashMap::new(),
             session,
         };
@@ -388,31 +190,6 @@ impl Notifications {
             .filter(move |notice| notice.is_for(&reader, self.show_updates))
     }
 
-    pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.panel = self.panel.toggled();
-        if let Panel::Closing(id) = self.panel {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(motion::ENTER).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.panel = this.panel.settled(id);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.panel, Panel::Open(_)) {
-            self.toggle(cx);
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        matches!(self.panel, Panel::Open(_))
-    }
-
     #[cfg(test)]
     pub fn shows_updates(&self) -> bool {
         self.show_updates
@@ -445,473 +222,20 @@ impl Notifications {
     #[cfg(feature = "screenshot")]
     pub fn preview(
         &mut self,
-        snackbars: &[(SnackbarKind, &str)],
         account: Vec<Notification>,
         news: Vec<Article>,
         cx: &mut Context<Self>,
     ) {
-        self.history.clear();
-        for (kind, message) in snackbars {
-            self.history
-                .record(*kind, Message::from(message.to_string()));
-        }
         self.notices = newest_first(account);
         self.news = news;
         self.show_updates = true;
         cx.notify();
-    }
-
-    fn render_history(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let entries = self.history.entries();
-        div()
-            .flex_shrink_0()
-            .border_b_2()
-            .border_color(theme::palette().control)
-            .when_some(entries.first(), |this, first| {
-                this.child(
-                    h_flex()
-                        .my_2()
-                        .gap_2()
-                        .items_center()
-                        .justify_between()
-                        .child(history_entry(first).flex_1().min_w_0())
-                        .child(
-                            widgets::panel_button(
-                                "notifications-clear",
-                                Tone::Control,
-                                t("pureClear"),
-                                MdIcon::Clear,
-                                cx,
-                            )
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.history.clear();
-                                cx.notify();
-                            })),
-                        ),
-                )
-            })
-            .children(
-                entries
-                    .iter()
-                    .skip(1)
-                    .map(|entry| div().my_2().child(history_entry(entry))),
-            )
-    }
-
-    fn render_account(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let cards = self
-            .listed(cx)
-            .map(|notice| {
-                let id = notice.id.clone();
-                let running = self.running.get(&id);
-                let buttons = match &notice.body {
-                    _ if notice.read => None,
-                    Body::Text(_) | Body::ModpackUpdate { .. } => Some(
-                        widgets::panel_button(
-                            SharedString::from(format!("notification-read-{id}")),
-                            Tone::Positive,
-                            t("read"),
-                            MdIcon::MarkEmailRead,
-                            cx,
-                        )
-                        .w_full()
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("read-{id}")
-                        })
-                        .loading(matches!(running, Some(Op::Read { .. })))
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            move |this, _, _, cx| {
-                                this.run(
-                                    Op::Read {
-                                        notification_id: id.clone(),
-                                    },
-                                    cx,
-                                )
-                            }
-                        }))
-                        .into_any_element(),
-                    ),
-                    Body::Invite { modpack_id, .. } => {
-                        let answer = |accept: bool| Op::Answer {
-                            modpack_id: modpack_id.clone(),
-                            notification_id: id.clone(),
-                            accept,
-                        };
-                        let button = |accept: bool, cx: &mut Context<Self>| {
-                            let (key, tone, label, icon) = if accept {
-                                (
-                                    "notification-accept",
-                                    Tone::Positive,
-                                    "accept",
-                                    MdIcon::Check,
-                                )
-                            } else {
-                                (
-                                    "notification-decline",
-                                    Tone::Destructive,
-                                    "decline",
-                                    MdIcon::Clear,
-                                )
-                            };
-                            let op = answer(accept);
-                            // Two `w-full` buttons share the row in CSS;
-                            // here each takes half.
-                            widgets::panel_button(
-                                SharedString::from(format!("{key}-{id}")),
-                                tone,
-                                t(label),
-                                icon,
-                                cx,
-                            )
-                            .flex_1()
-                            .debug_selector({
-                                let id = id.clone();
-                                move || format!("{label}-{id}")
-                            })
-                            .loading(running == Some(&op))
-                            .on_click(cx.listener(move |this, _, _, cx| this.run(op.clone(), cx)))
-                        };
-                        Some(
-                            h_flex()
-                                .w_full()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(button(true, cx))
-                                .child(button(false, cx))
-                                .into_any_element(),
-                        )
-                    }
-                };
-                v_flex()
-                    .my_2()
-                    .p_2()
-                    .items_center()
-                    .justify_center()
-                    .text_center()
-                    .rounded(theme::radius_card())
-                    .bg(theme::palette().control)
-                    .child(div().w_full().child(text(&notice.body)))
-                    .when_some(buttons, |this, buttons| {
-                        this.child(h_flex().w_full().my_2().justify_center().child(buttons))
-                    })
-            })
-            .collect::<Vec<_>>();
-        div()
-            .flex_shrink_0()
-            .border_b_2()
-            .border_color(theme::palette().control)
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .my_2()
-                        .p_2()
-                        .rounded(theme::radius_card())
-                        .bg(theme::palette().destructive_hover)
-                        .text_color(theme::palette().on_accent)
-                        .child(error),
-                )
-            })
-            .children(cards)
-    }
-
-    fn render_news(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex_shrink_0()
-            .children(self.news.iter().map(|article| {
-                let link = article.link.clone();
-                v_flex()
-                    .my_2()
-                    .p_4()
-                    .items_center()
-                    .justify_center()
-                    .text_center()
-                    .rounded(theme::radius_card())
-                    .bg(theme::palette().page)
-                    .child(
-                        div()
-                            .w_full()
-                            .font_weight(FontWeight::BLACK)
-                            .child(article.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .font_weight(FontWeight::NORMAL)
-                            .child(plain_text(&article.summary)),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .p_2()
-                            .rounded(theme::radius_card())
-                            .bg(theme::palette().surface)
-                            .child(
-                                widgets::panel_button(
-                                    SharedString::from(format!("news-read-{}", article.guid)),
-                                    Tone::Primary,
-                                    t("read"),
-                                    MdIcon::OpenInBrowser,
-                                    cx,
-                                )
-                                .w_full()
-                                .on_click(move |_, _, cx| crate::web::open_external(&link, cx)),
-                            ),
-                    )
-            }))
-    }
-
-    fn render_panel(
-        &self,
-        id: usize,
-        entering: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let rem = window.rem_size();
-        let viewport = window.viewport_size();
-        // `w-[35vw] min-w-72 h-[75vh]`, `mt-4` below the bell.
-        let width = (viewport.width * 0.35)
-            .max(rems(18.) * rem)
-            .min((viewport.width - rems(2.) * rem).max(gpui::px(0.)));
-        let height = viewport.height * 0.75;
-        let top = rems(2. + 1.) * rem;
-        let panel = div()
-            .id("notifications-panel")
-            .absolute()
-            .right_0()
-            .w(width)
-            .h(height)
-            .p_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().surface)
-            .font_weight(FontWeight::BOLD)
-            .occlude()
-            .child(
-                v_flex()
-                    .id("notifications-list")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(self.render_history(cx))
-                    .child(self.render_account(cx))
-                    .child(self.render_news(cx)),
-            )
-            .with_animation(
-                (
-                    if entering {
-                        "notifications-enter"
-                    } else {
-                        "notifications-exit"
-                    },
-                    id,
-                ),
-                Animation::new(motion::ENTER),
-                move |this, progress| {
-                    let (offset, opacity) =
-                        motion::popover(motion::ENTER.mul_f32(progress), entering);
-                    this.top(top + offset).opacity(opacity)
-                },
-            );
-        deferred(panel).with_priority(2)
-    }
-}
-
-/// A remembered snackbar: its colour, its check mark if it had one, its
-/// message, and how often it came up when that was more than once.
-fn history_entry(entry: &HistoryEntry) -> gpui::Div {
-    snackbar::surface(entry.kind)
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(snackbar::content(entry.kind, &entry.message))
-        .when(entry.count > 1, |this| {
-            this.child(
-                div()
-                    .ml_2()
-                    .px_2()
-                    .py_1()
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .bg(theme::palette().scrim)
-                    .text_sm()
-                    .child(format!("{}x", entry.count)),
-            )
-        })
-}
-
-impl Render for Notifications {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let unread = self.listed(cx).filter(|notice| !notice.read).count();
-        let bell = widgets::round_button(
-            "notifications",
-            Bell::of(unread, &self.news).tone(),
-            MdIcon::Notifications,
-            Round::Window,
-            cx,
-        )
-        .when(unread > 0, |this| {
-            this.tooltip(t_with(
-                "unreadNotifications",
-                &[("number", &unread.to_string())],
-            ))
-        })
-        .debug_selector(|| "bell".into())
-        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
-        let viewport = window.viewport_size();
-        div()
-            .relative()
-            .child(bell)
-            // `PopoverBackdrop`: dims the window, and a press on it closes
-            // the panel.
-            .when(self.is_open(), |this| {
-                this.child(
-                    deferred(
-                        anchored().position(gpui::Point::default()).child(
-                            div()
-                                .id("notifications-backdrop")
-                                .w(viewport.width)
-                                .h(viewport.height)
-                                .bg(theme::palette().backdrop)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| this.close(cx)),
-                                ),
-                        ),
-                    )
-                    .with_priority(1),
-                )
-            })
-            .map(|this| match self.panel {
-                Panel::Closed => this,
-                Panel::Open(id) => this.child(self.render_panel(id, true, window, cx)),
-                Panel::Closing(id) => this.child(self.render_panel(id, false, window, cx)),
-            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // `snackbar.test.ts`
-
-    #[test]
-    fn a_new_snackbar_counts_once_with_a_new_id() {
-        let mut history = History::default();
-        history.record(SnackbarKind::Error, "hello".into());
-        assert_eq!(history.entries().len(), 1);
-        assert_eq!(history.entries()[0].count, 1);
-    }
-
-    #[test]
-    fn a_repeat_counts_up_and_moves_to_the_end_keeping_its_id() {
-        let mut history = History::default();
-        history.record(SnackbarKind::Error, "a".into());
-        history.record(SnackbarKind::Error, "b".into());
-        let a = history.entries()[0].id;
-        history.record(SnackbarKind::Error, "a".into());
-        let messages: Vec<_> = history
-            .entries()
-            .iter()
-            .map(|e| e.message.clone())
-            .collect();
-        assert_eq!(messages, [Message::from("b"), Message::from("a")]);
-        assert_eq!(history.entries()[1].count, 2);
-        assert_eq!(history.entries()[1].id, a);
-    }
-
-    #[test]
-    fn the_same_message_in_another_kind_is_another_entry() {
-        let mut history = History::default();
-        history.record(SnackbarKind::Error, "a".into());
-        history.record(SnackbarKind::Success, "a".into());
-        assert_eq!(history.entries().len(), 2);
-    }
-
-    #[test]
-    fn only_the_newest_entries_are_kept() {
-        let mut history = History::default();
-        for i in 0..HISTORY_LIMIT + 3 {
-            history.record(SnackbarKind::Neutral, format!("m{i}").into());
-        }
-        assert_eq!(history.entries().len(), HISTORY_LIMIT);
-        assert_eq!(
-            history.entries().last().unwrap().message,
-            Message::from(format!("m{}", HISTORY_LIMIT + 2))
-        );
-        history.clear();
-        assert!(history.entries().is_empty());
-    }
-
-    // `Notifications.test.tsx` and the component's rules
-
-    #[gpui::test]
-    fn the_newest_notification_is_listed_first_with_what_it_offers(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
-            crate::app::QuadrantApp::new(crate::route::Route::Settings, cx)
-        });
-        let notifications = cx.update(|_, cx| view(cx));
-        let account = AccountInfo {
-            id: "u1".into(),
-            name: "Alex".into(),
-            email: String::new(),
-            quadrant_sync_limit: 0,
-            quadrant_share_limit: 0,
-            login: "alex".into(),
-            notifications: Vec::new(),
-            can_upload_mods: false,
-        };
-        cx.update(|_, cx| {
-            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))
-        });
-        let notification = |id: &str, kind: &str, message: &str, at, read| Notification {
-            notification_id: id.into(),
-            user_id: "u1".into(),
-            notification_type: Some(kind.into()),
-            resource_id: Some("pack-1".into()),
-            message: message.into(),
-            created_at: String::new(),
-            created_at_unix: at,
-            read,
-        };
-        let invited = "You have been invited to collaborate on a modpack by sam";
-        notifications.update(&mut cx, |this, cx| {
-            this.notices = newest_first(vec![
-                notification("read", "generic", "Older note", 1, true),
-                notification("plain", "generic", "Newer note", 5, false),
-                notification("invite", "invite_to_sync", invited, 3, false),
-            ]);
-            this.toggle(cx);
-        });
-        cx.run_until_parked();
-        cx.executor().advance_clock(motion::ENTER);
-        cx.run_until_parked();
-        let top = |selector, cx: &mut gpui::VisualTestContext| {
-            cx.debug_bounds(selector).map(|bounds| bounds.top())
-        };
-        let read = top("read-plain", &mut cx).expect("a read button");
-        let accept = top("accept-invite", &mut cx).expect("an accept button");
-        assert!(top("decline-invite", &mut cx).is_some());
-        assert!(read < accept);
-        assert_eq!(top("read-read", &mut cx), None);
-        assert_eq!(top("read-invite", &mut cx), None);
-    }
-
-    #[test]
-    fn an_invite_names_the_inviter() {
-        let invite = Body::Invite {
-            modpack_id: "pack-1".into(),
-            inviter: Some("sam".into()),
-        };
-        assert_eq!(
-            text(&invite),
-            "You have been invited to collaborate on a Quadrant Sync modpack by sam"
-        );
-    }
 
     #[test]
     fn an_account_being_read_is_not_yet_known() {
@@ -921,49 +245,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_bell_is_red_for_unread_then_blue_for_news() {
-        let article = |new| Article {
-            title: String::new(),
-            link: String::new(),
-            summary: String::new(),
-            date: chrono::DateTime::UNIX_EPOCH,
-            guid: String::new(),
-            new,
-        };
-        assert_eq!(Bell::of(1, &[article(true)]), Bell::Unread);
-        assert_eq!(Bell::of(0, &[article(false), article(true)]), Bell::News);
-        assert_eq!(Bell::of(0, &[article(false)]), Bell::Quiet);
-        assert_eq!(Bell::of(0, &[]), Bell::Quiet);
-    }
-
-    #[test]
-    fn summaries_lose_their_markup() {
-        assert_eq!(
-            plain_text("<p>New <b>sync</b> &amp; share</p>\n<p>Read&nbsp;more</p>"),
-            "New sync & share Read more"
-        );
-    }
-
-    #[test]
-    fn the_panel_opens_closes_and_settles() {
-        let open = Panel::Closed.toggled();
-        assert_eq!(open, Panel::Open(1));
-        let closing = open.toggled();
-        assert_eq!(closing, Panel::Closing(1));
-        assert_eq!(closing.settled(1), Panel::Closed);
-        // Opened again while closing: the old exit's timer leaves it open.
-        let reopened = closing.toggled();
-        assert_eq!(reopened, Panel::Open(2));
-        assert_eq!(reopened.settled(1), reopened);
-    }
-
     #[gpui::test(iterations = 20)]
     fn the_newest_of_overlapping_config_reads_counts(cx: &mut gpui::TestAppContext) {
         let temp = tempfile::tempdir().unwrap();
         let (_, mut cx) = crate::test_app::open(temp.path(), cx, |_, _| gpui::Empty);
         cx.run_until_parked();
-        let (host, notifications) = cx.update(|_, cx| (Backend::global(cx).host(), view(cx)));
+        let (host, notifications) =
+            cx.update(|_, cx| (Backend::global(cx).host(), Notifications::global(cx)));
         for show in [true, false] {
             host.set_config_value(SHOW_UPDATES, show.into()).unwrap();
             notifications.update(&mut cx, |this, cx| this.read_config(cx));

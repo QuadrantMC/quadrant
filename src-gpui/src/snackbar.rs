@@ -16,6 +16,11 @@ use crate::{
     widgets::{self, Round},
 };
 
+mod history;
+
+use history::History;
+pub use history::HistoryEntry;
+
 /// How long a snackbar stays up, as `useReportSuccess` and `useReportError` set it.
 pub const TIMEOUT: Duration = Duration::from_millis(5000);
 /// The entrance: opacity 0 to 1 while rising 24px into place.
@@ -144,6 +149,7 @@ struct Shown {
 pub struct Snackbar {
     shown: Option<Shown>,
     generation: u64,
+    history: History,
 }
 
 impl Snackbar {
@@ -151,7 +157,29 @@ impl Snackbar {
         Self {
             shown: None,
             generation: 0,
+            history: History::default(),
         }
+    }
+
+    /// The snackbars shown lately, oldest first.
+    pub fn history(&self) -> &[HistoryEntry] {
+        self.history.entries()
+    }
+
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        cx.notify();
+    }
+
+    /// Lists `snackbars` as if they had been shown, for screenshots.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_history(&mut self, snackbars: &[(SnackbarKind, &str)], cx: &mut Context<Self>) {
+        self.history.clear();
+        for (kind, message) in snackbars {
+            self.history
+                .record(*kind, Message::from(message.to_string()));
+        }
+        cx.notify();
     }
 
     /// Replaces whatever is up and returns the new snackbar's generation.
@@ -237,25 +265,17 @@ pub fn present(cx: &mut App, snack: Snack) {
         timeout,
         remember,
     } = snack;
-    if remember {
-        crate::notifications::record(cx, kind, message.clone());
-    }
     let snackbar = view(cx);
-    let updated = snackbar.update(cx, |snackbar, cx| {
-        let updated = snackbar.update_export(kind, &message);
-        if updated {
-            cx.notify();
-        }
-        updated
-    });
-    if updated {
-        return;
-    }
     let generation = snackbar.update(cx, |snackbar, cx| {
-        let generation = snackbar.replace(kind, message);
+        if remember {
+            snackbar.history.record(kind, message.clone());
+        }
         cx.notify();
-        generation
+        (!snackbar.update_export(kind, &message)).then(|| snackbar.replace(kind, message))
     });
+    let Some(generation) = generation else {
+        return;
+    };
     cx.spawn(async move |cx| {
         cx.background_executor().timer(timeout).await;
         snackbar.update(cx, |snackbar, cx| {
