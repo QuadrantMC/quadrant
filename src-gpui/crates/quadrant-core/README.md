@@ -104,9 +104,8 @@ Receives typed backend events such as:
 - `ModInstallProgress`
 - `ModpackDownloadProgress`
 - `QuadrantExportProgress`
-- `QuadrantShareSubmission`
-- `RefreshNotifications`
-- `RecheckAccountToken`
+- `ConfigChanged`
+- `ModpackSyncWarning`
 
 ## Quick Start
 

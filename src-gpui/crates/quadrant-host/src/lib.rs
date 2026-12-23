@@ -520,15 +520,6 @@ impl EventSink for HostEventBridge {
             BackendEvent::QuadrantExportProgress(payload) => {
                 self.emit("quadrantExportProgress", payload)
             }
-            BackendEvent::QuadrantShareSubmission(payload) => {
-                self.emit_value("quadrantShareSubmission", payload);
-                Ok(())
-            }
-            BackendEvent::RefreshNotifications(payload) => {
-                self.emit_value("refreshNotifications", payload);
-                Ok(())
-            }
-            BackendEvent::RecheckAccountToken => self.emit("recheckAccountToken", Value::Null),
             BackendEvent::ConfigChanged(key) => self.emit("configChanged", key),
             BackendEvent::ModpackSyncWarning {
                 modpack_id,
@@ -3824,7 +3815,6 @@ mod tests {
                 progress: 50,
             }))
             .unwrap();
-        bridge.publish(BackendEvent::RecheckAccountToken).unwrap();
 
         let envelope = receiver.recv().await.unwrap();
         assert_eq!(envelope.event, "modDownloadProgress");
@@ -3832,10 +3822,6 @@ mod tests {
             envelope.payload,
             json!({ "modId": "mod-1", "progress": 50 })
         );
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "recheckAccountToken");
-        assert_eq!(envelope.payload, Value::Null);
     }
 
     #[test]

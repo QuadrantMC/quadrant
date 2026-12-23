@@ -72,10 +72,8 @@ Defines host-supplied interfaces:
 - `SecretStore`
 - `EventSink`
 - `Shell`
-- `Notifier`
-- `RuntimeState`
 
-Not every extracted service currently uses every trait. The trait set is intentionally broader so the host boundary is explicit.
+No service in the crate uses `Shell`. It is there for the Tauri app, and goes with it.
 
 ### `modpacks`
 

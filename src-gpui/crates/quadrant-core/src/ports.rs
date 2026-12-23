@@ -56,14 +56,3 @@ pub trait Shell {
     fn open_path(&self, path: &Path) -> Result<()>;
     fn choose_export_path(&self, suggested_name: &str) -> Result<Option<PathBuf>>;
 }
-
-/// Host-side user notification abstraction.
-pub trait Notifier {
-    fn notify(&self, title: &str, body: &str) -> Result<()>;
-}
-
-/// Mutable in-process host state that should not live in persisted settings.
-pub trait RuntimeState {
-    fn get_value(&self, key: &str) -> Result<Option<Value>>;
-    fn set_value(&self, key: &str, value: Value) -> Result<()>;
-}

@@ -75,7 +75,7 @@ Required:
 Expected usage:
 
 - progress events during downloads and exports
-- frontend refresh events
+- settings changed by a pulled cloud copy
 
 ### `Shell`
 
@@ -85,19 +85,7 @@ Current purpose:
 - open filesystem paths
 - choose export paths
 
-This trait exists for hosts, but current extracted logic uses it less than `SettingsStore` and `EventSink`.
-
-### `Notifier`
-
-Current purpose:
-
-- host-side notifications for update and sync flows
-
-### `RuntimeState`
-
-Current purpose:
-
-- bridge in-process host state such as updater flags or dedupe state
+Nothing in the crate uses this trait. Only the Tauri app implements it, and it goes with that app.
 
 ## `events`
 
@@ -107,9 +95,8 @@ Current purpose:
 - `ModInstallProgress(ModProgressPayload)`
 - `ModpackDownloadProgress(f64)`
 - `QuadrantExportProgress(f64)`
-- `QuadrantShareSubmission(Value)`
-- `RefreshNotifications(Value)`
-- `RecheckAccountToken`
+- `ConfigChanged(String)`, with the key
+- `ModpackSyncWarning { modpack_id, name, applied, online_mods, unverified_mods, uploaded_mods }`
 
 ### `ModProgressPayload`
 
@@ -126,7 +113,6 @@ Current purpose:
 ### Defaults
 
 - `default_app_config()`
-- `default_update_config()`
 
 ### Initialization
 
@@ -375,9 +361,7 @@ Only available with the `curseforge` feature.
 #### `mc_mod::cache`
 
 - `init_cache`
-- `file_hash`
 - `get_cache_index`
-- `add_cache_index`
 
 ## `account`
 
@@ -391,18 +375,15 @@ Only available with the `curseforge` feature.
 ### `account::id`
 
 - `try_refresh_token`
-- `get_account_info`
 - `get_account_info_with_refresh`
 - `oauth2_login`
 - `read_notification`
-- `determine_pending_modpack_updates`
 
 Important types:
 
 - `AccountInfo`
 - `Notification`
 - `OAuth2Response`
-- `PendingModpackUpdate`
 
 ### `account::quadrant_sync`
 

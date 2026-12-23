@@ -53,8 +53,8 @@ code as `*.test.ts` / `*.test.tsx`.
 ### Rust — dependency injection via ports
 
 `quadrant-core` takes its host services as `&impl Trait` parameters
-(`SettingsStore`, `SecretStore`, `EventSink`, `Shell`, `Notifier`, `RuntimeState`
-in `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
+(`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
+`src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
 there is **no mocking framework** and we don't add one. Examples of the fakes are
 inline in `config.rs`, `modpacks.rs`, and `account/id.rs`.
 

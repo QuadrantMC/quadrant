@@ -14,8 +14,6 @@ use crate::{
     ports::SecretStore,
 };
 
-use super::quadrant_sync::SyncedModpack;
-
 const DEFAULT_NOTIFICATION_HISTORY_LIMIT: usize = 500;
 const DEFAULT_NOTIFICATION_HISTORY_SINCE: &str = "1970-01-01T00:00:00Z";
 const EMPTY_NOTIFICATION_HISTORY_BODY: &str = "Notification history request returned an empty body";
@@ -224,19 +222,6 @@ pub struct OAuth2Response {
     pub scope: String,
 }
 
-/// Description of a cloud modpack update pending local application.
-#[derive(Debug, Clone)]
-pub struct PendingModpackUpdate {
-    /// Remote synced modpack metadata.
-    pub synced_modpack: SyncedModpack,
-    /// Matching local modpack name.
-    pub local_name: String,
-    /// Matching local modpack version.
-    pub local_version: String,
-    /// Local sync time in seconds since the Unix epoch.
-    pub local_sync_time: i64,
-}
-
 /// Uses the refresh token to obtain and persist a fresh access token.
 ///
 /// A refresh token the server refuses (`invalid_grant`) can never work again,
@@ -300,26 +285,6 @@ pub async fn try_refresh_token(
     set_token_refresh_deadline(secret_store, res.expires_in)?;
     log::info!("Token refresh successful");
     Ok(())
-}
-
-/// Fetches the current account profile using the stored access token.
-pub async fn get_account_info(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-) -> Result<AccountInfo> {
-    log::info!("Fetching account info");
-    let token = get_account_token(secret_store)?;
-    let client = account_http_client();
-    let url = format!("{}/account/info/get", backend_base_url());
-
-    let response = client
-        .get(&url)
-        .header("User-Agent", user_agent)
-        .bearer_auth(&token)
-        .send()
-        .await?;
-
-    parse_account_info_response(response).await
 }
 
 /// Fetches account info and attempts a token refresh if the request is unauthorized.

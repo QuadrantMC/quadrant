@@ -14,6 +14,7 @@ use crate::{
 };
 
 #[cfg(test)]
+#[cfg(test)]
 use cache::file_hash;
 use cache::{copy_hashing, get_cache_index, sha512_hex};
 #[cfg(feature = "curseforge")]
