@@ -89,7 +89,7 @@ pub enum HostEvent {
     },
     /// How far the export of a modpack has come.
     ExportProgress(Progress),
-    /// Settings sync stored another value for the setting with this key.
+    /// Settings sync stored the cloud's value for the setting with this key.
     SettingChanged(String),
     ModpackSyncWarning(ModpackSyncWarning),
     /// The latest change to a synced modpack couldn't be pushed. The push of

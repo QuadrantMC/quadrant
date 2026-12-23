@@ -939,8 +939,8 @@ fn write_export_archive(
 const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
-/// already hold, and records each entry's `sha512` in `mod_config`. An entry that carries one
-/// must match it, or nothing is installed.
+/// already hold, and records each entry's `sha512` in `mod_config`. An entry
+/// that carries one must match it, or nothing is installed.
 async fn download_missing_files(
     mod_config: &mut InstalledModpack,
     file_names: &[String],

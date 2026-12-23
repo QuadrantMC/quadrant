@@ -67,7 +67,7 @@ Expected usage:
 
 Required:
 
-- `publish(&self, event: HostEvent)`. A host that can't deliver an event logs it, so no install fails over a progress report
+- `publish(&self, event: HostEvent)`. It returns nothing, so no install fails over a progress report that didn't arrive
 
 Expected usage:
 
