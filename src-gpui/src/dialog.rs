@@ -1,0 +1,318 @@
+//! The app's dialogs, after the desktop app's `ConfirmDialog` and
+//! `ModpackEditDialog`: a heading, a body, and a confirm button beside Cancel.
+//!
+//! The keyboard works alike in all of them. Enter confirms, from a text field
+//! too, unless the focused control takes it: Cancel cancels, a select opens.
+//! Escape and a press outside the dialog cancel.
+
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{
+    App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, div, px, rems,
+};
+use gpui_component::{
+    Disableable as _, WindowExt as _,
+    dialog::{DialogFooter, DialogId},
+};
+
+use crate::{
+    i18n::t,
+    theme::{self, Tone},
+};
+
+/// Whether a form can be confirmed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ready {
+    Yes,
+    /// Something is missing or wrong in it.
+    No,
+    /// It was confirmed, and what that started still runs.
+    Working,
+}
+
+type OnCancel = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A dialog to open: what it asks and what its confirm button says.
+pub struct Ask {
+    title: SharedString,
+    confirm: SharedString,
+    destructive: bool,
+    on_cancel: OnCancel,
+}
+
+impl Ask {
+    /// With a green confirm button at the start of its row.
+    pub fn new(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            confirm: confirm.into(),
+            destructive: false,
+            on_cancel: Rc::new(|_, _| {}),
+        }
+    }
+
+    /// Before an action that can't be undone: with a red confirm button that
+    /// shares the row with Cancel.
+    pub fn destructive(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
+        Self {
+            destructive: true,
+            ..Self::new(title, confirm)
+        }
+    }
+
+    /// Runs `on_cancel` once the dialog is closed any other way than by
+    /// confirming it.
+    pub fn on_cancel(mut self, on_cancel: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel = Rc::new(on_cancel);
+        self
+    }
+
+    /// Opens the dialog around `body`. Confirming closes it before
+    /// `on_confirm` runs, which may open the next one.
+    pub fn open<B: IntoElement>(
+        self,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.open_form(
+            body,
+            |_| Ready::Yes,
+            move |id, window, cx| {
+                window.close_dialog_by_id(id, cx);
+                on_confirm(window, cx);
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Opens a dialog that can only be confirmed while it is `ready`, and
+    /// that then stays open until `on_confirm`, or what it starts, closes the
+    /// one it is given.
+    pub fn open_form<B: IntoElement>(
+        self,
+        body: impl Fn(&mut Window, &mut App) -> B + 'static,
+        ready: impl Fn(&App) -> Ready + 'static,
+        on_confirm: impl Fn(DialogId, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let ready = Rc::new(ready);
+        let id = Rc::new(Cell::new(None));
+        let confirm = Rc::new({
+            let (id, ready) = (id.clone(), ready.clone());
+            move |window: &mut Window, cx: &mut App| {
+                if let Some(id) = id.get()
+                    && ready(cx) == Ready::Yes
+                {
+                    on_confirm(id, window, cx);
+                }
+            }
+        });
+        let opened = window.open_dialog(cx, move |dialog, window, cx| {
+            let tone = if self.destructive {
+                Tone::Alert
+            } else {
+                Tone::Positive
+            };
+            let ready = ready(cx);
+            let (entered, pressed) = (confirm.clone(), confirm.clone());
+            let (dismissed, cancelled) = (self.on_cancel.clone(), self.on_cancel.clone());
+            let confirm_button =
+                theme::pill_button("confirm", tone, self.confirm.clone(), None, cx)
+                    .debug_selector(|| "confirm".into())
+                    .loading(ready == Ready::Working)
+                    .disabled(ready != Ready::Yes)
+                    .on_click(move |_, window, cx| pressed(window, cx));
+            let cancel_button = theme::cancel_button("cancel", t("cancel"), cx)
+                .debug_selector(|| "cancel".into())
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    cancelled(window, cx);
+                });
+            let footer = DialogFooter::new().flex_wrap();
+            dialog
+                .bg(theme::palette().surface)
+                .border_0()
+                .p_8()
+                .w(width(window))
+                .title(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BLACK)
+                        .child(self.title.clone()),
+                )
+                .child(body(window, cx))
+                // `true` would close the dialog and go on to `on_close`.
+                .on_ok(move |_, window, cx| {
+                    entered(window, cx);
+                    false
+                })
+                .on_close(move |_, window, cx| dismissed(window, cx))
+                .footer(if self.destructive {
+                    footer
+                        .w_full()
+                        .child(confirm_button.flex_1())
+                        .child(cancel_button.flex_1())
+                } else {
+                    footer
+                        .justify_start()
+                        .child(confirm_button)
+                        .child(cancel_button)
+                })
+        });
+        id.set(Some(opened));
+    }
+}
+
+/// A body that is one text.
+pub fn text(message: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> Div {
+    let message = message.into();
+    move |_, _| div().min_w_0().child(message.clone())
+}
+
+/// A width that scales with the UI scale and stays inside the window.
+fn width(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    (rems(35.) * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{AppContext as _, Context, Modifiers, Render, TestAppContext, VisualTestContext};
+    use gpui_component::input::{Input, InputState};
+
+    use super::*;
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    type Answers = Rc<RefCell<Vec<&'static str>>>;
+
+    /// An active window to open dialogs in.
+    fn window(dir: &std::path::Path, cx: &mut TestAppContext) -> VisualTestContext {
+        let (_, mut cx) = crate::test_app::open(dir, cx, |_, _| Blank);
+        cx.update(|window, _| window.activate_window());
+        cx
+    }
+
+    fn is_open(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    /// Presses `keys` as a keyboard does. A focused button is clicked when
+    /// Enter is let go.
+    fn press(keys: &'static str, cx: &mut VisualTestContext) {
+        for key in keys.split(' ') {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            cx.run_until_parked();
+        }
+    }
+
+    fn click(button: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    /// Opens a question over nothing but its two buttons and returns what
+    /// `answer` made of it.
+    fn answers(
+        ask: Ask,
+        answer: impl Fn(&mut VisualTestContext),
+        cx: &mut VisualTestContext,
+    ) -> Vec<&'static str> {
+        let answers = Answers::default();
+        cx.update(|window, cx| {
+            let (confirmed, cancelled) = (answers.clone(), answers.clone());
+            ask.on_cancel(move |_, _| cancelled.borrow_mut().push("cancelled"))
+                .open(
+                    text("For good."),
+                    move |_, _| confirmed.borrow_mut().push("confirmed"),
+                    window,
+                    cx,
+                )
+        });
+        cx.run_until_parked();
+        assert!(is_open(cx));
+        answer(cx);
+        assert!(!is_open(cx));
+        answers.take()
+    }
+
+    #[gpui::test]
+    fn every_way_to_answer_answers_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = window(dir.path(), cx);
+        for new in [Ask::new, Ask::destructive] {
+            let mut answers = |answer: &dyn Fn(&mut VisualTestContext)| {
+                answers(new("Delete?", "Delete"), answer, &mut cx)
+            };
+            assert_eq!(answers(&|cx| press("enter", cx)), ["confirmed"]);
+            assert_eq!(answers(&|cx| press("tab enter", cx)), ["cancelled"]);
+            assert_eq!(answers(&|cx| press("escape", cx)), ["cancelled"]);
+            assert_eq!(answers(&|cx| click("confirm", cx)), ["confirmed"]);
+            assert_eq!(answers(&|cx| click("cancel", cx)), ["cancelled"]);
+            let outside = |cx: &mut VisualTestContext| {
+                let size = cx.update(|window, _| window.viewport_size());
+                let corner = gpui::point(size.width - px(10.), size.height - px(10.));
+                cx.simulate_click(corner, Modifiers::default());
+                cx.run_until_parked();
+            };
+            assert_eq!(answers(&outside), ["cancelled"]);
+        }
+    }
+
+    #[gpui::test]
+    fn a_form_is_confirmed_only_while_it_is_ready(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = window(dir.path(), cx);
+        let answers = Answers::default();
+        let state = cx.new(|_| Ready::No);
+        cx.update(|window, cx| {
+            let field = cx.new(|cx| InputState::new(window, cx));
+            let (confirmed, cancelled) = (answers.clone(), answers.clone());
+            let ready = state.clone();
+            Ask::new("Invite", "Invite")
+                .on_cancel(move |_, _| cancelled.borrow_mut().push("cancelled"))
+                .open_form(
+                    move |_, _| Input::new(&field),
+                    move |cx| *ready.read(cx),
+                    move |_, _, _| confirmed.borrow_mut().push("confirmed"),
+                    window,
+                    cx,
+                )
+        });
+        cx.run_until_parked();
+        // The text field has the focus.
+        for (ready, confirmed) in [(Ready::No, 0), (Ready::Yes, 1), (Ready::Working, 1)] {
+            state.update(&mut cx, |state, cx| {
+                *state = ready;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            press("enter", &mut cx);
+            assert_eq!(answers.borrow().len(), confirmed, "{ready:?}");
+            assert!(is_open(&mut cx), "{ready:?}");
+        }
+        press("escape", &mut cx);
+        assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
+        assert!(!is_open(&mut cx));
+    }
+}

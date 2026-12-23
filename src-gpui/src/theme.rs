@@ -15,14 +15,12 @@ use std::{
 };
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rgba, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
-    rems, rgb,
+    App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Rgba, SharedString, Styled, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use gpui_component::{
     Icon, Theme, ThemeMode,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
-    dialog::Dialog,
 };
 
 use quadrant_core::models::ModSource;
@@ -45,12 +43,6 @@ pub fn rem() -> gpui::Pixels {
 /// The current UI scale factor (`1.0` at 100%).
 pub fn ui_scale_factor() -> f32 {
     UI_SCALE.load(Ordering::Relaxed) as f32 / 100.
-}
-
-/// A dialog width that scales with the UI scale and stays inside the viewport.
-pub fn dialog_width(window: &Window) -> gpui::Pixels {
-    let rem = window.rem_size();
-    (rems(35.) * rem).min((window.viewport_size().width - rems(2.) * rem).max(px(0.)))
 }
 
 /// Scales the whole UI, as the desktop app's `applyUiScale` sets the root
@@ -513,37 +505,6 @@ pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, c
                 .child(Icon::new(MdIcon::ArrowBack).size_6())
                 .child(label.into()),
         )
-}
-
-/// A dialog heading: `font-black text-xl`.
-pub fn dialog_title(title: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .text_xl()
-        .font_weight(FontWeight::BLACK)
-        .child(title.into())
-}
-
-/// The desktop app's dialog panel: `rounded-4xl bg-slate-800 p-8`, no border.
-pub fn dialog_surface(dialog: Dialog) -> Dialog {
-    dialog.bg(palette().surface).border_0().p_8()
-}
-
-/// Enter in `dialog` answers it like the confirm button, whose `confirm` also
-/// closes it. While Cancel, which tracks `cancel`, has the focus, Enter only
-/// closes it.
-pub fn enter_confirms(
-    dialog: Dialog,
-    cancel: &FocusHandle,
-    confirm: impl Fn(&mut Window, &mut App) + 'static,
-) -> Dialog {
-    let cancel = cancel.clone();
-    dialog.on_ok(move |_, window, cx| {
-        let cancelled = cancel.is_focused(window);
-        if !cancelled {
-            confirm(window, cx);
-        }
-        cancelled
-    })
 }
 
 /// A snackbar's fill and its text.

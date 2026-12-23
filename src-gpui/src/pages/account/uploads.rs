@@ -14,11 +14,12 @@ use quadrant_core::account::mod_uploads::{UploadLimits, UploadUsage};
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
     pages::{
         installed_content::{format_date, format_size},
-        mod_uploads::{confirm, usage_line},
+        mod_uploads::usage_line,
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -102,12 +103,10 @@ impl UploadsSection {
     fn confirm_delete(&mut self, upload: &ModUpload, window: &mut Window, cx: &mut Context<Self>) {
         let section = cx.entity();
         let id = upload.id.clone();
-        confirm(
-            t_with("uploadedModDeleteTitle", &[("name", &upload.file_name)]),
-            t("uploadedModDeleteText"),
-            t("delete"),
+        let title = t_with("uploadedModDeleteTitle", &[("name", &upload.file_name)]);
+        Ask::destructive(title, t("delete")).open(
+            dialog::text(t("uploadedModDeleteText")),
             move |_, cx| section.update(cx, |section, cx| section.delete(id.clone(), cx)),
-            |_, _| {},
             window,
             cx,
         );
