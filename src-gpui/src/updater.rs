@@ -424,6 +424,8 @@ pub fn channel_field(window: &mut Window, cx: &mut App) -> Option<Div> {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
+    use gpui::InteractiveElement as _;
+
     use super::*;
 
     fn update() -> Arc<Update> {
@@ -481,6 +483,41 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
             gpui::div()
         }
+    }
+
+    struct ChannelPage;
+
+    impl gpui::Render for ChannelPage {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let field = channel_field(window, cx).expect("the updater runs");
+            field.debug_selector(|| "channel".into())
+        }
+    }
+
+    #[gpui::test]
+    fn a_picked_channel_is_saved(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+            let updater = cx.new(|_| Updater {
+                channel: Some(Channel::Stable),
+                // Or the new channel would be asked for a release.
+                ..Updater::new(check_for(updates::Bundle::Nsis), Status::Installing)
+            });
+            cx.set_global(GlobalUpdater(updater));
+            ChannelPage
+        });
+        let picker = cx.debug_bounds("channel").unwrap().center();
+        cx.simulate_click(picker, gpui::Modifiers::none());
+        cx.simulate_keystrokes("down enter");
+        let config = dir.path().join("data/config.json");
+        crate::test_app::wait_for(&mut cx, "the channel", |_| {
+            let config = std::fs::read_to_string(&config).unwrap();
+            config.contains(r#""channel": "preview""#)
+        });
     }
 
     #[gpui::test]
