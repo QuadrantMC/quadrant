@@ -20,7 +20,6 @@ use quadrant_core::{
         mod_uploads::UploadOutcome,
         quadrant_settings_sync::SettingsPull,
         quadrant_sync::SyncedModpack,
-        set_token_refresh_deadline,
     },
     mc_mod::{ModType, UniversalModFile, cache},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
@@ -30,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::{HostEventEnvelope, QuadrantHost, QuadrantHostOptions};
+use crate::{HostEventEnvelope, KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
 
 const PACK: &str = "pack";
 /// When the seeded pack was last synced, in seconds.
@@ -108,10 +107,30 @@ impl Fixture {
     }
 
     fn sign_in(&self) {
-        let secrets = &self.host.inner.secret_store;
-        secrets.set_secret("accountToken", "access").unwrap();
+        self.store_tokens("access");
+        // Not due for a refresh.
+        self.secrets()
+            .set_secret("accountTokenRefreshAt", &i64::MAX.to_string())
+            .unwrap();
+    }
+
+    /// The keyring entries, which every Quadrant process shares.
+    fn secrets(&self) -> KeyringSecretStore {
+        KeyringSecretStore {
+            service_name: self.host.options().keyring_service_name.clone(),
+        }
+    }
+
+    fn store_tokens(&self, access_token: &str) {
+        let secrets = self.secrets();
+        secrets.set_secret("accountToken", access_token).unwrap();
         secrets.set_secret("refreshToken", "refresh").unwrap();
-        set_token_refresh_deadline(secrets, 3600).unwrap();
+    }
+
+    fn delete_tokens(&self) {
+        let secrets = self.secrets();
+        secrets.delete_secret("accountToken").unwrap();
+        secrets.delete_secret("refreshToken").unwrap();
     }
 
     fn pack_file(&self, name: &str) -> PathBuf {
@@ -625,9 +644,7 @@ async fn a_change_stands_when_its_push_fails() {
         .unwrap();
     broken.assert();
 
-    let secrets = &fixture.host.inner.secret_store;
-    secrets.delete_secret("accountToken").unwrap();
-    secrets.delete_secret("refreshToken").unwrap();
+    fixture.delete_tokens();
     fixture
         .host
         .register_mod(named_mod("signed-out"), PACK.to_string())
@@ -793,7 +810,10 @@ async fn a_refused_token_refresh_ends_the_session() {
     next_shown(&mut events).await;
     fixture.host.stop_background_workers().await.unwrap();
 
-    set_token_refresh_deadline(&fixture.host.inner.secret_store, 0).unwrap();
+    fixture
+        .secrets()
+        .set_secret("accountTokenRefreshAt", "0")
+        .unwrap();
     fixture.host.start_background_workers().await.unwrap();
     next_event(&mut events, "recheckAccountToken").await;
 
@@ -810,16 +830,13 @@ async fn the_workers_follow_another_process_that_signs_out_and_in() {
     fixture.host.start_background_workers().await.unwrap();
     next_shown(&mut events).await;
 
-    let secrets = &fixture.host.inner.secret_store;
-    secrets.delete_secret("accountToken").unwrap();
-    secrets.delete_secret("refreshToken").unwrap();
+    fixture.delete_tokens();
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
     next_event(&mut events, "recheckAccountToken").await;
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 
-    secrets.set_secret("accountToken", "second-access").unwrap();
-    secrets.set_secret("refreshToken", "refresh").unwrap();
+    fixture.store_tokens("second-access");
     tokio::time::advance(Duration::from_secs(60)).await;
     tokio::time::resume();
     assert_eq!(next_shown(&mut events).await, ["second account's"]);

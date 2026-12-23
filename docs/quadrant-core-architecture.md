@@ -111,8 +111,7 @@ Submodules:
 
 Owns account and cloud features:
 
-- token storage contract helpers
-- OAuth token exchange and refresh
+- the client every account request goes through: tokens, the app's credentials, refresh and retry, and what a refusal is shown as
 - account info and notification state fetch
 - synced modpack APIs
 - share APIs
@@ -120,6 +119,7 @@ Owns account and cloud features:
 
 Submodules:
 
+- `client`
 - `id`
 - `quadrant_sync`
 - `quadrant_share`

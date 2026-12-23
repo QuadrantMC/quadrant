@@ -5,16 +5,12 @@ use std::{collections::HashSet, io::Write, path::Path, time::Duration};
 
 use bytes::Bytes;
 use once_cell::sync::Lazy;
-use reqwest::StatusCode;
+use reqwest::{Method, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 
+use super::client::{AccountClient, json, preview, refusal};
 use crate::{
     Result,
-    account::{
-        backend_base_url,
-        id::{parse_success_body, response_preview},
-        send_with_token_refresh,
-    },
     error::ErrorCode,
     mc_mod::{IdentifiedMod, download_file_name, has_jar_extension, identify_jars, unknown_jars},
     models::{InstalledMod, LocalModpack, ModSource, is_portable_file_name, modpack_path},
@@ -134,8 +130,6 @@ pub enum UploadOutcome {
     AlreadyInPack { name: String },
 }
 
-const EMPTY_BODY: &str = "Mod upload request returned an empty body";
-
 /// Sending can take far longer than the shared client's read timeout allows,
 /// so uploads get a client without one and a deadline sized to the file.
 static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
@@ -147,10 +141,6 @@ static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
 /// Generous enough for a slow line: 32 KiB/s plus five minutes.
 fn upload_timeout(size: u64) -> Duration {
     Duration::from_secs(300 + size / 32_768)
-}
-
-fn uploads_url() -> String {
-    format!("{}/quadrant/uploads", backend_base_url())
 }
 
 /// Whether `file_name` may be uploaded: a portable name that ends in `.jar`,
@@ -190,237 +180,51 @@ const FILE_TOO_LARGE: &str = "The file is too large";
 const NOT_CHECKED: &str =
     "Could not check whether this file is published elsewhere. Try again shortly.";
 
-/// The error a failed uploads request becomes. The server answers in plain
-/// text, and a status can mean more than one thing, so the body decides.
-fn request_error(status: StatusCode, body: &str) -> anyhow::Error {
+/// What a refused uploads request is shown as. A status can mean more than one
+/// thing here, so the body decides. What isn't about uploads is left to
+/// [`refusal`].
+fn upload_refusal(status: StatusCode, body: &str) -> anyhow::Error {
     let code = match (status.as_u16(), body.trim()) {
         // The body stalled or broke on its way, which says nothing about the file.
-        (400, "Failed to read the upload") => Some(ErrorCode::Network),
-        (400, _) => Some(ErrorCode::UploadRejected),
-        (403, "Mod uploads are not enabled for this account") => Some(ErrorCode::UploadsNotEnabled),
-        (403, "This file is banned from Quadrant") => Some(ErrorCode::UploadBanned),
-        (403, "This file is published on Modrinth") => Some(ErrorCode::UploadOnModrinth),
-        (403, "This file is published on CurseForge") => Some(ErrorCode::UploadOnCurseforge),
-        (404, "Upload not found" | "File not found") => Some(ErrorCode::NotFound),
+        (400, "Failed to read the upload") => ErrorCode::Network,
+        (400, _) => ErrorCode::UploadRejected,
+        (403, "Mod uploads are not enabled for this account") => ErrorCode::UploadsNotEnabled,
+        (403, "This file is banned from Quadrant") => ErrorCode::UploadBanned,
+        (403, "This file is published on Modrinth") => ErrorCode::UploadOnModrinth,
+        (403, "This file is published on CurseForge") => ErrorCode::UploadOnCurseforge,
+        (404, "Upload not found" | "File not found") => ErrorCode::NotFound,
         // A server from before uploads answers its routes with a bare 404 too.
-        (404, _) => Some(ErrorCode::UploadsUnavailable),
-        (409, "File count limit reached") => Some(ErrorCode::UploadFileCountLimit),
-        (409, _) => Some(ErrorCode::UploadStorageLimit),
-        (413, FILE_TOO_LARGE) => Some(ErrorCode::UploadTooLarge),
+        (404, _) => ErrorCode::UploadsUnavailable,
+        (409, "File count limit reached") => ErrorCode::UploadFileCountLimit,
+        (409, _) => ErrorCode::UploadStorageLimit,
+        (413, FILE_TOO_LARGE) => ErrorCode::UploadTooLarge,
         // A proxy in front of the server caps request bodies below the
         // account's limit, so the answer says nothing about that limit.
-        (413, _) => Some(ErrorCode::UploadBlockedBySize),
+        (413, _) => ErrorCode::UploadBlockedBySize,
         // The bucket behind the server, not the server, failed.
-        (502, "Could not store the file") => Some(ErrorCode::UploadNotStored),
+        (502, "Could not store the file") => ErrorCode::UploadNotStored,
         // The server couldn't ask Modrinth or CurseForge about the file.
-        (503, NOT_CHECKED) => Some(ErrorCode::UploadNotChecked),
+        (503, NOT_CHECKED) => ErrorCode::UploadNotChecked,
         // Only a client that didn't gzip its body gets this.
-        (415, _) => Some(ErrorCode::UploadRejected),
-        _ => ErrorCode::from_status(status),
+        (415, _) => ErrorCode::UploadRejected,
+        _ => return refusal("quadrant/uploads", status, body),
     };
-    let error = anyhow::anyhow!(
-        "Mod upload request failed with {status}: {}",
-        response_preview(body)
-    );
-    match code {
-        Some(code) => error.context(code),
-        None => error,
-    }
+    anyhow::anyhow!("quadrant/uploads answered {status}: {}", preview(body)).context(code)
 }
 
-async fn read_json<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T> {
-    let status = response.status();
-    let body = response.text().await?;
-    if !status.is_success() {
-        return Err(request_error(status, &body));
-    }
-    parse_success_body(&body, "Mod upload request failed", EMPTY_BODY)
-}
-
-/// The account's uploads, limits and usage.
-pub async fn get_mod_uploads(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-) -> Result<ModUploads> {
-    let url = uploads_url();
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            crate::account::account_http_client()
-                .get(&url)
-                .header("User-Agent", user_agent)
-                .bearer_auth(token)
-                .send()
-        },
-    )
-    .await?;
-    read_json(response).await
-}
-
-/// The SHA-512s of the signed-in account's uploads, or none when signed out
-/// or when they can't be read, so a review then names every uploaded file.
-pub async fn own_upload_hashes(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-) -> HashSet<String> {
-    if secret_store
-        .get_secret("accountToken")
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        return HashSet::new();
-    }
-    match get_mod_uploads(secret_store, user_agent, client_id, client_secret).await {
-        Ok(uploads) => uploads.files.into_iter().map(|file| file.sha512).collect(),
-        Err(error) => {
-            log::warn!("Couldn't read this account's uploads: {error:#}");
-            HashSet::new()
-        }
-    }
-}
-
-/// Gives up the account's ownership of one upload. The file stays available
-/// while another account owns it.
-pub async fn delete_mod_upload(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    id: &str,
-) -> Result<()> {
-    let url = format!("{}/{}", uploads_url(), urlencoding::encode(id));
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            crate::account::account_http_client()
-                .delete(&url)
-                .header("User-Agent", user_agent)
-                .bearer_auth(token)
-                .send()
-        },
-    )
-    .await?;
+/// [`checked`](super::client::checked) with the meanings the uploads routes
+/// give a status.
+async fn checked(response: Response) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
-        return Ok(());
+        return Ok(response);
     }
-    let body = response.text().await?;
-    Err(request_error(status, &body))
-}
-
-/// The copy of a file other accounts keep, if any does.
-pub async fn lookup_upload(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    sha512: &str,
-    file_name: &str,
-) -> Result<Option<UploadLookup>> {
-    let url = format!("{}/lookup/{sha512}", uploads_url());
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            crate::account::account_http_client()
-                .get(&url)
-                .query(&[("file_name", file_name)])
-                .header("User-Agent", user_agent)
-                .bearer_auth(token)
-                .send()
-        },
-    )
-    .await?;
-    if response.status() == StatusCode::NOT_FOUND {
-        let body = response.text().await?;
-        if body.trim() == "File not found" {
-            return Ok(None);
-        }
-        return Err(request_error(StatusCode::NOT_FOUND, &body));
-    }
-    read_json(response).await.map(Some)
+    Err(upload_refusal(status, &response.text().await?))
 }
 
 enum PutResult {
     Stored { upload: ModUpload, created: bool },
     OverLimit(LimitReason),
-}
-
-/// Sends a jar, gzipped, under the hash and name of the original.
-#[allow(clippy::too_many_arguments)]
-async fn put_upload(
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-    sha512: &str,
-    file_name: &str,
-    gzipped: Bytes,
-    size: u64,
-) -> Result<PutResult> {
-    let url = format!("{}/{sha512}", uploads_url());
-    let response = send_with_token_refresh(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        |token| {
-            UPLOAD_HTTP_CLIENT
-                .put(&url)
-                .query(&[("file_name", file_name)])
-                .header("User-Agent", user_agent)
-                .header("Content-Type", "application/octet-stream")
-                .header("Content-Encoding", "gzip")
-                .timeout(upload_timeout(size))
-                .bearer_auth(token)
-                .body(gzipped.clone())
-                .send()
-        },
-    )
-    .await?;
-    let status = response.status();
-    match status {
-        StatusCode::CREATED | StatusCode::OK => Ok(PutResult::Stored {
-            upload: read_json(response).await?,
-            created: status == StatusCode::CREATED,
-        }),
-        // The limits can change after the client checked them.
-        StatusCode::PAYLOAD_TOO_LARGE => {
-            let body = response.text().await?;
-            if body.trim() == FILE_TOO_LARGE {
-                Ok(PutResult::OverLimit(LimitReason::TooLarge))
-            } else {
-                Err(request_error(status, &body))
-            }
-        }
-        StatusCode::CONFLICT => {
-            let body = response.text().await?;
-            Ok(PutResult::OverLimit(
-                if body.trim() == "File count limit reached" {
-                    LimitReason::FileCount
-                } else {
-                    LimitReason::Storage
-                },
-            ))
-        }
-        _ => {
-            let body = response.text().await?;
-            Err(request_error(status, &body))
-        }
-    }
 }
 
 /// The limit owning one more file of `size` would break, if any. A file the
@@ -564,124 +368,196 @@ async fn register_upload(
         })
 }
 
-/// Uploads one of a pack's unknown jars and adds it to the pack as a
-/// `ModSource::Quadrant` entry. Over a limit it falls back to a copy other
-/// accounts keep, which is only used once the user agreed, by calling again
-/// with `reference_existing`. Retrying after a failure is safe: the server
-/// answers a file the account owns with 200.
-#[allow(clippy::too_many_arguments)]
-pub async fn upload_unknown_mod(
-    mc_folder: &Path,
-    existing_modpacks: &[LocalModpack],
-    modpack: &str,
-    file_name: &str,
-    reference_existing: bool,
-    secret_store: &impl SecretStore,
-    user_agent: &str,
-    client_id: &str,
-    client_secret: &str,
-) -> Result<UploadOutcome> {
-    validate_modpack_name(modpack)?;
-    if !is_uploadable_name(file_name) {
-        return Err(anyhow::Error::from(ErrorCode::UploadRejected));
-    }
-    let listed = existing_modpacks
-        .iter()
-        .find(|listed| listed.name == modpack)
-        .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
-    listed.ensure_manifest_readable()?;
-
-    log::info!("Uploading {file_name} from modpack \"{modpack}\"");
-    let jar = read_jar(
-        modpack_path(mc_folder, modpack).join(file_name),
-        file_name.to_string(),
-    )
-    .await?;
-    // A new build saved over an uploaded file takes that entry's place.
-    if listed.mods.iter().any(|entry| {
-        download_file_name(&entry.download_url).as_deref() == Some(file_name)
-            && (entry.source != ModSource::Quadrant || entry.id == jar.sha512)
-    }) {
-        return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
-    }
-    if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
-        return Ok(UploadOutcome::AlreadyInPack { name });
-    }
-    let uploads = get_mod_uploads(secret_store, user_agent, client_id, client_secret).await?;
-    if !uploads.can_upload {
-        return Err(anyhow::Error::from(ErrorCode::UploadsNotEnabled));
+impl<S: SecretStore> AccountClient<S> {
+    /// The account's uploads, limits and usage.
+    pub async fn get_mod_uploads(&self) -> Result<ModUploads> {
+        let response = self
+            .send(Method::GET, "quadrant/uploads", |request| request)
+            .await?;
+        json(checked(response).await?).await
     }
 
-    let reason = match over_limit(&uploads, &jar.sha512, jar.size) {
-        Some(reason) => reason,
-        None => match put_upload(
-            secret_store,
-            user_agent,
-            client_id,
-            client_secret,
-            &jar.sha512,
-            file_name,
-            gzip(jar.contents).await?,
-            jar.size,
-        )
-        .await?
-        {
-            PutResult::Stored { upload, created } => {
-                register_upload(
-                    mc_folder,
-                    existing_modpacks,
-                    modpack,
-                    file_name,
-                    &jar.sha512,
-                    &upload.sha512,
-                    &upload.download_url,
-                )
-                .await?;
-                return Ok(if created {
-                    UploadOutcome::Uploaded { upload }
-                } else {
-                    UploadOutcome::AlreadyOwned { upload }
-                });
+    /// The SHA-512s of the signed-in account's uploads, or none when signed out
+    /// or when they can't be read, so a review then names every uploaded file.
+    pub async fn own_upload_hashes(&self) -> HashSet<String> {
+        if !self.is_signed_in().unwrap_or(false) {
+            return HashSet::new();
+        }
+        match self.get_mod_uploads().await {
+            Ok(uploads) => uploads.files.into_iter().map(|file| file.sha512).collect(),
+            Err(error) => {
+                log::warn!("Couldn't read this account's uploads: {error:#}");
+                HashSet::new()
             }
-            PutResult::OverLimit(reason) => reason,
-        },
-    };
-
-    let lookup = lookup_upload(
-        secret_store,
-        user_agent,
-        client_id,
-        client_secret,
-        &jar.sha512,
-        file_name,
-    )
-    .await?;
-    let Some(existing) = lookup else {
-        return Ok(UploadOutcome::Refused { reason });
-    };
-    if !reference_existing {
-        return Ok(UploadOutcome::ExistingCopyAvailable { reason });
+        }
     }
-    register_upload(
-        mc_folder,
-        existing_modpacks,
-        modpack,
-        file_name,
-        &jar.sha512,
-        &existing.sha512,
-        &existing.download_url,
-    )
-    .await?;
-    Ok(UploadOutcome::ReferencedExisting {
-        download_url: existing.download_url,
-    })
+
+    /// Gives up the account's ownership of one upload. The file stays available
+    /// while another account owns it.
+    pub async fn delete_mod_upload(&self, id: &str) -> Result<()> {
+        let path = format!("quadrant/uploads/{}", urlencoding::encode(id));
+        let response = self.send(Method::DELETE, &path, |request| request).await?;
+        checked(response).await?;
+        Ok(())
+    }
+
+    /// The copy of a file other accounts keep, if any does.
+    async fn lookup_upload(&self, sha512: &str, file_name: &str) -> Result<Option<UploadLookup>> {
+        let path = format!("quadrant/uploads/lookup/{sha512}");
+        let response = self
+            .send(Method::GET, &path, |request| {
+                request.query(&[("file_name", file_name)])
+            })
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            let body = response.text().await?;
+            if body.trim() == "File not found" {
+                return Ok(None);
+            }
+            return Err(upload_refusal(StatusCode::NOT_FOUND, &body));
+        }
+        json(checked(response).await?).await.map(Some)
+    }
+
+    /// Sends a jar, gzipped, under the hash and name of the original.
+    async fn put_upload(
+        &self,
+        sha512: &str,
+        file_name: &str,
+        gzipped: Bytes,
+        size: u64,
+    ) -> Result<PutResult> {
+        let path = format!("quadrant/uploads/{sha512}");
+        let response = self
+            .send_with(&UPLOAD_HTTP_CLIENT, Method::PUT, &path, |request| {
+                request
+                    .query(&[("file_name", file_name)])
+                    .header("Content-Type", "application/octet-stream")
+                    .header("Content-Encoding", "gzip")
+                    .timeout(upload_timeout(size))
+                    .body(gzipped.clone())
+            })
+            .await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(PutResult::Stored {
+                upload: json(response).await?,
+                created: status == StatusCode::CREATED,
+            });
+        }
+        let body = response.text().await?;
+        // The limits can change after the client checked them.
+        match (status, body.trim()) {
+            (StatusCode::PAYLOAD_TOO_LARGE, FILE_TOO_LARGE) => {
+                Ok(PutResult::OverLimit(LimitReason::TooLarge))
+            }
+            (StatusCode::CONFLICT, "File count limit reached") => {
+                Ok(PutResult::OverLimit(LimitReason::FileCount))
+            }
+            (StatusCode::CONFLICT, _) => Ok(PutResult::OverLimit(LimitReason::Storage)),
+            _ => Err(upload_refusal(status, &body)),
+        }
+    }
+
+    /// Uploads one of a pack's unknown jars and adds it to the pack as a
+    /// `ModSource::Quadrant` entry. Over a limit it falls back to a copy other
+    /// accounts keep, which is only used once the user agreed, by calling again
+    /// with `reference_existing`. Retrying after a failure is safe: the server
+    /// answers a file the account owns with 200.
+    pub async fn upload_unknown_mod(
+        &self,
+        mc_folder: &Path,
+        existing_modpacks: &[LocalModpack],
+        modpack: &str,
+        file_name: &str,
+        reference_existing: bool,
+    ) -> Result<UploadOutcome> {
+        validate_modpack_name(modpack)?;
+        if !is_uploadable_name(file_name) {
+            return Err(anyhow::Error::from(ErrorCode::UploadRejected));
+        }
+        let listed = existing_modpacks
+            .iter()
+            .find(|listed| listed.name == modpack)
+            .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
+        listed.ensure_manifest_readable()?;
+
+        log::info!("Uploading {file_name} from modpack \"{modpack}\"");
+        let jar = read_jar(
+            modpack_path(mc_folder, modpack).join(file_name),
+            file_name.to_string(),
+        )
+        .await?;
+        // A new build saved over an uploaded file takes that entry's place.
+        if listed.mods.iter().any(|entry| {
+            download_file_name(&entry.download_url).as_deref() == Some(file_name)
+                && (entry.source != ModSource::Quadrant || entry.id == jar.sha512)
+        }) {
+            return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
+        }
+        if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
+            return Ok(UploadOutcome::AlreadyInPack { name });
+        }
+        let uploads = self.get_mod_uploads().await?;
+        if !uploads.can_upload {
+            return Err(anyhow::Error::from(ErrorCode::UploadsNotEnabled));
+        }
+
+        let reason = match over_limit(&uploads, &jar.sha512, jar.size) {
+            Some(reason) => reason,
+            None => match self
+                .put_upload(&jar.sha512, file_name, gzip(jar.contents).await?, jar.size)
+                .await?
+            {
+                PutResult::Stored { upload, created } => {
+                    register_upload(
+                        mc_folder,
+                        existing_modpacks,
+                        modpack,
+                        file_name,
+                        &jar.sha512,
+                        &upload.sha512,
+                        &upload.download_url,
+                    )
+                    .await?;
+                    return Ok(if created {
+                        UploadOutcome::Uploaded { upload }
+                    } else {
+                        UploadOutcome::AlreadyOwned { upload }
+                    });
+                }
+                PutResult::OverLimit(reason) => reason,
+            },
+        };
+
+        let lookup = self.lookup_upload(&jar.sha512, file_name).await?;
+        let Some(existing) = lookup else {
+            return Ok(UploadOutcome::Refused { reason });
+        };
+        if !reference_existing {
+            return Ok(UploadOutcome::ExistingCopyAvailable { reason });
+        }
+        register_upload(
+            mc_folder,
+            existing_modpacks,
+            modpack,
+            file_name,
+            &jar.sha512,
+            &existing.sha512,
+            &existing.download_url,
+        )
+        .await?;
+        Ok(UploadOutcome::ReferencedExisting {
+            download_url: existing.download_url,
+        })
+    }
 }
 
 #[cfg(test)]
-#[allow(clippy::await_holding_lock)]
 mod tests {
     use super::*;
     use crate::{
+        account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledModpack, ModLoader},
         modpacks::{create_modpack, get_modpack},
     };
@@ -689,41 +565,10 @@ mod tests {
         Method::{DELETE, GET, POST, PUT},
         MockServer,
     };
-    use std::{collections::HashMap, io::Read, path::PathBuf, sync::Mutex};
+    use std::{io::Read, path::PathBuf};
 
     const FILE_NAME: &str = "My Mod ç.jar";
     const ENCODED_NAME: &str = "My%20Mod%20%C3%A7.jar";
-
-    #[derive(Default)]
-    struct MemorySecretStore {
-        values: Mutex<HashMap<String, String>>,
-    }
-
-    impl SecretStore for MemorySecretStore {
-        fn get_secret(&self, key: &str) -> Result<Option<String>> {
-            Ok(self.values.lock().unwrap().get(key).cloned())
-        }
-
-        fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-            self.values
-                .lock()
-                .unwrap()
-                .insert(key.to_string(), value.to_string());
-            Ok(())
-        }
-
-        fn delete_secret(&self, key: &str) -> Result<()> {
-            self.values.lock().unwrap().remove(key);
-            Ok(())
-        }
-    }
-
-    fn signed_in() -> MemorySecretStore {
-        let store = MemorySecretStore::default();
-        store.set_secret("accountToken", "access").unwrap();
-        store.set_secret("refreshToken", "refresh").unwrap();
-        store
-    }
 
     /// A zip archive with one stored entry per name.
     fn zip_with(names: &[&str]) -> Vec<u8> {
@@ -770,31 +615,28 @@ mod tests {
 
         async fn upload(
             &self,
-            store: &MemorySecretStore,
+            secrets: &MemorySecrets,
             reference_existing: bool,
         ) -> Result<UploadOutcome> {
-            self.upload_named(store, FILE_NAME, reference_existing)
+            self.upload_named(secrets, FILE_NAME, reference_existing)
                 .await
         }
 
         async fn upload_named(
             &self,
-            store: &MemorySecretStore,
+            secrets: &MemorySecrets,
             file_name: &str,
             reference_existing: bool,
         ) -> Result<UploadOutcome> {
-            upload_unknown_mod(
-                &self.mc_folder,
-                &self.listing().await,
-                "alpha",
-                file_name,
-                reference_existing,
-                store,
-                "test-agent",
-                "client-id",
-                "client-secret",
-            )
-            .await
+            client(secrets)
+                .upload_unknown_mod(
+                    &self.mc_folder,
+                    &self.listing().await,
+                    "alpha",
+                    file_name,
+                    reference_existing,
+                )
+                .await
         }
     }
 
@@ -812,14 +654,6 @@ mod tests {
             _dir: dir,
             mc_folder,
         }
-    }
-
-    fn start_server() -> MockServer {
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_API_BASE_URL", server.base_url());
-        }
-        server
     }
 
     fn download_url(server: &MockServer) -> String {
@@ -867,8 +701,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_upload_sends_one_gzip_member_and_adds_a_quadrant_entry() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         let put = server.mock(|when, then| {
             when.method(PUT)
@@ -881,7 +714,10 @@ mod tests {
         });
         let pack = pack_with_jar();
 
-        let outcome = pack.upload(&signed_in(), false).await.unwrap();
+        let outcome = pack
+            .upload(&MemorySecrets::signed_in(), false)
+            .await
+            .unwrap();
 
         put.assert();
         assert!(matches!(outcome, UploadOutcome::Uploaded { .. }));
@@ -899,8 +735,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_expired_token_is_refreshed_and_the_upload_resent_with_its_body() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         let expired = server.mock(|when, then| {
             when.method(PUT).header("authorization", "Bearer access");
@@ -923,7 +758,10 @@ mod tests {
         });
         let pack = pack_with_jar();
 
-        let outcome = pack.upload(&signed_in(), false).await.unwrap();
+        let outcome = pack
+            .upload(&MemorySecrets::signed_in(), false)
+            .await
+            .unwrap();
 
         expired.assert();
         retried.assert();
@@ -951,8 +789,7 @@ mod tests {
 
     #[tokio::test]
     async fn over_a_limit_an_existing_copy_is_offered_then_referenced() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 16);
         let put = server.mock(|when, then| {
             when.method(PUT);
@@ -960,9 +797,9 @@ mod tests {
         });
         mock_lookup(&server, true);
         let pack = pack_with_jar();
-        let store = signed_in();
+        let secrets = MemorySecrets::signed_in();
 
-        let offered = pack.upload(&store, false).await.unwrap();
+        let offered = pack.upload(&secrets, false).await.unwrap();
         assert_eq!(
             offered,
             UploadOutcome::ExistingCopyAvailable {
@@ -971,7 +808,7 @@ mod tests {
         );
         assert!(pack.manifest().mods.is_empty());
 
-        let referenced = pack.upload(&store, true).await.unwrap();
+        let referenced = pack.upload(&secrets, true).await.unwrap();
         assert_eq!(
             referenced,
             UploadOutcome::ReferencedExisting {
@@ -986,13 +823,15 @@ mod tests {
 
     #[tokio::test]
     async fn over_a_limit_without_an_existing_copy_the_upload_is_refused() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (25, 0), 52428800);
         mock_lookup(&server, false);
         let pack = pack_with_jar();
 
-        let outcome = pack.upload(&signed_in(), true).await.unwrap();
+        let outcome = pack
+            .upload(&MemorySecrets::signed_in(), true)
+            .await
+            .unwrap();
 
         assert_eq!(
             outcome,
@@ -1010,8 +849,7 @@ mod tests {
             (409, "File count limit reached", LimitReason::FileCount),
             (413, "The file is too large", LimitReason::TooLarge),
         ] {
-            let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-            let server = start_server();
+            let server = Api::start();
             mock_uploads(&server, (0, 0), 52428800);
             server.mock(|when, then| {
                 when.method(PUT);
@@ -1020,7 +858,10 @@ mod tests {
             let lookup = mock_lookup(&server, false);
             let pack = pack_with_jar();
 
-            let outcome = pack.upload(&signed_in(), false).await.unwrap();
+            let outcome = pack
+                .upload(&MemorySecrets::signed_in(), false)
+                .await
+                .unwrap();
 
             lookup.assert();
             assert_eq!(outcome, UploadOutcome::Refused { reason }, "{body}");
@@ -1082,8 +923,7 @@ mod tests {
                 "errorUploadBlockedBySize",
             ),
         ] {
-            let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-            let server = start_server();
+            let server = Api::start();
             mock_uploads(&server, (0, 0), 52428800);
             server.mock(|when, then| {
                 when.method(PUT);
@@ -1091,7 +931,10 @@ mod tests {
             });
             let pack = pack_with_jar();
 
-            let error = pack.upload(&signed_in(), false).await.unwrap_err();
+            let error = pack
+                .upload(&MemorySecrets::signed_in(), false)
+                .await
+                .unwrap_err();
 
             assert_eq!(crate::error::user_facing(error).to_string(), key, "{body}");
             assert!(pack.manifest().mods.is_empty());
@@ -1100,14 +943,14 @@ mod tests {
 
     #[tokio::test]
     async fn listing_uploads_reports_storage_that_is_not_configured() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         server.mock(|when, then| {
             when.method(GET).path("/quadrant/uploads");
             then.status(404).body("Mod uploads are not available");
         });
 
-        let error = get_mod_uploads(&signed_in(), "test-agent", "id", "secret")
+        let error = client(&MemorySecrets::signed_in())
+            .get_mod_uploads()
             .await
             .unwrap_err();
 
@@ -1119,8 +962,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_an_upload_tells_a_missing_upload_from_missing_storage() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         let deleted = server.mock(|when, then| {
             when.method(DELETE).path("/quadrant/uploads/upload-1");
             then.status(204);
@@ -1129,12 +971,14 @@ mod tests {
             when.method(DELETE).path("/quadrant/uploads/gone");
             then.status(404).body("Upload not found");
         });
-        let store = signed_in();
+        let secrets = MemorySecrets::signed_in();
 
-        delete_mod_upload(&store, "test-agent", "id", "secret", "upload-1")
+        client(&secrets)
+            .delete_mod_upload("upload-1")
             .await
             .unwrap();
-        let error = delete_mod_upload(&store, "test-agent", "id", "secret", "gone")
+        let error = client(&secrets)
+            .delete_mod_upload("gone")
             .await
             .unwrap_err();
 
@@ -1147,16 +991,16 @@ mod tests {
 
     #[tokio::test]
     async fn own_upload_hashes_are_empty_when_signed_out_or_unreadable() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         server.mock(|when, then| {
             when.method(GET).path("/quadrant/uploads");
             then.status(502).body("Bad gateway");
         });
 
-        let signed_out =
-            own_upload_hashes(&MemorySecretStore::default(), "agent", "id", "secret").await;
-        let failed = own_upload_hashes(&signed_in(), "agent", "id", "secret").await;
+        let signed_out = client(&MemorySecrets::default()).own_upload_hashes().await;
+        let failed = client(&MemorySecrets::signed_in())
+            .own_upload_hashes()
+            .await;
 
         assert!(signed_out.is_empty());
         assert!(failed.is_empty());
@@ -1164,18 +1008,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_jar_already_in_the_manifest_is_not_uploaded_again() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         server.mock(|when, then| {
             when.method(PUT);
             then.status(201).json_body(upload_json(&server));
         });
         let pack = pack_with_jar();
-        let store = signed_in();
-        pack.upload(&store, false).await.unwrap();
+        let secrets = MemorySecrets::signed_in();
+        pack.upload(&secrets, false).await.unwrap();
 
-        let error = pack.upload(&store, false).await.unwrap_err();
+        let error = pack.upload(&secrets, false).await.unwrap_err();
 
         assert_eq!(
             crate::error::user_facing(error).to_string(),
@@ -1186,8 +1029,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_jar_that_changes_during_its_upload_is_not_added() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         let pack = pack_with_jar();
         let jar_path = modpack_path(&pack.mc_folder, "alpha").join(FILE_NAME);
@@ -1199,7 +1041,10 @@ mod tests {
             then.status(201).json_body(upload_json(&server));
         });
 
-        let error = pack.upload(&signed_in(), false).await.unwrap_err();
+        let error = pack
+            .upload(&MemorySecrets::signed_in(), false)
+            .await
+            .unwrap_err();
 
         assert_eq!(
             crate::error::user_facing(error).to_string(),
@@ -1210,16 +1055,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_jar_rebuilt_over_an_uploaded_one_is_offered_and_replaces_it() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         let mut first = server.mock(|when, then| {
             when.method(PUT);
             then.status(201).json_body(upload_json(&server));
         });
         let pack = pack_with_jar();
-        let store = signed_in();
-        pack.upload(&store, false).await.unwrap();
+        let secrets = MemorySecrets::signed_in();
+        pack.upload(&secrets, false).await.unwrap();
         assert!(!pack.listing().await[0].unknown_mods);
         first.delete();
 
@@ -1247,7 +1091,7 @@ mod tests {
             when.method(PUT);
             then.status(201).json_body(stored);
         });
-        pack.upload(&store, false).await.unwrap();
+        pack.upload(&secrets, false).await.unwrap();
 
         let mods = pack.manifest().mods;
         assert_eq!(mods.len(), 1);
@@ -1257,16 +1101,15 @@ mod tests {
 
     #[tokio::test]
     async fn the_same_bytes_under_another_name_are_not_sent_again() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         mock_uploads(&server, (0, 0), 52428800);
         let put = server.mock(|when, then| {
             when.method(PUT);
             then.status(201).json_body(upload_json(&server));
         });
         let pack = pack_with_jar();
-        let store = signed_in();
-        pack.upload(&store, false).await.unwrap();
+        let secrets = MemorySecrets::signed_in();
+        pack.upload(&secrets, false).await.unwrap();
         std::fs::write(
             modpack_path(&pack.mc_folder, "alpha").join("Copy.jar"),
             jar_bytes(),
@@ -1276,7 +1119,10 @@ mod tests {
         let listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
             .await
             .unwrap();
-        let outcome = pack.upload_named(&store, "Copy.jar", false).await.unwrap();
+        let outcome = pack
+            .upload_named(&secrets, "Copy.jar", false)
+            .await
+            .unwrap();
 
         let in_pack = UploadBlocker::AlreadyInPack {
             name: FILE_NAME.to_string(),
@@ -1350,8 +1196,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_that_is_not_a_jar_is_listed_as_such_and_never_sent() {
-        let _guard = crate::account::ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
-        let server = start_server();
+        let server = Api::start();
         let any_request = server.mock(|_, then| {
             then.status(500);
         });
@@ -1380,7 +1225,7 @@ mod tests {
                 .unwrap();
             assert_eq!(file.blocker, Some(UploadBlocker::NotAJar), "{name}");
             let error = pack
-                .upload_named(&signed_in(), name, false)
+                .upload_named(&MemorySecrets::signed_in(), name, false)
                 .await
                 .unwrap_err();
             assert_eq!(

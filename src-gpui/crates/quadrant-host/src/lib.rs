@@ -23,24 +23,13 @@ use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
     Result,
     account::{
-        KEYRING_SERVICE, account_token_needs_refresh, clear_account_token, get_account_token,
-        id::{
-            AccountInfo, Notification, NotificationCursor, NotificationWsFrame,
-            get_account_info_with_refresh, get_notification_history_all_since_with_refresh,
-            oauth2_login, read_notification, revoke_session, try_refresh_token,
-        },
-        mod_uploads::{
-            self, ModUploads, UnknownModFiles, UploadOutcome, delete_mod_upload, get_mod_uploads,
-            list_unknown_mods, upload_unknown_mod,
-        },
-        quadrant_settings_sync::{self, SYNCED_KEYS, SettingsPull},
-        quadrant_share::{
-            QuadrantShareSubmissionResponse, get_quadrant_share_modpack, share_modpack_raw,
-        },
-        quadrant_sync::{
-            SyncedModpack, answer_invite, delete_synced_modpack, get_synced_modpacks,
-            invite_member, kick_member,
-        },
+        KEYRING_SERVICE,
+        client::{AccountClient, AppCredentials},
+        id::{Notification, NotificationCursor, NotificationWsFrame},
+        mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
+        quadrant_settings_sync::{SYNCED_KEYS, SettingsPull},
+        quadrant_share::QuadrantShareSubmissionResponse,
+        quadrant_sync::SyncedModpack,
     },
     config::{ensure_default_app_config, get_mc_folder},
     content::{
@@ -103,8 +92,6 @@ const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
 const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
 const WS_REPLAY_LIMIT: usize = 500;
 const NOTIFICATION_HISTORY_LIMIT: usize = WS_REPLAY_LIMIT;
-/// How long signing out waits for the server before it deletes the tokens anyway.
-const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The API pings every 30 seconds, so this much silence means the connection
 /// is gone even though no error reached the socket.
@@ -170,7 +157,7 @@ pub struct QuadrantHost {
 struct QuadrantHostInner {
     options: QuadrantHostOptions,
     config_store: JsonFileStore,
-    secret_store: KeyringSecretStore,
+    account: AccountClient<KeyringSecretStore>,
     event_sink: HostEventBridge,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
@@ -396,8 +383,8 @@ fn move_settings_clock(values: &mut HashMap<String, Value>, key: &str) {
     }
 }
 
-#[derive(Clone)]
-struct KeyringSecretStore {
+/// Keeps an account's tokens in the system's keyring.
+pub struct KeyringSecretStore {
     service_name: String,
 }
 
@@ -559,9 +546,17 @@ impl QuadrantHost {
 
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
-                secret_store: KeyringSecretStore {
-                    service_name: options.keyring_service_name.clone(),
-                },
+                account: AccountClient::new(
+                    KeyringSecretStore {
+                        service_name: options.keyring_service_name.clone(),
+                    },
+                    AppCredentials {
+                        user_agent: options.user_agent.clone(),
+                        client_id: options.oauth_client_id.clone(),
+                        client_secret: options.oauth_client_secret.clone(),
+                        api_key: options.quadrant_api_key.clone(),
+                    },
+                ),
                 event_sink: HostEventBridge::new(),
                 connection_id: Uuid::now_v7().to_string(),
                 session: AsyncMutex::default(),
@@ -575,6 +570,13 @@ impl QuadrantHost {
 
     pub fn options(&self) -> &QuadrantHostOptions {
         &self.inner.options
+    }
+
+    /// Everything the Quadrant API does for the signed-in account. Where the
+    /// host has a method for the same thing, that one also keeps the modpacks,
+    /// settings and notifications here in step.
+    pub fn account(&self) -> &AccountClient<KeyringSecretStore> {
+        &self.inner.account
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEventEnvelope> {
@@ -1218,26 +1220,11 @@ impl QuadrantHost {
     pub async fn clear_account_token(&self) -> Result<()> {
         let mut session = self.inner.session.lock().await;
         let was_running = self.end_session(&mut session).await;
-        let revoked = tokio::time::timeout(
-            REVOKE_TIMEOUT,
-            revoke_session(
-                &self.inner.secret_store,
-                &self.inner.options.user_agent,
-                &self.inner.options.oauth_client_id,
-                &self.inner.options.oauth_client_secret,
-            ),
-        )
-        .await;
-        match revoked {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => log::warn!("Couldn't revoke the session on sign-out: {error}"),
-            Err(_) => log::warn!("Revoking the session on sign-out timed out"),
-        }
-        let cleared = clear_account_token(&self.inner.secret_store);
+        let signed_out = self.account().sign_out().await;
         if was_running {
             *session = Some(Session::start(self.clone()));
         }
-        cleared
+        signed_out
     }
 
     /// Ends the session and forgets what was saved of it. Returns whether one
@@ -1252,32 +1239,15 @@ impl QuadrantHost {
         was_running
     }
 
-    pub async fn get_account_info(&self) -> Result<AccountInfo> {
-        get_account_info_with_refresh(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await
-    }
-
     pub async fn oauth2_login(
         &self,
         code: String,
         redirect_uri: String,
         code_verifier: Option<String>,
     ) -> Result<()> {
-        oauth2_login(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            code,
-            redirect_uri,
-            code_verifier,
-        )
-        .await?;
+        self.account()
+            .log_in(&code, &redirect_uri, code_verifier.as_deref())
+            .await?;
         // This may be another account than the last one.
         let mut session = self.inner.session.lock().await;
         if self.end_session(&mut session).await {
@@ -1291,14 +1261,7 @@ impl QuadrantHost {
     }
 
     pub async fn read_notification(&self, notification_id: String) -> Result<()> {
-        read_notification(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            notification_id.clone(),
-        )
-        .await?;
+        self.account().read_notification(&notification_id).await?;
 
         if let Some(notifications) = self
             .mark_notification_read_and_snapshot(&notification_id)
@@ -1312,61 +1275,8 @@ impl QuadrantHost {
         Ok(())
     }
 
-    pub async fn get_synced_modpacks(
-        &self,
-        show_owners: bool,
-        modpack_id: Option<String>,
-    ) -> Result<Vec<SyncedModpack>> {
-        get_synced_modpacks(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            show_owners,
-            modpack_id,
-        )
-        .await
-    }
-
-    pub async fn kick_member(&self, modpack_id: String, username: String) -> Result<()> {
-        kick_member(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            modpack_id,
-            username,
-        )
-        .await
-    }
-
-    pub async fn invite_member(
-        &self,
-        modpack_id: String,
-        username: String,
-        admin: bool,
-    ) -> Result<()> {
-        invite_member(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            modpack_id,
-            username,
-            admin,
-        )
-        .await
-    }
-
     pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
-        delete_synced_modpack(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            modpack_id.clone(),
-        )
-        .await?;
+        self.account().delete_synced_modpack(&modpack_id).await?;
         if let Err(error) = self.unlink_synced_modpack(&modpack_id).await {
             log::error!("Failed to unlink the deleted modpack {modpack_id}: {error:#}");
         }
@@ -1388,16 +1298,10 @@ impl QuadrantHost {
     pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
         modpack.ensure_manifest_readable()?;
         check_manifest_readable(&self.get_minecraft_folder()?, &modpack.name)?;
-        let submission = quadrant_core::account::quadrant_sync::sync_modpack(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            modpack.clone(),
-            overwrite,
-            Some(self.inner.connection_id.as_str()),
-        )
-        .await?;
+        let submission = self
+            .account()
+            .sync_modpack(&modpack, overwrite, &self.inner.connection_id)
+            .await?;
 
         self.persist_sync_metadata(
             &modpack.name,
@@ -1420,15 +1324,7 @@ impl QuadrantHost {
         notification_id: String,
         answer: bool,
     ) -> Result<()> {
-        answer_invite(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            modpack_id,
-            answer,
-        )
-        .await?;
+        self.account().answer_invite(&modpack_id, answer).await?;
         self.read_notification(notification_id).await
     }
 
@@ -1449,16 +1345,10 @@ impl QuadrantHost {
         // which serde otherwise defaults to a V1 config.
         mod_config.mod_config_version = "2".to_string();
         mod_config.quadrant_version = quadrant_core::models::quadrant_version();
-        let response = share_modpack_raw(
-            &self.inner.config_store,
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            mod_config,
-            &self.inner.options.quadrant_api_key,
-        )
-        .await?;
+        let response = self
+            .account()
+            .share_modpack_raw(&self.inner.config_store, &mod_config)
+            .await?;
         self.inner
             .event_sink
             .emit("quadrantShareSubmission", &response);
@@ -1466,15 +1356,6 @@ impl QuadrantHost {
             log::warn!("Share succeeded but follow-up telemetry failed: {error}");
         }
         Ok(response)
-    }
-
-    pub async fn get_quadrant_share_modpack(&self, code: String) -> Result<InstalledModpack> {
-        get_quadrant_share_modpack(
-            &self.inner.options.user_agent,
-            &self.inner.options.quadrant_api_key,
-            code,
-        )
-        .await
     }
 
     /// The pack's unknown jars, with what blocks their upload and the provider
@@ -1490,45 +1371,22 @@ impl QuadrantHost {
         .await
     }
 
-    pub async fn get_mod_uploads(&self) -> Result<ModUploads> {
-        get_mod_uploads(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await
-    }
-
-    pub async fn delete_mod_upload(&self, id: String) -> Result<()> {
-        delete_mod_upload(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            &id,
-        )
-        .await
-    }
-
     pub async fn upload_unknown_mod(
         &self,
         modpack: String,
         file_name: String,
         reference_existing: bool,
     ) -> Result<UploadOutcome> {
-        let outcome = upload_unknown_mod(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack).await?,
-            &modpack,
-            &file_name,
-            reference_existing,
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await?;
+        let outcome = self
+            .account()
+            .upload_unknown_mod(
+                &self.get_minecraft_folder()?,
+                &self.modpack_listing(&modpack).await?,
+                &modpack,
+                &file_name,
+                reference_existing,
+            )
+            .await?;
         match outcome {
             UploadOutcome::Uploaded { .. }
             | UploadOutcome::AlreadyOwned { .. }
@@ -1540,40 +1398,16 @@ impl QuadrantHost {
         Ok(outcome)
     }
 
-    /// The SHA-512s of the signed-in account's uploads. Empty when signed
-    /// out or when the uploads can't be read, so a review then names every
-    /// uploaded file as someone else's.
-    pub async fn own_upload_hashes(&self) -> std::collections::HashSet<String> {
-        mod_uploads::own_upload_hashes(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await
-    }
-
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {
-        quadrant_settings_sync::get_quadrant_settings(
-            &self.inner.config_store,
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            &self.inner.event_sink,
-        )
-        .await
+        self.account()
+            .get_quadrant_settings(&self.inner.config_store, &self.inner.event_sink)
+            .await
     }
 
     pub async fn submit_quadrant_settings(&self) -> Result<()> {
-        quadrant_settings_sync::submit_quadrant_settings(
-            &self.inner.config_store,
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await
+        self.account()
+            .submit_quadrant_settings(&self.inner.config_store)
+            .await
     }
 
     pub async fn get_news(&self) -> Result<Vec<Article>> {
@@ -1660,7 +1494,8 @@ impl QuadrantHost {
         // The API stores a push for a modpack this account can't reach as a new
         // one. The link stays, since it may belong to another account.
         if self
-            .get_synced_modpacks(false, Some(modpack_id.clone()))
+            .account()
+            .get_synced_modpacks(false, Some(&modpack_id))
             .await?
             .is_empty()
         {
@@ -1706,7 +1541,7 @@ impl QuadrantHost {
     /// runs all three loops, so ending it leaves none of them behind.
     async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
         loop {
-            while get_account_token(&self.inner.secret_store).is_err() {
+            while !self.account().is_signed_in().unwrap_or(false) {
                 tokio::time::sleep(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS)).await;
             }
             tokio::select! {
@@ -1727,7 +1562,7 @@ impl QuadrantHost {
         let mut reconnect_attempt = 0;
         loop {
             if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::error!("Notification bootstrap failed: {error}");
+                log::error!("Notification bootstrap failed: {error:#}");
             }
 
             let mut connected_for = None;
@@ -1735,11 +1570,11 @@ impl QuadrantHost {
                 .run_notification_socket(notifications, &mut connected_for)
                 .await
             {
-                log::warn!("Notification socket cycle ended: {error}");
+                log::warn!("Notification socket cycle ended: {error:#}");
             }
 
             if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::warn!("Notification catch-up failed after socket cycle: {error}");
+                log::warn!("Notification catch-up failed after socket cycle: {error:#}");
             }
 
             reconnect_attempt = next_reconnect_attempt(reconnect_attempt, connected_for);
@@ -1752,7 +1587,7 @@ impl QuadrantHost {
         loop {
             interval.tick().await;
             if let Err(error) = self.sync_remote_settings().await {
-                log::warn!("Settings sync worker failed: {error}");
+                log::warn!("Settings sync worker failed: {error:#}");
             }
         }
     }
@@ -1770,8 +1605,7 @@ impl QuadrantHost {
         let mut ticks_to_skip = 0;
         loop {
             interval.tick().await;
-            if get_account_token(&self.inner.secret_store).is_err_and(|error| is_signed_out(&error))
-            {
+            if matches!(self.account().is_signed_in(), Ok(false)) {
                 return;
             }
             if ticks_to_skip > 0 {
@@ -1784,7 +1618,7 @@ impl QuadrantHost {
                 Err(error) => {
                     failures += 1;
                     ticks_to_skip = token_refresh_ticks_to_skip(failures);
-                    log::warn!("Proactive token refresh worker failed: {error}");
+                    log::warn!("Proactive token refresh worker failed: {error:#}");
                 }
             }
         }
@@ -1794,16 +1628,10 @@ impl QuadrantHost {
     /// signals the frontend to re-read account state. A no-op when the user is
     /// signed out or the token is not yet due.
     async fn refresh_account_token_if_due(&self) -> Result<()> {
-        if !account_token_needs_refresh(&self.inner.secret_store)? {
+        if !self.account().needs_refresh()? {
             return Ok(());
         }
-        try_refresh_token(
-            &self.inner.secret_store,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-            &self.inner.options.user_agent,
-        )
-        .await?;
+        self.account().refresh().await?;
         self.inner
             .event_sink
             .emit("recheckAccountToken", Value::Null);
@@ -1815,16 +1643,10 @@ impl QuadrantHost {
         seen: &AsyncMutex<NotificationRuntimeState>,
     ) -> Result<()> {
         let cursor = self.load_notification_cursor()?;
-        let (notifications, next_cursor) = get_notification_history_all_since_with_refresh(
-            &self.inner.secret_store,
-            &self.inner.options.user_agent,
-            Some(&cursor),
-            None,
-            true,
-            &self.inner.options.oauth_client_id,
-            &self.inner.options.oauth_client_secret,
-        )
-        .await?;
+        let (notifications, next_cursor) = self
+            .account()
+            .get_notifications_since(cursor.clone())
+            .await?;
 
         if notifications.is_empty() && next_cursor == cursor {
             return Ok(());
@@ -1871,7 +1693,7 @@ impl QuadrantHost {
         seen: &AsyncMutex<NotificationRuntimeState>,
         connected_for: &mut Option<Duration>,
     ) -> Result<()> {
-        let token = get_account_token(&self.inner.secret_store)?;
+        let token = self.account().access_token()?;
         let cursor = seen.lock().await.cursor.clone();
 
         let ws_url = self.build_notification_ws_url(&cursor, &self.inner.connection_id)?;
@@ -2048,11 +1870,10 @@ impl QuadrantHost {
             .resource_id
             .as_deref()
             .ok_or_else(|| anyhow!("modpack sync notification missing resource_id"))?;
-        let mut synced_modpacks = self
-            .get_synced_modpacks(false, Some(resource_id.to_string()))
-            .await?;
-        synced_modpacks
-            .drain(..)
+        self.account()
+            .get_synced_modpacks(false, Some(resource_id))
+            .await?
+            .into_iter()
             .next()
             .ok_or_else(|| anyhow!("modpack sync fallback fetch returned no modpack"))
     }
@@ -2091,7 +1912,7 @@ impl QuadrantHost {
             .iter()
             .any(|mod_| mod_.source == ModSource::Quadrant)
         {
-            self.own_upload_hashes().await
+            self.account().own_upload_hashes().await
         } else {
             Default::default()
         };

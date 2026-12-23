@@ -437,8 +437,10 @@ impl UnknownModUploads {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let modpack = self.modpack.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            let (unknown, uploads) =
-                futures::try_join!(host.list_unknown_mods(modpack), host.get_mod_uploads())?;
+            let (unknown, uploads) = futures::try_join!(
+                host.list_unknown_mods(modpack),
+                host.account().get_mod_uploads()
+            )?;
             Ok(Listing { unknown, uploads })
         });
         self.listing_task = cx.spawn(async move |this, cx| {

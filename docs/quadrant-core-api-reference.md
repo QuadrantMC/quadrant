@@ -365,25 +365,32 @@ Only available with the `curseforge` feature.
 
 ## `account`
 
-### Shared helpers
+Every request is a method of `account::client::AccountClient<S>`, where `S` is the host's `SecretStore`. A host makes one with `AccountClient::new(secrets, AppCredentials { .. })`; `quadrant-host` hands out its own as `host.account()`. Where the host has a method of the same name, call that one: it also keeps the local modpacks, settings and notifications in step.
 
-- `set_secret(secret_store, key, value)`
-- `get_account_token(secret_store)`
-- `get_refresh_token(secret_store)`
-- `clear_account_token(secret_store)`
+What a refused request is shown as:
+
+- 429 and 5xx always become their `ErrorCode`, whoever wrote the body
+- any other status shows the server's plain text if it sent any, else its `ErrorCode` if it has one
+- the uploads routes give some statuses their own `ErrorCode`
+
+### `account::client`
+
+- `is_signed_in`
+- `access_token`, only for the notification socket, which the client doesn't open
+- `needs_refresh`, `refresh`. A request answered with 401 already refreshes and tries again
+- `log_in`
+- `sign_out`
 
 ### `account::id`
 
-- `try_refresh_token`
-- `get_account_info_with_refresh`
-- `oauth2_login`
+- `get_account_info`
+- `get_notifications_since`
 - `read_notification`
 
 Important types:
 
 - `AccountInfo`
 - `Notification`
-- `OAuth2Response`
 
 ### `account::quadrant_sync`
 
@@ -414,10 +421,9 @@ Important types:
 
 ### `account::mod_uploads`
 
-- `list_unknown_mods`
+- `list_unknown_mods`, a plain function, since it needs no account
 - `get_mod_uploads`
 - `delete_mod_upload`
-- `lookup_upload`
 - `upload_unknown_mod`
 - `own_upload_hashes`
 
@@ -458,7 +464,7 @@ Important type:
 
 1. `config::ensure_default_app_config`
 2. `config::get_mc_folder`
-3. optional account refresh using `account::id`
+3. optional account refresh using `account::client`
 4. `modpacks::get_modpacks`
 
 ### Install a mod

@@ -266,15 +266,19 @@ impl Op {
             Op::Kick {
                 modpack_id,
                 username,
-            } => host.kick_member(modpack_id, username).await?,
+            } => host.account().kick_member(&modpack_id, &username).await?,
             Op::Invite {
                 modpack_id,
                 username,
                 admin,
-            } => host.invite_member(modpack_id, username, admin).await?,
+            } => {
+                host.account()
+                    .invite_member(&modpack_id, &username, admin)
+                    .await?
+            }
             Op::DeleteSynced(modpack_id) => host.delete_synced_modpack(modpack_id).await?,
             Op::ResolveShare(code) => {
-                let modpack = host.get_quadrant_share_modpack(code.clone()).await?;
+                let modpack = host.account().get_quadrant_share_modpack(&code).await?;
                 return Ok(Outcome::Shared {
                     modpack: Box::new(modpack),
                     code,
@@ -675,7 +679,7 @@ impl ModpacksPage {
         }
         self.synced.reload();
         let task = Backend::global(cx).run(cx, |host| async move {
-            host.get_synced_modpacks(true, None).await
+            host.account().get_synced_modpacks(true, None).await
         });
         self.synced_listing.start(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1248,8 +1252,9 @@ impl ModpacksPage {
             self.shared_entrance.restart();
             if review::has_uploaded_mods(&shared.modpack.mods) {
                 let modpack = shared.modpack.clone();
-                let task = Backend::global(cx)
-                    .run(cx, |host| async move { Ok(host.own_upload_hashes().await) });
+                let task = Backend::global(cx).run(cx, |host| async move {
+                    Ok(host.account().own_upload_hashes().await)
+                });
                 self.trusting = cx.spawn(async move |this, cx| {
                     let own_uploads = task.await.unwrap_or_default();
                     let _ = this.update(cx, |this, cx| {

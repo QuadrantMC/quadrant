@@ -47,7 +47,7 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         UploadsCommand::List => {
             ctx.require_account_build()?;
-            Report::new(&host.get_mod_uploads().await?, describe_uploads)
+            Report::new(&host.account().get_mod_uploads().await?, describe_uploads)
         }
         UploadsCommand::Unknown { modpack } => {
             let mut unknown = host.list_unknown_mods(modpack.clone()).await?;
@@ -108,7 +108,7 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
                 ),
                 yes,
             )?;
-            host.delete_mod_upload(id.clone()).await?;
+            host.account().delete_mod_upload(&id).await?;
             Ok(Report::message(format!("Deleted {id}.")))
         }
     }

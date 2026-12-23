@@ -54,7 +54,11 @@ impl UploadsSection {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.uploads.reload();
-        let task = Backend::global(cx).run(cx, |host| async move { host.get_mod_uploads().await });
+        let task =
+            Backend::global(cx).run(
+                cx,
+                |host| async move { host.account().get_mod_uploads().await },
+            );
         self.listing = cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -83,7 +87,7 @@ impl UploadsSection {
         self.deleting.push(id.clone());
         let task = Backend::global(cx).run(cx, {
             let id = id.clone();
-            move |host| async move { host.delete_mod_upload(id).await }
+            move |host| async move { host.account().delete_mod_upload(&id).await }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

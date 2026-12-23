@@ -56,7 +56,8 @@ code as `*.test.ts` / `*.test.tsx`.
 (`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
 `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
 there is **no mocking framework** and we don't add one. Examples of the fakes are
-inline in `config.rs`, `modpacks.rs`, and `account/id.rs`.
+inline in `config.rs` and `modpacks.rs`. The account tests share theirs, with the server
+they talk to, in `account/client.rs` (`testing`).
 
 - **Pure logic** (model conversions, serde round-trips, fingerprinting, name/path
   validation, RSS parsing): tested directly with fixed inputs.
