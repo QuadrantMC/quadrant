@@ -7,9 +7,10 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     IndexPath, h_flex,
@@ -40,74 +41,64 @@ const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 /// The runtime the version line names, as the desktop app names Tauri's.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
-/// An on/off setting, in the order the page lists them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Toggle {
-    CollectData,
-    ClipIcons,
-    CurseForge,
-    Modrinth,
-    NativeDecorations,
-    AutoQuadrantSync,
-    ModpackUpdateNotifications,
-    SyncSettings,
-    ShowUnupgradeableMods,
-    PrismLauncher,
-    ExperimentalFeatures,
-    DevMode,
+/// Every on/off setting, in the order the page lists them: its `config.json`
+/// key, what the page calls it, and what it is until the user changes it.
+macro_rules! toggles {
+    ($($toggle:ident { key: $key:literal, label: $label:expr, default: $default:literal },)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Toggle {
+            $($toggle,)*
+        }
+
+        impl Toggle {
+            pub const ALL: [Toggle; [$($key),*].len()] = [$(Toggle::$toggle),*];
+
+            pub fn key(self) -> &'static str {
+                match self {
+                    $(Toggle::$toggle => $key,)*
+                }
+            }
+
+            fn label(self) -> SharedString {
+                match self {
+                    $(Toggle::$toggle => $label,)*
+                }
+            }
+
+            fn default(self) -> bool {
+                match self {
+                    $(Toggle::$toggle => $default,)*
+                }
+            }
+        }
+    };
 }
 
-impl Toggle {
-    pub const ALL: [Toggle; 12] = [
-        Toggle::CollectData,
-        Toggle::ClipIcons,
-        Toggle::CurseForge,
-        Toggle::Modrinth,
-        Toggle::NativeDecorations,
-        Toggle::AutoQuadrantSync,
-        Toggle::ModpackUpdateNotifications,
-        Toggle::SyncSettings,
-        Toggle::ShowUnupgradeableMods,
-        Toggle::PrismLauncher,
-        Toggle::ExperimentalFeatures,
-        Toggle::DevMode,
-    ];
-
-    /// The `config.json` key the desktop app keeps it under.
-    pub fn key(self) -> &'static str {
-        match self {
-            Toggle::CollectData => "collectUserData",
-            Toggle::ClipIcons => "clipIcons",
-            Toggle::CurseForge => "curseforge",
-            Toggle::Modrinth => "modrinth",
-            Toggle::NativeDecorations => "nativeDecorations",
-            Toggle::AutoQuadrantSync => "autoQuadrantSync",
-            Toggle::ModpackUpdateNotifications => "showModpackUpdateNotifications",
-            Toggle::SyncSettings => "syncSettings",
-            Toggle::ShowUnupgradeableMods => "showUnupgradeableMods",
-            Toggle::PrismLauncher => "prismLauncher",
-            Toggle::ExperimentalFeatures => "experimentalFeatures",
-            Toggle::DevMode => "devMode",
-        }
-    }
-
-    /// What the desktop app shows while the key is unset.
-    fn default(self) -> bool {
-        matches!(
-            self,
-            Toggle::ClipIcons | Toggle::ModpackUpdateNotifications | Toggle::PrismLauncher
-        )
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Toggle::CurseForge => "CurseForge".into(),
-            Toggle::Modrinth => "Modrinth".into(),
-            Toggle::SyncSettings => t("quadrantSettingsSync"),
-            Toggle::CollectData => t("collectData"),
-            other => t(other.key()),
-        }
-    }
+toggles! {
+    CollectData { key: "collectUserData", label: t("collectData"), default: true },
+    ClipIcons { key: "clipIcons", label: t("clipIcons"), default: true },
+    CurseForge { key: "curseforge", label: "CurseForge".into(), default: true },
+    Modrinth { key: "modrinth", label: "Modrinth".into(), default: true },
+    NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), default: false },
+    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), default: true },
+    ModpackUpdateNotifications {
+        key: "showModpackUpdateNotifications",
+        label: t("showModpackUpdateNotifications"),
+        default: true
+    },
+    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), default: true },
+    ShowUnupgradeableMods {
+        key: "showUnupgradeableMods",
+        label: t("showUnupgradeableMods"),
+        default: false
+    },
+    PrismLauncher { key: "prismLauncher", label: t("prismLauncher"), default: true },
+    ExperimentalFeatures {
+        key: "experimentalFeatures",
+        label: t("experimentalFeatures"),
+        default: false
+    },
+    DevMode { key: "devMode", label: t("devMode"), default: false },
 }
 
 /// What the page shows, read from the host's config.
@@ -116,15 +107,15 @@ pub struct Settings {
     pub mc_folder: String,
     /// `None` while Quadrant finds the Prism Launcher folder itself.
     pub prism_folder: Option<String>,
-    /// One per [`Toggle::ALL`], in that order.
+    /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
 }
 
 impl Settings {
     pub fn read(host: &QuadrantHost) -> anyhow::Result<Self> {
         let mut toggles = [false; Toggle::ALL.len()];
-        for (slot, toggle) in toggles.iter_mut().zip(Toggle::ALL) {
-            *slot = host
+        for toggle in Toggle::ALL {
+            toggles[toggle as usize] = host
                 .get_config_value(toggle.key())?
                 .and_then(|value| value.as_bool())
                 .unwrap_or(toggle.default());
@@ -139,16 +130,13 @@ impl Settings {
     }
 
     pub fn get(&self, toggle: Toggle) -> bool {
-        let index = Toggle::ALL.iter().position(|each| *each == toggle);
-        index.is_some_and(|index| self.toggles[index])
+        self.toggles[toggle as usize]
     }
 
     /// Shows a switch as `op` leaves it.
     fn show(&mut self, op: &Op) {
-        if let Op::Set(toggle, on) = op
-            && let Some(index) = Toggle::ALL.iter().position(|each| each == toggle)
-        {
-            self.toggles[index] = *on;
+        if let Op::Set(toggle, on) = op {
+            self.toggles[*toggle as usize] = *on;
         }
     }
 }
@@ -466,18 +454,6 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn render_autostart(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .my_4()
-            .items_center()
-            .font_weight(FontWeight::BOLD)
-            .child(
-                widgets::setting_switch("launchAtLogin", on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx))),
-            )
-            .child(div().flex_1().min_w_0().ml_4().child(t("launchAtLogin")))
-    }
-
     fn language_select(
         &mut self,
         window: &mut Window,
@@ -683,17 +659,57 @@ impl SettingsPage {
             )
     }
 
-    fn render_toggle(&self, toggle: Toggle, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .my_4()
-            .items_center()
-            .font_weight(FontWeight::BOLD)
+    /// `toggle`'s switch, then whatever else belongs to it.
+    fn render_toggle(
+        &self,
+        toggle: Toggle,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> impl IntoIterator<Item = AnyElement> + use<> {
+        let on = settings.get(toggle);
+        let switch = widgets::setting_switch(toggle.key(), on)
+            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
+        let more = match toggle {
+            Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
+            Toggle::PrismLauncher if on => {
+                Some(self.render_prism_folder(settings, cx).into_any_element())
+            }
+            Toggle::ExperimentalFeatures => self.autostart.map(|on| {
+                let switch = widgets::setting_switch("launchAtLogin", on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx)));
+                switch_row(switch, t("launchAtLogin")).into_any_element()
+            }),
+            _ => None,
+        };
+        std::iter::once(switch_row(switch, toggle.label()).into_any_element()).chain(more)
+    }
+
+    /// What the user can do about their usage data.
+    fn render_usage(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .items_start()
             .child(
-                widgets::setting_switch(toggle.key(), on).on_click(
-                    cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)),
+                link_button("collect-data", Tone::Neutral, t("collectData")).on_click(
+                    cx.listener(|this, _, _, cx| this.run(Op::Set(Toggle::CollectData, true), cx)),
                 ),
             )
-            .child(div().flex_1().min_w_0().ml_4().child(toggle.label()))
+            .child(
+                link_button(
+                    "public-usage",
+                    Tone::Neutral,
+                    t_with("viewPublicUsage", &[("productName", &t("productName"))]),
+                )
+                .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL)),
+            )
+            .child(
+                link_button("own-usage", Tone::Neutral, t("viewYourUsageData"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_own_usage(cx))),
+            )
+            .child(
+                link_button("delete-usage", Tone::Destructive, t("deleteYourUsageData")).on_click(
+                    cx.listener(|this, _, _, cx| this.run(Op::Set(Toggle::CollectData, false), cx)),
+                ),
+            )
     }
 
     fn render_settings(
@@ -702,18 +718,6 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let toggle = |this: &Self, toggle: Toggle, cx: &mut Context<Self>| {
-            this.render_toggle(toggle, settings.get(toggle), cx)
-                .into_any_element()
-        };
-        let link_button = |id: &'static str, tone, label: SharedString, _cx: &mut Context<Self>| {
-            widgets::block_button(id, tone, label, None)
-                .w_auto()
-                .max_w_full()
-                .min_h_10()
-                .px_4()
-                .my_2()
-        };
         v_flex()
             .child(panel(t_with(
                 "currentVersion",
@@ -771,71 +775,20 @@ impl SettingsPage {
                         ),
                 ),
             )
-            .child(toggle(self, Toggle::CollectData, cx))
-            .child(
-                v_flex()
-                    .items_start()
-                    .child(
-                        link_button("collect-data", Tone::Neutral, t("collectData"), cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.run(Op::Set(Toggle::CollectData, true), cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        link_button(
-                            "public-usage",
-                            Tone::Neutral,
-                            t_with("viewPublicUsage", &[("productName", &t("productName"))]),
-                            cx,
-                        )
-                        .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL)),
-                    )
-                    .child(
-                        link_button("own-usage", Tone::Neutral, t("viewYourUsageData"), cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_own_usage(cx))),
-                    )
-                    .child(
-                        link_button(
-                            "delete-usage",
-                            Tone::Destructive,
-                            t("deleteYourUsageData"),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.run(Op::Set(Toggle::CollectData, false), cx)
-                        })),
-                    ),
-            )
             .children(
-                [
-                    Toggle::ClipIcons,
-                    Toggle::CurseForge,
-                    Toggle::Modrinth,
-                    Toggle::NativeDecorations,
-                    Toggle::AutoQuadrantSync,
-                    Toggle::ModpackUpdateNotifications,
-                    Toggle::SyncSettings,
-                    Toggle::ShowUnupgradeableMods,
-                    Toggle::PrismLauncher,
-                ]
-                .map(|each| toggle(self, each, cx)),
+                Toggle::ALL
+                    .into_iter()
+                    .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
-            .when(settings.get(Toggle::PrismLauncher), |this| {
-                this.child(self.render_prism_folder(settings, cx))
-            })
-            .child(toggle(self, Toggle::ExperimentalFeatures, cx))
-            .children(self.autostart.map(|on| self.render_autostart(on, cx)))
-            .child(toggle(self, Toggle::DevMode, cx))
             .child(
                 v_flex()
                     .items_start()
                     .child(
-                        link_button("terms", Tone::Neutral, t("termsOfService"), cx)
+                        link_button("terms", Tone::Neutral, t("termsOfService"))
                             .on_click(|_, _, cx| cx.open_url(TERMS_URL)),
                     )
                     .child(
-                        link_button("privacy", Tone::Neutral, t("privacyPolicy"), cx)
+                        link_button("privacy", Tone::Neutral, t("privacyPolicy"))
                             .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
                     ),
             )
@@ -915,6 +868,24 @@ fn update_channel(window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement>
         let _ = (window, cx);
         None
     }
+}
+
+/// A setting's `switch` with its bold label.
+fn switch_row(switch: impl IntoElement, label: SharedString) -> impl IntoElement {
+    h_flex()
+        .my_4()
+        .font_weight(FontWeight::BOLD)
+        .child(switch)
+        .child(div().flex_1().min_w_0().ml_4().child(label))
+}
+
+fn link_button(id: &'static str, tone: Tone, label: SharedString) -> Stateful<Div> {
+    widgets::block_button(id, tone, label, None)
+        .w_auto()
+        .max_w_full()
+        .min_h_10()
+        .px_4()
+        .my_2()
 }
 
 /// A `bg-slate-800` panel around a `bg-slate-700` line of text.
@@ -1030,6 +1001,21 @@ mod tests {
                 label != toggle.key() && label != "collectData",
                 "{toggle:?} has no English label"
             );
+        }
+    }
+
+    #[test]
+    fn a_switch_nobody_touched_shows_what_the_app_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = sandbox_host(temp.path());
+        for toggle in Toggle::ALL {
+            let saved = host.get_config_value(toggle.key()).unwrap();
+            let default = match toggle {
+                // Not in the config until it is changed.
+                Toggle::NativeDecorations => Prefs::read(&host).native_decorations,
+                _ => saved.and_then(|saved| saved.as_bool()).unwrap(),
+            };
+            assert_eq!(toggle.default(), default, "{toggle:?}");
         }
     }
 
