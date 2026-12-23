@@ -314,17 +314,35 @@ impl LocalModpack {
     /// would otherwise replace the real file with this empty listing.
     pub fn ensure_manifest_readable(&self) -> crate::Result<()> {
         match &self.manifest_error {
-            Some(error) => Err(unreadable_manifest(&self.name, error)),
+            Some(reason) => Err(UnreadableManifest {
+                modpack: self.name.clone(),
+                reason: reason.clone(),
+            }
+            .into()),
             None => Ok(()),
         }
     }
 }
 
-pub(crate) fn unreadable_manifest(name: &str, error: impl std::fmt::Display) -> anyhow::Error {
-    anyhow::anyhow!(
-        "Quadrant can't read the modConfigV2.json of \"{name}\" ({error}). Fix or remove it before changing or syncing this modpack."
-    )
+/// A manifest that is there but doesn't parse. Nothing may overwrite it: it
+/// may be one a newer Quadrant wrote, or a mistake the user can still fix.
+#[derive(Debug)]
+pub(crate) struct UnreadableManifest {
+    pub modpack: String,
+    pub reason: String,
 }
+
+impl std::fmt::Display for UnreadableManifest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Quadrant can't read the modConfigV2.json of \"{}\" ({}). Fix or remove it before changing or syncing this modpack.",
+            self.modpack, self.reason
+        )
+    }
+}
+
+impl std::error::Error for UnreadableManifest {}
 
 impl From<LocalModpack> for InstalledModpack {
     fn from(modpack: LocalModpack) -> Self {
@@ -347,22 +365,6 @@ pub struct SyncInfo {
     /// Stable synced modpack identifier when known.
     #[serde(default)]
     pub modpack_id: Option<String>,
-}
-
-impl From<(InstalledModpack, bool, i64)> for LocalModpack {
-    fn from(modpack: (InstalledModpack, bool, i64)) -> Self {
-        Self {
-            name: modpack.0.name,
-            version: modpack.0.version,
-            mod_loader: modpack.0.mod_loader,
-            mods: modpack.0.mods,
-            is_applied: modpack.1,
-            last_synced: modpack.2,
-            modpack_id: None,
-            unknown_mods: false,
-            manifest_error: None,
-        }
-    }
 }
 
 fn deserialize_integral_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
@@ -806,23 +808,6 @@ mod tests {
         assert_eq!(installed.version, "1.20.1");
         assert_eq!(installed.mod_loader, ModLoader::Quilt);
         assert_eq!(installed.mods.len(), 1);
-    }
-
-    #[test]
-    fn local_modpack_from_installed_tuple_defaults_extras() {
-        let installed = InstalledModpack {
-            mod_config_version: "2".to_string(),
-            quadrant_version: "x".to_string(),
-            name: "alpha".to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Forge,
-            mods: Vec::new(),
-        };
-        let local = LocalModpack::from((installed, true, 7));
-        assert!(local.is_applied);
-        assert_eq!(local.last_synced, 7);
-        assert_eq!(local.modpack_id, None);
-        assert!(!local.unknown_mods);
     }
 
     #[test]

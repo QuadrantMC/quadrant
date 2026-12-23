@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Result,
     events::{BackendEvent, ModProgressPayload},
-    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
+    models::{InstalledMod, ModLoader, ModSource},
+    pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
 };
 
@@ -348,16 +349,16 @@ pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
         .collect())
 }
 
-/// Checks whether a mod has an upgrade available for the given target environment.
+/// Checks whether a mod has an upgrade available for the given target
+/// environment. `installed` is its entry in the pack it would be upgraded in.
 pub async fn check_mod_updates(
     mod_to_update: Mod,
     minecraft_version: String,
     mod_loader: ModLoader,
-    modpack: LocalModpack,
+    installed: Option<&InstalledMod>,
     show_unupgradeable_mods: bool,
 ) -> Result<Option<Mod>> {
     let mut new_mod = mod_to_update.clone();
-    let existing_mod = modpack.mods.iter().find(|mod_| mod_.id == mod_to_update.id);
 
     new_mod.show_previous_version = true;
     new_mod.deleteable = false;
@@ -407,11 +408,11 @@ pub async fn check_mod_updates(
         ModSource::Online | ModSource::Quadrant => {}
     }
 
-    if let (Some(existing_mod), Some(new_file)) = (existing_mod, new_mod.new_version.clone()) {
-        if existing_mod.download_url != new_file.download_url {
+    if let (Some(installed), Some(new_file)) = (installed, new_mod.new_version.clone()) {
+        if installed.download_url != new_file.download_url {
             new_mod.downloadable = true;
         }
-        if existing_mod.download_url == new_file.download_url && !show_unupgradeable_mods {
+        if installed.download_url == new_file.download_url && !show_unupgradeable_mods {
             return Ok(None);
         }
     }
@@ -588,7 +589,7 @@ pub async fn install_mod(
     modpack: Option<String>,
     mod_type: ModType,
     #[allow(unused_variables)] file_id: Option<String>,
-) -> Result<Option<LocalModpack>> {
+) -> Result<()> {
     if install_roots.is_empty() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
@@ -647,7 +648,7 @@ pub async fn install_mod(
         InstalledMod::minimal(id.clone(), source, download_path.1.clone())
     });
 
-    let updated_modpack = place_in_every_root(
+    place_in_every_root(
         install_roots.to_vec(),
         download_path.0.clone(),
         mod_to_install,
@@ -659,25 +660,22 @@ pub async fn install_mod(
     event_sink.publish(BackendEvent::ModInstallProgress(ModProgressPayload {
         mod_id: id,
         progress: 100,
-    }))?;
-
-    Ok(updated_modpack)
+    }))
 }
 
-/// Installs one downloaded file into every root, returning the last modpack a
-/// root updated. Only [`ModType::Mod`] updates a modpack, and it always has
-/// exactly one root. The copies and hashing run on a blocking thread.
+/// Installs one downloaded file into every root. A [`ModType::Mod`] goes into
+/// a modpack and always has exactly one root. The copies and hashing run on a
+/// blocking thread.
 async fn place_in_every_root(
     install_roots: Vec<PathBuf>,
     file: PathBuf,
     local_mod: InstalledMod,
     mod_type: ModType,
     modpack: Option<String>,
-) -> Result<Option<LocalModpack>> {
+) -> Result<()> {
     tokio::task::spawn_blocking(move || {
-        let mut updated_modpack = None;
         for root in &install_roots {
-            updated_modpack = install_local_file(
+            install_local_file(
                 root,
                 file.clone(),
                 local_mod.clone(),
@@ -685,7 +683,7 @@ async fn place_in_every_root(
                 modpack.clone(),
             )?;
         }
-        Ok(updated_modpack)
+        Ok(())
     })
     .await?
 }
@@ -848,109 +846,96 @@ pub(crate) fn download_file_name(download_url: &str) -> Option<String> {
 }
 
 /// Installs an already-downloaded file into a modpack or game content folder.
-///
-/// A modpack entry records the SHA-512 of the bytes written.
 pub fn install_local_file(
     mc_folder: &Path,
     file: PathBuf,
     local_mod: InstalledMod,
     mod_type: ModType,
     modpack: Option<String>,
-) -> Result<Option<LocalModpack>> {
+) -> Result<()> {
     let id = local_mod.id.clone();
     let source = local_mod.source.clone();
-    let target_file_name = download_file_name(&local_mod.download_url)
+    let file_name = download_file_name(&local_mod.download_url)
         .filter(|name| crate::models::is_portable_file_name(name))
         .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload))?;
-    let _manifest_lock = if mod_type == ModType::Mod {
-        Some(crate::modpacks::lock_manifests(mc_folder)?)
-    } else {
-        None
-    };
-
-    let (target_path, mut updated_modpack, manifest_folder, old_file_paths) = match mod_type {
+    match mod_type {
         ModType::Mod => {
-            let modpack_name = modpack.ok_or_else(|| anyhow!("modpackRequired"))?;
-            crate::modpacks::validate_modpack_name(&modpack_name)?;
-            let modpack_folder = crate::models::modpack_path(mc_folder, &modpack_name);
-            let manifest = crate::modpacks::read_manifest(&modpack_folder, &modpack_name)?
-                .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::ModpackMissing))?;
-            let mut modpack = LocalModpack::from((manifest, false, 0));
-            let is_replaced = |existing: &InstalledMod| existing.is_same_mod(&local_mod);
-            let old_file_paths: Vec<PathBuf> = modpack
-                .mods
-                .iter()
-                .filter(|existing| is_replaced(existing))
-                .filter_map(|existing| download_file_name(&existing.download_url))
-                .map(|name| modpack_folder.join(name))
-                .collect();
-            modpack.mods.retain(|existing| !is_replaced(existing));
-            modpack.mods.push(local_mod.clone());
-
-            (
-                modpack_folder.join(&target_file_name),
-                Some(modpack),
-                Some(modpack_folder),
-                old_file_paths,
-            )
+            let modpack = modpack.ok_or_else(|| anyhow!("modpackRequired"))?;
+            put_in_pack(
+                &PackDir::open(mc_folder, &modpack)?,
+                &file,
+                &file_name,
+                local_mod,
+            )?;
         }
-        ModType::ResourcePack | ModType::ShaderPack => (
-            mc_folder
-                .join(
-                    crate::content::content_subfolder(mod_type)
-                        .ok_or_else(|| anyhow!("unsupportedDownload"))?,
-                )
-                .join(&target_file_name),
-            None,
-            None,
-            Vec::new(),
-        ),
+        ModType::ResourcePack | ModType::ShaderPack => {
+            let folder = mc_folder.join(
+                crate::content::content_subfolder(mod_type)
+                    .ok_or_else(|| anyhow!("unsupportedDownload"))?,
+            );
+            std::fs::create_dir_all(&folder)?;
+            copy_into_place(&file, &folder.join(file_name))?;
+        }
         // Modpacks and data packs are browsable in search but are not installed
         // through the single-file mod path (modpacks use the import flow; data
         // packs are per-world). The UI surfaces "open in web" for these instead.
-        ModType::Modpack | ModType::DataPack => {
+        ModType::Modpack | ModType::DataPack | ModType::Unknown => {
             return Err(anyhow!("unsupportedDownload"));
         }
-        ModType::Unknown => return Err(anyhow!("unsupportedDownload")),
-    };
-
-    if let Some(parent) = target_path.parent() {
-        std::fs::create_dir_all(parent)?;
     }
+    log::info!("Installed mod {id} ({mod_type:?}) from {source:?}");
+    Ok(())
+}
+
+/// Puts a mod's file into a pack instead of the files the mod had there, and
+/// records it with the SHA-512 of the bytes written.
+fn put_in_pack(
+    pack: &PackDir,
+    file: &Path,
+    file_name: &str,
+    mut installed: InstalledMod,
+) -> Result<()> {
+    pack.edit(|manifest| {
+        let target = pack.path().join(file_name);
+        installed.sha512 = Some(copy_into_place(file, &target)?);
+        // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
+        // and `sodium.jar` are the jar that was just written.
+        let target = std::fs::canonicalize(target)?;
+        let (replaced, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.mods)
+            .into_iter()
+            .partition(|existing| existing.is_same_mod(&installed));
+        // Old jars go before the manifest is committed: if one is locked (the
+        // game is running), its entry survives and a retry still finds the jar.
+        for old_name in replaced
+            .iter()
+            .filter_map(|existing| download_file_name(&existing.download_url))
+        {
+            if let Ok(old_file) = std::fs::canonicalize(pack.path().join(old_name))
+                && old_file != target
+                && old_file.is_file()
+            {
+                std::fs::remove_file(old_file)?;
+            }
+        }
+        manifest.mods = kept;
+        manifest.mods.push(installed);
+        Ok(())
+    })
+}
+
+/// Copies `file` over `target` in one step and returns its SHA-512.
+fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     // Writing through a link would replace whatever file it points at.
-    if target_path.is_symlink() {
+    if target.is_symlink() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::FileAccess));
     }
     let mut source_file = std::fs::File::open(file)?;
     let mut sha512 = String::new();
-    crate::modpacks::write_atomically(&target_path, |target| {
+    crate::modpacks::write_atomically(target, |target| {
         sha512 = copy_hashing(&mut source_file, target)?;
         Ok(())
     })?;
-    if let Some(entry) = updated_modpack
-        .as_mut()
-        .and_then(|modpack| modpack.mods.last_mut())
-    {
-        entry.sha512 = Some(sha512);
-    }
-    log::info!("Installed mod {id} ({mod_type:?}) from {source:?}");
-    // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
-    // and `sodium.jar` are the jar that was just written.
-    let installed_path = std::fs::canonicalize(&target_path)?;
-    // Old jars go before the manifest is committed: if one is locked (the
-    // game is running), its entry survives and a retry still finds the jar.
-    for old_file_path in old_file_paths {
-        if let Ok(old_path) = std::fs::canonicalize(&old_file_path)
-            && old_path != installed_path
-            && old_path.is_file()
-        {
-            std::fs::remove_file(old_path)?;
-        }
-    }
-    if let (Some(folder), Some(updated_modpack)) = (manifest_folder, updated_modpack.as_ref()) {
-        crate::modpacks::write_manifest(&folder, &InstalledModpack::from(updated_modpack.clone()))?;
-    }
-    Ok(updated_modpack)
+    Ok(sha512)
 }
 
 /// Downloads a provider file once and installs it into every requested root.
@@ -968,7 +953,7 @@ pub async fn install_remote_file(
     modpack: Option<String>,
     source: ModSource,
     id: String,
-) -> Result<Option<LocalModpack>> {
+) -> Result<()> {
     if install_roots.is_empty() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
     }
@@ -1177,6 +1162,7 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::InstalledModpack;
 
     #[test]
     fn mod_type_reads_every_label_a_frontend_sends() {
@@ -1250,11 +1236,10 @@ mod tests {
     #[test]
     fn install_local_file_installs_into_valid_modpack() {
         let dir = tempfile::tempdir().unwrap();
-        crate::modpacks::create_modpack(dir.path(), &[], "alpha", "1.20.1", ModLoader::Fabric)
-            .unwrap();
+        crate::modpacks::create_modpack(dir.path(), "alpha", "1.20.1", ModLoader::Fabric).unwrap();
         let source_file = dir.path().join("download.jar");
         std::fs::write(&source_file, "mod bytes").unwrap();
-        let updated = install_local_file(
+        install_local_file(
             dir.path(),
             source_file,
             InstalledMod::minimal(
@@ -1265,20 +1250,14 @@ mod tests {
             ModType::Mod,
             Some("alpha".to_string()),
         )
-        .unwrap()
         .unwrap();
-        assert_eq!(updated.mods.len(), 1);
         assert_eq!(
             std::fs::read_to_string(dir.path().join("modpacks/alpha/my mod.jar")).unwrap(),
             "mod bytes"
         );
-        let expected = Some(cache::sha512_hex(b"mod bytes"));
-        assert_eq!(updated.mods[0].sha512, expected);
-        let saved: InstalledModpack = serde_json::from_slice(
-            &std::fs::read(dir.path().join("modpacks/alpha/modConfigV2.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(saved.mods[0].sha512, expected);
+        let saved = manifest(dir.path(), "alpha");
+        assert_eq!(saved.mods.len(), 1);
+        assert_eq!(saved.mods[0].sha512, Some(cache::sha512_hex(b"mod bytes")));
         // The copy goes through a temp file that does not outlive it.
         let mut names: Vec<_> = std::fs::read_dir(dir.path().join("modpacks/alpha"))
             .unwrap()
@@ -1292,8 +1271,7 @@ mod tests {
     #[test]
     fn install_local_file_never_writes_through_a_symlink() {
         let dir = tempfile::tempdir().unwrap();
-        crate::modpacks::create_modpack(dir.path(), &[], "alpha", "1.20.1", ModLoader::Fabric)
-            .unwrap();
+        crate::modpacks::create_modpack(dir.path(), "alpha", "1.20.1", ModLoader::Fabric).unwrap();
         let elsewhere = dir.path().join("elsewhere.txt");
         std::fs::write(&elsewhere, "keep").unwrap();
         std::os::unix::fs::symlink(&elsewhere, dir.path().join("modpacks/alpha/mod.jar")).unwrap();
@@ -1338,20 +1316,19 @@ mod tests {
     }
 
     fn seed_modpack(mc_folder: &Path, name: &str, mods: Vec<InstalledMod>) {
-        crate::modpacks::create_modpack(mc_folder, &[], name, "1.20.1", ModLoader::Fabric).unwrap();
-        std::fs::write(
-            crate::models::modpack_path(mc_folder, name).join("modConfigV2.json"),
-            serde_json::to_vec(&InstalledModpack {
-                mod_config_version: "2".to_string(),
-                quadrant_version: String::new(),
-                name: name.to_string(),
-                version: "1.20.1".to_string(),
-                mod_loader: ModLoader::Fabric,
-                mods,
+        crate::modpacks::create_modpack(mc_folder, name, "1.20.1", ModLoader::Fabric).unwrap();
+        PackDir::open(mc_folder, name)
+            .unwrap()
+            .edit(|manifest| {
+                manifest.mods = mods;
+                Ok(())
             })
-            .unwrap(),
-        )
-        .unwrap();
+            .unwrap();
+    }
+
+    fn manifest(mc_folder: &Path, modpack: &str) -> InstalledModpack {
+        let pack = PackDir::open(mc_folder, modpack).unwrap();
+        pack.manifest().unwrap().unwrap()
     }
 
     fn installed_jar(mc_folder: &Path, modpack: &str, file_name: &str) -> PathBuf {
@@ -1371,7 +1348,7 @@ mod tests {
         }
     }
 
-    fn install_into_alpha(mc_folder: &Path, mod_: InstalledMod) -> LocalModpack {
+    fn install_into_alpha(mc_folder: &Path, mod_: InstalledMod) -> InstalledModpack {
         let source_file = mc_folder.join("download.jar");
         std::fs::write(&source_file, "new bytes").unwrap();
         install_local_file(
@@ -1381,8 +1358,8 @@ mod tests {
             ModType::Mod,
             Some("alpha".to_string()),
         )
-        .unwrap()
-        .unwrap()
+        .unwrap();
+        manifest(mc_folder, "alpha")
     }
 
     #[test]
@@ -1503,15 +1480,11 @@ mod tests {
         };
 
         assert!(install().is_err());
-        let manifest: InstalledModpack = serde_json::from_reader(
-            std::fs::File::open(dir.path().join("modpacks/alpha/modConfigV2.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(manifest.mods[0].id, "394468");
+        assert_eq!(manifest(dir.path(), "alpha").mods[0].id, "394468");
 
         drop(lock);
-        let updated = install().unwrap().unwrap();
-        assert_eq!(updated.mods.len(), 1);
+        install().unwrap();
+        assert_eq!(manifest(dir.path(), "alpha").mods.len(), 1);
         assert!(!locked_jar.exists());
     }
 
@@ -1780,7 +1753,7 @@ mod tests {
         };
         let events = CollectingEvents::default();
 
-        let updated = install_remote_file(
+        let installed = install_remote_file(
             &roots,
             &events,
             file.clone(),
@@ -1794,7 +1767,7 @@ mod tests {
             std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
         }
 
-        assert!(updated.unwrap().is_none());
+        installed.unwrap();
         download.assert_calls(1);
         for root in &roots {
             assert_eq!(
@@ -1884,27 +1857,11 @@ mod tests {
             modpack: None,
             select_url: None,
         };
-        let modpack = LocalModpack {
-            name: "alpha".to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied: false,
-            last_synced: 0,
-            modpack_id: None,
-            manifest_error: None,
-        };
-        let checked = check_mod_updates(
-            online,
-            "1.20.1".to_string(),
-            ModLoader::Fabric,
-            modpack,
-            true,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let checked =
+            check_mod_updates(online, "1.20.1".to_string(), ModLoader::Fabric, None, true)
+                .await
+                .unwrap()
+                .unwrap();
         assert!(!checked.autoinstallable);
     }
 

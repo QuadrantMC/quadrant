@@ -184,35 +184,57 @@ Utility:
 
 - `modpack_path(mc_folder, modpack_name)`
 
+## `pack_dir`
+
+### Shared types
+
+- `PackDir`
+
+### Operations
+
+- `PackDir::open(mc_folder, name)`
+- `PackDir::name()`
+- `PackDir::path()`
+- `PackDir::manifest()`
+- `PackDir::sync_info()`
+
+Operational notes:
+
+- a `PackDir` names a pack's folder and holds nothing of what is in it, so every call reads the disk
+- it is the only code that reads or writes a manifest or `quadrantSync.json`, and every change to a pack reads the manifest again under the packs lock before it writes
+- `manifest()` is `None` for a folder without one, and an `UnreadableManifest` error for one that does not parse
+
 ## `modpacks`
 
 ### Discovery and selection
 
 - `get_modpacks(mc_folder, hide_free)`
+- `get_modpack(mc_folder, name)`
 - `apply_modpack(mc_folder, name)`
 
 ### CRUD
 
-- `create_modpack(mc_folder, existing_modpacks, name, version, mod_loader)`
-- `update_modpack(mc_folder, existing_modpacks, modpack_source, name, version, mod_loader)`
-- `delete_modpack(mc_folder, existing_modpacks, name)`
+- `create_modpack(mc_folder, name, version, mod_loader)`
+- `update_modpack(mc_folder, modpack, change)`
+- `delete_modpack(mc_folder, name)`
 
 ### Mod membership
 
-- `register_mod(mc_folder, existing_modpacks, mod_, modpack_name)`
-- `delete_mod(mc_folder, existing_modpacks, modpack_name, mod_id)`
+- `register_mod(mc_folder, modpack, mod_)`
+- `delete_mod(mc_folder, modpack, mod_id)`
 
 ### Sync metadata
 
-- `set_modpack_sync_date(mc_folder, time, modpack)`
+- `set_modpack_sync_date(mc_folder, time, modpack, modpack_id)`
 
 ### Download and export
 
 - `install_modpack(mc_folder, mod_config, settings, event_sink)`
 - `export_modpack_to(mc_folder, modpack, destination, event_sink)`
 
-Operational note:
+Operational notes:
 
+- a listing fetches the names a manifest lacks, so it can wait for the network; nothing that changes a pack takes one or returns one, and a caller that shows the result reads it afterwards
 - `apply_modpack` and the export/install flows operate on the existing Quadrant on-disk layout, so hosts should treat that layout as part of the compatibility contract
 - applying sets a real `mods` directory aside as `mods-backup-<timestamp>` before linking and puts it back if creating the link fails, which is what Windows does without the symlink privilege, so a failed apply never leaves a game directory with no `mods` folder at all
 
@@ -332,7 +354,7 @@ Type note:
 
 - `get_versions()`
 - `search_mods(args, settings)`
-- `check_mod_updates(mod_to_update, minecraft_version, mod_loader, modpack, show_unupgradeable_mods)`
+- `check_mod_updates(mod_to_update, minecraft_version, mod_loader, installed, show_unupgradeable_mods)`
 - `install_mod(install_roots, settings, event_sink, ...)`
 - `install_remote_file(install_roots, event_sink, ...)`
 - `identify_modpack(mc_folder, modpack, curseforge_enabled, modrinth_enabled)`
@@ -342,7 +364,7 @@ Type note:
 
 Install note:
 
-- `install_mod` and `install_remote_file` take a slice of install roots. They resolve, download and enrich once and then place the file into every root, so progress events fire once per install rather than once per root. An empty slice is `InvalidRequest`. Only a `Mod` returns an updated `LocalModpack`, and it always has exactly one root.
+- `install_mod` and `install_remote_file` take a slice of install roots. They resolve, download and enrich once and then place the file into every root, so progress events fire once per install rather than once per root. An empty slice is `InvalidRequest`. A `Mod` goes into a modpack and always has exactly one root.
 
 Feature note:
 

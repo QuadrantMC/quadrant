@@ -14,6 +14,7 @@
 //! - [`events`]: typed backend event payloads
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
 //! - [`modpacks`]: local modpack filesystem flows
+//! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
 //! - [`account`]: account, sync, share, and settings-sync logic
@@ -102,6 +103,7 @@ pub mod events;
 pub mod mc_mod;
 pub mod models;
 pub mod modpacks;
+pub mod pack_dir;
 pub mod ports;
 pub mod prism;
 pub mod rss;

@@ -57,10 +57,11 @@ use quadrant_core::{
     },
     models::{Article, InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     modpacks::{
-        apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack, delete_mod,
-        delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
+        PackChange, apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack,
+        delete_mod, delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
         register_mod, review_incoming_mods, set_modpack_sync_date, update_modpack,
     },
+    pack_dir::PackDir,
     ports::{EventSink, SecretStore, SettingsStore},
     prism::{self, PrismInstance, PrismSyncPlan},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
@@ -663,15 +664,6 @@ impl QuadrantHost {
         get_modpacks(&self.get_minecraft_folder()?, hide_free).await
     }
 
-    /// The listing of just the pack `name` (empty when it does not exist), for
-    /// the core functions that look one pack up in a listing.
-    async fn modpack_listing(&self, name: &str) -> Result<Vec<LocalModpack>> {
-        Ok(get_modpack(&self.get_minecraft_folder()?, name)
-            .await?
-            .into_iter()
-            .collect())
-    }
-
     /// Records the file hashes older manifests lack. Hosts run it in the
     /// background at every launch; see [`backfill_mod_hashes`].
     pub async fn backfill_mod_hashes(&self) -> Result<usize> {
@@ -981,12 +973,7 @@ impl QuadrantHost {
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        delete_mod(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack_name).await?,
-            &modpack_name,
-            &mod_id,
-        )?;
+        delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
         self.auto_sync(&modpack_name).await;
         Ok(())
     }
@@ -1007,16 +994,18 @@ impl QuadrantHost {
             }
             _ => Vec::new(),
         };
-        let modpack = update_modpack(
+        update_modpack(
             &mc_folder,
-            &self.modpack_listing(&modpack_source).await?,
             &modpack_source,
-            name,
-            version,
-            mod_loader,
+            PackChange {
+                name: name.clone(),
+                version,
+                mod_loader,
+            },
         )?;
-        self.relink_prism_instances(&mc_folder, &linked, &modpack.name);
-        self.auto_sync(&modpack.name).await;
+        let modpack = name.unwrap_or(modpack_source);
+        self.relink_prism_instances(&mc_folder, &linked, &modpack);
+        self.auto_sync(&modpack).await;
         Ok(())
     }
 
@@ -1026,32 +1015,19 @@ impl QuadrantHost {
         version: String,
         mod_loader: ModLoader,
     ) -> Result<()> {
-        create_modpack(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&name).await?,
-            &name,
-            &version,
-            mod_loader,
-        )
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
     }
 
     pub async fn delete_modpack(&self, name: String) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
-        let modpacks = self.modpack_listing(&name).await?;
         // Unlinked first: once the folder is gone an instance links to nothing,
         // has no mods, and reports no modpack to unlink it from.
         self.detach_prism_instances_linked_to(&mc_folder, &name);
-        delete_modpack(&mc_folder, &modpacks, &name)
+        delete_modpack(&mc_folder, &name)
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
-        register_mod(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack).await?,
-            mod_,
-            &modpack,
-        )
-        .await?;
+        register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
         self.auto_sync(&modpack).await;
         Ok(())
     }
@@ -1112,7 +1088,11 @@ impl QuadrantHost {
         mod_loader: ModLoader,
         modpack_name: String,
     ) -> Result<Option<Mod>> {
-        let modpack = self.require_modpack(&modpack_name).await?;
+        let manifest = PackDir::open(&self.get_minecraft_folder()?, &modpack_name)?.manifest()?;
+        let installed = manifest
+            .iter()
+            .flat_map(|manifest| &manifest.mods)
+            .find(|mod_| mod_.id == mod_to_update.id);
         let show_unupgradeable_mods = self
             .inner
             .config_store
@@ -1123,7 +1103,7 @@ impl QuadrantHost {
             mod_to_update,
             minecraft_version,
             mod_loader,
-            modpack,
+            installed,
             show_unupgradeable_mods,
         )
         .await
@@ -1142,7 +1122,7 @@ impl QuadrantHost {
     ) -> Result<()> {
         let install_roots =
             self.install_roots(mod_type, modpack.as_deref(), content_location.as_deref())?;
-        let updated_modpack = install_mod(
+        install_mod(
             &install_roots,
             &self.inner.config_store,
             &self.inner.event_sink,
@@ -1155,7 +1135,7 @@ impl QuadrantHost {
             file_id,
         )
         .await?;
-        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
             self.auto_sync(&modpack).await;
         }
         Ok(())
@@ -1170,7 +1150,7 @@ impl QuadrantHost {
         id: String,
     ) -> Result<()> {
         let install_roots = self.install_roots(mod_type, modpack.as_deref(), None)?;
-        let updated_modpack = install_remote_file(
+        install_remote_file(
             &install_roots,
             &self.inner.event_sink,
             file,
@@ -1180,7 +1160,7 @@ impl QuadrantHost {
             id,
         )
         .await?;
-        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
             self.auto_sync(&modpack).await;
         }
         Ok(())
@@ -1546,7 +1526,6 @@ impl QuadrantHost {
     ) -> Result<UploadOutcome> {
         let outcome = upload_unknown_mod(
             &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack).await?,
             &modpack,
             &file_name,
             reference_existing,
@@ -2045,16 +2024,13 @@ impl QuadrantHost {
         {
             return Ok(());
         }
-        // Read back rather than taken from the change that was made: only the
-        // folder knows when the modpack was last synced.
-        let modpack = self
-            .modpack_listing(modpack_name)
-            .await?
-            .into_iter()
-            .find(|modpack| modpack.last_synced != 0);
-        let Some(modpack) = modpack else {
+        let is_synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
+            .sync_info()
+            .is_some_and(|sync_info| sync_info.last_synced != 0);
+        if !is_synced {
             return Ok(());
-        };
+        }
+        let modpack = self.require_modpack(modpack_name).await?;
 
         let modpack_id = modpack.modpack_id.clone().unwrap_or_default();
         match self.sync_modpack(modpack, false).await {

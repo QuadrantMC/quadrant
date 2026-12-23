@@ -11,10 +11,8 @@ use crate::{
     error::ErrorCode,
     mc_mod::{ModType, http::provider_cached_client},
     models::{LocalModpack, ModLoader, is_single_path_component, modpack_path},
-    modpacks::{
-        MODS_BACKUP_PREFIX, link_mods_folder, mods_link_target, validate_modpack_name,
-        write_file_atomically,
-    },
+    modpacks::{MODS_BACKUP_PREFIX, link_mods_folder, mods_link_target, write_file_atomically},
+    pack_dir::validate_modpack_name,
 };
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
