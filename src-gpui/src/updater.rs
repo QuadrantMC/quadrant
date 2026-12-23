@@ -33,7 +33,6 @@ use crate::{
     SingleInstance,
     assets::MdIcon,
     backend::Backend,
-    config,
     i18n::{describe, t},
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
@@ -296,7 +295,7 @@ impl Updater {
             cx.notify();
         }
         let task = Backend::global(cx).run(cx, move |host| async move {
-            config::set(&host, updates::CHANNEL_KEY, channel.as_str().into())
+            host.set_config_value(updates::CHANNEL_KEY, channel.as_str().into())
         });
         cx.spawn(async move |this, cx| match task.await {
             Ok(()) if restarts => {

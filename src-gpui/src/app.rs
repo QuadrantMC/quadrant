@@ -12,7 +12,6 @@ use gpui_component::{Root, h_flex, v_flex};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     deep_link::{self, Action},
     i18n::{describe, t},
     motion, notifications, oauth,
@@ -58,7 +57,7 @@ pub fn restore_last_page(interactive: bool, cx: &mut App) {
 fn remember_page(route: Route, cx: &mut App) {
     cx.set_global(LastPage(route));
     let task = Backend::global(cx).run(cx, move |host| async move {
-        config::set(&host, LAST_PAGE, route.name().into())
+        host.set_config_value(LAST_PAGE, route.name().into())
     });
     cx.spawn(async move |_| {
         if let Err(error) = task.await {

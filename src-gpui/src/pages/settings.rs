@@ -25,7 +25,7 @@ use crate::{
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, ThemeId, Themes},
-    config, events,
+    events,
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
     pages::account::TERMS_URL,
@@ -175,7 +175,7 @@ impl Op {
     pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Set(toggle, on) => {
-                config::set(&host, toggle.key(), Value::Bool(on))?;
+                host.set_config_value(toggle.key(), Value::Bool(on))?;
                 // Like the desktop app: the choice is kept even when the
                 // telemetry server can't be reached, and the failure reported.
                 match (toggle, on) {
@@ -191,14 +191,12 @@ impl Op {
                         quadrant_host::ErrorCode::NoMinecraftFolder,
                     ))?,
                 };
-                config::set(&host, "mcFolder", folder.to_string_lossy().into())
+                host.set_config_value("mcFolder", folder.to_string_lossy().into())
             }
-            Op::PrismFolder(Some(folder)) => config::set(
-                &host,
-                "prismLauncherFolder",
-                folder.to_string_lossy().into(),
-            ),
-            Op::PrismFolder(None) => config::unset(&host, "prismLauncherFolder"),
+            Op::PrismFolder(Some(folder)) => {
+                host.set_config_value("prismLauncherFolder", folder.to_string_lossy().into())
+            }
+            Op::PrismFolder(None) => host.remove_config_value("prismLauncherFolder"),
         }
     }
 }

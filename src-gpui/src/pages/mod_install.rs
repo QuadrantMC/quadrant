@@ -24,7 +24,6 @@ use quadrant_host::{QuadrantHost, get_user_url};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     events::{ModProgress, ModStage, watch_mod_progress},
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
@@ -179,7 +178,7 @@ pub fn remember(cx: &App, entries: Vec<(&'static str, String)>) {
         "save the last install choices",
         move |host| async move {
             for (key, value) in entries {
-                config::set(&host, key, value.into())?;
+                host.set_config_value(key, value.into())?;
             }
             Ok(())
         },

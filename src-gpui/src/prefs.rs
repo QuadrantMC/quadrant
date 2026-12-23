@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     backend::Backend,
     color_theme::{ThemeId, Themes},
-    config, events,
+    events,
     i18n::{self, Locale},
     theme,
 };
@@ -241,7 +241,7 @@ fn save(cx: &mut App, key: &'static str, value: Value) {
                 Backend::global(cx).run(cx, move |host| async move {
                     batch
                         .into_iter()
-                        .try_for_each(|(key, value)| config::set(&host, key, value))
+                        .try_for_each(|(key, value)| host.set_config_value(key, value))
                 })
             });
             if let Err(error) = task.await {
@@ -277,10 +277,11 @@ mod tests {
         host.init_config().unwrap();
         assert_eq!(Prefs::read(&host), Prefs::default());
 
-        config::set(&host, LOCALE_KEY, "uk".into()).unwrap();
-        config::set(&host, UI_SCALE_KEY, 130.into()).unwrap();
-        config::set(&host, CLIP_ICONS_KEY, false.into()).unwrap();
-        config::set(&host, NATIVE_DECORATIONS_KEY, true.into()).unwrap();
+        host.set_config_value(LOCALE_KEY, "uk".into()).unwrap();
+        host.set_config_value(UI_SCALE_KEY, 130.into()).unwrap();
+        host.set_config_value(CLIP_ICONS_KEY, false.into()).unwrap();
+        host.set_config_value(NATIVE_DECORATIONS_KEY, true.into())
+            .unwrap();
         assert_eq!(
             Prefs::read(&host),
             Prefs {
@@ -291,16 +292,17 @@ mod tests {
                 color_theme: ThemeId::default(),
             }
         );
-        config::set(&host, UI_SCALE_KEY, "big".into()).unwrap();
+        host.set_config_value(UI_SCALE_KEY, "big".into()).unwrap();
         assert_eq!(Prefs::read(&host).ui_scale, DEFAULT_UI_SCALE);
 
-        config::set(&host, COLOR_THEME_KEY, "custom:from-elsewhere".into()).unwrap();
+        host.set_config_value(COLOR_THEME_KEY, "custom:from-elsewhere".into())
+            .unwrap();
         assert_eq!(
             Prefs::read(&host).color_theme,
             ThemeId::new("custom:from-elsewhere"),
             "kept as saved, even when this machine has no such theme"
         );
-        config::set(&host, COLOR_THEME_KEY, 3.into()).unwrap();
+        host.set_config_value(COLOR_THEME_KEY, 3.into()).unwrap();
         assert_eq!(Prefs::read(&host).color_theme, ThemeId::default());
     }
 }

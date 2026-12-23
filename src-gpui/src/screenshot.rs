@@ -607,7 +607,7 @@ async fn capture_revalidate(
         show(window, cx, Route::Settings)?;
         cx.update(|cx| {
             Backend::global(cx).run(cx, move |host| async move {
-                crate::config::set(&host, "prismLauncher", on.into())
+                host.set_config_value("prismLauncher", on.into())
             })
         })
         .await?;

@@ -482,7 +482,8 @@ mod tests {
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
         host.init_config().unwrap();
-        crate::config::set(&host, "prismLauncherFolder", prism.to_string_lossy().into()).unwrap();
+        host.set_config_value("prismLauncherFolder", prism.to_string_lossy().into())
+            .unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime
             .block_on(host.create_modpack("Alpha".into(), "1.21.1".into(), ModLoader::Fabric))
@@ -493,13 +494,14 @@ mod tests {
             instance: "survival".into(),
         };
 
-        crate::config::set(&host, "prismLauncher", false.into()).unwrap();
+        host.set_config_value("prismLauncher", false.into())
+            .unwrap();
         assert!(
             host.get_prism_instances().unwrap().is_empty(),
             "off with the setting off"
         );
         assert!(run(apply.clone()).is_err(), "refused with the setting off");
-        crate::config::set(&host, "prismLauncher", true.into()).unwrap();
+        host.set_config_value("prismLauncher", true.into()).unwrap();
 
         let plans = runtime
             .block_on(host.get_prism_sync_plans("Alpha".into()))

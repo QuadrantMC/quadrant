@@ -15,7 +15,7 @@ use tokio::{
 };
 use url::Url;
 
-use crate::{config, i18n::t};
+use crate::i18n::t;
 
 const AUTHORIZE_URL: &str = "https://mrquantumoff.dev/account/oauth2/authorize";
 const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
@@ -50,8 +50,8 @@ pub async fn sign_in(
     }
     let state = new_state()?;
     let pkce = Pkce::generate()?;
-    config::set(&host, OAUTH_STATE, Value::String(state.clone()))?;
-    config::set(&host, OAUTH_VERIFIER, Value::String(pkce.verifier.clone()))?;
+    host.set_config_value(OAUTH_STATE, Value::String(state.clone()))?;
+    host.set_config_value(OAUTH_VERIFIER, Value::String(pkce.verifier.clone()))?;
     let outcome = wait_and_exchange(&host, &state, pkce, browser, cancel).await;
     forget_state(&host, &state);
     outcome
@@ -123,7 +123,7 @@ fn forget_state(host: &QuadrantHost, state: &str) {
         return;
     }
     for key in [OAUTH_STATE, OAUTH_VERIFIER] {
-        if let Err(error) = config::unset(host, key) {
+        if let Err(error) = host.remove_config_value(key) {
             log::warn!("Couldn't forget the sign-in's {key}: {error:#}");
         }
     }
@@ -370,8 +370,10 @@ mod tests {
         let mut options = QuadrantHostOptions::new(temp.path().to_path_buf(), "", "", "");
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
-        config::set(&host, OAUTH_STATE, Value::String("newer".into())).unwrap();
-        config::set(&host, OAUTH_VERIFIER, Value::String("verifier".into())).unwrap();
+        host.set_config_value(OAUTH_STATE, Value::String("newer".into()))
+            .unwrap();
+        host.set_config_value(OAUTH_VERIFIER, Value::String("verifier".into()))
+            .unwrap();
         forget_state(&host, "older");
         assert_eq!(
             host.get_config_value(OAUTH_STATE).unwrap(),
@@ -393,7 +395,8 @@ mod tests {
         options.keyring_service_name = "quadrant-gpui-tests".into();
         let host = QuadrantHost::new(options).unwrap();
         assert_eq!(pending_verifier(&host).unwrap(), None);
-        config::set(&host, OAUTH_VERIFIER, Value::String("the-verifier".into())).unwrap();
+        host.set_config_value(OAUTH_VERIFIER, Value::String("the-verifier".into()))
+            .unwrap();
         assert_eq!(
             pending_verifier(&host).unwrap().as_deref(),
             Some("the-verifier")

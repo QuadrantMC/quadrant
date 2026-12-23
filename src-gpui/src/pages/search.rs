@@ -37,7 +37,6 @@ use self::logic::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    config,
     deep_link::ModLink,
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
@@ -510,7 +509,7 @@ impl SearchPage {
         }
         let saved = save_filters(&self.filters, self.filters_open);
         Backend::global(cx).run_logged(cx, "save the search filters", move |host| async move {
-            config::set(&host, "searchFilters", saved)
+            host.set_config_value("searchFilters", saved)
         });
     }
 

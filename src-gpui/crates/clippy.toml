@@ -1,3 +1,2 @@
-# Stops the lookup before ../clippy.toml: its rule about config writes is for
-# the app, and these crates are where the setters live.
+# For these crates alone; the app keeps to clippy's own limit.
 too-many-arguments-threshold = 10
