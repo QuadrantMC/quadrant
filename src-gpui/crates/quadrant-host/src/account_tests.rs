@@ -842,6 +842,30 @@ async fn the_workers_follow_another_process_that_signs_out_and_in() {
     assert_eq!(next_shown(&mut events).await, ["second account's"]);
 }
 
+/// The workers never find the keyring empty then.
+#[tokio::test]
+async fn the_workers_follow_another_process_that_only_signs_in() {
+    let fixture = Fixture::new();
+    fixture.serve_notification("access", "first account's");
+    fixture.serve_notification("second-access", "second account's");
+    fixture.accept_sign_in("second-access");
+    let mut events = fixture.host.subscribe_events();
+    fixture.host.start_background_workers().await.unwrap();
+    assert_eq!(next_shown(&mut events).await, ["first account's"]);
+
+    let other_process = QuadrantHost::new(fixture.host.options().clone()).unwrap();
+    other_process
+        .oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+        .await
+        .unwrap();
+    // The clock now runs as fast as the workers can wait.
+    tokio::time::pause();
+    next_event(&mut events, "recheckAccountToken").await;
+    tokio::time::resume();
+
+    assert_eq!(next_shown(&mut events).await, ["second account's"]);
+}
+
 #[tokio::test]
 async fn an_update_signing_out_interrupts_is_made_after_the_next_sign_in() {
     let fixture = Fixture::new();

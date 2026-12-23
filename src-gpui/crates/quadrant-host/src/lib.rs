@@ -82,6 +82,9 @@ pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &Path) -> ContentLocation;
 
 const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
+/// A new value for each sign-in, for the other Quadrant processes that share
+/// this folder. The tokens can't tell them, since a refresh replaces those too.
+const LAST_LOGIN_KEY: &str = "lastLogin";
 const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
 const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
@@ -1248,6 +1251,10 @@ impl QuadrantHost {
         self.account()
             .log_in(&code, &redirect_uri, code_verifier.as_deref())
             .await?;
+        let login = Uuid::now_v7().to_string();
+        if let Err(error) = self.inner.config_store.set_string(LAST_LOGIN_KEY, login) {
+            log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
+        }
         // This may be another account than the last one.
         let mut session = self.inner.session.lock().await;
         if self.end_session(&mut session).await {
@@ -1535,10 +1542,10 @@ impl QuadrantHost {
         )
     }
 
-    /// Works for whoever is signed in. An account can also go without
-    /// [`Self::clear_account_token`], when its refresh token is refused or
-    /// another Quadrant process signs out, and come back from there. One task
-    /// runs all three loops, so ending it leaves none of them behind.
+    /// Works for whoever is signed in. That can also change without a call
+    /// here, when the refresh token is refused or another Quadrant process
+    /// signs in or out. One task runs all three loops, so ending it leaves none
+    /// of them behind.
     async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
         loop {
             while !self.account().is_signed_in().unwrap_or(false) {
@@ -1596,16 +1603,20 @@ impl QuadrantHost {
     /// never fire with an expired token. The first tick fires immediately, so a
     /// token that expired while the app was closed is refreshed on startup.
     ///
-    /// Returns once the account is gone. Any request can find the refresh token
-    /// refused, so each round looks for the tokens as well.
+    /// Returns once the account is gone or another process signed in. Any
+    /// request can find the refresh token refused, so each round looks for the
+    /// tokens as well.
     async fn token_refresh_loop(&self) {
         let mut interval =
             tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
         let mut failures = 0;
         let mut ticks_to_skip = 0;
+        let last_login = || self.inner.config_store.get_string(LAST_LOGIN_KEY).ok();
+        let login = last_login();
         loop {
             interval.tick().await;
-            if matches!(self.account().is_signed_in(), Ok(false)) {
+            let signed_in_elsewhere = last_login().is_some_and(|last| Some(last) != login);
+            if signed_in_elsewhere || matches!(self.account().is_signed_in(), Ok(false)) {
                 return;
             }
             if ticks_to_skip > 0 {
