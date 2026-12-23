@@ -28,6 +28,7 @@ use crate::{
     events,
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
+    notifications,
     pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
@@ -393,8 +394,9 @@ impl SettingsPage {
                     let next = this.waiting.remove(place);
                     this.run(next, cx);
                 }
-                // The icon shape and window decorations apply app-wide.
+                // Some settings change more than this page.
                 Prefs::reload(cx);
+                notifications::reload(cx);
                 this.reload(false, cx);
             });
         })
@@ -1080,6 +1082,21 @@ mod tests {
         });
         wait_until_saved(&page, dir.path(), &[("devMode", false.into())], &mut cx);
         assert!(page.read_with(&cx, |page, _| !shown(page, Toggle::DevMode)));
+    }
+
+    #[gpui::test]
+    fn the_bell_follows_the_modpack_update_switch(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let bell = cx.update(|_, cx| notifications::view(cx));
+        for on in [false, true] {
+            page.update(&mut cx, |page, cx| {
+                page.run(Op::Set(Toggle::ModpackUpdateNotifications, on), cx)
+            });
+            crate::test_app::wait_for(&mut cx, "the bell to follow", |cx| {
+                bell.read_with(cx, |bell, _| bell.shows_updates()) == on
+            });
+        }
     }
 
     #[test]

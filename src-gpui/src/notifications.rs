@@ -397,6 +397,11 @@ pub fn fetch_news(cx: &mut App) {
     view(cx).update(cx, |this, cx| this.fetch_news(cx));
 }
 
+/// Re-reads the config, after the Settings page changed it.
+pub fn reload(cx: &mut App) {
+    view(cx).update(cx, |this, cx| this.read_config(cx));
+}
+
 /// The bell, for the title bar.
 pub fn view(cx: &App) -> Entity<Notifications> {
     cx.global::<GlobalNotifications>().0.clone()
@@ -521,6 +526,11 @@ impl Notifications {
 
     pub fn is_open(&self) -> bool {
         matches!(self.panel, Panel::Open(_))
+    }
+
+    #[cfg(test)]
+    pub fn shows_updates(&self) -> bool {
+        self.show_updates
     }
 
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
