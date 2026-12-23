@@ -29,10 +29,8 @@ pub async fn cloud(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "modpacks-synced.png").await?;
 
     stage.resize(WINDOW)?;
-    stage.modpacks(|page, window, cx| {
-        if let Some(modpack) = page.modpack(samples::ALPHA_PACK) {
-            page.confirm_sync_anyway(modpack, window, cx);
-        }
+    stage.on_modpack(samples::ALPHA_PACK, |page, modpack, window, cx| {
+        page.confirm_sync_anyway(modpack, window, cx)
     })?;
     camera.take(stage, "sync-conflict.png").await?;
     stage.close_dialogs().await?;

@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{
     Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
     Point, Size, Window, point, px, size,
 };
 use gpui_component::WindowExt as _;
+use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
 use crate::{
@@ -53,13 +54,23 @@ impl Stage {
         Ok(())
     }
 
+    /// Runs `f` on the list of modpacks and the modpack `name` in it.
+    pub fn on_modpack(
+        &self,
+        name: &str,
+        f: impl FnOnce(&mut ModpacksPage, LocalModpack, &mut Window, &mut Context<ModpacksPage>),
+    ) -> Result<()> {
+        self.modpacks(|page, window, cx| {
+            let modpack = page.modpack(name);
+            let modpack = modpack.with_context(|| format!("{name} is not listed"))?;
+            f(page, modpack, window, cx);
+            Ok(())
+        })?
+    }
+
     /// Opens the Details of the modpack `name`.
     pub fn open_details(&self, name: &str) -> Result<()> {
-        self.modpacks(|page, _, cx| {
-            if let Some(modpack) = page.modpack(name) {
-                page.open_details(modpack, cx);
-            }
-        })
+        self.on_modpack(name, |page, modpack, _, cx| page.open_details(modpack, cx))
     }
 
     pub fn resize(&self, size: Size<Pixels>) -> Result<()> {

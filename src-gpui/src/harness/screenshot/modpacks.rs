@@ -28,10 +28,8 @@ pub async fn list(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "create-dialog.png").await?;
     stage.close_dialogs().await?;
 
-    stage.modpacks(|page, window, cx| {
-        if let Some(modpack) = page.modpack(ALPHA_PACK) {
-            page.open_update_dialog(modpack, window, cx);
-        }
+    stage.on_modpack(ALPHA_PACK, |page, modpack, window, cx| {
+        page.open_update_dialog(modpack, window, cx)
     })?;
     camera.take(stage, "update-dialog.png").await?;
     stage.close_dialogs().await?;

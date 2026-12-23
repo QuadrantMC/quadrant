@@ -2,7 +2,7 @@
 //! mods come from the live Modrinth API. Nothing here installs: a download
 //! would also land in the host's shared download cache, outside the sandbox.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{px, size};
 use quadrant_core::{
     mc_mod::Mod,
@@ -39,10 +39,10 @@ pub async fn search_resource_packs(stage: &Stage) -> Result<()> {
 pub fn open_first_result(stage: &Stage) -> Result<()> {
     stage.search(|page, window, cx| {
         let first = page.answer().and_then(|results| results.first());
-        if let Some(first) = first.map(|first| Mod::clone(first)) {
-            page.open_details(first, None, None, window, cx);
-        }
-    })
+        let first = Mod::clone(first.context("the search found nothing")?);
+        page.open_details(first, None, None, window, cx);
+        Ok(())
+    })?
 }
 
 /// Puts an old Mod Menu in the applied pack's manifest, if it isn't there: the

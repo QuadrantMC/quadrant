@@ -18,7 +18,7 @@ mod title_bar;
 
 use std::{path::PathBuf, time::Duration};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Pixels, Size, px, size};
 
 use super::stage::Stage;
@@ -184,13 +184,14 @@ pub fn run(dir: PathBuf, cx: &mut App) {
             return store::published(stage, &camera).await;
         }
         let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
+        let mut failed = Vec::new();
         for scene in Scene::picked(only.as_deref())? {
             stage.reset().await?;
-            scene
-                .shoot(stage, &camera)
-                .await
-                .with_context(|| scene.name())?;
+            if let Err(error) = scene.shoot(stage, &camera).await {
+                failed.push(format!("{}: {error:#}", scene.name()));
+            }
         }
+        ensure!(failed.is_empty(), "{}", failed.join("; "));
         Ok(())
     });
 }
