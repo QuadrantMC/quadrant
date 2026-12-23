@@ -112,10 +112,7 @@ impl LocalPacks {
     }
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
-        let known = match &self.packs {
-            Loadable::Ready(packs) => Some(packs.clone()),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        };
+        let known = self.known();
         let task = Backend::global(cx).run(cx, |host| async move {
             let read = host.get_modpacks(false).await?;
             Ok(news(known, read))
@@ -131,12 +128,20 @@ impl LocalPacks {
         }));
     }
 
+    fn known(&self) -> Option<Vec<Arc<LocalModpack>>> {
+        match &self.packs {
+            Loadable::Ready(packs) => Some(packs.clone()),
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
+        }
+    }
+
     /// Shows `read` as if the host had answered it. A read in flight is
     /// dropped.
     #[cfg(test)]
     pub fn found(&mut self, read: anyhow::Result<Vec<LocalModpack>>, cx: &mut Context<Self>) {
         self.reading = Reload::default();
-        self.show(read.map(|packs| news(None, packs)), cx);
+        let known = self.known();
+        self.show(read.map(|packs| news(known, packs)), cx);
     }
 
     /// Takes a read's answer: `None` when nothing changed, which observers

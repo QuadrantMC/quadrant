@@ -26,10 +26,7 @@ pub struct CurrentModpackPage {
 impl CurrentModpackPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this: &mut Self, _, cx| {
-            this.show_applied(cx);
-            cx.notify();
-        });
+        let packs_changed = cx.observe(&packs, |this: &mut Self, _, cx| this.show_applied(cx));
         let mut page = Self {
             packs,
             view: None,
@@ -60,14 +57,18 @@ impl CurrentModpackPage {
     /// itself. Another pack gets a view of its own.
     fn show_applied(&mut self, cx: &mut Context<Self>) {
         let applied = self.packs.read(cx).applied().cloned();
-        let shown = self.view.as_ref().map(|view| &view.read(cx).modpack().name);
-        if shown == applied.as_ref().map(|modpack| &modpack.name) {
-            return;
-        }
-        if let Some(left) = self.view.take() {
-            left.update(cx, |view, cx| view.close_uploads(cx));
+        if let Some(shown) = &self.view {
+            let name = &shown.read(cx).modpack().name;
+            if applied
+                .as_ref()
+                .is_some_and(|modpack| modpack.name == *name)
+            {
+                return;
+            }
+            shown.update(cx, |view, cx| view.close_uploads(cx));
         }
         self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, cx)));
+        cx.notify();
     }
 
     /// The applied modpack, once it is read.
@@ -117,6 +118,7 @@ mod tests {
         models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     };
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
+    use std::{cell::Cell, rc::Rc};
 
     fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
         let mut entry = InstalledMod::minimal(
@@ -171,6 +173,30 @@ mod tests {
         cx.update(|_, cx| {
             LocalPacks::global(cx).update(cx, |packs, cx| packs.found(read, cx));
         });
+    }
+
+    #[gpui::test]
+    fn a_change_to_another_pack_draws_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| CurrentModpackPage::new(cx));
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        apply("Alpha", &mut cx);
+        let drawn = Rc::new(Cell::new(false));
+        let _drawn = cx.update(|_, cx| {
+            let view = page.read(cx).view.clone().unwrap();
+            let [first, second] = [drawn.clone(), drawn.clone()];
+            [
+                cx.observe(&page, move |_, _| first.set(true)),
+                cx.observe(&view, move |_, _| second.set(true)),
+            ]
+        });
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        let alpha = packs.read_with(&cx, |packs, _| packs.applied().unwrap().as_ref().clone());
+        let beta = crate::pages::search::logic::tests::modpack("Beta", "1.21.1", ModLoader::Fabric);
+        found(Ok(vec![alpha, beta]), &mut cx);
+        assert!(!drawn.get());
+        apply("Beta", &mut cx);
+        assert!(drawn.get());
     }
 
     #[gpui::test]
