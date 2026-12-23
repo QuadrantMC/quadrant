@@ -2,8 +2,8 @@
 //!
 //! It contains the reusable backend and domain logic that can be embedded by
 //! a desktop shell, a CLI, or a service process. The crate intentionally does
-//! not own window management, tray behavior, dialogs, deep links, or frontend
-//! transport. Those concerns remain in the host application.
+//! not own window management, tray behavior, dialogs, or frontend transport.
+//! Those concerns remain in the host application.
 //!
 //! # Module Overview
 //!
@@ -12,12 +12,15 @@
 //! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`events`]: typed backend event payloads
+//! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
 //! - [`modpacks`]: local modpack filesystem flows
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
+//! - [`search`]: which providers a search asks and how their results are ordered
+//! - [`install_target`]: the modpack, game version and loader a mod is installed for
 //! - [`account`]: account, sync, share, and settings-sync logic
 //! - [`rss`]: Quadrant news feed fetching
 //! - [`telemetry`]: telemetry payload construction and submission
@@ -100,6 +103,8 @@ pub mod content;
 pub mod error;
 pub mod events;
 pub mod game_dir;
+pub mod install_target;
+pub mod links;
 pub mod mc_mod;
 pub mod models;
 pub mod modpacks;
@@ -107,6 +112,7 @@ pub mod pack_dir;
 pub mod ports;
 pub mod prism;
 pub mod rss;
+pub mod search;
 pub mod telemetry;
 
 pub use anyhow::{Error, Result};

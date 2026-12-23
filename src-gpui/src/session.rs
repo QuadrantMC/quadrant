@@ -1,8 +1,13 @@
 //! The Quadrant ID account every page shares: whether someone is signed in,
 //! and the host's background workers that only make sense while they are.
 
-use gpui::{App, AppContext as _, Context, Entity, Global};
-use quadrant_core::{account::id::AccountInfo, error::is_signed_out};
+use std::time::Duration;
+
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use quadrant_core::{
+    account::id::AccountInfo,
+    error::{is_signed_out, is_temporary},
+};
 
 use crate::{
     backend::Backend,
@@ -10,6 +15,10 @@ use crate::{
     i18n::describe,
     loadable::{Loadable, Reload},
 };
+
+/// How long an account that couldn't be reached waits before it is asked about
+/// again.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// `Ready(None)` is signed out; `Failed` is an account that couldn't be read,
 /// e.g. while offline.
@@ -23,6 +32,8 @@ pub struct Session {
     workers: bool,
     /// The newest account check; replacing it drops a stale one's answer.
     checking: Reload,
+    /// Waits to ask again about an account that couldn't be reached.
+    retry: Task<()>,
 }
 
 struct GlobalSession(Entity<Session>);
@@ -47,6 +58,7 @@ impl Session {
             account: Loadable::Idle,
             workers: false,
             checking: Reload::default(),
+            retry: Task::ready(()),
         };
         session.refresh(cx);
         session
@@ -68,6 +80,7 @@ impl Session {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.account = Loadable::Loading;
         self.check(cx);
+        cx.notify();
     }
 
     /// Asks again while the account shown stays on screen.
@@ -75,24 +88,44 @@ impl Session {
         if self.checking.ask() {
             self.account.reload();
             self.check(cx);
+            cx.notify();
         }
     }
 
     fn check(&mut self, cx: &mut Context<Self>) {
+        self.retry = Task::ready(());
         let task = Backend::global(cx).run(cx, |host| async move {
             signed_in(host.account().get_account_info().await)
         });
         self.checking.start(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.account = Loadable::from_result(result);
-                this.match_workers(cx);
+                this.show(result, cx);
                 if this.checking.landed() {
                     this.check(cx);
                 }
-                cx.notify();
             });
         }));
+    }
+
+    fn show(&mut self, found: anyhow::Result<Option<AccountInfo>>, cx: &mut Context<Self>) {
+        // Other failures, such as a keyring the user didn't unlock, would only
+        // come back, and may ask the user something each time.
+        if found.as_ref().is_err_and(is_temporary) {
+            self.retry = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RETRY_AFTER).await;
+                let _ = this.update(cx, |this, cx| this.check(cx));
+            });
+        }
+        let found = Loadable::from_result(found);
+        if let (Loadable::Failed(shown), Loadable::Failed(error)) = (&self.account, &found)
+            && shown == error
+        {
+            // The pages load their own data again whenever they hear of a change.
+            return;
+        }
+        self.account = found;
+        self.match_workers(cx);
         cx.notify();
     }
 
@@ -143,8 +176,7 @@ impl Session {
     #[cfg(test)]
     pub fn preview_failed(&mut self, cx: &mut Context<Self>) {
         self.checking = Reload::default();
-        self.account = Loadable::Failed("offline".into());
-        cx.notify();
+        self.show(Err(quadrant_host::ErrorCode::Network.into()), cx);
     }
 }
 
@@ -160,7 +192,51 @@ fn signed_in(checked: anyhow::Result<AccountInfo>) -> anyhow::Result<Option<Acco
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Render, Window, div};
     use quadrant_host::{ErrorCode, QuadrantHost, QuadrantHostOptions};
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn an_account_that_couldnt_be_reached_is_asked_about_again(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        let session = cx.update(|_, cx| Session::global(cx));
+        session.update(&mut cx, |session, cx| session.preview_failed(cx));
+        cx.run_until_parked();
+        assert!(session.read_with(&cx, |session, _| matches!(
+            session.account,
+            Loadable::Failed(_)
+        )));
+
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _counting = cx.update(|_, cx| {
+            let told = told.clone();
+            cx.observe(&session, move |_, _| told.set(told.get() + 1))
+        });
+        session.update(&mut cx, |session, cx| session.preview_failed(cx));
+        cx.run_until_parked();
+        assert_eq!(told.get(), 0, "the pages heard about the same failure");
+
+        cx.executor().advance_clock(RETRY_AFTER);
+        // Without a token the check finds nobody signed in.
+        crate::test_app::wait_for(&mut cx, "the next check", |cx| {
+            session.read_with(cx, |session, _| {
+                matches!(session.account, Loadable::Ready(None))
+            })
+        });
+        assert_eq!(told.get(), 1, "the pages heard about the check itself");
+
+        cx.executor().advance_clock(RETRY_AFTER * 3);
+        cx.run_until_parked();
+        assert_eq!(told.get(), 1, "a signed-out account was polled");
+    }
 
     #[test]
     fn a_keyring_without_a_token_reads_as_signed_out() {

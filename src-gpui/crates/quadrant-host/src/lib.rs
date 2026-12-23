@@ -12,6 +12,7 @@ use std::{
 #[cfg(test)]
 mod account_tests;
 pub mod app_paths;
+pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
 pub mod updates;
@@ -27,9 +28,10 @@ use quadrant_core::{
         client::{AccountClient, AppCredentials},
         id::{Notification, NotificationCursor, NotificationWsFrame},
         mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
+        notice::{Body, Notice},
         quadrant_settings_sync::{SYNCED_KEYS, SettingsPull},
         quadrant_share::QuadrantShareSubmissionResponse,
-        quadrant_sync::SyncedModpack,
+        quadrant_sync::{CloudLink, SyncedModpack},
     },
     config::{ensure_default_app_config, get_mc_folder},
     content::{
@@ -46,9 +48,10 @@ use quadrant_core::{
     },
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     modpacks::{
-        PackChange, apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack,
-        delete_mod, delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
-        register_mod, review_incoming_mods, set_modpack_sync_date, update_modpack,
+        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes,
+        check_manifest_readable, create_modpack, delete_mod, delete_modpack, export_modpack_to,
+        get_modpack, get_modpacks, install_modpack, install_synced_modpack, register_mod,
+        replaced_by_install, review_incoming_mods, set_modpack_sync_date, update_modpack,
     },
     pack_dir::PackDir,
     ports::{EventSink, SecretStore, SettingsStore},
@@ -950,6 +953,37 @@ impl QuadrantHost {
         .await
     }
 
+    /// Installs a cloud pack and links it to its cloud copy, as one change.
+    pub async fn install_synced_modpack(
+        &self,
+        mod_config: InstalledModpack,
+        link: &CloudLink,
+    ) -> Result<()> {
+        install_synced_modpack(
+            &self.get_minecraft_folder()?,
+            mod_config,
+            link,
+            &self.inner.config_store,
+            &self.inner.event_sink,
+        )
+        .await
+    }
+
+    /// See [`replaced_by_install`].
+    pub fn replaced_by_install(&self, name: &str, cloud_id: Option<&str>) -> Result<Replaced> {
+        replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
+    }
+
+    /// Applies an empty pack for Minecraft `version`, so that no mods are.
+    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
+        // Made anew every time, so one that got mods or is for an old version
+        // still clears the mods folder. There is none the first time.
+        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
+            .await?;
+        self.frontend_apply_modpack(FREE_MODPACK.to_string())
+    }
+
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
         let event_sink = self.inner.event_sink.clone();
@@ -1729,8 +1763,12 @@ impl QuadrantHost {
         &self,
         notification: &Notification,
     ) -> Result<SyncedModpack> {
-        if let Some(payload) = parse_notification_message(notification) {
-            return Ok(payload.modpack);
+        if let Body::ModpackUpdate {
+            modpack: Some(modpack),
+            ..
+        } = Notice::from(notification).body
+        {
+            return Ok(*modpack);
         }
 
         let resource_id = notification
@@ -1764,8 +1802,8 @@ impl QuadrantHost {
         local_modpack: &LocalModpack,
         synced_modpack: &SyncedModpack,
     ) -> Result<()> {
-        let local_sync_time = local_modpack.last_synced / 1000;
-        if synced_modpack.last_synced <= local_sync_time {
+        let link = synced_modpack.link();
+        if link.synced_at.timestamp() <= local_modpack.last_synced / 1000 {
             return Ok(());
         }
 
@@ -1808,12 +1846,7 @@ impl QuadrantHost {
             return Ok(());
         }
 
-        self.install_modpack(remote).await?;
-        self.persist_sync_metadata(
-            &local_modpack.name,
-            synced_modpack.last_synced as u64,
-            Some(synced_modpack.modpack_id.as_str()),
-        )?;
+        self.install_synced_modpack(remote, &link).await?;
         if !review.unverified.is_empty() {
             self.inner.event_sink.publish(warning(true));
         }
@@ -1915,12 +1948,6 @@ struct MergeNotificationsOutcome {
     notifications_for_ui: Option<Vec<Notification>>,
     modpack_sync_notifications: Vec<Notification>,
     membership_modpack_ids: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModpackSyncPayload {
-    notification_type: String,
-    modpack: SyncedModpack,
 }
 
 impl NotificationRuntimeState {
@@ -2128,12 +2155,6 @@ fn reconnect_delay(attempt: u32) -> Duration {
         _ => 60,
     };
     Duration::from_secs(secs)
-}
-
-fn parse_notification_message(notification: &Notification) -> Option<ModpackSyncPayload> {
-    serde_json::from_str::<ModpackSyncPayload>(&notification.message)
-        .ok()
-        .filter(|payload| payload.notification_type == MODPACK_SYNC_NOTIFICATION_TYPE)
 }
 
 fn is_modpack_sync_notification(notification: &Notification) -> bool {

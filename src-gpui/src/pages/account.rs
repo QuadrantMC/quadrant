@@ -10,14 +10,16 @@ use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v
 use quadrant_core::account::id::AccountInfo;
 use quadrant_host::QuadrantHost;
 use tokio::sync::oneshot;
+use url::Url;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::{describe, t, t_with},
     loadable::Loadable,
-    motion, oauth,
+    motion,
     session::Session,
+    sign_in,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
@@ -207,25 +209,32 @@ impl AccountPage {
         }
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
-        let task =
-            Backend::global(cx).run(cx, move |host| oauth::sign_in(host, browser, cancelled));
+        let task = Backend::global(cx).run(cx, move |host| async move {
+            let open = |url: &Url| {
+                let _ = browser.send(url.to_string());
+            };
+            let cancelled = async {
+                let _ = cancelled.await;
+            };
+            Ok(host.sign_in(open, cancelled, sign_in::pages()).await)
+        });
         let answer = cx.spawn(async move |this, cx| {
             if let Ok(url) = opened.await {
                 let _ = this.update(cx, |this, cx| {
                     if let SignIn::Underway(attempt) = &mut this.sign_in {
                         attempt.starting = false;
                     }
-                    cx.open_url(url.as_str());
+                    cx.open_url(&url);
                     cx.notify();
                 });
             }
-            let result = task.await;
+            let result = task.await.unwrap_or_else(|error| Err(error.into()));
             let _ = this.update(cx, |this, cx| {
-                this.sign_in = match result {
-                    Ok(()) => SignIn::Idle,
-                    Err(error) => {
+                this.sign_in = match result.err().and_then(sign_in::describe) {
+                    None => SignIn::Idle,
+                    Some(reason) => {
                         snackbar::show(cx, SnackbarKind::Error, t("accountLoginFailed"));
-                        SignIn::Failed(describe(error))
+                        SignIn::Failed(reason)
                     }
                 };
                 this.session.update(cx, |session, cx| session.refresh(cx));
@@ -627,6 +636,23 @@ mod tests {
         let stray = answer(port, "/favicon.ico").expect("the new sign-in still waits");
         assert!(stray.starts_with("HTTP/1.1 404"), "{stray}");
         assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
+    }
+
+    #[gpui::test]
+    fn a_refused_sign_in_says_why(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_signed_out(dir.path(), cx);
+        page.update(&mut cx, |page, cx| page.sign_in(cx));
+        crate::test_app::wait_for(&mut cx, "the browser", |cx| browser(cx).is_some());
+        let (port, state) = browser(&cx).unwrap();
+        let shown = answer(port, &format!("/?error=access_denied&state={state}")).unwrap();
+        assert!(shown.contains("The sign-in was not completed."), "{shown}");
+        crate::test_app::wait_for(&mut cx, "the reason", |cx| {
+            page.read_with(cx, |page, _| {
+                matches!(&page.sign_in, SignIn::Failed(reason)
+                    if reason == "The sign-in was not completed: access_denied")
+            })
+        });
     }
 
     #[gpui::test]

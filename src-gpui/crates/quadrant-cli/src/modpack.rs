@@ -5,21 +5,19 @@ use clap::Subcommand;
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
+    links::{parse_share_code, share_link},
     mc_mod::{GetModArgs, Mod, get_versions},
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, modpack_path},
-    modpacks::review_incoming_mods,
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    modpacks::{Replaced, clean_name, listing_order, review_incoming_mods},
 };
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
 
 use crate::{
-    Ctx, args, deeplink,
+    Ctx, args,
     output::{Report, confirm, sync_date, table},
 };
 
-/// The modpack `modpack clear` applies, which has no mods.
-const FREE_MODPACK: &str = "free";
-pub const SHARE_URL: &str = "https://usequadrant.dev/modpack/";
 const WINDOWS_APPLY_HELP: &str =
     "https://github.com/QuadrantMC/quadrant/wiki/Fixing-Windows-issues";
 
@@ -131,8 +129,11 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             query,
             include_free,
         } => {
-            let modpacks =
-                order_modpacks(host.get_modpacks(!include_free).await?, query.as_deref());
+            let mut modpacks = host.get_modpacks(!include_free).await?;
+            modpacks.sort_by(listing_order);
+            if let Some(query) = query {
+                modpacks.retain(|modpack| modpack.matches(&query));
+            }
             Report::new(&modpacks, |modpacks| {
                 let rows: Vec<[String; 5]> = modpacks
                     .iter()
@@ -215,20 +216,12 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             if find_modpack(host, &name).await?.is_applied {
                 return Ok(Report::message(format!("{name} is already applied.")));
             }
-            apply(ctx, &name)?;
+            explain_apply(ctx, host.frontend_apply_modpack(name.clone()))?;
             Ok(Report::message(format!("Applied {name}.")))
         }
         ModpackCommand::Clear => {
-            // Rebuilt every time, so a "free" pack someone put mods in or
-            // pinned to an old version still clears the mods folder.
-            let _ = host.delete_modpack(FREE_MODPACK.to_string()).await;
-            host.create_modpack(
-                FREE_MODPACK.to_string(),
-                latest_version().await?,
-                ModLoader::Unknown,
-            )
-            .await?;
-            apply(ctx, FREE_MODPACK)?;
+            let version = latest_version().await?;
+            explain_apply(ctx, host.clear_applied_modpack(version).await)?;
             Ok(Report::message("Cleared the mods folder."))
         }
         ModpackCommand::Export { name, output, yes } => {
@@ -271,7 +264,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             ctx.require_api_key()?;
             let response = host.share_modpack(name).await?;
             let shared = Shared {
-                url: format!("{SHARE_URL}{}", response.code),
+                url: share_link(response.code),
                 code: response.code,
                 uses_left: response.uses_left,
             };
@@ -339,8 +332,7 @@ async fn latest_version() -> Result<String> {
         .ok_or_else(|| anyhow!("no Minecraft versions are available"))
 }
 
-fn apply(ctx: &Ctx, name: &str) -> Result<()> {
-    let result = ctx.host.frontend_apply_modpack(name.to_string());
+fn explain_apply(ctx: &Ctx, result: Result<()>) -> Result<()> {
     if result.is_err() && cfg!(target_os = "windows") {
         ctx.out.note(format!(
             "If applying keeps failing, see {WINDOWS_APPLY_HELP}"
@@ -540,8 +532,12 @@ async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
 }
 
 pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> Result<Report> {
-    let code = deeplink::parse_share_code(code)
-        .ok_or_else(|| anyhow!("expected a 7-digit share code or a {SHARE_URL}<code> link"))?;
+    let code = parse_share_code(code).ok_or_else(|| {
+        anyhow!(
+            "expected a 7-digit share code or a {} link",
+            share_link("<code>")
+        )
+    })?;
     ctx.require_api_key()?;
     let mut modpack = ctx.host.account().get_quadrant_share_modpack(&code).await?;
     if let Some(name) = name {
@@ -644,10 +640,10 @@ fn unverifiable_files_warning(mods: &[InstalledMod]) -> Option<String> {
 
 /// Installing a modpack over a local one with the same name rewrites its mod
 /// list and deletes the files of its mods the new list lacks, so it asks
-/// first. The folder decides, since that is what gets overwritten, whatever
-/// case the file system matches names in.
+/// first, even about the pack's own copy: that one can hold changes that were
+/// never synced.
 pub fn confirm_replace(host: &QuadrantHost, name: &str, yes: bool) -> Result<()> {
-    if modpack_path(&host.get_minecraft_folder()?, name).exists() {
+    if host.replaced_by_install(name, None)? != Replaced::Nothing {
         confirm(
             &format!("Replace the local modpack {name}? Its mods the new copy lacks are deleted."),
             yes,
@@ -717,8 +713,8 @@ fn modpack_flags(modpack: &LocalModpack) -> String {
     if modpack.is_applied {
         flags.push("applied".to_string());
     }
-    if modpack.last_synced != 0 {
-        flags.push(format!("synced {}", sync_date(modpack.last_synced)));
+    if let Some(at) = modpack.synced_at() {
+        flags.push(format!("synced {}", sync_date(at)));
     }
     if modpack.unknown_mods {
         flags.push("untracked files".to_string());
@@ -726,46 +722,8 @@ fn modpack_flags(modpack: &LocalModpack) -> String {
     flags.join(", ")
 }
 
-/// `getModpacks` in `src/tools.ts`: most recently synced first, the applied
-/// modpack ahead of all, then an optional case-insensitive filter on name,
-/// version and loader.
-pub fn order_modpacks(mut modpacks: Vec<LocalModpack>, query: Option<&str>) -> Vec<LocalModpack> {
-    modpacks.sort_by_key(|modpack| std::cmp::Reverse(modpack.last_synced));
-    modpacks.sort_by_key(|modpack| !modpack.is_applied);
-    let Some(query) = query
-        .map(str::to_lowercase)
-        .filter(|query| !query.is_empty())
-    else {
-        return modpacks;
-    };
-    modpacks
-        .into_iter()
-        .filter(|modpack| {
-            [
-                modpack.name.to_lowercase(),
-                modpack.version.to_lowercase(),
-                modpack.mod_loader.to_string().to_lowercase(),
-            ]
-            .iter()
-            .any(|field| field.contains(&query))
-        })
-        .collect()
-}
-
-/// Strips the characters the create dialog refuses, since they can't appear
-/// in a folder name on every platform.
-pub fn sanitize_name(name: &str) -> String {
-    name.chars()
-        .filter(|character| !r#"<>:"/\|?*"#.contains(*character))
-        .collect()
-}
-
-fn valid_name(name: &str) -> Result<String> {
-    let sanitized = sanitize_name(name);
-    if sanitized.trim().is_empty() {
-        bail!(ErrorCode::InvalidModpackName);
-    }
-    Ok(sanitized)
+pub fn valid_name(name: &str) -> Result<String> {
+    clean_name(name).ok_or_else(|| ErrorCode::InvalidModpackName.into())
 }
 
 #[cfg(test)]
@@ -809,62 +767,6 @@ mod tests {
         );
     }
 
-    fn modpack(name: &str, last_synced: i64, is_applied: bool) -> LocalModpack {
-        LocalModpack {
-            name: name.to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied,
-            last_synced,
-            modpack_id: None,
-            manifest_error: None,
-        }
-    }
-
-    fn names(modpacks: &[LocalModpack]) -> Vec<&str> {
-        modpacks
-            .iter()
-            .map(|modpack| modpack.name.as_str())
-            .collect()
-    }
-
-    #[test]
-    fn orders_applied_first_then_newest_sync() {
-        let ordered = order_modpacks(
-            vec![
-                modpack("old", 10, false),
-                modpack("applied", 0, true),
-                modpack("new", 30, false),
-                modpack("never", 0, false),
-            ],
-            None,
-        );
-        assert_eq!(names(&ordered), ["applied", "new", "old", "never"]);
-    }
-
-    #[test]
-    fn filters_by_name_version_or_loader_ignoring_case() {
-        let mut forge = modpack("Tech", 0, false);
-        forge.mod_loader = ModLoader::Forge;
-        forge.version = "1.12.2".to_string();
-        let packs = vec![modpack("Skyblock", 0, false), forge];
-        assert_eq!(
-            names(&order_modpacks(packs.clone(), Some("SKY"))),
-            ["Skyblock"]
-        );
-        assert_eq!(
-            names(&order_modpacks(packs.clone(), Some("forge"))),
-            ["Tech"]
-        );
-        assert_eq!(
-            names(&order_modpacks(packs.clone(), Some("1.12"))),
-            ["Tech"]
-        );
-        assert_eq!(order_modpacks(packs, Some("")).len(), 2);
-    }
-
     #[test]
     fn shell_quoting_keeps_arguments_literal() {
         assert_eq!(shell_quote_for("Bob's Pack", false), r"'Bob'\''s Pack'");
@@ -884,12 +786,5 @@ mod tests {
             "'a\u{2019}\u{2019}; x; \u{2018}\u{2018}b'"
         );
         assert_eq!(shell_quote_for("$HOME `x`", true), "'$HOME `x`'");
-    }
-
-    #[test]
-    fn sanitize_strips_reserved_characters() {
-        assert_eq!(sanitize_name(r#"My<Pack>: "1/2" \ | ? *"#), "MyPack 12    ");
-        assert!(valid_name("<>").is_err());
-        assert_eq!(valid_name("a/b").unwrap(), "ab");
     }
 }

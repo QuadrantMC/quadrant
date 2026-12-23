@@ -10,7 +10,7 @@ use super::{Camera, SETTLE, Stage, samples};
 use crate::{
     events,
     i18n::{t, t_with},
-    notifications,
+    notifications::Notifications,
     snackbar::{self, SnackbarKind},
 };
 
@@ -39,8 +39,8 @@ pub async fn title_bar(stage: &Stage, camera: &Camera) -> Result<()> {
 
     let preview = |snackbars: &[_], account, news| {
         stage.update(|_, cx| {
-            notifications::view(cx)
-                .update(cx, |this, cx| this.preview(snackbars, account, news, cx))
+            snackbar::view(cx).update(cx, |this, cx| this.preview_history(snackbars, cx));
+            Notifications::global(cx).update(cx, |this, cx| this.preview(account, news, cx))
         })
     };
     preview(

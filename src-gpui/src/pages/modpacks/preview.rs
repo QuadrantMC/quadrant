@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gpui::{Context, Window};
 use quadrant_core::account::quadrant_sync::SyncedModpack;
 
-use super::{ModpacksPage, Op, SyncTarget, View, details::SharedPack, review::Review};
+use super::{ModpacksPage, Op, View, details::SharedPack, review::Review};
 use crate::{loadable::Reload, mod_catalog::ModCatalog};
 
 impl ModpacksPage {
@@ -32,7 +32,7 @@ impl ModpacksPage {
         let Ok(modpack) = synced.to_installed(&synced.name) else {
             return;
         };
-        let shared = SharedPack::new(modpack, Some(SyncTarget::of(synced)));
+        let shared = SharedPack::new(modpack, Some(synced.link()));
         let keys = shared.keys().to_vec();
         ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
         self.show(View::Shared(Box::new(shared)), cx);
@@ -52,7 +52,7 @@ impl ModpacksPage {
         let review = Review::of(&modpack.mods, &Default::default());
         let op = Op::Install {
             modpack: Box::new(modpack),
-            sync: Some(SyncTarget::of(synced)),
+            link: Some(synced.link()),
         };
         self.confirm_install(op, &synced.name, review, window, cx);
     }

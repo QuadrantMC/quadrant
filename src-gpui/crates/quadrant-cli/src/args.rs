@@ -1,8 +1,9 @@
 //! Parsers that turn command-line strings into core types, so handlers only
 //! ever see a `ModSource`, `ModLoader` or `ModType`.
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use quadrant_core::{
-    mc_mod::ModType,
+    mc_mod::{ModType, SortBy},
     models::{ModLoader, ModSource},
 };
 
@@ -32,6 +33,15 @@ pub fn content_type(raw: &str) -> Result<ModType, String> {
         ModType::Unknown => Err(format!("expected one of: {TYPE_HELP}")),
         mod_type => Ok(mod_type),
     }
+}
+
+pub fn sort_by() -> impl TypedValueParser<Value = SortBy> {
+    PossibleValuesParser::new(SortBy::ALL.map(SortBy::value)).map(|raw| {
+        SortBy::ALL
+            .into_iter()
+            .find(|sort| sort.value() == raw)
+            .expect("one of the possible values")
+    })
 }
 
 /// A content type that can live in a content location: only packs can.

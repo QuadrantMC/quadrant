@@ -2,6 +2,7 @@
 
 use crate::{
     Result,
+    account::quadrant_sync::CloudLink,
     error::{ErrorCode, is_not_found},
     events::BackendEvent,
     game_dir::GameDir,
@@ -11,16 +12,17 @@ use crate::{
     },
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
-        UnreadableManifest, is_portable_file_name, modpack_path,
+        UnreadableManifest, is_portable_file_name, is_refused_in_names, modpack_path,
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
     prism,
 };
-use anyhow::anyhow;
+use anyhow::{Context as _, anyhow};
 use chrono::Utc;
 use futures::StreamExt;
 use std::{
+    cmp::Ordering,
     collections::HashSet,
     io::Write,
     path::{Path, PathBuf},
@@ -61,6 +63,7 @@ pub(crate) fn write_atomically(
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
@@ -87,6 +90,61 @@ pub(crate) fn write_atomically(
         let _ = std::fs::remove_file(&temp_path);
     }
     result
+}
+
+/// The empty pack that is applied so that no mods are.
+pub const FREE_MODPACK: &str = "free";
+
+/// `typed` without the characters a pack's name can't have.
+pub fn strip_refused_characters(typed: &str) -> String {
+    typed.replace(is_refused_in_names, "")
+}
+
+/// The pack name someone typed, or nothing when none of it can be used.
+pub fn clean_name(typed: &str) -> Option<String> {
+    let name = strip_refused_characters(typed).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The order of a list of packs: the applied one first, then the most
+/// recently synced, then by name.
+pub fn listing_order(a: &LocalModpack, b: &LocalModpack) -> Ordering {
+    b.is_applied
+        .cmp(&a.is_applied)
+        .then(b.last_synced.cmp(&a.last_synced))
+        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+}
+
+/// What installing a pack replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replaced {
+    Nothing,
+    /// The local copy of the same cloud pack, which may predate the link.
+    OwnCopy,
+    /// A pack that has nothing to do with the one being installed.
+    AnotherPack,
+}
+
+/// What installing a pack as `name` replaces. `cloud_id` is the cloud pack it
+/// comes from, if it comes from one. The folder decides, so names match in
+/// whatever case the file system matches them.
+pub fn replaced_by_install(
+    mc_folder: &Path,
+    name: &str,
+    cloud_id: Option<&str>,
+) -> Result<Replaced> {
+    validate_modpack_name(name)?;
+    let pack = PackDir::at(mc_folder, name);
+    if !pack.path().exists() {
+        return Ok(Replaced::Nothing);
+    }
+    let Some(cloud_id) = cloud_id else {
+        return Ok(Replaced::AnotherPack);
+    };
+    Ok(match pack.sync_info().and_then(|info| info.modpack_id) {
+        Some(linked) if linked != cloud_id => Replaced::AnotherPack,
+        _ => Replaced::OwnCopy,
+    })
 }
 
 /// The stricter check for a name that is about to become a folder, so a new
@@ -177,7 +235,7 @@ pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) ->
 pub async fn get_modpacks(mc_folder: &Path, hide_free: bool) -> Result<Vec<LocalModpack>> {
     let mut modpacks = Vec::new();
     for pack in PackDir::all(mc_folder)? {
-        if hide_free && pack.name() == "free" {
+        if hide_free && pack.name() == FREE_MODPACK {
             continue;
         }
         modpacks.extend(list_modpack(&pack).await?);
@@ -740,14 +798,38 @@ pub fn review_incoming_mods(
 ///
 /// Whatever pack had the name is replaced, so its Quadrant Sync link goes too:
 /// the next sync would push the new contents over the cloud copy of the old
-/// pack. Installing a cloud pack calls [`set_modpack_sync_date`] afterwards.
-/// A failed install leaves an existing pack and its link alone, and removes the
-/// folder it made for a new one.
+/// pack. A failed install leaves an existing pack and its link alone, and
+/// removes the folder it made for a new one.
 ///
 /// Progress is emitted through [`BackendEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
     mc_folder: &Path,
+    mod_config: InstalledModpack,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    install(mc_folder, mod_config, None, settings, event_sink).await
+}
+
+/// [`install_modpack`] for a pack from Quadrant Sync, linked to its cloud copy
+/// in the same change.
+///
+/// Fails with [`ErrorCode::CloudLinkNotSaved`] when the pack was installed but
+/// the link couldn't be written. The pack is an ordinary local one then.
+pub async fn install_synced_modpack(
+    mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: &CloudLink,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    install(mc_folder, mod_config, Some(link), settings, event_sink).await
+}
+
+async fn install(
+    mc_folder: &Path,
     mut mod_config: InstalledModpack,
+    link: Option<&CloudLink>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
@@ -836,6 +918,14 @@ pub async fn install_modpack(
 
     event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0));
     log::info!("Modpack installation complete");
+    if let Some(link) = link {
+        let info = SyncInfo {
+            last_synced: link.synced_at.timestamp(),
+            modpack_id: Some(link.modpack_id.clone()),
+        };
+        pack.set_sync_info(&lock, &info)
+            .context(ErrorCode::CloudLinkNotSaved)?;
+    }
     Ok(())
 }
 
@@ -2697,6 +2787,68 @@ mod tests {
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
     }
 
+    async fn install_cloud_copy(
+        mc_folder: &Path,
+        version: &str,
+        events: &impl EventSink,
+    ) -> Result<LocalModpack> {
+        let pack = InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "pack".to_string(),
+            version: version.to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: Vec::new(),
+        };
+        let link = CloudLink {
+            modpack_id: "cloud".to_string(),
+            synced_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+        };
+        install_synced_modpack(mc_folder, pack, &link, &MemoryStore::default(), events).await?;
+        Ok(get_modpack(mc_folder, "pack").await?.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_cloud_pack_is_linked_as_it_is_installed() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let installed = install_cloud_copy(&mc_folder, "1.21.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+        assert_eq!(installed.modpack_id.as_deref(), Some("cloud"));
+        assert_eq!(installed.last_synced, 1_700_000_000_000);
+    }
+
+    /// Puts a folder where the link goes once the pack's files are in place.
+    struct BlocksTheLink(PathBuf);
+
+    impl EventSink for BlocksTheLink {
+        fn publish(&self, event: BackendEvent) {
+            if event == BackendEvent::ModpackDownloadProgress(1.0) {
+                std::fs::create_dir(self.0.join(SYNC_INFO)).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cloud_pack_that_cant_be_linked_is_an_unsynced_one() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        install_cloud_copy(&mc_folder, "1.20.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+
+        let blocked = BlocksTheLink(modpack_path(&mc_folder, "pack"));
+        let error = install_cloud_copy(&mc_folder, "1.21.1", &blocked)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorCloudLinkNotSaved"
+        );
+        let installed = get_modpack(&mc_folder, "pack").await.unwrap().unwrap();
+        assert_eq!(installed.version, "1.21.1");
+        assert_eq!((installed.modpack_id, installed.last_synced), (None, 0));
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn apply_modpack_creates_symlink() {
@@ -3089,5 +3241,57 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         assert!(write_file_atomically(dir.path().join("missing").join("x.json"), b"x").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_typed_name_loses_what_no_folder_can_have() {
+        assert_eq!(
+            clean_name("  My<Pack>: \"1/2\" \\ | ? *\n").unwrap(),
+            "MyPack 12"
+        );
+        assert_eq!(clean_name("<> "), None);
+        assert_eq!(strip_refused_characters("My: "), "My ");
+    }
+
+    #[test]
+    fn the_applied_pack_lists_first_then_the_newest_sync_then_by_name() {
+        let pack = |name: &str, last_synced, is_applied| LocalModpack {
+            name: name.to_string(),
+            version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: Vec::new(),
+            unknown_mods: false,
+            is_applied,
+            last_synced,
+            modpack_id: None,
+            manifest_error: None,
+        };
+        let mut packs = [
+            pack("beta", 0, false),
+            pack("Alpha", 0, false),
+            pack("old", 10, false),
+            pack("new", 30, false),
+            pack("zeta", 0, true),
+        ];
+        packs.sort_by(listing_order);
+        let names: Vec<_> = packs.iter().map(|pack| pack.name.as_str()).collect();
+        assert_eq!(names, ["zeta", "new", "old", "Alpha", "beta"]);
+    }
+
+    #[test]
+    fn an_install_says_whose_pack_it_replaces() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let replaced = |cloud_id| replaced_by_install(&mc_folder, "pack", cloud_id).unwrap();
+        assert_eq!(replaced(None), Replaced::Nothing);
+
+        std::fs::create_dir(mc_folder.join("modpacks/pack")).unwrap();
+        assert_eq!(replaced(None), Replaced::AnotherPack);
+        assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
+
+        set_modpack_sync_date(&mc_folder, 1, "pack", Some("one")).unwrap();
+        assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
+        assert_eq!(replaced(Some("two")), Replaced::AnotherPack);
+        assert_eq!(replaced(None), Replaced::AnotherPack);
+        assert!(replaced_by_install(&mc_folder, "../pack", None).is_err());
     }
 }

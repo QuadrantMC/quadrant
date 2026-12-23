@@ -1,13 +1,16 @@
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    account::quadrant_sync::SyncedModpack, error::is_cloud_sync_conflict, models::LocalModpack,
+    account::quadrant_sync::{SyncedModpack, pair_modpacks},
+    error::is_cloud_sync_conflict,
+    links::share_link,
+    modpacks::listing_order,
 };
 use serde::Serialize;
 
 use crate::{
     Ctx,
-    modpack::{SHARE_URL, confirm_replace, confirm_unverifiable_files, find_modpack},
+    modpack::{confirm_replace, confirm_unverifiable_files, find_modpack, valid_name},
     output::{Report, confirm, sync_date, table},
 };
 
@@ -72,15 +75,16 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     match command {
         SyncCommand::List => {
-            let locals = host.get_modpacks(true).await?;
-            let listed: Vec<Listed> = host
-                .account()
-                .get_synced_modpacks(true, None)
-                .await?
+            let mut locals = host.get_modpacks(true).await?;
+            locals.sort_by(listing_order);
+            let synced = host.account().get_synced_modpacks(true, None).await?;
+            let listed: Vec<Listed> = pair_modpacks(&locals, &synced)
                 .into_iter()
-                .map(|synced| Listed {
-                    local_name: local_copy(&synced, &locals).map(|local| local.name.clone()),
-                    synced,
+                .filter_map(|row| {
+                    Some(Listed {
+                        synced: row.synced?.clone(),
+                        local_name: row.local.map(|local| local.name.clone()),
+                    })
                 })
                 .collect();
             Report::new(&listed, |listed| {
@@ -94,7 +98,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                                 "{} {}",
                                 entry.synced.minecraft_version, entry.synced.mod_loader
                             ),
-                            sync_date(entry.synced.last_synced),
+                            sync_date(entry.synced.synced_at()),
                             match &entry.local_name {
                                 Some(name) => format!("local: {name}"),
                                 None => "cloud only".to_string(),
@@ -122,18 +126,20 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
         } => {
             let synced = synced_modpack(ctx, &modpack_id, false).await?;
             let name = match name {
-                Some(name) => name,
-                None => local_copy(&synced, &host.get_modpacks(true).await?)
-                    .map(|local| local.name.clone())
-                    .unwrap_or_else(|| synced.name.clone()),
+                Some(name) => valid_name(&name)?,
+                None => {
+                    let locals = host.get_modpacks(true).await?;
+                    pair_modpacks(&locals, std::slice::from_ref(&synced))
+                        .into_iter()
+                        .find_map(|row| row.synced.and(row.local))
+                        .map_or_else(|| synced.name.clone(), |local| local.name.clone())
+                }
             };
-            let last_synced = u64::try_from(synced.last_synced).unwrap_or_default();
             let modpack = synced.to_installed(&name)?;
             confirm_unverifiable_files(ctx, &modpack.mods, yes)?;
             confirm_replace(host, &name, yes)?;
             let _progress = ctx.out.track_progress(host);
-            host.install_modpack(modpack).await?;
-            host.set_modpack_sync_date(last_synced, name.clone(), Some(modpack_id))?;
+            host.install_synced_modpack(modpack, &synced.link()).await?;
             Ok(Report::message(format!("Pulled {name}.")))
         }
         SyncCommand::Members { modpack_id } => {
@@ -181,7 +187,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             let synced = synced_modpack(ctx, &modpack_id, false).await?;
             let modpack = synced.to_installed(&synced.name)?;
             let response = host.share_modpack_raw(modpack).await?;
-            let url = format!("{SHARE_URL}{}", response.code);
+            let url = share_link(response.code);
             Report::new(&url, |url| {
                 format!("{url}\n{} uses left", response.uses_left)
             })
@@ -199,75 +205,4 @@ async fn synced_modpack(ctx: &Ctx, modpack_id: &str, show_owners: bool) -> Resul
         .ok_or_else(|| {
             anyhow!("no synced modpack {modpack_id}; `quadrantmc sync list` shows yours")
         })
-}
-
-/// The local modpack a synced one belongs to (`mergeModpacks.ts`): the one
-/// recording its id, else one recording no id under the same name, as long
-/// as no other local modpack already claims that id.
-pub fn local_copy<'a>(
-    synced: &SyncedModpack,
-    locals: &'a [LocalModpack],
-) -> Option<&'a LocalModpack> {
-    let id = synced.modpack_id.as_str();
-    if let Some(linked) = locals
-        .iter()
-        .find(|local| local.modpack_id.as_deref() == Some(id))
-    {
-        return Some(linked);
-    }
-    locals
-        .iter()
-        .find(|local| local.modpack_id.is_none() && local.name == synced.name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use quadrant_core::models::ModLoader;
-
-    fn synced(id: &str, name: &str) -> SyncedModpack {
-        SyncedModpack {
-            name: name.to_string(),
-            minecraft_version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: "[]".to_string(),
-            owners: Vec::new(),
-            last_synced: 1_700_000_000,
-            modpack_id: id.to_string(),
-        }
-    }
-
-    fn local(name: &str, id: Option<&str>) -> LocalModpack {
-        LocalModpack {
-            name: name.to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied: false,
-            last_synced: 0,
-            modpack_id: id.map(str::to_string),
-            manifest_error: None,
-        }
-    }
-
-    #[test]
-    fn local_copies_pair_by_id_before_name() {
-        let locals = [local("Renamed", Some("id-1")), local("Pack", None)];
-        assert_eq!(
-            local_copy(&synced("id-1", "Pack"), &locals).map(|local| local.name.as_str()),
-            Some("Renamed")
-        );
-        assert_eq!(
-            local_copy(&synced("id-2", "Pack"), &locals).map(|local| local.name.as_str()),
-            Some("Pack")
-        );
-        assert!(local_copy(&synced("id-3", "Other"), &locals).is_none());
-    }
-
-    #[test]
-    fn a_name_match_never_steals_a_modpack_linked_elsewhere() {
-        let locals = [local("Pack", Some("id-9"))];
-        assert!(local_copy(&synced("id-1", "Pack"), &locals).is_none());
-    }
 }

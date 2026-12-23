@@ -32,13 +32,27 @@ pub struct SearchQuery {
     pub installable: bool,
 }
 
-/// The order a provider ranks its results in.
+/// The order results are asked for and shown in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortBy {
     Relevance,
     Downloads,
     Name,
     Updated,
+}
+
+impl SortBy {
+    pub const ALL: [Self; 4] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated];
+
+    /// What the saved filters and the command line call it.
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Downloads => "downloads",
+            Self::Name => "name",
+            Self::Updated => "updated",
+        }
+    }
 }
 
 impl From<Provider> for ModSource {

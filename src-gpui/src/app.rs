@@ -11,17 +11,20 @@ use gpui::{
     size,
 };
 use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
+use quadrant_core::links::Link;
 use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    deep_link::{self, Action},
-    i18n::{describe, t},
-    motion, notifications, oauth,
+    deep_link,
+    i18n::t,
+    motion,
+    notifications::panel::NotificationsPanel,
     pages::Page,
     prefs::{self, Prefs},
     route::{History, Route},
+    sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
     theme::{self, Tone},
     tray,
@@ -92,16 +95,16 @@ pub fn open_links(
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(urls) = inbox.next().await {
-            let links: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
-            log::info!("Opening {links:?}");
+            let shown: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
+            log::info!("Opening {shown:?}");
             let Some(window) = tray::reveal(window, cx).await else {
                 continue;
             };
-            let actions = deep_link::plan(&urls);
+            let links = deep_link::plan(&urls);
             cx.update(|cx| {
                 let _ = window.update(cx, |root, window, cx| {
                     if let Ok(app) = root.view().clone().downcast::<QuadrantApp>() {
-                        app.update(cx, |app, cx| app.follow(actions, window, cx));
+                        app.update(cx, |app, cx| app.follow(links, window, cx));
                     }
                 });
             });
@@ -162,6 +165,7 @@ pub struct QuadrantApp {
     /// window on platforms without a native drag region.
     pressed_title_bar: bool,
     snackbar: Entity<Snackbar>,
+    notifications: Entity<NotificationsPanel>,
     /// The open page's entrance, replayed whenever another page opens.
     entrance: Entrance,
     /// Whether the window opened with the OS title bar. Outside Linux it
@@ -199,6 +203,7 @@ impl QuadrantApp {
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
+            notifications: cx.new(NotificationsPanel::new),
             entrance: Entrance { id: 0, first: true },
             native_decorations: Prefs::global(cx).native_decorations,
         }
@@ -221,39 +226,40 @@ impl QuadrantApp {
     /// Carries out what links ask, as `App.tsx`'s `onOpenUrl` does: a mod's
     /// install page on Search, a share code's import on Apply, the end of a
     /// Quadrant ID sign-in.
-    fn follow(&mut self, actions: Vec<Action>, window: &mut Window, cx: &mut Context<Self>) {
-        for action in actions {
-            log::info!("Following a link to {}", action.name());
-            match action {
-                Action::Ignore => {}
-                Action::Unsupported => {
+    fn follow(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
+        for link in links {
+            log::info!("Following a link to {}", deep_link::describe(&link));
+            match link {
+                Link::Foreign => {}
+                Link::Unsupported => {
                     snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"))
                 }
-                Action::InstallMod(link) => {
+                Link::Mod(link) => {
                     self.navigate(Route::Search, window, cx);
                     if let Page::Search(page) = self.page(Route::Search, window, cx) {
                         page.update(cx, |page, cx| page.open_link(link, window, cx));
                     }
                 }
-                Action::ImportModpack(code) => {
+                Link::SharedModpack(code) => {
                     self.navigate(Route::Modpacks, window, cx);
                     if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
                         page.update(cx, |page, cx| page.import_share(code, cx));
                     }
                 }
-                Action::OauthLogin {
-                    state,
-                    code,
-                    redirect_uri,
-                } => {
-                    let task = Backend::global(cx).run(cx, move |host| {
-                        oauth::finish_redirect(host, state, code, redirect_uri)
+                Link::SignIn(link) => {
+                    let task = Backend::global(cx).run(cx, |host| async move {
+                        Ok(host.finish_sign_in(link).await)
                     });
                     cx.spawn(async move |_, cx| {
-                        if let Err(error) = task.await {
-                            cx.update(|cx| {
-                                snackbar::show(cx, SnackbarKind::Error, describe(error))
-                            });
+                        let Err(error) = task.await.unwrap_or_else(|error| Err(error.into()))
+                        else {
+                            return;
+                        };
+                        match sign_in::describe(error) {
+                            Some(reason) => {
+                                cx.update(|cx| snackbar::show(cx, SnackbarKind::Error, reason))
+                            }
+                            None => log::warn!("Ignored a link that answers no sign-in here"),
                         }
                     })
                     .detach();
@@ -448,7 +454,7 @@ impl QuadrantApp {
         clickable(watched(h_flex(), "controls"))
             .p_2()
             .gap_2()
-            .child(notifications::view(cx))
+            .child(self.notifications.clone())
             // Where the OS draws the window buttons the bell stands alone,
             // without the buttons' rounded container.
             .when(self.draws_window_buttons(window), |this| {
@@ -671,13 +677,13 @@ mod tests {
     #[gpui::test]
     fn the_bell_opens_its_panel_and_a_press_outside_closes_it(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
             QuadrantApp::new(Route::Modpacks, cx)
         });
         cx.run_until_parked();
         let bell = cx.debug_bounds("bell").expect("the bell").center();
         let open = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| notifications::view(cx).read(cx).is_open())
+            app.read_with(cx, |app, cx| app.notifications.read(cx).is_open())
         };
         for _ in 0..2 {
             cx.simulate_click(bell, Modifiers::default());

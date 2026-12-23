@@ -42,6 +42,7 @@ pub enum ErrorCode {
     PrismLoaderVersionNotFound,
     CloudSyncNewer,
     UnreadableCloudModpack,
+    CloudLinkNotSaved,
     DataSharingRequired,
     UploadsUnavailable,
     UploadsNotEnabled,
@@ -60,7 +61,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 49] = [
+    pub const ALL: [ErrorCode; 50] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -95,6 +96,7 @@ impl ErrorCode {
         Self::PrismLoaderVersionNotFound,
         Self::CloudSyncNewer,
         Self::UnreadableCloudModpack,
+        Self::CloudLinkNotSaved,
         Self::DataSharingRequired,
         Self::UploadsUnavailable,
         Self::UploadsNotEnabled,
@@ -148,6 +150,7 @@ impl ErrorCode {
             Self::PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
             Self::CloudSyncNewer => "errorCloudSyncNewer",
             Self::UnreadableCloudModpack => "errorUnreadableCloudModpack",
+            Self::CloudLinkNotSaved => "errorCloudLinkNotSaved",
             Self::DataSharingRequired => "enableDataSharing",
             Self::UploadsUnavailable => "errorUploadsUnavailable",
             Self::UploadsNotEnabled => "errorUploadsNotEnabled",
@@ -262,7 +265,7 @@ pub(crate) fn is_not_found(error: &anyhow::Error) -> bool {
 }
 
 /// Whether an error may go away by itself, so that asking again can help.
-pub(crate) fn is_temporary(error: &anyhow::Error) -> bool {
+pub fn is_temporary(error: &anyhow::Error) -> bool {
     matches!(
         ErrorCode::classify(error),
         Some(ErrorCode::Timeout | ErrorCode::RateLimited | ErrorCode::Server | ErrorCode::Network)
@@ -281,6 +284,22 @@ pub fn user_facing(error: anyhow::Error) -> anyhow::Error {
         }
         None => error,
     }
+}
+
+/// The text of a failure: what `translate` has for its key, or else the
+/// error's own words, which can be blank.
+pub fn describe<T>(
+    error: anyhow::Error,
+    translate: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, String> {
+    let raw = format!("{:#}", user_facing(error)).trim().to_string();
+    // A key never contains whitespace, so an English sentence can't shadow one.
+    if !raw.contains(char::is_whitespace)
+        && let Some(text) = translate(&raw)
+    {
+        return Ok(text);
+    }
+    Err(raw)
 }
 
 #[cfg(test)]
@@ -388,5 +407,22 @@ mod tests {
             .context("checking updates")
             .unwrap_err();
         assert_eq!(user_facing(error).to_string(), "checking updates");
+    }
+
+    #[test]
+    fn a_failure_is_described_by_its_key_or_in_its_own_words() {
+        let translate = |key: &str| key.starts_with("error").then(|| format!("<{key}>"));
+        let text = |error| describe(error, translate);
+        assert_eq!(
+            text(anyhow::Error::from(ErrorCode::Busy).context("while syncing")),
+            Ok("<errorBusy>".to_string())
+        );
+        assert_eq!(
+            text(anyhow!("errorFromTheServer")),
+            Ok("<errorFromTheServer>".to_string())
+        );
+        for words in ["error reading config.json", "teapot", ""] {
+            assert_eq!(text(anyhow!("{words} ")), Err(words.to_string()));
+        }
     }
 }

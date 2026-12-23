@@ -3,13 +3,18 @@
 use std::{path::PathBuf, rc::Rc};
 
 use quadrant_core::{
-    account::{id::AccountInfo, quadrant_sync::SyncedModpack},
+    account::{
+        id::AccountInfo,
+        quadrant_sync::{CloudLink, SyncedModpack, pair_modpacks},
+    },
     error::is_cloud_sync_conflict,
+    links::{parse_share_code, share_link},
     mc_mod::get_versions,
     models::InstalledModpack,
+    modpacks::{FREE_MODPACK, clean_name, listing_order, strip_refused_characters},
 };
 
-use chrono::{Local, TimeZone as _};
+use chrono::{DateTime, Local, Utc};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -37,7 +42,6 @@ use crate::{
     pages::{
         mod_grid::HintedList,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
-        search::logic::LOADERS,
     },
     prefs::Prefs,
     session::Session,
@@ -49,7 +53,6 @@ use crate::{
 
 mod cloud;
 
-pub use cloud::parse_share_code;
 mod details;
 #[cfg(feature = "screenshot")]
 mod preview;
@@ -60,17 +63,6 @@ pub(super) mod watch;
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
 
-/// The scratch modpack "Clear" swaps in so no mods are applied.
-const FREE_MODPACK: &str = "free";
-
-/// Strips characters invalid in modpack folder names, matching
-/// `ModpackEditDialog.tsx`.
-pub fn sanitize_modpack_name(name: &str) -> String {
-    name.chars()
-        .filter(|ch| !matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-        .collect()
-}
-
 /// What the create dialog submits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewModpack {
@@ -80,63 +72,34 @@ pub struct NewModpack {
 }
 
 impl NewModpack {
-    /// The locale key explaining why the form cannot be submitted yet, if any.
-    /// A new pack requires a loader too; an existing one may predate that choice.
-    pub fn invalid_reason(
-        name: &str,
-        version: &str,
-        loader: Option<ModLoader>,
-        is_create: bool,
-    ) -> Option<&'static str> {
-        if sanitize_modpack_name(name).trim().is_empty() {
-            Some("modpackNameRequired")
-        } else if version.trim().is_empty() {
-            Some("modpackVersionRequired")
-        } else if is_create && matches!(loader, None | Some(ModLoader::Unknown)) {
-            Some("modpackLoaderRequired")
-        } else {
-            None
-        }
-    }
-
-    /// Validates and trims the dialog's fields.
+    /// The dialog's fields, tidied, or the locale key saying why they can't be
+    /// submitted yet. A new pack requires a loader too; an existing one may
+    /// predate that choice.
     pub fn parse(
         name: &str,
         version: &str,
         loader: Option<ModLoader>,
         is_create: bool,
     ) -> Result<Self, &'static str> {
-        if let Some(reason) = Self::invalid_reason(name, version, loader, is_create) {
-            return Err(reason);
+        let name = clean_name(name).ok_or("modpackNameRequired")?;
+        let version = version.trim().to_string();
+        if version.is_empty() {
+            return Err("modpackVersionRequired");
+        }
+        let loader = loader.unwrap_or(ModLoader::Unknown);
+        if is_create && loader == ModLoader::Unknown {
+            return Err("modpackLoaderRequired");
         }
         Ok(Self {
-            name: sanitize_modpack_name(name).trim().to_string(),
-            version: version.trim().to_string(),
-            loader: loader.unwrap_or(ModLoader::Unknown),
+            name,
+            version,
+            loader,
         })
     }
 
     /// The desktop app's confirmation of a saved modpack.
     fn summary(&self) -> SharedString {
         format!("{} | {} | {}", self.name, self.version, self.loader).into()
-    }
-}
-
-/// The Quadrant Sync record a download is paired with, so the installed pack
-/// shows as synced.
-#[derive(Clone, Debug)]
-pub struct SyncTarget {
-    /// The cloud copy's sync time, in the unit Quadrant Sync gave it.
-    pub synced_at: i64,
-    pub modpack_id: String,
-}
-
-impl SyncTarget {
-    fn of(synced: &SyncedModpack) -> Self {
-        Self {
-            synced_at: synced.last_synced,
-            modpack_id: synced.modpack_id.clone(),
-        }
     }
 }
 
@@ -171,7 +134,7 @@ pub enum Op {
     /// Downloads a pack from Quadrant Sync or Quadrant Share.
     Install {
         modpack: Box<InstalledModpack>,
-        sync: Option<SyncTarget>,
+        link: Option<CloudLink>,
     },
     Kick {
         modpack_id: String,
@@ -209,13 +172,7 @@ impl Op {
                 host.create_modpack(new.name, new.version, new.loader)
                     .await?
             }
-            Op::Clear(version) => {
-                // A missing scratch pack is the normal first-run case.
-                let _ = host.delete_modpack(FREE_MODPACK.into()).await;
-                host.create_modpack(FREE_MODPACK.into(), version, ModLoader::Unknown)
-                    .await?;
-                host.frontend_apply_modpack(FREE_MODPACK.into())?
-            }
+            Op::Clear(version) => host.clear_applied_modpack(version).await?,
             Op::Update { from, to } => {
                 host.update_modpack(from, Some(to.name), Some(to.version), Some(to.loader))
                     .await?
@@ -223,32 +180,17 @@ impl Op {
             Op::Export { name, to } => host.export_modpack_to(name, to).await?,
             Op::Share(name) => {
                 let shared = host.share_modpack(name).await?;
-                return Ok(Outcome::Copy(format!(
-                    "{}{}",
-                    cloud::SHARE_URL,
-                    shared.code
-                )));
+                return Ok(Outcome::Copy(share_link(shared.code)));
             }
             Op::ShareRaw(modpack) => {
                 let shared = host.share_modpack_raw(*modpack).await?;
-                return Ok(Outcome::Copy(format!(
-                    "{}{}",
-                    cloud::SHARE_URL,
-                    shared.code
-                )));
+                return Ok(Outcome::Copy(share_link(shared.code)));
             }
             Op::Sync { modpack, overwrite } => host.sync_modpack(*modpack, overwrite).await?,
-            Op::Install { modpack, sync } => {
-                let name = modpack.name.clone();
-                host.install_modpack(*modpack).await?;
-                if let Some(sync) = sync {
-                    host.set_modpack_sync_date(
-                        sync.synced_at.max(0) as u64,
-                        name,
-                        Some(sync.modpack_id),
-                    )?;
-                }
-            }
+            Op::Install { modpack, link } => match link {
+                Some(link) => host.install_synced_modpack(*modpack, &link).await?,
+                None => host.install_modpack(*modpack).await?,
+            },
             Op::Kick {
                 modpack_id,
                 username,
@@ -367,23 +309,17 @@ fn sync_account(account: Option<&AccountInfo>) -> Option<AccountInfo> {
         .cloned()
 }
 
-/// The applied pack first, then the most recently synced, then by name.
-pub fn sort_modpacks(mut modpacks: Vec<LocalModpack>) -> Vec<LocalModpack> {
-    modpacks.sort_by(|a, b| {
-        b.is_applied
-            .cmp(&a.is_applied)
-            .then(b.last_synced.cmp(&a.last_synced))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    modpacks
-}
-
 /// A digest of a listing, which changes whenever anything shown would.
 pub(super) fn digest(modpacks: &[LocalModpack]) -> anyhow::Result<u64> {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     serde_json::to_string(modpacks)?.hash(&mut hasher);
     Ok(hasher.finish())
+}
+
+/// "Saturday, 09/19/26, 14:11", on this computer's clock.
+fn sync_date(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local).format("%A, %D, %H:%M").to_string()
 }
 
 /// "1.21.1 | Fabric | 3 Mod(s)", plus the local sync date once there is one.
@@ -394,12 +330,9 @@ pub fn metadata_line(modpack: &LocalModpack) -> String {
         modpack.mod_loader,
         t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
     );
-    if let Some(date) = Local.timestamp_millis_opt(modpack.last_synced).single()
-        && modpack.last_synced != 0
-    {
-        let date = date.format("%A, %D, %H:%M").to_string();
+    if let Some(at) = modpack.synced_at() {
         line.push_str(" | ");
-        line.push_str(&t_with("localSyncDate", &[("date", &date)]));
+        line.push_str(&t_with("localSyncDate", &[("date", &sync_date(at))]));
     }
     line
 }
@@ -433,15 +366,6 @@ struct ModpackForm {
 }
 
 impl ModpackForm {
-    fn invalid_reason(&self, is_create: bool, cx: &App) -> Option<&'static str> {
-        NewModpack::invalid_reason(
-            &self.name.read(cx).value(),
-            &self.version.value(cx),
-            self.loader.read(cx).selected_value().copied(),
-            is_create,
-        )
-    }
-
     fn submit(&self, is_create: bool, cx: &App) -> Result<NewModpack, &'static str> {
         NewModpack::parse(
             &self.name.read(cx).value(),
@@ -691,7 +615,8 @@ impl ModpacksPage {
         let shown = matches!(self.modpacks, Loadable::Ready(_));
         self.modpacks.reload();
         let task = Backend::global(cx).run(cx, |host| async move {
-            let modpacks = sort_modpacks(host.get_modpacks(true).await?);
+            let mut modpacks = host.get_modpacks(true).await?;
+            modpacks.sort_by(listing_order);
             let digest = digest(&modpacks)?;
             Ok((modpacks, digest))
         });
@@ -991,7 +916,11 @@ impl ModpacksPage {
         };
         let loader = editing
             .as_ref()
-            .and_then(|modpack| LOADERS.iter().position(|each| *each == modpack.mod_loader))
+            .and_then(|modpack| {
+                ModLoader::KNOWN
+                    .iter()
+                    .position(|each| *each == modpack.mod_loader)
+            })
             .map(|row| IndexPath::default().row(row));
         let name = editing.as_ref().map(|modpack| modpack.name.clone());
         let name_input =
@@ -1003,7 +932,7 @@ impl ModpacksPage {
             |_, input, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let raw = input.read(cx).value();
-                    let clean = sanitize_modpack_name(&raw);
+                    let clean = strip_refused_characters(&raw);
                     if clean != raw.as_str() {
                         input.update(cx, |state, cx| state.set_value(clean, window, cx));
                     }
@@ -1014,7 +943,8 @@ impl ModpacksPage {
             name: name_input,
             version,
             loader: cx.new(|cx| {
-                let loaders = LOADERS.map(|loader| Choice::new(loader.to_string(), loader));
+                let loaders =
+                    ModLoader::KNOWN.map(|loader| Choice::new(loader.to_string(), loader));
                 SelectState::new(loaders.to_vec(), loader, window, cx)
             }),
         };
@@ -1050,7 +980,7 @@ impl ModpacksPage {
                         name_label.clone(),
                         pill(Input::new(&form.name).appearance(false)),
                     ))
-                    .when_some(form.invalid_reason(is_create, cx), |this, key| {
+                    .when_some(form.submit(is_create, cx).err(), |this, key| {
                         this.child(
                             div()
                                 .text_sm()
@@ -1065,7 +995,7 @@ impl ModpacksPage {
             move |cx: &App| {
                 if *saving.read(cx) {
                     Ready::Working
-                } else if form.invalid_reason(is_create, cx).is_some() {
+                } else if form.submit(is_create, cx).is_err() {
                     Ready::No
                 } else {
                     Ready::Yes
@@ -1332,7 +1262,7 @@ impl ModpacksPage {
             line.push_str(" | ");
             line.push_str(&t_with(
                 "cloudSyncDate",
-                &[("date", &cloud::format_sync_date(synced.last_synced))],
+                &[("date", &sync_date(synced.synced_at()))],
             ));
         }
         let panel = synced.zip(account).map(|((synced, pack), account)| {
@@ -1474,12 +1404,13 @@ impl ModpacksPage {
     fn list_rows(&self, cx: &App) -> Vec<ListRow> {
         let query = self.search.read(cx).value();
         let mut rows = vec![ListRow::Toolbar];
-        rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
+        rows.extend(parse_share_code(&query).map(ListRow::Banner));
         rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
         if let Loadable::Ready(modpacks) = &self.modpacks {
             let synced = self.synced_slice();
-            let cards = cloud::merge_modpacks(modpacks, synced, &query)
+            let cards = pair_modpacks(modpacks, synced)
                 .into_iter()
+                .filter(|row| row.matches(&query))
                 .enumerate()
                 .map(|(index, row)| ListRow::Card {
                     index,
@@ -1755,18 +1686,6 @@ mod tests {
         assert!(sync_account(None).is_none());
         assert!(sync_account(Some(&account(0))).is_none());
         assert!(sync_account(Some(&account(10))).is_some());
-    }
-
-    #[test]
-    fn applied_first_then_recently_synced_then_by_name() {
-        let sorted = sort_modpacks(vec![
-            modpack("beta", false, 0),
-            modpack("Alpha", false, 0),
-            modpack("synced", false, 5),
-            modpack("applied", true, 0),
-        ]);
-        let names: Vec<_> = sorted.iter().map(|modpack| modpack.name.as_str()).collect();
-        assert_eq!(names, ["applied", "synced", "Alpha", "beta"]);
     }
 
     #[test]

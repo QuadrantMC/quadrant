@@ -56,8 +56,8 @@ impl Drop for ApiBase {
     }
 }
 
-struct Fixture {
-    host: QuadrantHost,
+pub(crate) struct Fixture {
+    pub(crate) host: QuadrantHost,
     mc_folder: PathBuf,
     /// The ids of the packs this account reaches in the cloud, or `None`
     /// while the API is down.
@@ -69,7 +69,7 @@ struct Fixture {
 
 impl Fixture {
     /// A signed-in host that syncs automatically, with one synced pack.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static MEMORY_KEYRING: Once = Once::new();
         MEMORY_KEYRING.call_once(|| {
             keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
@@ -115,7 +115,7 @@ impl Fixture {
     }
 
     /// The keyring entries, which every Quadrant process shares.
-    fn secrets(&self) -> KeyringSecretStore {
+    pub(crate) fn secrets(&self) -> KeyringSecretStore {
         KeyringSecretStore {
             service_name: self.host.options().keyring_service_name.clone(),
         }
@@ -277,8 +277,13 @@ impl Fixture {
     }
 
     fn accept_sign_in(&self, access_token: &str) {
+        self.accept_sign_in_with("", access_token);
+    }
+
+    /// As [`Self::accept_sign_in`], for a request whose form has `field`.
+    pub(crate) fn accept_sign_in_with(&self, field: &str, access_token: &str) {
         self.server.mock(|when, then| {
-            when.method(POST).path("/oauth2/token");
+            when.method(POST).path("/oauth2/token").body_includes(field);
             then.status(200).json_body(json!({
                 "access_token": access_token,
                 "refresh_token": "second-refresh",

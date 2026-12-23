@@ -8,10 +8,8 @@ mod misc;
 mod modpack;
 mod mods;
 mod notifications;
-mod oauth;
 mod output;
 mod prism;
-mod search;
 mod settings;
 mod sync;
 mod uploads;
@@ -110,6 +108,10 @@ enum Command {
     Telemetry(misc::TelemetryCommand),
 }
 
+/// Why a Quadrant ID command can't run.
+const NO_ACCOUNT: &str = "this build has no Quadrant ID credentials; rebuild with \
+     QUADRANT_OAUTH2_CLIENT_ID and QUADRANT_OAUTH2_CLIENT_SECRET set";
+
 /// What every command handler gets: the host and where its output goes.
 pub struct Ctx {
     pub host: QuadrantHost,
@@ -121,9 +123,7 @@ impl Ctx {
     pub fn require_account_build(&self) -> Result<()> {
         let options = self.host.options();
         if options.oauth_client_id.is_empty() || options.oauth_client_secret.is_empty() {
-            bail!(
-                "this build has no Quadrant ID credentials; rebuild with QUADRANT_OAUTH2_CLIENT_ID and QUADRANT_OAUTH2_CLIENT_SECRET set"
-            );
+            bail!("{NO_ACCOUNT}");
         }
         Ok(())
     }

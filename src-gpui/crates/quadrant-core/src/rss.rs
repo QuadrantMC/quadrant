@@ -54,9 +54,45 @@ fn parse_feed(content: &[u8], new_qualifier: DateTime<Utc>) -> Result<Vec<Articl
     Ok(articles)
 }
 
+impl Article {
+    /// The words of its summary, which is HTML.
+    pub fn plain_summary(&self) -> String {
+        plain_text(&self.summary)
+    }
+}
+
+fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text = [
+        ("&nbsp;", " "),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&#039;", "'"),
+        ("&apos;", "'"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(text, |text, (entity, plain)| text.replace(entity, plain));
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_feed;
+    use super::{parse_feed, plain_text};
     use chrono::{DateTime, Utc};
 
     fn feed(items: &str) -> String {
@@ -111,5 +147,17 @@ mod tests {
     #[test]
     fn parse_feed_rejects_malformed_xml() {
         assert!(parse_feed(b"this is not xml", qualifier()).is_err());
+    }
+
+    #[test]
+    fn summaries_lose_their_markup() {
+        assert_eq!(
+            plain_text("<p>New <b>sync</b> &amp; share</p>\n<p>Read&nbsp;more</p>"),
+            "New sync & share Read more"
+        );
+        assert_eq!(
+            plain_text("It&#39;s, it&#039;s, it&apos;s &lt;b&gt;"),
+            "It's, it's, it's <b>"
+        );
     }
 }

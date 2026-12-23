@@ -190,6 +190,23 @@ impl From<String> for ModLoader {
 }
 
 impl ModLoader {
+    /// Every loader but [`Self::Unknown`], in the order they are offered.
+    pub const KNOWN: [Self; 13] = [
+        Self::Fabric,
+        Self::Forge,
+        Self::NeoForge,
+        Self::Babric,
+        Self::BtaBabric,
+        Self::JavaAgent,
+        Self::LegacyFabric,
+        Self::LiteLoader,
+        Self::RisugamisModLoader,
+        Self::NilLoader,
+        Self::Ornithe,
+        Self::Quilt,
+        Self::Rift,
+    ];
+
     /// Returns the Modrinth loader/category slug used by provider queries.
     /// Display labels intentionally differ from API slugs for hyphenated loaders.
     pub fn modrinth_slug(&self) -> Option<&'static str> {
@@ -303,6 +320,16 @@ pub struct LocalModpack {
 }
 
 impl LocalModpack {
+    /// When it was last synced, unless it never was.
+    pub fn synced_at(&self) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(self.last_synced).filter(|_| self.last_synced > 0)
+    }
+
+    /// Whether a search of the list for `query` finds the pack.
+    pub fn matches(&self, query: &str) -> bool {
+        pack_matches(query, &self.name, &self.version, self.mod_loader)
+    }
+
     /// Refuses a change to a pack whose manifest could not be read, which
     /// would otherwise replace the real file with this empty listing.
     pub fn ensure_manifest_readable(&self) -> crate::Result<()> {
@@ -315,6 +342,14 @@ impl LocalModpack {
             None => Ok(()),
         }
     }
+}
+
+/// A search looks at what a list shows of a pack, ignoring case.
+pub(crate) fn pack_matches(query: &str, name: &str, version: &str, loader: ModLoader) -> bool {
+    let query = query.trim().to_lowercase();
+    [name, version, &loader.to_string()]
+        .iter()
+        .any(|field| field.to_lowercase().contains(&query))
 }
 
 /// A manifest that is there but doesn't parse. Nothing may overwrite it: it
@@ -422,6 +457,11 @@ pub(crate) fn is_single_path_component(name: &str) -> bool {
         && components.next().is_none()
 }
 
+/// Whether some platform can't have `c` in a file or folder name.
+pub(crate) fn is_refused_in_names(c: char) -> bool {
+    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+}
+
 /// Whether `name` can be created as a file or folder on every platform without
 /// aliasing another one. Windows strips a trailing dot or space (`Survival.`
 /// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
@@ -430,11 +470,7 @@ pub(crate) fn is_portable_file_name(name: &str) -> bool {
     if !is_single_path_component(name) || name.len() > 255 {
         return false;
     }
-    if name.ends_with(['.', ' '])
-        || name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\'))
-    {
+    if name.ends_with(['.', ' ']) || name.contains(is_refused_in_names) {
         return false;
     }
     let stem = name
@@ -483,22 +519,9 @@ mod tests {
         }
     }
 
-    const ALL_LOADERS: [ModLoader; 14] = [
-        ModLoader::Forge,
-        ModLoader::Fabric,
-        ModLoader::NeoForge,
-        ModLoader::Babric,
-        ModLoader::BtaBabric,
-        ModLoader::JavaAgent,
-        ModLoader::LegacyFabric,
-        ModLoader::LiteLoader,
-        ModLoader::RisugamisModLoader,
-        ModLoader::NilLoader,
-        ModLoader::Ornithe,
-        ModLoader::Quilt,
-        ModLoader::Rift,
-        ModLoader::Unknown,
-    ];
+    fn all_loaders() -> impl Iterator<Item = ModLoader> {
+        ModLoader::KNOWN.into_iter().chain([ModLoader::Unknown])
+    }
 
     #[test]
     fn mod_loader_from_string_covers_all_variants_and_aliases() {
@@ -539,7 +562,7 @@ mod tests {
 
     #[test]
     fn mod_loader_display_round_trips_through_from() {
-        for loader in ALL_LOADERS {
+        for loader in all_loaders() {
             assert_eq!(ModLoader::from(loader.to_string()), loader);
         }
     }
@@ -591,7 +614,7 @@ mod tests {
 
     #[test]
     fn mod_loader_serde_uses_display_labels() {
-        for loader in ALL_LOADERS {
+        for loader in all_loaders() {
             let serialized = serde_json::to_value(loader).unwrap();
             assert_eq!(serialized, json!(loader.to_string()));
             let round_tripped: ModLoader = serde_json::from_value(serialized).unwrap();

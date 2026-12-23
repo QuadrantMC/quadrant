@@ -16,12 +16,15 @@ Public modules:
 - `config`
 - `content`
 - `events`
+- `install_target`
+- `links`
 - `mc_mod`
 - `models`
 - `modpacks`
 - `ports`
 - `prism`
 - `rss`
+- `search`
 - `telemetry`
 
 Shared result alias:
@@ -218,6 +221,17 @@ Operational notes:
 - `get_modpacks(mc_folder, hide_free)`
 - `get_modpack(mc_folder, name)`
 - `apply_modpack(mc_folder, name)`
+- `listing_order(a, b)`
+- `FREE_MODPACK`
+
+`FREE_MODPACK` is the empty pack that is applied so that no mods are. `QuadrantHost::clear_applied_modpack(version)` makes it anew and applies it.
+
+### Names
+
+- `clean_name(typed)`
+- `strip_refused_characters(typed)`
+
+`clean_name` is what a typed name becomes, `strip_refused_characters` the same while someone is still typing.
 
 ### CRUD
 
@@ -239,10 +253,14 @@ A pack renamed while it synced is found by the cloud modpack it is linked to.
 ### Download and export
 
 - `install_modpack(mc_folder, mod_config, settings, event_sink)`
+- `install_synced_modpack(mc_folder, mod_config, link, settings, event_sink)`
+- `replaced_by_install(mc_folder, name, cloud_id)`
 - `export_modpack_to(mc_folder, modpack, destination, event_sink)`
 
 Operational notes:
 
+- `install_synced_modpack` writes the link to the cloud copy in the same change. `CloudLinkNotSaved` means the pack is installed, but as one that never synced
+- ask `replaced_by_install` before an install, so that nobody loses a pack that has nothing to do with the new one
 - a listing fetches the names a manifest lacks, so it can wait for the network; nothing that changes a pack takes one or returns one, and a caller that shows the result reads it afterwards
 - `apply_modpack` and the export/install flows operate on the existing Quadrant on-disk layout, so hosts should treat that layout as part of the compatibility contract
 - renaming a modpack points every link to it at the new folder, and deleting one removes them, in the Minecraft folder and in the instances under `prism_instances`; an instance whose link can't be changed is logged and fails neither
@@ -290,6 +308,27 @@ Operational notes:
 - the first apply that rewrites a manifest saves the original as `PACK_MANIFEST_BACKUP` beside it, and `detach_instance` restores it, so unlinking gives back the components the instance came with rather than leaving it on the modpack's; a later apply does not overwrite that backup
 - `detach_instance` also restores the newest `mods` backup when `mods` is missing, which is where a failed link creation leaves an instance; a real `mods` directory is left alone
 - `resolve_loader_version` reads the Prism meta server at `https://meta.prismlauncher.org`, which `apply_modpack_to_instance` only does when `SyncPlan::needs_loader_version` is true
+
+## `links`
+
+What the links Quadrant answers ask for. Parsing only: a program follows them.
+
+- `Link::parse(raw)` reads a `curseforge:`, `modrinth:` or `quadrantnext:` link or a Quadrant Share address
+- `parse_share_code(input)` reads a bare code or a share link, `share_link(code)` writes one
+- whoever follows a `Link::SignIn` still checks its `state` against the sign-in it started
+
+## `search`
+
+What a search asks of each provider and how their answers become one list. Pure functions; the caller sends the requests.
+
+- `merge_categories(curseforge, modrinth)` pairs the providers' categories into `MergedCategory` rows, `find_category(merged, wanted)` finds one by name, key or id
+- `plan_providers(enabled, selected, open_source, loader)` gives a `ProviderQuery` per provider to ask; `locked_to` and `rules_out` say why one is left out
+- `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
+- `order_results(lists, sort)` merges one list per provider by `SortBy`
+
+## `install_target`
+
+- `install_target(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
 
 ## `content`
 
@@ -417,6 +456,13 @@ Important types:
 - `AccountInfo`
 - `Notification`
 
+### `account::notice`
+
+- `Notice::from(&notification)` reads what a `Notification` says: `Body::Text`, `Body::Invite` or `Body::ModpackUpdate`. A kind it doesn't know is text
+- `Notice::is_for(reader, updates)` says whether to show it; `Reader::from(&account_info)` is the signed-in account
+
+Never parse `Notification::message` by hand.
+
 ### `account::quadrant_sync`
 
 - `get_synced_modpacks`
@@ -430,8 +476,12 @@ Important types:
 
 - `ModpackOwner`
 - `SyncedModpack`
+- `CloudLink`
+- `ModpackRow`
 
-`SyncedModpack::to_installed(name)` gives the manifest to install or share. Never parse `mods` by hand: a list that can't be read is an error (`UnreadableCloudModpack`), not a modpack without mods.
+`SyncedModpack::to_installed(name)` gives the manifest to install or share. Never parse `mods` by hand: a list that can't be read is an error (`UnreadableCloudModpack`), not a modpack without mods. Read the time with `synced_at()`: old records have it in another unit.
+
+`pair_modpacks(locals, synced)` gives the rows of a list that shows local and cloud modpacks together. Automatic updates don't use it. They reach only a pack that records the cloud modpack's id, never one that shares its name.
 
 ### `account::quadrant_share`
 
@@ -472,6 +522,7 @@ Host note:
 ## `rss`
 
 - `get_news() -> Result<Vec<Article>>`
+- `Article::plain_summary()`, since a summary is HTML
 
 ## `telemetry`
 

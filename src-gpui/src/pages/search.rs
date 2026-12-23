@@ -27,19 +27,20 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, get_versions},
+    links::ModLink,
+    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
     models::{LocalModpack, ModLoader},
+    search::{MergedCategory, merge_categories, order_results},
 };
 use serde_json::{Value, json};
 
 use self::logic::{
-    Chip, ContentType, Filters, MergedCategory, PAGE_SIZE, Section, Sort, installed_in,
-    loader_options, merge_categories, order_results, page_count, sections,
+    Chip, ContentType, Filters, PAGE_SIZE, Section, installed_in, loader_options, page_count,
+    sections, sort_label_key,
 };
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    deep_link::ModLink,
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
@@ -81,7 +82,7 @@ struct Results {
 }
 
 impl Results {
-    fn new(lists: Vec<Vec<Mod>>, sort: Sort) -> Self {
+    fn new(lists: Vec<Vec<Mod>>, sort: SortBy) -> Self {
         let mut results = Self {
             lists,
             shown: Vec::new(),
@@ -92,7 +93,7 @@ impl Results {
         results
     }
 
-    fn order(&mut self, sort: Sort) {
+    fn order(&mut self, sort: SortBy) {
         self.shown = order_results(&self.lists, sort)
             .into_iter()
             .map(Rc::new)
@@ -135,7 +136,7 @@ pub struct SearchPage {
     finishing: Vec<(Entity<ModInstallView>, Subscription)>,
     target_picker: Picker<Option<String>>,
     version_picker: Picker<Option<String>>,
-    sort_picker: Picker<Sort>,
+    sort_picker: Picker<SortBy>,
     /// Where a quick-installed pack goes. Not saved: it follows the
     /// content type.
     install_to: Entity<LocationPicker>,
@@ -180,7 +181,7 @@ impl SearchPage {
             SelectState::new(SearchableVec::new(vec![any_version()]), None, window, cx)
                 .searchable(true)
         });
-        let sorts = Sort::ALL.map(|sort| Choice::translated(sort.label_key(), sort));
+        let sorts = SortBy::ALL.map(|sort| Choice::translated(sort_label_key(sort), sort));
         let sort_picker =
             cx.new(|cx| SelectState::new(SearchableVec::new(sorts.to_vec()), None, window, cx));
         let subscriptions = vec![
@@ -926,6 +927,7 @@ impl SearchPage {
         let categories = self.categories();
         let filters = &self.filters;
         let lock = filters.lock(categories);
+        let active = filters.active_providers(categories);
         v_flex()
             .mb_6()
             .child(controls::filter_label(t("source")))
@@ -942,7 +944,7 @@ impl SearchPage {
                             SharedString::from(format!("source-{}", provider.label())),
                             provider.label(),
                             dot,
-                            filters.searches(provider, categories),
+                            active.contains(&provider),
                             disabled,
                         )
                         .when(!disabled, |this| {
@@ -1680,7 +1682,7 @@ pub fn restore_filters(
         Some("ShaderPack" | "Shader") => ContentType::Shaders,
         _ => ContentType::Mods,
     };
-    if let Some(sort) = Sort::ALL
+    if let Some(sort) = SortBy::ALL
         .into_iter()
         .find(|sort| Some(sort.value()) == text("sortBy"))
     {
@@ -1940,14 +1942,14 @@ mod tests {
             vec![result("Sodium", ModSource::Modrinth, 10, "2026-01-01")],
             vec![result("Iris", ModSource::Modrinth, 30, "2026-01-01")],
         ];
-        let mut results = Results::new(lists, Sort::Downloads);
+        let mut results = Results::new(lists, SortBy::Downloads);
         let names = |results: &Results| -> Vec<String> {
             results.shown.iter().map(|item| item.name.clone()).collect()
         };
         assert_eq!(names(&results), ["Iris", "Sodium"]);
 
         results.lists[0].push(result("Lithium", ModSource::Modrinth, 20, "2026-01-01"));
-        results.order(Sort::Downloads);
+        results.order(SortBy::Downloads);
         assert_eq!(names(&results), ["Iris", "Lithium", "Sodium"]);
     }
 
@@ -1961,7 +1963,6 @@ mod tests {
                 // No mod can have this id, so nobody is asked.
                 id: "..".into(),
                 file_id: None,
-                stop_after: true,
             };
             page.open_link(link, window, cx);
         });
@@ -1983,7 +1984,7 @@ mod tests {
         let search = |page: &mut SearchPage, target: &str| {
             page.filters.target = Some(target.into());
             let lists = vec![vec![shader.clone()]];
-            page.results = Loadable::Ready(Results::new(lists, Sort::Downloads));
+            page.results = Loadable::Ready(Results::new(lists, SortBy::Downloads));
         };
         let offered = |page: &SearchPage, cx: &App| {
             let Loadable::Ready(results) = &page.results else {
@@ -2053,7 +2054,7 @@ mod tests {
     fn filters_survive_a_save_and_restore() {
         let mut filters = Filters {
             content: ContentType::Shaders,
-            sort: Sort::Updated,
+            sort: SortBy::Updated,
             version: Some("1.21.1".into()),
             open_source: true,
             target: Some("Alpha".into()),
@@ -2093,7 +2094,7 @@ mod tests {
         };
         let requests = filters.requests("complementary", &[], None, &[]);
         let lists = runtime.block_on(search_all(requests)).unwrap();
-        let results = order_results(&lists, Sort::Relevance);
+        let results = order_results(&lists, SortBy::Relevance);
         assert!(
             results
                 .iter()

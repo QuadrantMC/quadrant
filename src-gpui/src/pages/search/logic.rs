@@ -1,12 +1,12 @@
 //! The Search page's pure logic, after `searchLogic.ts` and the filter state
-//! in `SearchPage.tsx`: which providers a search asks, with which arguments,
-//! and how their answers merge into one list.
+//! in `SearchPage.tsx`: the filters, and the request each provider gets from
+//! them. [`quadrant_core::search`] picks the providers and orders the results.
 
-use chrono::DateTime;
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy},
+    mc_mod::{Mod, ModType, Provider, SearchQuery, SortBy},
     models::{LocalModpack, ModLoader, ModSource},
+    search::{MergedCategory, ProviderQuery, fits, locked_to, plan_providers, rules_out},
 };
 
 use crate::{assets::MdIcon, i18n::t};
@@ -59,171 +59,25 @@ impl ContentType {
     }
 }
 
-/// How the merged results are ordered.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sort {
-    Relevance,
-    Downloads,
-    Name,
-    Updated,
-}
-
-impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Relevance, Sort::Downloads, Sort::Name, Sort::Updated];
-
-    /// What the saved filters call it.
-    pub fn value(self) -> &'static str {
-        match self {
-            Sort::Relevance => "relevance",
-            Sort::Downloads => "downloads",
-            Sort::Name => "name",
-            Sort::Updated => "updated",
-        }
-    }
-
-    pub fn label_key(self) -> &'static str {
-        match self {
-            Sort::Relevance => "sortRelevance",
-            Sort::Downloads => "sortDownloads",
-            Sort::Name => "sortName",
-            Sort::Updated => "sortUpdated",
-        }
+/// The locale key of a sort order.
+pub fn sort_label_key(sort: SortBy) -> &'static str {
+    match sort {
+        SortBy::Relevance => "sortRelevance",
+        SortBy::Downloads => "sortDownloads",
+        SortBy::Name => "sortName",
+        SortBy::Updated => "sortUpdated",
     }
 }
-
-impl From<Sort> for SortBy {
-    fn from(sort: Sort) -> Self {
-        match sort {
-            Sort::Relevance => Self::Relevance,
-            Sort::Downloads => Self::Downloads,
-            Sort::Name => Self::Name,
-            Sort::Updated => Self::Updated,
-        }
-    }
-}
-
-/// Loader choices in the order the desktop app offers them.
-pub const LOADERS: [ModLoader; 13] = [
-    ModLoader::Fabric,
-    ModLoader::Forge,
-    ModLoader::NeoForge,
-    ModLoader::Babric,
-    ModLoader::BtaBabric,
-    ModLoader::JavaAgent,
-    ModLoader::LegacyFabric,
-    ModLoader::LiteLoader,
-    ModLoader::RisugamisModLoader,
-    ModLoader::NilLoader,
-    ModLoader::Ornithe,
-    ModLoader::Quilt,
-    ModLoader::Rift,
-];
 
 /// The loaders at least one of `providers` can search, or every loader when
 /// none is on.
 pub fn loader_options(providers: &[Provider]) -> Vec<ModLoader> {
-    LOADERS
+    ModLoader::KNOWN
         .into_iter()
         .filter(|loader| {
             providers.is_empty() || providers.iter().any(|provider| provider.supports(*loader))
         })
         .collect()
-}
-
-/// A facet unified across providers, so one row can carry both a CurseForge
-/// id and a Modrinth slug.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct MergedCategory {
-    pub key: String,
-    pub name: String,
-    pub header: String,
-    pub curseforge_id: Option<String>,
-    pub modrinth_id: Option<String>,
-}
-
-impl MergedCategory {
-    /// The provider this facet exists on alone, if it is on only one.
-    pub fn only_on(&self) -> Option<Provider> {
-        match (&self.curseforge_id, &self.modrinth_id) {
-            (Some(_), None) => Some(Provider::CurseForge),
-            (None, Some(_)) => Some(Provider::Modrinth),
-            _ => None,
-        }
-    }
-
-    fn id_for(&self, provider: Provider) -> Option<&str> {
-        match provider {
-            Provider::CurseForge => self.curseforge_id.as_deref(),
-            Provider::Modrinth => self.modrinth_id.as_deref(),
-        }
-    }
-}
-
-/// Known CurseForge to Modrinth category equivalences, keyed by normalized
-/// name, so the providers' facets collapse into shared rows.
-const CATEGORY_ALIASES: [(&str, &str); 8] = [
-    ("worldgeneration", "worldgen"),
-    ("adventureandrpg", "adventure"),
-    ("apiandlibrary", "library"),
-    ("libraryandapi", "library"),
-    ("armortoolsandweapons", "equipment"),
-    ("playertransport", "transportation"),
-    ("utilityqol", "utility"),
-    ("utilityandqol", "utility"),
-];
-
-/// A category name lowercased, stripped of punctuation and mapped through
-/// the aliases.
-pub fn canonical_name(name: &str) -> String {
-    let compact: String = name
-        .to_lowercase()
-        .replace('&', "and")
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    CATEGORY_ALIASES
-        .iter()
-        .find(|(alias, _)| *alias == compact)
-        .map_or(compact, |(_, canonical)| canonical.to_string())
-}
-
-/// Merges both providers' facets. Modrinth's go first so its shorter label
-/// names a shared row.
-pub fn merge_categories(
-    curseforge: &[SearchCategory],
-    modrinth: &[SearchCategory],
-) -> Vec<MergedCategory> {
-    let mut merged: Vec<MergedCategory> = Vec::new();
-    let tagged = modrinth
-        .iter()
-        .map(|category| (Provider::Modrinth, category))
-        .chain(
-            curseforge
-                .iter()
-                .map(|category| (Provider::CurseForge, category)),
-        );
-    for (provider, category) in tagged {
-        let key = format!("{}:{}", category.header, canonical_name(&category.name));
-        let index = match merged.iter().position(|entry| entry.key == key) {
-            Some(index) => index,
-            None => {
-                merged.push(MergedCategory {
-                    key,
-                    name: category.name.clone(),
-                    header: category.header.clone(),
-                    curseforge_id: None,
-                    modrinth_id: None,
-                });
-                merged.len() - 1
-            }
-        };
-        let slot = match provider {
-            Provider::CurseForge => &mut merged[index].curseforge_id,
-            Provider::Modrinth => &mut merged[index].modrinth_id,
-        };
-        *slot = Some(category.id.clone());
-    }
-    merged
 }
 
 /// Facet headers in the order the sidebar shows them; others go last.
@@ -326,7 +180,7 @@ impl Chip {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Filters {
     pub content: ContentType,
-    pub sort: Sort,
+    pub sort: SortBy,
     /// The user's source toggles, before a category lock or "open source
     /// only" narrows them.
     pub curseforge: bool,
@@ -345,7 +199,7 @@ impl Default for Filters {
     fn default() -> Self {
         Self {
             content: ContentType::Mods,
-            sort: Sort::Relevance,
+            sort: SortBy::Relevance,
             curseforge: Provider::CurseForge.is_available(),
             modrinth: true,
             version: None,
@@ -369,39 +223,37 @@ impl Filters {
 
     /// A category that exists on one provider alone narrows the search to it.
     pub fn lock(&self, categories: &[MergedCategory]) -> Option<Provider> {
-        self.selected_categories(categories)
-            .find_map(MergedCategory::only_on)
+        locked_to(self.selected_categories(categories))
     }
 
-    /// Whether `provider` is searched, after the lock and "open source only".
-    pub fn searches(&self, provider: Provider, categories: &[MergedCategory]) -> bool {
-        let lock = self.lock(categories);
-        match provider {
-            Provider::CurseForge => {
-                self.curseforge
-                    && lock != Some(Provider::Modrinth)
-                    && !self.open_source
-                    && provider.is_available()
-            }
-            Provider::Modrinth => self.modrinth && lock != Some(Provider::CurseForge),
-        }
-    }
-
-    /// The providers searched, in request order.
-    pub fn active_providers(&self, categories: &[MergedCategory]) -> Vec<Provider> {
-        Provider::available()
+    fn plan(&self, categories: &[MergedCategory], loader: Option<ModLoader>) -> Vec<ProviderQuery> {
+        let enabled: Vec<_> = Provider::available()
             .iter()
             .copied()
-            .filter(|provider| self.searches(*provider, categories))
+            .filter(|provider| self.source_on(*provider))
+            .collect();
+        let selected: Vec<_> = self.selected_categories(categories).collect();
+        plan_providers(&enabled, &selected, self.open_source, loader)
+    }
+
+    /// The providers the search can use, whatever loader is picked.
+    pub fn active_providers(&self, categories: &[MergedCategory]) -> Vec<Provider> {
+        self.plan(categories, None)
+            .into_iter()
+            .map(|query| query.provider)
             .collect()
     }
 
     /// Whether a source toggle is greyed out by the lock or "open source only".
     pub fn source_disabled(&self, provider: Provider, categories: &[MergedCategory]) -> bool {
-        let lock = self.lock(categories);
+        rules_out(provider, self.lock(categories), self.open_source)
+    }
+
+    /// Whether the user left `provider` on.
+    fn source_on(&self, provider: Provider) -> bool {
         match provider {
-            Provider::CurseForge => lock == Some(Provider::Modrinth) || self.open_source,
-            Provider::Modrinth => lock == Some(Provider::CurseForge),
+            Provider::CurseForge => self.curseforge,
+            Provider::Modrinth => self.modrinth,
         }
     }
 
@@ -415,13 +267,9 @@ impl Filters {
     /// A single-provider facet is unusable when its provider is off, locked
     /// out (`lock`, from [`Self::lock`]), or excluded by "open source only".
     pub fn category_disabled(&self, category: &MergedCategory, lock: Option<Provider>) -> bool {
-        match category.only_on() {
-            None => false,
-            Some(Provider::CurseForge) => {
-                !self.curseforge || lock == Some(Provider::Modrinth) || self.open_source
-            }
-            Some(Provider::Modrinth) => !self.modrinth || lock == Some(Provider::CurseForge),
-        }
+        category.only_on().is_some_and(|provider| {
+            !self.source_on(provider) || rules_out(provider, lock, self.open_source)
+        })
     }
 
     pub fn toggle_category(&mut self, key: &str) {
@@ -529,27 +377,21 @@ impl Filters {
         offsets: &[usize],
     ) -> Vec<(Provider, SearchQuery)> {
         let loader = self.loader.filter(|_| self.content.has_loader());
-        let installable = target.is_some_and(|target| {
-            self.version.as_deref() == Some(target.version.as_str())
-                && (!self.content.has_loader() || loader == Some(target.mod_loader))
-        });
-        self.active_providers(categories)
+        let version = self.version.as_deref();
+        let installable =
+            target.is_some_and(|target| fits(target, self.content.mod_type(), version, loader));
+        self.plan(categories, loader)
             .into_iter()
-            .filter(|provider| loader.is_none_or(|loader| provider.supports(loader)))
             .enumerate()
-            .map(|(index, provider)| {
+            .map(|(index, asked)| {
                 let query = SearchQuery {
                     text: query.trim().to_lowercase(),
                     mod_type: self.content.mod_type(),
                     minecraft_version: self.version.clone().filter(|it| !it.is_empty()),
                     mod_loader: loader,
-                    categories: self
-                        .selected_categories(categories)
-                        .filter_map(|category| category.id_for(provider))
-                        .map(str::to_string)
-                        .collect(),
+                    categories: asked.categories,
                     open_source: self.open_source,
-                    sort: self.sort.into(),
+                    sort: self.sort,
                     offset: offsets
                         .get(index)
                         .copied()
@@ -558,38 +400,10 @@ impl Filters {
                         .unwrap_or(u32::MAX),
                     installable,
                 };
-                (provider, query)
+                (asked.provider, query)
             })
             .collect()
     }
-}
-
-/// One list of results per provider, merged in `sort` order. Relevance
-/// keeps each provider's own ranking by interleaving the lists.
-pub fn order_results(lists: &[Vec<Mod>], sort: Sort) -> Vec<Mod> {
-    if sort == Sort::Relevance {
-        let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
-        return (0..longest)
-            .flat_map(|rank| lists.iter().filter_map(move |list| list.get(rank)))
-            .cloned()
-            .collect();
-    }
-    let mut flat: Vec<Mod> = lists.iter().flatten().cloned().collect();
-    match sort {
-        Sort::Name => flat.sort_by_key(|item| item.name.to_lowercase()),
-        Sort::Updated => {
-            flat.sort_by_key(|item| std::cmp::Reverse(date_value(&item.date_modified)))
-        }
-        Sort::Downloads | Sort::Relevance => {
-            flat.sort_by_key(|item| std::cmp::Reverse(item.download_count))
-        }
-    }
-    flat
-}
-
-/// An RFC 3339 timestamp in milliseconds; blank or unparsable sorts oldest.
-fn date_value(value: &str) -> i64 {
-    DateTime::parse_from_rfc3339(value).map_or(0, |date| date.timestamp_millis())
 }
 
 /// How many pages `count` results fill; at least one.
@@ -619,7 +433,7 @@ pub fn installed_in(item: &Mod, modpack: Option<&LocalModpack>) -> Option<ModSou
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use quadrant_core::models::InstalledMod;
+    use quadrant_core::{mc_mod::SearchCategory, models::InstalledMod, search::merge_categories};
 
     pub fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Mod {
         Mod {
@@ -700,27 +514,6 @@ pub mod tests {
     }
 
     #[test]
-    fn aliases_merge_the_providers_facets() {
-        assert_eq!(canonical_name("Armor, Tools & Weapons"), "equipment");
-        assert_eq!(canonical_name("Utility & QoL"), "utility");
-        let merged = merged();
-        let keys: Vec<_> = merged.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(
-            keys,
-            [
-                "categories:worldgen",
-                "categories:optimization",
-                "resolutions:16x",
-                "categories:mapandinformation"
-            ]
-        );
-        assert_eq!(merged[0].name, "Worldgen");
-        assert_eq!(merged[0].curseforge_id.as_deref(), Some("6945"));
-        assert_eq!(merged[0].modrinth_id.as_deref(), Some("worldgen"));
-        assert_eq!(merged[3].only_on(), Some(Provider::CurseForge));
-    }
-
-    #[test]
     fn sections_follow_the_header_order() {
         let sections = sections(&merged());
         let headers: Vec<_> = sections.iter().map(|s| (s.title(), s.pills)).collect();
@@ -740,7 +533,11 @@ pub mod tests {
         };
         filters.toggle_category("categories:optimization");
         assert_eq!(filters.lock(&categories), Some(Provider::Modrinth));
-        assert!(!filters.searches(Provider::CurseForge, &categories));
+        assert!(
+            !filters
+                .active_providers(&categories)
+                .contains(&Provider::CurseForge)
+        );
         assert!(filters.source_disabled(Provider::CurseForge, &categories));
         let mapping = &categories[3];
         assert!(filters.category_disabled(mapping, filters.lock(&categories)));
@@ -756,7 +553,11 @@ pub mod tests {
         filters.toggle_category("categories:worldgen");
         filters.toggle_open_source(&categories);
         assert_eq!(filters.selected, ["categories:worldgen"]);
-        assert!(!filters.searches(Provider::CurseForge, &categories));
+        assert!(
+            !filters
+                .active_providers(&categories)
+                .contains(&Provider::CurseForge)
+        );
         assert_eq!(filters.chips(&categories).len(), 2);
     }
 
@@ -764,7 +565,7 @@ pub mod tests {
     fn requests_carry_the_filters_per_provider() {
         let categories = merged();
         let mut filters = Filters {
-            sort: Sort::Downloads,
+            sort: SortBy::Downloads,
             ..Filters::default()
         };
         filters.toggle_category("categories:worldgen");
@@ -816,6 +617,16 @@ pub mod tests {
     }
 
     #[test]
+    fn a_target_with_an_unknown_loader_can_be_searched_for() {
+        let pack = modpack("Old", "1.2.5", ModLoader::Unknown);
+        let mut filters = Filters::default();
+        filters.select_target(Some(&pack));
+        let requests = filters.requests("", &[], Some(&pack), &[]);
+        assert_eq!(requests.len(), Provider::available().len());
+        assert!(requests[0].1.installable);
+    }
+
+    #[test]
     fn no_active_provider_means_no_requests() {
         // CurseForge starts on in `curseforge` builds, so turn off whatever
         // the defaults enable rather than Modrinth alone.
@@ -825,31 +636,6 @@ pub mod tests {
             filters.toggle_source(Provider::CurseForge);
         }
         assert!(filters.requests("", &[], None, &[]).is_empty());
-    }
-
-    #[test]
-    fn relevance_interleaves_and_other_sorts_merge() {
-        let curseforge = vec![
-            result("Cf1", ModSource::CurseForge, 5, "2024-01-01T00:00:00Z"),
-            result("cf2", ModSource::CurseForge, 50, ""),
-        ];
-        let modrinth = vec![result(
-            "Mr1",
-            ModSource::Modrinth,
-            20,
-            "2025-06-01T00:00:00.5Z",
-        )];
-        let lists = [curseforge, modrinth];
-        let names = |sort| -> Vec<String> {
-            order_results(&lists, sort)
-                .into_iter()
-                .map(|item| item.name)
-                .collect()
-        };
-        assert_eq!(names(Sort::Relevance), ["Cf1", "Mr1", "cf2"]);
-        assert_eq!(names(Sort::Downloads), ["cf2", "Mr1", "Cf1"]);
-        assert_eq!(names(Sort::Name), ["Cf1", "cf2", "Mr1"]);
-        assert_eq!(names(Sort::Updated), ["Mr1", "Cf1", "cf2"]);
     }
 
     #[test]

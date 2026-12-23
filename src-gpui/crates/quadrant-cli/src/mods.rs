@@ -3,8 +3,10 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{self, GetModArgs, Mod, ModType, Provider, SearchQuery},
+    install_target::{InstallChoices, InstallTarget, install_target},
+    mc_mod::{self, GetModArgs, Mod, ModType, Provider, SearchQuery, SortBy},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    search::{self, MergedCategory},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -13,7 +15,6 @@ use crate::{
     Ctx, args, config, i18n,
     modpack::{find_modpack, modpack_entry},
     output::{Report, table},
-    search::{self, MergedCategory, SortKey},
 };
 
 #[derive(Debug, Subcommand)]
@@ -74,8 +75,8 @@ pub struct SearchArgs {
     /// Only open-source projects (Modrinth only).
     #[arg(long)]
     open_source: bool,
-    #[arg(long, value_enum, default_value_t = SortKey::Relevance)]
-    sort: SortKey,
+    #[arg(long, value_parser = args::sort_by(), default_value = SortBy::Relevance.value())]
+    sort: SortBy,
     /// Skip this many results from each provider.
     #[arg(long, default_value_t = 0)]
     offset: u32,
@@ -160,22 +161,15 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModCommand::Update { modpack, id } => update(ctx, &modpack, &id).await,
         ModCommand::Categories { source, mod_type } => {
-            let (curseforge, modrinth) = match source {
-                Some(source) => (
-                    source == ModSource::CurseForge,
-                    source == ModSource::Modrinth,
-                ),
-                None => enabled_providers(ctx)?,
-            };
-            let categories = categories(mod_type, curseforge, modrinth).await?;
+            let providers = providers(ctx, source.as_slice())?;
+            let categories = categories(mod_type, &providers).await?;
             Report::new(&categories, |categories| {
                 let rows: Vec<[String; 3]> = categories
                     .iter()
                     .map(|category| {
-                        let providers = match (&category.cf_id, &category.mr_id) {
-                            (Some(_), Some(_)) => "both",
-                            (Some(_), None) => "curseforge",
-                            _ => "modrinth",
+                        let providers = match category.only_on() {
+                            None => "both",
+                            Some(provider) => args::source_name(&provider.into()),
                         };
                         [
                             category.header.clone(),
@@ -216,41 +210,43 @@ const LAST_USED_VERSION: &str = "lastUsedVersion";
 const LAST_USED_LOADER: &str = "lastUsedAPI";
 const LAST_USED_MODPACK: &str = "lastUsedModpack";
 
-fn enabled_providers(ctx: &Ctx) -> Result<(bool, bool)> {
-    Ok((
-        config::get_bool(&ctx.host, "curseforge")?.unwrap_or(true),
-        config::get_bool(&ctx.host, "modrinth")?.unwrap_or(true),
-    ))
+/// The providers named with `--source`, or else the ones enabled in the
+/// settings.
+fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
+    if !sources.is_empty() {
+        return Ok([Provider::CurseForge, Provider::Modrinth]
+            .into_iter()
+            .filter(|provider| sources.contains(&(*provider).into()))
+            .collect());
+    }
+    let mut enabled = Vec::new();
+    for provider in Provider::available() {
+        let key = match provider {
+            Provider::CurseForge => "curseforge",
+            Provider::Modrinth => "modrinth",
+        };
+        if config::get_bool(&ctx.host, key)?.unwrap_or(true) {
+            enabled.push(*provider);
+        }
+    }
+    Ok(enabled)
 }
 
-async fn categories(
-    mod_type: ModType,
-    curseforge: bool,
-    modrinth: bool,
-) -> Result<Vec<MergedCategory>> {
-    let fetch = |enabled: bool, provider: Provider| async move {
-        if enabled && provider.is_available() {
+async fn categories(mod_type: ModType, providers: &[Provider]) -> Result<Vec<MergedCategory>> {
+    let fetch = |provider: Provider| async move {
+        if providers.contains(&provider) {
             provider.categories(mod_type).await
         } else {
             Ok(Vec::new())
         }
     };
-    let (cf, mr) = futures::join!(
-        fetch(curseforge, Provider::CurseForge),
-        fetch(modrinth, Provider::Modrinth)
-    );
-    Ok(search::merge_categories(&cf?, &mr?))
+    let (curseforge, modrinth) =
+        futures::join!(fetch(Provider::CurseForge), fetch(Provider::Modrinth));
+    Ok(search::merge_categories(&curseforge?, &modrinth?))
 }
 
 async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
-    let (curseforge, modrinth) = if search.sources.is_empty() {
-        enabled_providers(ctx)?
-    } else {
-        (
-            search.sources.contains(&ModSource::CurseForge),
-            search.sources.contains(&ModSource::Modrinth),
-        )
-    };
+    let providers = providers(ctx, &search.sources)?;
     let target = match &search.modpack {
         Some(name) => Some(find_modpack(&ctx.host, name).await?),
         None => None,
@@ -265,54 +261,43 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
         .or_else(|| target.as_ref().map(|modpack| modpack.mod_loader))
         .filter(|_| is_mod);
 
-    let selected = if search.categories.is_empty() {
+    let known = if search.categories.is_empty() {
         Vec::new()
     } else {
-        let known = categories(search.mod_type, curseforge, modrinth).await?;
-        search
-            .categories
-            .iter()
-            .map(|wanted| {
-                search::find_category(&known, wanted)
-                    .cloned()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "unknown category {wanted:?}; `quadrantmc mod categories` lists them"
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?
+        categories(search.mod_type, &providers).await?
     };
+    let selected = search
+        .categories
+        .iter()
+        .map(|wanted| {
+            search::find_category(&known, wanted).ok_or_else(|| {
+                anyhow!("unknown category {wanted:?}; `quadrantmc mod categories` lists them")
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
 
-    let providers =
-        search::plan_providers(curseforge, modrinth, &selected, search.open_source, loader);
-    if providers.is_empty() {
+    let plan = search::plan_providers(&providers, &selected, search.open_source, loader);
+    if plan.is_empty() {
         bail!("no provider can run this search; check --source, --open-source and --loader");
     }
 
     // Results only count as auto-installable into a modpack they match.
-    let installable = target.as_ref().is_some_and(|modpack| {
-        version.as_ref() == Some(&modpack.version)
-            && (!is_mod || loader == Some(modpack.mod_loader))
-    });
+    let installable = target
+        .as_ref()
+        .is_some_and(|modpack| search::fits(modpack, search.mod_type, version.as_deref(), loader));
     let text = search.query.unwrap_or_default().trim().to_lowercase();
-    let requests = providers.into_iter().map(async |planned| {
-        // A build without CurseForge finds nothing there.
-        let Ok(provider) = planned.source.provider() else {
-            return Ok(Vec::new());
-        };
-        let query = SearchQuery {
+    let requests = plan.into_iter().map(|asked| {
+        asked.provider.search(SearchQuery {
             text: text.clone(),
             mod_type: search.mod_type,
             minecraft_version: version.clone(),
             mod_loader: loader,
-            categories: planned.categories,
+            categories: asked.categories,
             open_source: search.open_source,
-            sort: search.sort.into(),
+            sort: search.sort,
             offset: search.offset,
             installable,
-        };
-        provider.search(query).await
+        })
     });
 
     let mut lists = Vec::new();
@@ -338,7 +323,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
             .warn(format!("A provider failed: {}", i18n::describe(error)));
     }
 
-    let mut results = search::order_results(lists, search.sort);
+    let mut results = search::order_results(&lists, search.sort);
     results.truncate(search.limit);
     Report::new(&results, |results| {
         if results.is_empty() {
@@ -369,22 +354,24 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         .into_iter()
         .map(|version| version.version)
         .collect();
-    let saved = SavedChoices {
-        version: config::get_string(host, LAST_USED_VERSION)?,
-        loader: config::get_string(host, LAST_USED_LOADER)?,
+    let last_used = InstallChoices {
         modpack: config::get_string(host, LAST_USED_MODPACK)?,
+        version: config::get_string(host, LAST_USED_VERSION)?,
+        loader: config::get_string(host, LAST_USED_LOADER)?.map(ModLoader::from),
     };
-    let requested = Requested {
-        modpack: request.modpack.as_deref(),
-        version: request.version.as_deref(),
+    let asked = InstallChoices {
+        modpack: request.modpack.clone(),
+        version: request.version.clone(),
         loader: request.loader,
     };
-    let InstallTargets {
+    let InstallTarget {
         modpack,
         version,
         loader,
-    } = resolve_install_targets(mod_.mod_type, &requested, &saved, &modpacks, &versions)?;
-    let modpack = modpack.map(|modpack| modpack.name.clone());
+    } = install_target(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
+    if request.modpack.is_some() && modpack != request.modpack {
+        bail!(ErrorCode::ModpackMissing);
+    }
     if version.is_empty() {
         bail!("no Minecraft version to install for; pass --version");
     }
@@ -628,86 +615,6 @@ async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
     })
 }
 
-/// The config the install page starts from.
-#[derive(Debug, Default)]
-pub struct SavedChoices {
-    pub version: Option<String>,
-    pub loader: Option<String>,
-    pub modpack: Option<String>,
-}
-
-/// What the command line named.
-#[derive(Debug, Default)]
-pub struct Requested<'a> {
-    pub modpack: Option<&'a str>,
-    pub version: Option<&'a str>,
-    pub loader: Option<ModLoader>,
-}
-
-#[derive(Debug)]
-pub struct InstallTargets<'a> {
-    pub modpack: Option<&'a LocalModpack>,
-    pub version: String,
-    pub loader: ModLoader,
-}
-
-/// The modpack, version and loader to install for, starting from what the
-/// install page opens with (`ModInstallPage.tsx`). A mod goes into the named
-/// modpack, else the last used, the applied or the first one; a pack only
-/// into a named modpack. Version and loader come from the command line, else
-/// the target modpack, so a file never lands in a modpack it can't run in,
-/// else the saved choices while they are still valid.
-pub fn resolve_install_targets<'a>(
-    mod_type: ModType,
-    requested: &Requested,
-    saved: &SavedChoices,
-    modpacks: &'a [LocalModpack],
-    versions: &[String],
-) -> Result<InstallTargets<'a>> {
-    let named = |name: &str| modpacks.iter().find(|modpack| modpack.name == name);
-    let explicit_target = match requested.modpack {
-        Some(name) => Some(named(name).ok_or(ErrorCode::ModpackMissing)?),
-        None => None,
-    };
-    let target = if mod_type == ModType::Mod {
-        explicit_target
-            .or_else(|| saved.modpack.as_deref().and_then(named))
-            .or_else(|| modpacks.iter().find(|modpack| modpack.is_applied))
-            .or_else(|| modpacks.first())
-    } else {
-        explicit_target
-    };
-
-    let saved_version = saved
-        .version
-        .as_deref()
-        .filter(|wanted| versions.iter().any(|version| version == wanted));
-    let version = requested
-        .version
-        .or_else(|| target.map(|modpack| modpack.version.as_str()))
-        .or(saved_version)
-        .map(str::to_string)
-        .or_else(|| versions.first().cloned())
-        .unwrap_or_default();
-
-    let saved_loader = saved
-        .loader
-        .as_deref()
-        .filter(|loader| !loader.is_empty())
-        .map(|loader| ModLoader::from(loader.to_string()));
-    let loader = requested
-        .loader
-        .or_else(|| target.map(|modpack| modpack.mod_loader))
-        .or(saved_loader)
-        .unwrap_or(ModLoader::Unknown);
-
-    Ok(InstallTargets {
-        modpack: target,
-        version,
-        loader,
-    })
-}
-
 fn mod_table(mods: &[Mod]) -> String {
     let rows: Vec<[String; 4]> = mods
         .iter()
@@ -742,175 +649,4 @@ fn describe_mod(mod_: &Mod) -> String {
     ];
     rows.retain(|[_, value]| !value.is_empty());
     format!("{}\n\n{}", table(&rows), mod_.description)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn modpack(name: &str, version: &str, loader: ModLoader, is_applied: bool) -> LocalModpack {
-        LocalModpack {
-            name: name.to_string(),
-            version: version.to_string(),
-            mod_loader: loader,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied,
-            last_synced: 0,
-            modpack_id: None,
-            manifest_error: None,
-        }
-    }
-
-    fn versions() -> Vec<String> {
-        ["1.21", "1.20.1"].map(str::to_string).to_vec()
-    }
-
-    fn named(modpack: &str) -> Requested<'_> {
-        Requested {
-            modpack: Some(modpack),
-            ..Requested::default()
-        }
-    }
-
-    fn pack_name<'a>(targets: &InstallTargets<'a>) -> Option<&'a str> {
-        targets.modpack.map(|pack| pack.name.as_str())
-    }
-
-    #[test]
-    fn a_named_modpack_decides_everything() {
-        let packs = [
-            modpack("a", "1.20.1", ModLoader::Forge, true),
-            modpack("b", "1.21", ModLoader::Fabric, false),
-        ];
-        let saved = SavedChoices {
-            version: Some("1.20.1".to_string()),
-            loader: Some("Quilt".to_string()),
-            modpack: Some("a".to_string()),
-        };
-        let targets =
-            resolve_install_targets(ModType::Mod, &named("b"), &saved, &packs, &versions())
-                .unwrap();
-        assert_eq!(pack_name(&targets), Some("b"));
-        assert_eq!(targets.version, "1.21");
-        assert_eq!(targets.loader, ModLoader::Fabric);
-    }
-
-    #[test]
-    fn a_modpack_picked_by_default_still_beats_saved_choices() {
-        let packs = [modpack("fab", "1.20.1", ModLoader::Fabric, false)];
-        let saved = SavedChoices {
-            version: Some("1.21".to_string()),
-            loader: Some("Forge".to_string()),
-            modpack: Some("fab".to_string()),
-        };
-        let targets = resolve_install_targets(
-            ModType::Mod,
-            &Requested::default(),
-            &saved,
-            &packs,
-            &versions(),
-        )
-        .unwrap();
-        assert_eq!(pack_name(&targets), Some("fab"));
-        assert_eq!(targets.version, "1.20.1");
-        assert_eq!(targets.loader, ModLoader::Fabric);
-    }
-
-    #[test]
-    fn the_command_line_beats_the_modpack() {
-        let packs = [modpack("fab", "1.20.1", ModLoader::Fabric, true)];
-        let requested = Requested {
-            modpack: Some("fab"),
-            version: Some("1.21"),
-            loader: Some(ModLoader::Quilt),
-        };
-        let targets = resolve_install_targets(
-            ModType::Mod,
-            &requested,
-            &SavedChoices::default(),
-            &packs,
-            &versions(),
-        )
-        .unwrap();
-        assert_eq!(targets.version, "1.21");
-        assert_eq!(targets.loader, ModLoader::Quilt);
-    }
-
-    #[test]
-    fn mods_fall_back_to_saved_then_applied_then_first_modpack() {
-        let packs = [
-            modpack("first", "1.20.1", ModLoader::Forge, false),
-            modpack("applied", "1.21", ModLoader::Fabric, true),
-        ];
-        let none = SavedChoices::default();
-        let nothing = Requested::default();
-        let targets =
-            resolve_install_targets(ModType::Mod, &nothing, &none, &packs, &versions()).unwrap();
-        assert_eq!(pack_name(&targets), Some("applied"));
-        assert_eq!(targets.version, "1.21");
-        assert_eq!(targets.loader, ModLoader::Fabric);
-
-        let saved = SavedChoices {
-            modpack: Some("first".to_string()),
-            ..SavedChoices::default()
-        };
-        let targets =
-            resolve_install_targets(ModType::Mod, &nothing, &saved, &packs, &versions()).unwrap();
-        assert_eq!(pack_name(&targets), Some("first"));
-        assert_eq!(targets.version, "1.20.1");
-        assert_eq!(targets.loader, ModLoader::Forge);
-
-        let only = [modpack("only", "1.20.1", ModLoader::Quilt, false)];
-        let gone = SavedChoices {
-            modpack: Some("deleted".to_string()),
-            ..SavedChoices::default()
-        };
-        let targets =
-            resolve_install_targets(ModType::Mod, &nothing, &gone, &only, &versions()).unwrap();
-        assert_eq!(pack_name(&targets), Some("only"));
-    }
-
-    #[test]
-    fn packs_without_a_modpack_use_saved_choices_then_the_latest_release() {
-        let packs = [modpack("applied", "1.20.1", ModLoader::Fabric, true)];
-        let nothing = Requested::default();
-        let saved = SavedChoices {
-            version: Some("1.20.1".to_string()),
-            loader: Some("Forge".to_string()),
-            ..SavedChoices::default()
-        };
-        let targets =
-            resolve_install_targets(ModType::ShaderPack, &nothing, &saved, &packs, &versions())
-                .unwrap();
-        assert!(targets.modpack.is_none());
-        assert_eq!(targets.version, "1.20.1");
-        assert_eq!(targets.loader, ModLoader::Forge);
-
-        let stale = SavedChoices {
-            version: Some("9.9".to_string()),
-            ..SavedChoices::default()
-        };
-        let targets =
-            resolve_install_targets(ModType::ShaderPack, &nothing, &stale, &packs, &versions())
-                .unwrap();
-        assert_eq!(
-            targets.version, "1.21",
-            "an unavailable saved version is dropped"
-        );
-        assert_eq!(targets.loader, ModLoader::Unknown);
-    }
-
-    #[test]
-    fn a_missing_named_modpack_is_an_error() {
-        let error = resolve_install_targets(
-            ModType::Mod,
-            &named("nope"),
-            &SavedChoices::default(),
-            &[],
-            &versions(),
-        )
-        .unwrap_err();
-        assert_eq!(error.to_string(), "errorModpackMissing");
-    }
 }

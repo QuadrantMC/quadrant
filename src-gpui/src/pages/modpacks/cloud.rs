@@ -4,7 +4,6 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use chrono::{Local, TimeZone as _};
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -16,13 +15,18 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    account::{id::AccountInfo, quadrant_sync::SyncedModpack},
+    account::{
+        id::AccountInfo,
+        quadrant_sync::{CloudLink, SyncedModpack},
+    },
     models::{InstalledModpack, LocalModpack},
+    modpacks::Replaced,
 };
 
 use super::{
-    ModpacksPage, Op, SyncTarget, View, pill,
+    ModpacksPage, Op, View, pill,
     review::{self, Review},
+    sync_date,
 };
 use crate::{
     assets::MdIcon,
@@ -33,127 +37,6 @@ use crate::{
     theme::{self, Tone},
     widgets,
 };
-
-/// The address a Quadrant Share code is opened at.
-pub const SHARE_URL: &str = "https://usequadrant.dev/modpack/";
-
-/// One row of the list: a local modpack, its Quadrant Sync record, or both.
-#[derive(Clone, Copy, Debug)]
-pub struct Row<'a> {
-    pub local: Option<&'a LocalModpack>,
-    pub synced: Option<&'a SyncedModpack>,
-}
-
-fn matches_query(query: &str, name: &str, version: &str, loader: &str) -> bool {
-    query.is_empty()
-        || [name, version, loader]
-            .iter()
-            .any(|field| field.to_lowercase().contains(query))
-}
-
-fn pairs_with(local: &LocalModpack, synced: &SyncedModpack) -> bool {
-    match &local.modpack_id {
-        Some(id) => *id == synced.modpack_id,
-        None => local.name == synced.name,
-    }
-}
-
-/// Pairs every local modpack with its cloud record (by modpack id, or by name
-/// for packs that predate ids), then adds the cloud packs that aren't
-/// installed, newest sync first. Pairing comes before the search, so a search
-/// for a cloud name still finds its renamed local copy.
-pub fn merge_modpacks<'a>(
-    local: &'a [LocalModpack],
-    synced: &'a [SyncedModpack],
-    query: &str,
-) -> Vec<Row<'a>> {
-    let query = query.trim().to_lowercase();
-    let local_ids: Vec<&str> = local
-        .iter()
-        .filter_map(|modpack| modpack.modpack_id.as_deref())
-        .collect();
-    let mut claimed: Vec<&str> = Vec::new();
-    let mut rows: Vec<Row> = local
-        .iter()
-        .map(|modpack| {
-            let counterpart = synced.iter().find(|candidate| {
-                !claimed.contains(&candidate.modpack_id.as_str())
-                    && (modpack.modpack_id.is_some()
-                        || !local_ids.contains(&candidate.modpack_id.as_str()))
-                    && pairs_with(modpack, candidate)
-            });
-            if let Some(counterpart) = counterpart {
-                claimed.push(&counterpart.modpack_id);
-            }
-            Row {
-                local: Some(modpack),
-                synced: counterpart,
-            }
-        })
-        .collect();
-    let mut cloud_only: Vec<&SyncedModpack> = synced
-        .iter()
-        .filter(|modpack| !claimed.contains(&modpack.modpack_id.as_str()))
-        .collect();
-    cloud_only.sort_by_key(|modpack| std::cmp::Reverse(modpack.last_synced));
-    rows.extend(cloud_only.into_iter().map(|synced| Row {
-        local: None,
-        synced: Some(synced),
-    }));
-    rows.retain(|row| {
-        row.local.is_some_and(|local| {
-            matches_query(
-                &query,
-                &local.name,
-                &local.version,
-                &local.mod_loader.to_string(),
-            )
-        }) || row.synced.is_some_and(|synced| {
-            matches_query(
-                &query,
-                &synced.name,
-                &synced.minecraft_version,
-                &synced.mod_loader.to_string(),
-            )
-        })
-    });
-    rows
-}
-
-/// The code in a bare seven-digit code or a `usequadrant.dev/modpack/` link.
-pub fn parse_share_code(input: &str) -> Option<String> {
-    let input = input.trim();
-    let is_code = |code: &str| code.len() == 7 && code.chars().all(|c| c.is_ascii_digit());
-    if is_code(input) {
-        return Some(input.to_string());
-    }
-    let url = url::Url::parse(input).ok()?;
-    if !matches!(
-        url.host_str(),
-        Some("usequadrant.dev" | "www.usequadrant.dev")
-    ) {
-        return None;
-    }
-    let code = url.path().strip_prefix("/modpack/")?.trim_end_matches('/');
-    is_code(code).then(|| code.to_string())
-}
-
-/// Timestamps up to this are seconds (older records); later ones milliseconds.
-const SECONDS_THRESHOLD: i64 = 170_406_720_000;
-
-/// "Saturday, 09/19/26, 14:11", for a sync time in either unit.
-pub fn format_sync_date(timestamp: i64) -> String {
-    let millis = if timestamp <= SECONDS_THRESHOLD {
-        timestamp.saturating_mul(1000)
-    } else {
-        timestamp
-    };
-    Local
-        .timestamp_millis_opt(millis)
-        .single()
-        .map(|date| date.format("%A, %D, %H:%M").to_string())
-        .unwrap_or_default()
-}
 
 /// The manifest a Quadrant Sync record describes, or why it can't be read.
 pub type CloudManifest = Result<Rc<InstalledModpack>, SharedString>;
@@ -210,22 +93,6 @@ pub fn can_kick(synced: &SyncedModpack, account: &AccountInfo, username: &str) -
             .any(|owner| owner.username == account.login && owner.admin)
 }
 
-/// Whether installing a pack as `name` would replace a local pack that isn't
-/// the account's own copy of it: one that is linked to another cloud pack, or
-/// any when it comes from a share. Names match as folders do on a
-/// case-insensitive file system.
-fn replaces_another(locals: &[LocalModpack], name: &str, sync: Option<&SyncTarget>) -> bool {
-    locals.iter().any(|local| {
-        local.name.to_lowercase() == name.to_lowercase()
-            && sync.is_none_or(|sync| {
-                local
-                    .modpack_id
-                    .as_ref()
-                    .is_some_and(|id| *id != sync.modpack_id)
-            })
-    })
-}
-
 impl ModpacksPage {
     /// The download button of a cloud pack, which installs it as `name`,
     /// showing the install's progress while it runs.
@@ -235,7 +102,7 @@ impl ModpacksPage {
         label: SharedString,
         modpack: Rc<InstalledModpack>,
         name: &str,
-        sync: Option<SyncTarget>,
+        link: Option<CloudLink>,
         cx: &mut Context<Self>,
     ) -> Button {
         let installing = self.running_any(
@@ -254,7 +121,7 @@ impl ModpacksPage {
                         name: name.clone(),
                         ..(*modpack).clone()
                     }),
-                    sync: sync.clone(),
+                    link: link.clone(),
                 };
                 this.review_then_install(op, name.clone(), modpack.clone(), window, cx);
             },
@@ -280,13 +147,18 @@ impl ModpacksPage {
         self.reviewing += 1;
         let asked = self.reviewing;
         let uploaded = review::has_uploaded_mods(&modpack.mods);
+        let cloud_id = match &op {
+            Op::Install { link, .. } => link.as_ref().map(|link| link.modpack_id.clone()),
+            _ => None,
+        };
+        let folder = name.clone();
         let task = Backend::global(cx).run(cx, move |host| async move {
-            let locals = host.get_modpacks(false).await?;
+            let replaced = host.replaced_by_install(&folder, cloud_id.as_deref())?;
             let own_uploads = match uploaded {
                 true => host.account().own_upload_hashes().await,
                 false => HashSet::new(),
             };
-            Ok((locals, own_uploads))
+            Ok((replaced == Replaced::AnotherPack, own_uploads))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -295,19 +167,13 @@ impl ModpacksPage {
                 if this.waits(&op) {
                     return;
                 }
-                let (locals, own_uploads) = match result {
+                let (replaces, own_uploads) = match result {
                     Ok(found) => found,
-                    // Without the list, nobody knows what would be replaced.
                     Err(error) => {
                         return snackbar::show(cx, SnackbarKind::Error, describe(error));
                     }
                 };
                 let review = Review::of(&modpack.mods, &own_uploads);
-                let sync = match &op {
-                    Op::Install { sync, .. } => sync.as_ref(),
-                    _ => None,
-                };
-                let replaces = replaces_another(&locals, &name, sync);
                 if (replaces || !review.is_empty()) && this.reviewing != asked {
                     return;
                 }
@@ -383,7 +249,7 @@ impl ModpacksPage {
             let count = modpack.mods.len().to_string();
             facts.push(t_with("modCount", &[("amount", &count)]).to_string());
         }
-        let date = format_sync_date(synced.last_synced);
+        let date = sync_date(synced.synced_at());
         facts.push(t_with("cloudSyncDate", &[("date", &date)]).to_string());
         let actions = modpack
             .as_ref()
@@ -431,14 +297,14 @@ impl ModpacksPage {
         modpack: &Rc<InstalledModpack>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let target = SyncTarget::of(synced);
+        let link = synced.link();
         let download = self
             .download_button(
                 ("cloud-download", index),
                 t("download"),
                 modpack.clone(),
                 &synced.name,
-                Some(target.clone()),
+                Some(link.clone()),
                 cx,
             )
             .debug_selector(|| "cloud-download".into());
@@ -469,7 +335,7 @@ impl ModpacksPage {
                 this.show(
                     View::Shared(Box::new(super::details::SharedPack::new(
                         (*modpack).clone(),
-                        Some(target.clone()),
+                        Some(link.clone()),
                     ))),
                     cx,
                 )
@@ -584,7 +450,7 @@ impl ModpacksPage {
                         t("forcePull"),
                         modpack.clone(),
                         name,
-                        Some(SyncTarget::of(synced)),
+                        Some(synced.link()),
                         cx,
                     )
                     .flex_1()
@@ -801,71 +667,6 @@ mod tests {
         }
     }
 
-    fn names(rows: &[Row]) -> Vec<String> {
-        rows.iter()
-            .map(|row| match (row.local, row.synced) {
-                (Some(local), Some(synced)) => format!("{}+{}", local.name, synced.modpack_id),
-                (Some(local), None) => local.name.clone(),
-                (None, Some(synced)) => format!("cloud:{}", synced.modpack_id),
-                (None, None) => unreachable!(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn pairs_by_id_then_by_name_and_lists_the_rest_newest_first() {
-        let locals = [
-            local("Renamed", Some("one")),
-            local("Two", None),
-            local("Lonely", None),
-        ];
-        let clouds = [
-            cloud("One", "one", 10),
-            cloud("Two", "two", 20),
-            cloud("Old", "old", 5),
-            cloud("New", "new", 50),
-        ];
-        let rows = merge_modpacks(&locals, &clouds, "");
-        assert_eq!(
-            names(&rows),
-            ["Renamed+one", "Two+two", "Lonely", "cloud:new", "cloud:old"]
-        );
-    }
-
-    #[test]
-    fn a_search_for_the_cloud_name_finds_the_renamed_copy() {
-        let locals = [local("Renamed", Some("one"))];
-        let clouds = [cloud("Original", "one", 10)];
-        assert_eq!(
-            names(&merge_modpacks(&locals, &clouds, "orig")),
-            ["Renamed+one"]
-        );
-        assert!(merge_modpacks(&locals, &clouds, "nothing").is_empty());
-        assert_eq!(names(&merge_modpacks(&locals, &[], "FABRIC")), ["Renamed"]);
-    }
-
-    #[test]
-    fn share_codes_come_bare_or_as_links() {
-        assert_eq!(parse_share_code(" 1234567 "), Some("1234567".into()));
-        assert_eq!(
-            parse_share_code("https://usequadrant.dev/modpack/7654321/"),
-            Some("7654321".into())
-        );
-        assert_eq!(
-            parse_share_code("https://example.com/modpack/7654321"),
-            None
-        );
-        assert_eq!(parse_share_code("123456"), None);
-        assert_eq!(parse_share_code("Alpha Pack"), None);
-    }
-
-    #[test]
-    fn sync_dates_read_seconds_and_milliseconds_alike() {
-        let seconds = format_sync_date(1_700_000_000);
-        assert_eq!(seconds, format_sync_date(1_700_000_000_000));
-        assert!(seconds.contains("/23, "), "{seconds}");
-    }
-
     #[test]
     fn the_listing_reads_each_pack_once_under_its_cloud_name() {
         let list = SyncedList::new(vec![cloud("One", "one", 1), cloud("Two", "two", 2)]);
@@ -940,10 +741,7 @@ mod tests {
         let modpack = shared(name, mods);
         let op = Op::Install {
             modpack: Box::new(modpack.clone()),
-            sync: sync.map(|id| SyncTarget {
-                synced_at: 1,
-                modpack_id: id.into(),
-            }),
+            link: sync.map(|id| cloud(name, id, 1).link()),
         };
         cx.update(|window, cx| {
             page.update(cx, |page, cx| {
@@ -1192,7 +990,7 @@ mod tests {
                 };
                 let op = Op::Install {
                     modpack: Box::new(modpack.clone()),
-                    sync: None,
+                    link: None,
                 };
                 page.review_then_install(op, "Pack".into(), Rc::new(modpack), window, cx);
             })
@@ -1277,7 +1075,7 @@ mod tests {
                 };
                 let op = Op::Install {
                     modpack: Box::new(modpack.clone()),
-                    sync: None,
+                    link: None,
                 };
                 page.running.push(op.clone());
                 page.review_then_install(op, "Other".into(), Rc::new(modpack), window, cx);
