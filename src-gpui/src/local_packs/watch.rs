@@ -17,13 +17,13 @@ use crate::backend::Backend;
 /// Tauri's `delayMs: 50`.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(50);
 
-/// How often the modpacks are read again when the folder can't be watched (an inotify
-/// limit, a network drive, an unresolved folder).
+/// How often the modpacks are read again when the folder can't be watched
+/// (an inotify limit, a network drive, an unresolved folder).
 const POLL: Duration = Duration::from_secs(30);
 
 /// Watches the Minecraft folder for as long as the returned task is kept,
-/// and calls `changed` after each burst of changes. When the
-/// folder can't be watched it calls `changed` every [`POLL`] instead.
+/// and calls `changed` after each burst of changes. When the folder can't be
+/// watched it calls `changed` every [`POLL`] instead.
 pub fn folders<T: 'static>(
     cx: &mut Context<T>,
     changed: impl Fn(&mut T, &mut Context<T>) + 'static,

@@ -313,15 +313,7 @@ impl Installs {
 mod tests {
     use super::*;
     use crate::test_app;
-    use gpui::{Empty, IntoElement, Render, TestAppContext, Window};
-
-    struct NoPage;
-
-    impl Render for NoPage {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            Empty
-        }
-    }
+    use gpui::{Empty, TestAppContext};
 
     fn install(id: &str, modpack: &str) -> ModOp {
         ModOp::Install(InstallRequest {
@@ -353,7 +345,7 @@ mod tests {
     #[gpui::test]
     fn a_download_shows_how_far_it_is_until_it_ends(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| NoPage);
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| Empty);
         let installs = cx.update(|_, cx| Installs::global(cx));
         let event = |mod_id: &str| ModProgress {
             mod_id: mod_id.into(),
