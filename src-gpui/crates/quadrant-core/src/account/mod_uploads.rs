@@ -304,7 +304,7 @@ struct ReadJar {
 async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar> {
     tokio::task::spawn_blocking(move || {
         if upload_blocker(&file_name, crate::mc_mod::is_jar(&path)).is_some() {
-            return Err(anyhow::Error::from(ErrorCode::UploadRejected));
+            return Err(ErrorCode::UploadRejected.into());
         }
         let contents = std::fs::read(&path)?;
         Ok(ReadJar {
@@ -474,12 +474,12 @@ impl<S: SecretStore> AccountClient<S> {
     ) -> Result<UploadOutcome> {
         validate_modpack_name(modpack)?;
         if !is_uploadable_name(file_name) {
-            return Err(anyhow::Error::from(ErrorCode::UploadRejected));
+            return Err(ErrorCode::UploadRejected.into());
         }
         let listed = existing_modpacks
             .iter()
             .find(|listed| listed.name == modpack)
-            .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
+            .ok_or(ErrorCode::ModpackMissing)?;
         listed.ensure_manifest_readable()?;
 
         log::info!("Uploading {file_name} from modpack \"{modpack}\"");
@@ -493,14 +493,14 @@ impl<S: SecretStore> AccountClient<S> {
             download_file_name(&entry.download_url).as_deref() == Some(file_name)
                 && (entry.source != ModSource::Quadrant || entry.id == jar.sha512)
         }) {
-            return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
+            return Err(ErrorCode::ModAlreadyRegistered.into());
         }
         if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
             return Ok(UploadOutcome::AlreadyInPack { name });
         }
         let uploads = self.get_mod_uploads().await?;
         if !uploads.can_upload {
-            return Err(anyhow::Error::from(ErrorCode::UploadsNotEnabled));
+            return Err(ErrorCode::UploadsNotEnabled.into());
         }
 
         let reason = match over_limit(&uploads, &jar.sha512, jar.size) {
