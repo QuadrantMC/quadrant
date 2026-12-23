@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Error, Result, bail};
+use chrono::{DateTime, Utc};
 use quadrant_host::{HostEventEnvelope, QuadrantHost};
 use serde::Serialize;
 use serde_json::Value;
@@ -193,17 +194,8 @@ pub fn plain(text: &str) -> String {
         .collect()
 }
 
-/// Cloud records store sync dates in seconds and local ones in milliseconds;
-/// the cutoff `syncDates.ts` uses tells them apart.
-pub fn sync_date(timestamp: i64) -> String {
-    let millis = if timestamp <= 170_406_720_000 {
-        timestamp.saturating_mul(1000)
-    } else {
-        timestamp
-    };
-    chrono::DateTime::from_timestamp_millis(millis)
-        .map(|date| date.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_default()
+pub fn sync_date(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
 /// Asks before something that cannot be undone. `--yes` answers for the user,
@@ -326,12 +318,6 @@ mod tests {
             "couldn't check 1 mod"
         );
         assert!(out.print(Report::message("")).is_ok());
-    }
-
-    #[test]
-    fn sync_dates_accept_seconds_and_milliseconds() {
-        assert_eq!(sync_date(1_700_000_000), "2023-11-14 22:13 UTC");
-        assert_eq!(sync_date(1_700_000_000_000), "2023-11-14 22:13 UTC");
     }
 
     #[test]

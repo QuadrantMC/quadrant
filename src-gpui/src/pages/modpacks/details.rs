@@ -18,10 +18,10 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use quadrant_core::{mc_mod::Mod, models::InstalledModpack};
+use quadrant_core::{account::quadrant_sync::CloudLink, mc_mod::Mod, models::InstalledModpack};
 
 use super::{
-    ModpacksPage, SyncTarget, View,
+    ModpacksPage, View,
     review::{self, Review},
 };
 use crate::{
@@ -55,7 +55,7 @@ fn gap() -> gpui::Rems {
 /// An open shared pack: what the view draws from, made once when it opens.
 pub struct SharedPack {
     pub modpack: Rc<InstalledModpack>,
-    pub sync: Option<SyncTarget>,
+    pub link: Option<CloudLink>,
     /// The Quadrant Share code the pack was opened with.
     share_code: Option<String>,
     review: Review,
@@ -76,13 +76,13 @@ pub struct SharedPack {
 }
 
 impl SharedPack {
-    pub fn new(modpack: InstalledModpack, sync: Option<SyncTarget>) -> Self {
+    pub fn new(modpack: InstalledModpack, link: Option<CloudLink>) -> Self {
         let cards = cards(&modpack);
         let keys = catalog_keys(&cards);
         Self {
             review: Review::of(&modpack.mods, &HashSet::new()),
             modpack: Rc::new(modpack),
-            sync,
+            link,
             share_code: None,
             cards,
             merged: Vec::new(),
@@ -335,7 +335,7 @@ impl ModpacksPage {
                 t("download"),
                 modpack.clone(),
                 &modpack.name,
-                shared.sync.clone(),
+                shared.link.clone(),
                 cx,
             )
             .debug_selector(|| "shared-download".into());
@@ -343,7 +343,7 @@ impl ModpacksPage {
             modpack,
             PackOrigin {
                 share_code: shared.share_code.as_deref(),
-                sync_id: shared.sync.as_ref().map(|sync| sync.modpack_id.as_str()),
+                sync_id: shared.link.as_ref().map(|link| link.modpack_id.as_str()),
             },
         );
         let report = widgets::pill_button(

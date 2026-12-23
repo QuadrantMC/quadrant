@@ -1,7 +1,7 @@
 //! Synced modpack and collaboration APIs.
 
 use anyhow::Context as _;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,7 +10,9 @@ use super::client::{AccountClient, json, refusal};
 use crate::{
     Result,
     error::ErrorCode,
-    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, quadrant_version},
+    models::{
+        InstalledMod, InstalledModpack, LocalModpack, ModLoader, pack_matches, quadrant_version,
+    },
     ports::SecretStore,
 };
 
@@ -40,13 +42,41 @@ pub struct SyncedModpack {
     pub mods: String,
     /// Owners and collaborators of the modpack.
     pub owners: Vec<ModpackOwner>,
-    /// Last sync time in seconds since the Unix epoch.
+    /// Last sync time as the backend stores it; [`Self::synced_at`] reads it.
     pub last_synced: i64,
     /// Stable cloud modpack identifier.
     pub modpack_id: String,
 }
 
+/// Which cloud modpack a local one is a copy of, and as of when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudLink {
+    pub modpack_id: String,
+    pub synced_at: DateTime<Utc>,
+}
+
+/// Sync times up to this are in seconds, and later ones in milliseconds.
+const SECONDS_CUTOFF: i64 = 170_406_720_000;
+
 impl SyncedModpack {
+    /// When the cloud copy was last synced. The backend answers in seconds,
+    /// but some old records hold milliseconds.
+    pub fn synced_at(&self) -> DateTime<Utc> {
+        let time = if self.last_synced <= SECONDS_CUTOFF {
+            DateTime::from_timestamp(self.last_synced, 0)
+        } else {
+            DateTime::from_timestamp_millis(self.last_synced)
+        };
+        time.unwrap_or_default()
+    }
+
+    pub fn link(&self) -> CloudLink {
+        CloudLink {
+            modpack_id: self.modpack_id.clone(),
+            synced_at: self.synced_at(),
+        }
+    }
+
     /// The manifest this record describes, for a pack named `name` on disk.
     ///
     /// Any member can write the mod list, and a newer Quadrant may put entries
@@ -65,6 +95,74 @@ impl SyncedModpack {
             mods,
         })
     }
+}
+
+/// One row of a list of modpacks: a local one, a cloud one, or both when one
+/// is a copy of the other.
+#[derive(Debug, Clone, Copy)]
+pub struct ModpackRow<'a> {
+    pub local: Option<&'a LocalModpack>,
+    pub synced: Option<&'a SyncedModpack>,
+}
+
+impl ModpackRow<'_> {
+    /// Whether a search of the list for `query` finds the row, by its local
+    /// or its cloud name.
+    pub fn matches(&self, query: &str) -> bool {
+        self.local.is_some_and(|local| local.matches(query))
+            || self.synced.is_some_and(|synced| {
+                pack_matches(
+                    query,
+                    &synced.name,
+                    &synced.minecraft_version,
+                    synced.mod_loader,
+                )
+            })
+    }
+}
+
+/// Pairs local modpacks with their cloud copies: by the id a local one
+/// records, or by name for one that records none, unless another local one is
+/// linked to that cloud copy. The cloud copies without a local one follow,
+/// the most recently synced first.
+pub fn pair_modpacks<'a>(
+    locals: impl IntoIterator<Item = &'a LocalModpack>,
+    synced: &'a [SyncedModpack],
+) -> Vec<ModpackRow<'a>> {
+    let locals: Vec<_> = locals.into_iter().collect();
+    let linked: Vec<_> = locals
+        .iter()
+        .filter_map(|local| local.modpack_id.as_deref())
+        .collect();
+    let mut taken: Vec<&str> = Vec::new();
+    let mut rows: Vec<_> = locals
+        .into_iter()
+        .map(|local| {
+            let copy = synced.iter().find(|synced| {
+                let id = synced.modpack_id.as_str();
+                !taken.contains(&id)
+                    && match &local.modpack_id {
+                        Some(linked) => linked == id,
+                        None => local.name == synced.name && !linked.contains(&id),
+                    }
+            });
+            taken.extend(copy.map(|synced| synced.modpack_id.as_str()));
+            ModpackRow {
+                local: Some(local),
+                synced: copy,
+            }
+        })
+        .collect();
+    let mut cloud_only: Vec<_> = synced
+        .iter()
+        .filter(|synced| !taken.contains(&synced.modpack_id.as_str()))
+        .collect();
+    cloud_only.sort_by_key(|synced| std::cmp::Reverse(synced.synced_at()));
+    rows.extend(cloud_only.into_iter().map(|synced| ModpackRow {
+        local: None,
+        synced: Some(synced),
+    }));
+    rows
 }
 
 /// What the backend recorded for a submitted modpack.
@@ -547,5 +645,93 @@ mod tests {
             .get_synced_modpacks(true, None)
             .await
             .unwrap_err();
+    }
+
+    fn local(name: &str, id: Option<&str>) -> LocalModpack {
+        LocalModpack {
+            name: name.to_string(),
+            modpack_id: id.map(str::to_string),
+            ..local_modpack()
+        }
+    }
+
+    fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
+        SyncedModpack {
+            name: name.to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Forge,
+            mods: "[]".to_string(),
+            owners: Vec::new(),
+            last_synced,
+            modpack_id: id.to_string(),
+        }
+    }
+
+    fn describe(rows: &[ModpackRow]) -> Vec<String> {
+        rows.iter()
+            .map(|row| match (row.local, row.synced) {
+                (Some(local), Some(synced)) => format!("{}+{}", local.name, synced.modpack_id),
+                (Some(local), None) => local.name.clone(),
+                (None, Some(synced)) => format!("cloud:{}", synced.modpack_id),
+                (None, None) => unreachable!(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn modpacks_pair_by_id_then_by_name_and_the_rest_follow_newest_first() {
+        let locals = [
+            local("Two", None),
+            local("Renamed", Some("one")),
+            local("Lonely", None),
+        ];
+        let synced = [
+            cloud("One", "one", 1_700_000_010),
+            cloud("Two", "two", 1_700_000_020),
+            cloud("Old", "old", 1_600_000_000_000),
+            cloud("New", "new", 1_700_000_050),
+        ];
+        assert_eq!(
+            describe(&pair_modpacks(&locals, &synced)),
+            ["Two+two", "Renamed+one", "Lonely", "cloud:new", "cloud:old"]
+        );
+    }
+
+    #[test]
+    fn a_name_never_pairs_what_an_id_already_pairs() {
+        let elsewhere = [local("Pack", Some("id-9"))];
+        assert_eq!(
+            describe(&pair_modpacks(&elsewhere, &[cloud("Pack", "id-1", 1)])),
+            ["Pack", "cloud:id-1"]
+        );
+
+        let locals = [local("Pack", None), local("Renamed", Some("id-1"))];
+        let synced = [
+            cloud("Pack", "id-1", 1),
+            cloud("Pack", "id-2", 1),
+            cloud("Pack", "id-3", 1),
+        ];
+        assert_eq!(
+            describe(&pair_modpacks(&locals, &synced)),
+            ["Pack+id-2", "Renamed+id-1", "cloud:id-3"]
+        );
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_local_and_its_cloud_name() {
+        let locals = [local("Renamed", Some("one"))];
+        let synced = [cloud("Original", "one", 10)];
+        let rows = pair_modpacks(&locals, &synced);
+        for query in ["renamed", " ORIG ", "fabric", "forge", "1.21", ""] {
+            assert!(rows[0].matches(query), "{query:?}");
+        }
+        assert!(!rows[0].matches("nothing"));
+    }
+
+    #[test]
+    fn a_sync_time_reads_the_same_in_seconds_and_milliseconds() {
+        let seconds = cloud("Pack", "one", 1_700_000_000).link();
+        assert_eq!(seconds, cloud("Pack", "one", 1_700_000_000_000).link());
+        assert_eq!(seconds.synced_at.timestamp(), 1_700_000_000);
     }
 }

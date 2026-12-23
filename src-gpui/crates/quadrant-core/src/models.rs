@@ -322,6 +322,16 @@ pub struct LocalModpack {
 }
 
 impl LocalModpack {
+    /// When it was last synced, unless it never was.
+    pub fn synced_at(&self) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(self.last_synced).filter(|_| self.last_synced > 0)
+    }
+
+    /// Whether a search of the list for `query` finds the pack.
+    pub fn matches(&self, query: &str) -> bool {
+        pack_matches(query, &self.name, &self.version, self.mod_loader)
+    }
+
     /// Refuses a change to a pack whose manifest could not be read, which
     /// would otherwise replace the real file with this empty listing.
     pub fn ensure_manifest_readable(&self) -> crate::Result<()> {
@@ -334,6 +344,14 @@ impl LocalModpack {
             None => Ok(()),
         }
     }
+}
+
+/// A search looks at what a list shows of a pack, ignoring case.
+pub(crate) fn pack_matches(query: &str, name: &str, version: &str, loader: ModLoader) -> bool {
+    let query = query.trim().to_lowercase();
+    [name, version, &loader.to_string()]
+        .iter()
+        .any(|field| field.to_lowercase().contains(&query))
 }
 
 /// A manifest that is there but doesn't parse. Nothing may overwrite it: it
@@ -441,6 +459,11 @@ pub(crate) fn is_single_path_component(name: &str) -> bool {
         && components.next().is_none()
 }
 
+/// Whether some platform can't have `c` in a file or folder name.
+pub(crate) fn is_refused_in_names(c: char) -> bool {
+    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+}
+
 /// Whether `name` can be created as a file or folder on every platform without
 /// aliasing another one. Windows strips a trailing dot or space (`Survival.`
 /// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
@@ -449,11 +472,7 @@ pub(crate) fn is_portable_file_name(name: &str) -> bool {
     if !is_single_path_component(name) || name.len() > 255 {
         return false;
     }
-    if name.ends_with(['.', ' '])
-        || name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\'))
-    {
+    if name.ends_with(['.', ' ']) || name.contains(is_refused_in_names) {
         return false;
     }
     let stem = name

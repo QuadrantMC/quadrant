@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use chrono::{Local, TimeZone as _};
+use chrono::Local;
 use futures::{StreamExt as _, stream};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
@@ -441,10 +441,8 @@ pub fn summary(modpack: &LocalModpack, count: usize) -> String {
         modpack.version,
         t_with("modCount", &[("amount", &count.to_string())])
     );
-    if modpack.last_synced > 0
-        && let Some(date) = Local.timestamp_millis_opt(modpack.last_synced).single()
-    {
-        let date = date.format("%a, %D, %H:%M").to_string();
+    if let Some(at) = modpack.synced_at() {
+        let date = at.with_timezone(&Local).format("%a, %D, %H:%M").to_string();
         line.push_str(" | ");
         line.push_str(&t_with("localSyncDate", &[("date", &date)]));
     }

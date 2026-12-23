@@ -201,6 +201,7 @@
   "errorBusy": "Quadrant hâlâ başka bir işle meşgul. İşlem bitince tekrar deneyin.",
   "errorCloudSyncNewer": "O modpack'in buluttaki kopyası, bu bilgisayardakinden daha yeni.",
   "errorUnreadableCloudModpack": "Quadrant bu modpack'in buluttaki kopyasındaki modları okuyamıyor. Quadrant'ı güncelleyin ya da modpack'i, bulunduğu bir bilgisayardan yeniden senkronize edin.",
+  "errorCloudLinkNotSaved": "Modpack yüklendi ama Quadrant onu buluttaki kopyasına bağlayamadı, bu yüzden senkronize edilmeyecek. Bağlamak için modpack'i Quadrant Sync'ten yeniden indirin.",
   "prismLauncher": "Prism Launcher",
   "prismInstanceSwitchHint": "{{target}} olarak değiştirilecek",
   "prismAppliedTo": "Prism Launcher'a uygulandı: {{instances}}",

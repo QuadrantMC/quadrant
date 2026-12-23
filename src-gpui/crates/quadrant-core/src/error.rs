@@ -42,6 +42,7 @@ pub enum ErrorCode {
     PrismLoaderVersionNotFound,
     CloudSyncNewer,
     UnreadableCloudModpack,
+    CloudLinkNotSaved,
     DataSharingRequired,
     UploadsUnavailable,
     UploadsNotEnabled,
@@ -60,7 +61,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 49] = [
+    pub const ALL: [ErrorCode; 50] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -95,6 +96,7 @@ impl ErrorCode {
         Self::PrismLoaderVersionNotFound,
         Self::CloudSyncNewer,
         Self::UnreadableCloudModpack,
+        Self::CloudLinkNotSaved,
         Self::DataSharingRequired,
         Self::UploadsUnavailable,
         Self::UploadsNotEnabled,
@@ -148,6 +150,7 @@ impl ErrorCode {
             Self::PrismLoaderVersionNotFound => "errorPrismLoaderVersionNotFound",
             Self::CloudSyncNewer => "errorCloudSyncNewer",
             Self::UnreadableCloudModpack => "errorUnreadableCloudModpack",
+            Self::CloudLinkNotSaved => "errorCloudLinkNotSaved",
             Self::DataSharingRequired => "enableDataSharing",
             Self::UploadsUnavailable => "errorUploadsUnavailable",
             Self::UploadsNotEnabled => "errorUploadsNotEnabled",

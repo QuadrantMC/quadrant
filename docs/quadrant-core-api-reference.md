@@ -220,6 +220,17 @@ Operational notes:
 - `get_modpacks(mc_folder, hide_free)`
 - `get_modpack(mc_folder, name)`
 - `apply_modpack(mc_folder, name)`
+- `listing_order(a, b)`
+- `FREE_MODPACK`
+
+`FREE_MODPACK` is the empty pack that is applied so that no mods are. `QuadrantHost::clear_applied_modpack(version)` makes it anew and applies it.
+
+### Names
+
+- `clean_name(typed)`
+- `strip_refused_characters(typed)`
+
+`clean_name` is what a typed name becomes, `strip_refused_characters` the same while someone is still typing.
 
 ### CRUD
 
@@ -241,10 +252,14 @@ A pack renamed while it synced is found by the cloud modpack it is linked to.
 ### Download and export
 
 - `install_modpack(mc_folder, mod_config, settings, event_sink)`
+- `install_synced_modpack(mc_folder, mod_config, link, settings, event_sink)`
+- `replaced_by_install(mc_folder, name, cloud_id)`
 - `export_modpack_to(mc_folder, modpack, destination, event_sink)`
 
 Operational notes:
 
+- `install_synced_modpack` writes the link to the cloud copy in the same change. `CloudLinkNotSaved` means the pack is installed, but as one that never synced
+- ask `replaced_by_install` before an install, so that nobody loses a pack that has nothing to do with the new one
 - a listing fetches the names a manifest lacks, so it can wait for the network; nothing that changes a pack takes one or returns one, and a caller that shows the result reads it afterwards
 - `apply_modpack` and the export/install flows operate on the existing Quadrant on-disk layout, so hosts should treat that layout as part of the compatibility contract
 - renaming a modpack points every link to it at the new folder, and deleting one removes them, in the Minecraft folder and in the instances under `prism_instances`; an instance whose link can't be changed is logged and fails neither
@@ -468,8 +483,12 @@ Important types:
 
 - `ModpackOwner`
 - `SyncedModpack`
+- `CloudLink`
+- `ModpackRow`
 
-`SyncedModpack::to_installed(name)` gives the manifest to install or share. Never parse `mods` by hand: a list that can't be read is an error (`UnreadableCloudModpack`), not a modpack without mods.
+`SyncedModpack::to_installed(name)` gives the manifest to install or share. Never parse `mods` by hand: a list that can't be read is an error (`UnreadableCloudModpack`), not a modpack without mods. Read the time with `synced_at()`: old records have it in another unit.
+
+`pair_modpacks(locals, synced)` gives the rows of a list that shows local and cloud modpacks together. Automatic updates don't use it. They reach only a pack that records the cloud modpack's id, never one that shares its name.
 
 ### `account::quadrant_share`
 

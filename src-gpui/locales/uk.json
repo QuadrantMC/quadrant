@@ -201,6 +201,7 @@
   "errorBusy": "Quadrant досі зайнятий іншою справою. Дочекайтеся завершення та спробуйте ще раз.",
   "errorCloudSyncNewer": "Хмарна копія цього модпака новіша за ту, що на цьому комп'ютері.",
   "errorUnreadableCloudModpack": "Quadrant не може прочитати моди в хмарній копії цього модпака. Оновіть Quadrant або синхронізуйте модпак ще раз із комп'ютера, на якому він є.",
+  "errorCloudLinkNotSaved": "Модпак встановлено, але Quadrant не зміг зв'язати його з хмарною копією, тож він не синхронізуватиметься. Завантажте його з Quadrant Sync ще раз, щоб зв'язати.",
   "prismLauncher": "Prism Launcher",
   "prismInstanceSwitchHint": "Буде переключено на {{target}}",
   "prismAppliedTo": "Встановлено в Prism Launcher: {{instances}}",
