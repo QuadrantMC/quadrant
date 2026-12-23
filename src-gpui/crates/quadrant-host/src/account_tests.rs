@@ -154,7 +154,9 @@ impl Fixture {
     }
 
     async fn pack(&self, name: &str) -> LocalModpack {
-        self.host.require_modpack(name).await.unwrap()
+        crate::modpacks::require_modpack(&self.host.inner.config_store, name)
+            .await
+            .unwrap()
     }
 
     fn serve_cloud(&self) {
