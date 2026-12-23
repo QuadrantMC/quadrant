@@ -771,12 +771,15 @@ async fn the_next_account_starts_without_anything_of_the_last_one() {
 
         if signs_out_first {
             host.clear_account_token().await.unwrap();
+            assert!(next_shown(&mut events).await.is_empty());
             assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
         }
         host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
             .await
             .unwrap();
 
+        // An account without notifications would show nothing itself.
+        assert!(next_shown(&mut events).await.is_empty());
         assert_eq!(next_shown(&mut events).await, ["second account's"]);
         host.stop_background_workers().await.unwrap();
     }
@@ -860,6 +863,7 @@ async fn the_workers_follow_another_process_that_only_signs_in() {
         .unwrap();
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
+    assert!(next_shown(&mut events).await.is_empty());
     next_event(&mut events, "recheckAccountToken").await;
     tokio::time::resume();
 

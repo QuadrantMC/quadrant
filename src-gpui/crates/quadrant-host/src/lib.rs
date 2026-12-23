@@ -1238,7 +1238,7 @@ impl QuadrantHost {
         if let Some(running) = running {
             running.end().await;
         }
-        self.forget_notification_cursor();
+        self.forget_notifications();
         was_running
     }
 
@@ -1558,7 +1558,7 @@ impl QuadrantHost {
             }
             log::info!("The session has ended");
             *notifications.lock().await = NotificationRuntimeState::default();
-            self.forget_notification_cursor();
+            self.forget_notifications();
             self.inner
                 .event_sink
                 .emit("recheckAccountToken", Value::Null);
@@ -2005,13 +2005,16 @@ impl QuadrantHost {
         })
     }
 
-    /// Forgets how far the last account's notifications were read, so the next
-    /// one gets all of its own. Signing in does it again, so a failure is no
-    /// reason to fail a sign-out.
-    fn forget_notification_cursor(&self) {
+    /// Takes the last account's notifications off the screen and forgets how far
+    /// they were read, so the next one gets all of its own. Signing in does it
+    /// again, so a failure is no reason to fail a sign-out.
+    fn forget_notifications(&self) {
         if let Err(error) = self.persist_notification_cursor(&NotificationCursor::default()) {
             log::warn!("Failed to forget the notification cursor: {error:#}");
         }
+        self.inner
+            .event_sink
+            .emit("refreshNotifications", Value::Array(Vec::new()));
     }
 
     fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
