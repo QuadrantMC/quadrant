@@ -2,8 +2,9 @@
 
 /**
  * Settings a user edits that the cloud settings sync carries to other
- * devices. Mirrors `SYNCED_KEYS` in quadrant-core, minus `lastPage` and
- * `lastPageName`: those track navigation, which is no edit worth pushing.
+ * devices. Mirrors the settings declared as `synced` in quadrant-core, without
+ * `lastPage` and `lastPageName`: those track navigation, which is no edit worth
+ * pushing.
  */
 const USER_SYNCED_SETTINGS: ReadonlySet<string> = new Set([
   "collectUserData",

@@ -6,8 +6,8 @@ use std::{rc::Rc, time::Instant};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px, rems,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Disableable as _, Icon, h_flex,
@@ -16,16 +16,18 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
+    events::{HostEvent, ModStage},
     install_target::{InstallChoices, install_target},
     mc_mod::{MinecraftVersion, Mod, ModType, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
+    settings::{self, Setting, Values},
 };
 use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModProgress, ModStage, watch_mod_progress},
+    events::HostEvents,
     i18n::{compact_count, describe, t, t_with},
     loadable::Loadable,
     motion::{self, CardEntrance, HeroFrame},
@@ -96,23 +98,15 @@ impl InstallRequest {
     }
 }
 
-const LAST_VERSION: &str = "lastUsedVersion";
-const LAST_LOADER: &str = "lastUsedAPI";
-const LAST_MODPACK: &str = "lastUsedModpack";
-
 /// The choices saved by the last install or search.
 fn last_used(host: &QuadrantHost) -> InstallChoices {
-    let read = |key: &str| {
-        host.get_config_value(key)
-            .ok()
-            .flatten()
-            .and_then(|value| value.as_str().map(str::to_string))
-            .filter(|value| !value.is_empty())
-    };
+    let values = host.config_values().unwrap_or_default();
+    let read =
+        |setting: &Setting<Option<String>>| setting.read(&values).filter(|value| !value.is_empty());
     InstallChoices {
-        modpack: read(LAST_MODPACK),
-        version: read(LAST_VERSION),
-        loader: read(LAST_LOADER).map(ModLoader::from),
+        modpack: read(&settings::LAST_USED_MODPACK),
+        version: read(&settings::LAST_USED_VERSION),
+        loader: read(&settings::LAST_USED_LOADER).map(ModLoader::from),
     }
 }
 
@@ -127,35 +121,33 @@ pub enum LastUsed<'a> {
 
 impl LastUsed<'_> {
     /// What to save. No choice is an empty string.
-    fn entries(self) -> Vec<(&'static str, String)> {
-        match self {
-            Self::Pack(modpack) => vec![
-                (LAST_MODPACK, modpack.name.clone()),
-                (LAST_VERSION, modpack.version.clone()),
-                (LAST_LOADER, modpack.mod_loader.to_string()),
-            ],
-            Self::Version(version) => {
-                vec![(LAST_VERSION, version.unwrap_or_default().to_string())]
-            }
+    fn values(self) -> Values {
+        let (modpack, version, loader) = match self {
+            Self::Pack(pack) => (
+                Some(pack.name.clone()),
+                Some(pack.version.clone()),
+                Some(pack.mod_loader.to_string()),
+            ),
+            Self::Version(version) => (None, Some(version.unwrap_or_default().to_string()), None),
             Self::Loader(loader) => {
                 let loader = loader.map(|loader| loader.to_string());
-                vec![(LAST_LOADER, loader.unwrap_or_default())]
+                (None, None, Some(loader.unwrap_or_default()))
             }
-        }
+        };
+        let mut values = Values::new();
+        settings::LAST_USED_MODPACK.write(&mut values, modpack);
+        settings::LAST_USED_VERSION.write(&mut values, version);
+        settings::LAST_USED_LOADER.write(&mut values, loader);
+        values
     }
 }
 
 pub fn remember(cx: &App, used: LastUsed) {
-    let entries = used.entries();
+    let used = used.values();
     Backend::global(cx).run_logged(
         cx,
         "save the last install choices",
-        move |host| async move {
-            for (key, value) in entries {
-                host.set_config_value(key, value.into())?;
-            }
-            Ok(())
-        },
+        move |host| async move { host.change_settings(|values| values.extend(used)) },
     );
 }
 
@@ -272,7 +264,6 @@ pub struct ModInstallView {
     /// frame.
     entrance: CardEntrance,
     card_frame: Option<(Pixels, f32)>,
-    _progress: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -352,14 +343,19 @@ impl ModInstallView {
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
+            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+                if let HostEvent::ModProgress(install) = event
+                    && install.mod_id == this.item.id
+                {
+                    let percent = install.progress.percent().into();
+                    match install.stage {
+                        ModStage::Download => this.download_progress = percent,
+                        ModStage::Install => this.install_progress = percent,
+                    }
+                    cx.notify();
+                }
+            }),
         ];
-        let id = item.id.clone();
-        let progress = watch_mod_progress(cx, move |this: &mut Self, progress, cx| {
-            if progress.mod_id == id {
-                this.record(progress);
-                cx.notify();
-            }
-        });
         let mut view = Self {
             item,
             explicit_target,
@@ -381,7 +377,6 @@ impl ModInstallView {
             }),
             entrance: CardEntrance::Rest,
             card_frame: None,
-            _progress: progress,
             _subscriptions: subscriptions,
         };
         view.load_setup(window, cx);
@@ -429,13 +424,6 @@ impl ModInstallView {
                 cx.notify();
             }
             _ => cx.emit(InstallViewEvent::Close),
-        }
-    }
-
-    fn record(&mut self, progress: ModProgress) {
-        match progress.stage {
-            ModStage::Download => self.download_progress = progress.percent,
-            ModStage::Install => self.install_progress = progress.percent,
         }
     }
 
@@ -1162,9 +1150,8 @@ mod tests {
         let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
         let host = crate::startup::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
         let after = |used: LastUsed| {
-            for (key, value) in used.entries() {
-                host.set_config_value(key, value.into()).unwrap();
-            }
+            host.change_settings(|values| values.extend(used.values()))
+                .unwrap();
             last_used(&host)
         };
         let mut saved = InstallChoices {

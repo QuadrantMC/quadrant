@@ -271,6 +271,7 @@
   "reviewInstallAnyway": "Все одно встановити",
   "modpackSyncNeedsReview": "Оновлення {{name}} потребує вашої перевірки",
   "modpackSyncUnverified": "{{name}} оновлено, але Quadrant не зміг перевірити файлів: {{amount}}.",
+  "modpackPushFailed": "Quadrant не зміг синхронізувати зміни в {{name}}. Їх буде надіслано разом із наступною зміною.",
   "modpackUnreadable": "Quadrant не може прочитати modConfigV2.json цього модпака ({{error}}). Виправте або видаліть його, перш ніж змінювати чи синхронізувати цей модпак.",
   "searchModsInModpack": "Шукати моди в цьому модпаку…",
   "clearSearch": "Очистити пошук",

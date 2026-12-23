@@ -1,9 +1,9 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Once,
+        Arc, Mutex, MutexGuard, Once, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -29,18 +29,17 @@ use quadrant_core::{
         id::{Notification, NotificationCursor, NotificationWsFrame},
         mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
         notice::{Body, Notice},
-        quadrant_settings_sync::{SYNCED_KEYS, SettingsPull},
+        quadrant_settings_sync::SettingsPull,
         quadrant_share::QuadrantShareSubmissionResponse,
         quadrant_sync::{CloudLink, SyncedModpack},
     },
-    config::{ensure_default_app_config, get_mc_folder},
     content::{
         ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID, content_location,
         content_location_header, copy_content_files, delete_content_files, parse_location_id,
         prism_location_id,
     },
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
-    events::BackendEvent,
+    events::{HostEvent, ModpackSyncWarning},
     game_dir::GameDir,
     mc_mod::{
         IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, get_user_agent,
@@ -56,9 +55,9 @@ use quadrant_core::{
     pack_dir::PackDir,
     ports::{EventSink, SecretStore, SettingsStore},
     prism::{self, PrismInstance, PrismSyncPlan},
+    settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
     sync::{Mutex as AsyncMutex, broadcast},
@@ -77,12 +76,13 @@ pub use quadrant_core::error::{ErrorCode, user_facing};
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
 
-const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 /// A new value for each sign-in, for the other Quadrant processes that share
 /// this folder. The tokens can't tell them, since a refresh replaces those too.
-const LAST_LOGIN_KEY: &str = "lastLogin";
-const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
-const NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY: &str = "notificationCursorNotificationId";
+const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
+const CURSOR_CREATED_AT: Setting<Option<String>> =
+    Setting::new("notificationCursorCreatedAt", || None);
+const CURSOR_NOTIFICATION_ID: Setting<Option<String>> =
+    Setting::new("notificationCursorNotificationId", || None);
 const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
 /// How often the background worker checks whether the access token is there and
 /// due for a proactive refresh. Refresh timing is governed by the stored
@@ -95,8 +95,6 @@ const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The API pings every 30 seconds, so this much silence means the connection
 /// is gone even though no error reached the socket.
 const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
-const REFRESH_SYNCED_MODPACKS_EVENT: &str = "refreshSyncedModpacks";
-const MODPACK_SYNC_WARNING_EVENT: &str = "modpackSyncWarning";
 const MODPACK_SYNC_NOTIFICATION_TYPE: &str = "modpack_sync";
 const MODPACK_MEMBERSHIP_NOTIFICATION_TYPE: &str = "modpack_membership";
 static LOGGER_INIT: Once = Once::new();
@@ -142,12 +140,6 @@ impl QuadrantHostOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct HostEventEnvelope {
-    pub event: String,
-    pub payload: Value,
-}
-
 #[derive(Clone)]
 pub struct QuadrantHost {
     inner: Arc<QuadrantHostInner>,
@@ -157,7 +149,7 @@ struct QuadrantHostInner {
     options: QuadrantHostOptions,
     config_store: JsonFileStore,
     account: AccountClient<KeyringSecretStore>,
-    event_sink: HostEventBridge,
+    events: Events,
     /// Names this process to the API, which doesn't notify it of its own pushes.
     connection_id: String,
     /// Set from [`QuadrantHost::start_background_workers`] until they stop.
@@ -167,6 +159,8 @@ struct QuadrantHostInner {
     /// Up to which of those changes each modpack's last automatic push went.
     /// Locked for the whole push, so there is only ever one.
     pushed_changes: AsyncMutex<HashMap<String, u64>>,
+    /// The modpacks whose failed push was reported and that weren't pushed since.
+    reported_unpushed: Mutex<HashSet<String>>,
 }
 
 /// The background work for whoever is signed in and the notifications it has
@@ -204,7 +198,7 @@ struct JsonFileStore {
 /// The values as last read or written, with the file's stamp at that time.
 #[derive(Default)]
 struct CachedValues {
-    values: HashMap<String, Value>,
+    values: Values,
     stamp: Option<FileStamp>,
 }
 
@@ -227,7 +221,7 @@ impl JsonFileStore {
         Ok(store)
     }
 
-    fn lock_cached(&self) -> Result<std::sync::MutexGuard<'_, CachedValues>> {
+    fn lock_cached(&self) -> Result<MutexGuard<'_, CachedValues>> {
         self.cached
             .lock()
             .map_err(|_| anyhow::Error::from(quadrant_core::error::ErrorCode::Busy))
@@ -236,7 +230,7 @@ impl JsonFileStore {
     /// The values on disk. A file that does not parse (a bad hand edit) is
     /// moved aside to `<name>.corrupt-<unix ms>` and the store starts empty, so
     /// the host fills in defaults instead of failing to start.
-    fn load_or_set_aside(&self) -> Result<HashMap<String, Value>> {
+    fn load_or_set_aside(&self) -> Result<Values> {
         let error = match Self::read_values_from_disk(&self.path) {
             Ok(values) => return Ok(values),
             Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => error,
@@ -266,19 +260,18 @@ impl JsonFileStore {
             "{error:#}. Moved it to {} and started from the defaults",
             backup.display()
         );
-        Ok(HashMap::new())
+        Ok(Values::new())
     }
 
-    fn read_values_from_disk(path: &Path) -> Result<HashMap<String, Value>> {
+    fn read_values_from_disk(path: &Path) -> Result<Values> {
         let raw = match fs::read_to_string(path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(HashMap::new());
+                return Ok(Values::new());
             }
             Err(error) => return Err(error.into()),
         };
-        serde_json::from_str::<HashMap<String, Value>>(&raw)
-            .with_context(|| format!("failed to parse {}", path.display()))
+        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
     }
 
     /// Held around every reload-modify-persist, so a write from another
@@ -323,29 +316,6 @@ impl JsonFileStore {
         }
         self.reload(cached)
     }
-
-    fn edit(&self, change: impl FnOnce(&mut HashMap<String, Value>)) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        change(&mut cached.values);
-        self.persist(&mut cached)
-    }
-
-    fn delete_key(&self, key: &str) -> Result<()> {
-        self.edit(|values| {
-            values.remove(key);
-        })
-    }
-
-    fn persist(&self, cached: &mut CachedValues) -> Result<()> {
-        quadrant_core::modpacks::write_file_atomically(
-            &self.path,
-            serde_json::to_vec_pretty(&Value::Object(cached.values.clone().into_iter().collect()))?,
-        )?;
-        cached.stamp = Some(self.stamp()?);
-        Ok(())
-    }
 }
 
 impl SettingsStore for JsonFileStore {
@@ -355,30 +325,28 @@ impl SettingsStore for JsonFileStore {
         Ok(cached.values.get(key).cloned())
     }
 
-    fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        self.edit(|values| {
-            values.insert(key.to_string(), value);
-        })
-    }
-
-    fn entries(&self) -> Result<Vec<(String, Value)>> {
+    fn entries(&self) -> Result<Values> {
         let mut cached = self.lock_cached()?;
         self.refresh(&mut cached)?;
-        Ok(cached
-            .values
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect())
+        Ok(cached.values.clone())
     }
-}
 
-/// Marks the settings as just edited, if `key` is a synced one. The page
-/// someone is on is synced too, but moving between pages is no edit, and
-/// counting it as one would push this machine's settings over another's.
-fn move_settings_clock(values: &mut HashMap<String, Value>, key: &str) {
-    if SYNCED_KEYS.contains(&key) && !matches!(key, "lastPage" | "lastPageName") {
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        values.insert(LAST_SETTINGS_UPDATED_KEY.to_string(), Value::String(now));
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        let mut cached = self.lock_cached()?;
+        let _lock = self.lock_file()?;
+        self.reload(&mut cached)?;
+        let mut values = cached.values.clone();
+        change(&mut values);
+        if values == cached.values {
+            return Ok(());
+        }
+        quadrant_core::modpacks::write_file_atomically(
+            &self.path,
+            serde_json::to_vec_pretty(&values)?,
+        )?;
+        cached.values = values;
+        cached.stamp = Some(self.stamp()?);
+        Ok(())
     }
 }
 
@@ -419,9 +387,7 @@ fn ensure_initialized<E: std::fmt::Display>(
     ready: &Mutex<bool>,
     init: impl FnOnce() -> std::result::Result<(), E>,
 ) -> Result<()> {
-    let mut ready = ready
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ready = ready.lock().unwrap_or_else(PoisonError::into_inner);
     if !*ready {
         init().map_err(|error| anyhow!("failed to initialize keyring store: {error}"))?;
         *ready = true;
@@ -464,65 +430,20 @@ fn map_keyring_secret_result(
     }
 }
 
+/// Hands every event to whoever listens at the moment.
 #[derive(Clone)]
-struct HostEventBridge {
-    sender: broadcast::Sender<HostEventEnvelope>,
-}
+struct Events(broadcast::Sender<HostEvent>);
 
-impl HostEventBridge {
+impl Events {
     fn new() -> Self {
-        let (sender, _) = broadcast::channel(256);
-        Self { sender }
-    }
-
-    fn subscribe(&self) -> broadcast::Receiver<HostEventEnvelope> {
-        self.sender.subscribe()
-    }
-
-    fn emit(&self, event: &str, payload: impl Serialize) {
-        match serde_json::to_value(payload) {
-            Ok(payload) => {
-                let _ = self.sender.send(HostEventEnvelope {
-                    event: event.to_string(),
-                    payload,
-                });
-            }
-            Err(error) => log::error!("Failed to send the event {event}: {error}"),
-        }
+        Self(broadcast::Sender::new(256))
     }
 }
 
-impl EventSink for HostEventBridge {
-    fn publish(&self, event: BackendEvent) {
-        match event {
-            BackendEvent::ModDownloadProgress(payload) => self.emit("modDownloadProgress", payload),
-            BackendEvent::ModInstallProgress(payload) => self.emit("modInstallProgress", payload),
-            BackendEvent::ModpackDownloadProgress(payload) => {
-                self.emit("modpackDownloadProgress", payload)
-            }
-            BackendEvent::QuadrantExportProgress(payload) => {
-                self.emit("quadrantExportProgress", payload)
-            }
-            BackendEvent::ConfigChanged(key) => self.emit("configChanged", key),
-            BackendEvent::ModpackSyncWarning {
-                modpack_id,
-                name,
-                applied,
-                online_mods,
-                unverified_mods,
-                uploaded_mods,
-            } => self.emit(
-                MODPACK_SYNC_WARNING_EVENT,
-                serde_json::json!({
-                    "modpackId": modpack_id,
-                    "name": name,
-                    "applied": applied,
-                    "onlineMods": online_mods,
-                    "unverifiedMods": unverified_mods,
-                    "uploadedMods": uploaded_mods,
-                }),
-            ),
-        }
+impl EventSink for Events {
+    fn publish(&self, event: HostEvent) {
+        // It fails only while nobody listens.
+        let _ = self.0.send(event);
     }
 }
 
@@ -535,12 +456,15 @@ impl QuadrantHost {
         quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = JsonFileStore::new(options.data_dir.join(&options.config_store_name))?;
-        ensure_default_app_config(&config_store)?;
+        settings::initialize(&config_store)?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 
         if let Some(mc_folder) = &options.mc_folder {
-            config_store.set_string("mcFolder", mc_folder.to_string_lossy().to_string())?;
+            config_store.set(
+                &settings::MC_FOLDER,
+                mc_folder.to_string_lossy().to_string(),
+            )?;
         }
 
         Ok(Self {
@@ -556,11 +480,12 @@ impl QuadrantHost {
                         api_key: options.quadrant_api_key.clone(),
                     },
                 ),
-                event_sink: HostEventBridge::new(),
+                events: Events::new(),
                 connection_id: Uuid::now_v7().to_string(),
                 session: AsyncMutex::default(),
                 modpack_changes: AtomicU64::new(0),
                 pushed_changes: AsyncMutex::default(),
+                reported_unpushed: Mutex::default(),
                 config_store,
                 options,
             }),
@@ -578,8 +503,17 @@ impl QuadrantHost {
         &self.inner.account
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEventEnvelope> {
-        self.inner.event_sink.subscribe()
+    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
+        self.inner.events.0.subscribe()
+    }
+
+    fn publish(&self, event: HostEvent) {
+        self.inner.events.publish(event);
+    }
+
+    /// Tells the frontends to list one cloud modpack again, or all of them.
+    fn synced_modpacks_changed(&self, modpack_id: Option<String>) {
+        self.publish(HostEvent::SyncedModpacksChanged { modpack_id });
     }
 
     /// Starts watching notifications and keeping the settings synced and the
@@ -601,38 +535,53 @@ impl QuadrantHost {
         Ok(())
     }
 
+    /// What a declared setting is, which is its default while it is unset.
+    pub fn setting<T: SettingValue>(&self, setting: &Setting<T>) -> Result<T> {
+        self.inner.config_store.get(setting)
+    }
+
+    /// Every stored value, to read several settings as they are together.
+    pub fn config_values(&self) -> Result<Values> {
+        self.inner.config_store.entries()
+    }
+
+    /// Changes the settings for the person using Quadrant, in one write. If
+    /// that edits a synced setting, the settings clock moves too, so settings
+    /// sync takes the local copy as the newest. What Quadrant stores by itself,
+    /// such as defaults or a pulled cloud copy, goes through the store and
+    /// leaves the clock alone.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        self.inner.config_store.edit(|values| {
+            let before = values.clone();
+            change(values);
+            if settings::is_edit(&before, values) {
+                let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                settings::LAST_SETTINGS_UPDATED.write(values, now);
+            }
+        })
+    }
+
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
         self.inner.config_store.get_value(key)
     }
 
-    /// Stores a config value for the person using Quadrant. Editing a synced
-    /// setting also moves the settings clock, so settings sync takes the local
-    /// copy as the newest. What Quadrant stores by itself, such as defaults or
-    /// a pulled cloud copy, goes through the store and leaves the clock alone.
+    /// [`Self::change_settings`] for one key, declared or not.
     pub fn set_config_value(&self, key: &str, value: Value) -> Result<()> {
-        self.inner.config_store.edit(|values| {
+        self.change_settings(|values| {
             values.insert(key.to_string(), value);
-            move_settings_clock(values, key);
         })
     }
 
     /// Drops a config key entirely, so a later read falls back to the default
-    /// rather than seeing a stored `null`. Moves the settings clock as
-    /// [`Self::set_config_value`] does.
+    /// rather than seeing a stored `null`.
     pub fn remove_config_value(&self, key: &str) -> Result<()> {
-        self.inner.config_store.edit(|values| {
+        self.change_settings(|values| {
             values.remove(key);
-            move_settings_clock(values, key);
         })
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
-        self.inner
-            .config_store
-            .get_string("mcFolder")?
-            .map(PathBuf::from)
-            .or_else(|| get_mc_folder().ok().flatten())
-            .ok_or_else(|| anyhow::Error::from(quadrant_core::error::ErrorCode::NoMinecraftFolder))
+        Ok(self.setting(&settings::MC_FOLDER)?.into())
     }
 
     pub fn get_modpacks_folder(&self) -> Result<PathBuf> {
@@ -652,26 +601,11 @@ impl QuadrantHost {
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
-        let keep_alive_days = self
-            .inner
-            .config_store
-            .get_i64("cacheKeepAlive")?
-            .unwrap_or(quadrant_core::config::default_app_config().cache_keep_alive);
-        quadrant_core::mc_mod::cache::init_cache(keep_alive_days).await
+        quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
     pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
         apply_modpack(&self.get_minecraft_folder()?, &name)
-    }
-
-    /// Whether the user wants Prism Launcher support, which is on unless they
-    /// turned it off.
-    pub fn prism_launcher_enabled(&self) -> Result<bool> {
-        Ok(self
-            .inner
-            .config_store
-            .get_bool("prismLauncher")?
-            .unwrap_or(true))
     }
 
     /// Resolves the Prism instances folder whatever the setting says, for
@@ -680,9 +614,7 @@ impl QuadrantHost {
     /// pointing at a folder that is not there.
     fn prism_instances_dir_for_maintenance(&self) -> Result<Option<PathBuf>> {
         let override_dir = self
-            .inner
-            .config_store
-            .get_string("prismLauncherFolder")?
+            .setting(&settings::PRISM_LAUNCHER_FOLDER)?
             .filter(|folder| !folder.trim().is_empty())
             .map(PathBuf::from);
         Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
@@ -692,7 +624,7 @@ impl QuadrantHost {
     /// feature is off or Prism is not installed where Quadrant can see it. The
     /// single gate every read-only Prism path goes through.
     fn prism_instances_dir(&self) -> Result<Option<PathBuf>> {
-        if !self.prism_launcher_enabled()? {
+        if !self.setting(&settings::PRISM_LAUNCHER)? {
             return Ok(None);
         }
         self.prism_instances_dir_for_maintenance()
@@ -701,7 +633,7 @@ impl QuadrantHost {
     /// The Prism instances folder for callers that act on one instance, which
     /// have to tell a disabled feature apart from a missing Prism install.
     fn require_prism_instances_dir(&self) -> Result<PathBuf> {
-        if !self.prism_launcher_enabled()? {
+        if !self.setting(&settings::PRISM_LAUNCHER)? {
             return Err(anyhow::Error::from(ErrorCode::Forbidden));
         }
         self.prism_instances_dir_for_maintenance()?
@@ -948,7 +880,7 @@ impl QuadrantHost {
             &self.get_minecraft_folder()?,
             mod_config,
             &self.inner.config_store,
-            &self.inner.event_sink,
+            &self.inner.events,
         )
         .await
     }
@@ -964,7 +896,7 @@ impl QuadrantHost {
             mod_config,
             link,
             &self.inner.config_store,
-            &self.inner.event_sink,
+            &self.inner.events,
         )
         .await
     }
@@ -986,7 +918,7 @@ impl QuadrantHost {
 
     pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
         let mc_folder = self.get_minecraft_folder()?;
-        let event_sink = self.inner.event_sink.clone();
+        let event_sink = self.inner.events.clone();
         tokio::task::spawn_blocking(move || {
             export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
         })
@@ -1019,11 +951,7 @@ impl QuadrantHost {
             .iter()
             .flat_map(|manifest| &manifest.mods)
             .find(|mod_| mod_.id == mod_to_update.id);
-        let show_unupgradeable_mods = self
-            .inner
-            .config_store
-            .get_bool("showUnupgradeableMods")?
-            .unwrap_or(false);
+        let show_unupgradeable_mods = self.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
 
         check_mod_updates(
             mod_to_update,
@@ -1051,7 +979,7 @@ impl QuadrantHost {
         install_mod(
             &install_roots,
             &self.inner.config_store,
-            &self.inner.event_sink,
+            &self.inner.events,
             id,
             minecraft_version,
             mod_loader,
@@ -1078,7 +1006,7 @@ impl QuadrantHost {
         let install_roots = self.install_roots(mod_type, modpack.as_deref(), None)?;
         install_remote_file(
             &install_roots,
-            &self.inner.event_sink,
+            &self.inner.events,
             file,
             mod_type,
             modpack.clone(),
@@ -1093,21 +1021,11 @@ impl QuadrantHost {
     }
 
     pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
-        let curseforge_enabled = self
-            .inner
-            .config_store
-            .get_bool("curseforge")?
-            .unwrap_or(false);
-        let modrinth_enabled = self
-            .inner
-            .config_store
-            .get_bool("modrinth")?
-            .unwrap_or(false);
         identify_modpack(
             &self.get_minecraft_folder()?,
             modpack,
-            curseforge_enabled,
-            modrinth_enabled,
+            self.setting(&settings::CURSEFORGE)?,
+            self.setting(&settings::MODRINTH)?,
         )
         .await
     }
@@ -1147,7 +1065,7 @@ impl QuadrantHost {
             .log_in(&code, &redirect_uri, code_verifier.as_deref())
             .await?;
         let login = Uuid::now_v7().to_string();
-        if let Err(error) = self.inner.config_store.set_string(LAST_LOGIN_KEY, login) {
+        if let Err(error) = self.inner.config_store.set(&LAST_LOGIN, Some(login)) {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         // This may be another account than the last one.
@@ -1156,9 +1074,7 @@ impl QuadrantHost {
             *session = Some(Session::start(self.clone()));
         }
         drop(session);
-        self.inner
-            .event_sink
-            .emit("recheckAccountToken", Value::Null);
+        self.publish(HostEvent::AccountChanged);
         Ok(())
     }
 
@@ -1169,9 +1085,7 @@ impl QuadrantHost {
             .mark_notification_read_and_snapshot(&notification_id)
             .await
         {
-            self.inner
-                .event_sink
-                .emit("refreshNotifications", notifications);
+            self.publish(HostEvent::NotificationsChanged(notifications));
         }
 
         Ok(())
@@ -1204,6 +1118,7 @@ impl QuadrantHost {
             .account()
             .sync_modpack(&modpack, overwrite, &self.inner.connection_id)
             .await?;
+        self.reported_unpushed().remove(&modpack.name);
 
         self.persist_sync_metadata(
             &modpack.name,
@@ -1211,12 +1126,7 @@ impl QuadrantHost {
             submission.modpack_id.as_deref(),
         )?;
 
-        // An empty id tells the renderer to refresh the whole list, since there
-        // is no single pack to refresh.
-        self.inner.event_sink.emit(
-            REFRESH_SYNCED_MODPACKS_EVENT,
-            submission.modpack_id.unwrap_or_default(),
-        );
+        self.synced_modpacks_changed(submission.modpack_id);
         Ok(())
     }
 
@@ -1251,9 +1161,7 @@ impl QuadrantHost {
             .account()
             .share_modpack_raw(&self.inner.config_store, &mod_config)
             .await?;
-        self.inner
-            .event_sink
-            .emit("quadrantShareSubmission", &response);
+        self.publish(HostEvent::ModpackShared(response.clone()));
         if let Err(error) = self.send_telemetry().await {
             log::warn!("Share succeeded but follow-up telemetry failed: {error}");
         }
@@ -1263,12 +1171,11 @@ impl QuadrantHost {
     /// The pack's unknown jars, with what blocks their upload and the provider
     /// projects that publish them.
     pub async fn list_unknown_mods(&self, modpack: String) -> Result<UnknownModFiles> {
-        let config = &self.inner.config_store;
         list_unknown_mods(
             &self.get_minecraft_folder()?,
             &modpack,
-            config.get_bool("curseforge")?.unwrap_or(false),
-            config.get_bool("modrinth")?.unwrap_or(false),
+            self.setting(&settings::CURSEFORGE)?,
+            self.setting(&settings::MODRINTH)?,
         )
         .await
     }
@@ -1301,7 +1208,7 @@ impl QuadrantHost {
 
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {
         self.account()
-            .get_quadrant_settings(&self.inner.config_store, &self.inner.event_sink)
+            .get_quadrant_settings(&self.inner.config_store, &self.inner.events)
             .await
     }
 
@@ -1342,8 +1249,9 @@ impl QuadrantHost {
 
     /// Pushes a modpack that was just changed here, if it is a synced one and
     /// `autoQuadrantSync` is on. The change is on disk by now and stands
-    /// whatever happens to the push, so a failure is only logged. Only a push
-    /// the user asks for may put a modpack in the cloud that isn't there.
+    /// whatever happens to the push, so a failure is an event and not an error.
+    /// Only a push the user asks for may put a modpack in the cloud that isn't
+    /// there.
     ///
     /// A push carries the whole modpack. Changes made while one is running
     /// wait for it, and the next push then takes all of them.
@@ -1363,18 +1271,28 @@ impl QuadrantHost {
             Err(error) if is_modpack_missing(&error) => {
                 log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
             }
-            Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
-            Ok(()) => {}
+            Err(error) => {
+                log::error!("Failed to sync \"{modpack_name}\": {error:#}");
+                let modpack = modpack_name.to_string();
+                if self.reported_unpushed().insert(modpack.clone()) {
+                    self.publish(HostEvent::ModpackPushFailed { modpack });
+                }
+            }
+            Ok(()) => {
+                self.reported_unpushed().remove(modpack_name);
+            }
         }
     }
 
+    fn reported_unpushed(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.inner
+            .reported_unpushed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
-        if !self
-            .inner
-            .config_store
-            .get_bool("autoQuadrantSync")?
-            .unwrap_or(false)
-        {
+        if !self.setting(&settings::AUTO_QUADRANT_SYNC)? {
             return Ok(());
         }
         let synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
@@ -1404,9 +1322,7 @@ impl QuadrantHost {
             // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {
                 log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
-                self.inner
-                    .event_sink
-                    .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+                self.synced_modpacks_changed(Some(modpack_id));
                 Ok(())
             }
             result => result,
@@ -1449,9 +1365,7 @@ impl QuadrantHost {
             log::info!("The session has ended");
             *notifications.lock().await = NotificationRuntimeState::default();
             self.forget_notifications();
-            self.inner
-                .event_sink
-                .emit("recheckAccountToken", Value::Null);
+            self.publish(HostEvent::AccountChanged);
         }
     }
 
@@ -1501,7 +1415,7 @@ impl QuadrantHost {
             tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
         let mut failures = 0;
         let mut ticks_to_skip = 0;
-        let last_login = || self.inner.config_store.get_string(LAST_LOGIN_KEY).ok();
+        let last_login = || self.setting(&LAST_LOGIN).ok();
         let login = last_login();
         loop {
             interval.tick().await;
@@ -1533,9 +1447,7 @@ impl QuadrantHost {
             return Ok(());
         }
         self.account().refresh().await?;
-        self.inner
-            .event_sink
-            .emit("recheckAccountToken", Value::Null);
+        self.publish(HostEvent::AccountChanged);
         Ok(())
     }
 
@@ -1565,15 +1477,11 @@ impl QuadrantHost {
         self.persist_notification_cursor(&next_cursor)?;
 
         if let Some(notifications) = merge_outcome.notifications_for_ui {
-            self.inner
-                .event_sink
-                .emit("refreshNotifications", notifications);
+            self.publish(HostEvent::NotificationsChanged(notifications));
         }
 
         for modpack_id in merge_outcome.membership_modpack_ids {
-            self.inner
-                .event_sink
-                .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+            self.synced_modpacks_changed(Some(modpack_id));
         }
 
         for notification in merge_outcome.modpack_sync_notifications {
@@ -1657,9 +1565,7 @@ impl QuadrantHost {
                 };
 
                 if let Some(notifications) = notifications_to_emit {
-                    self.inner
-                        .event_sink
-                        .emit("refreshNotifications", notifications);
+                    self.publish(HostEvent::NotificationsChanged(notifications));
                 }
 
                 if is_modpack_sync_notification(&notification) {
@@ -1671,11 +1577,9 @@ impl QuadrantHost {
                 }
 
                 if is_modpack_membership_notification(&notification)
-                    && let Some(modpack_id) = notification.resource_id.as_deref()
+                    && let Some(modpack_id) = notification.resource_id
                 {
-                    self.inner
-                        .event_sink
-                        .emit(REFRESH_SYNCED_MODPACKS_EVENT, modpack_id);
+                    self.synced_modpacks_changed(Some(modpack_id));
                 }
             }
             NotificationWsFrame::ReplayComplete { truncated, .. } => {
@@ -1736,14 +1640,18 @@ impl QuadrantHost {
     }
 
     async fn handle_modpack_sync_notification(&self, notification: &Notification) -> Result<()> {
+        let applied = self.apply_synced_update(notification).await;
+        // The cloud copy is newer whatever became of the update here, and the
+        // list of cloud packs is where the user can install it.
+        self.synced_modpacks_changed(notification.resource_id.clone());
+        applied
+    }
+
+    async fn apply_synced_update(&self, notification: &Notification) -> Result<()> {
         let synced_modpack = self
             .resolve_synced_modpack_from_notification(notification)
             .await?;
-        let auto_quadrant_sync = self
-            .inner
-            .config_store
-            .get_bool("autoQuadrantSync")?
-            .unwrap_or(false);
+        let auto_quadrant_sync = self.setting(&settings::AUTO_QUADRANT_SYNC)?;
 
         if auto_quadrant_sync
             && let Some(local_modpack) =
@@ -1752,10 +1660,6 @@ impl QuadrantHost {
             self.maybe_apply_remote_modpack_update(&local_modpack, &synced_modpack)
                 .await?;
         }
-
-        self.inner
-            .event_sink
-            .emit(REFRESH_SYNCED_MODPACKS_EVENT, synced_modpack.modpack_id);
         Ok(())
     }
 
@@ -1828,38 +1732,33 @@ impl QuadrantHost {
                     .map(|mod_| mod_.display_name().to_string())
                     .collect()
             };
-            BackendEvent::ModpackSyncWarning {
+            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
                 modpack_id: synced_modpack.modpack_id.clone(),
                 name: local_modpack.name.clone(),
                 applied,
                 online_mods: names(&review.online),
                 unverified_mods: names(&review.unverified),
                 uploaded_mods: names(&review.uploaded_by_others),
-            }
+            })
         };
         if !review.online.is_empty() || !review.uploaded_by_others.is_empty() {
             log::warn!(
                 "Held back a synced update of \"{}\": it adds or changes Online or uploaded mods",
                 local_modpack.name
             );
-            self.inner.event_sink.publish(warning(false));
+            self.publish(warning(false));
             return Ok(());
         }
 
         self.install_synced_modpack(remote, &link).await?;
         if !review.unverified.is_empty() {
-            self.inner.event_sink.publish(warning(true));
+            self.publish(warning(true));
         }
         Ok(())
     }
 
     async fn sync_remote_settings(&self) -> Result<()> {
-        if !self
-            .inner
-            .config_store
-            .get_bool("syncSettings")?
-            .unwrap_or(false)
-        {
+        if !self.setting(&settings::SYNC_SETTINGS)? {
             return Ok(());
         }
 
@@ -1882,15 +1781,10 @@ impl QuadrantHost {
     }
 
     fn load_notification_cursor(&self) -> Result<NotificationCursor> {
+        let values = self.inner.config_store.entries()?;
         Ok(NotificationCursor {
-            created_at: self
-                .inner
-                .config_store
-                .get_string(NOTIFICATION_CURSOR_CREATED_AT_KEY)?,
-            notification_id: self
-                .inner
-                .config_store
-                .get_string(NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY)?,
+            created_at: CURSOR_CREATED_AT.read(&values),
+            notification_id: CURSOR_NOTIFICATION_ID.read(&values),
         })
     }
 
@@ -1901,33 +1795,14 @@ impl QuadrantHost {
         if let Err(error) = self.persist_notification_cursor(&NotificationCursor::default()) {
             log::warn!("Failed to forget the notification cursor: {error:#}");
         }
-        self.inner
-            .event_sink
-            .emit("refreshNotifications", Value::Array(Vec::new()));
+        self.publish(HostEvent::NotificationsChanged(Vec::new()));
     }
 
     fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
-        match &cursor.created_at {
-            Some(created_at) => self
-                .inner
-                .config_store
-                .set_string(NOTIFICATION_CURSOR_CREATED_AT_KEY, created_at.clone())?,
-            None => self
-                .inner
-                .config_store
-                .delete_key(NOTIFICATION_CURSOR_CREATED_AT_KEY)?,
-        }
-        match &cursor.notification_id {
-            Some(notification_id) => self.inner.config_store.set_string(
-                NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY,
-                notification_id.clone(),
-            )?,
-            None => self
-                .inner
-                .config_store
-                .delete_key(NOTIFICATION_CURSOR_NOTIFICATION_ID_KEY)?,
-        }
-        Ok(())
+        self.inner.config_store.edit(|values| {
+            CURSOR_CREATED_AT.write(values, cursor.created_at.clone());
+            CURSOR_NOTIFICATION_ID.write(values, cursor.notification_id.clone());
+        })
     }
 }
 
@@ -2190,23 +2065,23 @@ async fn open_socket(request: Request) -> Result<NotificationSocket> {
 #[cfg(test)]
 mod tests {
     use super::{
-        HostEventBridge, HostEventEnvelope, JsonFileStore, Notification, NotificationCursor,
-        NotificationRuntimeState, QuadrantHost, QuadrantHostOptions, Uuid,
-        ensure_default_app_config, is_modpack_membership_notification,
+        JsonFileStore, Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
+        QuadrantHostOptions, Uuid, is_modpack_membership_notification,
         merge_notifications_and_collect_updates,
     };
     use quadrant_core::{
         account::KEYRING_SERVICE,
         account::quadrant_sync::SyncedModpack,
         content::{ContentLocation, ContentLocationKind, PACK_TYPES},
-        events::{BackendEvent, ModProgressPayload},
+        events::{HostEvent, ModpackSyncWarning},
         mc_mod::ModType,
         models::{
             InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
             modpack_path,
         },
-        ports::{EventSink, SettingsStore},
+        ports::SettingsStore,
         prism::PrismSyncPlan,
+        settings,
     };
     use serde_json::{Value, json};
     use std::{
@@ -2313,9 +2188,9 @@ mod tests {
     fn json_store_persists_updates() {
         let temp_dir = tempdir().unwrap();
         let store = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store.set(&settings::MODRINTH, false).unwrap();
         let reloaded = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
+        assert!(!reloaded.get(&settings::MODRINTH).unwrap());
     }
 
     #[test]
@@ -2342,9 +2217,9 @@ mod tests {
             assert_eq!(backups.len(), 1);
             assert_eq!(fs::read_to_string(&backups[0]).unwrap(), document);
 
-            store.set_bool("modrinth", true).unwrap();
+            store.set(&settings::MODRINTH, false).unwrap();
             let reloaded = JsonFileStore::new(path).unwrap();
-            assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
+            assert!(!reloaded.get(&settings::MODRINTH).unwrap());
         }
     }
 
@@ -2361,7 +2236,11 @@ mod tests {
             for (index, store) in stores.iter().enumerate() {
                 scope.spawn(move || {
                     for key in 0..40 {
-                        store.set_i64(&format!("key-{index}-{key}"), key).unwrap();
+                        store
+                            .edit(|values| {
+                                values.insert(format!("key-{index}-{key}"), json!(key));
+                            })
+                            .unwrap();
                     }
                 });
             }
@@ -2388,24 +2267,24 @@ mod tests {
         };
         write_aged(r#"{"mcFolder":"/a"}"#, an_hour_ago);
         let store = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/a"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
 
         // Same size and time: the cached copy answers without a parse.
         write_aged(r#"{"mcFolder":"/b"}"#, an_hour_ago);
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/a"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
 
         // Another process's write moves the stamp.
         write_aged(
             r#"{"mcFolder":"/b"}"#,
             an_hour_ago + std::time::Duration::from_secs(60),
         );
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/b"));
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/b");
 
         let other = JsonFileStore::new(path.clone()).unwrap();
-        other.set_string("mcFolder", "/c".to_string()).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap().as_deref(), Some("/c"));
+        other.set(&settings::MC_FOLDER, "/c".to_string()).unwrap();
+        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/c");
         fs::remove_file(&path).unwrap();
-        assert_eq!(store.get_string("mcFolder").unwrap(), None);
+        assert_eq!(store.get_value("mcFolder").unwrap(), None);
     }
 
     #[test]
@@ -2413,25 +2292,21 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let path = temp_dir.path().join("config.json");
         let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store.set(&settings::MODRINTH, true).unwrap();
 
         for document in ["{\"mcFolder\":", "[]"] {
             fs::write(&path, document).unwrap();
-            assert!(store.set_bool("curseforge", false).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), document);
-            assert!(store.delete_key("modrinth").is_err());
+            assert!(store.set(&settings::CURSEFORGE, false).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), document);
         }
 
         fs::write(&path, r#"{"mcFolder":"/repaired/minecraft"}"#).unwrap();
-        store.set_bool("curseforge", false).unwrap();
+        store.set(&settings::CURSEFORGE, false).unwrap();
         let repaired = JsonFileStore::new(path).unwrap();
         assert_eq!(
-            repaired.get_string("mcFolder").unwrap().as_deref(),
-            Some("/repaired/minecraft")
+            Value::Object(repaired.entries().unwrap()),
+            json!({ "mcFolder": "/repaired/minecraft", "curseforge": false })
         );
-        assert_eq!(repaired.get_bool("curseforge").unwrap(), Some(false));
-        assert_eq!(repaired.get_bool("modrinth").unwrap(), None);
     }
 
     #[test]
@@ -2631,17 +2506,15 @@ mod tests {
             .await
             .unwrap();
 
-        let envelope = events.recv().await.unwrap();
-        assert_eq!(envelope.event, "modpackSyncWarning");
         assert_eq!(
-            envelope.payload,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": false,
-                "onlineMods": ["Sodium"],
-                "unverifiedMods": ["Sodium"],
-                "uploadedMods": [],
+            events.recv().await.unwrap(),
+            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
+                modpack_id: "modpack-7".to_string(),
+                name: "pack".to_string(),
+                applied: false,
+                online_mods: vec!["Sodium".to_string()],
+                unverified_mods: vec!["Sodium".to_string()],
+                uploaded_mods: Vec::new(),
             })
         );
         assert_eq!(
@@ -2705,9 +2578,11 @@ mod tests {
             .await
             .unwrap();
 
-        let envelope = events.recv().await.unwrap();
-        assert_eq!(envelope.payload["applied"], json!(false));
-        assert_eq!(envelope.payload["uploadedMods"], json!(["Shared.jar"]));
+        let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() else {
+            panic!("no warning");
+        };
+        assert!(!warning.applied);
+        assert_eq!(warning.uploaded_mods, ["Shared.jar"]);
         assert_eq!(
             fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
             manifest
@@ -2733,21 +2608,20 @@ mod tests {
             .unwrap();
 
         let warning = loop {
-            let envelope = events.recv().await.unwrap();
-            if envelope.event == "modpackSyncWarning" {
-                break envelope.payload;
+            if let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() {
+                break warning;
             }
         };
         assert_eq!(
             warning,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": true,
-                "onlineMods": [],
-                "unverifiedMods": ["added"],
-                "uploadedMods": [],
-            })
+            ModpackSyncWarning {
+                modpack_id: "modpack-7".to_string(),
+                name: "pack".to_string(),
+                applied: true,
+                online_mods: Vec::new(),
+                unverified_mods: vec!["added".to_string()],
+                uploaded_mods: Vec::new(),
+            }
         );
         let listed = host.get_modpacks(false).await.unwrap();
         assert_eq!(listed[0].last_synced, 1_762_000_100_000);
@@ -2817,6 +2691,23 @@ mod tests {
     }
 
     #[test]
+    fn several_settings_change_together() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _) = sync_host(temp_dir.path());
+
+        let clock = clock_after(&host, |host| {
+            host.change_settings(|values| {
+                settings::LAST_PAGE.write(values, 2);
+                settings::UI_SCALE.write(values, 120.into());
+            })
+            .unwrap();
+        });
+        assert!(clock.is_some());
+        assert_eq!(host.setting(&settings::LAST_PAGE).unwrap(), 2);
+        assert_eq!(host.setting(&settings::UI_SCALE).unwrap(), 120.into());
+    }
+
+    #[test]
     fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
         let temp_dir = tempdir().unwrap();
         let (host, _) = sync_host(temp_dir.path());
@@ -2839,8 +2730,13 @@ mod tests {
         }
 
         let defaults = clock_after(&host, |host| {
-            host.inner.config_store.delete_key("silentNews").unwrap();
-            ensure_default_app_config(&host.inner.config_store).unwrap();
+            let store = &host.inner.config_store;
+            store
+                .edit(|values| {
+                    values.remove("silentNews");
+                })
+                .unwrap();
+            settings::initialize(store).unwrap();
             assert_eq!(
                 host.get_config_value("silentNews").unwrap(),
                 Some(json!(false))
@@ -3509,70 +3405,63 @@ mod tests {
         assert_eq!(url.path(), "/custom/api/account/notifications/ws");
     }
 
-    #[tokio::test]
-    async fn event_subscription_receives_emitted_envelopes() {
-        let temp_dir = tempdir().unwrap();
-        let host = QuadrantHost::new(QuadrantHostOptions::new(
-            temp_dir.path().to_path_buf(),
-            "client",
-            "secret",
-            "api-key",
-        ))
-        .unwrap();
-
-        let mut receiver = host.subscribe_events();
-        host.inner
-            .event_sink
-            .emit("refreshSyncedModpacks", "modpack-1");
-
-        let envelope: HostEventEnvelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "refreshSyncedModpacks");
-        assert_eq!(envelope.payload, Value::String("modpack-1".to_string()));
-    }
-
     #[test]
     fn json_store_entries_and_deletes_round_trip_across_instances() {
         let temp_dir = tempdir().unwrap();
         let path = temp_dir.path().join("config.json");
 
         let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set_string("mcFolder", "/tmp/mc").unwrap();
-        store.set_i64("lastPage", 3).unwrap();
-        store.set_bool("modrinth", true).unwrap();
+        store
+            .edit(|values| {
+                settings::MC_FOLDER.write(values, "/tmp/mc".to_string());
+                settings::LAST_PAGE.write(values, 3);
+                settings::PRISM_LAUNCHER_FOLDER.write(values, Some("/tmp/prism".to_string()));
+            })
+            .unwrap();
 
         let reloaded = JsonFileStore::new(path.clone()).unwrap();
-        let entries = reloaded.entries().unwrap();
-        assert_eq!(entries.len(), 3);
         assert_eq!(
-            reloaded.get_string("mcFolder").unwrap().as_deref(),
-            Some("/tmp/mc")
+            Value::Object(reloaded.entries().unwrap()),
+            json!({ "mcFolder": "/tmp/mc", "lastPage": 3, "prismLauncherFolder": "/tmp/prism" })
         );
-        assert_eq!(reloaded.get_i64("lastPage").unwrap(), Some(3));
-        assert_eq!(reloaded.get_bool("modrinth").unwrap(), Some(true));
 
-        reloaded.delete_key("lastPage").unwrap();
+        reloaded
+            .set(&settings::PRISM_LAUNCHER_FOLDER, None)
+            .unwrap();
 
         let after_delete = JsonFileStore::new(path).unwrap();
-        assert_eq!(after_delete.get_i64("lastPage").unwrap(), None);
-        assert_eq!(after_delete.entries().unwrap().len(), 2);
+        assert_eq!(
+            Value::Object(after_delete.entries().unwrap()),
+            json!({ "mcFolder": "/tmp/mc", "lastPage": 3 })
+        );
     }
 
-    #[tokio::test]
-    async fn event_bridge_broadcasts_published_backend_events() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
+    #[test]
+    fn json_store_forgets_a_change_it_could_not_write() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("config.json");
+        let store = JsonFileStore::new(path.clone()).unwrap();
+        store.set(&settings::UI_SCALE, 110.into()).unwrap();
+        // Old enough for the store to answer from memory afterwards.
+        fs::File::options()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
 
-        bridge.publish(BackendEvent::ModDownloadProgress(ModProgressPayload {
-            mod_id: "mod-1".to_string(),
-            progress: 50,
-        }));
+        let aside = temp_dir.path().join("aside");
+        let failed = store.edit(|values| {
+            settings::UI_SCALE.write(values, 150.into());
+            // Stands in for a disk that fails: no file can replace a folder.
+            fs::rename(&path, &aside).unwrap();
+            fs::create_dir(&path).unwrap();
+        });
+        assert!(failed.is_err());
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&aside, &path).unwrap();
 
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "modDownloadProgress");
-        assert_eq!(
-            envelope.payload,
-            json!({ "modId": "mod-1", "progress": 50 })
-        );
+        assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
     }
 
     #[test]
@@ -3591,47 +3480,6 @@ mod tests {
         assert_eq!(
             host.get_config_value("mcFolder").unwrap(),
             Some(Value::String(mc_folder.to_string_lossy().to_string()))
-        );
-    }
-
-    #[tokio::test]
-    async fn event_bridge_forwards_config_changes() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
-
-        bridge.publish(BackendEvent::ConfigChanged("uiScale".to_string()));
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "configChanged");
-        assert_eq!(envelope.payload, json!("uiScale"));
-    }
-
-    #[tokio::test]
-    async fn event_bridge_forwards_sync_warnings_in_camel_case() {
-        let bridge = HostEventBridge::new();
-        let mut receiver = bridge.subscribe();
-
-        bridge.publish(BackendEvent::ModpackSyncWarning {
-            modpack_id: "modpack-7".to_string(),
-            name: "pack".to_string(),
-            applied: true,
-            online_mods: Vec::new(),
-            unverified_mods: vec!["Sodium".to_string(), "Lithium".to_string()],
-            uploaded_mods: vec!["Shared.jar".to_string()],
-        });
-
-        let envelope = receiver.recv().await.unwrap();
-        assert_eq!(envelope.event, "modpackSyncWarning");
-        assert_eq!(
-            envelope.payload,
-            json!({
-                "modpackId": "modpack-7",
-                "name": "pack",
-                "applied": true,
-                "onlineMods": [],
-                "unverifiedMods": ["Sodium", "Lithium"],
-                "uploadedMods": ["Shared.jar"],
-            })
         );
     }
 

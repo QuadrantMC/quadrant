@@ -1,42 +1,35 @@
 use quadrant_core::{
     Result,
-    config::ensure_default_app_config,
-    events::BackendEvent,
+    events::HostEvent,
     modpacks,
     ports::{EventSink, SettingsStore},
+    settings::{self, Values},
 };
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap, env, path::PathBuf};
+use std::{cell::RefCell, env, path::PathBuf};
 
 #[derive(Default)]
-struct MemoryStore {
-    values: RefCell<HashMap<String, Value>>,
-}
+struct MemoryStore(RefCell<Values>);
 
 impl SettingsStore for MemoryStore {
     fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        Ok(self.values.borrow().get(key).cloned())
+        Ok(self.0.borrow().get(key).cloned())
     }
 
-    fn set_value(&self, key: &str, value: Value) -> Result<()> {
-        self.values.borrow_mut().insert(key.to_string(), value);
+    fn entries(&self) -> Result<Values> {
+        Ok(self.0.borrow().clone())
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        change(&mut self.0.borrow_mut());
         Ok(())
-    }
-
-    fn entries(&self) -> Result<Vec<(String, Value)>> {
-        Ok(self
-            .values
-            .borrow()
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect())
     }
 }
 
 struct LoggingEvents;
 
 impl EventSink for LoggingEvents {
-    fn publish(&self, event: BackendEvent) {
+    fn publish(&self, event: HostEvent) {
         println!("{event:?}");
     }
 }
@@ -54,7 +47,7 @@ async fn main() -> Result<()> {
     let mc_folder = PathBuf::from(&args[1]);
     let command = &args[2];
     let store = MemoryStore::default();
-    ensure_default_app_config(&store)?;
+    settings::initialize(&store)?;
     let events = LoggingEvents;
 
     match command.as_str() {

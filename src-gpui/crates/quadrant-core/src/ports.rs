@@ -1,40 +1,30 @@
-use crate::{Result, events::BackendEvent};
+use crate::{
+    Result,
+    events::HostEvent,
+    settings::{Setting, SettingValue, Values},
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Persistent key/value configuration used by the core services.
+/// Where `config.json`'s values are kept. [`crate::settings`] declares the
+/// settings among them, which [`Self::get`] and [`Self::set`] take.
 ///
 /// Hosts should keep the current key names if they want compatibility with the
 /// existing Quadrant app data format.
 pub trait SettingsStore {
     fn get_value(&self, key: &str) -> Result<Option<Value>>;
-    fn set_value(&self, key: &str, value: Value) -> Result<()>;
-    fn entries(&self) -> Result<Vec<(String, Value)>>;
+    fn entries(&self) -> Result<Values>;
 
-    fn get_bool(&self, key: &str) -> Result<Option<bool>> {
-        Ok(self.get_value(key)?.and_then(|value| value.as_bool()))
+    /// Makes `change` in one write: other readers and writers see all of it or
+    /// nothing, and so does the disk when it fails.
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()>;
+
+    fn get<T: SettingValue>(&self, setting: &Setting<T>) -> Result<T> {
+        Ok(setting.parse(self.get_value(setting.key)?.as_ref()))
     }
 
-    fn get_i64(&self, key: &str) -> Result<Option<i64>> {
-        Ok(self.get_value(key)?.and_then(|value| value.as_i64()))
-    }
-
-    fn get_string(&self, key: &str) -> Result<Option<String>> {
-        Ok(self
-            .get_value(key)?
-            .and_then(|value| value.as_str().map(ToOwned::to_owned)))
-    }
-
-    fn set_bool(&self, key: &str, value: bool) -> Result<()> {
-        self.set_value(key, Value::Bool(value))
-    }
-
-    fn set_i64(&self, key: &str, value: i64) -> Result<()> {
-        self.set_value(key, Value::Number(value.into()))
-    }
-
-    fn set_string(&self, key: &str, value: impl Into<String>) -> Result<()> {
-        self.set_value(key, Value::String(value.into()))
+    fn set<T: SettingValue>(&self, setting: &Setting<T>, value: T) -> Result<()> {
+        self.edit(|values| setting.write(values, value))
     }
 }
 
@@ -45,10 +35,10 @@ pub trait SecretStore {
     fn delete_secret(&self, key: &str) -> Result<()>;
 }
 
-/// Publishes typed backend events to the host event system. A host that can't
-/// deliver one logs it: work already done must not fail over a progress report.
+/// Takes the events the backend publishes. It never fails, because work already
+/// done must not fail over a progress report.
 pub trait EventSink {
-    fn publish(&self, event: BackendEvent);
+    fn publish(&self, event: HostEvent);
 }
 
 /// Shell and dialog affordances that remain host-owned.

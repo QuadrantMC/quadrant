@@ -90,11 +90,11 @@ impl Services {
             cx.set_global(autostart);
         }
         cx.set_global(self.themes);
+        events::install(cx);
         self.prefs.install(cx);
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
         notifications::install(cx);
-        events::forward(cx);
     }
 }
 

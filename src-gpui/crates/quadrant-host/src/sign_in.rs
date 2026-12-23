@@ -8,8 +8,9 @@ use quadrant_core::{
     Result,
     account::pkce::{CODE_CHALLENGE_METHOD, Pkce},
     links::SignInLink,
+    ports::SettingsStore as _,
+    settings::Setting,
 };
-use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpListener, TcpStream},
@@ -34,8 +35,8 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 
 /// The config keys of the sign-in under way, which the desktop app uses too:
 /// a login link can reach another process than the one that opened the browser.
-const STATE: &str = "oauthState";
-const VERIFIER: &str = "oauthVerifier";
+const STATE: Setting<Option<String>> = Setting::new("oauthState", || None);
+const VERIFIER: Setting<Option<String>> = Setting::new("oauthVerifier", || None);
 
 /// Why a sign-in didn't happen. Each program has its own words for these.
 #[derive(Debug)]
@@ -148,12 +149,13 @@ impl QuadrantHost {
     fn take_pending_sign_in(&self, state: &str) -> Result<Option<String>> {
         let mut verifier = None;
         self.inner.config_store.edit(|values| {
-            if values.get(STATE).and_then(Value::as_str) == Some(state) {
-                values.remove(STATE);
-                verifier = values.remove(VERIFIER);
+            if STATE.read(values).as_deref() == Some(state) {
+                verifier = VERIFIER.read(values);
+                STATE.write(values, None);
+                VERIFIER.write(values, None);
             }
         })?;
-        Ok(verifier.and_then(|verifier| Some(verifier.as_str()?.to_string())))
+        Ok(verifier)
     }
 }
 
@@ -167,8 +169,8 @@ impl<'a> Pending<'a> {
     fn start(host: &'a QuadrantHost, verifier: &str) -> Result<Self> {
         let state = Uuid::new_v4().simple().to_string();
         host.inner.config_store.edit(|values| {
-            values.insert(STATE.into(), state.clone().into());
-            values.insert(VERIFIER.into(), verifier.into());
+            STATE.write(values, Some(state.clone()));
+            VERIFIER.write(values, Some(verifier.to_string()));
         })?;
         Ok(Self { host, state })
     }
@@ -359,10 +361,7 @@ mod tests {
     }
 
     fn pending(host: &QuadrantHost) -> [Option<String>; 2] {
-        [STATE, VERIFIER].map(|key| {
-            let value = host.get_config_value(key).unwrap()?;
-            Some(value.as_str().unwrap().to_string())
-        })
+        [STATE, VERIFIER].map(|setting| host.setting(&setting).unwrap())
     }
 
     /// Accepts the sign-in under way, by the verifier only it has.

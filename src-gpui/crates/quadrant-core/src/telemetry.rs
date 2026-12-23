@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result, account::backend_base_url, mc_mod::http::provider_http_client, ports::SettingsStore,
+    settings,
 };
 
 /// Telemetry payload submitted to the Quadrant backend.
@@ -37,14 +38,14 @@ pub async fn get_telemetry_info(
     version: String,
     os: String,
 ) -> Result<AppInfo> {
-    let hardware_id = settings_store.get_string("hardwareId")?.unwrap_or_default();
+    let hardware_id = settings_store.get(&settings::HARDWARE_ID)?;
     let date_time = Utc::now();
 
     Ok(AppInfo {
         version,
         os,
-        modrinth_usage: settings_store.get_i64("modrinthUsage")?.unwrap_or(0),
-        curseforge_usage: settings_store.get_i64("curseforgeUsage")?.unwrap_or(0),
+        modrinth_usage: settings_store.get(&settings::MODRINTH_USAGE)?,
+        curseforge_usage: settings_store.get(&settings::CURSEFORGE_USAGE)?,
         reference_file_usage: 0,
         manual_input_usage: 0,
         hardware_id,
@@ -61,7 +62,7 @@ pub async fn send_telemetry(
     os: String,
     api_key: &str,
 ) -> Result<()> {
-    if !settings_store.get_bool("collectUserData")?.unwrap_or(false) {
+    if !settings_store.get(&settings::COLLECT_USER_DATA)? {
         log::info!("Telemetry skipped: data collection is disabled");
         return Ok(());
     }
@@ -87,7 +88,7 @@ pub async fn remove_telemetry(
     api_key: &str,
 ) -> Result<()> {
     log::info!("Removing telemetry data");
-    let hardware_id = settings_store.get_string("hardwareId")?.unwrap_or_default();
+    let hardware_id = settings_store.get(&settings::HARDWARE_ID)?;
 
     provider_http_client()
         .delete(format!("{}/quadrant/usage/delete", backend_base_url()))
@@ -103,33 +104,15 @@ pub async fn remove_telemetry(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::json;
 
     use super::*;
-
-    struct Settings;
-
-    impl SettingsStore for Settings {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            Ok(match key {
-                "hardwareId" => Some(Value::String("hw-1".to_string())),
-                "modrinthUsage" => Some(Value::from(3)),
-                _ => None,
-            })
-        }
-
-        fn set_value(&self, _key: &str, _value: Value) -> Result<()> {
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(Vec::new())
-        }
-    }
+    use crate::settings::MemorySettings;
 
     #[tokio::test]
     async fn snapshot_leaves_the_country_for_the_server() {
-        let info = get_telemetry_info(&Settings, "1.0.0".into(), "linux".into())
+        let settings = MemorySettings::with(json!({ "hardwareId": "hw-1", "modrinthUsage": 3 }));
+        let info = get_telemetry_info(&settings, "1.0.0".into(), "linux".into())
             .await
             .unwrap();
         assert_eq!(info.country, "");

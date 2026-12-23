@@ -46,7 +46,7 @@ Structure:
 
 - UI calls host commands
 - host commands call `quadrant-core`
-- host maps `BackendEvent` back to the UI
+- host maps `HostEvent` back to the UI
 
 ## Option 2: Local Service + Any Frontend
 
@@ -112,7 +112,7 @@ At minimum:
 
 Needed for:
 
-- config bootstrap
+- the settings' first values
 - provider preferences
 - Minecraft folder path
 - usage counters
@@ -149,7 +149,7 @@ Needed for:
 
 Implementation advice:
 
-- map each `BackendEvent` to your frontend event system
+- map each `HostEvent` to your frontend event system
 - keep payload shapes stable if you want compatibility with the current frontend logic
 
 ## Host Boot Sequence
@@ -157,7 +157,7 @@ Implementation advice:
 A new host should initialize in roughly this order:
 
 1. construct settings, secrets, and event adapters
-2. call `ensure_default_app_config`
+2. call `settings::initialize`
 3. resolve `mcFolder`
 4. warm any caches you need
 5. expose transport handlers for modpacks, mods, account, RSS, and telemetry
@@ -217,7 +217,7 @@ export interface QuadrantBackendClient {
 
   getNews(): Promise<Article[]>;
 
-  onBackendEvent(listener: (event: BackendEventEnvelope) => void): () => void;
+  onHostEvent(listener: (event: HostEventMessage) => void): () => void;
 }
 ```
 
@@ -249,25 +249,29 @@ The current frozen contract is documented in:
 
 Your frontend needs to respond to:
 
-- `ModDownloadProgress`
-- `ModInstallProgress`
+- `ModProgress`
 - `ModpackDownloadProgress`
-- `QuadrantExportProgress`
-- `ConfigChanged`
+- `ExportProgress`
+- `SettingChanged`
 - `ModpackSyncWarning`
+- `ModpackPushFailed`
+- `ModpackShared`
+- `NotificationsChanged`
+- `AccountChanged`
+- `SyncedModpacksChanged`
 
-`quadrant-host` adds events of its own to these, such as `refreshNotifications` and `recheckAccountToken`.
+They are the variants of `HostEvent` in `quadrant-core`. A Rust frontend receives them as they are from `QuadrantHost::subscribe_events`.
 
 Practical recommendation:
 
-- translate typed backend events into a frontend-safe event envelope
+- if the frontend isn't Rust, give each event a name and a JSON payload in one place, as `src-tauri/src/events.rs` does for the Tauri app
 - keep one central event bus in the frontend
 - store long-running progress in shared state, not only component-local state
 
-Example event envelope:
+The events of the Tauri app:
 
 ```ts
-type BackendEventEnvelope =
+type HostEventMessage =
   | {
       type: "modDownloadProgress";
       payload: { modId: string; progress: number };
@@ -275,9 +279,12 @@ type BackendEventEnvelope =
   | { type: "modInstallProgress"; payload: { modId: string; progress: number } }
   | { type: "modpackDownloadProgress"; payload: number }
   | { type: "quadrantExportProgress"; payload: number }
+  | { type: "configChanged"; payload: string }
+  | { type: "modpackSyncWarning"; payload: unknown }
   | { type: "quadrantShareSubmission"; payload: unknown }
   | { type: "refreshNotifications"; payload: unknown }
-  | { type: "recheckAccountToken" };
+  | { type: "recheckAccountToken"; payload: null }
+  | { type: "refreshSyncedModpacks"; payload: string };
 ```
 
 ## Settings Strategy
@@ -334,7 +341,7 @@ To interoperate with existing Quadrant data, preserve:
 ## Suggested Implementation Order
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Call `ensure_default_app_config`.
+2. Call `settings::initialize`.
 3. Expose modpack operations.
 4. Expose mod search and install operations.
 5. Add event forwarding for progress.
@@ -358,21 +365,19 @@ If you want the frontend to interoperate with existing Quadrant installs, verify
 ```rust
 use quadrant_core::{
     Result,
-    config::ensure_default_app_config,
     modpacks,
     ports::{EventSink, SecretStore, SettingsStore},
+    settings,
 };
 
 fn main() -> Result<()> {
-    let settings = MySettingsStore::new()?;
+    let store = MySettingsStore::new()?;
     let _secrets = MySecretStore::new()?;
     let _events = MyEventSink::new();
 
-    ensure_default_app_config(&settings)?;
+    settings::initialize(&store)?;
 
-    let mc_folder = std::path::PathBuf::from(
-        settings.get_string("mcFolder")?.expect("mcFolder missing"),
-    );
+    let mc_folder = std::path::PathBuf::from(store.get(&settings::MC_FOLDER)?);
     let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
     println!("Loaded {} modpacks", modpacks.len());
 

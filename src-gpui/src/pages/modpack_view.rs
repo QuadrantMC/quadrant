@@ -26,6 +26,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::id::AccountInfo,
+    events::{HostEvent, ModStage},
     mc_mod::{GetModArgs, Mod, ModType, UniversalModFile},
     models::{InstalledMod, LocalModpack, ModSource},
 };
@@ -34,7 +35,7 @@ use quadrant_host::QuadrantHost;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModStage, watch_mod_progress},
+    events::HostEvents,
     i18n::{describe, t, t_with},
     loadable::Loadable,
     mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
@@ -621,7 +622,7 @@ pub struct ModpackView {
     _session_changed: Subscription,
     /// The upload panel, kept once opened so uploads it runs report back.
     uploads: Option<(Entity<UnknownModUploads>, Subscription)>,
-    _progress: Task<()>,
+    _progress: Subscription,
 }
 
 impl EventEmitter<ModpackViewEvent> for ModpackView {}
@@ -633,11 +634,13 @@ impl ModpackView {
             this.merged = None;
             cx.notify();
         });
-        let progress = watch_mod_progress(cx, |this: &mut Self, progress, cx| {
-            if progress.stage == ModStage::Download
-                && this.running.iter().any(|op| op.id() == progress.mod_id)
+        let progress = cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+            if let HostEvent::ModProgress(install) = event
+                && install.stage == ModStage::Download
+                && this.running.iter().any(|op| op.id() == install.mod_id)
             {
-                this.progress.insert(progress.mod_id, progress.percent);
+                this.progress
+                    .insert(install.mod_id.clone(), install.progress.percent().into());
                 cx.notify();
             }
         });

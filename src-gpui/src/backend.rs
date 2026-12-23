@@ -5,7 +5,8 @@ use gpui::{
     App, Global, Task,
     http_client::{AsyncBody, HttpClient, Method, Request, Response, Url, http::HeaderValue},
 };
-use quadrant_host::{HostEventEnvelope, QuadrantHost};
+use quadrant_core::events::HostEvent;
+use quadrant_host::QuadrantHost;
 
 use crate::remote_images::is_trusted;
 use tokio::{
@@ -70,9 +71,10 @@ impl Backend {
         .detach();
     }
 
-    /// Host events, e.g. download progress. `tokio::sync` channels need no
-    /// tokio runtime to receive on, so gpui tasks can await this directly.
-    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEventEnvelope> {
+    /// What the host reports, for [`crate::events`] to hand out. `tokio::sync`
+    /// channels need no tokio runtime to receive on, so gpui tasks can await
+    /// this directly.
+    pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
         self.host.subscribe_events()
     }
 

@@ -9,11 +9,19 @@ use quadrant_core::{
         id::{AccountInfo, Notification},
         notice::{Notice, Reader},
     },
+    events::HostEvent,
     models::Article,
+    settings,
 };
 use quadrant_host::QuadrantHost;
 
-use crate::{backend::Backend, events, i18n::describe, loadable::Loadable, session::Session};
+use crate::{
+    backend::Backend,
+    events::{HostEvents, SettingsChanged},
+    i18n::describe,
+    loadable::Loadable,
+    session::Session,
+};
 
 pub mod panel;
 
@@ -70,9 +78,6 @@ impl Op {
     }
 }
 
-/// The config key the panel follows for modpack updates.
-const SHOW_UPDATES: &str = "showModpackUpdateNotifications";
-
 /// One for the app, so what it holds outlives the window.
 pub struct Notifications {
     /// The signed-in account's, newest first.
@@ -124,14 +129,18 @@ impl Notifications {
             cx.notify();
         })
         .detach();
-        events::listen(&["refreshNotifications"], cx, |this, event, cx| {
-            match serde_json::from_value::<Vec<Notification>>(event.payload.clone()) {
-                Ok(notifications) => this.notices = newest_first(notifications),
-                Err(error) => log::warn!("Unreadable notifications: {error}"),
+        let events = HostEvents::global(cx);
+        cx.subscribe(&events, |this, _, event, cx| {
+            if let HostEvent::NotificationsChanged(notifications) = event {
+                this.notices = newest_first(notifications.clone());
+                cx.notify();
             }
-            cx.notify();
-        });
-        events::listen_bursts(&["configChanged"], cx, |this, cx| this.read_config(cx));
+        })
+        .detach();
+        cx.subscribe(&events, |this, _, _: &SettingsChanged, cx| {
+            this.read_config(cx)
+        })
+        .detach();
         let mut this = Self {
             notices: Vec::new(),
             news: Vec::new(),
@@ -146,16 +155,14 @@ impl Notifications {
     }
 
     fn read_config(&mut self, cx: &mut Context<Self>) {
-        let task =
-            Backend::global(cx).run(
-                cx,
-                |host| async move { host.get_config_value(SHOW_UPDATES) },
-            );
+        let task = Backend::global(cx).run(cx, |host| async move {
+            host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)
+        });
         self.reading = cx.spawn(async move |this, cx| {
             let show = match task.await {
-                Ok(value) => value.and_then(|value| value.as_bool()).unwrap_or(true),
+                Ok(show) => show,
                 Err(error) => {
-                    log::warn!("Reading {SHOW_UPDATES}: {}", describe(error));
+                    log::warn!("Reading the notification setting: {}", describe(error));
                     return;
                 }
             };
@@ -253,7 +260,8 @@ mod tests {
         let (host, notifications) =
             cx.update(|_, cx| (Backend::global(cx).host(), Notifications::global(cx)));
         for show in [true, false] {
-            host.set_config_value(SHOW_UPDATES, show.into()).unwrap();
+            host.set_config_value("showModpackUpdateNotifications", show.into())
+                .unwrap();
             notifications.update(&mut cx, |this, cx| this.read_config(cx));
             // Both answers wait by the time the app gets to them.
             std::thread::sleep(std::time::Duration::from_millis(50));

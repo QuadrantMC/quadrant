@@ -1,7 +1,5 @@
 //! Settings synchronization helpers for Quadrant cloud settings.
 
-use std::collections::HashMap;
-
 use anyhow::anyhow;
 use chrono::DateTime;
 use reqwest::{Method, StatusCode};
@@ -10,30 +8,10 @@ use serde_json::{Value, json};
 use super::client::{AccountClient, json};
 use crate::{
     Result,
-    events::BackendEvent,
+    events::HostEvent,
     ports::{EventSink, SecretStore, SettingsStore},
+    settings::{self, Values},
 };
-
-/// Setting keys that currently participate in cloud settings sync.
-pub const SYNCED_KEYS: &[&str] = &[
-    "collectUserData",
-    "modrinth",
-    "curseforge",
-    "rssFeeds",
-    "silentNews",
-    "autoQuadrantSync",
-    "showUnupgradeableMods",
-    "lastPage",
-    "lastPageName",
-    "uiScale",
-    "experimentalFeatures",
-    "prismLauncher",
-    "cacheKeepAlive",
-    "clipIcons",
-    // Quadrant-Native's color theme. The desktop app keeps the key without
-    // reading it, so a theme picked on one machine follows the account.
-    "colorTheme",
-];
 
 /// Outcome of a cloud settings pull.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,11 +44,8 @@ impl<S: SecretStore> AccountClient<S> {
         }
         let json: Value = json(response).await?;
 
-        let last_settings_updated = DateTime::parse_from_rfc3339(
-            &settings_store
-                .get_string("lastSettingsUpdated")?
-                .ok_or_else(|| anyhow!("lastSettingsUpdated missing"))?,
-        )?;
+        let last_settings_updated =
+            DateTime::parse_from_rfc3339(&settings_store.get(&settings::LAST_SETTINGS_UPDATED)?)?;
         let sync_time = DateTime::parse_from_rfc3339(
             json["sync_date"]
                 .as_str()
@@ -86,32 +61,36 @@ impl<S: SecretStore> AccountClient<S> {
         }
 
         log::info!("Applying cloud settings (sync_time={sync_time})");
-        if let Some(new_settings) = json["settings"].as_str() {
-            let new_settings: Value = serde_json::from_str(new_settings)?;
-            for (key, value) in new_settings
-                .as_object()
-                .ok_or_else(|| anyhow!("No valid settings"))?
-            {
-                if SYNCED_KEYS.contains(&key.as_str()) {
-                    if !is_acceptable(settings_store, key, value) {
-                        log::warn!("Ignoring the cloud value of {key}: it isn't a valid setting");
-                        continue;
-                    }
-                    settings_store.set_value(key, value.to_owned())?;
-                    // Frontend subscribers only learn about changes through this
-                    // event; without it a synced UI scale or theme sits unapplied
-                    // until the next restart.
-                    event_sink.publish(BackendEvent::ConfigChanged(key.clone()));
-                }
+        let cloud = json["settings"]
+            .as_str()
+            .ok_or_else(|| anyhow!("No valid settings"))?;
+        let mut pulled: Values = serde_json::from_str(cloud)?;
+        pulled.retain(|key, value| {
+            let Some(setting) = settings::find(key).filter(|setting| setting.is_synced()) else {
+                return false;
+            };
+            let accepted = setting.accepts(value);
+            if !accepted {
+                log::warn!("Ignoring the cloud value of {key}: it isn't a valid setting");
             }
-            settings_store.set_string("lastSettingsUpdated", sync_time.to_rfc3339())?;
-            event_sink.publish(BackendEvent::ConfigChanged(
-                "lastSettingsUpdated".to_string(),
-            ));
-            return Ok(SettingsPull::Applied);
+            accepted
+        });
+        settings_store.edit(|values| {
+            // A pull only ever switches data collection off, never on, because
+            // only the person at this machine can agree to it.
+            let collect = settings::COLLECT_USER_DATA;
+            if collect.read(&pulled) && !collect.read(values) {
+                pulled.remove(collect.key);
+            }
+            settings::LAST_SETTINGS_UPDATED.write(&mut pulled, sync_time.to_rfc3339());
+            values.extend(pulled.clone());
+        })?;
+        // Without these a synced UI scale or theme would sit unapplied until
+        // the next start.
+        for key in pulled.keys() {
+            event_sink.publish(HostEvent::SettingChanged(key.clone()));
         }
-
-        Err(anyhow!("No valid settings"))
+        Ok(SettingsPull::Applied)
     }
 
     /// Pushes the current synced settings subset to the Quadrant backend.
@@ -120,21 +99,15 @@ impl<S: SecretStore> AccountClient<S> {
         settings_store: &impl SettingsStore,
     ) -> Result<()> {
         log::info!("Pushing settings to cloud");
-        let entries = settings_store.entries()?;
-        let new_sync_date = settings_store
-            .get_string("lastSettingsUpdated")?
-            .ok_or_else(|| anyhow!("lastSettingsUpdated missing"))?;
-        let new_sync_date = DateTime::parse_from_rfc3339(&new_sync_date)?;
-
-        let settings: HashMap<String, Value> = entries
-            .into_iter()
-            .filter(|(key, _)| SYNCED_KEYS.contains(&key.as_str()))
-            .collect();
+        let mut values = settings_store.entries()?;
+        let new_sync_date =
+            DateTime::parse_from_rfc3339(&settings::LAST_SETTINGS_UPDATED.read(&values))?;
+        values.retain(|key, _| settings::find(key).is_some_and(|setting| setting.is_synced()));
         self.send_json(
             Method::POST,
             "quadrant/settings_sync/submit",
             &json!({
-                "settings": serde_json::to_string_pretty(&settings)?,
+                "settings": serde_json::to_string_pretty(&values)?,
                 "sync_date": new_sync_date.to_rfc3339(),
             }),
         )
@@ -142,107 +115,32 @@ impl<S: SecretStore> AccountClient<S> {
     }
 }
 
-/// Whether a cloud value may overwrite the local one: the type the readers
-/// expect, inside the range they handle. A copy that was tampered with, or
-/// written by a client with other ideas, can't break them or move a limit.
-/// Data collection is only ever switched off by a pull, never on, because
-/// only the person at this machine can agree to it.
-fn is_acceptable(settings_store: &impl SettingsStore, key: &str, value: &Value) -> bool {
-    let in_range = |min: f64, max: f64| {
-        value
-            .as_f64()
-            .is_some_and(|number| (min..=max).contains(&number))
-    };
-    match key {
-        "collectUserData" => match value.as_bool() {
-            Some(true) => settings_store
-                .get_bool("collectUserData")
-                .is_ok_and(|local| local == Some(true)),
-            Some(false) => true,
-            None => false,
-        },
-        "modrinth"
-        | "curseforge"
-        | "rssFeeds"
-        | "silentNews"
-        | "autoQuadrantSync"
-        | "showUnupgradeableMods"
-        | "experimentalFeatures"
-        | "prismLauncher"
-        | "clipIcons" => value.is_boolean(),
-        "lastPage" => value.is_i64() && in_range(0.0, 1000.0),
-        "lastPageName" | "colorTheme" => value.as_str().is_some_and(|text| text.len() <= 256),
-        "uiScale" => value.is_number() && in_range(50.0, 200.0),
-        "cacheKeepAlive" => value.is_i64() && in_range(1.0, 3650.0),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::account::client::testing::{Api, MemorySecrets, client};
+    use crate::{
+        account::client::testing::{Api, MemorySecrets, client},
+        settings::MemorySettings,
+    };
     use httpmock::{
         Method::{GET, POST},
         MockServer,
     };
 
-    struct NoopEvents;
+    #[derive(Default)]
+    struct Events(std::sync::Mutex<Vec<HostEvent>>);
 
-    impl EventSink for NoopEvents {
-        fn publish(&self, _event: BackendEvent) {}
+    impl EventSink for Events {
+        fn publish(&self, event: HostEvent) {
+            self.0.lock().unwrap().push(event);
+        }
     }
 
     const CLOUD_SYNC_DATE: &str = "2025-01-01T00:00:00+00:00";
+    const BEFORE_IT: &str = "2024-01-01T00:00:00+00:00";
 
-    struct MemorySettingsStore {
-        last_settings_updated: &'static str,
-    }
-
-    impl MemorySettingsStore {
-        fn updated_at(last_settings_updated: &'static str) -> Self {
-            Self {
-                last_settings_updated,
-            }
-        }
-    }
-
-    impl SettingsStore for MemorySettingsStore {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            Ok(match key {
-                "lastSettingsUpdated" => {
-                    Some(Value::String(self.last_settings_updated.to_string()))
-                }
-                "modrinth" => Some(Value::Bool(true)),
-                _ => None,
-            })
-        }
-
-        fn set_value(&self, _key: &str, _value: Value) -> Result<()> {
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(vec![
-                ("modrinth".to_string(), Value::Bool(true)),
-                (
-                    "hardwareId".to_string(),
-                    Value::String("hw-123".to_string()),
-                ),
-            ])
-        }
-    }
-
-    #[test]
-    fn machine_identity_and_usage_counters_are_not_cloud_synced() {
-        assert!(!SYNCED_KEYS.contains(&"hardwareId"));
-        assert!(!SYNCED_KEYS.contains(&"curseforgeUsage"));
-        assert!(!SYNCED_KEYS.contains(&"modrinthUsage"));
-    }
-
-    #[test]
-    fn the_native_color_theme_is_cloud_synced() {
-        assert!(SYNCED_KEYS.contains(&"colorTheme"));
+    fn updated_at(date: &str) -> MemorySettings {
+        MemorySettings::with(json!({ "lastSettingsUpdated": date, "modrinth": true }))
     }
 
     #[tokio::test]
@@ -261,9 +159,7 @@ mod tests {
         });
 
         let error = client(&MemorySecrets::signed_in())
-            .submit_quadrant_settings(&MemorySettingsStore::updated_at(
-                "2024-01-01T00:00:00+00:00",
-            ))
+            .submit_quadrant_settings(&updated_at(BEFORE_IT))
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "invalid token");
@@ -282,146 +178,121 @@ mod tests {
                 .body(r#"{"settings":"{}"}"#);
         });
 
-        let error = client(&MemorySecrets::signed_in())
-            .get_quadrant_settings(
-                &MemorySettingsStore::updated_at("2024-01-01T00:00:00+00:00"),
-                &NoopEvents,
-            )
-            .await
-            .unwrap_err();
+        let error = pull(BEFORE_IT).await.unwrap_err();
         assert!(error.to_string().contains("sync_date missing"));
     }
 
     #[tokio::test]
-    async fn get_quadrant_settings_notifies_each_applied_key() {
-        struct CollectingEvents(std::sync::Mutex<Vec<BackendEvent>>);
-
-        impl EventSink for CollectingEvents {
-            fn publish(&self, event: BackendEvent) {
-                self.0.lock().unwrap().push(event);
-            }
-        }
-
+    async fn a_push_carries_the_synced_settings_and_their_date() {
         let server = Api::start();
-        let _mock = server.mock(|when, then| {
-            when.method(GET)
-                .path("/quadrant/settings_sync/get")
-                .header("authorization", "Bearer access");
-            then.status(200)
-                .header("content-type", "application/json")
-                .body(
-                    r#"{"sync_date":"2025-01-01T00:00:00+00:00","settings":"{\"uiScale\":110,\"hardwareId\":\"other-machine\"}"}"#,
-                );
+        let submit = server.mock(|when, then| {
+            when.method(POST)
+                .path("/quadrant/settings_sync/submit")
+                .json_body(json!({
+                    "settings": "{\n  \"modrinth\": true\n}",
+                    "sync_date": BEFORE_IT,
+                }));
+            then.status(200);
         });
+        let store = updated_at(BEFORE_IT);
+        store
+            .set(&settings::HARDWARE_ID, "hw-123".to_string())
+            .unwrap();
 
-        let events = CollectingEvents(Default::default());
-        let outcome = client(&MemorySecrets::signed_in())
-            .get_quadrant_settings(
-                &MemorySettingsStore::updated_at("2024-01-01T00:00:00+00:00"),
-                &events,
-            )
+        client(&MemorySecrets::signed_in())
+            .submit_quadrant_settings(&store)
             .await
             .unwrap();
-        assert_eq!(outcome, SettingsPull::Applied);
-
-        let keys: Vec<String> = events
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|event| match event {
-                BackendEvent::ConfigChanged(key) => key.clone(),
-                other => panic!("unexpected event {other:?}"),
-            })
-            .collect();
-        assert_eq!(keys, ["uiScale", "lastSettingsUpdated"]);
-    }
-
-    #[test]
-    fn cloud_values_must_fit_what_the_readers_expect() {
-        let store = MemorySettingsStore::updated_at("2024-01-01T00:00:00+00:00");
-        for (key, value) in [
-            ("modrinth", json!(false)),
-            ("uiScale", json!(100)),
-            ("uiScale", json!(150.0)),
-            ("cacheKeepAlive", json!(30)),
-            ("lastPage", json!(2)),
-            ("lastPageName", json!("search")),
-            ("colorTheme", json!("custom:mine")),
-            // Switching collection off is always fine.
-            ("collectUserData", json!(false)),
-        ] {
-            assert!(is_acceptable(&store, key, &value), "{key} {value}");
-        }
-        for (key, value) in [
-            ("modrinth", json!("yes")),
-            ("clipIcons", json!(1)),
-            ("uiScale", json!(10)),
-            ("uiScale", json!(1e9)),
-            ("uiScale", json!("100")),
-            ("cacheKeepAlive", json!(0)),
-            ("cacheKeepAlive", json!(-5)),
-            ("cacheKeepAlive", json!(1.5)),
-            ("lastPage", json!("1")),
-            ("lastPageName", json!("x".repeat(257))),
-            ("colorTheme", json!(null)),
-            ("collectUserData", json!("true")),
-            // Only this machine's user turns collection on.
-            ("collectUserData", json!(true)),
-            ("hardwareId", json!("x")),
-        ] {
-            assert!(!is_acceptable(&store, key, &value), "{key} {value}");
-        }
+        submit.assert();
     }
 
     #[tokio::test]
-    async fn get_quadrant_settings_skips_invalid_values_and_still_applies_the_rest() {
+    async fn a_pull_stores_what_it_accepts_in_one_write_and_announces_each_setting() {
         let server = Api::start();
+        let cloud = json!({
+            "uiScale": 110,
+            "clipIcons": false,
+            "cacheKeepAlive": 9000,
+            "hardwareId": "other-machine",
+        });
         let _mock = mock_settings_get(
             &server,
             200,
-            r#"{"sync_date":"2025-01-01T00:00:00+00:00","settings":"{\"uiScale\":9000,\"collectUserData\":true,\"clipIcons\":false}"}"#,
+            &json!({ "sync_date": CLOUD_SYNC_DATE, "settings": cloud.to_string() }).to_string(),
         );
 
-        let store = RecordingSettingsStore::default();
+        let (store, events) = (updated_at(BEFORE_IT), Events::default());
         let outcome = client(&MemorySecrets::signed_in())
-            .get_quadrant_settings(&store, &NoopEvents)
+            .get_quadrant_settings(&store, &events)
             .await
             .unwrap();
         assert_eq!(outcome, SettingsPull::Applied);
-        let written = store.0.lock().unwrap();
-        assert_eq!(written.get("clipIcons"), Some(&Value::Bool(false)));
-        assert!(!written.contains_key("uiScale"));
-        assert!(!written.contains_key("collectUserData"));
+
+        assert_eq!(store.writes(), 1);
+        assert_eq!(
+            Value::Object(store.entries().unwrap()),
+            json!({
+                "lastSettingsUpdated": CLOUD_SYNC_DATE,
+                "modrinth": true,
+                "uiScale": 110,
+                "clipIcons": false,
+            })
+        );
+        let mut announced: Vec<String> = events
+            .0
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .map(|event| match event {
+                HostEvent::SettingChanged(key) => key,
+                other => panic!("unexpected event {other:?}"),
+            })
+            .collect();
+        announced.sort();
+        assert_eq!(announced, ["clipIcons", "lastSettingsUpdated", "uiScale"]);
     }
 
-    #[derive(Default)]
-    struct RecordingSettingsStore(std::sync::Mutex<std::collections::HashMap<String, Value>>);
-
-    impl SettingsStore for RecordingSettingsStore {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            if key == "lastSettingsUpdated" {
-                return Ok(Some(Value::String("2024-01-01T00:00:00+00:00".to_string())));
+    #[tokio::test]
+    async fn a_pull_switches_data_collection_off_but_never_on() {
+        let server = Api::start();
+        for (local, cloud, after) in [
+            (None, true, None),
+            (Some(false), true, Some(false)),
+            (Some(true), true, Some(true)),
+            (Some(true), false, Some(false)),
+            (None, false, Some(false)),
+        ] {
+            let mut mock = mock_settings_get(
+                &server,
+                200,
+                &json!({
+                    "sync_date": CLOUD_SYNC_DATE,
+                    "settings": json!({ "collectUserData": cloud }).to_string(),
+                })
+                .to_string(),
+            );
+            let store = updated_at(BEFORE_IT);
+            if let Some(local) = local {
+                store.set(&settings::COLLECT_USER_DATA, local).unwrap();
             }
-            Ok(self.0.lock().unwrap().get(key).cloned())
-        }
 
-        fn set_value(&self, key: &str, value: Value) -> Result<()> {
-            self.0.lock().unwrap().insert(key.to_string(), value);
-            Ok(())
-        }
+            client(&MemorySecrets::signed_in())
+                .get_quadrant_settings(&store, &Events::default())
+                .await
+                .unwrap();
 
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(Vec::new())
+            assert_eq!(
+                store.get_value("collectUserData").unwrap(),
+                after.map(Value::Bool),
+                "{local:?} here, {cloud} in the cloud"
+            );
+            mock.delete();
         }
     }
 
-    async fn pull(last_settings_updated: &'static str) -> Result<SettingsPull> {
+    async fn pull(last_settings_updated: &str) -> Result<SettingsPull> {
         client(&MemorySecrets::signed_in())
-            .get_quadrant_settings(
-                &MemorySettingsStore::updated_at(last_settings_updated),
-                &NoopEvents,
-            )
+            .get_quadrant_settings(&updated_at(last_settings_updated), &Events::default())
             .await
     }
 
@@ -448,10 +319,7 @@ mod tests {
         // JSON used to fail and stop the account from ever bootstrapping.
         let _mock = mock_settings_get(&server, 404, "No settings found");
 
-        assert_eq!(
-            pull("2024-01-01T00:00:00+00:00").await.unwrap(),
-            SettingsPull::NoRemote
-        );
+        assert_eq!(pull(BEFORE_IT).await.unwrap(), SettingsPull::NoRemote);
     }
 
     #[tokio::test]
@@ -486,7 +354,7 @@ mod tests {
         let server = Api::start();
         let _mock = mock_settings_get(&server, 500, "settings store unavailable");
 
-        let error = pull("2024-01-01T00:00:00+00:00").await.unwrap_err();
+        let error = pull(BEFORE_IT).await.unwrap_err();
         assert_eq!(error.to_string(), "errorServer");
         assert!(format!("{error:#}").contains("settings store unavailable"));
     }

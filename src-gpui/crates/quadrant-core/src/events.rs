@@ -1,37 +1,136 @@
-use serde::{Deserialize, Serialize};
+//! What the backend tells whoever shows it, as it happens.
 
-/// Progress payload used by mod download and install events.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ModProgressPayload {
-    pub mod_id: String,
-    pub progress: i32,
+use serde::Serialize;
+
+use crate::account::{id::Notification, quadrant_share::QuadrantShareSubmissionResponse};
+
+/// How much of some work is done.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Progress(f64);
+
+impl Progress {
+    pub const START: Self = Self(0.);
+    pub const DONE: Self = Self(1.);
+
+    /// `fraction` runs from 0 to 1.
+    pub const fn new(fraction: f64) -> Self {
+        Self(fraction.max(0.).min(1.))
+    }
+
+    /// `done` out of `total`, or the start while the total is unknown.
+    pub fn of(done: u64, total: u64) -> Self {
+        if total == 0 {
+            return Self::START;
+        }
+        Self::new(done as f64 / total as f64)
+    }
+
+    /// At most 99%, for work that has something left to do after the part that
+    /// is counted.
+    pub fn unfinished(self) -> Self {
+        Self(self.0.min(0.99))
+    }
+
+    pub fn is_done(self) -> bool {
+        self == Self::DONE
+    }
+
+    /// From 0 to 1.
+    pub fn fraction(self) -> f64 {
+        self.0
+    }
+
+    /// From 0 to 100, rounded.
+    pub fn percent(self) -> u8 {
+        (self.0 * 100.).round() as u8
+    }
 }
 
-/// Typed backend events that hosts can translate into frontend-specific events.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum BackendEvent {
-    /// Reports progress for a mod download.
-    ModDownloadProgress(ModProgressPayload),
-    /// Reports progress for placing or enabling a mod locally.
-    ModInstallProgress(ModProgressPayload),
-    /// Reports progress for a modpack content download.
-    ModpackDownloadProgress(f64),
-    /// Reports progress while exporting a modpack archive.
-    QuadrantExportProgress(f64),
-    /// Signals that a settings key was changed by the backend (for example by
-    /// cloud settings sync) so frontend subscribers can re-read it.
-    ConfigChanged(String),
-    /// An automatic Quadrant Sync update of a local pack needs the user. It was
-    /// held back (`applied` false) because it adds or changes Online mods or
-    /// files someone else uploaded to Quadrant, or applied with new or changed
-    /// files that carry no hash. The lists hold mod names.
-    ModpackSyncWarning {
-        modpack_id: String,
-        name: String,
-        applied: bool,
-        online_mods: Vec<String>,
-        unverified_mods: Vec<String>,
-        uploaded_mods: Vec<String>,
+/// Which half of a mod's install is under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModStage {
+    Download,
+    /// Placing the downloaded file.
+    Install,
+}
+
+/// How far one stage of a mod's install has come.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModProgress {
+    pub mod_id: String,
+    pub stage: ModStage,
+    pub progress: Progress,
+}
+
+/// An automatic Quadrant Sync update of a local pack needs the user. It was
+/// held back (`applied` false) because it adds or changes Online mods or files
+/// someone else uploaded to Quadrant, or applied with new or changed files that
+/// carry no hash. The lists hold mod names.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModpackSyncWarning {
+    pub modpack_id: String,
+    pub name: String,
+    pub applied: bool,
+    pub online_mods: Vec<String>,
+    pub unverified_mods: Vec<String>,
+    pub uploaded_mods: Vec<String>,
+}
+
+/// Something that happened in the backend, for a frontend to show or to read
+/// again.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostEvent {
+    ModProgress(ModProgress),
+    /// How far the download of a modpack's files has come.
+    ModpackDownloadProgress {
+        modpack: String,
+        progress: Progress,
     },
+    /// How far the export of a modpack has come.
+    ExportProgress(Progress),
+    /// Settings sync stored the cloud's value for the setting with this key.
+    SettingChanged(String),
+    ModpackSyncWarning(ModpackSyncWarning),
+    /// The latest change to a synced modpack couldn't be pushed. The push of
+    /// its next change carries this one too. Published once until a push of
+    /// the modpack goes through.
+    ModpackPushFailed {
+        modpack: String,
+    },
+    ModpackShared(QuadrantShareSubmissionResponse),
+    /// The account's notifications, all as they are now.
+    NotificationsChanged(Vec<Notification>),
+    /// Someone signed in or out, or the access token was refreshed.
+    AccountChanged,
+    /// The cloud has something new about one modpack, or about any of them for
+    /// `None`.
+    SyncedModpacksChanged {
+        modpack_id: Option<String>,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_stays_between_start_and_done() {
+        assert_eq!(Progress::new(-0.5), Progress::START);
+        assert_eq!(Progress::new(f64::NAN), Progress::START);
+        assert_eq!(Progress::new(1.5), Progress::DONE);
+        assert_eq!(Progress::of(3, 4).fraction(), 0.75);
+        assert_eq!(Progress::of(9, 4), Progress::DONE);
+        assert_eq!(Progress::of(9, 0), Progress::START);
+    }
+
+    #[test]
+    fn rounding_up_to_100_percent_is_not_done() {
+        let almost = Progress::new(0.996);
+        assert_eq!(almost.percent(), 100);
+        assert!(!almost.is_done());
+        assert_eq!(almost.unfinished().percent(), 99);
+        assert_eq!(Progress::DONE.unfinished().percent(), 99);
+        assert!(Progress::DONE.is_done());
+    }
 }

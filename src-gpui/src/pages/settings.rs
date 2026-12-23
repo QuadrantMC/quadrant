@@ -12,15 +12,15 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use quadrant_core::settings::{self, Setting};
 use quadrant_host::QuadrantHost;
-use serde_json::Value;
 
 use crate::{
     assets::MdIcon,
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, ThemeId, Themes},
-    events,
+    events::{HostEvents, SettingsChanged},
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
     notifications,
@@ -36,22 +36,21 @@ const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 /// The runtime the version line names, as the desktop app names Tauri's.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
-/// Every on/off setting, in the order the page lists them: its `config.json`
-/// key, what the page calls it, and what Quadrant takes it for while the key is
-/// unset. A new user's defaults are core's, which startup writes.
+/// Every on/off setting, in the order the page lists them, and what the page
+/// calls it.
 macro_rules! toggles {
-    ($($toggle:ident { key: $key:literal, label: $label:expr, when_unset: $when_unset:literal },)*) => {
+    ($($toggle:ident { setting: $setting:ident, label: $label:expr },)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Toggle {
             $($toggle,)*
         }
 
         impl Toggle {
-            pub const ALL: [Toggle; [$($key),*].len()] = [$(Toggle::$toggle),*];
+            pub const ALL: [Toggle; [$(stringify!($toggle)),*].len()] = [$(Toggle::$toggle),*];
 
-            pub fn key(self) -> &'static str {
+            pub fn setting(self) -> &'static Setting<bool> {
                 match self {
-                    $(Toggle::$toggle => $key,)*
+                    $(Toggle::$toggle => &settings::$setting,)*
                 }
             }
 
@@ -60,41 +59,26 @@ macro_rules! toggles {
                     $(Toggle::$toggle => $label,)*
                 }
             }
-
-            fn when_unset(self) -> bool {
-                match self {
-                    $(Toggle::$toggle => $when_unset,)*
-                }
-            }
         }
     };
 }
 
 toggles! {
-    CollectData { key: "collectUserData", label: t("collectData"), when_unset: false },
-    ClipIcons { key: "clipIcons", label: t("clipIcons"), when_unset: true },
-    CurseForge { key: "curseforge", label: "CurseForge".into(), when_unset: false },
-    Modrinth { key: "modrinth", label: "Modrinth".into(), when_unset: false },
-    NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), when_unset: false },
-    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), when_unset: false },
+    CollectData { setting: COLLECT_USER_DATA, label: t("collectData") },
+    ClipIcons { setting: CLIP_ICONS, label: t("clipIcons") },
+    CurseForge { setting: CURSEFORGE, label: "CurseForge".into() },
+    Modrinth { setting: MODRINTH, label: "Modrinth".into() },
+    NativeDecorations { setting: NATIVE_DECORATIONS, label: t("nativeDecorations") },
+    AutoQuadrantSync { setting: AUTO_QUADRANT_SYNC, label: t("autoQuadrantSync") },
     ModpackUpdateNotifications {
-        key: "showModpackUpdateNotifications",
-        label: t("showModpackUpdateNotifications"),
-        when_unset: true
+        setting: SHOW_MODPACK_UPDATE_NOTIFICATIONS,
+        label: t("showModpackUpdateNotifications")
     },
-    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), when_unset: false },
-    ShowUnupgradeableMods {
-        key: "showUnupgradeableMods",
-        label: t("showUnupgradeableMods"),
-        when_unset: false
-    },
-    PrismLauncher { key: "prismLauncher", label: t("prismLauncher"), when_unset: true },
-    ExperimentalFeatures {
-        key: "experimentalFeatures",
-        label: t("experimentalFeatures"),
-        when_unset: false
-    },
-    DevMode { key: "devMode", label: t("devMode"), when_unset: false },
+    SyncSettings { setting: SYNC_SETTINGS, label: t("quadrantSettingsSync") },
+    ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
+    PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
+    ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
+    DevMode { setting: DEV_MODE, label: t("devMode") },
 }
 
 /// What the page shows, read from the host's config.
@@ -109,19 +93,11 @@ pub struct Settings {
 
 impl Settings {
     pub fn read(host: &QuadrantHost) -> anyhow::Result<Self> {
-        let mut toggles = [false; Toggle::ALL.len()];
-        for toggle in Toggle::ALL {
-            toggles[toggle as usize] = host
-                .get_config_value(toggle.key())?
-                .and_then(|value| value.as_bool())
-                .unwrap_or(toggle.when_unset());
-        }
+        let values = host.config_values()?;
         Ok(Self {
-            mc_folder: host.get_minecraft_folder()?.to_string_lossy().into_owned(),
-            prism_folder: host
-                .get_config_value("prismLauncherFolder")?
-                .and_then(|value| value.as_str().map(str::to_string)),
-            toggles,
+            mc_folder: settings::MC_FOLDER.read(&values),
+            prism_folder: settings::PRISM_LAUNCHER_FOLDER.read(&values),
+            toggles: Toggle::ALL.map(|toggle| toggle.setting().read(&values)),
         })
     }
 
@@ -151,16 +127,16 @@ impl Op {
     /// The setting it changes.
     fn key(&self) -> &'static str {
         match self {
-            Op::Set(toggle, _) => toggle.key(),
-            Op::MinecraftFolder(_) => "mcFolder",
-            Op::PrismFolder(_) => "prismLauncherFolder",
+            Op::Set(toggle, _) => toggle.setting().key,
+            Op::MinecraftFolder(_) => settings::MC_FOLDER.key,
+            Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
         }
     }
 
     pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Set(toggle, on) => {
-                host.set_config_value(toggle.key(), Value::Bool(on))?;
+                host.change_settings(|values| toggle.setting().write(values, on))?;
                 // Like the desktop app: the choice is kept even when the
                 // telemetry server can't be reached, and the failure reported.
                 match (toggle, on) {
@@ -176,12 +152,13 @@ impl Op {
                         quadrant_host::ErrorCode::NoMinecraftFolder,
                     ))?,
                 };
-                host.set_config_value("mcFolder", folder.to_string_lossy().into())
+                let folder = folder.to_string_lossy().into_owned();
+                host.change_settings(|values| settings::MC_FOLDER.write(values, folder))
             }
-            Op::PrismFolder(Some(folder)) => {
-                host.set_config_value("prismLauncherFolder", folder.to_string_lossy().into())
+            Op::PrismFolder(folder) => {
+                let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+                host.change_settings(|values| settings::PRISM_LAUNCHER_FOLDER.write(values, folder))
             }
-            Op::PrismFolder(None) => host.remove_config_value("prismLauncherFolder"),
         }
     }
 }
@@ -224,7 +201,11 @@ fn rescanned(themes: Themes, cx: &mut App) {
 impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Settings sync can change keys behind the page's back.
-        events::listen_bursts(&["configChanged"], cx, |this, cx| this.reload(false, cx));
+        cx.subscribe(
+            &HostEvents::global(cx),
+            |this, _, _: &SettingsChanged, cx| this.reload(false, cx),
+        )
+        .detach();
         // Settings sync and the zoom shortcuts change these too.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             let locale = Prefs::global(cx).locale;
@@ -400,12 +381,11 @@ impl SettingsPage {
     }
 
     fn open_own_usage(&mut self, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move {
-            Ok(host
-                .get_config_value("hardwareId")?
-                .and_then(|value| value.as_str().map(str::to_string))
-                .unwrap_or_default())
-        });
+        let task =
+            Backend::global(cx).run(
+                cx,
+                |host| async move { host.setting(&settings::HARDWARE_ID) },
+            );
         cx.spawn(async move |_, cx| {
             if let Ok(id) = task.await {
                 let url = if id.is_empty() {
@@ -506,7 +486,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> impl IntoIterator<Item = AnyElement> + use<> {
         let on = settings.get(toggle);
-        let switch = widgets::setting_switch(toggle.key(), on)
+        let switch = widgets::setting_switch(toggle.setting().key, on)
             .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
         let more = match toggle {
             Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
@@ -809,6 +789,7 @@ mod tests {
     use super::*;
     use gpui::Entity;
     use quadrant_host::QuadrantHostOptions;
+    use serde_json::Value;
 
     #[test]
     fn runtime_names_the_locked_gpui() {
@@ -838,27 +819,27 @@ mod tests {
 
     #[test]
     fn every_toggle_has_its_own_key_and_a_desktop_label() {
-        let mut keys: Vec<_> = Toggle::ALL.map(Toggle::key).to_vec();
+        let mut keys: Vec<_> = Toggle::ALL.map(|toggle| toggle.setting().key).to_vec();
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), Toggle::ALL.len());
         for toggle in Toggle::ALL {
             let label = toggle.label();
             assert!(
-                label != toggle.key() && label != "collectData",
+                label != toggle.setting().key && label != "collectData",
                 "{toggle:?} has no English label"
             );
         }
     }
 
-    /// As after `quadrantmc settings unset`. The host then neither sends usage
-    /// data nor syncs nor asks a provider, so those switches mustn't be on.
+    /// As after `quadrantmc settings unset`. The host then syncs and asks both
+    /// providers but sends no usage data, so the switches have to say so.
     #[test]
     fn an_unset_switch_shows_what_the_host_does() {
         let temp = tempfile::tempdir().unwrap();
         let host = sandbox_host(temp.path());
         for toggle in Toggle::ALL {
-            host.remove_config_value(toggle.key()).unwrap();
+            host.remove_config_value(toggle.setting().key).unwrap();
         }
         let settings = Settings::read(&host).unwrap();
         let on = Toggle::ALL.into_iter().filter(|each| settings.get(*each));
@@ -866,7 +847,11 @@ mod tests {
             on.collect::<Vec<_>>(),
             [
                 Toggle::ClipIcons,
+                Toggle::CurseForge,
+                Toggle::Modrinth,
+                Toggle::AutoQuadrantSync,
                 Toggle::ModpackUpdateNotifications,
+                Toggle::SyncSettings,
                 Toggle::PrismLauncher
             ]
         );

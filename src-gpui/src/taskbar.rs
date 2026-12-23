@@ -8,6 +8,7 @@
 
 use gpui::{App, Global, WindowHandle};
 use gpui_component::Root;
+use quadrant_core::events::Progress;
 
 /// What reports progress.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,10 +26,10 @@ pub enum Job {
 struct Jobs(Vec<(Job, u8)>);
 
 impl Jobs {
-    /// `done` is the fraction finished; at 100% the job is over.
-    fn set(&mut self, job: Job, done: f64) {
+    /// At 100% the job is over.
+    fn set(&mut self, job: Job, progress: Progress) {
         self.0.retain(|(running, _)| *running != job);
-        let percent = (done * 100.).round().clamp(0., 100.) as u8;
+        let percent = progress.percent();
         if percent < 100 {
             self.0.push((job, percent));
         }
@@ -65,9 +66,9 @@ pub fn install(window: Option<WindowHandle<Root>>, cx: &mut App) {
     });
 }
 
-/// `job` is `done` (0 to 1) of the way through.
-pub fn progress(cx: &mut App, job: Job, done: f64) {
-    change(cx, |jobs| jobs.set(job, done));
+/// How far `job` has come.
+pub fn progress(cx: &mut App, job: Job, progress: Progress) {
+    change(cx, |jobs| jobs.set(job, progress));
 }
 
 /// `job` stopped, finished or not.
@@ -329,10 +330,10 @@ mod tests {
     fn the_last_job_to_move_owns_the_bar() {
         let mut jobs = Jobs::default();
         assert_eq!(jobs.shown(), None);
-        jobs.set(Job::Export, 0.25);
-        jobs.set(Job::ModpackDownload, 0.5);
+        jobs.set(Job::Export, Progress::new(0.25));
+        jobs.set(Job::ModpackDownload, Progress::new(0.5));
         assert_eq!(jobs.shown(), Some(50));
-        jobs.set(Job::Export, 0.304);
+        jobs.set(Job::Export, Progress::new(0.304));
         assert_eq!(jobs.shown(), Some(30));
         jobs.clear(Job::Export);
         assert_eq!(jobs.shown(), Some(50));
@@ -341,10 +342,10 @@ mod tests {
     #[test]
     fn a_job_at_100_percent_is_over() {
         let mut jobs = Jobs::default();
-        jobs.set(Job::ModpackDownload, 0.5);
-        jobs.set(Job::ModpackDownload, 0.996);
+        jobs.set(Job::ModpackDownload, Progress::new(0.5));
+        jobs.set(Job::ModpackDownload, Progress::new(0.996));
         assert_eq!(jobs.shown(), None);
-        jobs.set(Job::Export, 1.);
+        jobs.set(Job::Export, Progress::new(1.));
         assert_eq!(jobs.shown(), None);
     }
 }

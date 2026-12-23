@@ -1,0 +1,517 @@
+//! The settings in `config.json`. Each is declared once, here: its key, its
+//! type, its default and what settings sync does with it. The config a first
+//! start writes, the cloud copy and every read follow from the declaration.
+
+use chrono::{Days, Utc};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Number, Value};
+use uuid::Uuid;
+
+use crate::{Result, config::get_mc_folder, ports::SettingsStore};
+
+/// The stored values by their keys.
+pub type Values = Map<String, Value>;
+
+/// What a setting can hold: anything that JSON can.
+pub trait SettingValue: DeserializeOwned + Into<Value> {}
+
+impl<T: DeserializeOwned + Into<Value>> SettingValue for T {}
+
+/// One setting of the type `T`.
+pub struct Setting<T: 'static> {
+    pub key: &'static str,
+    default: fn() -> T,
+    initial: Option<fn() -> T>,
+    sync: CloudSync,
+    accepts: fn(&T) -> bool,
+}
+
+/// What settings sync does with a setting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloudSync {
+    /// It stays on this computer.
+    Never,
+    /// It is synced, and changing it makes this computer's settings the newest.
+    Edited,
+    /// It is synced, but follows what the user looks at, which is no edit:
+    /// counting it as one would push this computer's settings over another's.
+    Followed,
+}
+
+impl<T: SettingValue> Setting<T> {
+    /// A setting that is `default` while nothing of its type is stored.
+    /// [`initialize`] stores the default, unless it is `None`.
+    pub const fn new(key: &'static str, default: fn() -> T) -> Self {
+        Self {
+            key,
+            default,
+            initial: Some(default),
+            sync: CloudSync::Never,
+            accepts: |_| true,
+        }
+    }
+
+    /// Stores `initial` at the first start instead of the default.
+    const fn starting_as(mut self, initial: fn() -> T) -> Self {
+        self.initial = Some(initial);
+        self
+    }
+
+    /// Stores nothing at the first start.
+    const fn left_unset(mut self) -> Self {
+        self.initial = None;
+        self
+    }
+
+    const fn synced(mut self) -> Self {
+        self.sync = CloudSync::Edited;
+        self
+    }
+
+    const fn synced_as_followed(mut self) -> Self {
+        self.sync = CloudSync::Followed;
+        self
+    }
+
+    /// Takes only the cloud values that `accepts` says a reader can handle.
+    const fn accepting(mut self, accepts: fn(&T) -> bool) -> Self {
+        self.accepts = accepts;
+        self
+    }
+
+    /// What the setting is while `stored` is what the config has for it.
+    pub fn parse(&self, stored: Option<&Value>) -> T {
+        stored
+            .and_then(|value| T::deserialize(value).ok())
+            .unwrap_or_else(self.default)
+    }
+
+    pub fn read(&self, values: &Values) -> T {
+        self.parse(values.get(self.key))
+    }
+
+    /// Puts `value` among `values`. `None` takes the setting out.
+    pub fn write(&self, values: &mut Values, value: T) {
+        match value.into() {
+            Value::Null => values.remove(self.key),
+            value => values.insert(self.key.to_string(), value),
+        };
+    }
+}
+
+impl Setting<i64> {
+    /// Counts `more` on top of what is stored.
+    pub fn add(&self, values: &mut Values, more: i64) {
+        let count = self.read(values);
+        self.write(values, count + more);
+    }
+}
+
+/// A [`Setting`] of any type.
+pub trait AnySetting: Sync {
+    fn key(&self) -> &'static str;
+    /// Whether `value` has the setting's type.
+    fn holds(&self, value: &Value) -> bool;
+    /// Whether settings sync carries it.
+    fn is_synced(&self) -> bool;
+    /// Whether changing it makes this computer's settings the newest.
+    fn moves_clock(&self) -> bool;
+    /// Whether settings sync may store `value`. A cloud copy that was tampered
+    /// with, or written by a client with other ideas, can't break a reader.
+    fn accepts(&self, value: &Value) -> bool;
+    /// What [`initialize`] adds to `values`.
+    fn missing_from(&self, values: &Values) -> Option<Value>;
+}
+
+impl<T: SettingValue> AnySetting for Setting<T> {
+    fn key(&self) -> &'static str {
+        self.key
+    }
+
+    fn holds(&self, value: &Value) -> bool {
+        T::deserialize(value).is_ok()
+    }
+
+    fn is_synced(&self) -> bool {
+        self.sync != CloudSync::Never
+    }
+
+    fn moves_clock(&self) -> bool {
+        self.sync == CloudSync::Edited
+    }
+
+    fn accepts(&self, value: &Value) -> bool {
+        self.is_synced() && T::deserialize(value).is_ok_and(|value| (self.accepts)(&value))
+    }
+
+    fn missing_from(&self, values: &Values) -> Option<Value> {
+        if values.get(self.key).is_some_and(|value| self.holds(value)) {
+            return None;
+        }
+        let initial = self.initial?().into();
+        (!initial.is_null()).then_some(initial)
+    }
+}
+
+macro_rules! settings {
+    ($($(#[$doc:meta])* $name:ident: $kind:ty = $setting:expr;)*) => {
+        $($(#[$doc])* pub const $name: Setting<$kind> = $setting;)*
+
+        static ALL: &[&dyn AnySetting] = &[$(&$name),*];
+    };
+}
+
+settings! {
+    /// Whether mod icons are round rather than rounded squares.
+    CLIP_ICONS: bool = Setting::new("clipIcons", || true).synced();
+    /// When the news were last fetched, as RFC 3339.
+    LAST_RSS_FETCHED: String = Setting::new("lastRSSfetched", || {
+        let two_weeks_ago = Utc::now() - Days::new(14);
+        two_weeks_ago.to_rfc3339()
+    });
+    CURSEFORGE: bool = Setting::new("curseforge", || true).synced();
+    MODRINTH: bool = Setting::new("modrinth", || true).synced();
+    /// How many files CurseForge served, for the usage report.
+    CURSEFORGE_USAGE: i64 = Setting::new("curseforgeUsage", || 0);
+    /// How many files Modrinth served, for the usage report.
+    MODRINTH_USAGE: i64 = Setting::new("modrinthUsage", || 0);
+    DEV_MODE: bool = Setting::new("devMode", || false);
+    /// Names this installation in the usage report and to Quadrant Share.
+    HARDWARE_ID: String = Setting::new("hardwareId", String::new)
+        .starting_as(|| Uuid::now_v7().to_string());
+    RSS_FEEDS: bool = Setting::new("rssFeeds", || true).synced();
+    SILENT_NEWS: bool = Setting::new("silentNews", || false).synced();
+    /// Whether a change to a synced modpack is pushed and a newer cloud copy
+    /// installed without asking.
+    AUTO_QUADRANT_SYNC: bool = Setting::new("autoQuadrantSync", || true).synced();
+    SHOW_MODPACK_UPDATE_NOTIFICATIONS: bool =
+        Setting::new("showModpackUpdateNotifications", || true);
+    /// Whether the update check also lists the mods it finds nothing for.
+    SHOW_UNUPGRADEABLE_MODS: bool = Setting::new("showUnupgradeableMods", || false).synced();
+    /// The page of the retired app's older versions, by its place in the rail.
+    LAST_PAGE: i64 = Setting::new("lastPage", || 0)
+        .synced_as_followed()
+        .accepting(|page| (0..=1000).contains(page));
+    /// The page last picked in the rail.
+    LAST_PAGE_NAME: Option<String> = Setting::new("lastPageName", || None)
+        .synced_as_followed()
+        .accepting(is_short);
+    /// The language's code, or `None` for English.
+    LOCALE: Option<String> = Setting::new("locale", || None);
+    /// Whether the system draws the title bar. Left unset at first, because the
+    /// retired app takes that for yes on macOS.
+    NATIVE_DECORATIONS: bool = Setting::new("nativeDecorations", || false).left_unset();
+    /// In percent. A number as it was written, since a synced one may have a
+    /// fraction.
+    UI_SCALE: Number = Setting::new("uiScale", || 100.into())
+        .synced()
+        .accepting(|scale| {
+            scale
+                .as_f64()
+                .is_some_and(|scale| (50.0..=200.0).contains(&scale))
+        });
+    /// The app's color theme. The retired app keeps the key without reading it.
+    COLOR_THEME: Option<String> = Setting::new("colorTheme", || None)
+        .synced()
+        .accepting(is_short);
+    EXPERIMENTAL_FEATURES: bool = Setting::new("experimentalFeatures", || false).synced();
+    /// Whether Prism Launcher's instances are listed and can be changed.
+    PRISM_LAUNCHER: bool = Setting::new("prismLauncher", || true).synced();
+    /// Where Prism Launcher keeps its data, when Quadrant doesn't find it.
+    PRISM_LAUNCHER_FOLDER: Option<String> = Setting::new("prismLauncherFolder", || None);
+    DONT_SHOW_USER_DATA_RECOMMENDATION: bool =
+        Setting::new("dontShowUserDataRecommendation", || false);
+    /// How many days a downloaded mod stays in the cache.
+    CACHE_KEEP_ALIVE: i64 = Setting::new("cacheKeepAlive", || 30)
+        .synced()
+        .accepting(|days| (1..=3650).contains(days));
+    SYNC_SETTINGS: bool = Setting::new("syncSettings", || true);
+    /// When a person last changed a synced setting here, as RFC 3339. A new
+    /// installation has nothing to push, so an account's cloud copy is newer.
+    LAST_SETTINGS_UPDATED: String =
+        Setting::new("lastSettingsUpdated", || "1970-01-01T00:00:00+00:00".to_string());
+    MC_FOLDER: String = Setting::new("mcFolder", || {
+        get_mc_folder()
+            .ok()
+            .flatten()
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .unwrap_or_else(|| ".minecraft".to_string())
+    });
+    /// Whether usage may be reported and modpacks shared. Off unless something
+    /// says otherwise, because nobody agreed to it then.
+    COLLECT_USER_DATA: bool = Setting::new("collectUserData", || false)
+        .starting_as(|| true)
+        .synced();
+    /// The Minecraft version of the last install, for the next one to start
+    /// from. An empty text is no choice, here and in the two below.
+    LAST_USED_VERSION: Option<String> = Setting::new("lastUsedVersion", || None);
+    LAST_USED_LOADER: Option<String> = Setting::new("lastUsedAPI", || None);
+    LAST_USED_MODPACK: Option<String> = Setting::new("lastUsedModpack", || None);
+}
+
+fn is_short(text: &Option<String>) -> bool {
+    text.as_ref().is_some_and(|text| text.len() <= 256)
+}
+
+/// The setting declared for `key`.
+pub fn find(key: &str) -> Option<&'static dyn AnySetting> {
+    ALL.iter().copied().find(|setting| setting.key() == key)
+}
+
+/// Whether settings sync has to take `after` for newer than `before`.
+pub fn is_edit(before: &Values, after: &Values) -> bool {
+    ALL.iter()
+        .filter(|setting| setting.moves_clock())
+        .any(|setting| before.get(setting.key()) != after.get(setting.key()))
+}
+
+/// Stores a first value for every setting that has none, or one of another
+/// type, in one write. A host calls it before anything reads a setting.
+pub fn initialize(store: &impl SettingsStore) -> Result<()> {
+    let stored = store.entries()?;
+    if ALL
+        .iter()
+        .all(|setting| setting.missing_from(&stored).is_none())
+    {
+        return Ok(());
+    }
+    store.edit(|values| {
+        for setting in ALL {
+            if let Some(initial) = setting.missing_from(values) {
+                values.insert(setting.key().to_string(), initial);
+            }
+        }
+    })
+}
+
+/// Settings in memory, for tests.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct MemorySettings {
+    values: std::sync::Mutex<Values>,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl MemorySettings {
+    pub(crate) fn with(values: Value) -> Self {
+        let Value::Object(values) = values else {
+            panic!("settings are an object");
+        };
+        Self {
+            values: values.into(),
+            writes: Default::default(),
+        }
+    }
+
+    pub(crate) fn writes(&self) -> usize {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+impl SettingsStore for MemorySettings {
+    fn get_value(&self, key: &str) -> Result<Option<Value>> {
+        Ok(self.values.lock().unwrap().get(key).cloned())
+    }
+
+    fn entries(&self) -> Result<Values> {
+        Ok(self.values.lock().unwrap().clone())
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+        change(&mut self.values.lock().unwrap());
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn every_key_is_declared_once() {
+        let mut keys: Vec<_> = ALL.iter().map(|setting| setting.key()).collect();
+        keys.sort();
+        let count = keys.len();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+    }
+
+    #[test]
+    fn a_first_start_stores_every_default_in_one_write() {
+        let store = MemorySettings::default();
+        initialize(&store).unwrap();
+
+        assert_eq!(store.writes(), 1);
+        let mut stored = store.entries().unwrap();
+        // These differ between computers and starts.
+        let id = stored.remove("hardwareId").unwrap();
+        assert!(Uuid::parse_str(id.as_str().unwrap()).is_ok());
+        assert!(stored.remove("lastRSSfetched").unwrap().is_string());
+        let mc_folder = stored.remove("mcFolder").unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(
+            mc_folder
+                .as_str()
+                .unwrap()
+                .ends_with("/Library/Application Support/minecraft")
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert!(mc_folder.as_str().unwrap().ends_with(".minecraft"));
+        assert_eq!(
+            Value::Object(stored),
+            json!({
+                "clipIcons": true,
+                "curseforge": true,
+                "modrinth": true,
+                "curseforgeUsage": 0,
+                "modrinthUsage": 0,
+                "devMode": false,
+                "rssFeeds": true,
+                "silentNews": false,
+                "autoQuadrantSync": true,
+                "showModpackUpdateNotifications": true,
+                "showUnupgradeableMods": false,
+                "lastPage": 0,
+                "uiScale": 100,
+                "experimentalFeatures": false,
+                "prismLauncher": true,
+                "dontShowUserDataRecommendation": false,
+                "cacheKeepAlive": 30,
+                "syncSettings": true,
+                "lastSettingsUpdated": "1970-01-01T00:00:00+00:00",
+                "collectUserData": true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_later_start_writes_nothing() {
+        let store = MemorySettings::default();
+        initialize(&store).unwrap();
+        let first = store.entries().unwrap();
+
+        initialize(&store).unwrap();
+
+        assert_eq!(store.entries().unwrap(), first);
+        assert_eq!(store.writes(), 1);
+    }
+
+    #[test]
+    fn a_start_keeps_what_is_stored_and_replaces_what_has_another_type() {
+        let kept = json!({
+            "clipIcons": false,
+            "uiScale": 114.6,
+            "hardwareId": "fixed-id",
+            "mcFolder": "/custom/minecraft",
+            "collectUserData": false,
+            "colorTheme": 3,
+            "custom": { "of": "another version" },
+        });
+        let store = MemorySettings::with(kept.clone());
+        store
+            .edit(|values| {
+                values.insert("curseforge".to_string(), json!("yes"));
+                values.insert("cacheKeepAlive".to_string(), json!(null));
+            })
+            .unwrap();
+
+        initialize(&store).unwrap();
+
+        let stored = store.entries().unwrap();
+        for (key, value) in kept.as_object().unwrap() {
+            assert_eq!(&stored[key], value, "{key}");
+        }
+        assert_eq!(stored["curseforge"], true);
+        assert_eq!(stored["cacheKeepAlive"], 30);
+    }
+
+    #[test]
+    fn a_setting_reads_as_its_default_while_nothing_of_its_type_is_stored() {
+        for stored in [
+            json!({}),
+            json!({
+                "curseforge": "yes",
+                "autoQuadrantSync": null,
+                "collectUserData": 1,
+                "cacheKeepAlive": 1.5,
+                "prismLauncherFolder": null,
+                "colorTheme": 3,
+                "hardwareId": false,
+            }),
+        ] {
+            let store = MemorySettings::with(stored);
+            assert!(store.get(&CURSEFORGE).unwrap());
+            assert!(store.get(&AUTO_QUADRANT_SYNC).unwrap());
+            assert!(!store.get(&COLLECT_USER_DATA).unwrap());
+            assert_eq!(store.get(&CACHE_KEEP_ALIVE).unwrap(), 30);
+            assert_eq!(store.get(&PRISM_LAUNCHER_FOLDER).unwrap(), None);
+            assert_eq!(store.get(&COLOR_THEME).unwrap(), None);
+            assert_eq!(store.get(&HARDWARE_ID).unwrap(), "");
+        }
+    }
+
+    #[test]
+    fn only_preferences_are_synced() {
+        let synced = |key| find(key).is_some_and(|setting| setting.is_synced());
+        for key in ["colorTheme", "uiScale", "collectUserData", "lastPageName"] {
+            assert!(synced(key), "{key}");
+        }
+        for key in [
+            "hardwareId",
+            "curseforgeUsage",
+            "modrinthUsage",
+            "mcFolder",
+            "prismLauncherFolder",
+            "lastSettingsUpdated",
+            "syncSettings",
+            "oauthState",
+        ] {
+            assert!(!synced(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn cloud_values_must_fit_what_the_readers_expect() {
+        let accepts =
+            |key: &str, value: &Value| find(key).is_some_and(|setting| setting.accepts(value));
+        for (key, value) in [
+            ("modrinth", json!(false)),
+            ("uiScale", json!(100)),
+            ("uiScale", json!(150.0)),
+            ("uiScale", json!(50.5)),
+            ("cacheKeepAlive", json!(30)),
+            ("lastPage", json!(2)),
+            ("lastPageName", json!("search")),
+            ("colorTheme", json!("custom:mine")),
+            ("collectUserData", json!(false)),
+        ] {
+            assert!(accepts(key, &value), "{key} {value}");
+        }
+        for (key, value) in [
+            ("modrinth", json!("yes")),
+            ("clipIcons", json!(1)),
+            ("uiScale", json!(10)),
+            ("uiScale", json!(1e9)),
+            ("uiScale", json!("100")),
+            ("cacheKeepAlive", json!(0)),
+            ("cacheKeepAlive", json!(-5)),
+            ("cacheKeepAlive", json!(1.5)),
+            ("lastPage", json!("1")),
+            ("lastPage", json!(1001)),
+            ("lastPageName", json!("x".repeat(257))),
+            ("colorTheme", json!(null)),
+            ("collectUserData", json!("true")),
+            ("hardwareId", json!("x")),
+            ("mcFolder", json!("/elsewhere")),
+            ("unheardOf", json!(true)),
+        ] {
+            assert!(!accepts(key, &value), "{key} {value}");
+        }
+    }
+}

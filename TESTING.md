@@ -73,16 +73,17 @@ they talk to, in `account/client.rs` (`testing`).
   runtime, and its tests must lock `ACCOUNT_ENV_TEST_MUTEX`.
 
 `quadrant-host` tests (`src-gpui/crates/quadrant-host/src/lib.rs`) cover the concrete
-port implementations: `JsonFileStore` persistence, the keyring-free paths, and the
-`HostEventBridge` broadcast fan-out. What a signed-in host does is in
-`account_tests.rs` beside it: its `Fixture` starts one `httpmock` server as the
-Quadrant API and Modrinth, keeps the keyring in memory and seeds the mod cache, so an
-install runs whole without a network. quadrant-core's `test-support` feature, which
-only the host's dev-dependencies enable, gives it core's own provider and cache seams.
+port implementations: `JsonFileStore` persistence and the keyring-free paths. What a
+signed-in host does is in `account_tests.rs` beside it: its `Fixture` starts one
+`httpmock` server as the Quadrant API and Modrinth, keeps the keyring in memory and
+seeds the mod cache, so an install runs whole without a network. quadrant-core's
+`test-support` feature, which only the host's dev-dependencies enable, gives it core's
+own provider and cache seams.
 
 The thin Tauri command layer (`src-tauri/src`) is deliberately not unit-tested — its
-commands are one-line delegations to `QuadrantHost` or `quadrant-core`. Only the search
-page's words, which it turns into a `SearchQuery`, have a test.
+commands are one-line delegations to `QuadrantHost` or `quadrant-core`. Only what it
+translates for the renderer has tests: the search page's words, which it turns into a
+`SearchQuery`, and the names and payloads of its events (`src-tauri/src/events.rs`).
 
 ### The Tauri app's renderer — mock the Tauri boundary at the facade
 

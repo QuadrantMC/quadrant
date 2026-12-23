@@ -27,10 +27,12 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    events::{HostEvent, ModStage},
     links::ModLink,
     mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
     models::{LocalModpack, ModLoader},
     search::{MergedCategory, merge_categories, order_results},
+    settings,
 };
 use serde_json::{Value, json};
 
@@ -41,7 +43,7 @@ use self::logic::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::{ModStage, watch_mod_progress},
+    events::HostEvents,
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
     mod_catalog::provider_record,
@@ -166,7 +168,6 @@ pub struct SearchPage {
     listing_modpacks: Reload,
     /// Until the saved filters load, changes don't search or save.
     booted: bool,
-    _progress: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -221,15 +222,16 @@ impl SearchPage {
                 let sort = *sort;
                 this.change(window, cx, |filters| filters.sort = sort);
             }),
+            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+                if let HostEvent::ModProgress(install) = event
+                    && install.stage == ModStage::Download
+                    && let Some(done) = this.installs.get_mut(&install.mod_id)
+                {
+                    *done = Some(install.progress.percent().into());
+                    cx.notify();
+                }
+            }),
         ];
-        let progress = watch_mod_progress(cx, |this: &mut Self, progress, cx| {
-            if progress.stage == ModStage::Download
-                && let Some(done) = this.installs.get_mut(&progress.mod_id)
-            {
-                *done = Some(progress.percent);
-                cx.notify();
-            }
-        });
         let mut page = Self {
             query,
             submitted: String::new(),
@@ -261,7 +263,6 @@ impl SearchPage {
             loading_categories: Task::ready(()),
             listing_modpacks: Reload::default(),
             booted: false,
-            _progress: progress,
             _subscriptions: subscriptions,
         };
         page.boot(window, cx);
@@ -276,11 +277,11 @@ impl SearchPage {
                 .map(|versions| versions.into_iter().map(|v| v.version).collect())
                 .unwrap_or_default();
             let modpacks = host.get_modpacks(true).await?;
-            let config = |key: &str| host.get_config_value(key).ok().flatten();
+            let config = host.config_values()?;
             let (filters, filters_open) = restore_filters(
-                config("searchFilters").as_ref(),
-                config("curseforge").and_then(|v| v.as_bool()),
-                config("modrinth").and_then(|v| v.as_bool()),
+                config.get("searchFilters"),
+                settings::CURSEFORGE.read(&config),
+                settings::MODRINTH.read(&config),
             );
             Ok(Boot {
                 filters,
@@ -1663,14 +1664,10 @@ async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> anyhow::Result<Ve
 
 /// Reads the desktop app's `searchFilters` setting and source toggles.
 /// Anything missing or malformed keeps its default.
-pub fn restore_filters(
-    saved: Option<&Value>,
-    curseforge: Option<bool>,
-    modrinth: Option<bool>,
-) -> (Filters, bool) {
+pub fn restore_filters(saved: Option<&Value>, curseforge: bool, modrinth: bool) -> (Filters, bool) {
     let mut filters = Filters {
-        curseforge: curseforge.unwrap_or(true) && Provider::CurseForge.is_available(),
-        modrinth: modrinth.unwrap_or(true),
+        curseforge: curseforge && Provider::CurseForge.is_available(),
+        modrinth,
         ..Filters::default()
     };
     let Some(saved) = saved else {
@@ -2064,7 +2061,7 @@ mod tests {
         let saved = save_filters(&filters, false);
         assert_eq!(saved["contentType"], "ShaderPack");
         assert_eq!(saved["loader"], "");
-        let (restored, open) = restore_filters(Some(&saved), Some(true), Some(true));
+        let (restored, open) = restore_filters(Some(&saved), true, true);
         assert_eq!(restored, filters);
         assert!(!open);
     }
@@ -2072,13 +2069,13 @@ mod tests {
     #[test]
     fn restoring_reads_the_desktop_apps_legacy_values() {
         let saved = json!({ "contentType": "Shader", "version": "any", "loader": "Fabric" });
-        let (filters, open) = restore_filters(Some(&saved), None, Some(false));
+        let (filters, open) = restore_filters(Some(&saved), true, false);
         assert_eq!(filters.content, ContentType::Shaders);
         assert_eq!(filters.version, None);
         assert_eq!(filters.loader, Some(ModLoader::Fabric));
         assert!(!filters.modrinth);
         assert!(open);
-        let (defaults, open) = restore_filters(None, None, None);
+        let (defaults, open) = restore_filters(None, true, true);
         assert_eq!(defaults, Filters::default());
         assert!(open);
     }

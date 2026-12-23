@@ -8,6 +8,7 @@ use quadrant_core::{
         quadrant_sync::{CloudLink, SyncedModpack, pair_modpacks},
     },
     error::is_cloud_sync_conflict,
+    events::HostEvent,
     links::{parse_share_code, share_link},
     mc_mod::get_versions,
     models::InstalledModpack,
@@ -34,7 +35,7 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     dialog::{self, Ask, Ready},
-    events,
+    events::HostEvents,
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
     mod_catalog::ModCatalog,
@@ -489,16 +490,19 @@ impl ModpacksPage {
             }
         })
         .detach();
-        events::listen(&["refreshSyncedModpacks"], cx, |this, _, cx| {
-            this.load_synced(cx)
-        });
-        events::listen(&["modpackDownloadProgress"], cx, |this, event, cx| {
-            if this.running_any(|op| matches!(op, Op::Install { .. })) {
-                // Only the op's own answer confirms success.
-                this.install_progress = event.payload.as_f64().map(|done| done.min(0.99));
-                cx.notify();
+        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| match event {
+            HostEvent::SyncedModpacksChanged { .. } => this.load_synced(cx),
+            HostEvent::ModpackDownloadProgress { modpack, progress } => {
+                // Quadrant Sync may be updating another modpack meanwhile.
+                if this.is_installing(modpack) {
+                    // Only the op's own answer confirms success.
+                    this.install_progress = Some(progress.unfinished().fraction());
+                    cx.notify();
+                }
             }
-        });
+            _ => {}
+        })
+        .detach();
         // The search field's placeholder follows a language change.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             this.search.update(cx, |search, cx| {
@@ -722,6 +726,10 @@ impl ModpacksPage {
     /// Whether an op of the kind `matches` picks runs on modpack `name`.
     fn running_on(&self, name: &str, matches: impl Fn(&Op) -> bool) -> bool {
         self.running_any(|op| op.target() == Some(name) && matches(op))
+    }
+
+    fn is_installing(&self, name: &str) -> bool {
+        self.running_any(|op| matches!(op, Op::Install { modpack, .. } if modpack.name == name))
     }
 
     /// Whether an op that shares a lane with `op` is still running.
@@ -1640,7 +1648,7 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quadrant_core::models::InstalledMod;
+    use quadrant_core::{events::Progress, models::InstalledMod};
     use quadrant_host::QuadrantHostOptions;
 
     fn modpack(name: &str, applied: bool, last_synced: i64) -> LocalModpack {
@@ -1669,6 +1677,29 @@ mod tests {
         assert!(Op::Apply("Alpha".into()).conflicts(&Op::Apply("Beta".into())));
         assert!(Op::Clear("1.21.1".into()).conflicts(&Op::Apply("Beta".into())));
         assert!(!Op::Apply("Alpha".into()).conflicts(&export("Beta")));
+    }
+
+    #[gpui::test]
+    fn only_the_installed_modpacks_download_moves_its_progress(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);
+        page.update(&mut cx, |page, _| {
+            page.running.push(Op::Install {
+                modpack: Box::new(modpack("Alpha", false, 0).into()),
+                link: None,
+            })
+        });
+        let mut shown_after = |modpack: &str, progress| {
+            let modpack = modpack.to_string();
+            let event = HostEvent::ModpackDownloadProgress { modpack, progress };
+            crate::events::report(event, &mut cx);
+            page.read_with(&cx, |page, _| page.install_progress)
+        };
+
+        assert_eq!(shown_after("Alpha", Progress::new(0.25)), Some(0.25));
+        assert_eq!(shown_after("Beta", Progress::new(0.75)), Some(0.25));
+        assert_eq!(shown_after("Beta", Progress::DONE), Some(0.25));
+        assert_eq!(shown_after("Alpha", Progress::DONE), Some(0.99));
     }
 
     #[test]

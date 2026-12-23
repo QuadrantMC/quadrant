@@ -16,11 +16,10 @@ use httpmock::{
 };
 use quadrant_core::{
     account::{
-        id::{Notification, NotificationCursor},
-        mod_uploads::UploadOutcome,
-        quadrant_settings_sync::SettingsPull,
+        id::NotificationCursor, mod_uploads::UploadOutcome, quadrant_settings_sync::SettingsPull,
         quadrant_sync::SyncedModpack,
     },
+    events::HostEvent,
     mc_mod::{ModType, UniversalModFile, cache},
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
     ports::SecretStore,
@@ -29,7 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::{HostEventEnvelope, KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
+use crate::{KeyringSecretStore, QuadrantHost, QuadrantHostOptions};
 
 const PACK: &str = "pack";
 /// When the seeded pack was last synced, in seconds.
@@ -552,6 +551,41 @@ async fn a_change_is_pushed_only_for_a_synced_pack_with_auto_sync_on() {
     assert_eq!(pushes.count(), 0);
 }
 
+/// As after `quadrantmc settings unset`, while the app that wrote the defaults
+/// still runs.
+#[tokio::test]
+async fn an_unset_setting_counts_as_its_default() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    let host = &fixture.host;
+    let settings = fixture.server.mock(|when, then| {
+        when.method(GET).path("/quadrant/settings_sync/get");
+        then.status(200).json_body(json!({
+            "settings": "{}",
+            "sync_date": "2100-01-01T00:00:00+00:00",
+        }));
+    });
+    let lookup = fixture.server.mock(|when, then| {
+        when.method(POST).path("/v2/version_files");
+        then.status(200).json_body(json!({}));
+    });
+    for key in ["autoQuadrantSync", "syncSettings", "modrinth"] {
+        host.remove_config_value(key).unwrap();
+    }
+    // Nothing stands in for CurseForge here.
+    host.set_config_value("curseforge", json!(false)).unwrap();
+
+    fixture.install_file("picked", ModType::Mod).await;
+    assert_eq!(pushes.count(), 1);
+
+    host.sync_remote_settings().await.unwrap();
+    settings.assert();
+
+    fs::write(fixture.pack_file("unknown.jar"), b"jar").unwrap();
+    host.identify_modpack(PACK.to_string()).await.unwrap();
+    lookup.assert();
+}
+
 /// The API stores a push for a modpack it no longer has as a new one, so a
 /// link left behind would bring the deleted copy back.
 #[tokio::test]
@@ -635,9 +669,7 @@ async fn a_change_stands_when_its_push_fails() {
     });
     fixture.install_file("conflicting", ModType::Mod).await;
     newer.assert();
-    let refresh = std::iter::from_fn(|| events.try_recv().ok())
-        .find(|envelope| envelope.event == "refreshSyncedModpacks");
-    assert_eq!(refresh.unwrap().payload, "modpack-7");
+    assert!(lists_the_cloud_pack_again(&mut events));
     newer.delete();
 
     let broken = fixture.server.mock(|when, then| {
@@ -662,6 +694,40 @@ async fn a_change_stands_when_its_push_fails() {
     let pack = fixture.pack(PACK).await;
     let ids: Vec<_> = pack.mods.iter().map(|installed| &installed.id).collect();
     assert_eq!(ids, ["conflicting", "signed-out"]);
+    // The user is told of the server's failure alone.
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+}
+
+#[tokio::test]
+async fn a_failing_push_is_reported_once_until_a_push_goes_through() {
+    let fixture = Fixture::new();
+    let mut events = fixture.host.subscribe_events();
+    let change = async |id: &str| {
+        let added = named_mod(id);
+        fixture.host.register_mod(added, PACK.to_string()).await
+    };
+    let pushes = fixture.accept_pushes();
+    let away = || fixture.cloud.lock().unwrap().take();
+    let reachable = away();
+
+    change("first").await.unwrap();
+    change("second").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+
+    let by_hand = fixture.pack(PACK).await;
+    fixture.host.sync_modpack(by_hand, false).await.unwrap();
+    change("third").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
+
+    *fixture.cloud.lock().unwrap() = reachable;
+    change("fourth").await.unwrap();
+    assert_eq!(
+        pushes.last_mods(),
+        ["first", "fourth", "kept", "second", "third"]
+    );
+    away();
+    change("fifth").await.unwrap();
+    assert_eq!(failed_pushes(&mut events), [PACK]);
 }
 
 #[tokio::test]
@@ -739,6 +805,53 @@ async fn an_update_pulled_from_the_cloud_is_not_pushed_back() {
     assert_eq!(pushes.count(), 0);
 }
 
+/// The user can then install it from the list of cloud packs, so that has to
+/// show it.
+#[tokio::test]
+async fn an_update_that_cant_be_applied_still_refreshes_the_cloud_packs() {
+    let from_a_newer_quadrant = json!({
+        "notification_type": "modpack_sync",
+        "modpack": SyncedModpack {
+            name: PACK.to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
+                .to_string(),
+            owners: Vec::new(),
+            last_synced: SYNCED_AT + 100,
+            modpack_id: "modpack-7".to_string(),
+        },
+    });
+    // The second one names its pack only by id, and asking for it fails.
+    for message in [from_a_newer_quadrant.to_string(), "{}".to_string()] {
+        let fixture = Fixture::new();
+        *fixture.cloud.lock().unwrap() = None;
+        fixture.serve_history(
+            "access",
+            json!({
+                "notification_id": "update",
+                "user_id": "user",
+                "notification_type": "modpack_sync",
+                "resource_id": "modpack-7",
+                "message": message,
+                "created_at": "2026-12-01T00:00:00Z",
+                "created_at_unix": 1_796_083_200,
+                "read": false,
+            }),
+        );
+        let mut events = fixture.host.subscribe_events();
+
+        fixture
+            .host
+            .bootstrap_notifications(&Default::default())
+            .await
+            .unwrap();
+
+        assert!(lists_the_cloud_pack_again(&mut events));
+        assert_eq!(fixture.pack(PACK).await.last_synced, SYNCED_AT * 1000);
+    }
+}
+
 /// Moving the clock to now instead would push the copy just pulled back over
 /// what another machine changes meanwhile.
 #[tokio::test]
@@ -763,24 +876,51 @@ async fn settings_pulled_from_the_cloud_keep_the_cloud_copys_clock() {
     );
 }
 
-async fn next_event(events: &mut broadcast::Receiver<HostEventEnvelope>, name: &str) -> Value {
-    let named = async {
+/// Whether an event so far tells the frontend that the cloud pack changed.
+fn lists_the_cloud_pack_again(events: &mut broadcast::Receiver<HostEvent>) -> bool {
+    let changed = HostEvent::SyncedModpacksChanged {
+        modpack_id: Some("modpack-7".to_string()),
+    };
+    std::iter::from_fn(|| events.try_recv().ok()).any(|event| event == changed)
+}
+
+/// The modpacks whose failed push was reported so far.
+fn failed_pushes(events: &mut broadcast::Receiver<HostEvent>) -> Vec<String> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            HostEvent::ModpackPushFailed { modpack } => Some(modpack),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn next_event(
+    events: &mut broadcast::Receiver<HostEvent>,
+    wanted: impl Fn(&HostEvent) -> bool,
+) -> HostEvent {
+    let next = async {
         loop {
-            let envelope = events.recv().await.unwrap();
-            if envelope.event == name {
-                break envelope.payload;
+            let event = events.recv().await.unwrap();
+            if wanted(&event) {
+                break event;
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(90), named)
+    tokio::time::timeout(Duration::from_secs(90), next)
         .await
-        .unwrap_or_else(|_| panic!("no {name} event"))
+        .expect("no such event")
+}
+
+async fn account_changed(events: &mut broadcast::Receiver<HostEvent>) {
+    next_event(events, |event| *event == HostEvent::AccountChanged).await;
 }
 
 /// The ids of the notifications the frontend is told to show next.
-async fn next_shown(events: &mut broadcast::Receiver<HostEventEnvelope>) -> Vec<String> {
-    let shown = next_event(events, "refreshNotifications").await;
-    let shown: Vec<Notification> = serde_json::from_value(shown).unwrap();
+async fn next_shown(events: &mut broadcast::Receiver<HostEvent>) -> Vec<String> {
+    let shown = |event: &HostEvent| matches!(event, HostEvent::NotificationsChanged(_));
+    let HostEvent::NotificationsChanged(shown) = next_event(events, shown).await else {
+        unreachable!();
+    };
     shown
         .into_iter()
         .map(|notification| notification.notification_id)
@@ -853,7 +993,7 @@ async fn a_refused_token_refresh_ends_the_session() {
         .set_secret("accountTokenRefreshAt", "0")
         .unwrap();
     fixture.host.start_background_workers().await.unwrap();
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
 
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 }
@@ -871,7 +1011,7 @@ async fn the_workers_follow_another_process_that_signs_out_and_in() {
     fixture.delete_tokens();
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
     assert_eq!(fixture.saved_cursor(), NotificationCursor::default());
 
     fixture.store_tokens("second-access");
@@ -899,7 +1039,7 @@ async fn the_workers_follow_another_process_that_only_signs_in() {
     // The clock now runs as fast as the workers can wait.
     tokio::time::pause();
     assert!(next_shown(&mut events).await.is_empty());
-    next_event(&mut events, "recheckAccountToken").await;
+    account_changed(&mut events).await;
     tokio::time::resume();
 
     assert_eq!(next_shown(&mut events).await, ["second account's"]);
@@ -985,7 +1125,10 @@ async fn an_update_signing_out_interrupts_is_made_after_the_next_sign_in() {
     host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
         .await
         .unwrap();
-    next_event(&mut events, "refreshSyncedModpacks").await;
+    next_event(&mut events, |event| {
+        matches!(event, HostEvent::SyncedModpacksChanged { .. })
+    })
+    .await;
     let updated = fixture.pack(PACK).await;
     assert_eq!(updated.last_synced, (SYNCED_AT + 100) * 1000);
     assert_eq!(updated.mods[0].id, sha512);

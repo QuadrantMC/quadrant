@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
-use quadrant_core::links::Link;
+use quadrant_core::{links::Link, settings};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -31,23 +31,22 @@ use crate::{
     widgets::{self, Round},
 };
 
-/// The config key the desktop app keeps the rail's last page under.
-const LAST_PAGE: &str = "lastPageName";
-
 /// The page last picked in the rail, for a window to open on as the desktop
 /// app's does; Apply when nothing readable is saved.
 pub fn last_page(host: &QuadrantHost) -> Route {
-    host.get_config_value(LAST_PAGE)
+    host.setting(&settings::LAST_PAGE_NAME)
         .ok()
         .flatten()
-        .and_then(|name| name.as_str().and_then(Route::from_name))
+        .and_then(|name| Route::from_name(&name))
         .unwrap_or(Route::Modpacks)
 }
 
 /// Saves `route` as the page to open next time, as the rail does.
 fn remember_page(route: Route, cx: &App) {
     Backend::global(cx).run_logged(cx, "save the last page", move |host| async move {
-        host.set_config_value(LAST_PAGE, route.name().into())
+        host.change_settings(|values| {
+            settings::LAST_PAGE_NAME.write(values, Some(route.name().to_string()))
+        })
     });
 }
 
@@ -703,7 +702,7 @@ mod tests {
         test_app::wait_for(&mut cx, "the page to be saved", |_| {
             last_page(&host) == Route::Settings
         });
-        host.set_config_value(LAST_PAGE, 2.into()).unwrap();
+        host.set_config_value("lastPageName", 2.into()).unwrap();
         assert_eq!(last_page(&host), Route::Modpacks, "a legacy page number");
     }
 }

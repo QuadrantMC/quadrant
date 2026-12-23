@@ -5,6 +5,7 @@ use crate::{
     Result,
     error::ErrorCode,
     models::{ModLoader, ModSource},
+    settings::{self, Setting},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -195,10 +196,10 @@ impl Provider {
     }
 
     /// The setting that counts the files installed from here.
-    pub(super) fn usage_setting(self) -> &'static str {
+    pub(super) fn usage_setting(self) -> &'static Setting<i64> {
         match self {
-            Self::CurseForge => "curseforgeUsage",
-            Self::Modrinth => "modrinthUsage",
+            Self::CurseForge => &settings::CURSEFORGE_USAGE,
+            Self::Modrinth => &settings::MODRINTH_USAGE,
         }
     }
 

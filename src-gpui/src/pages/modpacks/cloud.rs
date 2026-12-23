@@ -105,9 +105,7 @@ impl ModpacksPage {
         link: Option<CloudLink>,
         cx: &mut Context<Self>,
     ) -> Button {
-        let installing = self.running_any(
-            |op| matches!(op, Op::Install { modpack: running, .. } if running.name == name),
-        );
+        let installing = self.is_installing(name);
         let name = name.to_string();
         let (tone, label) = match (installing, self.install_progress) {
             (true, Some(progress)) => (Tone::Neutral, format!("{:.2}%", progress * 100.).into()),

@@ -9,22 +9,16 @@
 
 use anyhow::Result;
 use gpui::{App, Global, Task};
+use quadrant_core::settings::{self, Setting, SettingValue, Values};
 use quadrant_host::QuadrantHost;
-use serde_json::Value;
 
 use crate::{
     backend::Backend,
     color_theme::{ThemeId, Themes},
-    events,
+    events::{HostEvents, SettingsChanged},
     i18n::{self, Locale},
     theme,
 };
-
-const LOCALE_KEY: &str = "locale";
-const UI_SCALE_KEY: &str = "uiScale";
-const CLIP_ICONS_KEY: &str = "clipIcons";
-const NATIVE_DECORATIONS_KEY: &str = "nativeDecorations";
-const COLOR_THEME_KEY: &str = "colorTheme";
 
 /// The desktop app's `uiScale.ts`: percent of the 16.8px root font size.
 pub const DEFAULT_UI_SCALE: u32 = 100;
@@ -59,36 +53,26 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self {
-            locale: Locale::English,
-            ui_scale: DEFAULT_UI_SCALE,
-            clip_icons: true,
-            native_decorations: false,
-            color_theme: ThemeId::default(),
-        }
+        Self::among(&Values::new())
     }
 }
 
 impl Global for Prefs {}
 
 impl Prefs {
-    /// Each key as the desktop app reads it, with its defaults.
     pub fn read(host: &QuadrantHost) -> Self {
-        let value = |key: &str| host.get_config_value(key).ok().flatten();
-        let defaults = Self::default();
+        Self::among(&host.config_values().unwrap_or_default())
+    }
+
+    fn among(values: &Values) -> Self {
         Self {
-            locale: Locale::parse(value(LOCALE_KEY).as_ref().and_then(Value::as_str)),
-            ui_scale: clamp_ui_scale(value(UI_SCALE_KEY).as_ref().and_then(Value::as_f64)),
-            clip_icons: value(CLIP_ICONS_KEY)
-                .and_then(|value| value.as_bool())
-                .unwrap_or(defaults.clip_icons),
-            native_decorations: value(NATIVE_DECORATIONS_KEY)
-                .and_then(|value| value.as_bool())
-                .unwrap_or(defaults.native_decorations),
-            color_theme: value(COLOR_THEME_KEY)
-                .as_ref()
-                .and_then(Value::as_str)
-                .map_or(defaults.color_theme, |id| ThemeId::new(id.to_string())),
+            locale: Locale::parse(settings::LOCALE.read(values).as_deref()),
+            ui_scale: clamp_ui_scale(settings::UI_SCALE.read(values).as_f64()),
+            clip_icons: settings::CLIP_ICONS.read(values),
+            native_decorations: settings::NATIVE_DECORATIONS.read(values),
+            color_theme: settings::COLOR_THEME
+                .read(values)
+                .map_or_else(ThemeId::default, ThemeId::new),
         }
     }
 
@@ -100,12 +84,8 @@ impl Prefs {
     /// opens, so it opens in the right language, scale and decorations.
     pub fn install(self, cx: &mut App) {
         self.apply(cx);
-        let mut events = Backend::global(cx).subscribe_events();
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |cx| {
-            while events::next_burst(&mut events, &["configChanged"], &executor).await {
-                cx.update(Self::reload);
-            }
+        cx.subscribe(&HostEvents::global(cx), |_, _: &SettingsChanged, cx| {
+            Self::reload(cx)
         })
         .detach();
     }
@@ -152,7 +132,7 @@ impl Prefs {
             ..Self::global(cx).clone()
         }
         .apply(cx);
-        save(cx, LOCALE_KEY, locale.code().into());
+        save(cx, &settings::LOCALE, Some(locale.code().to_string()));
     }
 
     /// `setUiScale`: clamps, applies, saves.
@@ -163,7 +143,7 @@ impl Prefs {
             ..Self::global(cx).clone()
         }
         .apply(cx);
-        save(cx, UI_SCALE_KEY, ui_scale.into());
+        save(cx, &settings::UI_SCALE, ui_scale.into());
     }
 
     pub fn set_color_theme(color_theme: ThemeId, cx: &mut App) {
@@ -173,7 +153,7 @@ impl Prefs {
             ..Self::global(cx).clone()
         }
         .apply(cx);
-        save(cx, COLOR_THEME_KEY, saved.into());
+        save(cx, &settings::COLOR_THEME, Some(saved));
     }
 
     /// One [`UI_SCALE_STEP`] up for a positive `direction`, down for a
@@ -209,8 +189,8 @@ pub fn window_decorations(prefs: &Prefs) -> gpui::WindowDecorations {
 /// shown.
 #[derive(Default)]
 struct Exchange {
-    /// Settings waiting to be written, in the order they changed.
-    unsaved: Vec<(&'static str, Value)>,
+    /// Settings waiting to be written.
+    unsaved: Values,
     /// The config changed since it was last read.
     stale: bool,
     running: bool,
@@ -225,10 +205,8 @@ impl Exchange {
     }
 }
 
-fn save(cx: &mut App, key: &'static str, value: Value) {
-    let exchange = cx.default_global::<Exchange>();
-    exchange.unsaved.retain(|(each, _)| *each != key);
-    exchange.unsaved.push((key, value));
+fn save<T: SettingValue>(cx: &mut App, setting: &Setting<T>, value: T) {
+    setting.write(&mut cx.default_global::<Exchange>().unsaved, value);
     run_exchange(cx);
 }
 
@@ -264,10 +242,8 @@ fn next_request(cx: &mut App) -> Option<Task<Result<Option<Prefs>>>> {
     let unsaved = std::mem::take(&mut exchange.unsaved);
     let stale = std::mem::take(&mut exchange.stale);
     Some(Backend::global(cx).run(cx, move |host| async move {
-        for (key, value) in unsaved {
-            if let Err(error) = host.set_config_value(key, value) {
-                log::warn!("Failed to save a setting: {error:#}");
-            }
+        if let Err(error) = host.change_settings(|values| values.extend(unsaved)) {
+            log::warn!("Failed to save a setting: {error:#}");
         }
         Ok(stale.then(|| Prefs::read(&host)))
     }))
@@ -302,10 +278,10 @@ mod tests {
         let host = QuadrantHost::new(options).unwrap();
         assert_eq!(Prefs::read(&host), Prefs::default());
 
-        host.set_config_value(LOCALE_KEY, "uk".into()).unwrap();
-        host.set_config_value(UI_SCALE_KEY, 130.into()).unwrap();
-        host.set_config_value(CLIP_ICONS_KEY, false.into()).unwrap();
-        host.set_config_value(NATIVE_DECORATIONS_KEY, true.into())
+        host.set_config_value("locale", "uk".into()).unwrap();
+        host.set_config_value("uiScale", 130.into()).unwrap();
+        host.set_config_value("clipIcons", false.into()).unwrap();
+        host.set_config_value("nativeDecorations", true.into())
             .unwrap();
         assert_eq!(
             Prefs::read(&host),
@@ -317,17 +293,17 @@ mod tests {
                 color_theme: ThemeId::default(),
             }
         );
-        host.set_config_value(UI_SCALE_KEY, "big".into()).unwrap();
+        host.set_config_value("uiScale", "big".into()).unwrap();
         assert_eq!(Prefs::read(&host).ui_scale, DEFAULT_UI_SCALE);
 
-        host.set_config_value(COLOR_THEME_KEY, "custom:from-elsewhere".into())
+        host.set_config_value("colorTheme", "custom:from-elsewhere".into())
             .unwrap();
         assert_eq!(
             Prefs::read(&host).color_theme,
             ThemeId::new("custom:from-elsewhere"),
             "kept as saved, even when this machine has no such theme"
         );
-        host.set_config_value(COLOR_THEME_KEY, 3.into()).unwrap();
+        host.set_config_value("colorTheme", 3.into()).unwrap();
         assert_eq!(Prefs::read(&host).color_theme, ThemeId::default());
     }
 
@@ -382,7 +358,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (host, mut cx) = open(temp.path(), cx);
         for round in [false, true, false] {
-            host.set_config_value(CLIP_ICONS_KEY, round.into()).unwrap();
+            host.set_config_value("clipIcons", round.into()).unwrap();
             cx.update(|_, cx| Prefs::reload(cx));
             let_the_host_answer();
         }

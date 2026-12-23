@@ -7,12 +7,12 @@ use quadrant_core::{
     mc_mod::{self, GetModArgs, Mod, ModType, Provider, SearchQuery, SortBy},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     search::{self, MergedCategory},
+    settings,
 };
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
-    Ctx, args, config, i18n,
+    Ctx, args, i18n,
     modpack::{find_modpack, modpack_entry},
     output::{Report, table},
 };
@@ -205,11 +205,6 @@ struct Installed {
     failed_dependencies: Vec<String>,
 }
 
-/// The config keys the install page and search filters remember choices in.
-const LAST_USED_VERSION: &str = "lastUsedVersion";
-const LAST_USED_LOADER: &str = "lastUsedAPI";
-const LAST_USED_MODPACK: &str = "lastUsedModpack";
-
 /// The providers named with `--source`, or else the ones enabled in the
 /// settings.
 fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
@@ -221,11 +216,11 @@ fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
     }
     let mut enabled = Vec::new();
     for provider in Provider::available() {
-        let key = match provider {
-            Provider::CurseForge => "curseforge",
-            Provider::Modrinth => "modrinth",
+        let setting = match provider {
+            Provider::CurseForge => &settings::CURSEFORGE,
+            Provider::Modrinth => &settings::MODRINTH,
         };
-        if config::get_bool(&ctx.host, key)?.unwrap_or(true) {
+        if ctx.host.setting(setting)? {
             enabled.push(*provider);
         }
     }
@@ -355,9 +350,11 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         .map(|version| version.version)
         .collect();
     let last_used = InstallChoices {
-        modpack: config::get_string(host, LAST_USED_MODPACK)?,
-        version: config::get_string(host, LAST_USED_VERSION)?,
-        loader: config::get_string(host, LAST_USED_LOADER)?.map(ModLoader::from),
+        modpack: host.setting(&settings::LAST_USED_MODPACK)?,
+        version: host.setting(&settings::LAST_USED_VERSION)?,
+        loader: host
+            .setting(&settings::LAST_USED_LOADER)?
+            .map(ModLoader::from),
     };
     let asked = InstallChoices {
         modpack: request.modpack.clone(),
@@ -497,29 +494,23 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
 /// Picking a modpack, version or loader on the install page stores it for the
 /// next install; naming one on the command line does the same.
 fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack]) -> Result<()> {
-    if let Some(picked) = request
+    let picked = request
         .modpack
         .as_ref()
-        .and_then(|name| modpacks.iter().find(|modpack| &modpack.name == name))
-    {
-        ctx.host
-            .set_config_value(LAST_USED_VERSION, Value::String(picked.version.clone()))?;
-        ctx.host.set_config_value(
-            LAST_USED_LOADER,
-            Value::String(picked.mod_loader.to_string()),
-        )?;
-        ctx.host
-            .set_config_value(LAST_USED_MODPACK, Value::String(picked.name.clone()))?;
-    }
-    if let Some(version) = &request.version {
-        ctx.host
-            .set_config_value(LAST_USED_VERSION, Value::String(version.clone()))?;
-    }
-    if let Some(loader) = request.loader {
-        ctx.host
-            .set_config_value(LAST_USED_LOADER, Value::String(loader.to_string()))?;
-    }
-    Ok(())
+        .and_then(|name| modpacks.iter().find(|modpack| &modpack.name == name));
+    ctx.host.change_settings(|values| {
+        if let Some(picked) = picked {
+            settings::LAST_USED_MODPACK.write(values, Some(picked.name.clone()));
+        }
+        let version = request.version.as_ref();
+        if let Some(version) = version.or(picked.map(|picked| &picked.version)) {
+            settings::LAST_USED_VERSION.write(values, Some(version.clone()));
+        }
+        let loader = request.loader;
+        if let Some(loader) = loader.or(picked.map(|picked| picked.mod_loader)) {
+            settings::LAST_USED_LOADER.write(values, Some(loader.to_string()));
+        }
+    })
 }
 
 /// A mod looked up to install it, as the deep-link handler and install page do.

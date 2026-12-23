@@ -4,7 +4,7 @@ use crate::{
     Result,
     account::quadrant_sync::CloudLink,
     error::{ErrorCode, is_not_found},
-    events::BackendEvent,
+    events::{HostEvent, Progress},
     game_dir::GameDir,
     mc_mod::{
         download::{fetch, hash_file},
@@ -16,7 +16,7 @@ use crate::{
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
-    prism,
+    prism, settings,
 };
 use anyhow::{Context as _, anyhow};
 use chrono::Utc;
@@ -801,7 +801,7 @@ pub fn review_incoming_mods(
 /// pack. A failed install leaves an existing pack and its link alone, and
 /// removes the folder it made for a new one.
 ///
-/// Progress is emitted through [`BackendEvent::ModpackDownloadProgress`].
+/// Progress is emitted through [`HostEvent::ModpackDownloadProgress`].
 pub async fn install_modpack(
     mc_folder: &Path,
     mod_config: InstalledModpack,
@@ -867,7 +867,7 @@ async fn install(
     std::fs::create_dir(&staging)?;
     let staging = StagingDir(staging);
     download_missing_files(
-        &mut mod_config.mods,
+        &mut mod_config,
         &expected_file_names,
         &modpack_folder,
         &staging.0,
@@ -916,7 +916,10 @@ async fn install(
         folder.installed = true;
     }
 
-    event_sink.publish(BackendEvent::ModpackDownloadProgress(1.0));
+    event_sink.publish(HostEvent::ModpackDownloadProgress {
+        modpack: pack.name().to_string(),
+        progress: Progress::DONE,
+    });
     log::info!("Modpack installation complete");
     if let Some(link) = link {
         let info = SyncInfo {
@@ -931,7 +934,7 @@ async fn install(
 
 /// Exports a modpack folder as a Quadrant zip archive at the provided path.
 ///
-/// Progress is emitted through [`BackendEvent::QuadrantExportProgress`].
+/// Progress is emitted through [`HostEvent::ExportProgress`].
 pub fn export_modpack_to(
     mc_folder: &Path,
     modpack: &str,
@@ -970,7 +973,7 @@ pub fn export_modpack_to(
         return result;
     }
 
-    event_sink.publish(BackendEvent::QuadrantExportProgress(1.0));
+    event_sink.publish(HostEvent::ExportProgress(Progress::DONE));
     log::info!("Modpack export complete");
     Ok(())
 }
@@ -1012,9 +1015,10 @@ fn write_export_archive(
         zip.start_file(file_name, options)?;
         std::io::copy(&mut std::fs::File::open(file.path())?, &mut zip)?;
         // 1.0 is sent once, after the archive is finished and in place.
-        event_sink.publish(BackendEvent::QuadrantExportProgress(
-            (index + 1) as f64 / (total_files + 1) as f64,
-        ));
+        event_sink.publish(HostEvent::ExportProgress(Progress::of(
+            index as u64 + 1,
+            total_files as u64 + 1,
+        )));
     }
 
     zip.finish()?;
@@ -1026,10 +1030,10 @@ fn write_export_archive(
 const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
-/// already hold, and records each entry's `sha512`. An entry that carries one
-/// must match it, or nothing is installed.
+/// already hold, and records each entry's `sha512` in `mod_config`. An entry
+/// that carries one must match it, or nothing is installed.
 async fn download_missing_files(
-    mods: &mut [InstalledMod],
+    mod_config: &mut InstalledModpack,
     file_names: &[String],
     modpack_folder: &Path,
     staging: &Path,
@@ -1037,7 +1041,8 @@ async fn download_missing_files(
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
-    let total_mods = mods.len();
+    let mods = &mut mod_config.mods;
+    let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
     for (index, (mod_, file_name)) in mods.iter_mut().zip(file_names).enumerate() {
         let final_path = modpack_folder.join(file_name);
@@ -1069,7 +1074,7 @@ async fn download_missing_files(
 
     // Dropping the stream on the first error cancels the downloads in flight.
     let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
-    let mut downloaded = 0_usize;
+    let mut downloaded = 0;
     let (mut modrinth, mut curseforge) = (0_i64, 0_i64);
     while let Some(result) = downloads.next().await {
         let (index, hash) = result?;
@@ -1081,16 +1086,17 @@ async fn download_missing_files(
         mods[index].sha512 = Some(hash);
         downloaded += 1;
         // install_modpack sends 1.0 once the files are moved into the pack.
-        event_sink.publish(BackendEvent::ModpackDownloadProgress(
-            downloaded as f64 / (total_mods + 1) as f64,
-        ));
+        event_sink.publish(HostEvent::ModpackDownloadProgress {
+            modpack: mod_config.name.clone(),
+            progress: Progress::of(downloaded, total_mods + 1),
+        });
     }
 
-    for (key, count) in [("modrinthUsage", modrinth), ("curseforgeUsage", curseforge)] {
-        if count > 0 {
-            let current = settings.get_i64(key)?.unwrap_or_default();
-            settings.set_i64(key, current + count)?;
-        }
+    if modrinth + curseforge > 0 {
+        settings.edit(|values| {
+            settings::MODRINTH_USAGE.add(values, modrinth);
+            settings::CURSEFORGE_USAGE.add(values, curseforge);
+        })?;
     }
     Ok(())
 }
@@ -1178,44 +1184,18 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::ensure_default_app_config, mc_mod::ModType, ports::SettingsStore};
+    use crate::{mc_mod::ModType, settings::MemorySettings};
     use httpmock::prelude::*;
-    use serde_json::Value;
-    use std::{cell::RefCell, collections::HashMap, io::Read};
+    use std::{cell::RefCell, io::Read};
     use tempfile::tempdir;
 
     #[derive(Default)]
-    struct MemoryStore {
-        values: RefCell<HashMap<String, Value>>,
-    }
-
-    impl SettingsStore for MemoryStore {
-        fn get_value(&self, key: &str) -> Result<Option<Value>> {
-            Ok(self.values.borrow().get(key).cloned())
-        }
-
-        fn set_value(&self, key: &str, value: Value) -> Result<()> {
-            self.values.borrow_mut().insert(key.to_string(), value);
-            Ok(())
-        }
-
-        fn entries(&self) -> Result<Vec<(String, Value)>> {
-            Ok(self
-                .values
-                .borrow()
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect())
-        }
-    }
-
-    #[derive(Default)]
     struct CollectingEvents {
-        events: RefCell<Vec<BackendEvent>>,
+        events: RefCell<Vec<HostEvent>>,
     }
 
     impl EventSink for CollectingEvents {
-        fn publish(&self, event: BackendEvent) {
+        fn publish(&self, event: HostEvent) {
             self.events.borrow_mut().push(event);
         }
     }
@@ -1480,17 +1460,17 @@ mod tests {
         file.read_to_string(&mut contents).unwrap();
         assert_eq!(contents, "jar");
 
-        let progress: Vec<f64> = events
+        let progress: Vec<Progress> = events
             .events
             .borrow()
             .iter()
             .filter_map(|event| match event {
-                BackendEvent::QuadrantExportProgress(value) => Some(*value),
+                HostEvent::ExportProgress(value) => Some(*value),
                 _ => None,
             })
             .collect();
-        assert_eq!(progress.iter().filter(|value| **value >= 1.0).count(), 1);
-        assert_eq!(progress.last(), Some(&1.0));
+        assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
+        assert_eq!(progress.last(), Some(&Progress::DONE));
     }
 
     #[tokio::test]
@@ -1502,8 +1482,7 @@ mod tests {
         });
 
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         install_modpack(
@@ -1547,12 +1526,15 @@ mod tests {
             installed.mods[0].sha512,
             Some(crate::mc_mod::cache::sha512_hex(b"mod-bytes"))
         );
-        assert_eq!(store.get_i64("modrinthUsage").unwrap(), Some(1));
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 1);
         assert!(
             events
                 .events
                 .borrow()
-                .contains(&BackendEvent::ModpackDownloadProgress(1.0))
+                .contains(&HostEvent::ModpackDownloadProgress {
+                    modpack: "alpha".to_string(),
+                    progress: Progress::DONE,
+                })
         );
     }
 
@@ -1580,8 +1562,7 @@ mod tests {
                 .body(gzipped);
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
 
         install_modpack(
             &mc_folder,
@@ -1625,8 +1606,7 @@ mod tests {
             then.status(404).body("File not found");
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        ensure_default_app_config(&store).unwrap();
+        let store = MemorySettings::default();
 
         let error = install_modpack(
             &mc_folder,
@@ -1669,7 +1649,7 @@ mod tests {
         let error = install_modpack(
             &mc_folder,
             incoming(vec![online_mod("refused", server.url("/refused.jar"))]),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -1709,7 +1689,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             pack.clone(),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -1742,7 +1722,7 @@ mod tests {
                     online_mod("two", "https://example.invalid/two/mod.jar".to_string()),
                 ],
             },
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await;
@@ -1775,7 +1755,7 @@ mod tests {
                 install_modpack(
                     &mc_folder,
                     pack,
-                    &MemoryStore::default(),
+                    &MemorySettings::default(),
                     &CollectingEvents::default(),
                 )
                 .await
@@ -1820,7 +1800,7 @@ mod tests {
             mod_loader: ModLoader::Fabric,
             mods: Vec::new(),
         };
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
         assert!(
             install_modpack(&mc_folder, pack("1.20.1"), &store, &events)
@@ -2041,7 +2021,7 @@ mod tests {
         let error = install_modpack(
             &mc_folder,
             incoming(vec![hashed(new, b"expected bytes")]),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2093,7 +2073,7 @@ mod tests {
                 hashed(kept, b"kept bytes"),
                 hashed(fresh_mod, b"fresh bytes"),
             ]),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2128,7 +2108,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             incoming(Vec::new()),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2451,7 +2431,7 @@ mod tests {
     async fn install_modpack_rejects_traversal_names_and_file_names() {
         let server = MockServer::start();
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         let unsafe_pack = InstalledModpack {
@@ -2524,7 +2504,7 @@ mod tests {
             install_modpack(
                 &mc_folder,
                 new_pack,
-                &MemoryStore::default(),
+                &MemorySettings::default(),
                 &CollectingEvents::default(),
             )
             .await
@@ -2593,7 +2573,7 @@ mod tests {
                 .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
                 .to_vec(),
         );
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
 
         assert!(
@@ -2681,7 +2661,7 @@ mod tests {
         install_modpack(
             &mc_folder,
             incoming(Vec::new()),
-            &MemoryStore::default(),
+            &MemorySettings::default(),
             &CollectingEvents::default(),
         )
         .await
@@ -2714,7 +2694,7 @@ mod tests {
                 format!("{}/slow.jar", server.base_url()),
             )],
         };
-        let store = MemoryStore::default();
+        let store = MemorySettings::default();
         let events = CollectingEvents::default();
         let install = install_modpack(&mc_folder, pack, &store, &events);
         assert!(
@@ -2734,8 +2714,8 @@ mod tests {
             then.status(200).body("jar");
         });
         let (_dir, mc_folder) = setup_mc_folder();
-        let store = MemoryStore::default();
-        store.set_i64("modrinthUsage", 5).unwrap();
+        let store = MemorySettings::default();
+        store.set(&settings::MODRINTH_USAGE, 5).unwrap();
         let events = CollectingEvents::default();
         let mods = (0..(DOWNLOAD_CONCURRENCY * 2 + 1))
             .map(|index| {
@@ -2769,21 +2749,24 @@ mod tests {
 
         jars.assert_calls(total);
         assert_eq!(
-            store.get_i64("modrinthUsage").unwrap(),
-            Some(5 + total as i64)
+            store.get(&settings::MODRINTH_USAGE).unwrap(),
+            5 + total as i64
         );
-        let progress: Vec<f64> = events
+        let progress: Vec<Progress> = events
             .events
             .borrow()
             .iter()
             .filter_map(|event| match event {
-                BackendEvent::ModpackDownloadProgress(value) => Some(*value),
+                HostEvent::ModpackDownloadProgress { modpack, progress } => {
+                    assert_eq!(modpack, "many");
+                    Some(*progress)
+                }
                 _ => None,
             })
             .collect();
         assert_eq!(progress.len(), total + 1);
         assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(progress.iter().filter(|value| **value >= 1.0).count(), 1);
+        assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
     }
 
@@ -2804,7 +2787,7 @@ mod tests {
             modpack_id: "cloud".to_string(),
             synced_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
         };
-        install_synced_modpack(mc_folder, pack, &link, &MemoryStore::default(), events).await?;
+        install_synced_modpack(mc_folder, pack, &link, &MemorySettings::default(), events).await?;
         Ok(get_modpack(mc_folder, "pack").await?.unwrap())
     }
 
@@ -2822,8 +2805,10 @@ mod tests {
     struct BlocksTheLink(PathBuf);
 
     impl EventSink for BlocksTheLink {
-        fn publish(&self, event: BackendEvent) {
-            if event == BackendEvent::ModpackDownloadProgress(1.0) {
+        fn publish(&self, event: HostEvent) {
+            if let HostEvent::ModpackDownloadProgress { progress, .. } = event
+                && progress.is_done()
+            {
                 std::fs::create_dir(self.0.join(SYNC_INFO)).unwrap();
             }
         }
@@ -3131,7 +3116,7 @@ mod tests {
                     mod_loader: ModLoader::Fabric,
                     mods: Vec::new(),
                 },
-                &MemoryStore::default(),
+                &MemorySettings::default(),
                 &CollectingEvents::default(),
             )
             .await,

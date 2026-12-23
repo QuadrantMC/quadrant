@@ -8,12 +8,15 @@ use quadrant_core::{
         notice::{Body, Notice, Reader},
     },
     error::is_signed_out,
+    events::{HostEvent, ModpackSyncWarning},
+    settings,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
-    Ctx, config,
+    Ctx,
     output::{Report, plain},
 };
 
@@ -65,8 +68,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         NotificationsCommand::List { all } => {
             let info = host.account().get_account_info().await?;
-            let show_updates =
-                config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
+            let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
             let reader = Reader::from(&info);
             let mut shown: Vec<Shown> = info
                 .notifications
@@ -116,7 +118,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     let info = host.account().get_account_info().await?;
     let reader = Reader::from(&info);
-    let show_updates = config::get_bool(host, "showModpackUpdateNotifications")?.unwrap_or(true);
+    let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
     let mut seen: HashSet<String> = info
         .notifications
         .iter()
@@ -131,9 +133,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
             event = events.recv() => match event {
-                Ok(event) if event.event == "refreshNotifications" => {
-                    let notifications: Vec<Notification> =
-                        serde_json::from_value(event.payload).unwrap_or_default();
+                Ok(HostEvent::NotificationsChanged(notifications)) => {
                     for notification in notifications {
                         if !seen.insert(notification.notification_id.clone()) {
                             continue;
@@ -150,16 +150,16 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                         }
                     }
                 }
-                Ok(event) if event.event == "modpackSyncWarning" => {
+                Ok(HostEvent::ModpackSyncWarning(warning)) => {
                     if ctx.out.json {
-                        println!("{}", serde_json::to_string(&event)?);
-                    } else if let Some(text) = sync_warning_text(&event.payload) {
-                        println!("{}\n", plain(&text));
+                        println!("{}", sync_warning_json(&warning));
+                    } else {
+                        println!("{}\n", plain(&sync_warning_text(&warning)));
                     }
                 }
                 // Raised for a refreshed token as well as for a lost sign-in,
                 // after which nothing more would come.
-                Ok(event) if event.event == "recheckAccountToken" => {
+                Ok(HostEvent::AccountChanged) => {
                     if let Err(error) = host.account().get_account_info().await
                         && is_signed_out(&error)
                     {
@@ -176,17 +176,8 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
 }
 
 /// What a held-back or unverified automatic modpack update tells the user.
-fn sync_warning_text(payload: &serde_json::Value) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Warning {
-        modpack_id: String,
-        name: String,
-        applied: bool,
-        unverified_mods: Vec<String>,
-    }
-    let warning: Warning = serde_json::from_value(payload.clone()).ok()?;
-    Some(if warning.applied {
+fn sync_warning_text(warning: &ModpackSyncWarning) -> String {
+    if warning.applied {
         format!(
             "Updated {}, but {} file(s) couldn't be verified.",
             warning.name,
@@ -197,7 +188,13 @@ fn sync_warning_text(payload: &serde_json::Value) -> Option<String> {
             "An update to {} needs your review. Install it with `quadrantmc sync pull {}`.",
             warning.name, warning.modpack_id
         )
-    })
+    }
+}
+
+/// The line `watch --json` prints for one, which has to say what it is among
+/// the notifications.
+fn sync_warning_json(warning: &ModpackSyncWarning) -> Value {
+    json!({ "event": "modpackSyncWarning", "payload": warning })
 }
 
 fn show(notification: Notification, body: Body) -> Shown {
@@ -253,28 +250,39 @@ fn invite(body: Body) -> Option<Invite> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn sync_warnings_say_whether_the_update_waits_for_the_user() {
-        let warning = |applied: bool| {
-            json!({
-                "modpackId": "pack-1",
-                "name": "Survival",
-                "applied": applied,
-                "onlineMods": ["Link"],
-                "unverifiedMods": ["Link", "Lithium"],
-            })
+        let warning = |applied| ModpackSyncWarning {
+            modpack_id: "pack-1".to_string(),
+            name: "Survival".to_string(),
+            applied,
+            online_mods: vec!["Linked".to_string()],
+            unverified_mods: vec!["One".to_string(), "Two".to_string()],
+            uploaded_mods: Vec::new(),
         };
         assert_eq!(
-            sync_warning_text(&warning(false)).unwrap(),
+            sync_warning_text(&warning(false)),
             "An update to Survival needs your review. Install it with `quadrantmc sync pull pack-1`."
         );
         assert_eq!(
-            sync_warning_text(&warning(true)).unwrap(),
+            sync_warning_text(&warning(true)),
             "Updated Survival, but 2 file(s) couldn't be verified."
         );
-        assert_eq!(sync_warning_text(&json!({})), None);
+        assert_eq!(
+            sync_warning_json(&warning(true)),
+            json!({
+                "event": "modpackSyncWarning",
+                "payload": {
+                    "modpackId": "pack-1",
+                    "name": "Survival",
+                    "applied": true,
+                    "onlineMods": ["Linked"],
+                    "unverifiedMods": ["One", "Two"],
+                    "uploadedMods": [],
+                },
+            })
+        );
     }
 
     #[test]

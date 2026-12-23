@@ -7,11 +7,12 @@
 //!
 //! # Module Overview
 //!
-//! - [`config`]: config defaults, config bootstrap, and Minecraft path helpers
+//! - [`config`]: where Minecraft's folder is by default
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`events`]: typed backend event payloads
+//! - [`settings`]: every setting's key, type, default and place in settings sync
 //! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
 //! - [`modpacks`]: local modpack filesystem flows
@@ -40,47 +41,41 @@
 //! ```no_run
 //! use quadrant_core::{
 //!     Result,
-//!     config::ensure_default_app_config,
-//!     events::BackendEvent,
+//!     events::HostEvent,
 //!     ports::{EventSink, SettingsStore},
+//!     settings::{self, Values},
 //! };
 //! use serde_json::Value;
-//! use std::{cell::RefCell, collections::HashMap};
+//! use std::cell::RefCell;
 //!
 //! #[derive(Default)]
-//! struct MemoryStore {
-//!     values: RefCell<HashMap<String, Value>>,
-//! }
+//! struct MemoryStore(RefCell<Values>);
 //!
 //! impl SettingsStore for MemoryStore {
 //!     fn get_value(&self, key: &str) -> Result<Option<Value>> {
-//!         Ok(self.values.borrow().get(key).cloned())
+//!         Ok(self.0.borrow().get(key).cloned())
 //!     }
 //!
-//!     fn set_value(&self, key: &str, value: Value) -> Result<()> {
-//!         self.values.borrow_mut().insert(key.to_string(), value);
+//!     fn entries(&self) -> Result<Values> {
+//!         Ok(self.0.borrow().clone())
+//!     }
+//!
+//!     fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
+//!         change(&mut self.0.borrow_mut());
 //!         Ok(())
-//!     }
-//!
-//!     fn entries(&self) -> Result<Vec<(String, Value)>> {
-//!         Ok(self
-//!             .values
-//!             .borrow()
-//!             .iter()
-//!             .map(|(key, value)| (key.clone(), value.clone()))
-//!             .collect())
 //!     }
 //! }
 //!
 //! struct NoopEvents;
 //!
 //! impl EventSink for NoopEvents {
-//!     fn publish(&self, _event: BackendEvent) {}
+//!     fn publish(&self, _event: HostEvent) {}
 //! }
 //!
 //! let store = MemoryStore::default();
 //! let _events = NoopEvents;
-//! ensure_default_app_config(&store)?;
+//! settings::initialize(&store)?;
+//! assert!(store.get(&settings::MODRINTH)?);
 //! # Ok::<(), quadrant_core::Error>(())
 //! ```
 //!
@@ -113,6 +108,7 @@ pub mod ports;
 pub mod prism;
 pub mod rss;
 pub mod search;
+pub mod settings;
 pub mod telemetry;
 
 pub use anyhow::{Error, Result};
