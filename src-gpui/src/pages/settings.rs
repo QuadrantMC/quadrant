@@ -36,9 +36,10 @@ const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
 /// Every on/off setting, in the order the page lists them: its `config.json`
-/// key, what the page calls it, and what it is until the user changes it.
+/// key, what the page calls it, and what Quadrant takes it for while the key is
+/// unset. A new user's defaults are core's, which startup writes.
 macro_rules! toggles {
-    ($($toggle:ident { key: $key:literal, label: $label:expr, default: $default:literal },)*) => {
+    ($($toggle:ident { key: $key:literal, label: $label:expr, when_unset: $when_unset:literal },)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Toggle {
             $($toggle,)*
@@ -59,9 +60,9 @@ macro_rules! toggles {
                 }
             }
 
-            fn default(self) -> bool {
+            fn when_unset(self) -> bool {
                 match self {
-                    $(Toggle::$toggle => $default,)*
+                    $(Toggle::$toggle => $when_unset,)*
                 }
             }
         }
@@ -69,30 +70,30 @@ macro_rules! toggles {
 }
 
 toggles! {
-    CollectData { key: "collectUserData", label: t("collectData"), default: true },
-    ClipIcons { key: "clipIcons", label: t("clipIcons"), default: true },
-    CurseForge { key: "curseforge", label: "CurseForge".into(), default: true },
-    Modrinth { key: "modrinth", label: "Modrinth".into(), default: true },
-    NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), default: false },
-    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), default: true },
+    CollectData { key: "collectUserData", label: t("collectData"), when_unset: false },
+    ClipIcons { key: "clipIcons", label: t("clipIcons"), when_unset: true },
+    CurseForge { key: "curseforge", label: "CurseForge".into(), when_unset: false },
+    Modrinth { key: "modrinth", label: "Modrinth".into(), when_unset: false },
+    NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), when_unset: false },
+    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), when_unset: false },
     ModpackUpdateNotifications {
         key: "showModpackUpdateNotifications",
         label: t("showModpackUpdateNotifications"),
-        default: true
+        when_unset: true
     },
-    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), default: true },
+    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), when_unset: false },
     ShowUnupgradeableMods {
         key: "showUnupgradeableMods",
         label: t("showUnupgradeableMods"),
-        default: false
+        when_unset: false
     },
-    PrismLauncher { key: "prismLauncher", label: t("prismLauncher"), default: true },
+    PrismLauncher { key: "prismLauncher", label: t("prismLauncher"), when_unset: true },
     ExperimentalFeatures {
         key: "experimentalFeatures",
         label: t("experimentalFeatures"),
-        default: false
+        when_unset: false
     },
-    DevMode { key: "devMode", label: t("devMode"), default: false },
+    DevMode { key: "devMode", label: t("devMode"), when_unset: false },
 }
 
 /// What the page shows, read from the host's config.
@@ -112,7 +113,7 @@ impl Settings {
             toggles[toggle as usize] = host
                 .get_config_value(toggle.key())?
                 .and_then(|value| value.as_bool())
-                .unwrap_or(toggle.default());
+                .unwrap_or(toggle.when_unset());
         }
         Ok(Self {
             mc_folder: host.get_minecraft_folder()?.to_string_lossy().into_owned(),
@@ -852,19 +853,25 @@ mod tests {
         }
     }
 
+    /// As after `quadrantmc settings unset`. The host then neither sends usage
+    /// data nor syncs nor asks a provider, so those switches mustn't be on.
     #[test]
-    fn a_switch_nobody_touched_shows_what_the_app_does() {
+    fn an_unset_switch_shows_what_the_host_does() {
         let temp = tempfile::tempdir().unwrap();
         let host = sandbox_host(temp.path());
         for toggle in Toggle::ALL {
-            let saved = host.get_config_value(toggle.key()).unwrap();
-            let default = match toggle {
-                // Not in the config until it is changed.
-                Toggle::NativeDecorations => Prefs::read(&host).native_decorations,
-                _ => saved.and_then(|saved| saved.as_bool()).unwrap(),
-            };
-            assert_eq!(toggle.default(), default, "{toggle:?}");
+            config::unset(&host, toggle.key()).unwrap();
         }
+        let settings = Settings::read(&host).unwrap();
+        let on = Toggle::ALL.into_iter().filter(|each| settings.get(*each));
+        assert_eq!(
+            on.collect::<Vec<_>>(),
+            [
+                Toggle::ClipIcons,
+                Toggle::ModpackUpdateNotifications,
+                Toggle::PrismLauncher
+            ]
+        );
     }
 
     /// An open page that has read the settings.
