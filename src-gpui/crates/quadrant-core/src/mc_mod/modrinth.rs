@@ -1,7 +1,4 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::collections::{HashMap, HashSet};
 
 use chrono::prelude::*;
 use serde::Deserialize;
@@ -11,13 +8,12 @@ use crate::{
     Result,
     error::ErrorCode,
     models::{ModLoader, ModSource},
-    ports::{EventSink, SettingsStore},
 };
 
 use super::http::{Api, List};
 use super::{
-    GetModArgs, IdentifiedMod, InstalledMod, Mod, ModType, SearchCategory, SearchModsArgs,
-    UniversalModFile, UnknownJar, check_provider_id, get_file, get_mod_url,
+    IdentifiedMod, InstalledMod, Mod, ModType, Provider, SearchCategory, SearchModsArgs,
+    UniversalModFile, UnknownJar, check_provider_id,
 };
 
 pub(super) const API: Api = Api {
@@ -78,7 +74,7 @@ impl Project {
             date_modified: self.updated.unwrap_or_default(),
             mod_type,
             source: ModSource::Modrinth,
-            url: get_mod_url(slug.clone(), mod_type, ModSource::Modrinth),
+            url: Provider::Modrinth.mod_url(&slug, mod_type),
             slug,
             thumbnail_urls: self
                 .gallery
@@ -115,7 +111,7 @@ impl Project {
     }
 }
 
-pub async fn search_mods_modrinth(args: SearchModsArgs) -> Result<Vec<Mod>> {
+pub(super) async fn search(args: SearchModsArgs) -> Result<Vec<Mod>> {
     let mod_type = ModType::from(args.mod_type.clone());
 
     // Facet groups are AND-ed together; identifiers within a single group are
@@ -180,7 +176,7 @@ pub async fn search_mods_modrinth(args: SearchModsArgs) -> Result<Vec<Mod>> {
 /// the given content type. Modrinth groups tags by `header` (categories,
 /// resolutions, features, performance impact); loader tags are filtered out
 /// because the loader is chosen separately.
-pub async fn get_categories_modrinth(mod_type: ModType) -> Result<Vec<SearchCategory>> {
+pub(super) async fn categories(mod_type: ModType) -> Result<Vec<SearchCategory>> {
     #[derive(Deserialize)]
     struct Tag {
         name: String,
@@ -218,13 +214,13 @@ fn prettify_slug(slug: &str) -> String {
         .join(" ")
 }
 
-pub async fn get_mod_modrinth(args: GetModArgs) -> Result<Mod> {
-    let id = check_provider_id(&args.id, false)?;
+pub(super) async fn project(id: &str) -> Result<Mod> {
+    let id = check_provider_id(id, false)?;
     let project: Project = API.get(&format!("/v2/project/{id}"), &[]).await?;
-    Ok(args.apply_to(project.into_installable_mod()?))
+    project.into_installable_mod()
 }
 
-pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>> {
+pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Member {
         user: User,
@@ -234,7 +230,7 @@ pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>> {
         username: String,
     }
 
-    let id = check_provider_id(&id, false)?;
+    let id = check_provider_id(id, false)?;
     let members: List<Member> = API.get(&format!("/v2/project/{id}/members"), &[]).await?;
     Ok(members
         .into_iter()
@@ -242,13 +238,13 @@ pub async fn get_mod_owners_modrinth(id: String) -> Result<Vec<String>> {
         .collect())
 }
 
-pub async fn get_mod_deps_modrinth(id: String) -> Result<Vec<Mod>> {
+pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
     #[derive(Deserialize)]
     struct Dependencies {
         projects: List<Project>,
     }
 
-    let id = check_provider_id(&id, false)?;
+    let id = check_provider_id(id, false)?;
     let path = format!("/v2/project/{id}/dependencies");
     let dependencies: Dependencies = API.get(&path, &[]).await?;
     // One of a type Quadrant can't install is left out instead of failing
@@ -257,10 +253,6 @@ pub async fn get_mod_deps_modrinth(id: String) -> Result<Vec<Mod>> {
         .projects
         .into_iter()
         .filter_map(|project| project.into_installable_mod().ok())
-        .map(|dependency| Mod {
-            modpack: Some(String::new()),
-            ..dependency
-        })
         .collect())
 }
 
@@ -268,26 +260,26 @@ pub async fn get_mod_deps_modrinth(id: String) -> Result<Vec<Mod>> {
 struct Version {
     project_id: String,
     date_published: DateTime<Utc>,
-    files: List<ModrinthFile>,
+    files: List<File>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
-pub struct ModrinthHash {
-    pub sha512: String,
-    pub sha1: String,
+#[derive(Deserialize, Clone)]
+struct Hashes {
+    sha512: String,
+    sha1: String,
 }
 
-#[derive(Deserialize, Debug, Clone)]
-pub struct ModrinthFile {
-    pub hashes: ModrinthHash,
-    pub url: String,
-    pub filename: String,
-    pub primary: bool,
-    pub size: u64,
+#[derive(Deserialize, Clone)]
+struct File {
+    hashes: Hashes,
+    url: String,
+    filename: String,
+    primary: bool,
+    size: u64,
 }
 
-impl From<ModrinthFile> for UniversalModFile {
-    fn from(value: ModrinthFile) -> Self {
+impl From<File> for UniversalModFile {
+    fn from(value: File) -> Self {
         Self {
             id: None,
             file_name: value.filename,
@@ -331,13 +323,13 @@ async fn public_projects(project_ids: &HashSet<&str>) -> Result<HashSet<String>>
     Ok(public)
 }
 
-pub async fn get_latest_mod_version_modrinth(
-    id: String,
+pub(super) async fn latest_file(
+    id: &str,
     minecraft_version: String,
     mod_loader: ModLoader,
     mod_type: ModType,
-) -> Result<Option<ModrinthFile>> {
-    let id = check_provider_id(&id, false)?;
+) -> Result<Option<UniversalModFile>> {
+    let id = check_provider_id(id, false)?;
     let mut query = vec![("game_versions", format!("[\"{}\"]", minecraft_version))];
     if mod_type == ModType::Mod
         && let Some(loader_slug) = mod_loader.modrinth_slug()
@@ -353,29 +345,12 @@ pub async fn get_latest_mod_version_modrinth(
         .ok_or(ErrorCode::NoVersion)?;
     let files = newest.files.0;
     let primary = files.iter().find(|file| file.primary);
-    Ok(primary.or(files.first()).cloned())
-}
-
-pub async fn download_mod_modrinth(
-    settings: &impl SettingsStore,
-    event_sink: &impl EventSink,
-    id: String,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-    mod_type: ModType,
-) -> Result<(PathBuf, String)> {
-    log::info!("Downloading Modrinth mod {id} for {minecraft_version} ({mod_loader:?})");
-    let file = get_latest_mod_version_modrinth(id.clone(), minecraft_version, mod_loader, mod_type)
-        .await?
-        .ok_or(ErrorCode::NoVersion)?;
-    let current_usage = settings.get_i64("modrinthUsage")?.unwrap_or_default();
-    settings.set_i64("modrinthUsage", current_usage + 1)?;
-    get_file(file.into(), id, event_sink).await
+    Ok(primary.or(files.first()).cloned().map(Into::into))
 }
 
 /// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
 /// the files of projects that are no longer public.
-pub(crate) async fn identify_modpack_modrinth(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
+pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
     log::info!("Identifying {} file(s) on Modrinth", jars.len());
     let hashes: Vec<&str> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
     let versions: HashMap<String, Version> = API
@@ -447,20 +422,6 @@ mod tests {
         }
     }
 
-    fn modrinth_get_mod_args(id: &str) -> GetModArgs {
-        GetModArgs {
-            id: id.to_string(),
-            downloadable: true,
-            show_previous_version: false,
-            deletable: false,
-            version_target: String::new(),
-            mod_loader: ModLoader::Fabric,
-            modpack: String::new(),
-            selectable: false,
-            select_url: None,
-        }
-    }
-
     fn setup_modpack(mc_folder: &std::path::Path, name: &str) {
         let modpack_dir = mc_folder.join("modpacks").join(name);
         std::fs::create_dir_all(&modpack_dir).unwrap();
@@ -490,13 +451,9 @@ mod tests {
         server.mock(|_, then| {
             then.status(404);
         });
-        let id = || "gone".to_string();
-        assert_eq!(
-            shown(get_mod_modrinth(modrinth_get_mod_args("gone")).await),
-            "errorNotFound"
-        );
-        assert_eq!(shown(get_mod_owners_modrinth(id()).await), "errorNotFound");
-        assert_eq!(shown(get_mod_deps_modrinth(id()).await), "errorNotFound");
+        assert_eq!(shown(project("gone").await), "errorNotFound");
+        assert_eq!(shown(owners("gone").await), "errorNotFound");
+        assert_eq!(shown(dependencies("gone").await), "errorNotFound");
     }
 
     // Its errors are JSON, which once passed for an answer with nothing in it.
@@ -509,19 +466,18 @@ mod tests {
                 "description": "You are being rate-limited."
             }));
         });
-        let id = || "sodium".to_string();
-        let latest = get_latest_mod_version_modrinth(
-            id(),
+        let latest = latest_file(
+            "sodium",
             "1.20.1".to_string(),
             ModLoader::Fabric,
             ModType::Mod,
         );
         for shown in [
-            shown(get_mod_modrinth(modrinth_get_mod_args("sodium")).await),
-            shown(get_mod_owners_modrinth(id()).await),
-            shown(get_mod_deps_modrinth(id()).await),
-            shown(search_mods_modrinth(modrinth_search_args("sodium")).await),
-            shown(get_categories_modrinth(ModType::Mod).await),
+            shown(project("sodium").await),
+            shown(owners("sodium").await),
+            shown(dependencies("sodium").await),
+            shown(search(modrinth_search_args("sodium")).await),
+            shown(categories(ModType::Mod).await),
             shown(crate::mc_mod::get_versions().await.map(|_| ())),
             shown(latest.await),
         ] {
@@ -533,10 +489,7 @@ mod tests {
     async fn modrinth_out_of_reach_is_a_network_error() {
         let _server = ProviderServer::start().await;
         ProviderServer::answer_from("http://127.0.0.1:1");
-        assert_eq!(
-            shown(get_mod_modrinth(modrinth_get_mod_args("sodium")).await),
-            "errorNetwork"
-        );
+        assert_eq!(shown(project("sodium").await), "errorNetwork");
     }
 
     #[tokio::test]
@@ -566,9 +519,7 @@ mod tests {
             ]}));
         });
 
-        let mods = search_mods_modrinth(modrinth_search_args("odd"))
-            .await
-            .unwrap();
+        let mods = search(modrinth_search_args("odd")).await.unwrap();
         let names: Vec<_> = mods.iter().map(|found| found.name.as_str()).collect();
         assert_eq!(names, ["Bare", "Odd"]);
         assert_eq!(mods[0].url, "https://modrinth.com/mod/bare");
@@ -603,9 +554,8 @@ mod tests {
                 }));
         });
 
-        let args = modrinth_get_mod_args("demo-mod");
-        get_mod_modrinth(args.clone()).await.unwrap();
-        get_mod_modrinth(args).await.unwrap();
+        super::project("demo-mod").await.unwrap();
+        super::project("demo-mod").await.unwrap();
 
         project.assert_calls(1);
     }
@@ -676,7 +626,7 @@ mod tests {
             .unwrap();
         assert_eq!(jars.len(), 4);
         assert!(jars.iter().any(|jar| jar.sha1 == other));
-        let identified = identify_modpack_modrinth(&jars).await.unwrap();
+        let identified = identify(&jars).await.unwrap();
 
         version_lookup.assert_calls(1);
         project_lookup.assert_calls(1);
@@ -707,7 +657,7 @@ mod tests {
             then.status(500);
         });
 
-        let deps = get_mod_deps_modrinth("root".to_string()).await.unwrap();
+        let deps = super::dependencies("root").await.unwrap();
 
         dependencies.assert_calls(1);
         project_lookup.assert_calls(0);
@@ -761,7 +711,7 @@ mod tests {
         args.sort_by = "downloads".to_string();
         args.offset = 20;
 
-        let mods = search_mods_modrinth(args).await.unwrap();
+        let mods = super::search(args).await.unwrap();
         search.assert();
 
         assert_eq!(mods.len(), 1);
@@ -785,9 +735,7 @@ mod tests {
             then.status(500).body("search backend exploded");
         });
 
-        let error = search_mods_modrinth(modrinth_search_args("broken"))
-            .await
-            .unwrap_err();
+        let error = search(modrinth_search_args("broken")).await.unwrap_err();
         assert!(error.to_string().contains("500"));
     }
 
@@ -802,9 +750,7 @@ mod tests {
                 .body("{not-json");
         });
 
-        search_mods_modrinth(modrinth_search_args("malformed"))
-            .await
-            .unwrap_err();
+        search(modrinth_search_args("malformed")).await.unwrap_err();
     }
 
     #[tokio::test]
@@ -851,8 +797,8 @@ mod tests {
             ]));
         });
 
-        let file = get_latest_mod_version_modrinth(
-            "demo-mod".to_string(),
+        let file = latest_file(
+            "demo-mod",
             "1.20.1".to_string(),
             ModLoader::Fabric,
             ModType::Mod,
@@ -862,8 +808,8 @@ mod tests {
         .unwrap();
 
         versions.assert();
-        assert_eq!(file.filename, "new.jar");
-        assert_eq!(file.hashes.sha1, "new");
+        assert_eq!(file.file_name, "new.jar");
+        assert_eq!(file.sha1, "new");
     }
 
     #[tokio::test]
@@ -875,8 +821,8 @@ mod tests {
             then.status(200).json_body(json!([]));
         });
 
-        let error = get_latest_mod_version_modrinth(
-            "empty-mod".to_string(),
+        let error = latest_file(
+            "empty-mod",
             "1.20.1".to_string(),
             ModLoader::Fabric,
             ModType::Mod,
@@ -900,7 +846,7 @@ mod tests {
             ]));
         });
 
-        let categories = get_categories_modrinth(ModType::Mod).await.unwrap();
+        let categories = categories(ModType::Mod).await.unwrap();
 
         assert_eq!(categories.len(), 2);
         assert_eq!(categories[0].id, "game-mechanics");

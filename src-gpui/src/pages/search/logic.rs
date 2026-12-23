@@ -5,7 +5,7 @@
 use chrono::DateTime;
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{GlobalSearchModsArgs, Mod, ModType, SearchCategory},
+    mc_mod::{GlobalSearchModsArgs, Mod, ModType, Provider, SearchCategory},
     models::{LocalModpack, ModLoader, ModSource},
 };
 
@@ -13,48 +13,6 @@ use crate::{assets::MdIcon, i18n::t};
 
 /// Results are paged client-side over the merged provider lists.
 pub const PAGE_SIZE: usize = 25;
-
-/// A provider the search can ask.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Provider {
-    CurseForge,
-    Modrinth,
-}
-
-impl Provider {
-    /// The providers this build can search, in request order. CurseForge
-    /// needs the `curseforge` feature.
-    pub fn available() -> &'static [Provider] {
-        if cfg!(feature = "curseforge") {
-            &[Provider::CurseForge, Provider::Modrinth]
-        } else {
-            &[Provider::Modrinth]
-        }
-    }
-
-    pub fn source(self) -> ModSource {
-        match self {
-            Provider::CurseForge => ModSource::CurseForge,
-            Provider::Modrinth => ModSource::Modrinth,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Provider::CurseForge => "CurseForge",
-            Provider::Modrinth => "Modrinth",
-        }
-    }
-
-    /// Whether `loader` can be asked of this provider. CurseForge knows only
-    /// the loaders it has an id for.
-    pub fn supports(self, loader: ModLoader) -> bool {
-        match self {
-            Provider::CurseForge => loader.curseforge_id().is_some(),
-            Provider::Modrinth => loader.modrinth_slug().is_some(),
-        }
-    }
-}
 
 /// What kind of content the search is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,7 +344,7 @@ impl Default for Filters {
         Self {
             content: ContentType::Mods,
             sort: Sort::Relevance,
-            curseforge: cfg!(feature = "curseforge"),
+            curseforge: Provider::CurseForge.is_available(),
             modrinth: true,
             version: None,
             loader: None,
@@ -421,7 +379,7 @@ impl Filters {
                 self.curseforge
                     && lock != Some(Provider::Modrinth)
                     && !self.open_source
-                    && Provider::available().contains(&provider)
+                    && provider.is_available()
             }
             Provider::Modrinth => self.modrinth && lock != Some(Provider::CurseForge),
         }
@@ -579,7 +537,7 @@ impl Filters {
             .enumerate()
             .map(|(index, provider)| {
                 let args = GlobalSearchModsArgs {
-                    source: provider.source(),
+                    source: provider.into(),
                     query: query.trim().to_lowercase(),
                     mod_type: self.content.request_name().to_string(),
                     filter_on: installable,

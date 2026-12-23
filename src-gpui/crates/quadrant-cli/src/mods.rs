@@ -3,7 +3,7 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{GlobalSearchModsArgs, Mod, ModType},
+    mc_mod::{self, GetModArgs, GlobalSearchModsArgs, Mod, ModType, Provider},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
 };
 use serde::Serialize;
@@ -11,9 +11,8 @@ use serde_json::Value;
 
 use crate::{
     Ctx, args, config, i18n,
-    modpack::find_modpack,
+    modpack::{find_modpack, modpack_entry},
     output::{Report, table},
-    provider,
     search::{self, MergedCategory, SortKey},
 };
 
@@ -122,11 +121,11 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         ModCommand::Search(search) => search_mods(ctx, search).await,
         ModCommand::Info(ModRef { id, source }) => {
-            let mod_ = provider::get_mod(host, &source, provider::install_lookup(&id)).await?;
+            let mod_ = source.provider()?.project(install_lookup(&id)).await?;
             Report::new(&mod_, describe_mod)
         }
         ModCommand::Deps(ModRef { id, source }) => {
-            let deps = provider::get_deps(host, &source, id).await?;
+            let deps = source.provider()?.dependencies(&id).await?;
             Report::new(&deps, |deps| {
                 if deps.is_empty() {
                     "No dependencies.".to_string()
@@ -136,11 +135,13 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
             })
         }
         ModCommand::Owners(ModRef { id, source }) => {
-            let owners: Vec<Owner> = provider::get_owners(host, &source, id)
+            let provider = source.provider()?;
+            let owners: Vec<Owner> = provider
+                .owners(&id)
                 .await?
                 .into_iter()
                 .map(|username| Owner {
-                    url: quadrant_host::get_user_url(username.clone(), source.clone()),
+                    url: provider.user_url(&username),
                     username,
                 })
                 .collect();
@@ -166,7 +167,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                 ),
                 None => enabled_providers(ctx)?,
             };
-            let categories = categories(ctx, mod_type, curseforge, modrinth).await?;
+            let categories = categories(mod_type, curseforge, modrinth).await?;
             Report::new(&categories, |categories| {
                 let rows: Vec<[String; 3]> = categories
                     .iter()
@@ -223,23 +224,20 @@ fn enabled_providers(ctx: &Ctx) -> Result<(bool, bool)> {
 }
 
 async fn categories(
-    ctx: &Ctx,
     mod_type: ModType,
     curseforge: bool,
     modrinth: bool,
 ) -> Result<Vec<MergedCategory>> {
-    let fetch = |enabled: bool, source: ModSource| async move {
-        if enabled {
-            ctx.host
-                .get_categories(source, args::type_wire_name(mod_type))
-                .await
+    let fetch = |enabled: bool, provider: Provider| async move {
+        if enabled && provider.is_available() {
+            provider.categories(mod_type).await
         } else {
             Ok(Vec::new())
         }
     };
     let (cf, mr) = futures::join!(
-        fetch(curseforge, ModSource::CurseForge),
-        fetch(modrinth, ModSource::Modrinth)
+        fetch(curseforge, Provider::CurseForge),
+        fetch(modrinth, Provider::Modrinth)
     );
     Ok(search::merge_categories(&cf?, &mr?))
 }
@@ -271,7 +269,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     let selected = if search.categories.is_empty() {
         Vec::new()
     } else {
-        let known = categories(ctx, search.mod_type, curseforge, modrinth).await?;
+        let known = categories(search.mod_type, curseforge, modrinth).await?;
         search
             .categories
             .iter()
@@ -299,7 +297,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     });
     let query = search.query.unwrap_or_default().trim().to_lowercase();
     let requests = providers.into_iter().map(|provider| {
-        ctx.host.search_mods(GlobalSearchModsArgs {
+        mc_mod::search_mods(GlobalSearchModsArgs {
             source: provider.source,
             query: query.clone(),
             mod_type: args::type_wire_name(search.mod_type),
@@ -349,8 +347,8 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
 
 pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let host = &ctx.host;
-    let mod_ =
-        provider::get_mod(host, &request.source, provider::install_lookup(&request.id)).await?;
+    let provider = request.source.provider()?;
+    let mod_ = provider.project(install_lookup(&request.id)).await?;
     if matches!(
         mod_.mod_type,
         ModType::Unknown | ModType::Modpack | ModType::DataPack
@@ -362,8 +360,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     }
 
     let modpacks = host.get_modpacks(true).await?;
-    let versions: Vec<String> = host
-        .get_versions()
+    let versions: Vec<String> = mc_mod::get_versions()
         .await?
         .into_iter()
         .map(|version| version.version)
@@ -427,7 +424,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
             Some(name) => find_modpack(host, name).await?.mods,
             None => Vec::new(),
         };
-        for dep in provider::get_deps(host, &mod_.source, mod_.id.clone()).await? {
+        for dep in provider.dependencies(&mod_.id).await? {
             if installed_mods
                 .iter()
                 .any(|installed| installed.is_same_mod(&as_installed(&dep)))
@@ -534,6 +531,21 @@ fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack])
     Ok(())
 }
 
+/// A mod looked up to install it, as the deep-link handler and install page do.
+fn install_lookup(id: &str) -> GetModArgs {
+    GetModArgs {
+        id: id.to_string(),
+        downloadable: true,
+        show_previous_version: false,
+        deletable: false,
+        version_target: String::new(),
+        mod_loader: ModLoader::Unknown,
+        modpack: String::new(),
+        selectable: false,
+        select_url: None,
+    }
+}
+
 fn as_installed(mod_: &Mod) -> InstalledMod {
     InstalledMod {
         slug: mod_.slug.clone(),
@@ -574,12 +586,11 @@ async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
         .iter()
         .find(|mod_| mod_.id == id)
         .ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
-    let mod_ = provider::get_mod(
-        host,
-        &installed.source,
-        provider::modpack_entry(id, &modpack),
-    )
-    .await?;
+    let mod_ = installed
+        .source
+        .provider()?
+        .project(modpack_entry(id, &modpack))
+        .await?;
     let update = host
         .check_mod_updates(
             mod_,

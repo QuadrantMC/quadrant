@@ -16,10 +16,10 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
-    mc_mod::{MinecraftVersion, Mod, ModType},
+    mc_mod::{MinecraftVersion, Mod, ModType, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
 };
-use quadrant_host::{QuadrantHost, get_user_url};
+use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
@@ -35,7 +35,7 @@ use crate::{
         mod_ui::{
             self, CardPress, CardStatus, OnCardPress, mod_card, pack_label, source_label, type_key,
         },
-        search::logic::{Provider, installed_in, loader_options},
+        search::logic::{installed_in, loader_options},
     },
     prefs::Prefs,
     remote_images,
@@ -504,7 +504,7 @@ impl ModInstallView {
     fn load_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.item.mod_type;
         let task = Backend::global(cx).run(cx, move |host| async move {
-            Choices::read(&host, mod_type, host.get_versions()).await
+            Choices::read(&host, mod_type, get_versions()).await
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -564,12 +564,7 @@ impl ModInstallView {
             select.set_items(SearchableVec::new(version_choices), window, cx);
             select.set_selected_value(&targets.version, window, cx);
         });
-        let providers = match self.item.source {
-            ModSource::CurseForge => vec![Provider::CurseForge],
-            ModSource::Modrinth => vec![Provider::Modrinth],
-            ModSource::Online | ModSource::Quadrant => Vec::new(),
-        };
-        let mut loaders = loader_options(&providers);
+        let mut loaders = loader_options(self.item.source.site().as_slice());
         if !loaders.contains(&targets.loader) {
             loaders.insert(0, targets.loader);
         }
@@ -649,19 +644,12 @@ impl ModInstallView {
     fn load_details(&mut self, cx: &mut Context<Self>) {
         let source = self.item.source.clone();
         let id = self.item.id.clone();
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            match source {
-                ModSource::Modrinth => Ok(futures::join!(
-                    or_none("owners", host.get_mod_owners_modrinth(id.clone())),
-                    or_none("dependencies", host.get_mod_deps_modrinth(id)),
-                )),
-                #[cfg(feature = "curseforge")]
-                ModSource::CurseForge => Ok(futures::join!(
-                    or_none("owners", host.get_mod_owners_curseforge(id.clone())),
-                    or_none("dependencies", host.get_mod_deps_curseforge(id)),
-                )),
-                _ => Err(anyhow::anyhow!("No details for mods from this source.")),
-            }
+        let task = Backend::global(cx).run(cx, move |_| async move {
+            let provider = source.provider()?;
+            Ok(futures::join!(
+                or_none("owners", provider.owners(&id)),
+                or_none("dependencies", provider.dependencies(&id)),
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -866,7 +854,10 @@ impl ModInstallView {
                             .when(!owners.is_empty(), |this| {
                                 this.child(h_flex().mt_1().flex_wrap().gap_1p5().children(
                                     owners.into_iter().enumerate().map(|(index, owner)| {
-                                        let url = get_user_url(owner.clone(), item.source.clone());
+                                        let site = item.source.site();
+                                        let url = site
+                                            .map(|site| site.user_url(&owner))
+                                            .unwrap_or_default();
                                         h_flex()
                                             .id(("owner", index))
                                             .h_7()

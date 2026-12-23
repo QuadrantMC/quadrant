@@ -301,7 +301,7 @@ async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool {
             .mods
             .iter()
             .enumerate()
-            .filter(|(_, mod_)| mod_.name.is_empty() && mod_.source.is_provider())
+            .filter(|(_, mod_)| mod_.name.is_empty() && mod_.source.provider().is_ok())
             .filter(|(_, mod_)| {
                 failures
                     .get(&enrich_key(mod_))
@@ -508,14 +508,12 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
     let pack = PackDir::open(mc_folder, modpack)?;
     log::info!("Registering mod {} in modpack \"{modpack}\"", mod_.id);
 
-    if mod_.name.is_empty() && mod_.source.is_provider() {
-        match enrich_installed_mod(mod_.clone()).await {
-            Ok(enriched) => mod_ = enriched,
-            Err(e) => log::warn!(
-                "Failed to enrich mod {} in modpack \"{modpack}\": {e}",
-                mod_.id
-            ),
-        }
+    match enrich_installed_mod(mod_.clone()).await {
+        Ok(enriched) => mod_ = enriched,
+        Err(e) => log::warn!(
+            "Failed to enrich mod {} in modpack \"{modpack}\": {e}",
+            mod_.id
+        ),
     }
 
     // The file already in the pack is what this entry installs. A hash sent

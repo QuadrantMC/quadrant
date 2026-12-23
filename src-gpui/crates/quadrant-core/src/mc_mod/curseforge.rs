@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::prelude::*;
@@ -12,19 +11,21 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found},
     models::{InstalledMod, ModLoader, ModSource},
-    ports::{EventSink, SettingsStore},
 };
 
 use super::{
-    GetModArgs, IdentifiedMod, Mod, ModType, SearchCategory, SearchModsArgs, UniversalModFile,
-    UnknownJar, check_provider_id, get_file, get_mod_url,
+    IdentifiedMod, Mod, ModType, Provider, SearchCategory, SearchModsArgs, UniversalModFile,
+    UnknownJar, check_provider_id,
 };
 use crate::mc_mod::http::{Api, List};
 
 const API: Api = Api {
     base: "https://api.curseforge.com",
     test_base: "QUADRANT_TEST_CURSEFORGE_API_BASE",
+    #[cfg(feature = "curseforge")]
     key: Some(env!("ETERNAL_API_TOKEN")),
+    #[cfg(not(feature = "curseforge"))]
+    key: None,
 };
 const MINECRAFT_ID: u32 = 432;
 
@@ -111,9 +112,7 @@ impl From<Project> for Mod {
             date_modified,
             mod_type,
             source: ModSource::CurseForge,
-            url: page.unwrap_or_else(|| {
-                get_mod_url(project.slug.clone(), mod_type, ModSource::CurseForge)
-            }),
+            url: page.unwrap_or_else(|| Provider::CurseForge.mod_url(&project.slug, mod_type)),
             slug: project.slug,
             thumbnail_urls: project
                 .screenshots
@@ -137,47 +136,49 @@ impl From<Project> for Mod {
 
 #[derive(Clone, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct ModFile {
-    pub id: u64,
-    pub mod_id: u64,
-    pub is_available: bool,
-    pub file_name: String,
-    pub hashes: Vec<Hash>,
-    pub file_date: DateTime<Utc>,
-    pub file_length: u64,
-    pub download_url: Option<String>,
+struct ModFile {
+    id: u64,
+    mod_id: u64,
+    is_available: bool,
+    file_name: String,
+    hashes: Vec<Hash>,
+    file_date: DateTime<Utc>,
+    file_length: u64,
+    download_url: Option<String>,
 }
 
-impl TryFrom<ModFile> for UniversalModFile {
-    type Error = anyhow::Error;
-
+impl ModFile {
     /// CurseForge returns a null `downloadUrl` when the author opted out of
-    /// third-party distribution, so such a file has nothing to install.
-    fn try_from(value: ModFile) -> Result<Self> {
-        let download_url = value
-            .download_url
+    /// third-party distribution.
+    fn url(&self) -> Option<&str> {
+        self.download_url
+            .as_deref()
             .filter(|url| !url.trim().is_empty())
-            .ok_or(ErrorCode::ThirdPartyDownloadDisabled)?;
-        Ok(Self {
-            id: Some(value.id.to_string()),
-            file_name: value.file_name,
-            download_url,
-            sha1: value
-                .hashes
-                .iter()
-                .find(|hash| hash.algo == 1)
-                .map(|hash| hash.value.clone())
-                .unwrap_or_default(),
+    }
+
+    fn sha1(&self) -> Option<&str> {
+        let sha1 = self.hashes.iter().find(|hash| hash.algo == 1)?;
+        Some(&sha1.value)
+    }
+}
+
+impl From<ModFile> for UniversalModFile {
+    fn from(file: ModFile) -> Self {
+        Self {
+            id: Some(file.id.to_string()),
+            download_url: file.url().unwrap_or_default().to_string(),
+            sha1: file.sha1().unwrap_or_default().to_string(),
             sha512: None,
-            size: value.file_length,
-        })
+            size: file.file_length,
+            file_name: file.file_name,
+        }
     }
 }
 
 #[derive(Clone, Deserialize, Debug)]
-pub struct Hash {
-    pub value: String,
-    pub algo: u8,
+struct Hash {
+    value: String,
+    algo: u8,
 }
 
 fn fingerprint_cache_key(fingerprints: &[u32]) -> String {
@@ -191,19 +192,18 @@ fn fingerprint_cache_key(fingerprints: &[u32]) -> String {
     format!("{MINECRAFT_ID}:{fingerprints}")
 }
 
-async fn project(id: &str) -> Result<Project> {
+async fn lookup(id: &str) -> Result<Project> {
     let id = check_provider_id(id, true)?;
     let answer: Answer<Project> = API.get(&format!("/v1/mods/{id}"), &[]).await?;
     Ok(answer.data)
 }
 
-pub async fn get_mod_curseforge(args: GetModArgs) -> Result<Mod> {
-    let project = project(&args.id).await?;
-    Ok(args.apply_to(project.into()))
+pub(super) async fn project(id: &str) -> Result<Mod> {
+    Ok(lookup(id).await?.into())
 }
 
-pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>> {
-    let authors = project(&id).await?.authors;
+pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
+    let authors = lookup(id).await?.authors;
     Ok(authors
         .into_iter()
         .flatten()
@@ -211,10 +211,10 @@ pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>> {
         .collect())
 }
 
-pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
+pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
     // Every file names its own dependencies, so most come up once per file.
     let mut seen = HashSet::new();
-    let ids: Vec<u64> = project(&id)
+    let ids: Vec<u64> = lookup(id)
         .await?
         .latest_files
         .into_iter()
@@ -228,16 +228,10 @@ pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>> {
     let mut mods: Vec<Project> = projects(&ids).await?;
     // CurseForge answers in an order of its own.
     mods.sort_by_key(|found| ids.iter().position(|id| *id == found.id));
-    Ok(mods
-        .into_iter()
-        .map(|project| Mod {
-            modpack: Some(String::new()),
-            ..project.into()
-        })
-        .collect())
+    Ok(mods.into_iter().map(Mod::from).collect())
 }
 
-pub async fn search_mods_curseforge(args: SearchModsArgs) -> Result<Vec<Mod>> {
+pub(super) async fn search(args: SearchModsArgs) -> Result<Vec<Mod>> {
     let mod_type = ModType::from(args.mod_type.clone());
 
     let (sort_field, sort_order) = match args.sort_by.as_str() {
@@ -309,7 +303,7 @@ pub async fn search_mods_curseforge(args: SearchModsArgs) -> Result<Vec<Mod>> {
 /// selectable search facets. CurseForge exposes numeric category ids (passed
 /// back verbatim as `categoryIds`); the class rows and non-leaf groupings are
 /// skipped so only user-facing categories remain.
-pub async fn get_categories_curseforge(mod_type: ModType) -> Result<Vec<SearchCategory>> {
+pub(super) async fn categories(mod_type: ModType) -> Result<Vec<SearchCategory>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Category {
@@ -338,18 +332,18 @@ pub async fn get_categories_curseforge(mod_type: ModType) -> Result<Vec<SearchCa
         .collect())
 }
 
-pub async fn get_latest_mod_version_curseforge(
-    id: String,
+pub(super) async fn latest_file(
+    id: &str,
     minecraft_version: String,
     mod_loader: ModLoader,
     mod_type: ModType,
-    file_id: Option<String>,
-) -> Result<Option<ModFile>> {
-    let files = format!("/v1/mods/{}/files", check_provider_id(&id, true)?);
+    file_id: Option<&str>,
+) -> Result<Option<UniversalModFile>> {
+    let files = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
     if let Some(file_id) = file_id {
-        let path = format!("{files}/{}", check_provider_id(&file_id, true)?);
+        let path = format!("{files}/{}", check_provider_id(file_id, true)?);
         let file: Answer<ModFile> = API.get(&path, &[]).await?;
-        return Ok(Some(file.data));
+        return Ok(Some(file.data.into()));
     }
 
     let mut query = vec![("gameVersion", minecraft_version)];
@@ -365,40 +359,11 @@ pub async fn get_latest_mod_version_curseforge(
     // An author can bar third-party downloads per file, so take the
     // newest file that has a URL. With none, keep the newest so the
     // caller reports why it cannot be installed.
-    let has_url = |file: &&ModFile| {
-        file.download_url
-            .as_deref()
-            .is_some_and(|url| !url.trim().is_empty())
-    };
-    let newest = files.iter().find(has_url).or(files.first());
-    Ok(Some(newest.ok_or(ErrorCode::NoVersion)?.clone()))
-}
-
-pub async fn download_mod_curseforge(
-    settings: &impl SettingsStore,
-    event_sink: &impl EventSink,
-    id: String,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-    mod_type: ModType,
-    file_id: Option<String>,
-) -> Result<(PathBuf, String)> {
-    log::info!(
-        "Downloading CurseForge mod {id} for {minecraft_version} ({mod_loader:?}, file_id={file_id:?})"
-    );
-    let file = get_latest_mod_version_curseforge(
-        id.clone(),
-        minecraft_version,
-        mod_loader,
-        mod_type,
-        file_id,
-    )
-    .await?
-    .ok_or(ErrorCode::NoVersion)?;
-    let file = UniversalModFile::try_from(file)?;
-    let current_usage = settings.get_i64("curseforgeUsage")?.unwrap_or_default();
-    settings.set_i64("curseforgeUsage", current_usage + 1)?;
-    get_file(file, id, event_sink).await
+    let newest = files
+        .iter()
+        .find(|file| file.url().is_some())
+        .or(files.first());
+    Ok(Some(newest.ok_or(ErrorCode::NoVersion)?.clone().into()))
 }
 
 /// The files with these fingerprints that a public project holds. CurseForge
@@ -466,9 +431,7 @@ async fn projects<T: DeserializeOwned>(ids: &[u64]) -> Result<Vec<T>> {
 /// projects that are no longer public. The second list names the
 /// jars that are published, but whose author bars other apps from downloading
 /// them.
-pub(crate) async fn identify_modpack_curseforge(
-    jars: &[UnknownJar],
-) -> Result<(Vec<IdentifiedMod>, Vec<String>)> {
+pub(super) async fn identify(jars: &[UnknownJar]) -> Result<(Vec<IdentifiedMod>, Vec<String>)> {
     log::info!("Identifying {} file(s) on CurseForge", jars.len());
     let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
     let cache_key = fingerprint_cache_key(&fingerprints);
@@ -487,16 +450,12 @@ pub(crate) async fn identify_modpack_curseforge(
     let mut mods = Vec::new();
     let mut barred = Vec::new();
     for file in files {
-        let Some(hash) = file.hashes.iter().find(|hash| hash.algo == 1) else {
+        let Some(sha1) = file.sha1() else {
             continue;
         };
-        let download_url = file
-            .download_url
-            .as_deref()
-            .filter(|url| !url.trim().is_empty());
         // Copies of one file under several names share a single match.
-        for jar in jars.iter().filter(|jar| jar.sha1 == hash.value) {
-            let Some(download_url) = download_url else {
+        for jar in jars.iter().filter(|jar| jar.sha1 == sha1) {
+            let Some(download_url) = file.url() else {
                 barred.push(jar.file_name.clone());
                 continue;
             };
@@ -522,39 +481,10 @@ pub(crate) async fn clear_curseforge_fingerprint_cache() {
     CURSEFORGE_FINGERPRINT_CACHE.run_pending_tasks().await;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "curseforge"))]
 mod tests {
     use super::*;
     use sha1::Digest;
-
-    #[test]
-    fn file_without_a_download_url_is_not_installable() {
-        let file = |download_url: Option<&str>| ModFile {
-            id: 1,
-            mod_id: 2,
-            is_available: true,
-            file_name: "mod.jar".to_string(),
-            hashes: Vec::new(),
-            file_date: DateTime::default(),
-            file_length: 0,
-            download_url: download_url.map(ToOwned::to_owned),
-        };
-
-        for missing in [None, Some(""), Some("  ")] {
-            assert_eq!(
-                UniversalModFile::try_from(file(missing))
-                    .unwrap_err()
-                    .to_string(),
-                "thirdPartyDownloadDisabled"
-            );
-        }
-        assert_eq!(
-            UniversalModFile::try_from(file(Some("https://example.invalid/mod.jar")))
-                .unwrap()
-                .download_url,
-            "https://example.invalid/mod.jar"
-        );
-    }
 
     use crate::mc_mod::http::ProviderServer;
     use crate::models::{InstalledModpack, ModLoader};
@@ -572,20 +502,6 @@ mod tests {
             open_source: false,
             sort_by: "relevance".to_string(),
             offset: 0,
-        }
-    }
-
-    fn curseforge_get_mod_args(id: &str) -> GetModArgs {
-        GetModArgs {
-            id: id.to_string(),
-            downloadable: true,
-            show_previous_version: false,
-            deletable: false,
-            version_target: String::new(),
-            mod_loader: ModLoader::Forge,
-            modpack: String::new(),
-            selectable: false,
-            select_url: None,
         }
     }
 
@@ -613,10 +529,9 @@ mod tests {
 
     /// What each request about project 42 and a search are shown as.
     async fn every_failure() -> Vec<String> {
-        let id = || "42".to_string();
-        let latest = |file_id: Option<String>| {
-            get_latest_mod_version_curseforge(
-                id(),
+        let latest = |file_id| {
+            latest_file(
+                "42",
                 "1.20.1".to_string(),
                 ModLoader::Forge,
                 ModType::Mod,
@@ -624,13 +539,13 @@ mod tests {
             )
         };
         vec![
-            shown(get_mod_curseforge(curseforge_get_mod_args("42")).await),
-            shown(get_mod_owners_curseforge(id()).await),
-            shown(get_mod_deps_curseforge(id()).await),
-            shown(search_mods_curseforge(curseforge_search_args("jei")).await),
-            shown(get_categories_curseforge(ModType::Mod).await),
+            shown(project("42").await),
+            shown(owners("42").await),
+            shown(dependencies("42").await),
+            shown(search(curseforge_search_args("jei")).await),
+            shown(categories(ModType::Mod).await),
             shown(latest(None).await),
-            shown(latest(Some("1".to_string())).await),
+            shown(latest(Some("1")).await),
         ]
     }
 
@@ -686,7 +601,7 @@ mod tests {
 
         let mut args = curseforge_search_args("odd");
         args.filter_on = true;
-        let mods = search_mods_curseforge(args).await.unwrap();
+        let mods = super::search(args).await.unwrap();
         let ids: Vec<_> = mods.iter().map(|found| found.id.as_str()).collect();
         assert_eq!(ids, ["6", "7"]);
         assert_eq!(mods[0].url, "https://curseforge.com/minecraft/mc-mods/bare");
@@ -704,7 +619,7 @@ mod tests {
         let project = server.mock(|when, then| {
             when.method(GET)
                 .path("/v1/mods/42")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"));
+                .header("x-api-key", API.key.unwrap());
             then.status(200)
                 .header("cache-control", "public, max-age=300")
                 .json_body(json!({
@@ -729,9 +644,8 @@ mod tests {
                 }));
         });
 
-        let args = curseforge_get_mod_args("42");
-        get_mod_curseforge(args.clone()).await.unwrap();
-        get_mod_curseforge(args).await.unwrap();
+        super::project("42").await.unwrap();
+        super::project("42").await.unwrap();
 
         project.assert_calls(1);
     }
@@ -773,7 +687,7 @@ mod tests {
                 .json_body(json!({ "data": [library(7), library(8)] }));
         });
 
-        let dependencies = get_mod_deps_curseforge("42".into()).await.unwrap();
+        let dependencies = super::dependencies("42").await.unwrap();
         batch.assert_calls(1);
         let shown: Vec<_> = dependencies
             .iter()
@@ -798,7 +712,7 @@ mod tests {
         let fingerprint = server.mock(|when, then| {
             when.method(POST)
                 .path("/v1/fingerprints/432")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"));
+                .header("x-api-key", API.key.unwrap());
             then.status(200).json_body(json!({
                 "data": {
                     "exactMatches": [{
@@ -826,8 +740,8 @@ mod tests {
         let jars = super::super::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
-        let first = identify_modpack_curseforge(&jars).await.unwrap();
-        let second = identify_modpack_curseforge(&jars).await.unwrap();
+        let first = identify(&jars).await.unwrap();
+        let second = identify(&jars).await.unwrap();
 
         assert_eq!(first.0.len(), 1);
         assert_eq!(second.0.len(), 1);
@@ -839,7 +753,7 @@ mod tests {
         server.mock(|when, then| {
             when.method(POST)
                 .path("/v1/mods")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"));
+                .header("x-api-key", API.key.unwrap());
             then.status(200).json_body(json!({ "data": projects }));
         })
     }
@@ -930,7 +844,7 @@ mod tests {
         let search = server.mock(|when, then| {
             when.method(GET)
                 .path("/v1/mods/search")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"))
+                .header("x-api-key", API.key.unwrap())
                 .query_param("gameId", "432")
                 .query_param("searchFilter", "jei")
                 .query_param("sortField", "3")
@@ -967,7 +881,7 @@ mod tests {
         args.sort_by = "updated".to_string();
         args.offset = 50;
 
-        let mods = search_mods_curseforge(args).await.unwrap();
+        let mods = super::search(args).await.unwrap();
         search.assert();
 
         assert_eq!(mods.len(), 1);
@@ -989,9 +903,7 @@ mod tests {
                 .body("search backend exploded");
         });
 
-        search_mods_curseforge(curseforge_search_args("broken"))
-            .await
-            .unwrap_err();
+        search(curseforge_search_args("broken")).await.unwrap_err();
     }
 
     #[tokio::test]
@@ -1001,7 +913,7 @@ mod tests {
         let files = server.mock(|when, then| {
             when.method(GET)
                 .path("/v1/mods/77/files")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"))
+                .header("x-api-key", API.key.unwrap())
                 .query_param("gameVersion", "1.20.1")
                 .query_param("modLoaderType", "1");
             then.status(200).json_body(json!({
@@ -1032,8 +944,8 @@ mod tests {
             }));
         });
 
-        let file = get_latest_mod_version_curseforge(
-            "77".to_string(),
+        let file = latest_file(
+            "77",
             "1.20.1".to_string(),
             ModLoader::Forge,
             ModType::Mod,
@@ -1044,7 +956,7 @@ mod tests {
         .unwrap();
 
         files.assert();
-        assert_eq!(file.id, 2);
+        assert_eq!(file.id.as_deref(), Some("2"));
         assert_eq!(file.file_name, "new.jar");
     }
 
@@ -1081,18 +993,22 @@ mod tests {
             }));
         });
 
-        let latest = |id: &str| {
-            get_latest_mod_version_curseforge(
-                id.to_string(),
+        let latest = |id| {
+            latest_file(
+                id,
                 "1.20.1".to_string(),
                 ModLoader::Forge,
                 ModType::Mod,
                 None,
             )
         };
-        assert_eq!(latest("78").await.unwrap().unwrap().id, 1);
+        let file = latest("78").await.unwrap().unwrap();
+        assert_eq!(file.id.as_deref(), Some("1"));
+        assert!(!file.is_barred());
         // Nothing downloadable: keep the file so the caller can say why.
-        assert_eq!(latest("79").await.unwrap().unwrap().id, 3);
+        let file = latest("79").await.unwrap().unwrap();
+        assert_eq!(file.id.as_deref(), Some("3"));
+        assert!(file.is_barred());
     }
 
     #[tokio::test]
@@ -1102,7 +1018,7 @@ mod tests {
         let file_lookup = server.mock(|when, then| {
             when.method(GET)
                 .path("/v1/mods/77/files/999")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"));
+                .header("x-api-key", API.key.unwrap());
             then.status(200).json_body(json!({
                 "data": {
                     "id": 999,
@@ -1118,19 +1034,19 @@ mod tests {
             }));
         });
 
-        let file = get_latest_mod_version_curseforge(
-            "77".to_string(),
+        let file = latest_file(
+            "77",
             "1.20.1".to_string(),
             ModLoader::Forge,
             ModType::Mod,
-            Some("999".to_string()),
+            Some("999"),
         )
         .await
         .unwrap()
         .unwrap();
 
         file_lookup.assert();
-        assert_eq!(file.id, 999);
+        assert_eq!(file.id.as_deref(), Some("999"));
         assert_eq!(file.file_name, "pinned.jar");
     }
 
@@ -1141,7 +1057,7 @@ mod tests {
         let _mock = server.mock(|when, then| {
             when.method(GET)
                 .path("/v1/categories")
-                .header("x-api-key", env!("ETERNAL_API_TOKEN"))
+                .header("x-api-key", API.key.unwrap())
                 .query_param("gameId", "432")
                 .query_param("classId", "6");
             then.status(200).json_body(json!({
@@ -1154,7 +1070,7 @@ mod tests {
             }));
         });
 
-        let categories = get_categories_curseforge(ModType::Mod).await.unwrap();
+        let categories = categories(ModType::Mod).await.unwrap();
 
         assert_eq!(categories.len(), 1);
         assert_eq!(categories[0].id, "423");

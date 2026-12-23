@@ -1,7 +1,24 @@
-use crate::mc_mod::{GetModArgs, Mod};
+use quadrant_core::mc_mod::Provider;
 
-host_commands! {
-    get_mod_curseforge(args: GetModArgs) -> Mod;
-    get_mod_owners_curseforge(id: String) -> Vec<String>;
-    get_mod_deps_curseforge(id: String) -> Vec<Mod>;
+use crate::{
+    command_error,
+    mc_mod::{GetModArgs, Mod},
+};
+
+#[tauri::command]
+pub async fn get_mod_curseforge(args: GetModArgs) -> Result<Mod, tauri::Error> {
+    let found = Provider::CurseForge.project(args).await;
+    found.map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>, tauri::Error> {
+    let owners = Provider::CurseForge.owners(&id).await;
+    owners.map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>, tauri::Error> {
+    let dependencies = Provider::CurseForge.dependencies(&id).await;
+    dependencies.map_err(command_error)
 }

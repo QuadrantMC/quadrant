@@ -177,7 +177,6 @@ impl ProviderServer {
     pub(crate) async fn start() -> Self {
         let turn = PROVIDER_HTTP_TEST_MUTEX.lock().await;
         clear_provider_http_cache().await;
-        #[cfg(feature = "curseforge")]
         super::curseforge::clear_curseforge_fingerprint_cache().await;
         let server = httpmock::MockServer::start();
         Self::answer_from(&server.base_url());

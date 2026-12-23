@@ -29,7 +29,7 @@ use quadrant_core::{
     mc_mod::{GetModArgs, Mod, ModType, UniversalModFile},
     models::{InstalledMod, LocalModpack, ModSource},
 };
-use quadrant_host::{QuadrantHost, get_mod_url};
+use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
@@ -157,10 +157,9 @@ pub fn installed_card(installed: &InstalledMod, modpack: &str) -> Mod {
     } else {
         mod_type
     };
-    let url = if installed.slug.is_empty() || !installed.source.is_provider() {
-        String::new()
-    } else {
-        get_mod_url(installed.slug.clone(), mod_type, installed.source.clone())
+    let url = match installed.source.site() {
+        Some(site) if !installed.slug.is_empty() => site.mod_url(&installed.slug, mod_type),
+        _ => String::new(),
     };
     Mod {
         name: if installed.name.is_empty() {
@@ -531,7 +530,6 @@ async fn identify(host: QuadrantHost, modpack: LocalModpack) -> anyhow::Result<V
     let found = host.identify_modpack(modpack.name.clone()).await?;
     let lookups: Vec<_> = stream::iter(found)
         .map(|found| {
-            let host = host.clone();
             let modpack = &modpack;
             async move {
                 let installed = &found.installed_mod;
@@ -546,11 +544,9 @@ async fn identify(host: QuadrantHost, modpack: LocalModpack) -> anyhow::Result<V
                     selectable: true,
                     select_url: Some(installed.download_url.clone()),
                 };
-                let proposal = match installed.source {
-                    ModSource::Modrinth => host.get_mod_modrinth(args).await.ok(),
-                    #[cfg(feature = "curseforge")]
-                    ModSource::CurseForge => host.get_mod_curseforge(args).await.ok(),
-                    _ => None,
+                let proposal = match installed.source.provider() {
+                    Ok(provider) => provider.project(args).await.ok(),
+                    Err(_) => None,
                 };
                 (found.file_name, proposal)
             }

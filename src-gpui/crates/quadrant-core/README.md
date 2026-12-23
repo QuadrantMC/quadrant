@@ -204,7 +204,7 @@ cargo run -p quadrant-core --example smoke -- <mc-folder> export <modpack>
 
 ## Features
 
-- `curseforge`: enables CurseForge-specific provider logic under `mc_mod::curseforge`
+- `curseforge`: lets `mc_mod::Provider` ask CurseForge, with the key `ETERNAL_API_TOKEN` holds at compile time
 
 Without this feature, Modrinth paths still work and CurseForge-specific operations return no results or errors depending on the call.
 

@@ -13,10 +13,10 @@ use std::{
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use quadrant_core::{
-    mc_mod::{GetModArgs, Mod},
+    mc_mod::{GetModArgs, Mod, Provider},
     models::{ModLoader, ModSource},
 };
-use quadrant_host::{ErrorCode, QuadrantHost};
+use quadrant_host::ErrorCode;
 
 use crate::backend::Backend;
 
@@ -30,20 +30,15 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ModKey {
-    curseforge: bool,
+    provider: Provider,
     id: String,
 }
 
 impl ModKey {
     /// `None` for a source no provider answers for.
     pub fn new(source: &ModSource, id: &str) -> Option<Self> {
-        let curseforge = match source {
-            ModSource::CurseForge => true,
-            ModSource::Modrinth => false,
-            ModSource::Online | ModSource::Quadrant => return None,
-        };
         Some(Self {
-            curseforge,
+            provider: source.provider().ok()?,
             id: id.to_string(),
         })
     }
@@ -166,9 +161,9 @@ impl ModCatalog {
         }
         let batch: Vec<ModKey> = self.queue.drain(..self.queue.len().min(BATCH)).collect();
         let asked = batch.clone();
-        let task = Backend::global(cx).run(cx, move |host| async move {
+        let task = Backend::global(cx).run(cx, move |_| async move {
             Ok(futures::stream::iter(batch)
-                .map(|key| fetch(host.clone(), key))
+                .map(fetch)
                 .buffer_unordered(CONCURRENCY)
                 .collect::<Vec<_>>()
                 .await)
@@ -204,10 +199,8 @@ impl ModCatalog {
     }
 }
 
-/// The provider's record, with the flags `GetModArgs` sets left neutral;
-/// each view sets its own.
-async fn fetch(host: QuadrantHost, key: ModKey) -> (ModKey, Reply) {
-    match provider_record(&host, &key).await {
+async fn fetch(key: ModKey) -> (ModKey, Reply) {
+    match provider_record(key.provider, key.id.clone()).await {
         Ok(found) => (key, Reply::Found(Box::new(found))),
         Err(error) => {
             log::debug!("no provider record for {}: {error:#}", key.id);
@@ -221,10 +214,11 @@ async fn fetch(host: QuadrantHost, key: ModKey) -> (ModKey, Reply) {
     }
 }
 
-/// What the mod's provider says about it, as the desktop app's `getMod`.
-pub async fn provider_record(host: &QuadrantHost, key: &ModKey) -> anyhow::Result<Mod> {
+/// What the mod's provider says about it, as the desktop app's `getMod`, with
+/// the flags `GetModArgs` sets left neutral; each view sets its own.
+pub async fn provider_record(provider: Provider, id: String) -> anyhow::Result<Mod> {
     let args = GetModArgs {
-        id: key.id.clone(),
+        id,
         downloadable: false,
         show_previous_version: false,
         deletable: false,
@@ -234,21 +228,7 @@ pub async fn provider_record(host: &QuadrantHost, key: &ModKey) -> anyhow::Resul
         selectable: false,
         select_url: None,
     };
-    if key.curseforge {
-        curseforge(host, args).await
-    } else {
-        host.get_mod_modrinth(args).await
-    }
-}
-
-#[cfg(feature = "curseforge")]
-async fn curseforge(host: &QuadrantHost, args: GetModArgs) -> anyhow::Result<Mod> {
-    host.get_mod_curseforge(args).await
-}
-
-#[cfg(not(feature = "curseforge"))]
-async fn curseforge(_: &QuadrantHost, _: GetModArgs) -> anyhow::Result<Mod> {
-    Err(ErrorCode::CurseforgeDisabled.into())
+    provider.project(args).await
 }
 
 #[cfg(test)]

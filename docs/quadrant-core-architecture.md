@@ -93,7 +93,7 @@ Owns mod-provider and mod-install behavior:
 
 - Minecraft version fetch
 - search across providers
-- provider-specific mod fetches
+- one `Provider` type for everything asked of Modrinth or CurseForge
 - update checks
 - remote file download
 - install into modpacks/resourcepacks/shaderpacks
@@ -103,9 +103,6 @@ Owns mod-provider and mod-install behavior:
 Submodules:
 
 - `cache`
-- `modrinth`
-- `curseforge`
-- `curseforge_fingerprint`
 
 ### `account`
 

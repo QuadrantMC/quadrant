@@ -333,8 +333,8 @@ fn start_background_jobs(args: &Args, cx: &mut App) {
             .detach();
     }
     backend
-        .run(cx, |host| async move {
-            match host.get_versions().await {
+        .run(cx, |_| async move {
+            match quadrant_core::mc_mod::get_versions().await {
                 Ok(versions) => log::debug!("Refreshed {} Minecraft versions", versions.len()),
                 Err(error) => log::error!("Failed to update Minecraft versions: {error:#}"),
             }

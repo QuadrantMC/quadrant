@@ -38,14 +38,6 @@ pub enum ModSource {
     Quadrant,
 }
 
-impl ModSource {
-    /// Whether the entry names a Modrinth or CurseForge project, which the
-    /// provider can describe and resolve files for.
-    pub fn is_provider(&self) -> bool {
-        matches!(self, Self::CurseForge | Self::Modrinth)
-    }
-}
-
 /// Persisted representation of an installed mod entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

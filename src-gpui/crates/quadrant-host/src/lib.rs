@@ -41,11 +41,10 @@ use quadrant_core::{
     events::BackendEvent,
     game_dir::GameDir,
     mc_mod::{
-        GetModArgs, GlobalSearchModsArgs, IdentifiedMod, MinecraftVersion, Mod, ModType,
-        SearchCategory, UniversalModFile, check_mod_updates, get_categories, get_user_agent,
-        get_versions, identify_modpack, install_mod, install_remote_file, search_mods,
+        IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, get_user_agent,
+        identify_modpack, install_mod, install_remote_file,
     },
-    models::{Article, InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
+    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     modpacks::{
         PackChange, apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack,
         delete_mod, delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
@@ -70,14 +69,6 @@ use url::Url;
 use uuid::Uuid;
 
 pub use quadrant_core::error::{ErrorCode, user_facing};
-#[cfg(feature = "curseforge")]
-pub use quadrant_core::mc_mod::curseforge::{
-    get_mod_curseforge, get_mod_deps_curseforge, get_mod_owners_curseforge,
-};
-pub use quadrant_core::mc_mod::modrinth::{
-    get_mod_deps_modrinth, get_mod_modrinth, get_mod_owners_modrinth,
-};
-pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
@@ -982,22 +973,6 @@ impl QuadrantHost {
         )
     }
 
-    pub async fn get_versions(&self) -> Result<Vec<MinecraftVersion>> {
-        get_versions().await
-    }
-
-    pub async fn search_mods(&self, args: GlobalSearchModsArgs) -> Result<Vec<Mod>> {
-        search_mods(args).await
-    }
-
-    pub async fn get_categories(
-        &self,
-        source: ModSource,
-        mod_type: String,
-    ) -> Result<Vec<SearchCategory>> {
-        get_categories(source, mod_type).await
-    }
-
     pub async fn check_mod_updates(
         &self,
         mod_to_update: Mod,
@@ -1101,33 +1076,6 @@ impl QuadrantHost {
             modrinth_enabled,
         )
         .await
-    }
-
-    pub async fn get_mod_modrinth(&self, args: GetModArgs) -> Result<Mod> {
-        get_mod_modrinth(args).await
-    }
-
-    pub async fn get_mod_owners_modrinth(&self, id: String) -> Result<Vec<String>> {
-        get_mod_owners_modrinth(id).await
-    }
-
-    pub async fn get_mod_deps_modrinth(&self, id: String) -> Result<Vec<Mod>> {
-        get_mod_deps_modrinth(id).await
-    }
-
-    #[cfg(feature = "curseforge")]
-    pub async fn get_mod_curseforge(&self, args: GetModArgs) -> Result<Mod> {
-        get_mod_curseforge(args).await
-    }
-
-    #[cfg(feature = "curseforge")]
-    pub async fn get_mod_owners_curseforge(&self, id: String) -> Result<Vec<String>> {
-        get_mod_owners_curseforge(id).await
-    }
-
-    #[cfg(feature = "curseforge")]
-    pub async fn get_mod_deps_curseforge(&self, id: String) -> Result<Vec<Mod>> {
-        get_mod_deps_curseforge(id).await
     }
 
     /// Signs out: asks the server to end the session, then deletes the local
@@ -1327,10 +1275,6 @@ impl QuadrantHost {
         self.account()
             .submit_quadrant_settings(&self.inner.config_store)
             .await
-    }
-
-    pub async fn get_news(&self) -> Result<Vec<Article>> {
-        quadrant_core::rss::get_news().await
     }
 
     pub async fn get_telemetry_info(&self) -> Result<AppInfo> {

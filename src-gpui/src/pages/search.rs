@@ -25,14 +25,15 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::{Mod, ModType, SearchCategory},
+    mc_mod::{
+        GlobalSearchModsArgs, Mod, ModType, Provider, SearchCategory, get_versions, search_mods,
+    },
     models::{LocalModpack, ModLoader},
 };
-use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
 
 use self::logic::{
-    Chip, ContentType, Filters, MergedCategory, PAGE_SIZE, Provider, Section, Sort, installed_in,
+    Chip, ContentType, Filters, MergedCategory, PAGE_SIZE, Section, Sort, installed_in,
     loader_options, merge_categories, order_results, page_count, sections,
 };
 use crate::{
@@ -43,7 +44,7 @@ use crate::{
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
-    mod_catalog::{ModKey, provider_record},
+    mod_catalog::provider_record,
     motion::{self, CardEntrance},
     pages::{
         install_location::LocationPicker,
@@ -270,8 +271,7 @@ impl SearchPage {
     fn boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move {
             // A version list that fails to load leaves only "Any version".
-            let versions = host
-                .get_versions()
+            let versions = get_versions()
                 .await
                 .map(|versions| versions.into_iter().map(|v| v.version).collect())
                 .unwrap_or_default();
@@ -500,25 +500,18 @@ impl SearchPage {
     }
 
     fn load_categories(&mut self, cx: &mut Context<Self>) {
-        let curseforge =
-            self.filters.curseforge && Provider::available().contains(&Provider::CurseForge);
+        let curseforge = self.filters.curseforge && Provider::CurseForge.is_available();
         let modrinth = self.filters.modrinth;
-        let mod_type = self.filters.content.mod_type().to_string();
+        let mod_type = self.filters.content.mod_type();
         self.categories = Loadable::Loading;
         self.facets.clear();
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            let fetch = |enabled: bool, provider: Provider| {
-                let host = host.clone();
-                let mod_type = mod_type.clone();
-                async move {
-                    if !enabled {
-                        return Vec::new();
-                    }
-                    // A provider without facets leaves the sidebar without them.
-                    host.get_categories(provider.source(), mod_type)
-                        .await
-                        .unwrap_or_default()
+        let task = Backend::global(cx).run(cx, move |_| async move {
+            let fetch = |enabled: bool, provider: Provider| async move {
+                if !enabled {
+                    return Vec::new();
                 }
+                // A provider without facets leaves the sidebar without them.
+                provider.categories(mod_type).await.unwrap_or_default()
             };
             let (curseforge, modrinth): (Vec<SearchCategory>, _) = futures::join!(
                 fetch(curseforge, Provider::CurseForge),
@@ -571,7 +564,7 @@ impl SearchPage {
             &offsets,
         );
         let sort = self.filters.sort;
-        let task = Backend::global(cx).run(cx, move |host| search_all(host, requests));
+        let task = Backend::global(cx).run(cx, move |_| search_all(requests));
         self.searching = cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -726,14 +719,10 @@ impl SearchPage {
     /// deep links do: entering as a page switch does, with no card to grow
     /// out of. A link to a file installs that file.
     pub fn open_link(&mut self, link: ModLink, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = ModKey::new(&link.source, &link.id) else {
-            return;
-        };
-        let task =
-            Backend::global(cx).run(
-                cx,
-                move |host| async move { provider_record(&host, &key).await },
-            );
+        let (source, id) = (link.source.clone(), link.id.clone());
+        let task = Backend::global(cx).run(cx, move |_| async move {
+            provider_record(source.provider()?, id).await
+        });
         cx.spawn_in(window, async move |this, cx| {
             let found = task.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
@@ -1309,7 +1298,7 @@ impl SearchPage {
                     "MR"
                 };
                 this.child(
-                    mod_ui::source_pill(label, &provider.source())
+                    mod_ui::source_pill(label, &provider.into())
                         .text_size(px(9.5))
                         .px_1p5()
                         .rounded_md(),
@@ -1725,13 +1714,13 @@ fn result_columns(panel_width: Pixels) -> usize {
 /// provider contributes an empty list so a further page still lines up;
 /// only all failing is an error.
 async fn search_all(
-    host: QuadrantHost,
-    requests: Vec<(Provider, quadrant_core::mc_mod::GlobalSearchModsArgs)>,
+    requests: Vec<(Provider, GlobalSearchModsArgs)>,
 ) -> anyhow::Result<Vec<Vec<Mod>>> {
-    let answers = futures::future::join_all(requests.into_iter().map(|(provider, args)| {
-        let host = host.clone();
-        async move { (provider, host.search_mods(args).await) }
-    }))
+    let answers = futures::future::join_all(
+        requests
+            .into_iter()
+            .map(async |(provider, args)| (provider, search_mods(args).await)),
+    )
     .await;
     let mut lists = Vec::with_capacity(answers.len());
     let mut first_error = None;
@@ -1759,7 +1748,7 @@ pub fn restore_filters(
     modrinth: Option<bool>,
 ) -> (Filters, bool) {
     let mut filters = Filters {
-        curseforge: curseforge.unwrap_or(true) && cfg!(feature = "curseforge"),
+        curseforge: curseforge.unwrap_or(true) && Provider::CurseForge.is_available(),
         modrinth: modrinth.unwrap_or(true),
         ..Filters::default()
     };
@@ -2159,18 +2148,13 @@ mod tests {
     #[test]
     #[ignore = "needs the network"]
     fn searches_modrinth() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut options =
-            quadrant_host::QuadrantHostOptions::new(temp.path().join("data"), "", "", "");
-        options.mc_folder = Some(temp.path().join("mc"));
-        let host = QuadrantHost::new(options).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let filters = Filters {
             content: ContentType::Shaders,
             ..Filters::default()
         };
         let requests = filters.requests("complementary", &[], None, &[]);
-        let lists = runtime.block_on(search_all(host, requests)).unwrap();
+        let lists = runtime.block_on(search_all(requests)).unwrap();
         let results = order_results(&lists, Sort::Relevance);
         assert!(
             results
