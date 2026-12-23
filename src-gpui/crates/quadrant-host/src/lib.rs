@@ -1611,7 +1611,8 @@ impl QuadrantHost {
 
     /// Pushes a modpack that was just changed here, if it is a synced one and
     /// `autoQuadrantSync` is on. The change is on disk by now and stands
-    /// whatever happens to the push, so a failure is only logged.
+    /// whatever happens to the push, so a failure is only logged. Only a push
+    /// the user asks for may put a modpack in the cloud that isn't there.
     ///
     /// A push carries the whole modpack. Changes made while one is running
     /// wait for it, and the next push then takes all of them.
@@ -1652,8 +1653,21 @@ impl QuadrantHost {
         let Some(modpack) = modpack else {
             return Ok(());
         };
+        let Some(modpack_id) = modpack.modpack_id.clone() else {
+            log::warn!("Skipped auto sync of {modpack_name}: it isn't linked to a cloud modpack");
+            return Ok(());
+        };
+        // The API stores a push for a modpack this account can't reach as a new
+        // one. The link stays, since it may belong to another account.
+        if self
+            .get_synced_modpacks(false, Some(modpack_id.clone()))
+            .await?
+            .is_empty()
+        {
+            log::warn!("Skipped auto sync of {modpack_name}: this account has no such modpack");
+            return Ok(());
+        }
 
-        let modpack_id = modpack.modpack_id.clone().unwrap_or_default();
         match self.sync_modpack(modpack, false).await {
             // The refresh lets the user see the newer cloud copy and choose.
             Err(error) if is_cloud_sync_conflict(&error) => {

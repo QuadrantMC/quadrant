@@ -60,6 +60,9 @@ impl Drop for ApiBase {
 struct Fixture {
     host: QuadrantHost,
     mc_folder: PathBuf,
+    /// The ids of the packs this account reaches in the cloud, or `None`
+    /// while the API is down.
+    cloud: Arc<Mutex<Option<Vec<&'static str>>>>,
     server: MockServer,
     _dir: tempfile::TempDir,
     _api: ApiBase,
@@ -92,11 +95,13 @@ impl Fixture {
         let fixture = Self {
             host,
             mc_folder,
+            cloud: Arc::new(Mutex::new(Some(vec!["modpack-7"]))),
             server,
             _dir: dir,
             _api: api,
         };
         fixture.sign_in();
+        fixture.serve_cloud();
         fixture.write_pack(&[named_mod("kept")]);
         fixture.mark_synced();
         fixture
@@ -140,6 +145,36 @@ impl Fixture {
         self.host.require_modpack(name).await.unwrap()
     }
 
+    fn serve_cloud(&self) {
+        let cloud = self.cloud.clone();
+        self.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/sync/get");
+            then.respond_with(move |request| {
+                let Some(reachable) = cloud.lock().unwrap().clone() else {
+                    return HttpMockResponse::builder().status(503).build();
+                };
+                let asked = request.query_params();
+                let packs: Vec<_> = reachable
+                    .into_iter()
+                    .filter(|id| asked.contains(&("modpack_id".to_string(), id.to_string())))
+                    .map(|id| SyncedModpack {
+                        name: PACK.to_string(),
+                        minecraft_version: "1.21.1".to_string(),
+                        mod_loader: ModLoader::Fabric,
+                        mods: "[]".to_string(),
+                        owners: Vec::new(),
+                        last_synced: SYNCED_AT,
+                        modpack_id: id.to_string(),
+                    })
+                    .collect();
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(serde_json::to_string(&packs).unwrap())
+                    .build()
+            });
+        });
+    }
+
     /// Takes pushes the way the API does, refusing one made from an older
     /// copy than the last.
     fn accept_pushes(&self) -> Pushes {
@@ -167,7 +202,7 @@ impl Fixture {
                         mods: push["mods"].as_str().unwrap().to_string(),
                         owners: Vec::new(),
                         last_synced: *stored,
-                        modpack_id: push["modpack_id"].as_str().unwrap().to_string(),
+                        modpack_id: push["modpack_id"].as_str().unwrap_or("created").to_string(),
                     };
                     received.accepted.lock().unwrap().push(push);
                     HttpMockResponse::builder()
@@ -514,6 +549,52 @@ async fn a_pack_deleted_from_the_cloud_is_not_pushed_there_again() {
     assert_eq!(pushes.count(), 0);
     let pack = fixture.pack(PACK).await;
     assert_eq!((pack.last_synced, pack.modpack_id), (0, None));
+}
+
+/// The API stores a push for a modpack this account can't reach as a new one.
+/// That is what it gets once the pack was deleted on another machine, the
+/// user was removed from it, or another account signed in here.
+#[tokio::test]
+async fn an_automatic_push_never_creates_a_cloud_pack() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    let link = || async {
+        let pack = fixture.pack(PACK).await;
+        (pack.last_synced, pack.modpack_id)
+    };
+    let linked = (SYNCED_AT * 1000, Some("modpack-7".to_string()));
+
+    *fixture.cloud.lock().unwrap() = Some(vec!["someone-elses"]);
+    fixture.install_file("out-of-reach", ModType::Mod).await;
+    assert_eq!((pushes.count(), link().await), (0, linked.clone()));
+
+    *fixture.cloud.lock().unwrap() = None;
+    fixture.install_file("offline", ModType::Mod).await;
+    assert_eq!((pushes.count(), link().await), (0, linked));
+
+    // Back in reach, so the link still works.
+    *fixture.cloud.lock().unwrap() = Some(vec!["modpack-7"]);
+    fixture.install_file("back", ModType::Mod).await;
+    assert_eq!(
+        pushes.last_mods(),
+        ["back", "kept", "offline", "out-of-reach"]
+    );
+}
+
+/// A modpack synced by an old version has no cloud id, and the API would match
+/// it by name or store it as a new one.
+#[tokio::test]
+async fn a_synced_pack_without_a_cloud_id_is_only_pushed_by_hand() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    fixture
+        .host
+        .persist_sync_metadata(PACK, SYNCED_AT as u64, None)
+        .unwrap();
+
+    fixture.install_file("later", ModType::Mod).await;
+
+    assert_eq!(pushes.count(), 0);
 }
 
 /// The change is on disk by then, so reporting it as failed would be wrong.
