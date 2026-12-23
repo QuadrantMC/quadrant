@@ -15,6 +15,7 @@ mod settings;
 
 pub use account::AccountPage;
 pub use current_modpack::CurrentModpackPage;
+pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 pub use modpacks::ModpacksPage;
 pub use search::SearchPage;
@@ -109,7 +110,8 @@ impl Page {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
-            Self::Search(_) | Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
+            Self::Search(page) => page.update(cx, |page, _| page.hidden()),
+            Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }
 }

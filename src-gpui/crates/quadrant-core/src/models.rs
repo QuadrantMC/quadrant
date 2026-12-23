@@ -40,7 +40,7 @@ pub enum ModSource {
 }
 
 /// Persisted representation of an installed mod entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledMod {
     /// Human-readable mod name.
@@ -292,7 +292,7 @@ pub struct InstalledModpack {
 }
 
 /// Local modpack model enriched with frontend-oriented state.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalModpack {
     /// Human-readable modpack name.

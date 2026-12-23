@@ -15,10 +15,13 @@ mod events;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
 mod i18n;
+mod installs;
 mod loadable;
+mod local_packs;
 mod mod_catalog;
 mod motion;
 mod notifications;
+mod ops;
 mod pages;
 mod platform;
 mod prefs;

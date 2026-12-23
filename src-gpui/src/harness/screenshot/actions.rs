@@ -1,7 +1,7 @@
 //! What only the pictures do to the window. It is hidden, so nothing draws it
 //! but the frames asked for here.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -14,6 +14,7 @@ use quadrant_core::models::LocalModpack;
 use super::{Stage, WINDOW, samples};
 use crate::{
     harness::stage::{move_pointer, scroll},
+    local_packs::LocalPacks,
     motion,
     pages::{AccountPage, CurrentModpackPage, InstalledContentPage, ModpacksPage, Page},
     route::Route,
@@ -58,10 +59,10 @@ impl Stage {
     pub fn on_modpack(
         &self,
         name: &str,
-        f: impl FnOnce(&mut ModpacksPage, LocalModpack, &mut Window, &mut Context<ModpacksPage>),
+        f: impl FnOnce(&mut ModpacksPage, Arc<LocalModpack>, &mut Window, &mut Context<ModpacksPage>),
     ) -> Result<()> {
         self.modpacks(|page, window, cx| {
-            let modpack = page.modpack(name);
+            let modpack = LocalPacks::global(cx).read(cx).named(name).cloned();
             let modpack = modpack.with_context(|| format!("{name} is not listed"))?;
             f(page, modpack, window, cx);
             Ok(())

@@ -1,8 +1,6 @@
 //! What the desktop app's notifications (`Notifications.tsx`) list of the
 //! signed-in account and the Quadrant blog. [`panel`] shows it.
 
-use std::collections::HashMap;
-
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{
     account::{
@@ -20,6 +18,7 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     i18n::describe,
     loadable::Loadable,
+    ops,
     session::Session,
 };
 
@@ -54,13 +53,26 @@ enum Op {
 }
 
 impl Op {
-    fn target(&self) -> &str {
+    fn notification(&self) -> &str {
         match self {
             Op::Read { notification_id }
             | Op::Answer {
                 notification_id, ..
             } => notification_id,
         }
+    }
+}
+
+impl ops::Op for Op {
+    type Done = ();
+
+    fn waits_for(&self, running: &Self) -> bool {
+        self.notification() == running.notification()
+    }
+
+    /// An invite's two answers have a button each.
+    fn same(&self, running: &Self) -> bool {
+        self == running
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
@@ -76,6 +88,13 @@ impl Op {
             }
         }
     }
+
+    /// The panel it was started from tells the user.
+    fn ended(&self, result: &Result<(), SharedString>, _: &mut App) {
+        if let Err(error) = result {
+            log::error!("Notification action failed: {error}");
+        }
+    }
 }
 
 /// One for the app, so what it holds outlives the window.
@@ -86,10 +105,6 @@ pub struct Notifications {
     show_updates: bool,
     /// The newest read of the config; replacing it drops an older answer.
     reading: Task<()>,
-    /// Why the last op failed.
-    error: Option<SharedString>,
-    /// Ops in flight, by the notification they change.
-    running: HashMap<String, Op>,
     session: Entity<Session>,
 }
 
@@ -146,8 +161,6 @@ impl Notifications {
             news: Vec::new(),
             show_updates: true,
             reading: Task::ready(()),
-            error: None,
-            running: HashMap::new(),
             session,
         };
         this.read_config(cx);
@@ -200,29 +213,6 @@ impl Notifications {
     #[cfg(test)]
     pub fn shows_updates(&self) -> bool {
         self.show_updates
-    }
-
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        let target = op.target().to_string();
-        if self.running.contains_key(&target) {
-            return;
-        }
-        self.error = None;
-        self.running.insert(target.clone(), op.clone());
-        let task = Backend::global(cx).run(cx, move |host| op.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running.remove(&target);
-                if let Err(error) = result {
-                    log::error!("Notification action failed: {error:#}");
-                    this.error = Some(describe(error));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Shows fixed contents, for screenshots: no host is asked.

@@ -1,7 +1,7 @@
 //! The install page for one mod, after `ModInstallPage` in the desktop app:
 //! its details and dependencies, and where to install it.
 
-use std::{rc::Rc, time::Instant};
+use std::{rc::Rc, sync::Arc, time::Instant};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FontWeight,
@@ -16,7 +16,6 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
-    events::{HostEvent, ModStage},
     install_target::{InstallChoices, install_target},
     mc_mod::{MinecraftVersion, Mod, ModType, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
@@ -27,10 +26,12 @@ use quadrant_host::QuadrantHost;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::HostEvents,
     i18n::{compact_count, describe, t, t_with},
+    installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
+    local_packs::LocalPacks,
     motion::{self, CardEntrance, HeroFrame},
+    ops::{Ended, InFlight, opener},
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
@@ -41,62 +42,9 @@ use crate::{
     },
     prefs::Prefs,
     remote_images,
-    snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Choice},
 };
-
-/// One install of one mod, the only change the install and search pages
-/// make.
-#[derive(Clone, Debug, PartialEq)]
-pub struct InstallRequest {
-    pub id: String,
-    pub source: ModSource,
-    pub mod_type: ModType,
-    pub version: String,
-    pub loader: ModLoader,
-    /// The modpack a mod goes into. A pack follows it to wherever it is
-    /// applied, or without one goes to the Minecraft folder.
-    pub modpack: Option<String>,
-    /// A content location a pack goes to instead, from the "Install to"
-    /// picker. Never set for a mod.
-    pub content_location: Option<String>,
-    /// A specific file, from a link, instead of the newest for the version
-    /// and loader.
-    pub file_id: Option<String>,
-}
-
-impl InstallRequest {
-    /// A one-click install from a search result into `target`, as the
-    /// desktop app's card does when the result is auto-installable. A pack
-    /// goes to `location` when the user picked one.
-    pub fn into_target(item: &Mod, target: &LocalModpack, location: Option<String>) -> Self {
-        Self {
-            id: item.id.clone(),
-            source: item.source.clone(),
-            mod_type: item.mod_type,
-            version: target.version.clone(),
-            loader: target.mod_loader,
-            modpack: Some(target.name.clone()),
-            content_location: location.filter(|_| is_pack(item.mod_type)),
-            file_id: None,
-        }
-    }
-
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
-        host.install_mod(
-            self.id,
-            self.version,
-            self.loader,
-            self.source,
-            self.modpack,
-            self.mod_type,
-            self.file_id,
-            self.content_location,
-        )
-        .await
-    }
-}
 
 /// The choices saved by the last install or search.
 fn last_used(host: &QuadrantHost) -> InstallChoices {
@@ -156,21 +104,12 @@ pub enum InstallViewEvent {
     Close,
     /// Open the install page of a dependency, from its card's bounds.
     Open(Box<Mod>, Bounds<Pixels>),
-    /// An install finished; the opener refreshes what it shows.
-    Installed,
-    /// The install ended, with or without an error. An opener that kept the
-    /// page alive for it lets go.
-    Finished,
 }
 
-struct Setup {
-    modpacks: Vec<LocalModpack>,
-}
-
-/// What the pickers offer.
+/// What the pickers offer beside the modpacks.
 struct Choices {
-    versions: Vec<String>,
-    modpacks: Vec<LocalModpack>,
+    /// `None` when the list couldn't be read.
+    versions: Option<Vec<String>>,
     saved: InstallChoices,
     locations: Vec<ContentLocation>,
 }
@@ -180,36 +119,23 @@ impl Choices {
         host: &QuadrantHost,
         mod_type: ModType,
         versions: impl Future<Output = anyhow::Result<Vec<MinecraftVersion>>>,
-    ) -> anyhow::Result<Self> {
-        let (versions, modpacks, locations) = futures::join!(
-            versions,
-            host.get_modpacks(false),
-            install_location::list_for(host, mod_type),
-        );
-        let modpacks = modpacks?;
-        let saved = last_used(host);
-        let versions = match versions {
-            Ok(versions) => versions
-                .into_iter()
-                .map(|version| version.version)
-                .collect(),
-            Err(error) => {
-                log::warn!("Couldn't list the Minecraft versions: {error:#}");
-                known_versions(&modpacks, &saved)
-            }
-        };
-        Ok(Self {
-            versions,
-            modpacks,
-            saved,
+    ) -> Self {
+        let (versions, locations) =
+            futures::join!(versions, install_location::list_for(host, mod_type));
+        let versions = versions
+            .map(|versions| versions.into_iter().map(|each| each.version).collect())
+            .inspect_err(|error| log::warn!("Couldn't list the Minecraft versions: {error:#}"));
+        Self {
+            versions: versions.ok(),
+            saved: last_used(host),
             locations,
-        })
+        }
     }
 }
 
 /// The versions the user already works with, to offer while the full list
 /// can't be read: the last one picked, the applied modpack's, the others'.
-fn known_versions(modpacks: &[LocalModpack], saved: &InstallChoices) -> Vec<String> {
+fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
     let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
     let mut versions = Vec::new();
@@ -245,7 +171,11 @@ pub struct ModInstallView {
     /// The file a link named. The page then installs it and doesn't ask for
     /// a version or loader, as `ModInstallPage`'s `fileId` does.
     file_id: Option<String>,
-    setup: Loadable<Setup>,
+    packs: Entity<LocalPacks>,
+    /// What the pickers offer, once read, while the modpacks aren't yet.
+    choices: Option<Choices>,
+    /// Whether the pickers are filled, or why they can't be.
+    pickers: Loadable<()>,
     details: Loadable<Details>,
     version: Entity<PickVersion>,
     loader: Entity<PickLoader>,
@@ -253,9 +183,9 @@ pub struct ModInstallView {
     /// The location the opener picked, while it is still listed.
     opener_location: Option<String>,
     install_to: Entity<LocationPicker>,
-    running: Option<InstallRequest>,
-    download_progress: i32,
-    install_progress: i32,
+    installs: Entity<Installs>,
+    /// How far the last install seen here came, which stays up after it.
+    progress: Progress,
     /// Its own, so each install page starts at the top.
     scroll: ScrollHandle,
     /// The page growing out of the card that opened it, or shrinking back.
@@ -326,7 +256,19 @@ impl ModInstallView {
             cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
         let modpack: Entity<PickVersion> = cx.new(|cx| SelectState::new(empty(), None, window, cx));
         let install_to = cx.new(|cx| LocationPicker::new(window, cx));
+        let packs = LocalPacks::global(cx);
+        let installs = Installs::global(cx);
+        let ops = InFlight::<ModOp>::global(cx);
         let subscriptions = vec![
+            cx.observe(&installs, |this, _, cx| {
+                this.follow_install(cx);
+                cx.notify();
+            }),
+            cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, _| {
+                if ended.op.downloads() && ended.op.id() == this.item.id && ended.result.is_ok() {
+                    this.progress = Progress::FULL;
+                }
+            }),
             cx.subscribe(&version, |_, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(version)) = event else {
                     return;
@@ -343,33 +285,26 @@ impl ModInstallView {
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
-            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
-                if let HostEvent::ModProgress(install) = event
-                    && install.mod_id == this.item.id
-                {
-                    let percent = install.progress.percent().into();
-                    match install.stage {
-                        ModStage::Download => this.download_progress = percent,
-                        ModStage::Install => this.install_progress = percent,
-                    }
-                    cx.notify();
-                }
+            cx.observe_in(&packs, window, |this, _, window, cx| {
+                this.offer(window, cx);
+                cx.notify();
             }),
         ];
         let mut view = Self {
             item,
             explicit_target,
             file_id,
-            setup: Loadable::Loading,
+            packs,
+            choices: None,
+            pickers: Loadable::Loading,
             details: Loadable::Loading,
             version,
             loader,
             modpack,
             opener_location,
             install_to,
-            running: None,
-            download_progress: 0,
-            install_progress: 0,
+            installs,
+            progress: Progress::default(),
             scroll: ScrollHandle::new(),
             hero: origin.map(|origin| Hero {
                 origin,
@@ -379,7 +314,8 @@ impl ModInstallView {
             card_frame: None,
             _subscriptions: subscriptions,
         };
-        view.load_setup(window, cx);
+        view.follow_install(cx);
+        view.load_choices(window, cx);
         view.load_details(cx);
         view
     }
@@ -427,44 +363,81 @@ impl ModInstallView {
         }
     }
 
-    fn load_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_install(&mut self, cx: &App) {
+        if let Some(progress) = self.installs.read(cx).download(&self.item.id, cx) {
+            self.progress = progress;
+        }
+    }
+
+    /// Whether the mod is being installed or updated, from here or elsewhere.
+    pub fn installing(&self, cx: &App) -> bool {
+        let installs = self.installs.read(cx);
+        installs.download(&self.item.id, cx).is_some()
+    }
+
+    fn load_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.item.mod_type;
         let task = Backend::global(cx).run(cx, move |host| async move {
-            Choices::read(&host, mod_type, get_versions()).await
+            Ok(Choices::read(&host, mod_type, get_versions()).await)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.show_choices(result, window, cx);
+                match result {
+                    Ok(choices) => this.choices = Some(choices),
+                    Err(error) => this.pickers = Loadable::Failed(describe(error)),
+                }
+                this.offer(window, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn show_choices(
-        &mut self,
-        choices: anyhow::Result<Choices>,
+    /// Fills the pickers once everything they offer is read. After that only
+    /// the modpacks to pick from follow a change, not what is picked.
+    fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let modpacks = match self.packs.read(cx).packs() {
+            Loadable::Ready(modpacks) => modpacks.clone(),
+            Loadable::Failed(error) if self.choices.is_some() => {
+                self.pickers = Loadable::Failed(error.clone());
+                return;
+            }
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => return,
+        };
+        if let Some(choices) = self.choices.take() {
+            let versions = choices
+                .versions
+                .unwrap_or_else(|| known_versions(&modpacks, &choices.saved));
+            self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
+            self.fill_locations(choices.locations, &modpacks, window, cx);
+            self.pickers = Loadable::Ready(());
+        } else if matches!(self.pickers, Loadable::Ready(())) {
+            self.offer_modpacks(&modpacks, window, cx);
+        }
+    }
+
+    /// Lists `modpacks` in their picker, which keeps the picked one while it
+    /// is among them.
+    fn offer_modpacks(
+        &self,
+        modpacks: &[Arc<LocalModpack>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.setup = Loadable::from_result(choices.map(|choices| {
-            let Choices {
-                versions,
-                modpacks,
-                saved,
-                locations,
-            } = choices;
-            self.fill_pickers(&versions, &modpacks, &saved, window, cx);
-            self.fill_locations(locations, &modpacks, window, cx);
-            Setup { modpacks }
-        }));
+        self.modpack.update(cx, |select, cx| {
+            let choices: Vec<_> = modpacks
+                .iter()
+                .map(|modpack| Choice::new(pack_label(modpack), modpack.name.clone()))
+                .collect();
+            select.set_items(SearchableVec::new(choices), window, cx);
+        });
     }
 
     fn fill_pickers(
         &self,
         versions: &[String],
-        modpacks: &[LocalModpack],
+        modpacks: &[Arc<LocalModpack>],
         saved: &InstallChoices,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -473,7 +446,13 @@ impl ModInstallView {
             modpack: self.explicit_target.clone(),
             ..InstallChoices::default()
         };
-        let targets = install_target(self.item.mod_type, modpacks, versions, &asked, saved);
+        let targets = install_target(
+            self.item.mod_type,
+            modpacks.iter().map(Arc::as_ref),
+            versions,
+            &asked,
+            saved,
+        );
         let mut version_choices: Vec<_> = versions
             .iter()
             .map(|version| Choice::new(version.clone(), version.clone()))
@@ -500,16 +479,11 @@ impl ModInstallView {
             select.set_items(SearchableVec::new(choices), window, cx);
             select.set_selected_value(&targets.loader, window, cx);
         });
-        self.modpack.update(cx, |select, cx| {
-            let choices: Vec<_> = modpacks
-                .iter()
-                .map(|modpack| Choice::new(pack_label(modpack), modpack.name.clone()))
-                .collect();
-            select.set_items(SearchableVec::new(choices), window, cx);
-            if let Some(name) = &targets.modpack {
-                select.set_selected_value(name, window, cx);
-            }
-        });
+        self.offer_modpacks(modpacks, window, cx);
+        if let Some(name) = &targets.modpack {
+            self.modpack
+                .update(cx, |select, cx| select.set_selected_value(name, window, cx));
+        }
     }
 
     /// Offers the content locations a pack can go to. Following the target
@@ -517,7 +491,7 @@ impl ModInstallView {
     fn fill_locations(
         &self,
         locations: Vec<ContentLocation>,
-        modpacks: &[LocalModpack],
+        modpacks: &[Arc<LocalModpack>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -549,10 +523,7 @@ impl ModInstallView {
         let SelectEvent::Confirm(Some(name)) = event else {
             return;
         };
-        let Loadable::Ready(setup) = &self.setup else {
-            return;
-        };
-        let Some(modpack) = setup.modpacks.iter().find(|modpack| &modpack.name == name) else {
+        let Some(modpack) = self.packs.read(cx).named(name).cloned() else {
             return;
         };
         self.version.update(cx, |select, cx| {
@@ -561,7 +532,7 @@ impl ModInstallView {
         self.loader.update(cx, |select, cx| {
             select.set_selected_value(&modpack.mod_loader, window, cx)
         });
-        remember(cx, LastUsed::Pack(modpack));
+        remember(cx, LastUsed::Pack(&modpack));
         cx.notify();
     }
 
@@ -589,19 +560,28 @@ impl ModInstallView {
         .detach();
     }
 
-    fn selected_modpack(&self, cx: &App) -> Option<&LocalModpack> {
-        let Loadable::Ready(setup) = &self.setup else {
-            return None;
-        };
+    fn selected_modpack(&self, cx: &App) -> Option<Arc<LocalModpack>> {
         let name = self.modpack.read(cx).selected_value()?;
-        setup.modpacks.iter().find(|modpack| &modpack.name == name)
+        self.packs.read(cx).named(name).cloned()
+    }
+
+    /// How a dependency's card is drawn.
+    fn dependency_status(&self, dep: &Mod, cx: &App) -> CardStatus {
+        let modpack = self.selected_modpack(cx);
+        let modpack = modpack.as_deref();
+        let into = modpack.map(|modpack| modpack.name.as_str());
+        CardStatus {
+            installed: installed_in(dep, modpack).is_some(),
+            running: self.installs.read(cx).running(&dep.id, into, cx),
+            ..CardStatus::default()
+        }
     }
 
     /// The install the form describes, or `None` while it can't be made:
     /// still loading, no version where one is picked, or a mod without a
     /// modpack.
     fn request(&self, cx: &App) -> Option<InstallRequest> {
-        if !matches!(self.setup, Loadable::Ready(_)) {
+        if !matches!(self.pickers, Loadable::Ready(())) {
             return None;
         }
         let version = self
@@ -639,60 +619,16 @@ impl ModInstallView {
         })
     }
 
+    /// Whether the install can be pressed.
+    #[cfg(test)]
+    pub fn ready(&self, cx: &App) -> bool {
+        self.request(cx).is_some()
+    }
+
     pub fn install(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
+        if let Some(request) = self.request(cx) {
+            InFlight::start(ModOp::Install(request), cx);
         }
-        let Some(request) = self.request(cx) else {
-            return;
-        };
-        self.running = Some(request.clone());
-        self.download_progress = 0;
-        self.install_progress = 0;
-        let task = Backend::global(cx).run(cx, move |host| request.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = None;
-                match result {
-                    Ok(()) => {
-                        snackbar::show(cx, SnackbarKind::Success, t("downloadSuccess"));
-                        cx.emit(InstallViewEvent::Installed);
-                        this.reload_modpacks(cx);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                cx.emit(InstallViewEvent::Finished);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Whether an install is running. The opener keeps a closed page alive
-    /// until it ends, so its result is still reported.
-    pub fn installing(&self) -> bool {
-        self.running.is_some()
-    }
-
-    /// Refreshes the "already installed" note after an install without
-    /// touching the pickers.
-    fn reload_modpacks(&mut self, cx: &mut Context<Self>) {
-        let task =
-            Backend::global(cx).run(cx, |host| async move { host.get_modpacks(false).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(modpacks) = task.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if let Loadable::Ready(setup) = &mut this.setup {
-                    setup.modpacks = modpacks;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The details panel; without its background while `revealed`, when
@@ -844,7 +780,6 @@ impl ModInstallView {
         if deps.is_empty() {
             return None;
         }
-        let selected = self.selected_modpack(cx).cloned();
         let on_press: OnCardPress<Self> = Rc::new(|_, press, item, origin, _, cx| match press {
             CardPress::Primary(_) | CardPress::Open => {
                 cx.emit(InstallViewEvent::Open(Box::new(item.clone()), origin))
@@ -855,10 +790,7 @@ impl ModInstallView {
             .iter()
             .enumerate()
             .map(|(index, dep)| {
-                let status = CardStatus {
-                    installed: installed_in(dep, selected.as_ref()).is_some(),
-                    ..CardStatus::default()
-                };
+                let status = self.dependency_status(dep, cx);
                 motion::card_at(
                     mod_card(index, dep, status, None, on_press.clone(), cx),
                     self.card_frame,
@@ -904,11 +836,12 @@ impl ModInstallView {
         let is_mod = item.mod_type == ModType::Mod;
         let picks_targets = self.file_id.is_none();
         let selected = self.selected_modpack(cx);
-        let installed = installed_in(item, selected);
+        let installed = installed_in(item, selected.as_deref());
         let reinstall = installed.is_some();
         let modpack_name = selected.map(|modpack| modpack.name.clone());
-        let can_install = self.running.is_none() && self.request(cx).is_some();
-        let showing_progress = self.running.is_some() || self.download_progress > 0;
+        let installing = self.installing(cx);
+        let can_install = !installing && self.request(cx).is_some();
+        let showing_progress = installing || self.progress.download > 0;
         let note = installed.map(|installed_from| {
             let modpack = modpack_name.clone().unwrap_or_default();
             if installed_from == item.source {
@@ -935,7 +868,7 @@ impl ModInstallView {
                 )
                 .child(control)
         };
-        let body = match &self.setup {
+        let body = match &self.pickers {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_4()
                 .justify_center()
@@ -980,8 +913,8 @@ impl ModInstallView {
                 this.child(
                     v_flex()
                         .gap_1p5()
-                        .child(widgets::progress_bar(self.download_progress))
-                        .child(widgets::progress_bar(self.install_progress)),
+                        .child(widgets::progress_bar(self.progress.download))
+                        .child(widgets::progress_bar(self.progress.install)),
                 )
             })
             .child(
@@ -989,19 +922,24 @@ impl ModInstallView {
                     .mt_1()
                     .flex_wrap()
                     .gap_2()
-                    .child(
-                        widgets::wide_button(
+                    .child({
+                        let id = item.id.clone();
+                        let button = widgets::wide_button(
                             "install",
                             install_tone,
                             t(if reinstall { "reinstall" } else { "download" }),
                             MdIcon::Download,
                             cx,
+                        );
+                        opener(
+                            button,
+                            move |op: &ModOp| op.downloads() && op.id() == id,
+                            |this: &mut Self, _, cx| this.install(cx),
+                            cx,
                         )
                         .flex_1()
-                        .loading(self.running.is_some())
                         .disabled(!can_install)
-                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
-                    )
+                    })
                     .child({
                         let url = item.url.clone();
                         widgets::wide_button(
@@ -1125,16 +1063,26 @@ impl Render for ModInstallView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::search::logic::tests::{modpack, result};
+    use crate::installs::Running;
+    use crate::{
+        pages::search::logic::tests::{modpack, result},
+        test_app,
+    };
+    use quadrant_core::models::InstalledMod;
+
+    /// [`modpack`]s as the store hands them out.
+    fn packs<const N: usize>(modpacks: [LocalModpack; N]) -> Vec<Arc<LocalModpack>> {
+        modpacks.map(Arc::new).to_vec()
+    }
 
     #[test]
     fn the_versions_in_use_stand_in_for_the_full_list() {
-        let mut packs = [
+        let mut packs = packs([
             modpack("Alpha", "1.21.1", ModLoader::Fabric),
             modpack("Beta", "1.20.1", ModLoader::Forge),
             modpack("Gamma", "1.21.1", ModLoader::Fabric),
-        ];
-        packs[1].is_applied = true;
+        ]);
+        Arc::make_mut(&mut packs[1]).is_applied = true;
         let mut saved = InstallChoices::default();
         assert_eq!(known_versions(&packs, &saved), ["1.20.1", "1.21.1"]);
         saved.version = Some("1.19.4".into());
@@ -1186,13 +1134,17 @@ mod tests {
         for mod_type in [ModType::ShaderPack, ModType::Mod] {
             let mut item = result("Sodium", ModSource::Online, 0, "");
             item.mod_type = mod_type;
-            let (view, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
+            let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
                 ModInstallView::new(item, None, None, None, None, window, cx)
             });
             let offline = async { Err(anyhow::anyhow!("offline")) };
             let choices = runtime.block_on(Choices::read(&host, mod_type, offline));
+            test_app::wait_for(&mut cx, "the modpacks", |cx| {
+                view.read_with(cx, |view, cx| view.packs.read(cx).named("Beta").is_some())
+            });
             view.update_in(&mut cx, |view, window, cx| {
-                view.show_choices(choices, window, cx);
+                view.choices = Some(choices);
+                view.offer(window, cx);
                 assert!(view.request(cx).is_some(), "a version is offered");
                 if mod_type != ModType::Mod {
                     return;
@@ -1208,6 +1160,51 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[gpui::test]
+    fn a_dependencys_card_follows_its_install(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let iris = result("Iris", ModSource::Online, 0, "");
+        let sodium = result("Sodium", ModSource::Online, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(iris, None, None, None, None, window, cx)
+        });
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime
+            .block_on(host.create_modpack("Alpha".into(), "1.21.1".into(), ModLoader::Fabric))
+            .unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+        test_app::wait_for(&mut cx, "the pickers", |cx| {
+            view.read_with(cx, |view, cx| view.ready(cx))
+        });
+        let status = |view: &ModInstallView, cx: &App| view.dependency_status(&sodium, cx);
+        view.update(&mut cx, |view, cx| {
+            assert!(!status(view, cx).installed);
+            let install =
+                InstallRequest::into_target(&sodium, &view.selected_modpack(cx).unwrap(), None);
+            InFlight::start(ModOp::Install(install), cx);
+            let shown = status(view, cx).running;
+            assert_eq!(shown, Some(Running::Download(Progress::default())));
+        });
+        let jar = "https://example.com/sodium.jar".to_string();
+        let entry = InstalledMod::minimal(sodium.id.clone(), ModSource::Online, jar);
+        runtime
+            .block_on(host.register_mod(entry, "Alpha".into()))
+            .unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+        test_app::wait_for(&mut cx, "the dependency's new state", |cx| {
+            view.read_with(cx, |view, cx| status(view, cx).installed)
+        });
+        cx.update(|_, cx| {
+            let beta = modpack("Beta", "1.21.1", ModLoader::Fabric);
+            LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![beta]), cx));
+        });
+        let picked = view.read_with(&cx, |view, cx| {
+            view.modpack.read(cx).selected_value().cloned()
+        });
+        assert_eq!(picked, None, "it was deleted");
     }
 
     #[test]

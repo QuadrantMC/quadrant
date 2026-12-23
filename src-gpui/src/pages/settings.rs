@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
@@ -23,7 +23,9 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
+    local_packs::LocalPacks,
     notifications,
+    ops::{self, Ended, InFlight},
     pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
@@ -113,7 +115,7 @@ impl Settings {
     }
 }
 
-/// A change to the settings. Changes to different settings run side by side.
+/// A change to the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Set(Toggle, bool),
@@ -132,8 +134,17 @@ impl Op {
             Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
         }
     }
+}
 
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+impl ops::Op for Op {
+    type Done = ();
+
+    /// Changes to different settings run side by side.
+    fn waits_for(&self, running: &Self) -> bool {
+        self.key() == running.key()
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Set(toggle, on) => {
                 host.change_settings(|values| toggle.setting().write(values, on))?;
@@ -161,14 +172,27 @@ impl Op {
             }
         }
     }
+
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        if let Err(error) = result {
+            snackbar::show(cx, SnackbarKind::Error, error.clone());
+        }
+        // Some settings change more than this page.
+        Prefs::reload(cx);
+        notifications::reload(cx);
+        if let Op::MinecraftFolder(_) = self {
+            LocalPacks::changed(cx);
+        }
+    }
 }
 
 pub struct SettingsPage {
     settings: Loadable<Settings>,
     /// Counts the reads of the settings, so only the newest one's answer shows.
     reads: usize,
-    running: Vec<Op>,
-    /// The last change asked for to each setting that `running` still changes.
+    ops: Entity<InFlight<Op>>,
+    /// The last change asked for to each setting that a running op still
+    /// changes.
     waiting: Vec<Op>,
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
@@ -206,6 +230,15 @@ impl SettingsPage {
             |this, _, _: &SettingsChanged, cx| this.reload(false, cx),
         )
         .detach();
+        let ops = InFlight::follow(cx);
+        cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Op>, cx| {
+            let key = ended.op.key();
+            if let Some(place) = this.waiting.iter().position(|op| op.key() == key) {
+                InFlight::start(this.waiting.remove(place), cx);
+            }
+            this.reload(false, cx);
+        })
+        .detach();
         // Settings sync and the zoom shortcuts change these too.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             let locale = Prefs::global(cx).locale;
@@ -240,7 +273,7 @@ impl SettingsPage {
         let mut page = Self {
             settings: Loadable::Idle,
             reads: 0,
-            running: Vec::new(),
+            ops,
             waiting: Vec::new(),
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
             language,
@@ -279,7 +312,7 @@ impl SettingsPage {
                     this.settings = Loadable::from_result(result);
                     // The config may not have these yet.
                     if let Loadable::Ready(settings) = &mut this.settings {
-                        for op in this.running.iter().chain(&this.waiting) {
+                        for op in this.ops.read(cx).iter().chain(&this.waiting) {
                             settings.show(op);
                         }
                     }
@@ -322,33 +355,12 @@ impl SettingsPage {
         }
         cx.notify();
         self.waiting.retain(|waiting| waiting.key() != op.key());
-        if let Some(running) = self.running.iter().find(|each| each.key() == op.key()) {
-            if *running != op {
-                self.waiting.push(op);
-            }
-            return;
+        let ops = self.ops.read(cx);
+        if !ops.waits(&op) {
+            InFlight::start(op, cx);
+        } else if !ops.any(|running| *running == op) {
+            self.waiting.push(op);
         }
-        self.running.push(op.clone());
-        let key = op.key();
-        let task = Backend::global(cx).run(cx, move |host| op.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running.retain(|running| running.key() != key);
-                if let Err(error) = result {
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
-                }
-                if let Some(place) = this.waiting.iter().position(|op| op.key() == key) {
-                    let next = this.waiting.remove(place);
-                    this.run(next, cx);
-                }
-                // Some settings change more than this page.
-                Prefs::reload(cx);
-                notifications::reload(cx);
-                this.reload(false, cx);
-            });
-        })
-        .detach();
     }
 
     /// Asks for a folder, then runs the op `pick` makes of it.
@@ -883,7 +895,7 @@ mod tests {
             let config = std::fs::read_to_string(dir.join("data/config.json")).unwrap();
             let config: Value = serde_json::from_str(&config).unwrap();
             expected.iter().all(|(key, value)| &config[*key] == value)
-                && page.read_with(cx, |page, _| page.running.is_empty())
+                && page.read_with(cx, |page, cx| !page.ops.read(cx).any(|_| true))
         });
     }
 
@@ -904,6 +916,27 @@ mod tests {
             ("prismLauncherFolder", folder.to_string_lossy().into()),
         ];
         wait_until_saved(&page, dir.path(), &expected, &mut cx);
+    }
+
+    #[gpui::test]
+    fn another_minecraft_folder_brings_its_own_modpacks(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let elsewhere = dir.path().join("elsewhere");
+        let pack = elsewhere.join("modpacks/Alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        let manifest = r#"{"name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#;
+        std::fs::write(pack.join("modConfig.json"), manifest).unwrap();
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        crate::test_app::wait_for(&mut cx, "this folder's modpacks", |cx| {
+            packs.read_with(cx, |packs, _| matches!(packs.packs(), Loadable::Ready(_)))
+        });
+        page.update(&mut cx, |page, cx| {
+            page.run(Op::MinecraftFolder(Some(elsewhere)), cx)
+        });
+        crate::test_app::wait_for(&mut cx, "the other folder's modpacks", |cx| {
+            packs.read_with(cx, |packs, _| packs.named("Alpha").is_some())
+        });
     }
 
     #[gpui::test]
@@ -985,7 +1018,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let host = sandbox_host(temp.path());
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let run = |op: Op| runtime.block_on(op.perform(host.clone()));
+        let run = |op: Op| runtime.block_on(ops::Op::perform(op, host.clone()));
         let read = || Settings::read(&host).unwrap();
 
         let before = read();

@@ -3,152 +3,77 @@
 
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div,
+    Subscription, Window, div,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
-use quadrant_core::models::LocalModpack;
 
 use crate::{
-    backend::Backend,
-    loadable::{Loadable, Reload},
-    pages::{
-        mod_ui::waiting,
-        modpack_view::{ModpackView, ModpackViewEvent},
-        modpacks::{digest, watch},
-    },
+    loadable::Loadable,
+    local_packs::{LocalPacks, Watch},
+    pages::{mod_ui::waiting, modpack_view::ModpackView},
     widgets,
 };
 
 pub struct CurrentModpackPage {
-    /// `Ready(None)` when no modpack is applied.
-    modpack: Loadable<Option<LocalModpack>>,
+    packs: Entity<LocalPacks>,
     /// The applied modpack's view, kept while the same pack stays applied.
-    view: Option<(Entity<ModpackView>, Subscription)>,
-    /// Views of packs shown before whose changes are still running: kept
-    /// alive so their result is shown.
-    finishing: Vec<(Entity<ModpackView>, Subscription)>,
-    /// The digest of the pack `modpack` holds, to tell a fresh answer
-    /// that changes nothing.
-    listed: Option<u64>,
-    /// The newest listing; replacing it drops a stale answer.
-    loading: Reload,
-    /// The watch on the Minecraft folder and its modpacks, while shown, as
-    /// the desktop app watches the `mods` folder.
-    folders: Option<Task<()>>,
+    view: Option<Entity<ModpackView>>,
+    /// Held while the page is shown.
+    watch: Option<Watch>,
+    _packs_changed: Subscription,
 }
 
 impl CurrentModpackPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let packs = LocalPacks::global(cx);
+        let packs_changed = cx.observe(&packs, |this: &mut Self, _, cx| this.show_applied(cx));
         let mut page = Self {
-            modpack: Loadable::Loading,
+            packs,
             view: None,
-            finishing: Vec::new(),
-            listed: None,
-            loading: Reload::default(),
-            folders: None,
+            watch: Some(LocalPacks::watch(cx)),
+            _packs_changed: packs_changed,
         };
-        page.refresh(cx);
-        page.folders = Some(watch::folders(cx, Self::folder_changed));
+        page.show_applied(cx);
         page
     }
 
-    /// Re-reads the applied modpack, redrawing only when it changed.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move {
-            let modpacks = host.get_modpacks(false).await?;
-            let applied = modpacks.into_iter().find(|modpack| modpack.is_applied);
-            let digest = digest(applied.as_slice())?;
-            Ok((applied, digest))
-        });
-        self.loading.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let digest = result.as_ref().ok().map(|(_, digest)| *digest);
-                let fresh = Loadable::from_result(result.map(|(applied, _)| applied));
-                if !unchanged((&this.modpack, this.listed), (&fresh, digest)) {
-                    this.modpack = fresh;
-                    this.listed = digest;
-                    this.show_applied(cx);
-                    cx.notify();
-                }
-                if this.loading.landed() {
-                    this.refresh(cx);
-                }
-            });
-        }));
-    }
-
-    /// Something changed in the Minecraft folder or under `modpacks/`.
-    fn folder_changed(&mut self, cx: &mut Context<Self>) {
-        if self.loading.ask() {
-            self.refresh(cx);
-        }
-    }
-
-    /// Re-reads the applied modpack as the page is shown again, and watches
-    /// the folders while it is.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
-        if let Some((view, _)) = &self.view {
+        if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.replay_entrance(cx));
         }
-        if self.loading.ask() {
-            self.refresh(cx);
-        }
-        self.folders = Some(watch::folders(cx, Self::folder_changed));
+        self.watch = Some(LocalPacks::watch(cx));
     }
 
-    /// Once the page is hidden it stops watching the folders, and the pack's
-    /// upload panel closes.
+    /// Once the page is hidden the folders needn't be watched for it, and the
+    /// pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
-        self.folders = None;
-        if let Some((view, _)) = &self.view {
+        self.watch = None;
+        if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
     }
 
-    /// Points the view at the applied modpack: the same pack's view takes
-    /// the new manifest, another pack gets a view of its own. A view whose
-    /// change is still running waits for it in `finishing`.
+    /// Points the view at the applied modpack, which it then follows by
+    /// itself. Another pack gets a view of its own.
     fn show_applied(&mut self, cx: &mut Context<Self>) {
-        let applied = match &self.modpack {
-            Loadable::Ready(applied) => applied.clone(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        };
-        let shows = |(view, _): &(Entity<ModpackView>, Subscription), cx: &Context<Self>| {
-            applied.as_ref().map(|modpack| &modpack.name) == Some(&view.read(cx).modpack().name)
-        };
-        if let Some(left) = self.view.take_if(|shown| !shows(shown, cx)) {
-            left.0.update(cx, |view, cx| view.close_uploads(cx));
-            if left.0.read(cx).busy(cx) {
-                self.finishing.push(left);
+        let applied = self.packs.read(cx).applied().cloned();
+        if let Some(shown) = &self.view {
+            let name = &shown.read(cx).modpack().name;
+            if applied
+                .as_ref()
+                .is_some_and(|modpack| modpack.name == *name)
+            {
+                return;
             }
+            shown.update(cx, |view, cx| view.close_uploads(cx));
         }
-        if self.view.is_none()
-            && let Some(place) = self.finishing.iter().position(|view| shows(view, cx))
-        {
-            self.view = Some(self.finishing.remove(place));
-        }
-        let Some(modpack) = applied else {
-            return;
-        };
-        if let Some((view, _)) = &self.view {
-            view.update(cx, |view, cx| view.set_modpack(modpack, cx));
-            return;
-        }
-        let view = cx.new(|cx| ModpackView::new(modpack, false, cx));
-        let changed = cx.subscribe(&view, |this, _, event, cx| match event {
-            ModpackViewEvent::Changed => {
-                this.finishing.retain(|(view, _)| view.read(cx).busy(cx));
-                this.refresh(cx);
-            }
-            ModpackViewEvent::Back => {}
-        });
-        self.view = Some((view, changed));
+        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, cx)));
+        cx.notify();
     }
 
     /// The applied modpack, once it is read.
     pub fn view(&self) -> Option<&Entity<ModpackView>> {
-        self.view.as_ref().map(|(view, _)| view)
+        self.view.as_ref()
     }
 
     /// Focuses the applied modpack's mod search box.
@@ -159,25 +84,12 @@ impl CurrentModpackPage {
     }
 }
 
-/// Whether a re-read found the same modpack, so the page need not redraw:
-/// each side is what it holds and the digest of a pack it read.
-fn unchanged(
-    (old, listed): (&Loadable<Option<LocalModpack>>, Option<u64>),
-    (new, digest): (&Loadable<Option<LocalModpack>>, Option<u64>),
-) -> bool {
-    match (old, new) {
-        (Loadable::Ready(_), Loadable::Ready(_)) => listed.is_some() && listed == digest,
-        (Loadable::Failed(old), Loadable::Failed(new)) => old == new,
-        _ => false,
-    }
-}
-
 impl Render for CurrentModpackPage {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        if let Some((view, _)) = &self.view {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(view) = &self.view {
             return div().size_full().child(view.clone()).into_any_element();
         }
-        let content = match &self.modpack {
+        let content = match self.packs.read(cx).packs() {
             Loadable::Idle | Loadable::Loading => {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
@@ -196,14 +108,17 @@ impl Render for CurrentModpackPage {
 mod tests {
     use super::*;
     use crate::{
-        pages::modpack_view::{Op, installed_card, installed_cards, summary},
+        installs::{ModOp, Running},
+        ops::{InFlight, Op as _},
+        pages::modpack_view::{installed_card, installed_cards, summary},
         snackbar, test_app,
     };
     use quadrant_core::{
         mc_mod::{ModType, UniversalModFile},
-        models::{InstalledMod, ModLoader, ModSource},
+        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     };
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
+    use std::{cell::Cell, rc::Rc};
 
     fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
         let mut entry = InstalledMod::minimal(
@@ -216,20 +131,6 @@ mod tests {
         entry.mod_type = ModType::Mod;
         entry.download_count = downloads;
         entry
-    }
-
-    #[test]
-    fn a_reread_with_the_same_digest_changes_nothing() {
-        let ready = Loadable::Ready(None);
-        let failed = |error: &'static str| Loadable::Failed(error.into());
-        assert!(unchanged((&ready, Some(1)), (&ready, Some(1))));
-        assert!(!unchanged((&ready, Some(1)), (&ready, Some(2))));
-        assert!(!unchanged((&Loadable::Loading, None), (&ready, Some(1))));
-        assert!(unchanged(
-            (&failed("offline"), None),
-            (&failed("offline"), None)
-        ));
-        assert!(!unchanged((&failed("offline"), None), (&ready, Some(1))));
     }
 
     /// The page with Alpha applied, where identifying a file has just started.
@@ -246,49 +147,71 @@ mod tests {
         )
         .unwrap();
         let (page, mut cx) = test_app::open(dir, cx, |_, cx| CurrentModpackPage::new(cx));
-        test_app::wait_for(&mut cx, "the first listing", |cx| {
-            page.read_with(cx, |page, _| matches!(page.modpack, Loadable::Ready(_)))
-        });
-        page.update(&mut cx, |page, cx| {
-            page.folders = None;
-            show(page, applied("Alpha"), cx);
-            let register = Op::Register {
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        apply("Alpha", &mut cx);
+        cx.update(|_, cx| {
+            let register = ModOp::Register {
                 modpack: "Alpha".into(),
                 id: "fixture-unknown".into(),
                 source: ModSource::Online,
                 download_url: "https://example.com/files/unknown.jar".into(),
             };
-            let (view, _) = page.view.as_ref().unwrap();
-            view.update(cx, |view, cx| view.run(register, cx));
+            assert!(InFlight::start(register, cx));
         });
         (page, cx)
     }
 
-    fn applied(name: &str) -> Loadable<Option<LocalModpack>> {
-        let modpack =
+    /// Has the modpacks read as only `name`, applied.
+    fn apply(name: &str, cx: &mut gpui::VisualTestContext) {
+        let mut modpack =
             crate::pages::search::logic::tests::modpack(name, "1.21.1", ModLoader::Fabric);
-        Loadable::Ready(Some(modpack))
+        modpack.is_applied = true;
+        found(Ok(vec![modpack]), cx);
     }
 
-    fn show(
-        page: &mut CurrentModpackPage,
-        modpack: Loadable<Option<LocalModpack>>,
-        cx: &mut Context<CurrentModpackPage>,
-    ) {
-        page.modpack = modpack;
-        page.show_applied(cx);
+    fn found(read: anyhow::Result<Vec<LocalModpack>>, cx: &mut gpui::VisualTestContext) {
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| packs.found(read, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_change_to_another_pack_draws_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| CurrentModpackPage::new(cx));
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        apply("Alpha", &mut cx);
+        let drawn = Rc::new(Cell::new(false));
+        let _drawn = cx.update(|_, cx| {
+            let view = page.read(cx).view.clone().unwrap();
+            let [first, second] = [drawn.clone(), drawn.clone()];
+            [
+                cx.observe(&page, move |_, _| first.set(true)),
+                cx.observe(&view, move |_, _| second.set(true)),
+            ]
+        });
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        let alpha = packs.read_with(&cx, |packs, _| packs.applied().unwrap().as_ref().clone());
+        let beta = crate::pages::search::logic::tests::modpack("Beta", "1.21.1", ModLoader::Fabric);
+        found(Ok(vec![alpha, beta]), &mut cx);
+        assert!(!drawn.get());
+        apply("Beta", &mut cx);
+        assert!(drawn.get());
     }
 
     #[gpui::test]
     fn a_change_is_reported_after_its_pack_left_the_page(cx: &mut gpui::TestAppContext) {
-        for next in [applied("Beta"), Loadable::Failed("unreadable".into())] {
+        for unreadable in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let (page, mut cx) = open_identifying(dir.path(), cx);
-            page.update(&mut cx, |page, cx| show(page, next, cx));
+            let (_, mut cx) = open_identifying(dir.path(), cx);
+            if unreadable {
+                found(Err(anyhow::anyhow!("unreadable")), &mut cx);
+            } else {
+                apply("Beta", &mut cx);
+            }
             test_app::wait_for(&mut cx, "the result", |cx| {
                 cx.update(|_, cx| snackbar::text(cx)) == Some(crate::i18n::t("modIdentified"))
             });
-            assert!(page.read_with(&cx, |page, _| page.finishing.is_empty()));
         }
     }
 
@@ -296,11 +219,12 @@ mod tests {
     fn a_pack_that_comes_back_still_shows_its_change(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open_identifying(dir.path(), cx);
-        page.update(&mut cx, |page, cx| {
-            show(page, applied("Beta"), cx);
-            show(page, applied("Alpha"), cx);
-            let (view, _) = page.view.as_ref().unwrap();
-            assert!(view.read(cx).busy(cx));
+        apply("Beta", &mut cx);
+        apply("Alpha", &mut cx);
+        page.read_with(&cx, |page, cx| {
+            let view = page.view.as_ref().unwrap();
+            let shown = view.read(cx).status("fixture-unknown", cx);
+            assert_eq!(shown.running, Some(Running::Register));
         });
     }
 
@@ -335,7 +259,7 @@ mod tests {
     #[test]
     fn an_update_needs_a_file() {
         let mut card = installed_card(&installed("a", "Iris", 0), "Alpha");
-        assert!(Op::update("Alpha", &card).is_none());
+        assert!(ModOp::update("Alpha", &card).is_none());
         card.new_version = Some(UniversalModFile {
             id: None,
             file_name: "iris.jar".into(),
@@ -345,8 +269,8 @@ mod tests {
             size: 0,
         });
         assert!(matches!(
-            Op::update("Alpha", &card),
-            Some(Op::Update { .. })
+            ModOp::update("Alpha", &card),
+            Some(ModOp::Update { .. })
         ));
     }
 
@@ -373,7 +297,7 @@ mod tests {
 
         runtime
             .block_on(
-                Op::Register {
+                ModOp::Register {
                     modpack: "Alpha".into(),
                     id: "fixture-unknown".into(),
                     source: ModSource::Online,
@@ -386,7 +310,7 @@ mod tests {
 
         runtime
             .block_on(
-                Op::Delete {
+                ModOp::Delete {
                     modpack: "Alpha".into(),
                     id: "fixture-unknown".into(),
                 }

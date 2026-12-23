@@ -6,11 +6,7 @@ pub mod logic;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-    time::Instant,
-};
+use std::{collections::HashSet, rc::Rc, sync::Arc, time::Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity,
@@ -27,7 +23,6 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    events::{HostEvent, ModStage},
     links::ModLink,
     mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
     models::{LocalModpack, ModLoader},
@@ -43,15 +38,17 @@ use self::logic::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::HostEvents,
     i18n::{describe, t, t_with},
-    loadable::{Loadable, Reload},
+    installs::{InstallRequest, Installs, ModOp},
+    loadable::Loadable,
+    local_packs::{LocalPacks, Watch},
     mod_catalog::provider_record,
     motion::{self, CardEntrance},
+    ops::{Ended, InFlight},
     pages::{
         install_location::LocationPicker,
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
-        mod_install::{InstallRequest, InstallViewEvent, LastUsed, ModInstallView, remember},
+        mod_install::{InstallViewEvent, LastUsed, ModInstallView, remember},
         mod_ui::{
             self, CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, pack_label,
         },
@@ -78,7 +75,7 @@ struct Results {
     /// them so a frame doesn't copy each mod.
     shown: Vec<Rc<Mod>>,
     more: More,
-    /// Installed from these results, by mod id and the location picked for
+    /// Installed since they were found, by mod id and the location picked for
     /// it: their download button retires.
     installed: HashSet<(String, Option<String>)>,
 }
@@ -103,13 +100,12 @@ impl Results {
     }
 }
 
-/// What the page restores on start: the saved filters and the lists the
-/// pickers offer.
+/// What the page restores on start: the saved filters and the versions to
+/// pick from.
 struct Boot {
     filters: Filters,
     filters_open: bool,
     versions: Vec<String>,
-    modpacks: Vec<LocalModpack>,
 }
 
 type Picker<V> = Entity<SelectState<SearchableVec<Choice<V>>>>;
@@ -125,17 +121,15 @@ pub struct SearchPage {
     categories: Loadable<Vec<MergedCategory>>,
     /// `categories` grouped for the sidebar, made as they load.
     facets: Vec<Section>,
-    modpacks: Loadable<Vec<LocalModpack>>,
+    packs: Entity<LocalPacks>,
+    /// Held while the page is shown.
+    watch: Option<Watch>,
     results: Loadable<Results>,
     page: usize,
-    /// Installs in flight, by mod id, with their download progress once it
-    /// is reported. Each card installs on its own.
-    installs: HashMap<String, Option<i32>>,
+    /// What each card's mod is doing, whichever page started it.
+    installs: Entity<Installs>,
     /// Install pages opened from a result, the newest on top.
     details: InstallPages<(Entity<ModInstallView>, Subscription)>,
-    /// Closed install pages still installing: kept alive so their result is
-    /// shown and the results refresh when they finish.
-    finishing: Vec<(Entity<ModInstallView>, Subscription)>,
     target_picker: Picker<Option<String>>,
     version_picker: Picker<Option<String>>,
     sort_picker: Picker<SortBy>,
@@ -164,8 +158,9 @@ pub struct SearchPage {
     /// The newest search; replacing it drops a stale one's answer.
     searching: Task<()>,
     loading_categories: Task<()>,
-    /// The newest re-read of the target picker's modpacks.
-    listing_modpacks: Reload,
+    /// The saved filters, once read, while the modpacks they may name
+    /// aren't yet.
+    boot: Option<Boot>,
     /// Until the saved filters load, changes don't search or save.
     booted: bool,
     _subscriptions: Vec<Subscription>,
@@ -185,7 +180,22 @@ impl SearchPage {
         let sorts = SortBy::ALL.map(|sort| Choice::translated(sort_label_key(sort), sort));
         let sort_picker =
             cx.new(|cx| SelectState::new(SearchableVec::new(sorts.to_vec()), None, window, cx));
+        let packs = LocalPacks::global(cx);
+        let installs = Installs::global(cx);
+        let ops = InFlight::global(cx);
         let subscriptions = vec![
+            cx.observe(&installs, |_, _, cx| cx.notify()),
+            cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
+                if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result) {
+                    this.retire(request);
+                    cx.notify();
+                }
+            }),
+            cx.observe_in(&packs, window, |this, _, window, cx| {
+                this.offer_targets(window, cx);
+                this.finish_boot(window, cx);
+                cx.notify();
+            }),
             cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.search(false, cx);
@@ -203,9 +213,9 @@ impl SearchPage {
                 };
                 let version = version.clone();
                 remember(cx, LastUsed::Version(version.as_deref()));
-                let target = this.target_modpack().cloned();
+                let target = this.target_modpack(cx);
                 this.change(window, cx, |filters| {
-                    filters.set_version(version, target.as_ref())
+                    filters.set_version(version, target.as_deref())
                 });
             }),
             // The query's placeholder follows a language change.
@@ -222,15 +232,6 @@ impl SearchPage {
                 let sort = *sort;
                 this.change(window, cx, |filters| filters.sort = sort);
             }),
-            cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
-                if let HostEvent::ModProgress(install) = event
-                    && install.stage == ModStage::Download
-                    && let Some(done) = this.installs.get_mut(&install.mod_id)
-                {
-                    *done = Some(install.progress.percent().into());
-                    cx.notify();
-                }
-            }),
         ];
         let mut page = Self {
             query,
@@ -240,12 +241,12 @@ impl SearchPage {
             folded: Vec::new(),
             categories: Loadable::Idle,
             facets: Vec::new(),
-            modpacks: Loadable::Loading,
+            packs,
+            watch: Some(LocalPacks::watch(cx)),
             results: Loadable::Loading,
             page: 0,
-            installs: HashMap::new(),
+            installs,
             details: InstallPages::new(),
-            finishing: Vec::new(),
             target_picker,
             version_picker,
             sort_picker,
@@ -261,22 +262,22 @@ impl SearchPage {
             filters_scroll: ScrollHandle::new(),
             searching: Task::ready(()),
             loading_categories: Task::ready(()),
-            listing_modpacks: Reload::default(),
+            boot: None,
             booted: false,
             _subscriptions: subscriptions,
         };
-        page.boot(window, cx);
+        page.offer_targets(window, cx);
+        page.start_boot(window, cx);
         page
     }
 
-    fn boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move {
             // A version list that fails to load leaves only "Any version".
             let versions = get_versions()
                 .await
                 .map(|versions| versions.into_iter().map(|v| v.version).collect())
                 .unwrap_or_default();
-            let modpacks = host.get_modpacks(true).await?;
             let config = host.config_values()?;
             let (filters, filters_open) = restore_filters(
                 config.get("searchFilters"),
@@ -287,33 +288,38 @@ impl SearchPage {
                 filters,
                 filters_open,
                 versions,
-                modpacks,
             })
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(boot) => this.finish_boot(boot, window, cx),
-                Err(error) => {
-                    this.modpacks = Loadable::Failed(describe(error));
-                    this.booted = true;
-                    this.load_categories(cx);
-                    this.search(false, cx);
-                }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.boot = Some(result.unwrap_or_else(|error| {
+                    log::warn!("Couldn't read the search filters: {error:#}");
+                    Boot {
+                        filters: Filters::default(),
+                        filters_open: true,
+                        versions: Vec::new(),
+                    }
+                }));
+                this.finish_boot(window, cx);
             });
         })
         .detach();
     }
 
-    fn finish_boot(&mut self, boot: Boot, window: &mut Window, cx: &mut Context<Self>) {
+    /// Restores the saved filters once they and the modpacks are read, and
+    /// searches with them.
+    fn finish_boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let packs = self.packs.read(cx);
+        if matches!(packs.packs(), Loadable::Loading) {
+            return;
+        }
+        let Some(boot) = self.boot.take() else {
+            return;
+        };
         self.filters = boot.filters;
         self.filters_open = boot.filters_open;
-        if self
-            .filters
-            .target
-            .as_ref()
-            .is_some_and(|name| !boot.modpacks.iter().any(|modpack| &modpack.name == name))
-        {
+        if self.target_modpack(cx).is_none() {
             self.filters.target = None;
         }
         let versions: Vec<_> = std::iter::once(any_version())
@@ -326,7 +332,6 @@ impl SearchPage {
         self.version_picker.update(cx, |picker, cx| {
             picker.set_items(SearchableVec::new(versions), window, cx)
         });
-        self.set_modpacks(boot.modpacks, window, cx);
         self.query.update(cx, |query, cx| {
             query.set_placeholder(placeholder(self.filters.content), window, cx)
         });
@@ -337,49 +342,29 @@ impl SearchPage {
         self.search(false, cx);
     }
 
-    fn set_modpacks(
-        &mut self,
-        modpacks: Vec<LocalModpack>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let current = t("currentModpack");
+    /// Fills the target picker with the modpacks as they are now.
+    fn offer_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let choices: Vec<_> = std::iter::once(no_target())
-            .chain(modpacks.iter().map(|modpack| {
-                let mut title = pack_label(modpack);
+            .chain(self.packs.read(cx).listed().map(|modpack| {
+                let choice = Choice::new(pack_label(modpack), Some(modpack.name.clone()));
                 if modpack.is_applied {
-                    title.push_str(&format!(" ({current})"));
+                    choice.noted("currentModpack")
+                } else {
+                    choice
                 }
-                Choice::new(title, Some(modpack.name.clone()))
             }))
             .collect();
+        let target = self.filters.target.clone();
         self.target_picker.update(cx, |picker, cx| {
-            picker.set_items(SearchableVec::new(choices), window, cx)
+            picker.set_items(SearchableVec::new(choices), window, cx);
+            picker.set_selected_value(&target, window, cx);
         });
-        self.modpacks = Loadable::Ready(modpacks);
-        self.sync_pickers(window, cx);
     }
 
-    pub fn refresh_modpacks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move { host.get_modpacks(true).await });
-        self.listing_modpacks
-            .start(cx.spawn_in(window, async move |this, cx| {
-                let result = task.await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    if let Ok(modpacks) = result {
-                        this.set_modpacks(modpacks, window, cx);
-                        cx.notify();
-                    }
-                    if this.listing_modpacks.landed() {
-                        this.refresh_modpacks(window, cx);
-                    }
-                });
-            }));
-    }
-
-    /// Re-reads the target picker's modpacks and the "Install to"
-    /// locations as the page is shown again, once the first load is done.
+    /// Re-reads the "Install to" locations as the page is shown again, once
+    /// the first load is done.
     pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.watch = Some(LocalPacks::watch(cx));
         if !self.booted {
             return;
         }
@@ -388,12 +373,14 @@ impl SearchPage {
         if self.details.is_empty() {
             self.entrance.restart();
         }
-        if self.listing_modpacks.ask() {
-            self.refresh_modpacks(window, cx);
-        }
         let mod_type = self.filters.content.mod_type();
         self.install_to
             .update(cx, |picker, cx| picker.revalidate(mod_type, window, cx));
+    }
+
+    /// Once the page is hidden the folders needn't be watched for it.
+    pub fn hidden(&mut self) {
+        self.watch = None;
     }
 
     fn categories(&self) -> &[MergedCategory] {
@@ -403,12 +390,15 @@ impl SearchPage {
         }
     }
 
-    fn target_modpack(&self) -> Option<&LocalModpack> {
-        let name = self.filters.target.as_ref()?;
-        match &self.modpacks {
-            Loadable::Ready(modpacks) => modpacks.iter().find(|modpack| &modpack.name == name),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        }
+    /// The modpack the results install into, while it exists.
+    fn target_modpack(&self, cx: &App) -> Option<Arc<LocalModpack>> {
+        self.pickable(self.filters.target.as_ref()?, cx)
+    }
+
+    /// The modpack called `name`, if the target picker offers it.
+    fn pickable(&self, name: &str, cx: &App) -> Option<Arc<LocalModpack>> {
+        let mut packs = self.packs.read(cx).listed();
+        packs.find(|modpack| modpack.name == name).cloned()
     }
 
     /// Applies a filter change, then saves the filters and searches again.
@@ -462,15 +452,12 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let modpack = name.and_then(|name| match &self.modpacks {
-            Loadable::Ready(modpacks) => modpacks.iter().find(|m| m.name == name).cloned(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        });
+        let modpack = name.and_then(|name| self.pickable(&name, cx));
         if let Some(modpack) = &modpack {
             remember(cx, LastUsed::Pack(modpack));
         }
         self.change(window, cx, |filters| {
-            filters.select_target(modpack.as_ref())
+            filters.select_target(modpack.as_deref())
         });
     }
 
@@ -481,9 +468,9 @@ impl SearchPage {
         cx: &mut Context<Self>,
     ) {
         remember(cx, LastUsed::Loader(loader));
-        let target = self.target_modpack().cloned();
+        let target = self.target_modpack(cx);
         self.change(window, cx, |filters| {
-            filters.set_loader(loader, target.as_ref())
+            filters.set_loader(loader, target.as_deref())
         });
     }
 
@@ -575,7 +562,7 @@ impl SearchPage {
         let requests = self.filters.requests(
             &self.submitted,
             self.categories(),
-            self.target_modpack(),
+            self.target_modpack(cx).as_deref(),
             &offsets,
         );
         let sort = self.filters.sort;
@@ -620,10 +607,10 @@ impl SearchPage {
     ) {
         match press {
             CardPress::Primary(Primary::Download) if item.autoinstallable => {
-                if let Some(target) = self.target_modpack() {
+                if let Some(target) = self.target_modpack(cx) {
                     let location = self.install_to.read(cx).selected(cx);
-                    let request = InstallRequest::into_target(item, target, location);
-                    self.install(request, window, cx);
+                    let request = InstallRequest::into_target(item, &target, location);
+                    InFlight::start(ModOp::Install(request), cx);
                 } else {
                     self.open_details(item.clone(), Some(origin), None, window, cx);
                 }
@@ -637,48 +624,26 @@ impl SearchPage {
         }
     }
 
-    fn install(&mut self, request: InstallRequest, window: &mut Window, cx: &mut Context<Self>) {
-        if self.installs.contains_key(&request.id) {
-            return;
-        }
-        self.installs.insert(request.id.clone(), None);
-        let asked = request.clone();
-        let task = Backend::global(cx).run(cx, move |host| request.perform(host));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.installs.remove(&asked.id);
-                match result {
-                    Ok(()) => {
-                        this.retire(asked);
-                        snackbar::show(cx, SnackbarKind::Success, t("downloadSuccess"));
-                        this.refresh_modpacks(window, cx);
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// Retires the download button of what `done` installed. Another target
     /// or location still offers it.
-    fn retire(&mut self, done: InstallRequest) {
+    fn retire(&mut self, done: &InstallRequest) {
         if self.filters.target == done.modpack
             && let Loadable::Ready(results) = &mut self.results
         {
-            results.installed.insert((done.id, done.content_location));
+            let place = (done.id.clone(), done.content_location.clone());
+            results.installed.insert(place);
         }
     }
 
     fn card_status(&self, item: &Mod, results: &Results, cx: &App) -> CardStatus {
         let location = self.install_to.read(cx).selected(cx);
         CardStatus {
-            installed: installed_in(item, self.target_modpack()).is_some(),
+            installed: installed_in(item, self.target_modpack(cx).as_deref()).is_some(),
             finished: results.installed.contains(&(item.id.clone(), location)),
-            progress: self.installs.get(&item.id).map(|done| done.unwrap_or(0)),
+            running: self
+                .installs
+                .read(cx)
+                .running(&item.id, self.filters.target.as_deref(), cx),
         }
     }
 
@@ -704,28 +669,18 @@ impl SearchPage {
 
     fn on_install_event(
         &mut self,
-        view: &Entity<ModInstallView>,
+        _: &Entity<ModInstallView>,
         event: &InstallViewEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let closed = self.finishing.iter().any(|(page, _)| page == view);
         match event {
-            InstallViewEvent::Close if closed => {}
             InstallViewEvent::Close => {
-                if let Some((page, _)) = self.details.close()
-                    && page.read(cx).installing()
-                {
-                    let subscription = cx.subscribe_in(&page, window, Self::on_install_event);
-                    self.finishing.push((page, subscription));
-                }
+                self.details.close();
             }
-            InstallViewEvent::Open(item, origin) if !closed => {
+            InstallViewEvent::Open(item, origin) => {
                 self.open_details((**item).clone(), Some(*origin), None, window, cx)
             }
-            InstallViewEvent::Open(..) => {}
-            InstallViewEvent::Installed => self.refresh_modpacks(window, cx),
-            InstallViewEvent::Finished => self.finishing.retain(|(page, _)| page != view),
         }
         cx.notify();
     }
@@ -913,7 +868,7 @@ impl SearchPage {
                             .pb_6()
                             .child(self.render_sources(cx))
                             .child(self.render_content_types(cx))
-                            .child(self.render_target())
+                            .child(self.render_target(cx))
                             .children(self.render_install_to(cx))
                             .child(self.render_version())
                             .children(self.render_loaders(cx))
@@ -987,10 +942,9 @@ impl SearchPage {
             )
     }
 
-    fn render_target(&self) -> impl IntoElement {
+    fn render_target(&self, cx: &App) -> impl IntoElement + use<> {
         let filters = &self.filters;
-        let no_modpacks =
-            !matches!(&self.modpacks, Loadable::Ready(modpacks) if !modpacks.is_empty());
+        let no_modpacks = self.packs.read(cx).listed().next().is_none();
         let target_hint = if filters.target.is_some() {
             t("installIntoHint")
         } else {
@@ -1927,7 +1881,11 @@ impl SearchPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::search::logic::tests::{modpack, result};
+    use crate::installs::Running;
+    use crate::{
+        pages::search::logic::tests::{modpack, result},
+        test_app,
+    };
     use quadrant_core::{
         content::{ContentLocation, ContentLocationKind},
         models::ModSource,
@@ -1971,7 +1929,7 @@ mod tests {
     #[gpui::test]
     fn an_installed_shader_is_offered_again_elsewhere(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = crate::test_app::open(dir.path(), cx, SearchPage::new);
+        let (page, mut cx) = test_app::open(dir.path(), cx, SearchPage::new);
         let mut shader = result("Complementary", ModSource::Modrinth, 10, "2026-01-01");
         shader.mod_type = ModType::ShaderPack;
         let request = |target: &str, location: Option<&str>| {
@@ -1992,7 +1950,7 @@ mod tests {
         page.update_in(&mut cx, |page, window, cx| {
             search(page, "Alpha");
             assert!(offered(page, cx));
-            page.retire(request("Alpha", None));
+            page.retire(&request("Alpha", None));
             assert!(!offered(page, cx));
 
             let mut pick = |page: &SearchPage, location: Option<&str>, cx: &mut Context<_>| {
@@ -2016,7 +1974,7 @@ mod tests {
             };
             pick(page, Some("prism:survival"), cx);
             assert!(offered(page, cx));
-            page.retire(request("Alpha", Some("prism:survival")));
+            page.retire(&request("Alpha", Some("prism:survival")));
             assert!(!offered(page, cx));
             pick(page, None, cx);
             assert!(!offered(page, cx));
@@ -2024,8 +1982,141 @@ mod tests {
             search(page, "Beta");
             assert!(offered(page, cx));
             // An install into Alpha that ends only now.
-            page.retire(request("Alpha", None));
+            page.retire(&request("Alpha", None));
             assert!(offered(page, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_modpack_made_elsewhere_can_be_picked(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, SearchPage::new);
+        test_app::wait_for(&mut cx, "the filters", |cx| {
+            page.read_with(cx, |page, _| page.booted)
+        });
+        let pick = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, cx| {
+                page.pick_target(Some("Beta".into()), window, cx);
+                page.filters.target.clone()
+            })
+        };
+        assert_eq!(pick(&mut cx), None);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(host.create_modpack("Beta".into(), "1.20.1".into(), ModLoader::Forge))
+            .unwrap();
+        test_app::wait_for(&mut cx, "the new modpack", |cx| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            pick(cx).is_some()
+        });
+    }
+
+    #[gpui::test]
+    fn a_changed_modpack_leaves_what_is_typed_into_a_picker(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.watch = None;
+            page.version_picker.update(cx, |picker, cx| {
+                let versions = ["1.21.1", "1.20.1"].map(|v| Choice::new(v, Some(v.to_string())));
+                picker.set_items(SearchableVec::new(versions.to_vec()), window, cx);
+                picker.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("1.20");
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| {
+                let alpha = modpack("Alpha", "1.21.1", ModLoader::Quilt);
+                packs.found(Ok(vec![alpha]), cx)
+            });
+        });
+        cx.simulate_keystrokes("down enter");
+        let picked = page.read_with(&cx, |page, _| page.filters.version.clone());
+        assert_eq!(picked.as_deref(), Some("1.20.1"));
+    }
+
+    /// Search with Sodium found for the modpack Alpha.
+    fn with_sodium(
+        dir: &std::path::Path,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<SearchPage>, gpui::VisualTestContext, Mod) {
+        let alpha = dir.join("mc/modpacks/Alpha");
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::write(
+            alpha.join("modConfigV2.json"),
+            r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+        )
+        .unwrap();
+        let (page, mut cx) = test_app::open(dir, cx, SearchPage::new);
+        // No provider has an Online mod, so nothing is asked and installing it
+        // fails.
+        let mut sodium = result("Sodium", ModSource::Online, 10, "2026-01-01");
+        sodium.autoinstallable = true;
+        sodium.downloadable = true;
+        test_app::wait_for(&mut cx, "the filters", |cx| {
+            page.read_with(cx, |page, _| page.booted)
+        });
+        page.update(&mut cx, |page, _| {
+            page.filters.target = Some("Alpha".into());
+            let lists = vec![vec![sodium.clone()]];
+            page.results = Loadable::Ready(Results::new(lists, SortBy::Downloads));
+        });
+        (page, cx, sodium)
+    }
+
+    /// Whether the card of the only result says its mod is downloading.
+    fn card_downloads(page: &SearchPage, cx: &App) -> bool {
+        let Loadable::Ready(results) = &page.results else {
+            unreachable!()
+        };
+        let status = page.card_status(&results.shown[0], results, cx);
+        matches!(status.running, Some(Running::Download(_)))
+    }
+
+    #[gpui::test]
+    fn an_install_page_left_while_it_installs_shows_on_the_card(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        let view = page.update_in(&mut cx, |page, window, cx| {
+            page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
+            page.details().expect("the install page opens").clone()
+        });
+        test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
+            view.read_with(cx, |view, cx| view.ready(cx))
+        });
+        page.update(&mut cx, |page, cx| {
+            view.update(cx, |view, cx| {
+                view.install(cx);
+                assert!(view.installing(cx));
+            });
+            page.back(cx);
+        });
+        page.update(&mut cx, |page, cx| {
+            assert!(page.details().is_none(), "back on the results");
+            assert!(card_downloads(page, cx));
+        });
+        drop(view);
+        // No page is left to say so.
+        test_app::wait_for(&mut cx, "the failure", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)).is_some()
+        });
+        assert!(!page.read_with(&cx, card_downloads));
+    }
+
+    #[gpui::test]
+    fn a_download_from_a_card_shows_on_the_mods_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            let download = CardPress::Primary(Primary::Download);
+            page.press(download, &sodium, Bounds::default(), window, cx);
+            assert!(card_downloads(page, cx));
+            page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
+            let view = page.details().expect("the install page opens").read(cx);
+            assert!(view.installing(cx), "a second install can't be started");
         });
     }
 

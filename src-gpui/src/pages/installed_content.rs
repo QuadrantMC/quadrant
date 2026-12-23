@@ -2,11 +2,11 @@
 //! Minecraft folder and in each Prism Launcher instance, after
 //! `InstalledContentPage` in the desktop app.
 
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, mem::discriminant, time::Duration};
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Task, Window, div, list, prelude::FluentBuilder as _, px,
 };
@@ -29,6 +29,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
+    ops::{self, Ended, InFlight, op_button},
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -387,7 +388,7 @@ pub fn format_date(millis: i64) -> Option<String> {
     Some(date.format("%m/%d/%y, %H:%M").to_string())
 }
 
-/// A copy or delete. At most one runs at a time.
+/// A copy or delete.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Copy {
@@ -402,10 +403,24 @@ pub enum Op {
     },
 }
 
-impl Op {
-    /// Runs one host call per group, in order, stopping at the first failure,
-    /// and answers with how many files it touched.
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<usize> {
+impl ops::Op for Op {
+    /// How many files it touched.
+    type Done = usize;
+
+    /// A section is read or written by one op at a time.
+    fn waits_for(&self, running: &Self) -> bool {
+        let theirs = running.sections();
+        self.sections()
+            .iter()
+            .any(|section| theirs.contains(section))
+    }
+
+    fn same(&self, running: &Self) -> bool {
+        discriminant(self) == discriminant(running) && self.control() == running.control()
+    }
+
+    /// Runs one host call per group, in order, stopping at the first failure.
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<usize> {
         let mut done = 0;
         match self {
             Op::Copy { to, groups, .. } => {
@@ -431,6 +446,38 @@ impl Op {
         Ok(done)
     }
 
+    fn ended(&self, result: &Result<usize, SharedString>, cx: &mut App) {
+        let (kind, text) = match result {
+            Ok(done) => (SnackbarKind::Success, self.done_text(*done)),
+            Err(error) => (SnackbarKind::Error, error.clone()),
+        };
+        snackbar::show(cx, kind, text);
+    }
+}
+
+impl Op {
+    fn groups(&self) -> &[SectionFiles] {
+        match self {
+            Op::Copy { groups, .. } | Op::Delete { groups, .. } => groups,
+        }
+    }
+
+    /// The sections it reads or writes.
+    fn sections(&self) -> Vec<SectionRef> {
+        let mut sections: Vec<_> = self
+            .groups()
+            .iter()
+            .map(|group| group.section.clone())
+            .collect();
+        if let Op::Copy { to, groups, .. } = self {
+            sections.extend(groups.iter().map(|group| SectionRef {
+                location: to.clone(),
+                mod_type: group.section.mod_type,
+            }));
+        }
+        sections
+    }
+
     fn control(&self) -> &Control {
         match self {
             Op::Copy { control, .. } | Op::Delete { control, .. } => control,
@@ -454,7 +501,7 @@ impl Op {
 
 pub struct InstalledContentPage {
     locations: Loadable<Vec<ContentLocation>>,
-    running: Option<Op>,
+    ops: Entity<InFlight<Op>>,
     selection: Vec<SelectedFile>,
     /// The delete control waiting for its confirming click.
     armed: Option<Control>,
@@ -472,9 +519,15 @@ pub struct InstalledContentPage {
 
 impl InstalledContentPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let ops = InFlight::follow(cx);
+        // Also after a failure: an earlier group may already have moved.
+        cx.subscribe(&ops, |this: &mut Self, _, _: &Ended<Op>, cx| {
+            this.reload(cx)
+        })
+        .detach();
         let mut page = Self {
             locations: Loadable::Idle,
-            running: None,
+            ops,
             selection: Vec::new(),
             armed: None,
             disarm: Task::ready(()),
@@ -509,61 +562,46 @@ impl InstalledContentPage {
         cx.notify();
     }
 
-    /// Lists the content again as the page is shown again, unless a running
-    /// change will reload it when it ends.
+    /// Lists the content again as the page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_none() && self.listing.ask() {
+        if self.listing.ask() {
             self.reload(cx);
         }
     }
 
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        let empty = match &op {
-            Op::Copy { groups, .. } | Op::Delete { groups, .. } => groups.is_empty(),
-        };
-        if self.running.is_some() || empty {
-            return;
+    /// Whether what `control` starts has to wait for a running op.
+    fn waits(&self, control: &Control, cx: &App) -> bool {
+        let ops = self.ops.read(cx);
+        let held = |section: &SectionRef| ops.any(|op| op.sections().contains(section));
+        match control {
+            Control::File(section, _) | Control::CopyAll(section) => held(section),
+            Control::Selection => self.selection.iter().any(|file| held(&file.section)),
         }
-        self.armed = None;
-        self.running = Some(op.clone());
-        let task = Backend::global(cx).run(cx, {
-            let op = op.clone();
-            move |host| op.perform(host)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = None;
-                match result {
-                    Ok(done) => snackbar::show(cx, SnackbarKind::Success, op.done_text(done)),
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                // Also after a failure: an earlier group may already have moved.
-                this.reload(cx);
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
-    /// Arms the control, or runs the delete when it is already armed.
-    fn ask_delete(&mut self, control: Control, groups: Vec<SectionFiles>, cx: &mut Context<Self>) {
-        if self.running.is_some() || groups.is_empty() {
-            return;
-        }
-        if self.armed.as_ref() != Some(&control) {
-            self.armed = Some(control);
-            self.disarm = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(ARM_TIMEOUT).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.armed = None;
-                    cx.notify();
-                });
-            });
+    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
+        if !op.groups().is_empty() {
+            self.armed = None;
+            InFlight::start(op, cx);
             cx.notify();
-            return;
         }
-        self.run(Op::Delete { control, groups }, cx);
+    }
+
+    /// Arms the control `delete` comes from, or runs it when it is already
+    /// armed.
+    fn ask_delete(&mut self, delete: Op, _: &mut Window, cx: &mut Context<Self>) {
+        if self.armed.as_ref() == Some(delete.control()) {
+            return self.run(delete, cx);
+        }
+        self.armed = Some(delete.control().clone());
+        self.disarm = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARM_TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.armed = None;
+                cx.notify();
+            });
+        });
+        cx.notify();
     }
 
     fn open_folder(&mut self, section: SectionRef, cx: &mut Context<Self>) {
@@ -630,7 +668,10 @@ impl InstalledContentPage {
         title: SharedString,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let busy = self.running.is_some();
+        let copying = self
+            .ops
+            .read(cx)
+            .any(|op| matches!(op, Op::Copy { control: running, .. } if *running == control));
         let bulk = label.is_some();
         let button = match label {
             Some(label) => widgets::small_pill_button(
@@ -650,8 +691,8 @@ impl InstalledContentPage {
         }
         .tooltip(title.clone())
         .accessibility_label(title)
-        .loading(self.running.as_ref().map(Op::control) == Some(&control))
-        .disabled(busy);
+        .loading(copying)
+        .disabled(self.waits(&control, cx));
         let page = cx.entity();
         button.dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, cx| {
             let targets = page.read(cx).copy_targets_for(&control);
@@ -671,10 +712,11 @@ impl InstalledContentPage {
                     to_title: target.title.clone(),
                     groups: target.groups.clone(),
                 };
+                let waits = page.read(cx).ops.read(cx).waits(&op);
                 let page = page.clone();
                 menu = menu.item(
                     PopupMenuItem::new(text)
-                        .disabled(count == 0)
+                        .disabled(count == 0 || waits)
                         .when(count == 0, |item| item.icon(Icon::new(MdIcon::Check)))
                         .on_click(move |_, _, cx| {
                             page.update(cx, |page, cx| page.run(op.clone(), cx))
@@ -712,16 +754,12 @@ impl InstalledContentPage {
                 widgets::round_button(id, Tone::Destructive, MdIcon::Delete, Round::Toolbar, cx)
             }
         };
-        let loading = self.running.as_ref().map(Op::control) == Some(&control);
         let title = if armed { armed_title } else { title };
-        button
+        let button = button
             .tooltip(title.clone())
             .accessibility_label(title)
-            .loading(loading)
-            .disabled(self.running.is_some())
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.ask_delete(control.clone(), groups.clone(), cx)
-            }))
+            .disabled(self.waits(&control, cx));
+        op_button(button, Op::Delete { control, groups }, Self::ask_delete, cx)
     }
 
     fn render_selection_bar(
@@ -756,7 +794,6 @@ impl InstalledContentPage {
                     None,
                     cx,
                 )
-                .disabled(self.running.is_some())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.selection.clear();
                     cx.notify();
@@ -800,7 +837,6 @@ impl InstalledContentPage {
         };
         let control = Control::File(section.clone(), file.file_name.clone());
         let selected = self.selection.contains(&entry);
-        let busy = self.running.is_some();
         h_flex()
             .items_center()
             .gap_3()
@@ -810,14 +846,12 @@ impl InstalledContentPage {
             .rounded(theme::radius_card())
             .bg(theme::palette().page)
             .child(
-                widgets::checkbox(control.id("tick"), selected)
-                    .when(busy, |this| this.opacity(0.5))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.running.is_none() {
-                            toggle_selection(&mut this.selection, entry.clone());
-                            cx.notify();
-                        }
-                    })),
+                widgets::checkbox(control.id("tick"), selected).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        toggle_selection(&mut this.selection, entry.clone());
+                        cx.notify();
+                    },
+                )),
             )
             .child(
                 v_flex()
@@ -970,7 +1004,6 @@ impl InstalledContentPage {
                                 ("name", &location_title(location)),
                             ],
                         ))
-                        .disabled(self.running.is_some())
                         .on_click(cx.listener({
                             let section = section.clone();
                             move |this, _, _, cx| {
@@ -1198,8 +1231,6 @@ impl InstalledContentPage {
                     cx,
                 )
                 .tooltip(t("installedContentRefresh"))
-                // A reload mid-action would race the reload the action does.
-                .disabled(self.running.is_some())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.locations = Loadable::Loading;
                     this.selection.clear();
@@ -1236,6 +1267,7 @@ impl Render for InstalledContentPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops::Op as _;
     use quadrant_core::content::ContentSection;
     use quadrant_host::QuadrantHostOptions;
 
@@ -1404,6 +1436,25 @@ mod tests {
             ..file("pack")
         };
         assert_eq!(describe_file(&folder), "Folder");
+    }
+
+    #[test]
+    fn an_op_waits_only_for_the_sections_it_touches() {
+        let packs = ModType::ResourcePack;
+        let delete = |location: &str, mod_type, name: &str| Op::Delete {
+            control: Control::Selection,
+            groups: group_by_section(&[pick(location, mod_type, name)]),
+        };
+        let copy = Op::Copy {
+            control: Control::Selection,
+            to: "prism:one".into(),
+            to_title: "One".into(),
+            groups: group_by_section(&[pick("minecraft", packs, "a.zip")]),
+        };
+        assert!(delete("minecraft", packs, "b.zip").waits_for(&copy));
+        assert!(delete("prism:one", packs, "b.zip").waits_for(&copy));
+        assert!(!delete("prism:two", packs, "b.zip").waits_for(&copy));
+        assert!(!delete("minecraft", ModType::ShaderPack, "s.zip").waits_for(&copy));
     }
 
     #[test]

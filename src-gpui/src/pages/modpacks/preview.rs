@@ -60,14 +60,11 @@ impl ModpacksPage {
     /// Shows `name` as exporting, or nothing running with `None`. Nothing is
     /// exported.
     pub fn preview_exporting(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-        self.running = name
-            .map(|name| Op::Export {
-                name: name.to_string(),
-                to: PathBuf::new(),
-            })
-            .into_iter()
-            .collect();
-        cx.notify();
+        let op = name.map(|name| Op::Export {
+            name: name.to_string(),
+            to: PathBuf::new(),
+        });
+        self.ops.update(cx, |ops, cx| ops.preview(op, cx));
     }
 
     /// Opens `modpack`'s Prism Launcher menu, as a click on its button does,

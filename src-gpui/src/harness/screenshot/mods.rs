@@ -11,7 +11,8 @@ use quadrant_core::{
 
 use super::{Camera, NETWORK_SETTLE, Stage, samples::ALPHA_PACK};
 use crate::{
-    backend::Backend, harness::stage::BETA_PACK, pages::search::logic::ContentType, route::Route,
+    backend::Backend, harness::stage::BETA_PACK, local_packs::LocalPacks,
+    pages::search::logic::ContentType, route::Route,
 };
 
 /// Shows what Search finds for `query` among the `content` that suits the
@@ -69,9 +70,7 @@ async fn register_old_mod(stage: &Stage) -> Result<()> {
         })
     })?;
     registered.await?;
-    stage.current_modpack(|page, _, cx| page.refresh(cx))?;
-    stage.modpacks(|page, _, cx| page.refresh(cx))?;
-    stage.search(|page, window, cx| page.refresh_modpacks(window, cx))
+    stage.update(|_, cx| LocalPacks::changed(cx))
 }
 
 /// The Update button of Current modpack.

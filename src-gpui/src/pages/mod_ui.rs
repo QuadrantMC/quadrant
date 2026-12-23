@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, button::Button, h_flex, v_flex};
+use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
     mc_mod::{Mod, ModType},
     models::{LocalModpack, ModSource},
@@ -22,6 +22,7 @@ use quadrant_core::{
 use crate::{
     assets::MdIcon,
     i18n::{compact_count, t},
+    installs::Running,
     pages::mod_grid::CardSlot,
     prefs::Prefs,
     theme::{self, Tone},
@@ -62,8 +63,8 @@ pub struct CardActions {
     pub open_web: bool,
 }
 
-/// `installed` says the target modpack has the mod; `finished` that this
-/// card's own install just completed, which retires its download button.
+/// `installed` says the target modpack has the mod; `finished` that it was
+/// installed since the card appeared, which retires its download button.
 pub fn card_actions(item: &Mod, installed: bool, finished: bool) -> CardActions {
     let can_download =
         item.downloadable && !matches!(item.mod_type, ModType::Modpack | ModType::DataPack);
@@ -103,9 +104,9 @@ pub enum CardPress {
 pub struct CardStatus {
     pub installed: bool,
     pub finished: bool,
-    /// This card's running install's progress. Other cards stay usable
-    /// while it runs; the page ignores a second press on this one.
-    pub progress: Option<i32>,
+    /// What runs on this card's mod. Other cards stay usable meanwhile, and
+    /// a second press on this one is ignored.
+    pub running: Option<Running>,
 }
 
 pub fn source_label(source: &ModSource) -> SharedString {
@@ -155,7 +156,7 @@ pub fn card_key(item: &Mod, status: CardStatus) -> u64 {
     item.download_count.hash(&mut hasher);
     source_label(&item.source).hash(&mut hasher);
     card_actions(item, status.installed, status.finished).hash(&mut hasher);
-    (status.installed, status.progress).hash(&mut hasher);
+    (status.installed, status.running).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -183,12 +184,6 @@ pub fn mod_card<P: 'static>(
             on_press(this, what, &item, origin.get(), window, cx)
         })
     };
-    let label = |key: &str| -> SharedString {
-        match status.progress {
-            Some(progress) => format!("{progress}%").into(),
-            None => t(key),
-        }
-    };
     let mut buttons: Vec<AnyElement> = Vec::new();
     if actions.delete {
         buttons.push(
@@ -196,33 +191,26 @@ pub fn mod_card<P: 'static>(
                 ("delete", index),
                 Tone::Destructive,
                 t("delete"),
-                MdIcon::Delete,
+                working_icon(MdIcon::Delete, status.running == Some(Running::Delete)),
             )
             .on_click(press(CardPress::Delete))
             .into_any_element(),
         );
     }
     if let Some(primary) = actions.primary {
-        let button = match primary {
-            Primary::Installed => card_button(
-                ("primary", index),
-                Tone::Neutral,
-                t("installed"),
-                MdIcon::Check,
-            ),
-            Primary::Update => card_button(
-                ("primary", index),
-                Tone::Positive,
-                label("update"),
-                MdIcon::FileDownload,
-            ),
-            Primary::Download => card_button(
-                ("primary", index),
-                Tone::Positive,
-                label("download"),
-                MdIcon::FileDownload,
-            ),
+        let (tone, key, icon) = match primary {
+            Primary::Installed => (Tone::Neutral, "installed", MdIcon::Check),
+            Primary::Update => (Tone::Positive, "update", MdIcon::FileDownload),
+            Primary::Download => (Tone::Positive, "download", MdIcon::FileDownload),
         };
+        let (label, icon) = match status.running {
+            Some(Running::Download(progress)) => (
+                format!("{}%", progress.download).into(),
+                MdIcon::FileDownload,
+            ),
+            _ => (t(key), icon),
+        };
+        let button = card_button(("primary", index), tone, label, button_icon(icon));
         buttons.push(
             button
                 .on_click(press(CardPress::Primary(primary)))
@@ -231,9 +219,14 @@ pub fn mod_card<P: 'static>(
     }
     if actions.select {
         buttons.push(
-            card_button(("select", index), Tone::Primary, t("select"), MdIcon::Check)
-                .on_click(press(CardPress::Select))
-                .into_any_element(),
+            card_button(
+                ("select", index),
+                Tone::Primary,
+                t("select"),
+                working_icon(MdIcon::Check, status.running == Some(Running::Register)),
+            )
+            .on_click(press(CardPress::Select))
+            .into_any_element(),
         );
     }
     if actions.open_web {
@@ -384,24 +377,34 @@ pub fn source_pill(label: impl Into<SharedString>, source: &ModSource) -> Div {
     widgets::badge(label, None, fill, text)
 }
 
+fn button_icon(icon: MdIcon) -> AnyElement {
+    Icon::new(icon).size_5().into_any_element()
+}
+
+/// `icon`, or a spinner in its place while what the button starts runs.
+fn working_icon(icon: MdIcon, running: bool) -> AnyElement {
+    if !running {
+        return button_icon(icon);
+    }
+    h_flex()
+        .size_5()
+        .justify_center()
+        .child(Spinner::new())
+        .into_any_element()
+}
+
 /// An `h-8` action on a mod card, the icon after the label.
 fn card_button(
     id: impl Into<ElementId>,
     tone: Tone,
     label: impl Into<SharedString>,
-    icon: MdIcon,
+    icon: AnyElement,
 ) -> Stateful<Div> {
     widgets::filled_light(id, tone)
         .h_8()
         .px_5()
         .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            h_flex()
-                .gap_1p5()
-                .text_xs()
-                .child(label.into())
-                .child(Icon::new(icon).size_5()),
-        )
+        .child(h_flex().gap_1p5().text_xs().child(label.into()).child(icon))
 }
 
 /// The round "open in the web" button on a mod card.

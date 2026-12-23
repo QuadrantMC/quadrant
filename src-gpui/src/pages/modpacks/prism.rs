@@ -7,10 +7,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
-    rems,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled, Task, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, popover::Popover};
 use quadrant_core::prism::{PrismInstance, PrismSyncPlan};
@@ -19,8 +18,9 @@ use quadrant_host::QuadrantHost;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{describe, t, t_with},
+    i18n::{t, t_with},
     loadable::Loadable,
+    ops::{self, Ended, InFlight},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
@@ -52,7 +52,29 @@ impl Op {
         }
     }
 
-    pub async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
+    fn modpack(&self) -> &str {
+        match self {
+            Op::Apply { modpack, .. } | Op::Detach { modpack, .. } => modpack,
+        }
+    }
+
+    fn instance(&self) -> &str {
+        match self {
+            Op::Apply { instance, .. } | Op::Detach { instance, .. } => instance,
+        }
+    }
+}
+
+impl ops::Op for Op {
+    type Done = ();
+
+    /// An instance runs one modpack, and a modpack's menu is closed while its
+    /// button shows a change.
+    fn waits_for(&self, running: &Self) -> bool {
+        self.instance() == running.instance() || self.modpack() == running.modpack()
+    }
+
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Op::Apply { modpack, instance } => {
                 host.apply_modpack_to_prism_instance(modpack, instance)
@@ -62,17 +84,13 @@ impl Op {
         }
     }
 
-    fn modpack(&self) -> &str {
-        match self {
-            Op::Apply { modpack, .. } | Op::Detach { modpack, .. } => modpack,
-        }
-    }
-
-    fn done_text(&self) -> SharedString {
-        match self {
-            Op::Apply { .. } => t("prismApplySuccess"),
-            Op::Detach { .. } => t("prismDetachSuccess"),
-        }
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        let (kind, text) = match (result, self) {
+            (Ok(()), Op::Apply { .. }) => (SnackbarKind::Success, t("prismApplySuccess")),
+            (Ok(()), Op::Detach { .. }) => (SnackbarKind::Success, t("prismDetachSuccess")),
+            (Err(error), _) => (SnackbarKind::Error, error.clone()),
+        };
+        snackbar::show(cx, kind, text);
     }
 }
 
@@ -121,12 +139,8 @@ pub fn switch_hint(
         .then(|| t_with("prismInstanceSwitchHint", &[("target", &parts.join(" · "))]))
 }
 
-/// Emitted after an op succeeds, so the page reloads its modpacks and,
-/// through them, the instances.
-pub struct Changed;
-
 /// The instances every card's menu offers, and the menu that is open. One
-/// per Apply page.
+/// per Apply page. They are listed again after each change.
 pub struct PrismMenus {
     instances: Loadable<Vec<PrismInstance>>,
     /// By modpack name, asked for when its menu first opens. Applying
@@ -134,21 +148,24 @@ pub struct PrismMenus {
     plans: HashMap<String, Loadable<Vec<PrismSyncPlan>>>,
     /// The modpack whose menu is open.
     open: Option<String>,
-    running: Option<Op>,
+    ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
     planning: Vec<Task<()>>,
 }
 
-impl EventEmitter<Changed> for PrismMenus {}
-
 impl PrismMenus {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let ops = InFlight::follow(cx);
+        cx.subscribe(&ops, |this: &mut Self, _, _: &Ended<Op>, cx| {
+            this.refresh(cx)
+        })
+        .detach();
         let mut menus = Self {
             instances: Loadable::Idle,
             plans: HashMap::new(),
             open: None,
-            running: None,
+            ops,
             listing: Task::ready(()),
             planning: Vec::new(),
         };
@@ -216,32 +233,9 @@ impl PrismMenus {
         cx.notify();
     }
 
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        self.open = None;
-        self.running = Some(op.clone());
-        let task = Backend::global(cx).run(cx, {
-            let op = op.clone();
-            move |host| op.perform(host)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running = None;
-                match result {
-                    Ok(()) => {
-                        cx.emit(Changed);
-                        snackbar::show(cx, SnackbarKind::Success, op.done_text());
-                    }
-                    Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+    fn pick(&mut self, op: Op, cx: &mut Context<Self>) {
+        self.set_open(None, cx);
+        InFlight::start(op, cx);
     }
 
     /// The "Applied to Prism Launcher" line under a card's metadata.
@@ -257,10 +251,7 @@ impl PrismMenus {
             return None;
         }
         let open = menus.open.as_deref() == Some(modpack);
-        let running_here = menus
-            .running
-            .as_ref()
-            .is_some_and(|op| op.modpack() == modpack);
+        let running_here = menus.ops.read(cx).any(|op| op.modpack() == modpack);
         let button = widgets::pill_button(
             element_id("prism-button", modpack),
             Tone::Neutral,
@@ -333,12 +324,13 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
         Some(Loadable::Ready(plans)) => plans.as_slice(),
         Some(Loadable::Idle | Loadable::Loading | Loadable::Failed(_)) | None => &[],
     };
-    let busy = menus.running.is_some();
+    let ops = menus.ops.read(cx);
     let items: Vec<_> = menus
         .instances()
         .iter()
         .map(|instance| {
             let op = Op::toggle(modpack, instance);
+            let busy = ops.waits(&op);
             let this = this.clone();
             menu_item(element_id("prism-instance", &instance.id), busy)
                 .flex()
@@ -346,7 +338,7 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
                 .items_start()
                 .when(!busy, |item| {
                     item.on_click(move |_, _, cx| {
-                        this.update(cx, |menus, cx| menus.run(op.clone(), cx))
+                        this.update(cx, |menus, cx| menus.pick(op.clone(), cx))
                     })
                 })
                 .child(
@@ -381,6 +373,7 @@ fn muted(text: impl Into<SharedString>) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ops::Op as _;
     use quadrant_core::models::ModLoader;
 
     fn instance(id: &str, version: Option<&str>, applied: Option<&str>) -> PrismInstance {
@@ -434,6 +427,18 @@ mod tests {
                 instance: "b".into()
             }
         );
+    }
+
+    #[test]
+    fn a_change_waits_only_for_its_instance_and_its_modpack() {
+        let apply = |modpack: &str, instance: &str| Op::Apply {
+            modpack: modpack.into(),
+            instance: instance.into(),
+        };
+        let running = apply("Alpha", "a");
+        assert!(apply("Beta", "a").waits_for(&running));
+        assert!(apply("Alpha", "b").waits_for(&running));
+        assert!(!apply("Beta", "b").waits_for(&running));
     }
 
     #[test]

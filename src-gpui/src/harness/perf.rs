@@ -22,6 +22,7 @@ use serde_json::json;
 use super::stage::{self, BETA_PACK, Stage, move_pointer, navigate};
 use crate::{
     app,
+    local_packs::LocalPacks,
     pages::Page,
     remote_images,
     route::Route,
@@ -683,7 +684,8 @@ impl Driver {
                     match self.slot.unwrap_or(0) % 4 {
                         0 => modpacks.update(cx, |page, cx| page.open_create_dialog(window, cx)),
                         2 => modpacks.update(cx, |page, cx| {
-                            if let Some(modpack) = page.modpack(BETA_PACK) {
+                            let packs = LocalPacks::global(cx).read(cx);
+                            if let Some(modpack) = packs.named(BETA_PACK).cloned() {
                                 page.open_update_dialog(modpack, window, cx);
                             }
                         }),
