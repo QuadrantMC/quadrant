@@ -1,13 +1,14 @@
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, Context, Decorations, DispatchPhase, Entity, Global,
+    AnyElement, AnyView, App, AsyncApp, Context, Decorations, DispatchPhase, Entity,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
     ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Window, WindowControlArea,
     WindowHandle, actions, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Root, h_flex, v_flex};
+use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
@@ -26,45 +27,21 @@ use crate::{
 /// The config key the desktop app keeps the rail's last page under.
 const LAST_PAGE: &str = "lastPageName";
 
-/// The page a window opens on: the one last picked in the rail.
-struct LastPage(Route);
-
-impl Global for LastPage {}
-
-/// Reads the page the rail last opened, so the window opens on it as the
-/// desktop app's does. Screenshot and perf runs, and anything unreadable,
-/// start on Apply. Call before opening the window.
-pub fn restore_last_page(interactive: bool, cx: &mut App) {
-    let route = if interactive {
-        let read =
-            Backend::global(cx).run(cx, |host| async move { host.get_config_value(LAST_PAGE) });
-        // A read of the config file the host already holds in memory.
-        cx.foreground_executor()
-            .block_with_timeout(Duration::from_millis(500), read)
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .and_then(|name| name.as_str().and_then(Route::from_name))
-    } else {
-        None
-    };
-    let route = route.unwrap_or(Route::Modpacks);
-    log::debug!("Opening on the {} page", route.name());
-    cx.set_global(LastPage(route));
+/// The page last picked in the rail, for a window to open on as the desktop
+/// app's does; Apply when nothing readable is saved.
+pub fn last_page(host: &QuadrantHost) -> Route {
+    host.get_config_value(LAST_PAGE)
+        .ok()
+        .flatten()
+        .and_then(|name| name.as_str().and_then(Route::from_name))
+        .unwrap_or(Route::Modpacks)
 }
 
 /// Saves `route` as the page to open next time, as the rail does.
-fn remember_page(route: Route, cx: &mut App) {
-    cx.set_global(LastPage(route));
-    let task = Backend::global(cx).run(cx, move |host| async move {
+fn remember_page(route: Route, cx: &App) {
+    Backend::global(cx).run_logged(cx, "save the last page", move |host| async move {
         host.set_config_value(LAST_PAGE, route.name().into())
     });
-    cx.spawn(async move |_| {
-        if let Err(error) = task.await {
-            log::warn!("Couldn't save the last page: {error:#}");
-        }
-    })
-    .detach();
 }
 
 /// Opens each batch of links `inbox` brings, from this launch, a later one
@@ -203,16 +180,13 @@ impl Entrance {
 }
 
 impl QuadrantApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(start: Route, cx: &mut Context<Self>) -> Self {
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
         Self {
-            history: History::new(
-                cx.try_global::<LastPage>()
-                    .map_or(Route::Modpacks, |last| last.0),
-            ),
+            history: History::new(start),
             pages: HashMap::new(),
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
@@ -593,7 +567,9 @@ mod tests {
     #[gpui::test]
     fn ctrl_f_focuses_the_open_pages_search(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(cx));
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Modpacks, cx)
+        });
         cx.update(|window, cx| {
             window.activate_window();
             window.blur(cx);
@@ -603,5 +579,19 @@ mod tests {
         cx.simulate_keystrokes("ctrl-f");
         cx.run_until_parked();
         assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+    }
+
+    #[gpui::test]
+    fn the_page_picked_in_the_rail_opens_next_time(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        assert_eq!(last_page(&host), Route::Modpacks);
+        cx.update(|_, cx| remember_page(Route::Settings, cx));
+        crate::test_app::wait_for(&mut cx, "the page to be saved", |_| {
+            last_page(&host) == Route::Settings
+        });
+        host.set_config_value(LAST_PAGE, 2.into()).unwrap();
+        assert_eq!(last_page(&host), Route::Modpacks, "a legacy page number");
     }
 }

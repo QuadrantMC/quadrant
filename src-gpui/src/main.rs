@@ -60,7 +60,7 @@ use quadrant_host::{
     updates,
 };
 
-use crate::{app::QuadrantApp, backend::Backend, prefs::Prefs};
+use crate::{app::QuadrantApp, backend::Backend, prefs::Prefs, route::Route};
 
 /// The desktop app's Tauri identifier, whose data folder this app shares.
 const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
@@ -415,6 +415,8 @@ struct Running {
     backend: Backend,
     prefs: Prefs,
     themes: color_theme::Themes,
+    /// The page the window opens on.
+    start_page: Route,
     args: Args,
     /// The data folder in use, resolved.
     data_dir: PathBuf,
@@ -499,7 +501,7 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
         Some(Err(error)) => Err(error),
         None => Ok(None),
     };
-    let (backend, prefs, themes) = start(&args)?;
+    let (backend, prefs, themes, start_page) = start(&args)?;
     // The host has set up logging by now.
     let primary = primary.unwrap_or_else(|error| {
         log::warn!("Later launches will start instances of their own: {error:#}");
@@ -522,6 +524,7 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
         backend,
         prefs,
         themes,
+        start_page,
         args,
         data_dir,
         primary,
@@ -530,7 +533,7 @@ fn launch(raw_args: Vec<OsString>, launched: Launch) -> Result<Option<Running>> 
     }))
 }
 
-fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
+fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes, Route)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -558,7 +561,11 @@ fn start(args: &Args) -> Result<(Backend, Prefs, color_theme::Themes)> {
     }
     let prefs = Prefs::read(&host);
     let themes = color_theme::Themes::scan(&color_theme::folder(&host.options().data_dir));
-    Ok((Backend::new(host, runtime), prefs, themes))
+    let start_page = match args.mode {
+        Mode::Interactive => app::last_page(&host),
+        _ => Route::Modpacks,
+    };
+    Ok((Backend::new(host, runtime), prefs, themes, start_page))
 }
 
 /// Debug builds only: `QUADRANT_NATIVE_BACKGROUND` opens the window without
@@ -577,6 +584,7 @@ fn background_window() -> bool {
 fn open_main_window(
     mode: &Mode,
     autostart: bool,
+    start_page: Route,
     cx: &mut App,
 ) -> gpui::Task<Result<WindowHandle<Root>>> {
     #[cfg(feature = "screenshot")]
@@ -625,8 +633,8 @@ fn open_main_window(
         }
         options.inactive_frame_interval = None;
     }
-    cx.open_window(options, |window, cx| {
-        let view = cx.new(QuadrantApp::new);
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| QuadrantApp::new(start_page, cx));
         cx.new(|cx| Root::new(view, window, cx))
     })
 }
@@ -638,19 +646,20 @@ fn main() -> ExitCode {
     let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Before parsing, so a bad argument is reported in the console too.
     let console = console::Console::setup(raw_args.iter().any(|arg| is_debug_flag(arg)));
-    let (backend, prefs, themes, args, data_dir, primary, autostart, bundle) =
+    let (backend, prefs, themes, start_page, args, data_dir, primary, autostart, bundle) =
         match launch(raw_args, launched) {
             Ok(Some(Running {
                 backend,
                 prefs,
                 themes,
+                start_page,
                 args,
                 data_dir,
                 primary,
                 autostart,
                 bundle,
             })) => (
-                backend, prefs, themes, args, data_dir, primary, autostart, bundle,
+                backend, prefs, themes, start_page, args, data_dir, primary, autostart, bundle,
             ),
             Ok(None) => return ExitCode::SUCCESS,
             Err(error) => {
@@ -711,7 +720,6 @@ fn main() -> ExitCode {
         #[cfg(not(feature = "updater"))]
         let _ = bundle;
         start_background_jobs(&args, cx);
-        app::restore_last_page(args.mode == Mode::Interactive, cx);
         // On Linux, `--autostart` starts straight into the tray without
         // creating and immediately closing a window. If no tray is available,
         // fall through and open the window normally so the app stays reachable.
@@ -721,7 +729,7 @@ fn main() -> ExitCode {
             && !background_window()
             && tray::install(
                 None,
-                |cx| open_main_window(&Mode::Interactive, false, cx),
+                move |cx| open_main_window(&Mode::Interactive, false, start_page, cx),
                 cx,
             )
         {
@@ -735,7 +743,7 @@ fn main() -> ExitCode {
             app::open_links(inbox, None, cx);
             return;
         }
-        let open = open_main_window(&args.mode, args.autostart, cx);
+        let open = open_main_window(&args.mode, args.autostart, start_page, cx);
         cx.spawn(async move |cx| {
             let window = match open.await {
                 Ok(window) => window,
@@ -755,7 +763,9 @@ fn main() -> ExitCode {
                         if !background_window() {
                             tray::install(
                                 Some(window),
-                                |cx| open_main_window(&Mode::Interactive, false, cx),
+                                move |cx| {
+                                    open_main_window(&Mode::Interactive, false, start_page, cx)
+                                },
                                 cx,
                             );
                         }
