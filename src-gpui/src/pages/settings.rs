@@ -31,7 +31,7 @@ use crate::{
     pages::account::TERMS_URL,
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Round, Tone},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
@@ -650,8 +650,14 @@ impl SettingsPage {
                     .my_4()
                     .gap_2()
                     .child(
-                        theme::icon_button("ui-scale-down", Tone::Control, MdIcon::Remove, cx)
-                            .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
+                        theme::round_button(
+                            "ui-scale-down",
+                            Tone::Control,
+                            MdIcon::Remove,
+                            Round::Step,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
                     )
                     .child(
                         div()
@@ -664,8 +670,14 @@ impl SettingsPage {
                             .child(format!("{scale}%")),
                     )
                     .child(
-                        theme::icon_button("ui-scale-up", Tone::Control, MdIcon::Add, cx)
-                            .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
+                        theme::round_button(
+                            "ui-scale-up",
+                            Tone::Control,
+                            MdIcon::Add,
+                            Round::Step,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
                     ),
             )
     }

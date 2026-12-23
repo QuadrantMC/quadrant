@@ -31,7 +31,7 @@ use crate::{
     loadable::{Loadable, Reload},
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Round, Tone},
 };
 
 /// How long an armed delete waits for its confirming click.
@@ -665,9 +665,13 @@ impl InstalledContentPage {
                 Some(MdIcon::ContentCopy),
                 cx,
             ),
-            None => {
-                theme::toolbar_button(control.id("copy"), Tone::Control, MdIcon::ContentCopy, cx)
-            }
+            None => theme::round_button(
+                control.id("copy"),
+                Tone::Control,
+                MdIcon::ContentCopy,
+                Round::Toolbar,
+                cx,
+            ),
         }
         .tooltip(title.clone())
         .accessibility_label(title)
@@ -729,7 +733,9 @@ impl InstalledContentPage {
             (false, Some(text)) => {
                 theme::small_pill_button(id, Tone::Destructive, text, Some(MdIcon::Delete), cx)
             }
-            (false, None) => theme::toolbar_button(id, Tone::Destructive, MdIcon::Delete, cx),
+            (false, None) => {
+                theme::round_button(id, Tone::Destructive, MdIcon::Delete, Round::Toolbar, cx)
+            }
         };
         let loading = self.running.as_ref().map(Op::control) == Some(&control);
         let title = if armed { armed_title } else { title };
@@ -1209,15 +1215,21 @@ impl InstalledContentPage {
                     .child(t("installedContent")),
             )
             .child(
-                theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
-                    .tooltip(t("installedContentRefresh"))
-                    // A reload mid-action would race the reload the action does.
-                    .disabled(self.running.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.locations = Loadable::Loading;
-                        this.selection.clear();
-                        this.reload(cx)
-                    })),
+                theme::round_button(
+                    "refresh",
+                    Tone::Control,
+                    MdIcon::Refresh,
+                    Round::Toolbar,
+                    cx,
+                )
+                .tooltip(t("installedContentRefresh"))
+                // A reload mid-action would race the reload the action does.
+                .disabled(self.running.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.locations = Loadable::Loading;
+                    this.selection.clear();
+                    this.reload(cx)
+                })),
             )
     }
 }

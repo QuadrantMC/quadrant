@@ -21,11 +21,12 @@ use gpui::{
 use gpui_component::{
     Icon, Theme, ThemeMode,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
+    h_flex,
 };
 
 use quadrant_core::models::ModSource;
 
-use crate::{assets::MdIcon, motion, route::Route, snackbar::SnackbarKind};
+use crate::{assets::MdIcon, motion, route::Route};
 
 pub const FONT_FAMILY: &str = "Inter";
 /// The root font size at 100% UI scale.
@@ -335,11 +336,17 @@ pub enum Tone {
     Scrim,
     /// red-700 that turns red-600 on hover: the bell with unread notifications.
     Alert,
+    /// slate-700 that turns red-700 on hover: kicking a Quadrant Sync member.
+    Kick,
+    /// sky-700: the Search button.
+    Search,
 }
 
+/// A button's resting fill, its hovered fill and its label's color.
+type Colors = (Rgba, Rgba, Rgba);
+
 impl Tone {
-    /// The resting fill, the hovered fill and the label's color.
-    fn colors(self) -> (Rgba, Rgba, Rgba) {
+    fn colors(self) -> Colors {
         let p = palette();
         match self {
             Self::Primary => (p.primary, p.primary_hover, p.on_accent),
@@ -352,15 +359,16 @@ impl Tone {
             Self::Control => (p.control, p.control_hover, p.text),
             Self::Alert => (p.destructive_hover, p.alert_hover, p.on_accent),
             Self::Scrim => (p.scrim, p.scrim_hover, p.on_accent),
+            Self::Kick => (p.control, p.destructive_hover, p.text),
+            Self::Search => (p.search, p.search_hover, p.on_accent),
         }
     }
 }
 
-/// A fully rounded button in `color` that turns `hover` under the pointer,
-/// labelled in `label`.
-fn filled(id: impl Into<ElementId>, color: Rgba, hover: Rgba, label: Rgba, cx: &App) -> Button {
+/// A fully rounded button in `colors`.
+fn colored(id: impl Into<ElementId>, (fill, hover, label): Colors, cx: &App) -> Button {
     let variant = ButtonCustomVariant::new(cx)
-        .color(color.into())
+        .color(fill.into())
         .hover(hover.into())
         .active(hover.into())
         .foreground(label.into());
@@ -369,7 +377,34 @@ fn filled(id: impl Into<ElementId>, color: Rgba, hover: Rgba, label: Rgba, cx: &
         .rounded(ButtonRounded::Size(px(999.)))
         // A custom variant paints its resting color at 20% strength; the
         // explicit background restores the solid fill, and hover still wins.
-        .bg(color)
+        .bg(fill)
+}
+
+/// A fully rounded button in `tone`, for a caller that sizes and fills it.
+fn filled(id: impl Into<ElementId>, tone: Tone, cx: &App) -> Button {
+    colored(id, tone.colors(), cx)
+}
+
+/// The app's `h-10` extrabold pill around `label`.
+fn pill(id: impl Into<ElementId>, tone: Tone, label: impl IntoElement, cx: &App) -> Button {
+    filled(id, tone, cx)
+        .h_10()
+        .px_4()
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .child(label)
+}
+
+/// What a button says: its label, then its icon.
+fn icon_last(label: impl Into<SharedString>, icon: Option<MdIcon>) -> Div {
+    h_flex()
+        .gap_2()
+        .child(label.into())
+        .when_some(icon, |this, icon| this.child(Icon::new(icon).size_5()))
+}
+
+/// What a button says: its icon, in the size it has, then its label.
+fn icon_first(icon: Icon, label: impl Into<SharedString>) -> Div {
+    h_flex().gap_2().child(icon).child(label.into())
 }
 
 /// An `h-10` extrabold pill with the label first and the icon after it, as
@@ -381,43 +416,70 @@ pub fn pill_button(
     icon: Option<MdIcon>,
     cx: &App,
 ) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .h_10()
-        .px_4()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            gpui_component::h_flex()
-                .gap_2()
-                .items_center()
-                .child(label.into())
-                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_5())),
-        )
+    pill(id, tone, icon_last(label, icon), cx)
 }
 
-/// A `w-10 h-10` round icon button, as in the modpack toolbar.
-pub fn toolbar_button(id: impl Into<ElementId>, tone: Tone, icon: MdIcon, cx: &App) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .size_10()
-        .child(Icon::new(icon).size_5())
+/// [`pill_button`] with a `text-sm` label, as on the Installed content page.
+pub fn small_pill_button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    label: impl Into<SharedString>,
+    icon: Option<MdIcon>,
+    cx: &App,
+) -> Button {
+    pill(id, tone, icon_last(label, icon).text_sm(), cx)
 }
 
-/// The desktop app's `Button` around a `w-5 h-5` icon: `p-2`, round, as
-/// the settings' UI scale steps are drawn.
-pub fn icon_button(id: impl Into<ElementId>, tone: Tone, icon: MdIcon, cx: &App) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .size_9()
-        .child(Icon::new(icon).size_5())
+/// [`small_pill_button`] with the icon before the label, as on the mod
+/// install panel.
+pub fn wide_button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    label: impl Into<SharedString>,
+    icon: MdIcon,
+    cx: &App,
+) -> Button {
+    let icon = Icon::new(icon).size_5();
+    pill(id, tone, icon_first(icon, label).text_sm(), cx)
 }
 
-/// A `p-2` round icon button, as in the window controls.
-pub fn window_button(id: impl Into<ElementId>, tone: Tone, icon: MdIcon, cx: &App) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .size_8()
-        .child(Icon::new(icon).size_4())
+/// The desktop app's `CancelButton`: a back arrow before the label.
+pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let icon = Icon::new(MdIcon::ArrowBack).size_6();
+    pill(id, Tone::Neutral, icon_first(icon, label).gap_1(), cx)
+}
+
+/// The Search button: sky-700, the search icon before the label.
+pub fn search_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let icon = Icon::new(MdIcon::Search).size(rems(1.125));
+    pill(id, Tone::Search, icon_first(icon, label).text_sm(), cx).px_5()
+}
+
+/// How large a [`round_button`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Round {
+    /// `w-8 h-8` around a `w-4` icon, as in the window controls.
+    Window,
+    /// `w-9 h-9` around a `w-5` icon, as the settings' UI scale steps.
+    Step,
+    /// `w-10 h-10` around a `w-5` icon, as in the modpack toolbar.
+    Toolbar,
+}
+
+/// A round icon button.
+pub fn round_button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    icon: MdIcon,
+    size: Round,
+    cx: &App,
+) -> Button {
+    let (button, icon) = (filled(id, tone, cx), Icon::new(icon));
+    match size {
+        Round::Window => button.size_8().child(icon.size_4()),
+        Round::Step => button.size_9().child(icon.size_5()),
+        Round::Toolbar => button.size_10().child(icon.size_5()),
+    }
 }
 
 /// A rail button: slate-800, slate-700 when it is the open page, and the
@@ -433,24 +495,23 @@ pub fn rail_button(route: Route, active: bool, cx: &App) -> Button {
         Route::Settings => p.text_muted,
     };
     let base = if active { p.control } else { p.surface };
-    filled(route.id(), base, accent, p.text, cx)
+    colored(route.id(), (base, accent, p.text), cx)
         .size_12()
         .child(Icon::new(route.icon()).size_6())
 }
 
-/// The small `rounded-full` label next to a modpack name.
-pub fn badge(label: impl Into<SharedString>, icon: MdIcon) -> impl IntoElement {
-    gpui_component::h_flex()
+/// A small `rounded-full` label in `text` on `fill`, after its icon.
+pub fn badge(label: impl Into<SharedString>, icon: Option<MdIcon>, fill: Rgba, text: Rgba) -> Div {
+    h_flex()
         .gap_1()
-        .items_center()
         .px_2()
         .py_0p5()
         .rounded_full()
-        .bg(palette().control)
-        .text_color(palette().text_badge)
+        .bg(fill)
+        .text_color(text)
         .text_size(rems(11. / FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD)
-        .child(Icon::new(icon).size_3())
+        .when_some(icon, |this, icon| this.child(Icon::new(icon).size_3()))
         .child(label.into())
 }
 
@@ -463,13 +524,11 @@ pub fn panel_button(
     icon: MdIcon,
     cx: &App,
 ) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
+    filled(id, tone, cx)
         .p_2()
         .font_weight(FontWeight::EXTRA_BOLD)
         .child(
-            gpui_component::h_flex()
-                .items_center()
+            h_flex()
                 .justify_center()
                 .child(label.into())
                 .child(Icon::new(icon).size_4().mx_2()),
@@ -491,70 +550,39 @@ pub fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
         .child(title.into())
 }
 
-/// The desktop app's `CancelButton`: a back arrow before the label.
-pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    let (color, hover, label_color) = Tone::Neutral.colors();
-    filled(id, color, hover, label_color, cx)
-        .h_10()
-        .px_4()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            gpui_component::h_flex()
-                .gap_1()
-                .items_center()
-                .child(Icon::new(MdIcon::ArrowBack).size_6())
-                .child(label.into()),
-        )
-}
-
-/// A snackbar's fill and its text.
-fn snackbar_colors(kind: SnackbarKind, p: &Palette) -> (Rgba, Rgba) {
-    match kind {
-        SnackbarKind::Neutral => (p.control, p.text),
-        SnackbarKind::Success | SnackbarKind::Saved | SnackbarKind::Deleted => {
-            (p.positive, p.on_accent)
-        }
-        SnackbarKind::Error => (p.destructive_hover, p.on_accent),
-        SnackbarKind::Warning => (p.caution, p.on_accent),
-    }
-}
-
-/// The desktop app's snackbar: `p-4 rounded-4xl font-bold text-slate-50` on
-/// the kind's color.
-pub fn snackbar_surface(kind: SnackbarKind) -> Div {
-    let (fill, text) = snackbar_colors(kind, palette());
-    div()
-        .p_4()
-        .rounded(radius_card())
-        .bg(fill)
-        .text_color(text)
-        .font_weight(FontWeight::BOLD)
-}
-
 // Search and mod pages
 
 /// The providers' brand dots, the same in every theme.
 pub const CURSEFORGE_DOT: u32 = 0xf16436;
 pub const MODRINTH_DOT: u32 = 0x1bd96a;
 
-/// The Search button: sky-700, the search icon before the label.
-pub fn search_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    let p = palette();
-    filled(id, p.search, p.search_hover, p.on_accent, cx)
-        .h_10()
-        .px_5()
-        .font_weight(FontWeight::EXTRA_BOLD)
+/// An `h-8` option on `button`, which is blue-600 when it is `picked` and
+/// slate-700 otherwise.
+fn option<E: Styled + IntoElement + gpui::ParentElement>(
+    button: E,
+    label: impl Into<SharedString>,
+    icon: Option<MdIcon>,
+    picked: bool,
+) -> E {
+    button
+        .h_8()
+        .px_3()
+        .font_weight(FontWeight::BOLD)
+        .when(!picked, |this| this.text_color(palette().text_badge))
         .child(
-            gpui_component::h_flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .child(Icon::new(MdIcon::Search).size(rems(1.125)))
+            h_flex()
+                .gap_1p5()
+                .text_size(rems(13. / FONT_SIZE))
+                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
                 .child(label.into()),
         )
 }
 
-/// An `h-8` option pill: blue-600 when picked, slate-700 otherwise.
+fn option_tone(picked: bool) -> Tone {
+    if picked { Tone::Primary } else { Tone::Control }
+}
+
+/// An option as a [`Button`].
 pub fn option_pill(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -562,21 +590,7 @@ pub fn option_pill(
     picked: bool,
     cx: &App,
 ) -> Button {
-    let tone = if picked { Tone::Primary } else { Tone::Control };
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .h_8()
-        .px_3()
-        .font_weight(FontWeight::BOLD)
-        .when(!picked, |this| this.text_color(palette().text_badge))
-        .child(
-            gpui_component::h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_size(rems(13. / FONT_SIZE))
-                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
-                .child(label.into()),
-        )
+    option(filled(id, option_tone(picked), cx), label, icon, picked)
 }
 
 /// [`option_pill`] as a plain element, for Search's many filter options and
@@ -589,25 +603,13 @@ pub fn option_chip(
     picked: bool,
     disabled: bool,
 ) -> gpui::Stateful<Div> {
-    let tone = if picked { Tone::Primary } else { Tone::Control };
-    let (color, hover, label_color) = tone.colors();
-    let pill = if disabled {
-        resting_light(id, color, label_color)
+    let tone = option_tone(picked);
+    let button = if disabled {
+        resting_light(id, tone)
     } else {
-        filled_light(id, color, hover, label_color)
+        filled_light(id, tone)
     };
-    pill.h_8()
-        .px_3()
-        .font_weight(FontWeight::BOLD)
-        .when(!picked, |this| this.text_color(palette().text_badge))
-        .child(
-            gpui_component::h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_size(rems(13. / FONT_SIZE))
-                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
-                .child(label.into()),
-        )
+    option(button, label, icon, picked)
 }
 
 /// A source toggle: a brand dot and the provider's name, outlined blue
@@ -734,43 +736,17 @@ pub fn source_pill(label: impl Into<SharedString>, source: &ModSource) -> gpui::
         ModSource::Quadrant => (p.uploaded_pill_fill, p.uploaded_pill_text),
         ModSource::Modrinth | ModSource::Online => (p.modrinth_pill_fill, p.modrinth_pill_text),
     };
-    meta_pill(fill, text).child(label.into())
-}
-
-/// The green "Installed" pill on a mod card, its check before the label.
-pub fn installed_pill(label: impl Into<SharedString>) -> gpui::Div {
-    let p = palette();
-    meta_pill(p.modrinth_pill_fill, p.modrinth_pill_text)
-        .child(Icon::new(MdIcon::Check).size_3())
-        .child(label.into())
-}
-
-fn meta_pill(fill: Rgba, text: Rgba) -> gpui::Div {
-    div()
-        .flex()
-        .gap_1()
-        .items_center()
-        .px_2()
-        .py_0p5()
-        .rounded_full()
-        .bg(fill)
-        .text_color(text)
-        .text_size(rems(11. / FONT_SIZE))
-        .font_weight(FontWeight::EXTRA_BOLD)
+    badge(label, None, fill, text)
 }
 
 /// [`filled`]'s pill as a plain element: laid out, colored and pressed as
 /// the `Button` is, without what a grid of mod cards drawn every frame can
 /// do without: a focus handle, made again each time the card is shown, and
 /// the variant's colors worked out on every frame.
-fn filled_light(
-    id: impl Into<ElementId>,
-    color: Rgba,
-    hover: Rgba,
-    label: Rgba,
-) -> gpui::Stateful<Div> {
+fn filled_light(id: impl Into<ElementId>, tone: Tone) -> gpui::Stateful<Div> {
     use gpui::StatefulInteractiveElement as _;
-    resting_light(id, color, label)
+    let (_, hover, label) = tone.colors();
+    resting_light(id, tone)
         .hover(move |this| this.bg(hover).text_color(label))
         .active(move |this| this.bg(hover).text_color(label))
         .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
@@ -781,8 +757,9 @@ fn filled_light(
 }
 
 /// [`filled_light`] as a disabled `Button` draws it: no hover, no press.
-fn resting_light(id: impl Into<ElementId>, color: Rgba, label: Rgba) -> gpui::Stateful<Div> {
+fn resting_light(id: impl Into<ElementId>, tone: Tone) -> gpui::Stateful<Div> {
     use gpui::StatefulInteractiveElement as _;
+    let (fill, _, label) = tone.colors();
     div()
         .id(id)
         .role(gpui::accesskit::Role::Button)
@@ -794,7 +771,7 @@ fn resting_light(id: impl Into<ElementId>, color: Rgba, label: Rgba) -> gpui::St
         .whitespace_nowrap()
         .line_height(gpui::relative(1.25))
         .rounded(px(999.))
-        .bg(color)
+        .bg(fill)
         .text_color(label)
 }
 
@@ -805,55 +782,22 @@ pub fn card_button(
     label: impl Into<SharedString>,
     icon: MdIcon,
 ) -> gpui::Stateful<Div> {
-    let (color, hover, label_color) = tone.colors();
-    filled_light(id, color, hover, label_color)
+    filled_light(id, tone)
         .h_8()
         .px_5()
         .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            gpui_component::h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_xs()
-                .child(label.into())
-                .child(Icon::new(icon).size_5()),
-        )
+        .child(icon_last(label, Some(icon)).gap_1p5().text_xs())
 }
 
 /// The round "open in the web" button on a mod card.
 pub fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button {
-    let p = palette();
-    filled(id, p.surface, p.control, p.text, cx)
+    filled(id, Tone::Neutral, cx)
         .size(px(38.))
         // A fixed `w-[38px]`; the button's own rem padding would squeeze
         // the icon out of it at a larger UI scale.
         .p_0()
-        .text_color(p.text_soft)
+        .text_color(palette().text_soft)
         .child(Icon::new(icon).size_4())
-}
-
-/// A wide `h-10` action, the icon before the label, as on the mod install
-/// panel.
-pub fn wide_button(
-    id: impl Into<ElementId>,
-    tone: Tone,
-    label: impl Into<SharedString>,
-    icon: MdIcon,
-    cx: &App,
-) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .h_10()
-        .px_4()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            gpui_component::h_flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .child(Icon::new(icon).size_5())
-                .child(label.into()),
-        )
 }
 
 /// A mod's icon over the desktop app's gradient letter tile, which also
@@ -1093,41 +1037,15 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> gpui::Stateful<gpui:
         })
 }
 
-/// The Cloud badge of a modpack that only exists in Quadrant Sync.
-pub fn cloud_badge(label: impl Into<SharedString>) -> impl IntoElement {
-    let p = palette();
-    tinted_badge(label, MdIcon::Cloud, p.cloud_badge_fill, p.cloud_badge_text)
-}
-
 /// The Synced badge of a modpack with a Quadrant Sync record.
 pub fn synced_badge(label: impl Into<SharedString>) -> impl IntoElement {
     let p = palette();
-    tinted_badge(
+    badge(
         label,
-        MdIcon::CloudDone,
+        Some(MdIcon::CloudDone),
         p.synced_badge_fill,
         p.synced_badge_text,
     )
-}
-
-fn tinted_badge(
-    label: impl Into<SharedString>,
-    icon: MdIcon,
-    background: Rgba,
-    foreground: Rgba,
-) -> impl IntoElement {
-    gpui_component::h_flex()
-        .gap_1()
-        .items_center()
-        .px_2()
-        .py_0p5()
-        .rounded_full()
-        .bg(background)
-        .text_color(foreground)
-        .text_size(rems(11. / FONT_SIZE))
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(Icon::new(icon).size_3())
-        .child(label.into())
 }
 
 /// A failure the page keeps on screen, like the Account page's sign-in error.
@@ -1145,39 +1063,6 @@ pub fn warning_box(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
-/// `pill_button` with a `text-sm` label, as on the Installed content page.
-pub fn small_pill_button(
-    id: impl Into<ElementId>,
-    tone: Tone,
-    label: impl Into<SharedString>,
-    icon: Option<MdIcon>,
-    cx: &App,
-) -> Button {
-    let (color, hover, label_color) = tone.colors();
-    filled(id, color, hover, label_color, cx)
-        .h_10()
-        .px_4()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(
-            gpui_component::h_flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .child(label.into())
-                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_5())),
-        )
-}
-
-/// slate-700 that turns red-700 on hover: kicking a Quadrant Sync member.
-pub fn kick_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
-    let p = palette();
-    filled(id, p.control, p.destructive_hover, p.text, cx)
-        .h_10()
-        .px_4()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .child(label.into())
-}
-
 /// A full-width button whose label wraps, like the Account page's terms of
 /// service notice. gpui-component's `Button` keeps its label on one line.
 pub fn block_button(
@@ -1186,15 +1071,14 @@ pub fn block_button(
     label: impl Into<SharedString>,
     icon: Option<MdIcon>,
 ) -> gpui::Stateful<Div> {
-    let (color, hover, label_color) = tone.colors();
-    gpui_component::h_flex()
+    let (fill, hover, label_color) = tone.colors();
+    h_flex()
         .id(id)
         .w_full()
         .p_2()
         .gap_2()
-        .items_center()
         .rounded(radius_card())
-        .bg(color)
+        .bg(fill)
         .hover(move |style| style.bg(hover))
         .text_color(label_color)
         .cursor_pointer()
@@ -1239,16 +1123,6 @@ pub fn menu_item(id: impl Into<ElementId>, disabled: bool) -> gpui::Stateful<Div
 mod tests {
     use super::*;
     use gpui::rgba;
-
-    #[test]
-    fn snackbar_kinds_use_the_desktop_apps_colors() {
-        let fill = |kind| snackbar_colors(kind, &QUADRANT).0;
-        // bg-slate-700, bg-emerald-600, bg-red-700, bg-amber-600
-        assert_eq!(fill(SnackbarKind::Neutral), rgb(0x334155));
-        assert_eq!(fill(SnackbarKind::Success), rgb(0x059669));
-        assert_eq!(fill(SnackbarKind::Error), rgb(0xb91c1c));
-        assert_eq!(fill(SnackbarKind::Warning), rgb(0xd97706));
-    }
 
     #[test]
     fn const_hex_matches_gpuis_conversion() {

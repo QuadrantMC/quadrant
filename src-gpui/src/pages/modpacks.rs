@@ -41,7 +41,7 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
-    theme::{self, Tone},
+    theme::{self, Round, Tone},
 };
 
 mod cloud;
@@ -1382,25 +1382,37 @@ impl ModpacksPage {
                     ),
             )
             .child(
-                theme::toolbar_button("clear", Tone::Control, MdIcon::Clear, cx)
+                theme::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
                     .accessibility_label(t("clear"))
                     .tooltip(t("clear"))
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
             )
             .child(
-                theme::toolbar_button("open-folder", Tone::Control, MdIcon::Folder, cx)
-                    .accessibility_label(t("openModpacksFolder"))
-                    .tooltip(t("openModpacksFolder"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
+                theme::round_button(
+                    "open-folder",
+                    Tone::Control,
+                    MdIcon::Folder,
+                    Round::Toolbar,
+                    cx,
+                )
+                .accessibility_label(t("openModpacksFolder"))
+                .tooltip(t("openModpacksFolder"))
+                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
             )
             .child(
-                theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
-                    .accessibility_label(t("reload"))
-                    .tooltip(t("reload"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh(cx);
-                        this.load_synced(cx);
-                    })),
+                theme::round_button(
+                    "refresh",
+                    Tone::Control,
+                    MdIcon::Refresh,
+                    Round::Toolbar,
+                    cx,
+                )
+                .accessibility_label(t("reload"))
+                .tooltip(t("reload"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh(cx);
+                    this.load_synced(cx);
+                })),
             )
     }
 
@@ -1557,7 +1569,12 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(name),
                     )
-                    .child(theme::badge(t("badgeLocal"), MdIcon::Computer))
+                    .child(theme::badge(
+                        t("badgeLocal"),
+                        Some(MdIcon::Computer),
+                        theme::palette().control,
+                        theme::palette().text_badge,
+                    ))
                     .when(synced.is_some(), |this| {
                         this.child(theme::synced_badge(t("badgeSynced")))
                     }),

@@ -30,7 +30,7 @@ use crate::{
     motion,
     session::Session,
     snackbar::{self, Message, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Round, Tone},
 };
 
 // The snackbar history (`snackbar.ts`).
@@ -820,7 +820,7 @@ impl Notifications {
 /// A remembered snackbar: its colour, its check mark if it had one, its
 /// message, and how often it came up when that was more than once.
 fn history_entry(entry: &HistoryEntry) -> gpui::Div {
-    theme::snackbar_surface(entry.kind)
+    snackbar::surface(entry.kind)
         .flex()
         .items_center()
         .justify_between()
@@ -846,10 +846,11 @@ impl Render for Notifications {
             .visible()
             .filter(|notification| !notification.read)
             .count();
-        let bell = theme::window_button(
+        let bell = theme::round_button(
             "notifications",
             Bell::of(unread, &self.news).tone(),
             MdIcon::Notifications,
+            Round::Window,
             cx,
         )
         .when(unread > 0, |this| {

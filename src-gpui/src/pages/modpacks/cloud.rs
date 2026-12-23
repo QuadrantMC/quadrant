@@ -405,7 +405,12 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(synced.name.clone()),
                     )
-                    .child(theme::cloud_badge(t("badgeCloud")))
+                    .child(theme::badge(
+                        t("badgeCloud"),
+                        Some(MdIcon::Cloud),
+                        theme::palette().cloud_badge_fill,
+                        theme::palette().cloud_badge_text,
+                    ))
                     .child(theme::synced_badge(t("badgeSynced"))),
             )
             .child(
@@ -535,9 +540,11 @@ impl ModpacksPage {
                 let kick = can_kick(synced, account, &owner.username).then(|| {
                     let (id, username) = (id.clone(), owner.username.clone());
                     let name = synced.name.clone();
-                    theme::kick_button(
+                    theme::pill_button(
                         element_id(&format!("kick-{}", owner.username)),
+                        Tone::Kick,
                         t("kick"),
+                        None,
                         cx,
                     )
                     .mr_4()

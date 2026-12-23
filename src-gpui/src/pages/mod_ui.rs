@@ -347,7 +347,12 @@ pub fn mod_card<P: 'static>(
                                     }
                                 })
                                 .when(status.installed, |this| {
-                                    this.child(dotted(theme::installed_pill(t("installed"))))
+                                    this.child(dotted(theme::badge(
+                                        t("installed"),
+                                        Some(MdIcon::Check),
+                                        theme::palette().modrinth_pill_fill,
+                                        theme::palette().modrinth_pill_text,
+                                    )))
                                 }),
                         ))
                         .child(

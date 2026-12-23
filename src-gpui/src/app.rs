@@ -20,7 +20,7 @@ use crate::{
     prefs::Prefs,
     route::{History, Route},
     snackbar::{self, Snackbar, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Round, Tone},
     tray,
 };
 
@@ -506,14 +506,26 @@ impl QuadrantApp {
                 this.rounded_full()
                     .bg(theme::palette().surface)
                     .child(
-                        theme::window_button("minimize", Tone::Control, MdIcon::Minimize, cx)
-                            .accessibility_label("Minimize")
-                            .on_click(|_, window, _| window.minimize_window()),
+                        theme::round_button(
+                            "minimize",
+                            Tone::Control,
+                            MdIcon::Minimize,
+                            Round::Window,
+                            cx,
+                        )
+                        .accessibility_label("Minimize")
+                        .on_click(|_, window, _| window.minimize_window()),
                     )
                     .child(
-                        theme::window_button("close", Tone::Control, MdIcon::Close, cx)
-                            .accessibility_label("Close")
-                            .on_click(|_, window, cx| tray::close(window, cx)),
+                        theme::round_button(
+                            "close",
+                            Tone::Control,
+                            MdIcon::Close,
+                            Round::Window,
+                            cx,
+                        )
+                        .accessibility_label("Close")
+                        .on_click(|_, window, cx| tray::close(window, cx)),
                     )
             })
     }

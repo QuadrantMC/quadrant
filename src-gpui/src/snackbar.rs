@@ -4,15 +4,15 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, App, AppContext as _, Context, ElementId, Entity, Global,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    Animation, AnimationExt as _, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    Global, IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
-    theme::{self, Tone},
+    theme::{self, Palette, Round, Tone},
 };
 
 /// How long a snackbar stays up, as `useReportSuccess` and `useReportError` set it.
@@ -50,6 +50,16 @@ impl SnackbarKind {
             Self::Saved | Self::Neutral | Self::Error | Self::Warning => None,
         }
     }
+
+    /// The fill and the text's colour.
+    fn colors(self, p: &Palette) -> (Rgba, Rgba) {
+        match self {
+            Self::Neutral => (p.control, p.text),
+            Self::Success | Self::Saved | Self::Deleted => (p.positive, p.on_accent),
+            Self::Error => (p.destructive_hover, p.on_accent),
+            Self::Warning => (p.caution, p.on_accent),
+        }
+    }
 }
 
 /// What a snackbar says.
@@ -79,6 +89,18 @@ impl From<String> for Message {
     fn from(text: String) -> Self {
         Self::Text(text.into())
     }
+}
+
+/// The box a snackbar is drawn in, here and in the notifications panel's
+/// history: `p-4 rounded-4xl font-bold` on the kind's colour.
+pub fn surface(kind: SnackbarKind) -> gpui::Div {
+    let (fill, text) = kind.colors(theme::palette());
+    div()
+        .p_4()
+        .rounded(theme::radius_card())
+        .bg(fill)
+        .text_color(text)
+        .font_weight(FontWeight::BOLD)
 }
 
 /// A snackbar's icon and words, as the snackbar and the notifications
@@ -253,19 +275,25 @@ impl Render for Snackbar {
         // `bottom-8 left-8 max-w-[min(36rem,calc(100vw-4rem))]`
         let bottom = rems(2.) * rem;
         let max_width = (rems(36.) * rem).min(window.viewport_size().width - rems(4.) * rem);
-        theme::snackbar_surface(kind)
+        surface(kind)
             .absolute()
             .left_8()
             .max_w(max_width)
             .child(
                 h_flex().gap_3().child(content(kind, &message)).child(
-                    theme::window_button("snackbar-clear", Tone::Scrim, MdIcon::Clear, cx)
-                        .flex_shrink_0()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.hide() {
-                                cx.notify();
-                            }
-                        })),
+                    theme::round_button(
+                        "snackbar-clear",
+                        Tone::Scrim,
+                        MdIcon::Clear,
+                        Round::Window,
+                        cx,
+                    )
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.hide() {
+                            cx.notify();
+                        }
+                    })),
                 ),
             )
             .with_animation(
@@ -330,6 +358,16 @@ mod tests {
         let generation = snackbar.replace(SnackbarKind::Neutral, Message::from("event"));
         assert!(snackbar.hide());
         assert!(!snackbar.expire(generation));
+    }
+
+    #[test]
+    fn snackbar_kinds_use_the_desktop_apps_colors() {
+        let fill = |kind: SnackbarKind| kind.colors(&theme::QUADRANT).0;
+        // bg-slate-700, bg-emerald-600, bg-red-700, bg-amber-600
+        assert_eq!(fill(SnackbarKind::Neutral), gpui::rgb(0x334155));
+        assert_eq!(fill(SnackbarKind::Success), gpui::rgb(0x059669));
+        assert_eq!(fill(SnackbarKind::Error), gpui::rgb(0xb91c1c));
+        assert_eq!(fill(SnackbarKind::Warning), gpui::rgb(0xd97706));
     }
 
     #[test]
