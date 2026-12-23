@@ -3,8 +3,10 @@ use std::time::Duration;
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions, MokaManager};
 use moka::future::Cache as MokaCache;
 use once_cell::sync::Lazy;
+use reqwest::header::CONTENT_TYPE;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde_json::Value;
 
 use super::get_user_agent;
 use crate::{Result, error::ErrorCode};
@@ -70,15 +72,84 @@ pub(crate) fn provider_cached_client() -> &'static ClientWithMiddleware {
     &PROVIDER_CACHED_CLIENT
 }
 
-/// Sends `request` and decodes the answer. An error status is an error,
-/// whatever its body says.
-pub(crate) async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
-    let response = request.send().await.map_err(|error| match error {
-        reqwest_middleware::Error::Reqwest(error) => error.into(),
-        // The cache passes on only the text of a request that failed.
-        reqwest_middleware::Error::Middleware(error) => error.context(ErrorCode::Network),
-    })?;
-    Ok(response.error_for_status()?.json().await?)
+/// A mod provider's API. Every request to it goes through here, so none can
+/// miss its key or take an error status for an answer.
+pub(crate) struct Api {
+    pub base: &'static str,
+    /// The variable a test names another base in.
+    pub test_base: &'static str,
+    /// What the provider knows this app by, if it asks.
+    pub key: Option<&'static str>,
+}
+
+impl Api {
+    /// Reads `path`, from the cache while the provider allows it.
+    pub async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T> {
+        let mut url = self.url(path)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        self.send(provider_cached_client().get(url)).await
+    }
+
+    /// Asks `path` a question that is too long for a URL.
+    pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
+        let request = provider_cached_client()
+            .post(self.url(path)?)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string());
+        self.send(request).await
+    }
+
+    fn url(&self, path: &str) -> Result<reqwest::Url> {
+        let base = match std::env::var(self.test_base) {
+            Ok(base) if cfg!(any(test, feature = "test-support")) => base,
+            _ => self.base.to_string(),
+        };
+        Ok(format!("{base}{path}").parse()?)
+    }
+
+    async fn send<T: DeserializeOwned>(&self, mut request: RequestBuilder) -> Result<T> {
+        if let Some(key) = self.key {
+            request = request.header("X-API-Key", key);
+        }
+        let response = request.send().await.map_err(|error| match error {
+            reqwest_middleware::Error::Reqwest(error) => error.into(),
+            // The cache passes on only the text of a request that failed.
+            reqwest_middleware::Error::Middleware(error) => error.context(ErrorCode::Network),
+        })?;
+        Ok(response.error_for_status()?.json().await?)
+    }
+}
+
+/// The elements of a provider's list that can be read, so an odd one costs
+/// neither the others nor what the list is part of.
+#[derive(Debug, Clone)]
+pub(crate) struct List<T>(pub Vec<T>);
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for List<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let elements = Vec::<Value>::deserialize(deserializer)?;
+        let readable = elements.into_iter().filter_map(|element| {
+            serde_json::from_value(element)
+                .inspect_err(|error| log::warn!("Skipping part of a provider's answer: {error}"))
+                .ok()
+        });
+        Ok(Self(readable.collect()))
+    }
+}
+
+impl<T> IntoIterator for List<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 #[cfg(test)]

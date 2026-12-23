@@ -396,6 +396,7 @@ async fn installing_a_mod_pushes_the_synced_pack() {
     fixture.server.mock(|when, then| {
         when.method(GET).path("/v2/project/latest/version");
         then.status(200).json_body(json!([{
+            "project_id": "latest",
             "date_published": "2026-01-01T00:00:00Z",
             "files": [{
                 "hashes": {

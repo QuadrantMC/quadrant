@@ -22,7 +22,7 @@ use cache::{copy_hashing, get_cache_index, sha512_hex};
 use curseforge::{
     download_mod_curseforge, get_latest_mod_version_curseforge, search_mods_curseforge,
 };
-use http::{provider_cached_client, provider_http_client};
+use http::provider_http_client;
 use modrinth::{download_mod_modrinth, get_latest_mod_version_modrinth, search_mods_modrinth};
 
 pub mod cache;
@@ -297,6 +297,22 @@ pub struct GetModArgs {
     pub select_url: Option<String>,
 }
 
+impl GetModArgs {
+    /// `found`, the mod asked for, as the screen that asked shows it.
+    fn apply_to(self, found: Mod) -> Mod {
+        Mod {
+            id: self.id,
+            downloadable: self.downloadable && found.downloadable,
+            show_previous_version: self.show_previous_version,
+            deleteable: self.deletable,
+            selectable: self.selectable,
+            select_url: self.select_url,
+            modpack: Some(self.modpack),
+            ..found
+        }
+    }
+}
+
 /// Result of identifying a local file as a known upstream mod.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct IdentifiedMod {
@@ -336,11 +352,8 @@ pub fn get_user_agent() -> String {
 
 /// Fetches release Minecraft versions from Modrinth.
 pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
-    let versions: Vec<MinecraftVersion> = http::json(provider_cached_client().get(format!(
-        "{}/v2/tag/game_version",
-        modrinth::modrinth_api_base()
-    )))
-    .await?;
+    let versions: http::List<MinecraftVersion> =
+        modrinth::API.get("/v2/tag/game_version", &[]).await?;
     Ok(versions
         .into_iter()
         .filter(|version| version.version_type == "release" && !version.version.is_empty())
@@ -1728,16 +1741,12 @@ mod tests {
     #[tokio::test]
     async fn install_remote_file_downloads_once_and_places_the_file_in_every_root() {
         let _guard = crate::mc_mod::cache::tests::set_cache_dir();
-        let _http = crate::mc_mod::http::PROVIDER_HTTP_TEST_MUTEX.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let roots = [dir.path().join("minecraft"), dir.path().join("instance")];
         let bytes = b"pack bytes";
-        let server = httpmock::MockServer::start();
         // The name lookup after the install gets a 404 instead of reaching
         // Modrinth.
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
-        }
+        let server = http::ProviderServer::start().await;
         let download = server.mock(|when, then| {
             when.method(httpmock::Method::GET).path("/Faithful.zip");
             then.status(200).body(bytes);
@@ -1762,9 +1771,6 @@ mod tests {
             "faithful".to_string(),
         )
         .await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
-        }
 
         installed.unwrap();
         download.assert_calls(1);
@@ -2032,18 +2038,11 @@ mod tests {
 
     #[tokio::test]
     async fn modrinth_dependencies_refuse_an_id_that_leaves_the_project_path() {
-        let _http = crate::mc_mod::http::PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        let server = httpmock::MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", server.base_url());
-        }
+        let server = http::ProviderServer::start().await;
         let any = server.mock(|_, then| {
             then.status(200).json_body(serde_json::json!({}));
         });
         let result = modrinth::get_mod_deps_modrinth("../../v2/search?x=".to_string()).await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
-        }
         assert!(result.is_err());
         any.assert_calls(0);
     }
