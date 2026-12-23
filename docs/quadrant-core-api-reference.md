@@ -16,6 +16,7 @@ Public modules:
 - `config`
 - `content`
 - `events`
+- `links`
 - `mc_mod`
 - `models`
 - `modpacks`
@@ -290,6 +291,14 @@ Operational notes:
 - the first apply that rewrites a manifest saves the original as `PACK_MANIFEST_BACKUP` beside it, and `detach_instance` restores it, so unlinking gives back the components the instance came with rather than leaving it on the modpack's; a later apply does not overwrite that backup
 - `detach_instance` also restores the newest `mods` backup when `mods` is missing, which is where a failed link creation leaves an instance; a real `mods` directory is left alone
 - `resolve_loader_version` reads the Prism meta server at `https://meta.prismlauncher.org`, which `apply_modpack_to_instance` only does when `SyncPlan::needs_loader_version` is true
+
+## `links`
+
+What the links Quadrant answers ask for. Parsing only: a program follows them.
+
+- `Link::parse(raw)` reads a `curseforge:`, `modrinth:` or `quadrantnext:` link or a Quadrant Share address
+- `parse_share_code(input)` reads a bare code or a share link, `share_link(code)` writes one
+- whoever follows a `Link::SignIn` still checks its `state` against the sign-in it started
 
 ## `content`
 

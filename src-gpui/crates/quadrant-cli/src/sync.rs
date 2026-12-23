@@ -1,13 +1,14 @@
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    account::quadrant_sync::SyncedModpack, error::is_cloud_sync_conflict, models::LocalModpack,
+    account::quadrant_sync::SyncedModpack, error::is_cloud_sync_conflict, links::share_link,
+    models::LocalModpack,
 };
 use serde::Serialize;
 
 use crate::{
     Ctx,
-    modpack::{SHARE_URL, confirm_replace, confirm_unverifiable_files, find_modpack},
+    modpack::{confirm_replace, confirm_unverifiable_files, find_modpack},
     output::{Report, confirm, sync_date, table},
 };
 
@@ -181,7 +182,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             let synced = synced_modpack(ctx, &modpack_id, false).await?;
             let modpack = synced.to_installed(&synced.name)?;
             let response = host.share_modpack_raw(modpack).await?;
-            let url = format!("{SHARE_URL}{}", response.code);
+            let url = share_link(response.code);
             Report::new(&url, |url| {
                 format!("{url}\n{} uses left", response.uses_left)
             })

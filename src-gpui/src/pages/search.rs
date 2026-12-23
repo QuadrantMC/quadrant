@@ -27,6 +27,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
+    links::ModLink,
     mc_mod::{Mod, ModType, SearchCategory},
     models::{LocalModpack, ModLoader},
 };
@@ -40,7 +41,6 @@ use self::logic::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    deep_link::ModLink,
     events::{ModStage, watch_mod_progress},
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},

@@ -5,6 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 use quadrant_core::{
     account::{id::AccountInfo, quadrant_sync::SyncedModpack},
     error::is_cloud_sync_conflict,
+    links::{parse_share_code, share_link},
     models::InstalledModpack,
 };
 
@@ -48,7 +49,6 @@ use crate::{
 
 mod cloud;
 
-pub use cloud::parse_share_code;
 mod details;
 #[cfg(feature = "screenshot")]
 mod preview;
@@ -222,19 +222,11 @@ impl Op {
             Op::Export { name, to } => host.export_modpack_to(name, to).await?,
             Op::Share(name) => {
                 let shared = host.share_modpack(name).await?;
-                return Ok(Outcome::Copy(format!(
-                    "{}{}",
-                    cloud::SHARE_URL,
-                    shared.code
-                )));
+                return Ok(Outcome::Copy(share_link(shared.code)));
             }
             Op::ShareRaw(modpack) => {
                 let shared = host.share_modpack_raw(*modpack).await?;
-                return Ok(Outcome::Copy(format!(
-                    "{}{}",
-                    cloud::SHARE_URL,
-                    shared.code
-                )));
+                return Ok(Outcome::Copy(share_link(shared.code)));
             }
             Op::Sync { modpack, overwrite } => host.sync_modpack(*modpack, overwrite).await?,
             Op::Install { modpack, sync } => {
@@ -1473,7 +1465,7 @@ impl ModpacksPage {
     fn list_rows(&self, cx: &App) -> Vec<ListRow> {
         let query = self.search.read(cx).value();
         let mut rows = vec![ListRow::Toolbar];
-        rows.extend(cloud::parse_share_code(&query).map(ListRow::Banner));
+        rows.extend(parse_share_code(&query).map(ListRow::Banner));
         rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
         if let Loadable::Ready(modpacks) = &self.modpacks {
             let synced = self.synced_slice();

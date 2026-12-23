@@ -1,0 +1,353 @@
+//! The links Quadrant answers: the `curseforge:`, `modrinth:` and
+//! `quadrantnext:` schemes its installers register, and Quadrant Share's
+//! `https://usequadrant.dev/modpack/<code>`. Only what a link says; a program
+//! decides what to do about it.
+
+use std::fmt::Display;
+
+use url::{ParseError, Url};
+
+use crate::models::ModSource;
+
+/// What a link asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// To install a mod or a pack.
+    Mod(ModLink),
+    /// To finish a sign-in: the browser's way back from Quadrant ID.
+    SignIn(SignInLink),
+    /// To import the modpack shared under this code.
+    SharedModpack(String),
+    /// Nothing Quadrant can do, although the link is one of its own.
+    Unsupported,
+    /// Nothing of Quadrant's.
+    Foreign,
+}
+
+/// A project a link points at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModLink {
+    pub source: ModSource,
+    pub id: String,
+    /// A specific file to install instead of picking a version.
+    pub file_id: Option<String>,
+}
+
+/// Quadrant ID's answer to a sign-in. Whoever follows it still checks `state`
+/// against the sign-in it started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInLink {
+    pub state: Option<String>,
+    pub code: Option<String>,
+    pub redirect_uri: String,
+}
+
+impl Link {
+    /// Reads `raw`; an error if it isn't a URL at all.
+    pub fn parse(raw: &str) -> Result<Self, ParseError> {
+        let url = Url::parse(raw)?;
+        Ok(match url.scheme() {
+            "curseforge" => curseforge(&url),
+            "modrinth" => modrinth(&url),
+            "quadrantnext" => quadrant(raw, &url),
+            "https" => parse_share_code(raw).map_or(Self::Foreign, Self::SharedModpack),
+            _ => Self::Foreign,
+        })
+    }
+
+    fn project(source: ModSource, id: String, file_id: Option<String>) -> Self {
+        if id.is_empty() {
+            return Self::Unsupported;
+        }
+        Self::Mod(ModLink {
+            source,
+            id,
+            file_id,
+        })
+    }
+}
+
+fn curseforge(url: &Url) -> Link {
+    if action(url) != "install" {
+        return Link::Unsupported;
+    }
+    let id = first_of(url, &["addonId"]).unwrap_or_default();
+    Link::project(ModSource::CurseForge, id, query(url, "fileId"))
+}
+
+fn modrinth(url: &Url) -> Link {
+    let mut parts: Vec<&str> = url.host_str().into_iter().chain(path_parts(url)).collect();
+    parts.retain(|part| !part.is_empty());
+    // A wrapped website link, such as modrinth://https://modrinth.com/mod/sodium.
+    for wrapper in ["https", "modrinth.com"] {
+        if parts
+            .first()
+            .is_some_and(|part| part.eq_ignore_ascii_case(wrapper))
+        {
+            parts.remove(0);
+        }
+    }
+    match parts.as_slice() {
+        [kind, id, ..]
+            if ["mod", "resourcepack", "shader"].contains(&kind.to_lowercase().as_str()) =>
+        {
+            Link::project(ModSource::Modrinth, id.to_string(), None)
+        }
+        _ => Link::Unsupported,
+    }
+}
+
+fn quadrant(raw: &str, url: &Url) -> Link {
+    let action = action(url);
+    if action == "login" || url.path().split('/').any(|part| part == "login") {
+        return Link::SignIn(SignInLink {
+            state: query(url, "state"),
+            code: query(url, "code"),
+            // As it was sent: the server compares it with the one it was
+            // given, and parsing may have normalised it.
+            redirect_uri: raw.split(['?', '#']).next().unwrap_or_default().to_string(),
+        });
+    }
+    let source = match action.as_str() {
+        "modrinth" => ModSource::Modrinth,
+        "curseforge" => ModSource::CurseForge,
+        "modpack" => {
+            return match first_of(url, &["code", "sharedCode"]).or_else(|| path_value(url)) {
+                Some(code) if !code.is_empty() => Link::SharedModpack(code),
+                _ => Link::Unsupported,
+            };
+        }
+        _ => return Link::Foreign,
+    };
+    let id = first_of(url, &["modId", "addonId"])
+        .or_else(|| path_value(url))
+        .unwrap_or_default();
+    Link::project(source, id, query(url, "fileId"))
+}
+
+/// What a `quadrantnext:` or `curseforge:` link asks for: its host, or the
+/// first part of its path where it has none.
+fn action(url: &Url) -> String {
+    host(url)
+        .or_else(|| path_parts(url).next())
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+/// The part of the path after the action.
+fn path_value(url: &Url) -> Option<String> {
+    path_parts(url)
+        .nth(usize::from(host(url).is_none()))
+        .map(|part| part.trim().to_string())
+}
+
+fn host(url: &Url) -> Option<&str> {
+    url.host_str().filter(|host| !host.is_empty())
+}
+
+fn path_parts(url: &Url) -> impl Iterator<Item = &str> {
+    url.path().split('/').filter(|part| !part.trim().is_empty())
+}
+
+/// The first value of `key` in the query, decoded.
+fn query(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
+}
+
+/// The value of the first of `keys` the query has.
+fn first_of(url: &Url, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| query(url, key))
+        .map(|value| value.trim().to_string())
+}
+
+/// The link that opens the modpack shared under `code`.
+pub fn share_link(code: impl Display) -> String {
+    format!("https://usequadrant.dev/modpack/{code}")
+}
+
+/// The code in a bare seven-digit code or a share link.
+pub fn parse_share_code(input: &str) -> Option<String> {
+    let input = input.trim();
+    let is_code = |code: &str| code.len() == 7 && code.bytes().all(|byte| byte.is_ascii_digit());
+    if is_code(input) {
+        return Some(input.to_string());
+    }
+    let url = Url::parse(input).ok()?;
+    if !matches!(
+        url.host_str(),
+        Some("usequadrant.dev" | "www.usequadrant.dev")
+    ) {
+        return None;
+    }
+    let code = url.path().strip_prefix("/modpack/")?.trim_end_matches('/');
+    is_code(code).then(|| code.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(raw: &str) -> Link {
+        Link::parse(raw).unwrap()
+    }
+
+    fn project(source: ModSource, id: &str, file_id: Option<&str>) -> Link {
+        Link::Mod(ModLink {
+            source,
+            id: id.into(),
+            file_id: file_id.map(str::to_string),
+        })
+    }
+
+    fn shared(code: &str) -> Link {
+        Link::SharedModpack(code.into())
+    }
+
+    #[test]
+    fn curseforge_links_install_a_file() {
+        assert_eq!(
+            parsed("curseforge://install?addonId=238222&fileId=99"),
+            project(ModSource::CurseForge, "238222", Some("99"))
+        );
+        for raw in [
+            "curseforge://open?addonId=1",
+            "curseforge://install",
+            "curseforge://install?addonId=%20",
+        ] {
+            assert_eq!(parsed(raw), Link::Unsupported, "{raw}");
+        }
+    }
+
+    #[test]
+    fn modrinth_links_name_the_project() {
+        for raw in [
+            "modrinth://mod/sodium",
+            "modrinth://mod/sodium/",
+            "modrinth:///mod/sodium",
+            "modrinth://modrinth.com/mod/sodium",
+            "modrinth://https://modrinth.com/mod/sodium",
+        ] {
+            assert_eq!(
+                parsed(raw),
+                project(ModSource::Modrinth, "sodium", None),
+                "{raw}"
+            );
+        }
+        for (raw, id) in [
+            ("modrinth://resourcepack/faithful", "faithful"),
+            ("modrinth://shader/complementary", "complementary"),
+        ] {
+            assert_eq!(parsed(raw), project(ModSource::Modrinth, id, None));
+        }
+        for raw in [
+            "modrinth://user/jellysquid",
+            "modrinth://mod",
+            "modrinth://mod/",
+            "modrinth:///mod/",
+            "modrinth://user/mod-fan",
+            "modrinth://unsupported-mod/sodium",
+        ] {
+            assert_eq!(parsed(raw), Link::Unsupported, "{raw}");
+        }
+    }
+
+    #[test]
+    fn quadrants_login_link_answers_a_sign_in() {
+        assert_eq!(
+            parsed("quadrantnext://login?state=abc&code=xyz#fragment"),
+            Link::SignIn(SignInLink {
+                state: Some("abc".into()),
+                code: Some("xyz".into()),
+                redirect_uri: "quadrantnext://login".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn quadrants_mod_links_take_the_id_from_the_query_then_the_path() {
+        for (raw, source, id, file_id) in [
+            (
+                "quadrantnext://modrinth?modId=sodium",
+                ModSource::Modrinth,
+                "sodium",
+                None,
+            ),
+            (
+                "quadrantnext://modrinth/sodium",
+                ModSource::Modrinth,
+                "sodium",
+                None,
+            ),
+            (
+                "quadrantnext:///modrinth/sodium",
+                ModSource::Modrinth,
+                "sodium",
+                None,
+            ),
+            (
+                "quadrantnext://curseforge?addonId=1&fileId=2",
+                ModSource::CurseForge,
+                "1",
+                Some("2"),
+            ),
+            (
+                "quadrantnext:///curseforge/238222",
+                ModSource::CurseForge,
+                "238222",
+                None,
+            ),
+        ] {
+            assert_eq!(parsed(raw), project(source, id, file_id), "{raw}");
+        }
+        for raw in ["quadrantnext://modrinth", "quadrantnext://modpack"] {
+            assert_eq!(parsed(raw), Link::Unsupported, "{raw}");
+        }
+        assert_eq!(parsed("quadrantnext://mystery"), Link::Foreign);
+    }
+
+    #[test]
+    fn shared_modpacks_come_from_quadrant_only() {
+        for (raw, code) in [
+            ("quadrantnext://modpack?code=1234567", "1234567"),
+            ("quadrantnext://modpack?sharedCode=222", "222"),
+            ("https://usequadrant.dev/modpack/1234567", "1234567"),
+            ("https://www.usequadrant.dev/modpack/7654321", "7654321"),
+        ] {
+            assert_eq!(parsed(raw), shared(code), "{raw}");
+        }
+        for raw in [
+            "https://usequadrant.dev/modpack/12",
+            "https://evil.example.com/modpack/1234567",
+            "mailto:someone@example.com",
+        ] {
+            assert_eq!(parsed(raw), Link::Foreign, "{raw}");
+        }
+        assert!(Link::parse("not a url").is_err());
+    }
+
+    #[test]
+    fn share_codes_come_bare_or_as_links() {
+        for (input, code) in [
+            ("1234567", "1234567"),
+            ("  1234567  ", "1234567"),
+            (share_link("1234567").as_str(), "1234567"),
+            ("https://www.usequadrant.dev/modpack/7654321", "7654321"),
+            ("https://usequadrant.dev/modpack/1234567/", "1234567"),
+            ("  https://usequadrant.dev/modpack/1234567  ", "1234567"),
+        ] {
+            assert_eq!(parse_share_code(input).as_deref(), Some(code), "{input}");
+        }
+        for input in [
+            "123456",
+            "12345678",
+            "https://usequadrant.dev/modpack/123456",
+            "https://evil.example.com/modpack/1234567",
+            "Alpha Pack",
+        ] {
+            assert_eq!(parse_share_code(input), None, "{input}");
+        }
+    }
+}

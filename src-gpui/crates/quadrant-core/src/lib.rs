@@ -2,8 +2,8 @@
 //!
 //! It contains the reusable backend and domain logic that can be embedded by
 //! a desktop shell, a CLI, or a service process. The crate intentionally does
-//! not own window management, tray behavior, dialogs, deep links, or frontend
-//! transport. Those concerns remain in the host application.
+//! not own window management, tray behavior, dialogs, or frontend transport.
+//! Those concerns remain in the host application.
 //!
 //! # Module Overview
 //!
@@ -12,6 +12,7 @@
 //! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`events`]: typed backend event payloads
+//! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
 //! - [`modpacks`]: local modpack filesystem flows
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
@@ -100,6 +101,7 @@ pub mod content;
 pub mod error;
 pub mod events;
 pub mod game_dir;
+pub mod links;
 pub mod mc_mod;
 pub mod models;
 pub mod modpacks;

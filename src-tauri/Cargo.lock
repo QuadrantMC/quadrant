@@ -4476,6 +4476,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.2",
  "tokio",
+ "url",
  "urlencoding",
  "uuid",
  "zip",

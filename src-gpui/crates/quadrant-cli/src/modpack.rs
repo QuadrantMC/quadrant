@@ -5,6 +5,7 @@ use clap::Subcommand;
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
+    links::{parse_share_code, share_link},
     mc_mod::{GetModArgs, Mod},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, modpack_path},
     modpacks::review_incoming_mods,
@@ -13,14 +14,13 @@ use quadrant_host::QuadrantHost;
 use serde::Serialize;
 
 use crate::{
-    Ctx, args, deeplink,
+    Ctx, args,
     output::{Report, confirm, sync_date, table},
     provider,
 };
 
 /// The modpack `modpack clear` applies, which has no mods.
 const FREE_MODPACK: &str = "free";
-pub const SHARE_URL: &str = "https://usequadrant.dev/modpack/";
 const WINDOWS_APPLY_HELP: &str =
     "https://github.com/QuadrantMC/quadrant/wiki/Fixing-Windows-issues";
 
@@ -272,7 +272,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             ctx.require_api_key()?;
             let response = host.share_modpack(name).await?;
             let shared = Shared {
-                url: format!("{SHARE_URL}{}", response.code),
+                url: share_link(response.code),
                 code: response.code,
                 uses_left: response.uses_left,
             };
@@ -535,8 +535,12 @@ async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
 }
 
 pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> Result<Report> {
-    let code = deeplink::parse_share_code(code)
-        .ok_or_else(|| anyhow!("expected a 7-digit share code or a {SHARE_URL}<code> link"))?;
+    let code = parse_share_code(code).ok_or_else(|| {
+        anyhow!(
+            "expected a 7-digit share code or a {} link",
+            share_link("<code>")
+        )
+    })?;
     ctx.require_api_key()?;
     let mut modpack = ctx.host.account().get_quadrant_share_modpack(&code).await?;
     if let Some(name) = name {

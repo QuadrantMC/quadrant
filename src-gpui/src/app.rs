@@ -11,12 +11,13 @@ use gpui::{
     size,
 };
 use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
+use quadrant_core::links::{Link, SignInLink};
 use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    deep_link::{self, Action},
+    deep_link,
     i18n::{describe, t},
     motion, notifications, oauth,
     pages::Page,
@@ -92,16 +93,16 @@ pub fn open_links(
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(urls) = inbox.next().await {
-            let links: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
-            log::info!("Opening {links:?}");
+            let shown: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
+            log::info!("Opening {shown:?}");
             let Some(window) = tray::reveal(window, cx).await else {
                 continue;
             };
-            let actions = deep_link::plan(&urls);
+            let links = deep_link::plan(&urls);
             cx.update(|cx| {
                 let _ = window.update(cx, |root, window, cx| {
                     if let Ok(app) = root.view().clone().downcast::<QuadrantApp>() {
-                        app.update(cx, |app, cx| app.follow(actions, window, cx));
+                        app.update(cx, |app, cx| app.follow(links, window, cx));
                     }
                 });
             });
@@ -221,31 +222,31 @@ impl QuadrantApp {
     /// Carries out what links ask, as `App.tsx`'s `onOpenUrl` does: a mod's
     /// install page on Search, a share code's import on Apply, the end of a
     /// Quadrant ID sign-in.
-    fn follow(&mut self, actions: Vec<Action>, window: &mut Window, cx: &mut Context<Self>) {
-        for action in actions {
-            log::info!("Following a link to {}", action.name());
-            match action {
-                Action::Ignore => {}
-                Action::Unsupported => {
+    fn follow(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
+        for link in links {
+            log::info!("Following a link to {}", deep_link::describe(&link));
+            match link {
+                Link::Foreign => {}
+                Link::Unsupported => {
                     snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"))
                 }
-                Action::InstallMod(link) => {
+                Link::Mod(link) => {
                     self.navigate(Route::Search, window, cx);
                     if let Page::Search(page) = self.page(Route::Search, window, cx) {
                         page.update(cx, |page, cx| page.open_link(link, window, cx));
                     }
                 }
-                Action::ImportModpack(code) => {
+                Link::SharedModpack(code) => {
                     self.navigate(Route::Modpacks, window, cx);
                     if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
                         page.update(cx, |page, cx| page.import_share(code, cx));
                     }
                 }
-                Action::OauthLogin {
+                Link::SignIn(SignInLink {
                     state,
                     code,
                     redirect_uri,
-                } => {
+                }) => {
                     let task = Backend::global(cx).run(cx, move |host| {
                         oauth::finish_redirect(host, state, code, redirect_uri)
                     });

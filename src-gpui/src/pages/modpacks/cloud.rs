@@ -34,9 +34,6 @@ use crate::{
     widgets,
 };
 
-/// The address a Quadrant Share code is opened at.
-pub const SHARE_URL: &str = "https://usequadrant.dev/modpack/";
-
 /// One row of the list: a local modpack, its Quadrant Sync record, or both.
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
@@ -118,24 +115,6 @@ pub fn merge_modpacks<'a>(
         })
     });
     rows
-}
-
-/// The code in a bare seven-digit code or a `usequadrant.dev/modpack/` link.
-pub fn parse_share_code(input: &str) -> Option<String> {
-    let input = input.trim();
-    let is_code = |code: &str| code.len() == 7 && code.chars().all(|c| c.is_ascii_digit());
-    if is_code(input) {
-        return Some(input.to_string());
-    }
-    let url = url::Url::parse(input).ok()?;
-    if !matches!(
-        url.host_str(),
-        Some("usequadrant.dev" | "www.usequadrant.dev")
-    ) {
-        return None;
-    }
-    let code = url.path().strip_prefix("/modpack/")?.trim_end_matches('/');
-    is_code(code).then(|| code.to_string())
 }
 
 /// Timestamps up to this are seconds (older records); later ones milliseconds.
@@ -842,21 +821,6 @@ mod tests {
         );
         assert!(merge_modpacks(&locals, &clouds, "nothing").is_empty());
         assert_eq!(names(&merge_modpacks(&locals, &[], "FABRIC")), ["Renamed"]);
-    }
-
-    #[test]
-    fn share_codes_come_bare_or_as_links() {
-        assert_eq!(parse_share_code(" 1234567 "), Some("1234567".into()));
-        assert_eq!(
-            parse_share_code("https://usequadrant.dev/modpack/7654321/"),
-            Some("7654321".into())
-        );
-        assert_eq!(
-            parse_share_code("https://example.com/modpack/7654321"),
-            None
-        );
-        assert_eq!(parse_share_code("123456"), None);
-        assert_eq!(parse_share_code("Alpha Pack"), None);
     }
 
     #[test]
