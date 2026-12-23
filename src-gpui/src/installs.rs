@@ -315,10 +315,11 @@ mod tests {
     use crate::test_app;
     use gpui::{Empty, TestAppContext};
 
+    /// No provider has an Online mod, so installing it asks nothing and fails.
     fn install(id: &str, modpack: &str) -> ModOp {
         ModOp::Install(InstallRequest {
             id: id.into(),
-            source: ModSource::Modrinth,
+            source: ModSource::Online,
             mod_type: ModType::Mod,
             version: "1.21.1".into(),
             loader: ModLoader::Fabric,
@@ -369,7 +370,6 @@ mod tests {
             assert_eq!(installs.running("sodium", None, cx), shown);
             assert_eq!(installs.download("lithium", cx), None, "nobody asked");
         });
-        // There is no network to install from.
         test_app::wait_for(&mut cx, "the failure", |cx| {
             cx.update(|_, cx| snackbar::text(cx)).is_some()
         });

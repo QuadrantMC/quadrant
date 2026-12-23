@@ -2024,7 +2024,9 @@ mod tests {
         )
         .unwrap();
         let (page, mut cx) = test_app::open(dir, cx, SearchPage::new);
-        let mut sodium = result("Sodium", ModSource::Modrinth, 10, "2026-01-01");
+        // No provider has an Online mod, so nothing is asked and installing it
+        // fails.
+        let mut sodium = result("Sodium", ModSource::Online, 10, "2026-01-01");
         sodium.autoinstallable = true;
         sodium.downloadable = true;
         test_app::wait_for(&mut cx, "the filters", |cx| {
@@ -2070,7 +2072,7 @@ mod tests {
             assert!(card_downloads(page, cx));
         });
         drop(view);
-        // There is no network, and no page left to say so.
+        // No page is left to say so.
         test_app::wait_for(&mut cx, "the failure", |cx| {
             cx.update(|_, cx| snackbar::text(cx)).is_some()
         });
