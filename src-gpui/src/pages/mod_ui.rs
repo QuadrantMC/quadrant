@@ -184,12 +184,6 @@ pub fn mod_card<P: 'static>(
             on_press(this, what, &item, origin.get(), window, cx)
         })
     };
-    let label = |key: &str| -> SharedString {
-        match status.running {
-            Some(Running::Download(progress)) => format!("{}%", progress.download).into(),
-            _ => t(key),
-        }
-    };
     let mut buttons: Vec<AnyElement> = Vec::new();
     if actions.delete {
         buttons.push(
@@ -204,26 +198,19 @@ pub fn mod_card<P: 'static>(
         );
     }
     if let Some(primary) = actions.primary {
-        let button = match primary {
-            Primary::Installed => card_button(
-                ("primary", index),
-                Tone::Neutral,
-                t("installed"),
-                button_icon(MdIcon::Check),
-            ),
-            Primary::Update => card_button(
-                ("primary", index),
-                Tone::Positive,
-                label("update"),
-                button_icon(MdIcon::FileDownload),
-            ),
-            Primary::Download => card_button(
-                ("primary", index),
-                Tone::Positive,
-                label("download"),
-                button_icon(MdIcon::FileDownload),
-            ),
+        let (tone, key, icon) = match primary {
+            Primary::Installed => (Tone::Neutral, "installed", MdIcon::Check),
+            Primary::Update => (Tone::Positive, "update", MdIcon::FileDownload),
+            Primary::Download => (Tone::Positive, "download", MdIcon::FileDownload),
         };
+        let (label, icon) = match status.running {
+            Some(Running::Download(progress)) => (
+                format!("{}%", progress.download).into(),
+                MdIcon::FileDownload,
+            ),
+            _ => (t(key), icon),
+        };
+        let button = card_button(("primary", index), tone, label, button_icon(icon));
         buttons.push(
             button
                 .on_click(press(CardPress::Primary(primary)))

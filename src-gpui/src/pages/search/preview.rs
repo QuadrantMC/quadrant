@@ -30,15 +30,11 @@ impl SearchPage {
 
 #[cfg(feature = "screenshot")]
 impl SearchPage {
-    /// Shows the first result not in the target pack as installing at
-    /// `progress` percent, or no install with `None`. Nothing is installed.
+    /// Shows the first result as installing at `progress` percent, or no
+    /// install with `None`. Nothing is installed.
     pub fn preview_installing(&mut self, progress: Option<i32>, cx: &mut Context<Self>) {
-        let target = self.target_modpack(cx);
         let first = match &self.results {
-            Loadable::Ready(results) => results
-                .shown
-                .iter()
-                .find(|item| super::installed_in(item, target.as_deref()).is_none()),
+            Loadable::Ready(results) => results.shown.first(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
         };
         let running = first.map(Rc::as_ref).zip(progress);
