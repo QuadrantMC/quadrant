@@ -11,55 +11,35 @@ pub fn translate(key: &str) -> Option<&'static str> {
     ENGLISH.get(key).and_then(Value::as_str)
 }
 
-/// The text to show for a failed operation.
+/// The text to show for a failed operation, as the desktop app words it.
 pub fn describe(error: anyhow::Error) -> String {
-    describe_error(&format!("{:#}", quadrant_host::user_facing(error)))
-}
-
-/// The text to show for an error message, as the desktop app shows it: the
-/// backend sends i18n keys for failures it classified, and anything else is
-/// shown as it came.
-pub fn describe_error(raw: &str) -> String {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return translate("errorUnknownNoDetails")
+    match quadrant_core::error::describe(error, translate) {
+        Ok(text) => text.to_string(),
+        Err(words) if words.is_empty() => translate("errorUnknownNoDetails")
             .unwrap_or("Something went wrong.")
-            .to_string();
+            .to_string(),
+        Err(words) => words,
     }
-    // A key never contains whitespace, so an English sentence can't shadow one.
-    if !raw.contains(char::is_whitespace)
-        && let Some(text) = translate(raw)
-    {
-        return text.to_string();
-    }
-    raw.to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::anyhow;
+    use quadrant_core::error::ErrorCode;
 
     #[test]
-    fn translates_known_error_keys() {
+    fn failures_read_as_the_app_words_them_or_in_their_own_words() {
         assert_eq!(
-            describe_error("errorCloudSyncNewer"),
+            describe(ErrorCode::CloudSyncNewer.into()),
             "The cloud copy of that modpack is newer than the one on this computer."
         );
-    }
-
-    #[test]
-    fn keeps_unknown_or_sentence_messages_verbatim() {
-        assert_eq!(describe_error("errorNotARealKey"), "errorNotARealKey");
         assert_eq!(
-            describe_error("failed to parse config.json"),
+            describe(anyhow!("failed to parse config.json")),
             "failed to parse config.json"
         );
-    }
-
-    #[test]
-    fn empty_messages_get_a_generic_text() {
         assert_eq!(
-            describe_error("  "),
+            describe(anyhow!("  ")),
             "Something went wrong. Please try again."
         );
     }

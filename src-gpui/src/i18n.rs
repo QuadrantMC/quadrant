@@ -193,25 +193,14 @@ pub fn compact_count(count: i64) -> String {
     }
 }
 
-/// The text for a failed host call, mirroring `describeError` in the
-/// desktop app: classified failures arrive as i18n keys, anything else is
-/// shown as it came inside `errorUnknown`.
+/// The text for a failed host call. One nobody recognised is shown in its own
+/// words.
 pub fn describe(error: anyhow::Error) -> SharedString {
-    let raw = format!("{:#}", quadrant_host::user_facing(error));
-    describe_raw(raw.trim()).into()
-}
-
-fn describe_raw(raw: &str) -> String {
-    if raw.is_empty() {
-        return t("errorUnknownNoDetails").to_string();
+    match quadrant_core::error::describe(error, lookup) {
+        Ok(text) => SharedString::new_static(text),
+        Err(words) if words.is_empty() => t("errorUnknownNoDetails"),
+        Err(words) => t_with("errorUnknown", &[("details", &words)]),
     }
-    // A key never contains whitespace, so an English sentence can't shadow one.
-    if !raw.contains(char::is_whitespace)
-        && let Some(text) = lookup(raw)
-    {
-        return text.to_string();
-    }
-    t_with("errorUnknown", &[("details", raw)]).to_string()
 }
 
 #[cfg(test)]
@@ -262,7 +251,10 @@ pub mod tests {
                 describe(anyhow::anyhow!("failed to parse config.json")),
                 "Something went wrong: failed to parse config.json"
             );
-            assert_eq!(describe_raw(""), "Something went wrong. Please try again.");
+            assert_eq!(
+                describe(anyhow::anyhow!(" ")),
+                "Something went wrong. Please try again."
+            );
         });
     }
 
