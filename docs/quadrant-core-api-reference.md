@@ -438,6 +438,13 @@ Important types:
 - `AccountInfo`
 - `Notification`
 
+### `account::notice`
+
+- `Notice::from(&notification)` reads what a `Notification` says: `Body::Text`, `Body::Invite` or `Body::ModpackUpdate`. A kind it doesn't know is text
+- `Notice::is_for(reader, updates)` says whether to show it; `Reader::from(&account_info)` is the signed-in account
+
+Never parse `Notification::message` by hand.
+
 ### `account::quadrant_sync`
 
 - `get_synced_modpacks`

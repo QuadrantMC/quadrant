@@ -15,11 +15,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    account::id::{AccountInfo, Notification},
+    account::{
+        id::{AccountInfo, Notification},
+        notice::{Body, Notice, Reader},
+    },
     models::Article,
 };
 use quadrant_host::QuadrantHost;
-use serde_json::Value;
 
 use crate::{
     assets::MdIcon,
@@ -95,139 +97,30 @@ impl History {
 
 // Account notifications.
 
-const MODPACK_SYNC: &str = "modpack_sync";
-const INVITE_TO_SYNC: &str = "invite_to_sync";
-/// What an invite's message says before the inviter's name.
-const INVITED_BY: &str = "You have been invited to collaborate on a modpack by ";
-
-/// The JSON object a notification's message usually is, or `Null`.
-fn detail(notification: &Notification) -> Value {
-    serde_json::from_str(&notification.message).unwrap_or(Value::Null)
+/// The host's notifications, newest first.
+fn newest_first(mut notifications: Vec<Notification>) -> Vec<Notice> {
+    notifications.sort_by_key(|notification| std::cmp::Reverse(notification.created_at_unix));
+    notifications.iter().map(Notice::from).collect()
 }
 
-fn field<'a>(detail: &'a Value, key: &str) -> Option<&'a str> {
-    detail.get(key).and_then(Value::as_str)
-}
-
-fn kind<'a>(notification: &'a Notification, detail: &'a Value) -> Option<&'a str> {
-    field(detail, "notification_type").or(notification.notification_type.as_deref())
-}
-
-fn normalize(identity: &str) -> Option<String> {
-    let normalized = identity.trim().to_lowercase();
-    (!normalized.is_empty()).then_some(normalized)
-}
-
-/// Who is signed in, as far as the panel knows: a pack updated by the
-/// account itself is no news to it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Identity {
-    /// The account is still being read.
-    Checking,
-    /// The account's name and login, lowercased; none when signed out or
-    /// unreadable.
-    Known(Vec<String>),
-}
-
-impl Identity {
-    pub fn of(account: &Loadable<Option<AccountInfo>>) -> Self {
-        match account {
-            Loadable::Idle | Loadable::Loading => Self::Checking,
-            Loadable::Ready(Some(info)) => Self::Known(
-                [&info.name, &info.login]
-                    .into_iter()
-                    .filter_map(|identity| normalize(identity))
-                    .collect(),
-            ),
-            Loadable::Ready(None) | Loadable::Failed(_) => Self::Known(Vec::new()),
-        }
+/// Who the panel lists notifications for.
+fn reader(account: &Loadable<Option<AccountInfo>>) -> Reader {
+    match account {
+        Loadable::Idle | Loadable::Loading => Reader::Checking,
+        Loadable::Ready(Some(info)) => Reader::from(info),
+        Loadable::Ready(None) | Loadable::Failed(_) => Reader::Known(Vec::new()),
     }
-}
-
-/// Whether the panel lists `notification`: a modpack update shows only
-/// while `showModpackUpdateNotifications` is on, and not when the account
-/// made it itself.
-pub fn is_visible(notification: &Notification, show_updates: bool, identity: &Identity) -> bool {
-    let detail = detail(notification);
-    if kind(notification, &detail) != Some(MODPACK_SYNC) {
-        return true;
-    }
-    if !show_updates {
-        return false;
-    }
-    let Some(updated_by) = field(&detail, "updated_by").and_then(normalize) else {
-        return true;
-    };
-    match identity {
-        Identity::Checking => false,
-        Identity::Known(own) => !own.contains(&updated_by),
-    }
-}
-
-/// What can be done about a notification from the panel.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Action {
-    /// It has been read already.
-    None,
-    Read,
-    /// An invite to a Quadrant Sync modpack, accepted or declined.
-    Invite {
-        modpack_id: String,
-    },
-}
-
-/// Where in `notifications` the ones [`is_visible`] keeps are.
-pub fn visible_indexes(
-    notifications: &[Notification],
-    show_updates: bool,
-    identity: &Identity,
-) -> Vec<usize> {
-    (0..notifications.len())
-        .filter(|&index| is_visible(&notifications[index], show_updates, identity))
-        .collect()
 }
 
 /// A notification as the panel words it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Shown {
-    pub message: String,
-    pub action: Action,
-}
-
-pub fn shown(notification: &Notification) -> Shown {
-    let detail = detail(notification);
-    let mut message = field(&detail, "simple_message")
-        .unwrap_or(&notification.message)
-        .to_string();
-    let mut action = Action::Read;
-    let invite = field(&detail, "invite_id")
-        .or(notification.resource_id.as_deref())
-        .filter(|id| !id.is_empty());
-    if kind(notification, &detail) == Some(INVITE_TO_SYNC)
-        && let Some(modpack_id) = invite
-    {
-        let inviter = field(&detail, "message")
-            .or(field(&detail, "simple_message"))
-            .unwrap_or(&notification.message)
-            .split(INVITED_BY)
-            .nth(1)
-            .map(str::trim)
-            .unwrap_or_default();
-        message = t_with("invited", &[("name", inviter)]).to_string();
-        action = Action::Invite {
-            modpack_id: modpack_id.to_string(),
-        };
+fn text(body: &Body) -> SharedString {
+    match body {
+        Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone().into(),
+        Body::Invite { inviter, .. } => t_with(
+            "invited",
+            &[("name", inviter.as_deref().unwrap_or_default())],
+        ),
     }
-    if notification.read {
-        action = Action::None;
-    }
-    Shown { message, action }
-}
-
-/// The host's notifications, newest first.
-pub fn newest_first(mut notifications: Vec<Notification>) -> Vec<Notification> {
-    notifications.sort_by_key(|notification| std::cmp::Reverse(notification.created_at_unix));
-    notifications
 }
 
 /// The bell's colour.
@@ -367,10 +260,8 @@ const SHOW_UPDATES: &str = "showModpackUpdateNotifications";
 /// snackbar history and the notifications outlive the window.
 pub struct Notifications {
     history: History,
-    account: Vec<Notification>,
-    /// Indexes into `account` of the ones the panel lists, kept by [`Self::sift`]:
-    /// telling them apart parses each message, too slow for every frame.
-    visible: Vec<usize>,
+    /// The signed-in account's, newest first.
+    notices: Vec<Notice>,
     news: Vec<Article>,
     show_updates: bool,
     /// The newest read of the config; replacing it drops an older answer.
@@ -424,25 +315,22 @@ impl Notifications {
         cx.observe(&session, |this, session, cx| {
             // Account notifications are the signed-in account's alone.
             if matches!(session.read(cx).account(), Loadable::Ready(None)) {
-                this.account.clear();
+                this.notices.clear();
             }
-            this.sift(cx);
             cx.notify();
         })
         .detach();
         events::listen(&["refreshNotifications"], cx, |this, event, cx| {
             match serde_json::from_value::<Vec<Notification>>(event.payload.clone()) {
-                Ok(notifications) => this.account = newest_first(notifications),
+                Ok(notifications) => this.notices = newest_first(notifications),
                 Err(error) => log::warn!("Unreadable notifications: {error}"),
             }
-            this.sift(cx);
             cx.notify();
         });
         events::listen_bursts(&["configChanged"], cx, |this, cx| this.read_config(cx));
         let mut this = Self {
             history: History::default(),
-            account: Vec::new(),
-            visible: Vec::new(),
+            notices: Vec::new(),
             news: Vec::new(),
             show_updates: true,
             reading: Task::ready(()),
@@ -472,7 +360,6 @@ impl Notifications {
             let _ = this.update(cx, |this, cx| {
                 if this.show_updates != show {
                     this.show_updates = show;
-                    this.sift(cx);
                     cx.notify();
                 }
             });
@@ -493,15 +380,12 @@ impl Notifications {
         .detach();
     }
 
-    /// Picks the account notifications the panel lists, after the
-    /// notifications, the account or the setting changed.
-    fn sift(&mut self, cx: &App) {
-        let identity = Identity::of(self.session.read(cx).account());
-        self.visible = visible_indexes(&self.account, self.show_updates, &identity);
-    }
-
-    fn visible(&self) -> impl Iterator<Item = &Notification> {
-        self.visible.iter().map(|&index| &self.account[index])
+    /// The account notifications the panel lists.
+    fn listed<'a>(&'a self, cx: &App) -> impl Iterator<Item = &'a Notice> + use<'a> {
+        let reader = reader(self.session.read(cx).account());
+        self.notices
+            .iter()
+            .filter(move |notice| notice.is_for(&reader, self.show_updates))
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
@@ -571,10 +455,9 @@ impl Notifications {
             self.history
                 .record(*kind, Message::from(message.to_string()));
         }
-        self.account = newest_first(account);
+        self.notices = newest_first(account);
         self.news = news;
         self.show_updates = true;
-        self.sift(cx);
         cx.notify();
     }
 
@@ -618,14 +501,13 @@ impl Notifications {
 
     fn render_account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let cards = self
-            .visible()
-            .map(|notification| {
-                let id = notification.notification_id.clone();
-                let Shown { message, action } = shown(notification);
+            .listed(cx)
+            .map(|notice| {
+                let id = notice.id.clone();
                 let running = self.running.get(&id);
-                let buttons = match action {
-                    Action::None => None,
-                    Action::Read => Some(
+                let buttons = match &notice.body {
+                    _ if notice.read => None,
+                    Body::Text(_) | Body::ModpackUpdate { .. } => Some(
                         widgets::panel_button(
                             SharedString::from(format!("notification-read-{id}")),
                             Tone::Positive,
@@ -634,6 +516,10 @@ impl Notifications {
                             cx,
                         )
                         .w_full()
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("read-{id}")
+                        })
                         .loading(matches!(running, Some(Op::Read { .. })))
                         .on_click(cx.listener({
                             let id = id.clone();
@@ -648,7 +534,7 @@ impl Notifications {
                         }))
                         .into_any_element(),
                     ),
-                    Action::Invite { modpack_id } => {
+                    Body::Invite { modpack_id, .. } => {
                         let answer = |accept: bool| Op::Answer {
                             modpack_id: modpack_id.clone(),
                             notification_id: id.clone(),
@@ -681,6 +567,10 @@ impl Notifications {
                                 cx,
                             )
                             .flex_1()
+                            .debug_selector({
+                                let id = id.clone();
+                                move || format!("{label}-{id}")
+                            })
                             .loading(running == Some(&op))
                             .on_click(cx.listener(move |this, _, _, cx| this.run(op.clone(), cx)))
                         };
@@ -703,7 +593,7 @@ impl Notifications {
                     .text_center()
                     .rounded(theme::radius_card())
                     .bg(theme::palette().control)
-                    .child(div().w_full().child(message))
+                    .child(div().w_full().child(text(&notice.body)))
                     .when_some(buttons, |this, buttons| {
                         this.child(h_flex().w_full().my_2().justify_center().child(buttons))
                     })
@@ -853,10 +743,7 @@ fn history_entry(entry: &HistoryEntry) -> gpui::Div {
 
 impl Render for Notifications {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let unread = self
-            .visible()
-            .filter(|notification| !notification.read)
-            .count();
+        let unread = self.listed(cx).filter(|notice| !notice.read).count();
         let bell = widgets::round_button(
             "notifications",
             Bell::of(unread, &self.news).tone(),
@@ -908,36 +795,6 @@ impl Render for Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn notification(id: &str, message: &str, created_at_unix: i64) -> Notification {
-        Notification {
-            notification_id: id.into(),
-            user_id: "u1".into(),
-            notification_type: Some("generic".into()),
-            resource_id: None,
-            message: message.into(),
-            created_at: String::new(),
-            created_at_unix,
-            read: false,
-        }
-    }
-
-    fn sync_update(updated_by: &str) -> Notification {
-        notification(
-            "sync",
-            &serde_json::json!({
-                "notification_type": "modpack_sync",
-                "simple_message": "Alpha Pack was updated",
-                "updated_by": updated_by,
-            })
-            .to_string(),
-            0,
-        )
-    }
-
-    fn me() -> Identity {
-        Identity::Known(vec!["me".into()])
-    }
 
     // `snackbar.test.ts`
 
@@ -991,122 +848,77 @@ mod tests {
 
     // `Notifications.test.tsx` and the component's rules
 
-    #[test]
-    fn pushed_notifications_sort_newest_first() {
-        let sorted = newest_first(vec![
-            notification("older", "Older note", 1),
-            notification("newer", "Newer note", 5),
-        ]);
-        assert_eq!(sorted[0].notification_id, "newer");
-        assert_eq!(sorted[1].notification_id, "older");
-    }
-
-    #[test]
-    fn a_plain_message_is_shown_as_it_is_with_a_read_button() {
-        let shown = shown(&notification("n1", "You were mentioned", 2));
-        assert_eq!(shown.message, "You were mentioned");
-        assert_eq!(shown.action, Action::Read);
-    }
-
-    #[test]
-    fn a_json_message_shows_its_simple_message() {
-        let message = serde_json::json!({ "simple_message": "Short" }).to_string();
-        assert_eq!(shown(&notification("n", &message, 0)).message, "Short");
-    }
-
-    #[test]
-    fn a_read_notification_offers_nothing() {
-        let mut read = notification("n1", "Done", 0);
-        read.read = true;
-        assert_eq!(shown(&read).action, Action::None);
-    }
-
-    #[test]
-    fn an_invite_names_the_inviter_and_offers_an_answer() {
-        let message = serde_json::json!({
-            "notification_type": "invite_to_sync",
-            "simple_message": "You have been invited to collaborate on a modpack by sam ",
-            "invite_id": "pack-1",
-        })
-        .to_string();
-        let shown = shown(&notification("n1", &message, 0));
-        assert_eq!(
-            shown.message,
-            "You have been invited to collaborate on a Quadrant Sync modpack by sam"
-        );
-        assert_eq!(
-            shown.action,
-            Action::Invite {
-                modpack_id: "pack-1".into()
-            }
-        );
-        // The resource id stands in for a missing invite id.
-        let mut legacy = notification(
-            "n2",
-            "You have been invited to collaborate on a modpack by kim",
-            0,
-        );
-        legacy.notification_type = Some("invite_to_sync".into());
-        legacy.resource_id = Some("pack-2".into());
-        let shown = super::shown(&legacy);
-        assert!(shown.message.ends_with("by kim"));
-        assert_eq!(
-            shown.action,
-            Action::Invite {
-                modpack_id: "pack-2".into()
-            }
-        );
-    }
-
-    #[test]
-    fn modpack_updates_follow_the_setting_and_skip_the_accounts_own() {
-        let plain = notification("n", "hi", 0);
-        assert!(is_visible(&plain, false, &Identity::Checking));
-        assert!(is_visible(&sync_update("Sam"), true, &me()));
-        assert!(!is_visible(&sync_update("Sam"), false, &me()));
-        assert!(!is_visible(&sync_update(" ME "), true, &me()));
-        // Until the account is known, an update by someone might be its own.
-        assert!(!is_visible(&sync_update("sam"), true, &Identity::Checking));
-        assert!(is_visible(&sync_update(""), true, &Identity::Checking));
-        assert!(is_visible(
-            &sync_update("sam"),
-            true,
-            &Identity::Known(vec![])
-        ));
-    }
-
-    #[test]
-    fn the_visible_ones_are_found_by_index() {
-        let account = [
-            sync_update("Sam"),
-            notification("plain", "Hello", 1),
-            sync_update("me"),
-        ];
-        assert_eq!(visible_indexes(&account, true, &me()), [0, 1]);
-        assert_eq!(visible_indexes(&account, false, &me()), [1]);
-    }
-
-    #[test]
-    fn the_identity_is_the_accounts_name_and_login() {
-        let info = AccountInfo {
-            id: "1".into(),
-            name: " Alex ".into(),
+    #[gpui::test]
+    fn the_newest_notification_is_listed_first_with_what_it_offers(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+            crate::app::QuadrantApp::new(crate::route::Route::Settings, cx)
+        });
+        let notifications = cx.update(|_, cx| view(cx));
+        let account = AccountInfo {
+            id: "u1".into(),
+            name: "Alex".into(),
             email: String::new(),
             quadrant_sync_limit: 0,
             quadrant_share_limit: 0,
-            login: "alex99".into(),
+            login: "alex".into(),
             notifications: Vec::new(),
             can_upload_mods: false,
         };
+        cx.update(|_, cx| {
+            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))
+        });
+        let notification = |id: &str, kind: &str, message: &str, at, read| Notification {
+            notification_id: id.into(),
+            user_id: "u1".into(),
+            notification_type: Some(kind.into()),
+            resource_id: Some("pack-1".into()),
+            message: message.into(),
+            created_at: String::new(),
+            created_at_unix: at,
+            read,
+        };
+        let invited = "You have been invited to collaborate on a modpack by sam";
+        notifications.update(&mut cx, |this, cx| {
+            this.notices = newest_first(vec![
+                notification("read", "generic", "Older note", 1, true),
+                notification("plain", "generic", "Newer note", 5, false),
+                notification("invite", "invite_to_sync", invited, 3, false),
+            ]);
+            this.toggle(cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(motion::ENTER);
+        cx.run_until_parked();
+        let top = |selector, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(selector).map(|bounds| bounds.top())
+        };
+        let read = top("read-plain", &mut cx).expect("a read button");
+        let accept = top("accept-invite", &mut cx).expect("an accept button");
+        assert!(top("decline-invite", &mut cx).is_some());
+        assert!(read < accept);
+        assert_eq!(top("read-read", &mut cx), None);
+        assert_eq!(top("read-invite", &mut cx), None);
+    }
+
+    #[test]
+    fn an_invite_names_the_inviter() {
+        let invite = Body::Invite {
+            modpack_id: "pack-1".into(),
+            inviter: Some("sam".into()),
+        };
         assert_eq!(
-            Identity::of(&Loadable::Ready(Some(info))),
-            Identity::Known(vec!["alex".into(), "alex99".into()])
+            text(&invite),
+            "You have been invited to collaborate on a Quadrant Sync modpack by sam"
         );
-        assert_eq!(Identity::of(&Loadable::Loading), Identity::Checking);
-        assert_eq!(
-            Identity::of(&Loadable::Ready(None)),
-            Identity::Known(Vec::new())
-        );
+    }
+
+    #[test]
+    fn an_account_being_read_is_not_yet_known() {
+        assert_eq!(reader(&Loadable::Loading), Reader::Checking);
+        for nobody in [Loadable::Ready(None), Loadable::Failed("offline".into())] {
+            assert_eq!(reader(&nobody), Reader::Known(Vec::new()));
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::Result;
 pub mod client;
 pub mod id;
 pub mod mod_uploads;
+pub mod notice;
 pub mod pkce;
 pub mod quadrant_settings_sync;
 pub mod quadrant_share;

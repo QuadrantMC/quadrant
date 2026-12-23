@@ -28,6 +28,7 @@ use quadrant_core::{
         client::{AccountClient, AppCredentials},
         id::{Notification, NotificationCursor, NotificationWsFrame},
         mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
+        notice::{Body, Notice},
         quadrant_settings_sync::{SYNCED_KEYS, SettingsPull},
         quadrant_share::QuadrantShareSubmissionResponse,
         quadrant_sync::SyncedModpack,
@@ -1786,8 +1787,12 @@ impl QuadrantHost {
         &self,
         notification: &Notification,
     ) -> Result<SyncedModpack> {
-        if let Some(payload) = parse_notification_message(notification) {
-            return Ok(payload.modpack);
+        if let Body::ModpackUpdate {
+            modpack: Some(modpack),
+            ..
+        } = Notice::from(notification).body
+        {
+            return Ok(*modpack);
         }
 
         let resource_id = notification
@@ -1972,12 +1977,6 @@ struct MergeNotificationsOutcome {
     notifications_for_ui: Option<Vec<Notification>>,
     modpack_sync_notifications: Vec<Notification>,
     membership_modpack_ids: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModpackSyncPayload {
-    notification_type: String,
-    modpack: SyncedModpack,
 }
 
 impl NotificationRuntimeState {
@@ -2185,12 +2184,6 @@ fn reconnect_delay(attempt: u32) -> Duration {
         _ => 60,
     };
     Duration::from_secs(secs)
-}
-
-fn parse_notification_message(notification: &Notification) -> Option<ModpackSyncPayload> {
-    serde_json::from_str::<ModpackSyncPayload>(&notification.message)
-        .ok()
-        .filter(|payload| payload.notification_type == MODPACK_SYNC_NOTIFICATION_TYPE)
 }
 
 fn is_modpack_sync_notification(notification: &Notification) -> bool {
