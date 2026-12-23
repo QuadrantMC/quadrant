@@ -7,14 +7,12 @@
 
 use crate::{
     Result,
-    content::content_subfolder,
     error::ErrorCode,
+    game_dir::{GameDir, content_subfolder},
     mc_mod::{ModType, http::provider_cached_client},
-    models::{LocalModpack, ModLoader, is_single_path_component, modpack_path},
-    modpacks::{
-        MODS_BACKUP_PREFIX, link_mods_folder, mods_link_target, validate_modpack_name,
-        write_file_atomically,
-    },
+    models::{InstalledModpack, ModLoader, is_single_path_component},
+    modpacks::write_file_atomically,
+    pack_dir::{PackDir, PacksLock, lock_packs},
 };
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
@@ -166,15 +164,6 @@ pub fn instances_dir(data_dir: &Path) -> PathBuf {
     }
 }
 
-/// Resolves an instance's Minecraft directory the way Prism's `gameRoot()` does.
-pub fn game_dir(instance_dir: &Path) -> PathBuf {
-    let legacy = instance_dir.join(".minecraft");
-    if legacy.is_dir() && !instance_dir.join("minecraft").is_dir() {
-        return legacy;
-    }
-    instance_dir.join("minecraft")
-}
-
 /// Resolves an existing instance's folder, rejecting an id that is not a single
 /// path component.
 pub fn resolve_instance_dir(instances_dir: &Path, instance_id: &str) -> Result<PathBuf> {
@@ -198,17 +187,12 @@ pub fn read_pack_manifest(instance_dir: &Path) -> Result<Value> {
 /// Lists the Prism instances under `instances_dir`, sorted by display name.
 pub fn list_instances(instances_dir: &Path, mc_folder: &Path) -> Result<Vec<PrismInstance>> {
     let mut instances = Vec::new();
-    if !instances_dir.is_dir() {
-        return Ok(instances);
-    }
-
-    for entry in std::fs::read_dir(instances_dir)? {
-        let entry = entry?;
-        let dir = entry.path();
-        if !dir.join("instance.cfg").is_file() || !dir.join(PACK_MANIFEST).is_file() {
-            continue;
-        }
-        let id = entry.file_name().to_string_lossy().to_string();
+    for dir in instance_dirs(instances_dir)? {
+        let id = dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         // One garbled instance must not blank the listing; the user's other
         // instances stay selectable.
         match read_instance(&dir, id.clone(), mc_folder) {
@@ -219,6 +203,20 @@ pub fn list_instances(instances_dir: &Path, mc_folder: &Path) -> Result<Vec<Pris
 
     instances.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(instances)
+}
+
+fn instance_dirs(instances_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    if !instances_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut dirs = Vec::new();
+    for entry in std::fs::read_dir(instances_dir)? {
+        let dir = entry?.path();
+        if dir.join("instance.cfg").is_file() && dir.join(PACK_MANIFEST).is_file() {
+            dirs.push(dir);
+        }
+    }
+    Ok(dirs)
 }
 
 fn read_instance(dir: &Path, id: String, mc_folder: &Path) -> Result<PrismInstance> {
@@ -239,18 +237,6 @@ fn read_instance(dir: &Path, id: String, mc_folder: &Path) -> Result<PrismInstan
         })
         .unwrap_or((ModLoader::Unknown, None));
 
-    let mods_path = game_dir(dir).join("mods");
-    let modpacks_folder = mc_folder.join("modpacks");
-    let applied_modpack = mods_link_target(&mods_path)
-        // A link left behind by a deleted modpack names a pack that no longer
-        // exists, so it counts as not applied.
-        .filter(|target| target.parent() == Some(modpacks_folder.as_path()) && target.is_dir())
-        .and_then(|target| {
-            target
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-        });
-
     Ok(PrismInstance {
         name: read_ini_value(&dir.join("instance.cfg"), "name")
             .filter(|name| !name.is_empty())
@@ -259,7 +245,7 @@ fn read_instance(dir: &Path, id: String, mc_folder: &Path) -> Result<PrismInstan
         minecraft_version,
         mod_loader,
         mod_loader_version,
-        applied_modpack,
+        applied_modpack: GameDir::prism(dir).applied_pack(mc_folder),
     })
 }
 
@@ -461,52 +447,57 @@ pub fn sync_components(
 
 /// Points an instance's `mods` folder at a modpack and syncs the instance's
 /// Minecraft version and mod loader to match it.
-///
-/// `pack` is the instance's parsed manifest, which the caller already read to
-/// plan the change.
-pub fn apply_modpack_to_instance(
-    mc_folder: &Path,
+pub async fn apply_modpack_to_instance(pack: &PackDir, instance_dir: &Path) -> Result<()> {
+    let modpack = pack.manifest_or_empty()?;
+    let plan = plan_sync(
+        &read_pack_manifest(instance_dir)?,
+        &modpack.version,
+        modpack.mod_loader,
+    )?;
+    let loader_version = if plan.needs_loader_version {
+        Some(resolve_loader_version(modpack.mod_loader, &modpack.version).await?)
+    } else {
+        None
+    };
+    link_and_sync(pack, &modpack, instance_dir, loader_version.as_deref())
+}
+
+fn link_and_sync(
+    pack: &PackDir,
+    modpack: &InstalledModpack,
     instance_dir: &Path,
-    mut pack: Value,
-    modpack: &LocalModpack,
     loader_version: Option<&str>,
 ) -> Result<()> {
-    validate_modpack_name(&modpack.name)?;
-    let modpack_dir = modpack_path(mc_folder, &modpack.name);
-    if !modpack_dir.is_dir() {
-        return Err(anyhow::Error::from(ErrorCode::ModpackMissing));
-    }
     log::info!(
         "Applying modpack \"{}\" to Prism instance \"{}\"",
-        modpack.name,
+        pack.name(),
         instance_dir.display()
     );
-
+    let lock = pack.lock()?;
     // Compute the new manifest before touching the filesystem, so a rejected
     // manifest or a missing loader version leaves the instance untouched rather
     // than linked but out of sync.
-    let pack_changed = sync_components(
-        &mut pack,
+    let mut components = read_pack_manifest(instance_dir)?;
+    let components_changed = sync_components(
+        &mut components,
         &modpack.version,
         modpack.mod_loader,
         loader_version,
     )?;
 
-    let game_folder = game_dir(instance_dir);
-    let mods_path = game_folder.join("mods");
+    let game_dir = GameDir::prism(instance_dir);
     // Read before linking: an instance that is not linked yet still has the
     // components it came with, and this is the last moment they are on disk.
-    let was_linked = mods_path.is_symlink();
-    std::fs::create_dir_all(&game_folder)?;
-    link_mods_folder(&mods_path, &modpack_dir, &game_folder)?;
+    let was_linked = game_dir.is_linked();
+    game_dir.link(&lock, pack)?;
 
-    if pack_changed {
+    if components_changed {
         if !was_linked {
             back_up_pack_manifest(instance_dir)?;
         }
         write_file_atomically(
             instance_dir.join(PACK_MANIFEST),
-            serde_json::to_string_pretty(&pack)?,
+            serde_json::to_string_pretty(&components)?,
         )?;
     }
     Ok(())
@@ -538,80 +529,42 @@ fn restore_pack_manifest(instance_dir: &Path) -> Result<()> {
 /// Unlinks an instance from its modpack and gives it back the `mods` folder and
 /// the components that applying set aside, or an empty `mods` folder if there
 /// was none. A no-op when the instance has nothing of Quadrant's to undo.
-pub fn detach_instance(instance_dir: &Path) -> Result<()> {
-    let game_folder = game_dir(instance_dir);
-    let mods_path = game_folder.join("mods");
-    let linked = mods_path.is_symlink();
-    // A real `mods` directory is the instance's own, and an instance with no
-    // game directory was never applied to. A missing `mods` is where a failed
-    // link creation left the instance, and its backup is owed back just the
-    // way a linked one's is.
-    if !linked && (mods_path.exists() || !game_folder.is_dir()) {
-        return Ok(());
-    }
+pub fn detach_instance(mc_folder: &Path, instance_dir: &Path) -> Result<()> {
+    detach(&lock_packs(mc_folder)?, instance_dir)
+}
+
+/// [`detach_instance`] for a caller that is changing the modpack itself.
+pub(crate) fn detach(lock: &PacksLock, instance_dir: &Path) -> Result<()> {
     log::info!(
         "Detaching Prism instance \"{}\" from its modpack",
         instance_dir.display()
     );
-    if linked {
-        std::fs::remove_dir_all(&mods_path)?;
+    let game_dir = GameDir::prism(instance_dir);
+    game_dir.unlink(lock)?;
+    // A `mods` that was missing already is where a failed link creation left
+    // the instance, and its backup is owed back just the way a linked one's is.
+    if game_dir.restore_mods(lock)? {
+        restore_pack_manifest(instance_dir)?;
     }
-
-    // Backup names end in a sortable timestamp, so the greatest is the newest.
-    let newest_backup = std::fs::read_dir(&game_folder)?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(MODS_BACKUP_PREFIX))
-        })
-        .max();
-    match newest_backup {
-        Some(backup) => std::fs::rename(backup, &mods_path)?,
-        None => std::fs::create_dir_all(&mods_path)?,
-    }
-    restore_pack_manifest(instance_dir)
+    Ok(())
 }
 
-/// Points an instance that is already linked at the modpack's new folder.
-///
-/// Renaming a modpack moves the folder its links resolve through, not what the
-/// instance runs, so the components are left alone.
-pub fn relink_instance(instance_dir: &Path, mc_folder: &Path, modpack: &str) -> Result<()> {
-    validate_modpack_name(modpack)?;
-    let game_folder = game_dir(instance_dir);
-    log::info!(
-        "Relinking Prism instance \"{}\" to modpack \"{modpack}\"",
-        instance_dir.display()
-    );
-    link_mods_folder(
-        &game_folder.join("mods"),
-        &modpack_path(mc_folder, modpack),
-        &game_folder,
-    )
-}
-
-/// The ids of the instances whose `mods` folder links to the named modpack.
-///
-/// The one reading of "which instances use this modpack", for following it
-/// around and for keeping its links alive when it is renamed or deleted.
-pub fn instances_linked_to(instances_dir: &Path, mc_folder: &Path, modpack: &str) -> Vec<String> {
-    if modpack.is_empty() {
+/// The folders of the instances a modpack is applied to. One whose components
+/// can't be read is among them: its link still has to follow the modpack.
+pub(crate) fn instances_running(instances_dir: Option<&Path>, pack: &PackDir) -> Vec<PathBuf> {
+    let Some(instances_dir) = instances_dir else {
         return Vec::new();
-    }
-    match list_instances(instances_dir, mc_folder) {
-        Ok(instances) => instances
-            .into_iter()
-            .filter(|instance| instance.applied_modpack.as_deref() == Some(modpack))
-            .map(|instance| instance.id)
-            .collect(),
-        Err(error) => {
-            log::warn!("Ignoring Prism instances linked to \"{modpack}\": {error}");
-            Vec::new()
-        }
-    }
+    };
+    let mut dirs = instance_dirs(instances_dir).unwrap_or_else(|error| {
+        log::warn!(
+            "Ignoring Prism instances linked to \"{}\": {error}",
+            pack.name()
+        );
+        Vec::new()
+    });
+    dirs.retain(|dir| GameDir::prism(dir).runs(pack));
+    dirs.sort();
+    dirs
 }
 
 /// Every root the named modpack is applied to, as a place to install content
@@ -619,30 +572,17 @@ pub fn instances_linked_to(instances_dir: &Path, mc_folder: &Path, modpack: &str
 ///
 /// Falls back to `mc_folder` when the modpack is applied nowhere, which keeps
 /// resource pack and shader installs working for an unapplied pack.
-pub fn content_roots(
-    mc_folder: &Path,
-    instances_dir: Option<&Path>,
-    modpack: &str,
-) -> Vec<PathBuf> {
-    if modpack.is_empty() {
-        return vec![mc_folder.to_path_buf()];
-    }
-
+fn content_roots(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &str) -> Vec<PathBuf> {
+    let pack = PackDir::at(mc_folder, modpack);
     let mut roots = Vec::new();
-    if mods_link_target(&mc_folder.join("mods"))
-        .is_some_and(|target| target == modpack_path(mc_folder, modpack))
-    {
+    if GameDir::minecraft(mc_folder).runs(&pack) {
         roots.push(mc_folder.to_path_buf());
     }
-
-    if let Some(instances_dir) = instances_dir {
-        roots.extend(
-            instances_linked_to(instances_dir, mc_folder, modpack)
-                .iter()
-                .map(|id| game_dir(&instances_dir.join(id))),
-        );
-    }
-
+    roots.extend(
+        instances_running(instances_dir, &pack)
+            .iter()
+            .map(|dir| GameDir::prism(dir).root().to_path_buf()),
+    );
     if roots.is_empty() {
         roots.push(mc_folder.to_path_buf());
     }
@@ -660,13 +600,13 @@ pub fn install_roots(
     instances_dir: Option<&Path>,
     mod_type: ModType,
     modpack: Option<&str>,
-    explicit_game_dir: Option<PathBuf>,
+    chosen: Option<GameDir>,
 ) -> Vec<PathBuf> {
     if content_subfolder(mod_type).is_none() {
         return vec![mc_folder.to_path_buf()];
     }
-    if let Some(game_dir) = explicit_game_dir {
-        return vec![game_dir];
+    if let Some(game_dir) = chosen {
+        return vec![game_dir.root().to_path_buf()];
     }
     content_roots(mc_folder, instances_dir, modpack.unwrap_or_default())
 }
@@ -752,6 +692,9 @@ pub async fn resolve_loader_version(loader: ModLoader, minecraft_version: &str) 
 mod tests {
     use super::*;
     use crate::mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache};
+    use crate::models::modpack_path;
+    #[cfg(not(target_os = "windows"))]
+    use crate::modpacks::{PackChange, create_modpack, delete_modpack, update_modpack};
     use httpmock::prelude::*;
     use tempfile::{TempDir, tempdir};
 
@@ -802,32 +745,21 @@ mod tests {
         (dir, mc_folder, instances_dir)
     }
 
-    /// Applies a modpack the way a host does: resolve the instance, read its
-    /// manifest once, hand both on.
+    /// Applies a modpack of this version and loader with a loader build that is
+    /// already resolved.
     fn apply(
         mc_folder: &Path,
-        instances_dir: &Path,
-        instance_id: &str,
-        modpack: &LocalModpack,
+        instance_dir: &Path,
+        (name, version, mod_loader): (&str, &str, ModLoader),
         loader_version: Option<&str>,
     ) -> Result<()> {
-        let instance_dir = resolve_instance_dir(instances_dir, instance_id)?;
-        let pack = read_pack_manifest(&instance_dir)?;
-        apply_modpack_to_instance(mc_folder, &instance_dir, pack, modpack, loader_version)
-    }
-
-    fn local_modpack(name: &str, version: &str, mod_loader: ModLoader) -> LocalModpack {
-        LocalModpack {
-            name: name.to_string(),
+        let pack = PackDir::open(mc_folder, name)?;
+        let modpack = InstalledModpack {
             version: version.to_string(),
-            mods: Vec::new(),
             mod_loader,
-            is_applied: false,
-            last_synced: 0,
-            modpack_id: None,
-            manifest_error: None,
-            unknown_mods: false,
-        }
+            ..pack.manifest_or_empty()?
+        };
+        link_and_sync(&pack, &modpack, instance_dir, loader_version)
     }
 
     #[test]
@@ -1180,20 +1112,6 @@ mod tests {
     }
 
     #[test]
-    fn game_dir_prefers_dot_minecraft_only_when_minecraft_is_absent() {
-        let dir = tempdir().unwrap();
-        let instance = dir.path().join("instance");
-        std::fs::create_dir_all(&instance).unwrap();
-        assert_eq!(game_dir(&instance), instance.join("minecraft"));
-
-        std::fs::create_dir(instance.join(".minecraft")).unwrap();
-        assert_eq!(game_dir(&instance), instance.join(".minecraft"));
-
-        std::fs::create_dir(instance.join("minecraft")).unwrap();
-        assert_eq!(game_dir(&instance), instance.join("minecraft"));
-    }
-
-    #[test]
     fn list_instances_reads_names_versions_and_skips_broken_entries() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
         write_instance(
@@ -1293,9 +1211,8 @@ mod tests {
 
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
+            &instances_dir.join("alpha"),
+            ("pack", "1.21.1", ModLoader::Fabric),
             Some("0.16.9"),
         )
         .unwrap();
@@ -1326,13 +1243,13 @@ mod tests {
             Some("pack")
         );
 
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
         assert!(!mods_path.is_symlink());
         assert!(mods_path.join("loose.jar").exists());
         assert!(!backup.path().exists());
         assert!(modpack_dir.is_dir());
         // Detaching twice must converge on the same state.
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
         assert!(mods_path.is_dir());
     }
 
@@ -1354,9 +1271,8 @@ mod tests {
         assert!(
             apply(
                 &mc_folder,
-                &instances_dir,
-                "alpha",
-                &local_modpack("pack", "1.21.1", ModLoader::Forge),
+                &instances_dir.join("alpha"),
+                ("pack", "1.21.1", ModLoader::Forge),
                 None,
             )
             .is_err()
@@ -1420,23 +1336,21 @@ mod tests {
 
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
+            &instances_dir.join("alpha"),
+            ("pack", "1.21.1", ModLoader::Fabric),
             Some("0.16.9"),
         )
         .unwrap();
         assert!(instance.join(PACK_MANIFEST_BACKUP).is_file());
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("other", "1.20.1", ModLoader::NeoForge),
+            &instances_dir.join("alpha"),
+            ("other", "1.20.1", ModLoader::NeoForge),
             Some("47.1.0"),
         )
         .unwrap();
 
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
 
         assert_eq!(std::fs::read(&manifest).unwrap(), original);
         assert!(!instance.join(PACK_MANIFEST_BACKUP).exists());
@@ -1459,9 +1373,8 @@ mod tests {
 
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
+            &instances_dir.join("alpha"),
+            ("pack", "1.21.1", ModLoader::Fabric),
             None,
         )
         .unwrap();
@@ -1472,7 +1385,7 @@ mod tests {
 
     #[test]
     fn detaching_gives_back_a_backup_a_failed_link_left_behind() {
-        let (_dir, _mc_folder, instances_dir) = setup_dirs();
+        let (_dir, mc_folder, instances_dir) = setup_dirs();
         let instance = write_instance(
             &instances_dir,
             "alpha",
@@ -1484,7 +1397,7 @@ mod tests {
         std::fs::create_dir_all(&backup).unwrap();
         std::fs::write(backup.join("loose.jar"), "jar").unwrap();
 
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
 
         let mods_path = game_folder.join("mods");
         assert!(mods_path.join("loose.jar").exists());
@@ -1492,13 +1405,13 @@ mod tests {
 
         // A real `mods` folder is the instance's own and is left as it is.
         std::fs::write(mods_path.join("second.jar"), "jar").unwrap();
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
         assert!(mods_path.join("second.jar").exists());
     }
 
     #[test]
     fn detaching_an_instance_that_was_never_launched_does_nothing() {
-        let (_dir, _mc_folder, instances_dir) = setup_dirs();
+        let (_dir, mc_folder, instances_dir) = setup_dirs();
         let instance = write_instance(
             &instances_dir,
             "alpha",
@@ -1507,53 +1420,91 @@ mod tests {
         );
         std::fs::remove_dir_all(instance.join("minecraft")).unwrap();
 
-        detach_instance(&instance).unwrap();
+        detach_instance(&mc_folder, &instance).unwrap();
 
         assert!(!instance.join("minecraft").exists());
     }
 
+    /// An instance that "pack" is applied to.
+    #[cfg(not(target_os = "windows"))]
+    fn setup_applied_pack() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let (dir, mc_folder, instances_dir) = setup_dirs();
+        std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        let components = pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }]));
+        let instance = write_instance(&instances_dir, "alpha", "Alpha", &components);
+        let pack = ("pack", "1.21.1", ModLoader::Unknown);
+        apply(&mc_folder, &instance, pack, None).unwrap();
+        (dir, mc_folder, instances_dir, instance)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn rename_pack(mc_folder: &Path, instances_dir: &Path) -> Result<()> {
+        let change = PackChange {
+            name: Some("renamed".to_string()),
+            ..Default::default()
+        };
+        update_modpack(mc_folder, Some(instances_dir), "pack", change)
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
-    fn relinking_points_an_instance_at_a_renamed_modpack() {
-        let (_dir, mc_folder, instances_dir) = setup_dirs();
-        let instance = write_instance(
-            &instances_dir,
-            "alpha",
-            "Alpha",
-            &pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }])),
-        );
-        std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        apply(
-            &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
-            Some("0.16.9"),
-        )
-        .unwrap();
-        let manifest_before = std::fs::read(instance.join(PACK_MANIFEST)).unwrap();
-        std::fs::rename(
-            modpack_path(&mc_folder, "pack"),
-            modpack_path(&mc_folder, "renamed"),
-        )
-        .unwrap();
+    fn a_renamed_modpack_keeps_its_instances_and_their_components() {
+        let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
+        let components = std::fs::read(instance.join(PACK_MANIFEST)).unwrap();
 
-        relink_instance(&instance, &mc_folder, "renamed").unwrap();
+        rename_pack(&mc_folder, &instances_dir).unwrap();
 
         assert_eq!(
-            instance.join("minecraft").join("mods").read_link().unwrap(),
-            modpack_path(&mc_folder, "renamed")
+            list_instances(&instances_dir, &mc_folder).unwrap()[0]
+                .applied_modpack
+                .as_deref(),
+            Some("renamed")
         );
-        assert_eq!(
-            instances_linked_to(&instances_dir, &mc_folder, "renamed"),
-            ["alpha"]
-        );
-        // Following the folder must not change what the instance runs.
         assert_eq!(
             std::fs::read(instance.join(PACK_MANIFEST)).unwrap(),
-            manifest_before
+            components
         );
-        assert!(relink_instance(&instance, &mc_folder, "../escape").is_err());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_renamed_or_deleted_modpack_takes_an_instance_with_damaged_components_along() {
+        let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
+        std::fs::write(instance.join(PACK_MANIFEST), "{not json").unwrap();
+        let mods = instance.join("minecraft").join("mods");
+
+        rename_pack(&mc_folder, &instances_dir).unwrap();
+        assert_eq!(
+            mods.read_link().unwrap(),
+            modpack_path(&mc_folder, "renamed")
+        );
+
+        delete_modpack(&mc_folder, Some(&instances_dir), "renamed").unwrap();
+        assert!(mods.is_dir() && !mods.is_symlink());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn an_instance_that_cannot_be_changed_stops_neither_a_rename_nor_a_delete() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let delete_pack =
+            |mc_folder: &Path, dir: &Path| delete_modpack(mc_folder, Some(dir), "pack");
+        for change in [rename_pack, delete_pack] {
+            let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
+            let set_mode = |mode| {
+                let permissions = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(instance.join("minecraft"), permissions).unwrap();
+            };
+
+            set_mode(0o555);
+            let changed = change(&mc_folder, &instances_dir);
+            set_mode(0o755);
+
+            changed.unwrap();
+            assert!(!modpack_path(&mc_folder, "pack").exists());
+            assert!(instance.join("minecraft").join("mods").is_symlink());
+        }
     }
 
     #[test]
@@ -1605,9 +1556,8 @@ mod tests {
 
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
+            &instances_dir.join("alpha"),
+            ("pack", "1.21.1", ModLoader::Fabric),
             Some("0.16.9"),
         )
         .unwrap();
@@ -1615,11 +1565,6 @@ mod tests {
             content_roots(&mc_folder, Some(&instances_dir), "pack"),
             [instances_dir.join("alpha").join("minecraft")]
         );
-        assert_eq!(
-            instances_linked_to(&instances_dir, &mc_folder, "pack"),
-            ["alpha"]
-        );
-        assert!(instances_linked_to(&instances_dir, &mc_folder, "other").is_empty());
 
         crate::modpacks::apply_modpack(&mc_folder, "pack").unwrap();
         assert_eq!(
@@ -1641,7 +1586,7 @@ mod tests {
     fn install_roots_follows_the_modpack_unless_a_game_directory_was_chosen() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
         std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        write_instance(
+        let instance = write_instance(
             &instances_dir,
             "alpha",
             "Alpha",
@@ -1649,9 +1594,8 @@ mod tests {
         );
         apply(
             &mc_folder,
-            &instances_dir,
-            "alpha",
-            &local_modpack("pack", "1.21.1", ModLoader::Fabric),
+            &instances_dir.join("alpha"),
+            ("pack", "1.21.1", ModLoader::Fabric),
             Some("0.16.9"),
         )
         .unwrap();
@@ -1674,7 +1618,7 @@ mod tests {
                 instances_dir,
                 ModType::ShaderPack,
                 Some("pack"),
-                Some(mc_folder.clone())
+                Some(GameDir::minecraft(&mc_folder))
             ),
             [mc_folder.clone()]
         );
@@ -1687,7 +1631,7 @@ mod tests {
                     instances_dir,
                     mod_type,
                     Some("pack"),
-                    Some(game_dir.clone())
+                    Some(GameDir::prism(&instance))
                 ),
                 [mc_folder.clone()],
                 "{mod_type}"
@@ -1712,6 +1656,48 @@ mod tests {
 
         assert_eq!(find_data_dir(Some(data_dir.clone())), Some(data_dir));
         assert_eq!(find_data_dir(Some(dir.path().join("missing"))), None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn applying_moves_an_instance_to_the_version_and_loader_the_modpack_has_now() {
+        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
+        clear_provider_http_cache().await;
+        let server = MockServer::start();
+        unsafe {
+            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
+        }
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/net.neoforged/index.json");
+            then.status(200).json_body(json!({
+                "versions": [{
+                    "version": "21.1.251",
+                    "releaseTime": "2026-09-18T16:17:21+00:00",
+                    "requires": [{ "uid": MINECRAFT_UID, "equals": "1.21.1" }]
+                }]
+            }));
+        });
+        let (_dir, mc_folder, instances_dir) = setup_dirs();
+        let components = pack_with(json!([
+            { "uid": MINECRAFT_UID, "version": "1.20.1" },
+            { "uid": "net.fabricmc.fabric-loader", "version": "0.16.9" }
+        ]));
+        let instance = write_instance(&instances_dir, "alpha", "Alpha", &components);
+        create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::NeoForge).unwrap();
+        let pack = PackDir::open(&mc_folder, "pack").unwrap();
+
+        let applied = apply_modpack_to_instance(&pack, &instance).await;
+        unsafe {
+            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
+        }
+        clear_provider_http_cache().await;
+
+        applied.unwrap();
+        let instances = list_instances(&instances_dir, &mc_folder).unwrap();
+        assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
+        assert_eq!(instances[0].minecraft_version.as_deref(), Some("1.21.1"));
+        assert_eq!(instances[0].mod_loader, ModLoader::NeoForge);
+        assert_eq!(instances[0].mod_loader_version.as_deref(), Some("21.1.251"));
     }
 
     #[tokio::test]

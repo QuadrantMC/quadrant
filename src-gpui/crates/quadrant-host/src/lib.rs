@@ -45,11 +45,12 @@ use quadrant_core::{
     config::{ensure_default_app_config, get_mc_folder},
     content::{
         ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID, content_location,
-        content_location_header, content_subfolder, copy_content_files, delete_content_files,
-        parse_location_id, prism_location_id,
+        content_location_header, copy_content_files, delete_content_files, parse_location_id,
+        prism_location_id,
     },
-    error::{is_cloud_sync_conflict, is_signed_out},
+    error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::BackendEvent,
+    game_dir::GameDir,
     mc_mod::{
         GetModArgs, GlobalSearchModsArgs, IdentifiedMod, MinecraftVersion, Mod, ModType,
         SearchCategory, UniversalModFile, check_mod_updates, get_categories, get_user_agent,
@@ -57,10 +58,11 @@ use quadrant_core::{
     },
     models::{Article, InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
     modpacks::{
-        apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack, delete_mod,
-        delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
+        PackChange, apply_modpack, backfill_mod_hashes, check_manifest_readable, create_modpack,
+        delete_mod, delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
         register_mod, review_incoming_mods, set_modpack_sync_date, update_modpack,
     },
+    pack_dir::PackDir,
     ports::{EventSink, SecretStore, SettingsStore},
     prism::{self, PrismInstance, PrismSyncPlan},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
@@ -90,7 +92,7 @@ pub use quadrant_core::mc_mod::{get_mod_url, get_user_url};
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
-type DescribeLocation = fn(&str, ContentLocationKind, &str, &Path) -> ContentLocation;
+type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
 
 const LAST_SETTINGS_UPDATED_KEY: &str = "lastSettingsUpdated";
 const NOTIFICATION_CURSOR_CREATED_AT_KEY: &str = "notificationCursorCreatedAt";
@@ -663,15 +665,6 @@ impl QuadrantHost {
         get_modpacks(&self.get_minecraft_folder()?, hide_free).await
     }
 
-    /// The listing of just the pack `name` (empty when it does not exist), for
-    /// the core functions that look one pack up in a listing.
-    async fn modpack_listing(&self, name: &str) -> Result<Vec<LocalModpack>> {
-        Ok(get_modpack(&self.get_minecraft_folder()?, name)
-            .await?
-            .into_iter()
-            .collect())
-    }
-
     /// Records the file hashes older manifests lack. Hosts run it in the
     /// background at every launch; see [`backfill_mod_hashes`].
     pub async fn backfill_mod_hashes(&self) -> Result<usize> {
@@ -746,8 +739,7 @@ impl QuadrantHost {
         prism::list_instances(&instances_dir, &self.get_minecraft_folder()?)
     }
 
-    /// The named modpack from the on-disk listing, which is where the version
-    /// and loader an instance is synced to come from.
+    /// The named modpack as the listing shows it, or `ModpackMissing`.
     async fn require_modpack(&self, name: &str) -> Result<LocalModpack> {
         get_modpack(&self.get_minecraft_folder()?, name)
             .await?
@@ -760,25 +752,9 @@ impl QuadrantHost {
         instance_id: String,
     ) -> Result<()> {
         let instances_dir = self.require_prism_instances_dir()?;
-        let modpack = self.require_modpack(&name).await?;
-        modpack.ensure_manifest_readable()?;
-
+        let pack = PackDir::open(&self.get_minecraft_folder()?, &name)?;
         let instance_dir = prism::resolve_instance_dir(&instances_dir, &instance_id)?;
-        let pack = prism::read_pack_manifest(&instance_dir)?;
-        let plan = prism::plan_sync(&pack, &modpack.version, modpack.mod_loader)?;
-        let loader_version = if plan.needs_loader_version {
-            Some(prism::resolve_loader_version(modpack.mod_loader, &modpack.version).await?)
-        } else {
-            None
-        };
-
-        prism::apply_modpack_to_instance(
-            &self.get_minecraft_folder()?,
-            &instance_dir,
-            pack,
-            &modpack,
-            loader_version.as_deref(),
-        )
+        prism::apply_modpack_to_instance(&pack, &instance_dir).await
     }
 
     /// What applying the named modpack would change about each listed
@@ -814,53 +790,10 @@ impl QuadrantHost {
 
     pub fn detach_prism_instance(&self, instance_id: String) -> Result<()> {
         let instances_dir = self.require_prism_instances_dir()?;
-        prism::detach_instance(&prism::resolve_instance_dir(&instances_dir, &instance_id)?)
-    }
-
-    /// The instance folders whose `mods` folder links to the named modpack,
-    /// gate or no gate. Empty when Prism is not installed, and a Prism folder
-    /// that cannot be read is not worth failing a modpack operation over.
-    fn prism_instances_linked_to(&self, mc_folder: &Path, modpack: &str) -> Vec<PathBuf> {
-        match self.prism_instances_dir_for_maintenance() {
-            Ok(Some(instances_dir)) => {
-                prism::instances_linked_to(&instances_dir, mc_folder, modpack)
-                    .into_iter()
-                    .map(|id| instances_dir.join(id))
-                    .collect()
-            }
-            Ok(None) => Vec::new(),
-            Err(error) => {
-                log::warn!("Ignoring Prism instances linked to \"{modpack}\": {error}");
-                Vec::new()
-            }
-        }
-    }
-
-    /// Gives every instance linked to the modpack its own `mods` folder and
-    /// components back, before the modpack they point at stops existing.
-    fn detach_prism_instances_linked_to(&self, mc_folder: &Path, modpack: &str) {
-        for instance_dir in self.prism_instances_linked_to(mc_folder, modpack) {
-            if let Err(error) = prism::detach_instance(&instance_dir) {
-                log::warn!(
-                    "Failed to unlink Prism instance \"{}\": {error}",
-                    instance_dir.display()
-                );
-            }
-        }
-    }
-
-    /// Points instances that were linked to a renamed modpack at its new
-    /// folder. A link Quadrant cannot repair is worth a warning, not a failed
-    /// rename the user would have to undo by hand.
-    fn relink_prism_instances(&self, mc_folder: &Path, instance_dirs: &[PathBuf], modpack: &str) {
-        for instance_dir in instance_dirs {
-            if let Err(error) = prism::relink_instance(instance_dir, mc_folder, modpack) {
-                log::warn!(
-                    "Failed to relink Prism instance \"{}\" to \"{modpack}\": {error}",
-                    instance_dir.display()
-                );
-            }
-        }
+        prism::detach_instance(
+            &self.get_minecraft_folder()?,
+            &prism::resolve_instance_dir(&instances_dir, &instance_id)?,
+        )
     }
 
     /// Every place installed resource packs and shader packs can live: the
@@ -880,7 +813,7 @@ impl QuadrantHost {
             MINECRAFT_LOCATION_ID,
             ContentLocationKind::Minecraft,
             "",
-            &self.get_minecraft_folder()?,
+            &GameDir::minecraft(&self.get_minecraft_folder()?),
         )];
         // An unreadable Prism folder must not cost the user the Minecraft
         // listing, which is the one every install has.
@@ -903,7 +836,7 @@ impl QuadrantHost {
                         &prism_location_id(&instance.id),
                         ContentLocationKind::Prism,
                         &instance.name,
-                        &prism::game_dir(&instances_dir.join(&instance.id)),
+                        &GameDir::prism(&instances_dir.join(&instance.id)),
                     )
                 })
                 .collect(),
@@ -914,12 +847,12 @@ impl QuadrantHost {
     ///
     /// Takes a location id from [`Self::get_installed_content`] rather than a
     /// path, so a frontend never names a folder for itself.
-    fn content_game_dir(&self, location_id: &str) -> Result<PathBuf> {
+    fn content_game_dir(&self, location_id: &str) -> Result<GameDir> {
         match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
-            LocationRef::Minecraft => self.get_minecraft_folder(),
+            LocationRef::Minecraft => Ok(GameDir::minecraft(&self.get_minecraft_folder()?)),
             LocationRef::Prism(instance_id) => {
                 let instances_dir = self.require_prism_instances_dir()?;
-                Ok(prism::game_dir(&prism::resolve_instance_dir(
+                Ok(GameDir::prism(&prism::resolve_instance_dir(
                     &instances_dir,
                     instance_id,
                 )?))
@@ -929,8 +862,9 @@ impl QuadrantHost {
 
     /// The folder `mod_type` is installed into for one content location.
     pub fn content_folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
-        let subfolder = content_subfolder(mod_type).ok_or(ErrorCode::InvalidRequest)?;
-        Ok(self.content_game_dir(location_id)?.join(subfolder))
+        self.content_game_dir(location_id)?
+            .content_folder(mod_type)
+            .ok_or_else(|| anyhow::Error::from(ErrorCode::InvalidRequest))
     }
 
     /// Copies installed packs from one content location into another, returning
@@ -968,7 +902,7 @@ impl QuadrantHost {
         modpack: Option<&str>,
         content_location: Option<&str>,
     ) -> Result<Vec<PathBuf>> {
-        let explicit_game_dir = content_location
+        let chosen = content_location
             .map(|location_id| self.content_game_dir(location_id))
             .transpose()?;
         Ok(prism::install_roots(
@@ -976,17 +910,12 @@ impl QuadrantHost {
             self.prism_instances_dir()?.as_deref(),
             mod_type,
             modpack,
-            explicit_game_dir,
+            chosen,
         ))
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        delete_mod(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack_name).await?,
-            &modpack_name,
-            &mod_id,
-        )?;
+        delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
         self.auto_sync(&modpack_name).await;
         Ok(())
     }
@@ -998,25 +927,18 @@ impl QuadrantHost {
         version: Option<String>,
         mod_loader: Option<ModLoader>,
     ) -> Result<()> {
-        let mc_folder = self.get_minecraft_folder()?;
-        // Collected before the rename, while the links still name the old
-        // folder and can still be read back.
-        let linked = match name.as_deref() {
-            Some(name) if name != modpack_source => {
-                self.prism_instances_linked_to(&mc_folder, &modpack_source)
-            }
-            _ => Vec::new(),
-        };
-        let modpack = update_modpack(
-            &mc_folder,
-            &self.modpack_listing(&modpack_source).await?,
+        let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
+        update_modpack(
+            &self.get_minecraft_folder()?,
+            self.prism_instances_dir_for_maintenance()?.as_deref(),
             &modpack_source,
-            name,
-            version,
-            mod_loader,
+            PackChange {
+                name,
+                version,
+                mod_loader,
+            },
         )?;
-        self.relink_prism_instances(&mc_folder, &linked, &modpack.name);
-        self.auto_sync(&modpack.name).await;
+        self.auto_sync(&modpack).await;
         Ok(())
     }
 
@@ -1026,32 +948,19 @@ impl QuadrantHost {
         version: String,
         mod_loader: ModLoader,
     ) -> Result<()> {
-        create_modpack(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&name).await?,
-            &name,
-            &version,
-            mod_loader,
-        )
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
     }
 
     pub async fn delete_modpack(&self, name: String) -> Result<()> {
-        let mc_folder = self.get_minecraft_folder()?;
-        let modpacks = self.modpack_listing(&name).await?;
-        // Unlinked first: once the folder is gone an instance links to nothing,
-        // has no mods, and reports no modpack to unlink it from.
-        self.detach_prism_instances_linked_to(&mc_folder, &name);
-        delete_modpack(&mc_folder, &modpacks, &name)
+        delete_modpack(
+            &self.get_minecraft_folder()?,
+            self.prism_instances_dir_for_maintenance()?.as_deref(),
+            &name,
+        )
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
-        register_mod(
-            &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack).await?,
-            mod_,
-            &modpack,
-        )
-        .await?;
+        register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
         self.auto_sync(&modpack).await;
         Ok(())
     }
@@ -1112,7 +1021,11 @@ impl QuadrantHost {
         mod_loader: ModLoader,
         modpack_name: String,
     ) -> Result<Option<Mod>> {
-        let modpack = self.require_modpack(&modpack_name).await?;
+        let manifest = PackDir::open(&self.get_minecraft_folder()?, &modpack_name)?.manifest()?;
+        let installed = manifest
+            .iter()
+            .flat_map(|manifest| &manifest.mods)
+            .find(|mod_| mod_.id == mod_to_update.id);
         let show_unupgradeable_mods = self
             .inner
             .config_store
@@ -1123,7 +1036,7 @@ impl QuadrantHost {
             mod_to_update,
             minecraft_version,
             mod_loader,
-            modpack,
+            installed,
             show_unupgradeable_mods,
         )
         .await
@@ -1142,7 +1055,7 @@ impl QuadrantHost {
     ) -> Result<()> {
         let install_roots =
             self.install_roots(mod_type, modpack.as_deref(), content_location.as_deref())?;
-        let updated_modpack = install_mod(
+        install_mod(
             &install_roots,
             &self.inner.config_store,
             &self.inner.event_sink,
@@ -1155,7 +1068,7 @@ impl QuadrantHost {
             file_id,
         )
         .await?;
-        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
             self.auto_sync(&modpack).await;
         }
         Ok(())
@@ -1170,7 +1083,7 @@ impl QuadrantHost {
         id: String,
     ) -> Result<()> {
         let install_roots = self.install_roots(mod_type, modpack.as_deref(), None)?;
-        let updated_modpack = install_remote_file(
+        install_remote_file(
             &install_roots,
             &self.inner.event_sink,
             file,
@@ -1180,7 +1093,7 @@ impl QuadrantHost {
             id,
         )
         .await?;
-        if let (Some(_), Some(modpack)) = (updated_modpack, modpack) {
+        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
             self.auto_sync(&modpack).await;
         }
         Ok(())
@@ -1546,7 +1459,6 @@ impl QuadrantHost {
     ) -> Result<UploadOutcome> {
         let outcome = upload_unknown_mod(
             &self.get_minecraft_folder()?,
-            &self.modpack_listing(&modpack).await?,
             &modpack,
             &file_name,
             reference_existing,
@@ -2031,6 +1943,9 @@ impl QuadrantHost {
             Err(error) if is_signed_out(&error) => {
                 log::debug!("Did not sync \"{modpack_name}\": signed out");
             }
+            Err(error) if is_modpack_missing(&error) => {
+                log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
+            }
             Err(error) => log::error!("Failed to sync \"{modpack_name}\": {error:#}"),
             Ok(()) => {}
         }
@@ -2045,16 +1960,13 @@ impl QuadrantHost {
         {
             return Ok(());
         }
-        // Read back rather than taken from the change that was made: only the
-        // folder knows when the modpack was last synced.
-        let modpack = self
-            .modpack_listing(modpack_name)
-            .await?
-            .into_iter()
-            .find(|modpack| modpack.last_synced != 0);
-        let Some(modpack) = modpack else {
+        let is_synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
+            .sync_info()
+            .is_some_and(|sync_info| sync_info.last_synced != 0);
+        if !is_synced {
             return Ok(());
-        };
+        }
+        let modpack = self.require_modpack(modpack_name).await?;
 
         let modpack_id = modpack.modpack_id.clone().unwrap_or_default();
         match self.sync_modpack(modpack, false).await {
@@ -2075,17 +1987,17 @@ impl QuadrantHost {
         last_synced: u64,
         modpack_id: Option<&str>,
     ) -> Result<()> {
-        let modpack_folder = self.get_modpacks_folder()?.join(modpack_name);
-        if !modpack_folder.exists() {
-            return Ok(());
-        }
-
-        set_modpack_sync_date(
+        let recorded = set_modpack_sync_date(
             &self.get_minecraft_folder()?,
             last_synced,
             modpack_name,
             modpack_id,
-        )
+        );
+        match recorded {
+            // Deleted while it synced.
+            Err(error) if is_modpack_missing(&error) => Ok(()),
+            recorded => recorded,
+        }
     }
 
     /// Works for whoever is signed in. An account can also go without
@@ -3496,6 +3408,12 @@ mod tests {
         .unwrap();
         assert_eq!(sync_info.last_synced, 1_762_000_000);
         assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
+
+        // A pack deleted while it was pushed leaves nothing to record.
+        fs::remove_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        host.persist_sync_metadata("pack", 1_762_000_060, Some("modpack-7"))
+            .unwrap();
+        assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 
     /// The listing the renderer sends can predate the damage, so the push
@@ -4285,6 +4203,30 @@ mod tests {
                 .join(quadrant_core::prism::PACK_MANIFEST_BACKUP)
                 .exists()
         );
+        assert!(!modpack_path(&mc_folder, "pack").exists());
+    }
+
+    /// Before Quadrant knew Prism, the way to use both was to choose an
+    /// instance's folder as the Minecraft folder.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn deleting_a_modpack_keeps_the_mods_of_an_instance_that_is_the_minecraft_folder() {
+        let temp_dir = tempdir().unwrap();
+        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
+        let mc_folder = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
+        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
+        fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        let mods_path = mc_folder.join("mods");
+        fs::create_dir_all(&mods_path).unwrap();
+        fs::write(mods_path.join("loose.jar"), "jar").unwrap();
+        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        assert!(host.get_modpacks(false).await.unwrap()[0].is_applied);
+
+        host.delete_modpack("pack".to_string()).await.unwrap();
+
+        assert!(mods_path.join("loose.jar").exists());
         assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 

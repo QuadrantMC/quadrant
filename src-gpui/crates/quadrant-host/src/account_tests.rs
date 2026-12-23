@@ -576,6 +576,26 @@ async fn changes_made_at_once_are_pushed_together_and_without_a_conflict() {
 }
 
 #[tokio::test]
+async fn a_pack_renamed_during_its_push_keeps_the_new_sync_time() {
+    let fixture = Fixture::new();
+    let pushes = fixture.accept_pushes();
+    let host = &fixture.host;
+
+    let (registered, renamed) = tokio::join!(
+        host.register_mod(named_mod("added"), PACK.to_string()),
+        host.update_modpack(PACK.to_string(), Some("renamed".to_string()), None, None),
+    );
+
+    registered.unwrap();
+    renamed.unwrap();
+    assert_eq!(*pushes.refused.lock().unwrap(), 0);
+    assert_eq!(pushes.accepted.lock().unwrap()[0]["name"], PACK);
+    assert_eq!(pushes.last()["name"], "renamed");
+    let pack = fixture.pack("renamed").await;
+    assert_eq!(pack.last_synced, (SYNCED_AT + 120) * 1000);
+}
+
+#[tokio::test]
 async fn an_update_pulled_from_the_cloud_is_not_pushed_back() {
     let fixture = Fixture::new();
     let pushes = fixture.accept_pushes();

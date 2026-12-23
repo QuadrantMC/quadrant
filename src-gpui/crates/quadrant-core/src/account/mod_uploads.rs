@@ -17,8 +17,9 @@ use crate::{
     },
     error::ErrorCode,
     mc_mod::{IdentifiedMod, download_file_name, has_jar_extension, identify_jars, unknown_jars},
-    models::{InstalledMod, LocalModpack, ModSource, is_portable_file_name, modpack_path},
-    modpacks::{register_mod, safe_download_file_name, validate_modpack_name},
+    models::{InstalledMod, ModSource, is_portable_file_name},
+    modpacks::{register_mod, safe_download_file_name},
+    pack_dir::PackDir,
     ports::SecretStore,
 };
 
@@ -530,7 +531,6 @@ async fn gzip(contents: Vec<u8>) -> Result<Bytes> {
 /// something else than the jar in the pack.
 async fn register_upload(
     mc_folder: &Path,
-    existing_modpacks: &[LocalModpack],
     modpack: &str,
     file_name: &str,
     sha512: &str,
@@ -555,7 +555,7 @@ async fn register_upload(
             download_url.to_string(),
         )
     };
-    register_mod(mc_folder, existing_modpacks, entry, modpack)
+    register_mod(mc_folder, modpack, entry)
         .await
         .map_err(|error| {
             error.context(format!(
@@ -572,7 +572,6 @@ async fn register_upload(
 #[allow(clippy::too_many_arguments)]
 pub async fn upload_unknown_mod(
     mc_folder: &Path,
-    existing_modpacks: &[LocalModpack],
     modpack: &str,
     file_name: &str,
     reference_existing: bool,
@@ -581,30 +580,22 @@ pub async fn upload_unknown_mod(
     client_id: &str,
     client_secret: &str,
 ) -> Result<UploadOutcome> {
-    validate_modpack_name(modpack)?;
+    let pack = PackDir::open(mc_folder, modpack)?;
     if !is_uploadable_name(file_name) {
         return Err(anyhow::Error::from(ErrorCode::UploadRejected));
     }
-    let listed = existing_modpacks
-        .iter()
-        .find(|listed| listed.name == modpack)
-        .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
-    listed.ensure_manifest_readable()?;
+    let mods = pack.manifest()?.map_or_else(Vec::new, |pack| pack.mods);
 
     log::info!("Uploading {file_name} from modpack \"{modpack}\"");
-    let jar = read_jar(
-        modpack_path(mc_folder, modpack).join(file_name),
-        file_name.to_string(),
-    )
-    .await?;
+    let jar = read_jar(pack.path().join(file_name), file_name.to_string()).await?;
     // A new build saved over an uploaded file takes that entry's place.
-    if listed.mods.iter().any(|entry| {
+    if mods.iter().any(|entry| {
         download_file_name(&entry.download_url).as_deref() == Some(file_name)
             && (entry.source != ModSource::Quadrant || entry.id == jar.sha512)
     }) {
         return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
     }
-    if let Some(name) = name_in_pack(&listed.mods, &jar.sha512) {
+    if let Some(name) = name_in_pack(&mods, &jar.sha512) {
         return Ok(UploadOutcome::AlreadyInPack { name });
     }
     let uploads = get_mod_uploads(secret_store, user_agent, client_id, client_secret).await?;
@@ -629,7 +620,6 @@ pub async fn upload_unknown_mod(
             PutResult::Stored { upload, created } => {
                 register_upload(
                     mc_folder,
-                    existing_modpacks,
                     modpack,
                     file_name,
                     &jar.sha512,
@@ -664,7 +654,6 @@ pub async fn upload_unknown_mod(
     }
     register_upload(
         mc_folder,
-        existing_modpacks,
         modpack,
         file_name,
         &jar.sha512,
@@ -682,7 +671,7 @@ pub async fn upload_unknown_mod(
 mod tests {
     use super::*;
     use crate::{
-        models::{InstalledModpack, ModLoader},
+        models::{InstalledModpack, ModLoader, modpack_path},
         modpacks::{create_modpack, get_modpack},
     };
     use httpmock::{
@@ -752,12 +741,9 @@ mod tests {
     }
 
     impl Pack {
-        async fn listing(&self) -> Vec<LocalModpack> {
-            get_modpack(&self.mc_folder, "alpha")
-                .await
-                .unwrap()
-                .into_iter()
-                .collect()
+        async fn has_unknown_mods(&self) -> bool {
+            let listed = get_modpack(&self.mc_folder, "alpha").await;
+            listed.unwrap().unwrap().unknown_mods
         }
 
         fn manifest(&self) -> InstalledModpack {
@@ -785,7 +771,6 @@ mod tests {
         ) -> Result<UploadOutcome> {
             upload_unknown_mod(
                 &self.mc_folder,
-                &self.listing().await,
                 "alpha",
                 file_name,
                 reference_existing,
@@ -802,7 +787,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mc_folder = dir.path().join("minecraft");
         std::fs::create_dir_all(&mc_folder).unwrap();
-        create_modpack(&mc_folder, &[], "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
         std::fs::write(
             modpack_path(&mc_folder, "alpha").join(FILE_NAME),
             jar_bytes(),
@@ -1220,7 +1205,7 @@ mod tests {
         let pack = pack_with_jar();
         let store = signed_in();
         pack.upload(&store, false).await.unwrap();
-        assert!(!pack.listing().await[0].unknown_mods);
+        assert!(!pack.has_unknown_mods().await);
         first.delete();
 
         let rebuilt = zip_with(&["fabric.mod.json", "com/example/NewMod.class"]);
@@ -1230,7 +1215,7 @@ mod tests {
             &rebuilt,
         )
         .unwrap();
-        assert!(pack.listing().await[0].unknown_mods);
+        assert!(pack.has_unknown_mods().await);
         let listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
             .await
             .unwrap();
@@ -1252,7 +1237,7 @@ mod tests {
         let mods = pack.manifest().mods;
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].id, rebuilt_sha512);
-        assert!(!pack.listing().await[0].unknown_mods);
+        assert!(!pack.has_unknown_mods().await);
     }
 
     #[tokio::test]
