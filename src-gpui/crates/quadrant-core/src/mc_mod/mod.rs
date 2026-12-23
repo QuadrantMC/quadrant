@@ -39,7 +39,7 @@ pub(crate) use jar::is_jar;
 pub enum ModType {
     Mod,
     ResourcePack,
-    /// Older frontends and N-API consumers send `Shader`, so both labels have
+    /// Older frontends send `Shader`, so both labels have
     /// to arrive as a shader pack.
     #[serde(alias = "Shader")]
     ShaderPack,

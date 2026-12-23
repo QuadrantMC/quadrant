@@ -326,7 +326,7 @@ Operational notes:
 
 Type note:
 
-- `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends and N-API consumers send
+- `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
 
 ### General operations
 

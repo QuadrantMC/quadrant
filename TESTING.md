@@ -80,8 +80,8 @@ Quadrant API and Modrinth, keeps the keyring in memory and seeds the mod cache, 
 install runs whole without a network. quadrant-core's `test-support` feature, which
 only the host's dev-dependencies enable, gives it core's own Modrinth and cache seams.
 
-The thin Tauri command layer (`src-tauri/src`) and the `quadrant-napi` bindings are
-deliberately not unit-tested — they are one-line delegations to `QuadrantHost`.
+The thin Tauri command layer (`src-tauri/src`) is deliberately not unit-tested — its
+commands are one-line delegations to `QuadrantHost`.
 
 ### The Tauri app's renderer — mock the Tauri boundary at the facade
 

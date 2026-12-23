@@ -155,7 +155,7 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 
 ## The shared crates
 
-`crates/` holds `quadrant-core`, `quadrant-host`, `quadrant-cli` (`quadrantmc`) and `quadrant-napi`, members of this workspace. The Tauri app in `../src-tauri`, which is frozen, takes them as path dependencies and has to keep compiling after a change to them (see `../AGENTS.md`, "Tests").
+`crates/` holds `quadrant-core`, `quadrant-host` and `quadrant-cli` (`quadrantmc`), members of this workspace. The Tauri app in `../src-tauri`, which is frozen, takes them as path dependencies and has to keep compiling after a change to them (see `../AGENTS.md`, "Tests").
 
 ## Removing the Tauri app
 

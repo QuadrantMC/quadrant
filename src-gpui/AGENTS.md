@@ -1,6 +1,6 @@
 # AGENTS.md
 
-The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`, `quadrant-napi`), which the Tauri app takes from here. Nothing in it may depend on `../src`, `../src-tauri` or the root's JavaScript tooling: CI deletes them first (`scripts/remove-tauri.sh`). Run cargo from `src-gpui/`. This app is the reference for how Quadrant behaves and looks. The Tauri app beside it is retired and frozen (see `../AGENTS.md`), so nothing gets ported in either direction; where the rules below name "the desktop app" or one of its files, they say where a behaviour or a look came from.
+The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`), which the Tauri app takes from here. Nothing in it may depend on `../src`, `../src-tauri` or the root's JavaScript tooling: CI deletes them first (`scripts/remove-tauri.sh`). Run cargo from `src-gpui/`. This app is the reference for how Quadrant behaves and looks. The Tauri app beside it is retired and frozen (see `../AGENTS.md`), so nothing gets ported in either direction; where the rules below name "the desktop app" or one of its files, they say where a behaviour or a look came from.
 
 ## Commands
 
