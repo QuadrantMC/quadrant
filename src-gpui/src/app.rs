@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use anyhow::Result;
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, Context, Decorations, DispatchPhase, Entity,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, NavigationDirection,
-    ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Window, WindowControlArea,
-    WindowHandle, actions, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Decorations,
+    DispatchPhase, Entity, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Task,
+    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
+    canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_host::QuadrantHost;
@@ -17,7 +19,7 @@ use crate::{
     i18n::{describe, t},
     motion, notifications, oauth,
     pages::Page,
-    prefs::Prefs,
+    prefs::{self, Prefs},
     route::{History, Route},
     snackbar::{self, Snackbar, SnackbarKind},
     theme::{self, Tone},
@@ -42,6 +44,40 @@ fn remember_page(route: Route, cx: &App) {
     Backend::global(cx).run_logged(cx, "save the last page", move |host| async move {
         host.set_config_value(LAST_PAGE, route.name().into())
     });
+}
+
+/// The main window as the user gets it.
+pub fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1150.), px(720.)), cx);
+    // With `nativeDecorations` the OS draws the title bar; macOS keeps its
+    // traffic lights either way. Only Linux can change this later.
+    let native = Prefs::global(cx).native_decorations;
+    WindowOptions {
+        // Unless the OS draws it, the title bar is drawn by the app; the
+        // title still names the window for the taskbar and window switchers.
+        titlebar: Some(TitlebarOptions {
+            title: Some(crate::PRODUCT_NAME.into()),
+            appears_transparent: !native,
+            traffic_light_position: (!native).then(|| point(px(12.), px(12.))),
+        }),
+        window_decorations: Some(prefs::window_decorations(Prefs::global(cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(800.), px(500.))),
+        app_id: Some(crate::desktop_id()),
+        ..Default::default()
+    }
+}
+
+/// Opens a window with the app in it, on the `start` page.
+pub fn open_window(
+    options: WindowOptions,
+    start: Route,
+    cx: &mut App,
+) -> Task<Result<WindowHandle<Root>>> {
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| QuadrantApp::new(start, cx));
+        cx.new(|cx| Root::new(view, window, cx))
+    })
 }
 
 /// Opens each batch of links `inbox` brings, from this launch, a later one
@@ -97,9 +133,7 @@ pub fn bind_zoom_keys(cx: &mut App) {
     ]);
     cx.on_action(|_: &ZoomIn, cx| Prefs::zoom(1, cx));
     cx.on_action(|_: &ZoomOut, cx| Prefs::zoom(-1, cx));
-    cx.on_action(|_: &ResetZoom, cx| {
-        Prefs::set_ui_scale(crate::prefs::DEFAULT_UI_SCALE.into(), cx)
-    });
+    cx.on_action(|_: &ResetZoom, cx| Prefs::set_ui_scale(prefs::DEFAULT_UI_SCALE.into(), cx));
     cx.on_action(|_: &FocusSearch, cx| {
         // The window is being updated while it dispatches the key.
         cx.defer(|cx| {
@@ -556,7 +590,7 @@ impl Render for QuadrantApp {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::test_app;

@@ -1301,7 +1301,7 @@ mod tests {
     fn a_version_list_that_fails_leaves_the_install_possible(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
-        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let host = crate::startup::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let packs = [("Alpha", "1.21.1"), ("Beta", "1.20.1")];
         for (name, version) in packs {

@@ -386,11 +386,17 @@ struct GlobalNotifications(Entity<Notifications>);
 impl Global for GlobalNotifications {}
 
 /// Creates the app's notifications, listening from now on. Call once at
-/// startup, before the window opens. `fetch_news` asks the Quadrant blog for
-/// its posts.
-pub fn install(fetch_news: bool, cx: &mut App) {
-    let notifications = cx.new(|cx| Notifications::new(fetch_news, cx));
+/// startup, before the window opens.
+pub fn install(cx: &mut App) {
+    let notifications = cx.new(Notifications::new);
     cx.set_global(GlobalNotifications(notifications));
+}
+
+/// Asks the Quadrant blog for its posts.
+pub fn fetch_news(cx: &mut App) {
+    if let Some(notifications) = view(cx) {
+        notifications.update(cx, |this, cx| this.fetch_news(cx));
+    }
 }
 
 /// The bell, for the title bar.
@@ -412,7 +418,7 @@ pub fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
 }
 
 impl Notifications {
-    fn new(fetch_news: bool, cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         cx.observe(&session, |this, session, cx| {
             // Account notifications are the signed-in account's alone.
@@ -445,9 +451,6 @@ impl Notifications {
             session,
         };
         this.read_config(cx);
-        if fetch_news {
-            this.fetch_news(cx);
-        }
         this
     }
 

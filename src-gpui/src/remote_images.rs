@@ -58,10 +58,9 @@ pub fn install(cx: &mut App) {
     cx.set_global(GlobalImages(images));
 }
 
-/// The cache `img` elements of remote images load through, once installed.
-pub fn cache(cx: &App) -> Option<Entity<RemoteImages>> {
-    cx.try_global::<GlobalImages>()
-        .map(|global| global.0.clone())
+/// The cache `img` elements of remote images load through.
+pub fn cache(cx: &App) -> Entity<RemoteImages> {
+    cx.global::<GlobalImages>().0.clone()
 }
 
 /// The hosts images load from: the providers' CDNs, as the desktop app's
@@ -92,11 +91,7 @@ fn address(url: &str) -> Option<SharedUri> {
 /// `img(url)` through the app's cache, or `None` for an address that isn't
 /// on a provider CDN, which gets a placeholder instead.
 pub fn img(url: &str, cx: &App) -> Option<gpui::Img> {
-    let img = gpui::img(address(url)?);
-    Some(match cache(cx) {
-        Some(cache) => img.image_cache(&cache),
-        None => img,
-    })
+    Some(gpui::img(address(url)?).image_cache(&cache(cx)))
 }
 
 /// The bytes `image` takes decoded, every frame of it.
@@ -249,7 +244,7 @@ mod tests {
             cx.set_http_client(server);
         });
         let (view, cx) = cx.add_window_view(|_, _| Icon);
-        let images = cx.update(|_, cx| cache(cx)).unwrap();
+        let images = cx.update(|_, cx| cache(cx));
         let drawn = |cx: &mut gpui::VisualTestContext| {
             view.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();

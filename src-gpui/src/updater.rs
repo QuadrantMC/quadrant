@@ -71,13 +71,6 @@ impl Status {
     }
 }
 
-/// How this copy was installed, when it is an install that can replace
-/// itself rather than a build in `target/` or a package a package manager
-/// updates. On some Linux systems this asks `rpm`, so `main` calls it once.
-pub fn detect() -> Option<updates::Bundle> {
-    updates::detect(PACKAGE)
-}
-
 #[derive(Clone)]
 struct ChannelItem(Channel);
 
@@ -121,11 +114,12 @@ impl Global for GlobalUpdater {}
 
 impl Updater {
     /// Starts checking for updates when this copy is an install that can
-    /// replace itself (`bundle`, from [`detect`]), and records where it lives
-    /// so a Quadrant-Native left behind can start it. `main` skips it for `--noupdater`.
-    /// The installed release is started with `relaunch_args`.
-    pub fn start(bundle: Option<updates::Bundle>, relaunch_args: Vec<OsString>, cx: &mut App) {
-        let Some(bundle) = bundle else {
+    /// replace itself, rather than a build in `target/` or a package a
+    /// package manager updates, and records where it lives so a
+    /// Quadrant-Native left behind can start it. The installed release is
+    /// started with `relaunch_args`.
+    pub fn start(relaunch_args: Vec<OsString>, cx: &mut App) {
+        let Some(bundle) = updates::detect(PACKAGE) else {
             log::info!("Not an installed copy; the updater stays off");
             return;
         };

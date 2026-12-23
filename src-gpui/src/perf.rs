@@ -17,14 +17,14 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{
     App, AppContext as _, AsyncApp, Entity, Modifiers, MouseMoveEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, SharedString, Size, TouchPhase, Window, WindowHandle, point, px,
-    size,
+    ScrollDelta, ScrollEvent, SharedString, Size, TouchPhase, Window, WindowBounds, WindowHandle,
+    point, px, size,
 };
 use gpui_component::{Root, WindowExt as _};
 use serde_json::json;
 
 use crate::{
-    app::QuadrantApp,
+    app::{self, QuadrantApp},
     pages::{ModpacksPage, SearchPage},
     remote_images,
     route::Route,
@@ -207,9 +207,33 @@ struct Setup {
     scale: f32,
 }
 
-pub fn run(window: WindowHandle<Root>, plan: Plan, cx: &mut App) {
+/// Opens the window and measures `plan` in it.
+pub fn run(plan: Plan, cx: &mut App) {
+    let mut options = app::window_options(cx);
+    // Times the real swap chain at the display's own resolution: maximized
+    // when visible; off screen, `place_offscreen` puts the window there once
+    // it exists and shows it without activating it.
+    match plan.placement {
+        Placement::Visible => {
+            options.window_bounds = options
+                .window_bounds
+                .map(|bounds| WindowBounds::Maximized(bounds.get_bounds()));
+        }
+        Placement::Offscreen => {
+            options.show = false;
+            options.focus = false;
+        }
+    }
+    // gpui caps an unfocused window's animations at 30 fps; the window the
+    // user works in has focus, and a measured one can't count on it.
+    options.inactive_frame_interval = None;
+    let window = app::open_window(options, Route::Modpacks, cx);
     cx.spawn(async move |cx| {
-        if let Err(error) = run_plan(window, &plan, cx).await {
+        let done = async {
+            let window = window.await.context("failed to open the window")?;
+            run_plan(window, &plan, cx).await
+        };
+        if let Err(error) = done.await {
             eprintln!("Error: perf run failed: {error:#}");
             std::process::exit(1);
         }
@@ -531,9 +555,7 @@ async fn prepare_search(
     update(window, cx, |window, cx| {
         let search = page::<SearchPage>(Route::Search, window, cx);
         search.update(cx, |search, cx| search.set_query(SEARCH_QUERY, window, cx));
-        if let Some(images) = remote_images::cache(cx) {
-            images.update(cx, |images, cx| images.forget(icons, window, cx));
-        }
+        remote_images::cache(cx).update(cx, |images, cx| images.forget(icons, window, cx));
     })?;
     wait_for_search(window, cx).await
 }

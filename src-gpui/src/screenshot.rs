@@ -22,7 +22,7 @@ use quadrant_core::{
 };
 
 use crate::{
-    app::QuadrantApp,
+    app::{self, QuadrantApp},
     backend::Backend,
     color_theme,
     i18n::Locale,
@@ -45,15 +45,26 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// which shows nothing but this window. The window is visible there and only
 /// the published pictures are taken, or every picture when
 /// `QUADRANT_NATIVE_SCREENSHOT_ALL` is set (`scripts/screenshots-linux.sh`).
-pub fn in_private_session() -> bool {
+fn in_private_session() -> bool {
     cfg!(target_os = "linux")
         && std::env::var("WAYLAND_DISPLAY")
             .is_ok_and(|display| display.starts_with("quadrant-shots-"))
 }
 
-pub fn run(window: WindowHandle<Root>, dir: PathBuf, cx: &mut App) {
+/// Opens the window and renders everything into `dir`. Outside a private
+/// session the window never shows or takes focus, so the user's clicks can't
+/// reach it.
+pub fn run(dir: PathBuf, cx: &mut App) {
+    let mut options = app::window_options(cx);
+    options.show = in_private_session();
+    options.focus = options.show;
+    let window = app::open_window(options, Route::Modpacks, cx);
     cx.spawn(async move |cx| {
-        if let Err(error) = capture_all(window, &dir, cx).await {
+        let done = async {
+            let window = window.await.context("failed to open the window")?;
+            capture_all(window, &dir, cx).await
+        };
+        if let Err(error) = done.await {
             eprintln!("Error: screenshot failed: {error:#}");
         }
         cx.update(|cx| cx.quit());
