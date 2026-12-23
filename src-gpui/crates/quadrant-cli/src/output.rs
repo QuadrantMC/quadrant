@@ -1,10 +1,7 @@
 use std::{
     fmt::Display,
     io::{IsTerminal, Write},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    thread::JoinHandle,
 };
 
 use anyhow::{Error, Result, bail};
@@ -13,7 +10,13 @@ use quadrant_core::events::{HostEvent, ModProgress, ModStage};
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
+use tokio::{
+    runtime::Handle,
+    sync::{
+        broadcast::{self, error::RecvError},
+        oneshot,
+    },
+};
 
 /// What a command produced: the value `--json` prints and the text a person
 /// reads otherwise, plus the failure a command that partly succeeded still
@@ -101,55 +104,68 @@ impl Output {
         eprintln!("{}", plain(&text.to_string()));
     }
 
-    /// Renders the host's progress events on stderr until the returned guard
-    /// is dropped.
+    /// Shows the host's progress events on stderr until the returned guard is
+    /// dropped, which waits for the ones sent before it.
     pub fn track_progress(&self, host: &QuadrantHost) -> ProgressLine {
-        let mut receiver = host.subscribe_events();
-        let drew = Arc::new(AtomicBool::new(false));
-        let interactive = std::io::stderr().is_terminal();
-        let task = (!self.quiet).then(|| {
-            let drew = drew.clone();
-            tokio::spawn(async move {
-                // Exports and modpack installs report completion twice: for
-                // the last file and once more when they finish.
-                let mut last_done = None;
-                loop {
-                    match receiver.recv().await {
-                        Ok(event) => {
-                            let Some((line, done)) = progress_line(&event) else {
-                                continue;
-                            };
-                            if interactive {
-                                eprint!("\r{line}\x1b[K");
-                                drew.store(true, Ordering::Relaxed);
-                            } else if done && last_done.as_ref() != Some(&line) {
-                                eprintln!("{line}");
-                                last_done = Some(line);
-                            }
-                        }
-                        Err(RecvError::Lagged(_)) => {}
-                        Err(RecvError::Closed) => break,
-                    }
-                }
-            })
-        });
-        ProgressLine { task, drew }
+        ProgressLine((!self.quiet).then(|| {
+            let events = host.subscribe_events();
+            let (stop, stopped) = oneshot::channel();
+            let runtime = Handle::current();
+            // A thread, because dropping the guard waits for it to end and
+            // must not hold up the runtime that would run a task.
+            let thread = std::thread::spawn(move || {
+                let mut stderr = std::io::stderr();
+                let interactive = stderr.is_terminal();
+                runtime.block_on(show_progress(events, stopped, interactive, &mut stderr))
+            });
+            (stop, thread)
+        }))
     }
 }
 
-pub struct ProgressLine {
-    task: Option<JoinHandle<()>>,
-    drew: Arc<AtomicBool>,
-}
+pub struct ProgressLine(Option<(oneshot::Sender<()>, JoinHandle<()>)>);
 
 impl Drop for ProgressLine {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
+        if let Some((stop, thread)) = self.0.take() {
+            drop(stop);
+            let _ = thread.join();
         }
-        if self.drew.load(Ordering::Relaxed) {
-            eprintln!();
+    }
+}
+
+/// Writes a line for each finished step, or on a terminal redraws one line for
+/// every step, until `stopped` and nothing is left to show.
+async fn show_progress(
+    mut events: broadcast::Receiver<HostEvent>,
+    mut stopped: oneshot::Receiver<()>,
+    interactive: bool,
+    out: &mut impl Write,
+) {
+    let mut drew = false;
+    loop {
+        let event = tokio::select! {
+            // The events first, so the last one isn't lost to the stop that
+            // follows it.
+            biased;
+            event = events.recv() => event,
+            _ = &mut stopped => break,
+        };
+        let (line, done) = match event.as_ref().map(progress_line) {
+            Ok(Some(shown)) => shown,
+            Ok(None) | Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => break,
+        };
+        // Progress that can't be shown is no reason to fail the command.
+        if interactive {
+            let _ = write!(out, "\r{line}\x1b[K");
+            drew = true;
+        } else if done {
+            let _ = writeln!(out, "{line}");
         }
+    }
+    if drew {
+        let _ = writeln!(out);
     }
 }
 
@@ -275,6 +291,27 @@ mod tests {
             line("Downloading modpack: 100%", true)
         );
         assert_eq!(progress_line(&HostEvent::AccountChanged), None);
+    }
+
+    #[tokio::test]
+    async fn progress_sent_before_the_stop_is_still_shown() {
+        for (interactive, shown) in [
+            (false, "Exporting modpack: 100%\n"),
+            (
+                true,
+                "\rExporting modpack: 50%\x1b[K\rExporting modpack: 100%\x1b[K\n",
+            ),
+        ] {
+            let (events, receiver) = broadcast::channel(4);
+            let (stop, stopped) = oneshot::channel();
+            for progress in [Progress::new(0.5), Progress::DONE] {
+                events.send(HostEvent::ExportProgress(progress)).unwrap();
+            }
+            drop(stop);
+            let mut out = Vec::new();
+            show_progress(receiver, stopped, interactive, &mut out).await;
+            assert_eq!(String::from_utf8(out).unwrap(), shown);
+        }
     }
 
     #[test]
