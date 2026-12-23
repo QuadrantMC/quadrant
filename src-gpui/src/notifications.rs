@@ -31,6 +31,7 @@ use crate::{
     session::Session,
     snackbar::{self, Message, SnackbarKind},
     theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 // The snackbar history (`snackbar.ts`).
@@ -582,7 +583,7 @@ impl Notifications {
                         .justify_between()
                         .child(history_entry(first).flex_1().min_w_0())
                         .child(
-                            theme::panel_button(
+                            widgets::panel_button(
                                 "notifications-clear",
                                 Tone::Control,
                                 t("pureClear"),
@@ -615,7 +616,7 @@ impl Notifications {
                 let buttons = match action {
                     Action::None => None,
                     Action::Read => Some(
-                        theme::panel_button(
+                        widgets::panel_button(
                             SharedString::from(format!("notification-read-{id}")),
                             Tone::Positive,
                             t("read"),
@@ -662,7 +663,7 @@ impl Notifications {
                             let op = answer(accept);
                             // Two `w-full` buttons share the row in CSS;
                             // here each takes half.
-                            theme::panel_button(
+                            widgets::panel_button(
                                 SharedString::from(format!("{key}-{id}")),
                                 tone,
                                 t(label),
@@ -748,7 +749,7 @@ impl Notifications {
                             .rounded(theme::radius_card())
                             .bg(theme::palette().surface)
                             .child(
-                                theme::panel_button(
+                                widgets::panel_button(
                                     SharedString::from(format!("news-read-{}", article.guid)),
                                     Tone::Primary,
                                     t("read"),
@@ -820,7 +821,7 @@ impl Notifications {
 /// A remembered snackbar: its colour, its check mark if it had one, its
 /// message, and how often it came up when that was more than once.
 fn history_entry(entry: &HistoryEntry) -> gpui::Div {
-    theme::snackbar_surface(entry.kind)
+    snackbar::surface(entry.kind)
         .flex()
         .items_center()
         .justify_between()
@@ -846,10 +847,11 @@ impl Render for Notifications {
             .visible()
             .filter(|notification| !notification.read)
             .count();
-        let bell = theme::window_button(
+        let bell = widgets::round_button(
             "notifications",
             Bell::of(unread, &self.news).tone(),
             MdIcon::Notifications,
+            Round::Window,
             cx,
         )
         .when(unread > 0, |this| {

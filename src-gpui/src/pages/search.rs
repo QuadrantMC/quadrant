@@ -1,6 +1,7 @@
 //! The Search page, after `SearchPage` in the desktop app: a query, the
 //! filters sidebar, and a paged grid of results from every enabled provider.
 
+mod controls;
 pub mod logic;
 
 use std::{
@@ -47,12 +48,15 @@ use crate::{
     pages::{
         install_location::LocationPicker,
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
-        mod_install::{InstallRequest, InstallViewEvent, ModInstallView, remember},
-        mod_ui::{CardPress, CardStatus, Choice, OnCardPress, Primary, card_key, mod_card},
+        mod_install::{InstallRequest, InstallViewEvent, LastUsed, ModInstallView, remember},
+        mod_ui::{
+            self, CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, pack_label,
+        },
     },
     prefs::Prefs,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets::{self, Choice},
 };
 
 /// Whether "search further" can fetch more.
@@ -196,10 +200,7 @@ impl SearchPage {
                     return;
                 };
                 let version = version.clone();
-                remember(
-                    cx,
-                    vec![("lastUsedVersion", version.clone().unwrap_or_default())],
-                );
+                remember(cx, LastUsed::Version(version.as_deref()));
                 let target = this.target_modpack().cloned();
                 this.change(window, cx, |filters| {
                     filters.set_version(version, target.as_ref())
@@ -344,10 +345,7 @@ impl SearchPage {
         let current = t("currentModpack");
         let choices: Vec<_> = std::iter::once(no_target())
             .chain(modpacks.iter().map(|modpack| {
-                let mut title = format!(
-                    "{} · {} · {}",
-                    modpack.name, modpack.mod_loader, modpack.version
-                );
+                let mut title = pack_label(modpack);
                 if modpack.is_applied {
                     title.push_str(&format!(" ({current})"));
                 }
@@ -454,14 +452,7 @@ impl SearchPage {
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
         });
         if let Some(modpack) = &modpack {
-            remember(
-                cx,
-                vec![
-                    ("lastUsedModpack", modpack.name.clone()),
-                    ("lastUsedVersion", modpack.version.clone()),
-                    ("lastUsedAPI", modpack.mod_loader.to_string()),
-                ],
-            );
+            remember(cx, LastUsed::Pack(modpack));
         }
         self.change(window, cx, |filters| {
             filters.select_target(modpack.as_ref())
@@ -474,13 +465,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        remember(
-            cx,
-            vec![(
-                "lastUsedAPI",
-                loader.map(|loader| loader.to_string()).unwrap_or_default(),
-            )],
-        );
+        remember(cx, LastUsed::Loader(loader));
         let target = self.target_modpack().cloned();
         self.change(window, cx, |filters| {
             filters.set_loader(loader, target.as_ref())
@@ -918,7 +903,7 @@ impl SearchPage {
                 ),
             )
             .child(
-                theme::search_button("search", t("search"), cx)
+                widgets::search_button("search", t("search"), cx)
                     .on_click(cx.listener(|this, _, _, cx| this.search(false, cx))),
             )
     }
@@ -986,7 +971,7 @@ impl SearchPage {
                     ),
             );
 
-        theme::panel()
+        widgets::panel()
             .w(FILTERS_WIDTH)
             .flex_none()
             .h_full()
@@ -1026,7 +1011,7 @@ impl SearchPage {
         let lock = filters.lock(categories);
         v_flex()
             .mb_6()
-            .child(theme::filter_label(t("source")))
+            .child(controls::filter_label(t("source")))
             .child(
                 h_flex()
                     .gap_2()
@@ -1036,7 +1021,7 @@ impl SearchPage {
                             Provider::CurseForge => theme::CURSEFORGE_DOT,
                             Provider::Modrinth => theme::MODRINTH_DOT,
                         };
-                        theme::source_toggle(
+                        controls::source_toggle(
                             SharedString::from(format!("source-{}", provider.label())),
                             provider.label(),
                             dot,
@@ -1051,7 +1036,7 @@ impl SearchPage {
                     })),
             )
             .when_some(lock, |this, lock| {
-                this.child(div().mt_2p5().child(theme::warning_note(t_with(
+                this.child(div().mt_2p5().child(widgets::warning_note(t_with(
                     "sourceLockHint",
                     &[("source", lock.label())],
                 ))))
@@ -1062,13 +1047,13 @@ impl SearchPage {
         let filters = &self.filters;
         v_flex()
             .mb_6()
-            .child(theme::filter_label(t("contentType")))
+            .child(controls::filter_label(t("contentType")))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap_1p5()
                     .children(ContentType::ALL.map(|content| {
-                        theme::option_chip(
+                        controls::option_chip(
                             SharedString::from(format!("content-{content:?}")),
                             t(content.label_key()),
                             Some(content.icon()),
@@ -1100,7 +1085,7 @@ impl SearchPage {
         };
         v_flex()
             .mb_6()
-            .child(theme::filter_label(t("installInto")))
+            .child(controls::filter_label(t("installInto")))
             .child(picker(Select::new(&self.target_picker).disabled(no_modpacks)).bg(target_color))
             .child(
                 div()
@@ -1119,7 +1104,7 @@ impl SearchPage {
         Some(
             v_flex()
                 .mb_6()
-                .child(theme::filter_label(t("installedContentInstallTo")))
+                .child(controls::filter_label(t("installedContentInstallTo")))
                 .child(picker(select).bg(theme::palette().control)),
         )
     }
@@ -1127,7 +1112,7 @@ impl SearchPage {
     fn render_version(&self) -> impl IntoElement {
         v_flex()
             .mb_6()
-            .child(theme::filter_label(t("minecraftVersion")))
+            .child(controls::filter_label(t("minecraftVersion")))
             .child(picker(Select::new(&self.version_picker)).bg(theme::palette().control))
     }
 
@@ -1139,11 +1124,11 @@ impl SearchPage {
             let providers = filters.active_providers(categories);
             v_flex()
                 .mb_6()
-                .child(theme::filter_label(t("loader")))
+                .child(controls::filter_label(t("loader")))
                 .child(h_flex().flex_wrap().gap_1p5().children(
                     loader_options(&providers).into_iter().map(|loader| {
                         let picked = filters.loader == Some(loader);
-                        theme::option_chip(
+                        controls::option_chip(
                             SharedString::from(format!("loader-{loader:?}")),
                             loader.to_string(),
                             None,
@@ -1200,12 +1185,9 @@ impl SearchPage {
                                     .child(section.title()),
                             )
                             .child(
-                                Icon::new(MdIcon::ExpandMore)
+                                widgets::fold_arrow(folded)
                                     .size(rems(1.0625))
-                                    .text_color(theme::palette().text_muted)
-                                    .when(folded, |icon| {
-                                        icon.rotate(gpui::radians(std::f32::consts::PI))
-                                    }),
+                                    .text_color(theme::palette().text_muted),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 match this.folded.iter().position(|h| h == &header) {
@@ -1251,7 +1233,7 @@ impl SearchPage {
                             .text_color(theme::palette().text_soft)
                             .child(t("openSourceOnly")),
                     )
-                    .child(theme::switch(open_source))
+                    .child(controls::filter_switch(open_source))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let categories = this.categories().to_vec();
                         this.change(window, cx, |filters| {
@@ -1278,7 +1260,7 @@ impl SearchPage {
         });
         let id = ("category", index);
         if pill {
-            return theme::option_chip(
+            return controls::option_chip(
                 id,
                 category.name.clone(),
                 None,
@@ -1310,7 +1292,7 @@ impl SearchPage {
                     .hover(|this| this.bg(theme::palette().option_hover))
                     .on_click(toggle)
             })
-            .child(theme::check_box(picked, disabled))
+            .child(controls::filter_checkbox(picked, disabled))
             .child(
                 div()
                     .flex_1()
@@ -1327,7 +1309,7 @@ impl SearchPage {
                     "MR"
                 };
                 this.child(
-                    theme::source_pill(label, &provider.source())
+                    mod_ui::source_pill(label, &provider.source())
                         .text_size(px(9.5))
                         .px_1p5()
                         .rounded_md(),
@@ -1459,7 +1441,7 @@ impl SearchPage {
                 Loadable::Idle | Loadable::Loading => h_flex()
                     .py_16()
                     .justify_center()
-                    .child(theme::circular_progress("progress"))
+                    .child(widgets::circular_progress("progress"))
                     .into_any_element(),
                 Loadable::Failed(error) => div()
                     .p_4()
@@ -1487,7 +1469,7 @@ impl SearchPage {
             .child(header)
             .children(chip_row)
             .child(
-                theme::panel()
+                widgets::panel()
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -1620,19 +1602,21 @@ impl SearchPage {
                         .justify_center()
                         .items_center()
                         .child(
-                            page_icon_button("first-page", MdIcon::FirstPage, cx)
+                            controls::page_icon_button("first-page", MdIcon::FirstPage, cx)
                                 .tooltip(t("firstPage"))
                                 .disabled(page == 0)
                                 .on_click(cx.listener(|this, _, _, cx| this.set_page(0, cx))),
                         )
-                        .child(page_button("previous-page", t("previous"), page == 0).when(
-                            page > 0,
-                            |this| {
-                                this.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_page(page.saturating_sub(1), cx)
-                                }))
-                            },
-                        ))
+                        .child(
+                            controls::page_button("previous-page", t("previous"), page == 0).when(
+                                page > 0,
+                                |this| {
+                                    this.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_page(page.saturating_sub(1), cx)
+                                    }))
+                                },
+                            ),
+                        )
                         .child(
                             div()
                                 .px_2()
@@ -1647,16 +1631,18 @@ impl SearchPage {
                                     ],
                                 )),
                         )
-                        .child(page_button("next-page", t("next"), page + 1 >= pages).when(
-                            page + 1 < pages,
-                            |this| {
-                                this.on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_page(page + 1, cx)),
-                                )
-                            },
-                        ))
                         .child(
-                            page_icon_button("last-page", MdIcon::LastPage, cx)
+                            controls::page_button("next-page", t("next"), page + 1 >= pages).when(
+                                page + 1 < pages,
+                                |this| {
+                                    this.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_page(page + 1, cx)
+                                    }))
+                                },
+                            ),
+                        )
+                        .child(
+                            controls::page_icon_button("last-page", MdIcon::LastPage, cx)
                                 .tooltip(t("lastPage"))
                                 .disabled(page + 1 >= pages)
                                 .on_click(
@@ -1880,24 +1866,6 @@ fn count_badge(count: usize) -> impl IntoElement {
         .child(count.to_string())
 }
 
-/// A round pager button for the first and last page.
-fn page_icon_button(
-    id: &'static str,
-    icon: MdIcon,
-    cx: &mut Context<SearchPage>,
-) -> gpui_component::button::Button {
-    theme::option_pill(id, "", Some(icon), false, cx)
-        .size_9()
-        .px_0()
-}
-
-/// A pager pill for the previous and next page.
-fn page_button(id: &'static str, label: SharedString, disabled: bool) -> gpui::Stateful<gpui::Div> {
-    theme::option_chip(id, label, None, false, disabled)
-        .h_9()
-        .px_4()
-}
-
 fn empty_state(
     icon: MdIcon,
     title: SharedString,
@@ -1934,7 +1902,7 @@ fn empty_state(
         )
         .when(can_clear, |this| {
             this.child(
-                theme::pill_button(
+                widgets::pill_button(
                     "clear-all-filters",
                     Tone::Control,
                     t("clearAllFilters"),

@@ -32,13 +32,16 @@ use crate::{
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
-        mod_ui::{CardPress, CardStatus, Choice, OnCardPress, mod_card, source_label, type_key},
+        mod_ui::{
+            self, CardPress, CardStatus, OnCardPress, mod_card, pack_label, source_label, type_key,
+        },
         search::logic::{Provider, installed_in, loader_options},
     },
     prefs::Prefs,
     remote_images,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets::{self, Choice},
 };
 
 /// One install of one mod, the only change the install and search pages
@@ -93,6 +96,10 @@ impl InstallRequest {
     }
 }
 
+const LAST_VERSION: &str = "lastUsedVersion";
+const LAST_LOADER: &str = "lastUsedAPI";
+const LAST_MODPACK: &str = "lastUsedModpack";
+
 /// The install choices saved by the last install or search.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
@@ -111,11 +118,11 @@ impl Saved {
                 .filter(|value| !value.is_empty())
         };
         Self {
-            version: read("lastUsedVersion"),
-            loader: read("lastUsedAPI")
+            version: read(LAST_VERSION),
+            loader: read(LAST_LOADER)
                 .map(ModLoader::from)
                 .filter(|loader| *loader != ModLoader::Unknown),
-            modpack: read("lastUsedModpack"),
+            modpack: read(LAST_MODPACK),
         }
     }
 }
@@ -171,9 +178,37 @@ pub fn initial_targets(
     }
 }
 
-/// Saves install choices for the next install and search, as the desktop
-/// app's `lastUsed*` settings.
-pub fn remember(cx: &App, entries: Vec<(&'static str, String)>) {
+/// An install choice the user made, for the next install and search to start
+/// from, as the desktop app's `lastUsed*` settings.
+pub enum LastUsed<'a> {
+    /// A modpack, with its version and its loader.
+    Pack(&'a LocalModpack),
+    Version(Option<&'a str>),
+    Loader(Option<ModLoader>),
+}
+
+impl LastUsed<'_> {
+    /// What to save. No choice is an empty string.
+    fn entries(self) -> Vec<(&'static str, String)> {
+        match self {
+            Self::Pack(modpack) => vec![
+                (LAST_MODPACK, modpack.name.clone()),
+                (LAST_VERSION, modpack.version.clone()),
+                (LAST_LOADER, modpack.mod_loader.to_string()),
+            ],
+            Self::Version(version) => {
+                vec![(LAST_VERSION, version.unwrap_or_default().to_string())]
+            }
+            Self::Loader(loader) => {
+                let loader = loader.map(|loader| loader.to_string());
+                vec![(LAST_LOADER, loader.unwrap_or_default())]
+            }
+        }
+    }
+}
+
+pub fn remember(cx: &App, used: LastUsed) {
+    let entries = used.entries();
     Backend::global(cx).run_logged(
         cx,
         "save the last install choices",
@@ -368,15 +403,14 @@ impl ModInstallView {
                     return;
                 };
                 let version: &String = version;
-                remember(cx, vec![("lastUsedVersion", version.clone())]);
+                remember(cx, LastUsed::Version(Some(version)));
                 cx.notify();
             }),
             cx.subscribe(&loader, |_, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(loader)) = event else {
                     return;
                 };
-                let loader: &ModLoader = loader;
-                remember(cx, vec![("lastUsedAPI", loader.to_string())]);
+                remember(cx, LastUsed::Loader(Some(*loader)));
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
@@ -550,15 +584,7 @@ impl ModInstallView {
         self.modpack.update(cx, |select, cx| {
             let choices: Vec<_> = modpacks
                 .iter()
-                .map(|modpack| {
-                    Choice::new(
-                        format!(
-                            "{} · {} · {}",
-                            modpack.name, modpack.mod_loader, modpack.version
-                        ),
-                        modpack.name.clone(),
-                    )
-                })
+                .map(|modpack| Choice::new(pack_label(modpack), modpack.name.clone()))
                 .collect();
             select.set_items(SearchableVec::new(choices), window, cx);
             if let Some(name) = &targets.modpack {
@@ -610,21 +636,13 @@ impl ModInstallView {
         let Some(modpack) = setup.modpacks.iter().find(|modpack| &modpack.name == name) else {
             return;
         };
-        let (version, loader) = (modpack.version.clone(), modpack.mod_loader);
         self.version.update(cx, |select, cx| {
-            select.set_selected_value(&version, window, cx)
+            select.set_selected_value(&modpack.version, window, cx)
         });
         self.loader.update(cx, |select, cx| {
-            select.set_selected_value(&loader, window, cx)
+            select.set_selected_value(&modpack.mod_loader, window, cx)
         });
-        remember(
-            cx,
-            vec![
-                ("lastUsedVersion", version),
-                ("lastUsedAPI", loader.to_string()),
-                ("lastUsedModpack", name.clone()),
-            ],
-        );
+        remember(cx, LastUsed::Pack(modpack));
         cx.notify();
     }
 
@@ -781,7 +799,7 @@ impl ModInstallView {
             Loadable::Ready(details) => details.owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
         };
-        theme::panel()
+        widgets::panel()
             .p_5()
             .min_w_0()
             .when(revealed, |this| this.bg(gpui::transparent_black()))
@@ -789,7 +807,7 @@ impl ModInstallView {
                 h_flex()
                     .items_start()
                     .gap_4()
-                    .child(theme::mod_icon(
+                    .child(mod_ui::mod_icon(
                         &item.mod_icon_url,
                         &item.name,
                         rems(4.),
@@ -815,7 +833,7 @@ impl ModInstallView {
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::palette().text_muted)
-                                    .child(theme::source_pill(
+                                    .child(mod_ui::source_pill(
                                         t_with(type_key, &[("source", &source)]),
                                         &item.source,
                                     ))
@@ -934,7 +952,7 @@ impl ModInstallView {
             })
             .collect();
         Some(
-            theme::panel()
+            widgets::panel()
                 .p_5()
                 .min_w_0()
                 .flex()
@@ -1006,7 +1024,7 @@ impl ModInstallView {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_4()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             Loadable::Failed(error) => div().child(error.clone()).into_any_element(),
             Loadable::Ready(_) => v_flex()
@@ -1036,19 +1054,19 @@ impl ModInstallView {
         } else {
             Tone::Control
         };
-        theme::panel()
+        widgets::panel()
             .p_5()
             .flex()
             .flex_col()
             .gap_3()
             .child(body)
-            .when_some(note, |this, note| this.child(theme::warning_note(note)))
+            .when_some(note, |this, note| this.child(widgets::warning_note(note)))
             .when(showing_progress, |this| {
                 this.child(
                     v_flex()
                         .gap_1p5()
-                        .child(theme::progress_bar(self.download_progress))
-                        .child(theme::progress_bar(self.install_progress)),
+                        .child(widgets::progress_bar(self.download_progress))
+                        .child(widgets::progress_bar(self.install_progress)),
                 )
             })
             .child(
@@ -1057,7 +1075,7 @@ impl ModInstallView {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        theme::wide_button(
+                        widgets::wide_button(
                             "install",
                             install_tone,
                             t(if reinstall { "reinstall" } else { "download" }),
@@ -1071,7 +1089,7 @@ impl ModInstallView {
                     )
                     .child({
                         let url = item.url.clone();
-                        theme::wide_button(
+                        widgets::wide_button(
                             "open-web",
                             Tone::Control,
                             t("openInTheWeb"),
@@ -1146,7 +1164,7 @@ impl Render for ModInstallView {
         };
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
-            theme::cancel_button("cancel", t("cancel"), cx)
+            widgets::cancel_button("cancel", t("cancel"), cx)
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
         v_flex()
@@ -1296,6 +1314,34 @@ mod tests {
             known_versions(&packs, &saved),
             ["1.19.4", "1.20.1", "1.21.1"]
         );
+    }
+
+    #[test]
+    fn the_next_install_starts_from_what_was_used_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, mc) = (dir.path().join("data"), dir.path().join("mc"));
+        let host = crate::build_host(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+        let after = |used: LastUsed| {
+            for (key, value) in used.entries() {
+                config::set(&host, key, value.into()).unwrap();
+            }
+            Saved::load(&host)
+        };
+        let mut saved = Saved {
+            version: Some("1.21.1".into()),
+            loader: Some(ModLoader::Fabric),
+            modpack: Some("Alpha".into()),
+        };
+        let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        assert_eq!(after(LastUsed::Pack(&alpha)), saved);
+        saved.version = Some("1.20.1".into());
+        assert_eq!(after(LastUsed::Version(Some("1.20.1"))), saved);
+        saved.version = None;
+        assert_eq!(after(LastUsed::Version(None)), saved);
+        saved.loader = Some(ModLoader::Quilt);
+        assert_eq!(after(LastUsed::Loader(Some(ModLoader::Quilt))), saved);
+        saved.loader = None;
+        assert_eq!(after(LastUsed::Loader(None)), saved);
     }
 
     #[gpui::test]

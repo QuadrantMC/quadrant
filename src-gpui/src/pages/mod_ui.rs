@@ -1,5 +1,5 @@
 //! What the Search, mod install and current modpack pages share: the mod
-//! card (the desktop app's `shared/Mod.tsx`) and the select option type.
+//! card (the desktop app's `shared/Mod.tsx`) and what it is made of.
 
 use std::{
     cell::Cell,
@@ -8,14 +8,15 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, select::SelectItem, v_flex};
+use gpui_component::{Icon, button::Button, h_flex, v_flex};
 use quadrant_core::{
     mc_mod::{Mod, ModType},
-    models::ModSource,
+    models::{LocalModpack, ModSource},
 };
 
 use crate::{
@@ -24,6 +25,7 @@ use crate::{
     pages::mod_grid::CardSlot,
     prefs::Prefs,
     theme::{self, Tone},
+    widgets,
 };
 
 /// A card-sized box that centers a spinner or an error where content will go.
@@ -36,47 +38,6 @@ pub fn waiting(content: AnyElement) -> AnyElement {
         .bg(theme::palette().surface)
         .child(content)
         .into_any_element()
-}
-
-/// A select option: what it reads as and the value it stands for.
-#[derive(Clone)]
-pub struct Choice<V> {
-    pub title: SharedString,
-    /// A string key to show instead of `title`, looked up as it is shown,
-    /// so a fixed choice follows a language change.
-    key: Option<&'static str>,
-    pub value: V,
-}
-
-impl<V> Choice<V> {
-    pub fn new(title: impl Into<SharedString>, value: V) -> Self {
-        Self {
-            title: title.into(),
-            key: None,
-            value,
-        }
-    }
-
-    /// A choice labelled by the string `key`.
-    pub fn translated(key: &'static str, value: V) -> Self {
-        Self {
-            title: SharedString::default(),
-            key: Some(key),
-            value,
-        }
-    }
-}
-
-impl<V: Clone + PartialEq> SelectItem for Choice<V> {
-    type Value = V;
-
-    fn title(&self) -> SharedString {
-        self.key.map_or_else(|| self.title.clone(), t)
-    }
-
-    fn value(&self) -> &V {
-        &self.value
-    }
 }
 
 /// The main action a card offers.
@@ -156,6 +117,17 @@ pub fn source_label(source: &ModSource) -> SharedString {
     }
 }
 
+/// How the pickers of the Search and install pages name a modpack.
+pub fn pack_label(modpack: &LocalModpack) -> String {
+    let LocalModpack {
+        name,
+        mod_loader,
+        version,
+        ..
+    } = modpack;
+    format!("{name} · {mod_loader} · {version}")
+}
+
 /// The install page's label for what a project is, keyed as the desktop
 /// app's `t(mod.modType.toLowerCase())`.
 pub fn type_key(mod_type: &ModType) -> &'static str {
@@ -220,7 +192,7 @@ pub fn mod_card<P: 'static>(
     let mut buttons: Vec<AnyElement> = Vec::new();
     if actions.delete {
         buttons.push(
-            theme::card_button(
+            card_button(
                 ("delete", index),
                 Tone::Destructive,
                 t("delete"),
@@ -232,19 +204,19 @@ pub fn mod_card<P: 'static>(
     }
     if let Some(primary) = actions.primary {
         let button = match primary {
-            Primary::Installed => theme::card_button(
+            Primary::Installed => card_button(
                 ("primary", index),
                 Tone::Neutral,
                 t("installed"),
                 MdIcon::Check,
             ),
-            Primary::Update => theme::card_button(
+            Primary::Update => card_button(
                 ("primary", index),
                 Tone::Positive,
                 label("update"),
                 MdIcon::FileDownload,
             ),
-            Primary::Download => theme::card_button(
+            Primary::Download => card_button(
                 ("primary", index),
                 Tone::Positive,
                 label("download"),
@@ -259,7 +231,7 @@ pub fn mod_card<P: 'static>(
     }
     if actions.select {
         buttons.push(
-            theme::card_button(("select", index), Tone::Primary, t("select"), MdIcon::Check)
+            card_button(("select", index), Tone::Primary, t("select"), MdIcon::Check)
                 .on_click(press(CardPress::Select))
                 .into_any_element(),
         );
@@ -267,7 +239,7 @@ pub fn mod_card<P: 'static>(
     if actions.open_web {
         let url = item.url.clone();
         buttons.push(
-            theme::card_icon_button(("open-web", index), MdIcon::OpenInNew, cx)
+            card_icon_button(("open-web", index), MdIcon::OpenInNew, cx)
                 .tooltip(t("openInTheWeb"))
                 .on_click(move |_, _, cx| crate::web::open_external(&url, cx))
                 .into_any_element(),
@@ -304,7 +276,7 @@ pub fn mod_card<P: 'static>(
             h_flex()
                 .items_start()
                 .gap_3()
-                .child(theme::mod_icon(
+                .child(mod_icon(
                     &item.mod_icon_url,
                     &item.name,
                     rems(3.5),
@@ -339,7 +311,7 @@ pub fn mod_card<P: 'static>(
                                         .child(compact_count(item.download_count))
                                 })
                                 .when(!source.is_empty(), |this| {
-                                    let pill = theme::source_pill(source, &item.source);
+                                    let pill = source_pill(source, &item.source);
                                     if item.source == ModSource::Quadrant {
                                         this.child(pill)
                                     } else {
@@ -347,7 +319,12 @@ pub fn mod_card<P: 'static>(
                                     }
                                 })
                                 .when(status.installed, |this| {
-                                    this.child(dotted(theme::installed_pill(t("installed"))))
+                                    this.child(dotted(widgets::badge(
+                                        t("installed"),
+                                        Some(MdIcon::Check),
+                                        theme::palette().modrinth_pill_fill,
+                                        theme::palette().modrinth_pill_text,
+                                    )))
                                 }),
                         ))
                         .child(
@@ -393,6 +370,101 @@ fn dotted(pill: impl IntoElement) -> impl IntoElement {
         .items_center()
         .child(div().text_color(theme::palette().text_disabled).child("·"))
         .child(pill)
+}
+
+/// The source pill on a mod card: orange for CurseForge, sky for a file
+/// uploaded to Quadrant, green otherwise.
+pub fn source_pill(label: impl Into<SharedString>, source: &ModSource) -> Div {
+    let p = theme::palette();
+    let (fill, text) = match source {
+        ModSource::CurseForge => (p.curseforge_pill_fill, p.curseforge_pill_text),
+        ModSource::Quadrant => (p.uploaded_pill_fill, p.uploaded_pill_text),
+        ModSource::Modrinth | ModSource::Online => (p.modrinth_pill_fill, p.modrinth_pill_text),
+    };
+    widgets::badge(label, None, fill, text)
+}
+
+/// An `h-8` action on a mod card, the icon after the label.
+fn card_button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    label: impl Into<SharedString>,
+    icon: MdIcon,
+) -> Stateful<Div> {
+    widgets::filled_light(id, tone)
+        .h_8()
+        .px_5()
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .child(
+            h_flex()
+                .gap_1p5()
+                .text_xs()
+                .child(label.into())
+                .child(Icon::new(icon).size_5()),
+        )
+}
+
+/// The round "open in the web" button on a mod card.
+fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button {
+    widgets::filled(id, Tone::Neutral, cx)
+        .size(px(38.))
+        // A fixed `w-[38px]`; the button's own rem padding would squeeze
+        // the icon out of it at a larger UI scale.
+        .p_0()
+        .text_color(theme::palette().text_soft)
+        .child(Icon::new(icon).size_4())
+}
+
+/// A mod's icon over the desktop app's gradient letter tile, which also
+/// stands in while it loads and when it has none: round with the
+/// `clipIcons` setting on, a `rounded-2xl` square with it off.
+pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) -> AnyElement {
+    fn corners<E: Styled>(this: E, round: bool) -> E {
+        if round {
+            this.rounded_full()
+        } else {
+            this.rounded_2xl()
+        }
+    }
+    let first = name.trim().chars().next();
+    let hue = name
+        .chars()
+        .fold(0u32, |hue, char| (hue * 31 + char as u32) % 360) as f32;
+    // Only drawn while the icon loads, when it fails or when there is none,
+    // so the letter is made only then.
+    let tile = move || {
+        let letter: SharedString =
+            first.map_or("?".into(), |first| first.to_uppercase().to_string().into());
+        corners(div(), round)
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::linear_gradient(
+                135.,
+                gpui::linear_color_stop(gpui::hsla(hue / 360., 0.58, 0.50, 1.), 0.),
+                gpui::linear_color_stop(
+                    gpui::hsla(((hue + 45.) % 360.) / 360., 0.55, 0.38, 1.),
+                    1.,
+                ),
+            ))
+            .text_2xl()
+            .font_weight(FontWeight::EXTRA_BOLD)
+            .child(letter)
+            .into_any_element()
+    };
+    let Some(icon) = crate::remote_images::img(url, cx) else {
+        return tile();
+    };
+    let loading = tile;
+    corners(icon, round)
+        .size(size)
+        .flex_none()
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_loading(loading)
+        .with_fallback(tile)
+        .into_any_element()
 }
 
 #[cfg(test)]

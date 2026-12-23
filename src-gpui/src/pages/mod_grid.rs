@@ -38,12 +38,6 @@ pub fn modpack_columns(window_width: Pixels) -> usize {
     }
 }
 
-/// The update check's results: up to 4 columns on wide screens, stepping down
-/// so narrow windows and zoomed scales never crush cards.
-pub fn update_columns(window_width: Pixels) -> usize {
-    modpack_columns(window_width)
-}
-
 /// `md:grid-cols-2 2xl:grid-cols-3`: a mod's dependencies on its install
 /// page.
 pub fn dependency_columns(window_width: Pixels) -> usize {
@@ -449,9 +443,8 @@ mod tests {
         assert_eq!(modpack_columns(px(768.)), 2);
         assert_eq!(modpack_columns(px(1279.)), 2);
         assert_eq!(modpack_columns(px(1280.)), 3);
+        assert_eq!(modpack_columns(px(1535.)), 3);
         assert_eq!(modpack_columns(px(1536.)), 4);
-        assert_eq!(update_columns(px(1535.)), 3);
-        assert_eq!(update_columns(px(1536.)), 4);
         assert_eq!(dependency_columns(px(900.)), 2);
         assert_eq!(screenshot_columns(px(700.)), 2);
         assert!(at_least(px(1024.), 64.));

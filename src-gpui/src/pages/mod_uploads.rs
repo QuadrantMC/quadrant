@@ -3,16 +3,14 @@
 //! accounts that may upload see it. The host decides what an upload does
 //! (`upload_unknown_mod`'s outcome); this module shows it.
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    Disableable as _, Icon, WindowExt as _, dialog::DialogFooter, h_flex, v_flex,
-};
+use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
 use quadrant_core::{
     account::mod_uploads::{
         LimitReason, ModUploads, UnknownModFile, UnknownModFiles, UploadBlocker, UploadLimits,
@@ -25,11 +23,13 @@ use quadrant_host::QuadrantHost;
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    dialog::{self, Ask},
     i18n::{describe, t, t_with},
     loadable::Loadable,
     pages::installed_content::format_size,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// What a jar's row offers.
@@ -246,72 +246,6 @@ pub fn usage_line(uploads: &ModUploads) -> SharedString {
             ("maxFileSize", &format_size(uploads.limits.max_file_size)),
         ],
     )
-}
-
-/// The desktop app's `ConfirmDialog`: a question before an action that
-/// can't be undone, its red confirm button beside Cancel. Enter confirms,
-/// unless Cancel has the focus. `on_cancel` runs for Cancel, Escape and a
-/// press outside the dialog.
-pub fn confirm(
-    title: SharedString,
-    message: SharedString,
-    confirm_label: SharedString,
-    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
-    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let confirm = Rc::new(move |window: &mut Window, cx: &mut App| {
-        window.close_dialog(cx);
-        on_confirm(window, cx);
-    });
-    let on_cancel = Rc::new(on_cancel);
-    let cancel = {
-        let on_cancel = on_cancel.clone();
-        Rc::new(move |window: &mut Window, cx: &mut App| {
-            window.close_dialog(cx);
-            on_cancel(window, cx);
-        })
-    };
-    let cancel_focus = cx.focus_handle();
-    window.open_dialog(cx, move |dialog, window, cx| {
-        let (confirm_entered, confirm_pressed) = (confirm.clone(), confirm.clone());
-        let (cancel_entered, cancel_pressed) = (cancel.clone(), cancel.clone());
-        let dismissed = on_cancel.clone();
-        let focus = cancel_focus.clone();
-        theme::dialog_surface(dialog)
-            .w(theme::dialog_width(window))
-            .title(theme::dialog_title(title.clone()))
-            .child(div().min_w_0().child(message.clone()))
-            // Enter, whichever button has the focus. `true` would go on to
-            // `on_close`, the cancel.
-            .on_ok(move |_, window, cx| {
-                if focus.is_focused(window) {
-                    cancel_entered(window, cx);
-                } else {
-                    confirm_entered(window, cx);
-                }
-                false
-            })
-            .on_close(move |_, window, cx| dismissed(window, cx))
-            .footer(
-                DialogFooter::new()
-                    .w_full()
-                    .flex_wrap()
-                    .child(
-                        theme::pill_button("confirm", Tone::Alert, confirm_label.clone(), None, cx)
-                            .debug_selector(|| "confirm".into())
-                            .flex_1()
-                            .on_click(move |_, window, cx| confirm_pressed(window, cx)),
-                    )
-                    .child(
-                        theme::cancel_button("cancel", t("cancel"), cx)
-                            .track_focus(&cancel_focus)
-                            .flex_1()
-                            .on_click(move |_, window, cx| cancel_pressed(window, cx)),
-                    ),
-            )
-    });
 }
 
 /// What can be done with one jar.
@@ -608,35 +542,36 @@ impl UnknownModUploads {
         let file_name = file.file_name.clone();
         self.asking = Some(file_name.clone());
         let panel = cx.entity();
-        confirm(
-            t_with("uploadUseExistingTitle", &[("name", &file_name)]),
-            t_with("uploadUseExistingText", &[("reason", &limit_text(reason))]),
-            t("uploadUseExistingConfirm"),
-            {
+        let title = t_with("uploadUseExistingTitle", &[("name", &file_name)]);
+        let text = t_with("uploadUseExistingText", &[("reason", &limit_text(reason))]);
+        Ask::destructive(title, t("uploadUseExistingConfirm"))
+            .on_cancel({
                 let (panel, file_name) = (panel.clone(), file_name.clone());
+                move |window, cx| {
+                    panel.update(cx, |panel, cx| {
+                        if panel.asking.take_if(|asked| *asked == file_name).is_some() {
+                            panel.states.decline(&file_name);
+                            cx.notify();
+                            panel.ask_next(window, cx);
+                        }
+                    })
+                }
+            })
+            .open(
+                dialog::text(text),
                 move |window, cx| {
                     panel.update(cx, |panel, cx| {
                         if panel.asking.take_if(|asked| *asked == file_name).is_some() {
                             let action = FileAction::Upload {
                                 reference_existing: true,
                             };
-                            panel.run(file_name.clone(), action, window, cx);
+                            panel.run(file_name, action, window, cx);
                         }
                     })
-                }
-            },
-            move |window, cx| {
-                panel.update(cx, |panel, cx| {
-                    if panel.asking.take_if(|asked| *asked == file_name).is_some() {
-                        panel.states.decline(&file_name);
-                        cx.notify();
-                        panel.ask_next(window, cx);
-                    }
-                })
-            },
-            window,
-            cx,
-        );
+                },
+                window,
+                cx,
+            );
     }
 
     fn render_buttons(
@@ -652,7 +587,7 @@ impl UnknownModUploads {
         let busy = self.busy();
         let button =
             |id: (&'static str, usize), tone: Tone, label: SharedString, icon, cx: &App| {
-                theme::small_pill_button(id, tone, label, icon, cx)
+                widgets::small_pill_button(id, tone, label, icon, cx)
                     .h_9()
                     .disabled(busy)
             };
@@ -768,7 +703,7 @@ impl UnknownModUploads {
                             ),
                     )
                     .when(*state == FileState::Working, |this| {
-                        this.child(theme::spinner(("upload-working", index)))
+                        this.child(widgets::spinner(("upload-working", index)))
                     })
                     .children(buttons),
             )
@@ -830,7 +765,7 @@ impl Render for UnknownModUploads {
                     .justify_center()
                     .rounded(theme::radius_card())
                     .bg(p.surface)
-                    .child(theme::circular_progress("uploads-progress"))
+                    .child(widgets::circular_progress("uploads-progress"))
                     .into_any_element();
             }
         };
@@ -890,7 +825,7 @@ impl Render for UnknownModUploads {
                             .child(usage_line(&listing.uploads)),
                     )
                     .child(
-                        theme::small_pill_button(
+                        widgets::small_pill_button(
                             "upload-all",
                             Tone::Positive,
                             upload_all_label,
@@ -1315,57 +1250,6 @@ mod tests {
             panel.read_with(&cx, |panel, _| panel.states.get("unknown.jar").clone()),
             FileState::Idle
         );
-    }
-
-    struct Blank;
-
-    impl Render for Blank {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
-
-    #[gpui::test]
-    fn enter_confirms_unless_cancel_has_the_focus(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
-        for (keys, answer) in [
-            ("enter", "confirmed"),
-            ("tab enter", "cancelled"),
-            ("escape", "cancelled"),
-        ] {
-            let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
-            cx.update(|window, cx| {
-                window.activate_window();
-                let (confirmed, cancelled) = (answers.clone(), answers.clone());
-                confirm(
-                    "Delete?".into(),
-                    "For good.".into(),
-                    "Delete".into(),
-                    move |_, _| confirmed.borrow_mut().push("confirmed"),
-                    move |_, _| cancelled.borrow_mut().push("cancelled"),
-                    window,
-                    cx,
-                )
-            });
-            cx.run_until_parked();
-            for key in keys.split(' ') {
-                if key == "enter" {
-                    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-                    cx.simulate_event(gpui::KeyDownEvent {
-                        keystroke: keystroke.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    });
-                    cx.simulate_event(gpui::KeyUpEvent { keystroke });
-                } else {
-                    cx.simulate_keystrokes(key);
-                }
-                cx.run_until_parked();
-            }
-            assert_eq!(*answers.borrow(), [answer], "{keys}");
-            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
-        }
     }
 
     #[cfg(target_os = "linux")]

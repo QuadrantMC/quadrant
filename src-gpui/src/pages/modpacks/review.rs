@@ -81,7 +81,7 @@ fn line(mod_: &Reviewed, with_host: bool) -> SharedString {
 
 /// The warnings `review` earns, each with the mods it names in a list that
 /// scrolls past ten lines. `id` tells the lists of one screen apart.
-pub fn warnings(id: &str, review: &Review) -> impl IntoElement {
+pub fn warnings(id: &str, review: &Review) -> impl IntoElement + use<> {
     let section = |which: &str, title: SharedString, mods: &[Reviewed], with_host: bool| {
         (!mods.is_empty()).then(|| {
             let p = theme::palette();

@@ -15,12 +15,10 @@ use gpui::{
     Styled as _, Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, IndexPath, WindowExt as _,
-    dialog::DialogFooter,
-    h_flex,
+    Disableable as _, IndexPath, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
-    select::{SearchableVec, Select, SelectItem, SelectState},
+    select::{SearchableVec, Select, SelectState},
     v_flex,
 };
 use quadrant_core::models::{LocalModpack, ModLoader};
@@ -29,6 +27,7 @@ use quadrant_host::QuadrantHost;
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    dialog::{self, Ask, Ready},
     events,
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
@@ -36,14 +35,15 @@ use crate::{
     motion,
     pages::{
         mod_grid::HintedList,
-        mod_uploads::confirm,
         modpack_view::{ModpackView, ModpackViewEvent, changeable, unreadable_notice},
+        search::logic::LOADERS,
     },
     prefs::Prefs,
     session::Session,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
     theme::{self, Tone},
+    widgets::{self, Choice, Round},
 };
 
 mod cloud;
@@ -56,23 +56,6 @@ pub(super) mod watch;
 
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
-
-/// Loader choices in the order the desktop app offers them.
-const LOADERS: [ModLoader; 13] = [
-    ModLoader::Fabric,
-    ModLoader::Forge,
-    ModLoader::NeoForge,
-    ModLoader::Babric,
-    ModLoader::BtaBabric,
-    ModLoader::JavaAgent,
-    ModLoader::LegacyFabric,
-    ModLoader::LiteLoader,
-    ModLoader::RisugamisModLoader,
-    ModLoader::NilLoader,
-    ModLoader::Ornithe,
-    ModLoader::Quilt,
-    ModLoader::Rift,
-];
 
 /// The scratch modpack "Clear" swaps in so no mods are applied.
 const FREE_MODPACK: &str = "free";
@@ -418,21 +401,6 @@ pub fn metadata_line(modpack: &LocalModpack) -> String {
     line
 }
 
-#[derive(Clone)]
-struct LoaderItem(ModLoader);
-
-impl SelectItem for LoaderItem {
-    type Value = ModLoader;
-
-    fn title(&self) -> SharedString {
-        self.0.to_string().into()
-    }
-
-    fn value(&self) -> &ModLoader {
-        &self.0
-    }
-}
-
 /// The version field: a list when the release list loaded, otherwise free
 /// text so a modpack can still be created offline.
 #[derive(Clone)]
@@ -458,7 +426,7 @@ impl VersionField {
 struct ModpackForm {
     name: Entity<InputState>,
     version: VersionField,
-    loader: Entity<SelectState<Vec<LoaderItem>>>,
+    loader: Entity<SelectState<Vec<Choice<ModLoader>>>>,
 }
 
 impl ModpackForm {
@@ -926,12 +894,9 @@ impl ModpacksPage {
             return;
         }
         let page = cx.entity();
-        confirm(
-            title,
-            message,
-            confirm_label,
-            move |_, cx| page.update(cx, |page, cx| page.run(op.clone(), cx)),
-            |_, _| {},
+        Ask::destructive(title, confirm_label).open(
+            dialog::text(message),
+            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
             window,
             cx,
         );
@@ -1040,123 +1005,98 @@ impl ModpacksPage {
         let form = ModpackForm {
             name: name_input,
             version,
-            loader: cx
-                .new(|cx| SelectState::new(LOADERS.map(LoaderItem).to_vec(), loader, window, cx)),
+            loader: cx.new(|cx| {
+                let loaders = LOADERS.map(|loader| Choice::new(loader.to_string(), loader));
+                SelectState::new(loaders.to_vec(), loader, window, cx)
+            }),
         };
         let original = editing.map(|modpack| modpack.name);
         let is_create = original.is_none();
-        let page = cx.entity();
-        let cancel = cx.focus_handle();
         let saving = cx.new(|_| false);
-        let dialog_id = Rc::new(std::cell::Cell::new(None));
-        let dialog_id_ref = dialog_id.clone();
-        let opened = window.open_dialog(cx, move |dialog, window, cx| {
-            let _keep_sanitize = &sanitize_sub;
-            let version_field = match &form.version {
-                VersionField::Pick(select) => {
-                    pill(Select::new(select).appearance(false)).into_any_element()
-                }
-                VersionField::Type(input) => {
-                    pill(Input::new(input).appearance(false)).into_any_element()
-                }
-            };
-            let invalid = form.invalid_reason(is_create, cx);
-            let is_saving = *saving.read(cx);
-            let submit = {
-                let form = form.clone();
-                let page = page.clone();
-                let original = original.clone();
-                let saving = saving.clone();
-                let dialog_id = dialog_id_ref.clone();
-                move |window: &mut Window, cx: &mut App| {
-                    if *saving.read(cx) {
-                        return;
+        let (title, name_label) = if is_create {
+            (t("createModpack"), t("name"))
+        } else {
+            (t("update"), t("chooseModpack"))
+        };
+        let body = {
+            let form = form.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _keep_sanitize = &sanitize_sub;
+                let version_field = match &form.version {
+                    VersionField::Pick(select) => {
+                        pill(Select::new(select).appearance(false)).into_any_element()
                     }
-                    let Ok(new) = form.submit(is_create, cx) else {
-                        return;
-                    };
-                    let op = match &original {
-                        Some(from) => Op::Update {
-                            from: from.clone(),
-                            to: new,
-                        },
-                        None => Op::Create(new),
-                    };
-                    saving.update(cx, |s, cx| {
-                        *s = true;
-                        cx.notify();
-                    });
-                    let handle = window.window_handle();
-                    let saving_done = saving.clone();
-                    let dialog_id_done = dialog_id.clone();
-                    page.update(cx, |page, cx| {
-                        page.run_then(
-                            op,
-                            move |succeeded, cx| {
-                                saving_done.update(cx, |s, cx| {
-                                    *s = false;
-                                    cx.notify();
-                                });
-                                if succeeded && let Some(id) = dialog_id_done.get() {
-                                    let _ = handle.update(cx, |_, window, cx| {
-                                        window.close_dialog_by_id(id, cx)
-                                    });
-                                }
-                            },
-                            cx,
+                    VersionField::Type(input) => {
+                        pill(Input::new(input).appearance(false)).into_any_element()
+                    }
+                };
+                v_flex()
+                    .gap_4()
+                    .when(!is_create, |this| this.child(t("updateModpackDetails")))
+                    .child(field(t("chooseVersion"), version_field))
+                    .child(field(
+                        t("choosePreferredAPI"),
+                        pill(Select::new(&form.loader).placeholder("-").appearance(false)),
+                    ))
+                    .child(field(
+                        name_label.clone(),
+                        pill(Input::new(&form.name).appearance(false)),
+                    ))
+                    .when_some(form.invalid_reason(is_create, cx), |this, key| {
+                        this.child(
+                            div()
+                                .text_sm()
+                                .text_color(theme::palette().text_muted)
+                                .child(t(key)),
                         )
-                    });
+                    })
+            }
+        };
+        let ready = {
+            let (form, saving) = (form.clone(), saving.clone());
+            move |cx: &App| {
+                if *saving.read(cx) {
+                    Ready::Working
+                } else if form.invalid_reason(is_create, cx).is_some() {
+                    Ready::No
+                } else {
+                    Ready::Yes
+                }
+            }
+        };
+        let page = cx.entity();
+        let save = move |dialog, window: &mut Window, cx: &mut App| {
+            let Ok(new) = form.submit(is_create, cx) else {
+                return;
+            };
+            let op = match &original {
+                Some(from) => Op::Update {
+                    from: from.clone(),
+                    to: new,
+                },
+                None => Op::Create(new),
+            };
+            let set_saving = {
+                let saving = saving.clone();
+                move |now, cx: &mut App| {
+                    saving.update(cx, |saving, cx| {
+                        *saving = now;
+                        cx.notify();
+                    })
                 }
             };
-            let (title, name_label) = match original {
-                Some(_) => (t("update"), t("chooseModpack")),
-                None => (t("createModpack"), t("name")),
+            set_saving(true, cx);
+            let handle = window.window_handle();
+            let saved = move |succeeded, cx: &mut App| {
+                set_saving(false, cx);
+                if succeeded {
+                    let _ =
+                        handle.update(cx, |_, window, cx| window.close_dialog_by_id(dialog, cx));
+                }
             };
-            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, submit.clone())
-                .w(theme::dialog_width(window))
-                .title(theme::dialog_title(title.clone()))
-                .child(
-                    v_flex()
-                        .gap_4()
-                        .when(original.is_some(), |this| {
-                            this.child(t("updateModpackDetails"))
-                        })
-                        .child(field(t("chooseVersion"), version_field))
-                        .child(field(
-                            t("choosePreferredAPI"),
-                            pill(Select::new(&form.loader).placeholder("-").appearance(false)),
-                        ))
-                        .child(field(
-                            name_label,
-                            pill(Input::new(&form.name).appearance(false)),
-                        ))
-                        .when_some(invalid, |this, key| {
-                            this.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme::palette().text_muted)
-                                    .child(t(key)),
-                            )
-                        }),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .flex_wrap()
-                        .justify_start()
-                        .child(
-                            theme::pill_button("create", Tone::Positive, title, None, cx)
-                                .loading(is_saving)
-                                .disabled(invalid.is_some() || is_saving)
-                                .on_click(move |_, window, cx| submit(window, cx)),
-                        )
-                        .child(
-                            theme::cancel_button("cancel", t("cancel"), cx)
-                                .track_focus(&cancel)
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
-        });
-        dialog_id.set(Some(opened));
+            page.update(cx, |page, cx| page.run_then(op, saved, cx));
+        };
+        Ask::new(title.clone(), title).open_form(body, ready, save, window, cx);
     }
 
     /// Asks where to save the export, then exports there.
@@ -1412,32 +1352,44 @@ impl ModpacksPage {
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
             .child(
-                theme::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
+                widgets::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
                     .icon(gpui_component::Icon::new(MdIcon::Add).size_5())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_create_dialog(window, cx)),
                     ),
             )
             .child(
-                theme::toolbar_button("clear", Tone::Control, MdIcon::Clear, cx)
+                widgets::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
                     .accessibility_label(t("clear"))
                     .tooltip(t("clear"))
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
             )
             .child(
-                theme::toolbar_button("open-folder", Tone::Control, MdIcon::Folder, cx)
-                    .accessibility_label(t("openModpacksFolder"))
-                    .tooltip(t("openModpacksFolder"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
+                widgets::round_button(
+                    "open-folder",
+                    Tone::Control,
+                    MdIcon::Folder,
+                    Round::Toolbar,
+                    cx,
+                )
+                .accessibility_label(t("openModpacksFolder"))
+                .tooltip(t("openModpacksFolder"))
+                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
             )
             .child(
-                theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
-                    .accessibility_label(t("reload"))
-                    .tooltip(t("reload"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh(cx);
-                        this.load_synced(cx);
-                    })),
+                widgets::round_button(
+                    "refresh",
+                    Tone::Control,
+                    MdIcon::Refresh,
+                    Round::Toolbar,
+                    cx,
+                )
+                .accessibility_label(t("reload"))
+                .tooltip(t("reload"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh(cx);
+                    this.load_synced(cx);
+                })),
             )
     }
 
@@ -1453,7 +1405,7 @@ impl ModpacksPage {
         let broken = !changeable(modpack);
         let share = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("share", index),
                 Tone::Primary,
                 t("share"),
@@ -1466,7 +1418,7 @@ impl ModpacksPage {
         };
         let sync = account.is_some().then(|| {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("sync", index),
                 Tone::Positive,
                 t("sync"),
@@ -1498,7 +1450,7 @@ impl ModpacksPage {
                 .into_any_element()
         });
         let apply = if modpack.is_applied {
-            theme::pill_button(
+            widgets::pill_button(
                 ("apply", index),
                 Tone::Done,
                 t("applied"),
@@ -1507,7 +1459,7 @@ impl ModpacksPage {
             )
         } else {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("apply", index),
                 Tone::Positive,
                 t("apply"),
@@ -1519,7 +1471,7 @@ impl ModpacksPage {
         };
         let delete = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("delete", index),
                 Tone::Destructive,
                 t("delete"),
@@ -1541,7 +1493,7 @@ impl ModpacksPage {
         };
         let update = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("update", index),
                 Tone::Primary,
                 t("update"),
@@ -1556,7 +1508,7 @@ impl ModpacksPage {
         };
         let export = {
             let name = name.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("export", index),
                 Tone::Neutral,
                 t("export"),
@@ -1568,7 +1520,7 @@ impl ModpacksPage {
         };
         let details = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("details", index),
                 Tone::Neutral,
                 t("details"),
@@ -1594,9 +1546,14 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(name),
                     )
-                    .child(theme::badge(t("badgeLocal"), MdIcon::Computer))
+                    .child(widgets::badge(
+                        t("badgeLocal"),
+                        Some(MdIcon::Computer),
+                        theme::palette().control,
+                        theme::palette().text_badge,
+                    ))
                     .when(synced.is_some(), |this| {
-                        this.child(theme::synced_badge(t("badgeSynced")))
+                        this.child(widgets::synced_badge(t("badgeSynced")))
                     }),
             )
             .child(div().text_color(theme::palette().text_muted).child(line))
@@ -1696,7 +1653,7 @@ impl ModpacksPage {
             ListRow::SyncFailed(error) => div()
                 .mx_8()
                 .debug_selector(|| "sync-failed".into())
-                .child(theme::warning_box(error))
+                .child(widgets::warning_box(error))
                 .into_any_element(),
             ListRow::Status => panel(self.render_status(cx)),
             ListRow::Card {
@@ -1736,7 +1693,7 @@ impl ModpacksPage {
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.modpacks {
             Loadable::Idle | Loadable::Loading => {
-                status_row(theme::circular_progress("progress").into_any_element())
+                status_row(widgets::circular_progress("progress").into_any_element())
             }
             Loadable::Failed(error) => status_row(
                 v_flex()
@@ -1744,7 +1701,7 @@ impl ModpacksPage {
                     .gap_2()
                     .child(error.clone())
                     .child(
-                        theme::pill_button(
+                        widgets::pill_button(
                             "retry",
                             Tone::Neutral,
                             "Try again",

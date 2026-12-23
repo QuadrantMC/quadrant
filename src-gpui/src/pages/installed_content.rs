@@ -32,6 +32,7 @@ use crate::{
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets::{self, Round},
 };
 
 /// How long an armed delete waits for its confirming click.
@@ -658,16 +659,20 @@ impl InstalledContentPage {
         let busy = self.running.is_some();
         let bulk = label.is_some();
         let button = match label {
-            Some(label) => theme::small_pill_button(
+            Some(label) => widgets::small_pill_button(
                 control.id("copy"),
                 Tone::Control,
                 label,
                 Some(MdIcon::ContentCopy),
                 cx,
             ),
-            None => {
-                theme::toolbar_button(control.id("copy"), Tone::Control, MdIcon::ContentCopy, cx)
-            }
+            None => widgets::round_button(
+                control.id("copy"),
+                Tone::Control,
+                MdIcon::ContentCopy,
+                Round::Toolbar,
+                cx,
+            ),
         }
         .tooltip(title.clone())
         .accessibility_label(title)
@@ -724,12 +729,14 @@ impl InstalledContentPage {
         let id = control.id("delete");
         let button = match (armed, text) {
             (true, _) => {
-                theme::small_pill_button(id, Tone::Danger, armed_text, Some(MdIcon::Delete), cx)
+                widgets::small_pill_button(id, Tone::Danger, armed_text, Some(MdIcon::Delete), cx)
             }
             (false, Some(text)) => {
-                theme::small_pill_button(id, Tone::Destructive, text, Some(MdIcon::Delete), cx)
+                widgets::small_pill_button(id, Tone::Destructive, text, Some(MdIcon::Delete), cx)
             }
-            (false, None) => theme::toolbar_button(id, Tone::Destructive, MdIcon::Delete, cx),
+            (false, None) => {
+                widgets::round_button(id, Tone::Destructive, MdIcon::Delete, Round::Toolbar, cx)
+            }
         };
         let loading = self.running.as_ref().map(Op::control) == Some(&control);
         let title = if armed { armed_title } else { title };
@@ -768,7 +775,7 @@ impl InstalledContentPage {
                     .child(t_count("installedContentSelected", count, &[])),
             )
             .child(
-                theme::small_pill_button(
+                widgets::small_pill_button(
                     "clear-selection",
                     Tone::Control,
                     t("installedContentClearSelection"),
@@ -829,7 +836,7 @@ impl InstalledContentPage {
             .rounded(theme::radius_card())
             .bg(theme::palette().page)
             .child(
-                theme::checkbox(control.id("tick"), selected)
+                widgets::checkbox(control.id("tick"), selected)
                     .when(busy, |this| this.opacity(0.5))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.running.is_none() {
@@ -924,7 +931,7 @@ impl InstalledContentPage {
                             .text_color(theme::palette().text_muted)
                             .child(files.len().to_string()),
                     )
-                    .child(expand_icon(open).size_5()),
+                    .child(widgets::fold_arrow(open).size_5()),
             )
             .when(locations.len() > 1 && !files.is_empty(), |this| {
                 this.child(self.copy_menu(
@@ -941,7 +948,7 @@ impl InstalledContentPage {
                 ))
             })
             .child(
-                theme::small_pill_button(
+                widgets::small_pill_button(
                     Control::CopyAll(section.clone()).id("open"),
                     Tone::Control,
                     t("installedContentOpenFolder"),
@@ -975,7 +982,7 @@ impl InstalledContentPage {
                 h_flex()
                     .mt_3()
                     .child(
-                        theme::small_pill_button(
+                        widgets::small_pill_button(
                             Control::CopyAll(section.clone()).id("select-all"),
                             Tone::Control,
                             t("installedContentSelectAll"),
@@ -1069,7 +1076,7 @@ impl InstalledContentPage {
                     cx.notify();
                 }))
                 .child(header)
-                .child(expand_icon(open).size_6())
+                .child(widgets::fold_arrow(open).size_6())
                 .into_any_element()
         } else {
             header.into_any_element()
@@ -1101,7 +1108,7 @@ impl InstalledContentPage {
             (Row::Status, _) => h_flex()
                 .p_8()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             (Row::Location { location, part }, Loadable::Ready(locations)) => {
                 self.render_slice(locations, location, part, (place(before), place(after)), cx)
@@ -1209,24 +1216,23 @@ impl InstalledContentPage {
                     .child(t("installedContent")),
             )
             .child(
-                theme::toolbar_button("refresh", Tone::Control, MdIcon::Refresh, cx)
-                    .tooltip(t("installedContentRefresh"))
-                    // A reload mid-action would race the reload the action does.
-                    .disabled(self.running.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.locations = Loadable::Loading;
-                        this.selection.clear();
-                        this.reload(cx)
-                    })),
+                widgets::round_button(
+                    "refresh",
+                    Tone::Control,
+                    MdIcon::Refresh,
+                    Round::Toolbar,
+                    cx,
+                )
+                .tooltip(t("installedContentRefresh"))
+                // A reload mid-action would race the reload the action does.
+                .disabled(self.running.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.locations = Loadable::Loading;
+                    this.selection.clear();
+                    this.reload(cx)
+                })),
             )
     }
-}
-
-/// The desktop app's `MdExpandMore`, turned over while its panel is open.
-fn expand_icon(open: bool) -> Icon {
-    Icon::new(MdIcon::ExpandMore).when(open, |icon| {
-        icon.rotate(gpui::radians(std::f32::consts::PI))
-    })
 }
 
 impl Render for InstalledContentPage {

@@ -6,14 +6,11 @@ use std::{collections::HashSet, rc::Rc};
 
 use chrono::{Local, TimeZone as _};
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_component::{
-    WindowExt as _,
     button::Button,
-    dialog::DialogFooter,
     h_flex,
     input::{Input, InputState},
     v_flex,
@@ -30,10 +27,11 @@ use super::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    dialog::{self, Ask},
     i18n::{describe, t, t_with},
-    pages::mod_uploads::confirm,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// The address a Quadrant Share code is opened at.
@@ -198,7 +196,7 @@ pub(super) fn unreadable_notice(modpack: &CloudManifest) -> Option<impl IntoElem
         div()
             .my_2()
             .debug_selector(|| "cloud-unreadable".into())
-            .child(theme::warning_box(error)),
+            .child(widgets::warning_box(error)),
     )
 }
 
@@ -249,7 +247,7 @@ impl ModpacksPage {
             (true, None) => (Tone::Neutral, "0.00%".into()),
             (false, _) => (Tone::Positive, label),
         };
-        theme::pill_button(id, tone, label, Some(MdIcon::Download), cx).on_click(cx.listener(
+        widgets::pill_button(id, tone, label, Some(MdIcon::Download), cx).on_click(cx.listener(
             move |this, _, window, cx| {
                 let op = Op::Install {
                     modpack: Box::new(InstalledModpack {
@@ -317,16 +315,14 @@ impl ModpacksPage {
                     return this.decide_install(op, &name, review, window, cx);
                 }
                 let page = cx.entity();
-                confirm(
-                    t_with("replaceModpackQuestion", &[("name", &name)]),
-                    t_with("replaceModpackText", &[("name", &name)]),
-                    t("replace"),
+                let title = t_with("replaceModpackQuestion", &[("name", &name)]);
+                Ask::destructive(title, t("replace")).open(
+                    dialog::text(t_with("replaceModpackText", &[("name", &name)])),
                     move |window, cx| {
                         page.update(cx, |page, cx| {
-                            page.decide_install(op.clone(), &name, review.clone(), window, cx)
+                            page.decide_install(op, &name, review, window, cx)
                         })
                     },
-                    |_, _| {},
                     window,
                     cx,
                 );
@@ -362,40 +358,12 @@ impl ModpacksPage {
     ) {
         let page = cx.entity();
         let title = t_with("reviewInstallTitle", &[("name", name)]);
-        let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let install = {
-                let (page, op) = (page.clone(), op.clone());
-                move |window: &mut Window, cx: &mut App| {
-                    page.update(cx, |page, cx| page.run(op.clone(), cx));
-                    window.close_dialog(cx);
-                }
-            };
-            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, install.clone())
-                .w(theme::dialog_width(window))
-                .title(theme::dialog_title(title.clone()))
-                .child(review::warnings("install-review", &review))
-                .footer(
-                    DialogFooter::new()
-                        .flex_wrap()
-                        .justify_start()
-                        .child(
-                            theme::pill_button(
-                                "install-anyway",
-                                Tone::Positive,
-                                t("reviewInstallAnyway"),
-                                None,
-                                cx,
-                            )
-                            .on_click(move |_, window, cx| install(window, cx)),
-                        )
-                        .child(
-                            theme::cancel_button("cancel", t("cancel"), cx)
-                                .track_focus(&cancel)
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
-        });
+        Ask::new(title, t("reviewInstallAnyway")).open(
+            move |_, _| review::warnings("install-review", &review),
+            move |_, cx| page.update(cx, |page, cx| page.run(op, cx)),
+            window,
+            cx,
+        );
     }
 
     /// A Quadrant Sync pack that isn't installed here.
@@ -437,8 +405,13 @@ impl ModpacksPage {
                             .font_weight(FontWeight::EXTRA_BOLD)
                             .child(synced.name.clone()),
                     )
-                    .child(theme::cloud_badge(t("badgeCloud")))
-                    .child(theme::synced_badge(t("badgeSynced"))),
+                    .child(widgets::badge(
+                        t("badgeCloud"),
+                        Some(MdIcon::Cloud),
+                        theme::palette().cloud_badge_fill,
+                        theme::palette().cloud_badge_text,
+                    ))
+                    .child(widgets::synced_badge(t("badgeSynced"))),
             )
             .child(
                 div()
@@ -471,7 +444,7 @@ impl ModpacksPage {
             .debug_selector(|| "cloud-download".into());
         let share = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("cloud-share", index),
                 Tone::Primary,
                 t("share"),
@@ -485,7 +458,7 @@ impl ModpacksPage {
         };
         let details = {
             let modpack = modpack.clone();
-            theme::pill_button(
+            widgets::pill_button(
                 ("cloud-details", index),
                 Tone::Neutral,
                 t("details"),
@@ -550,13 +523,7 @@ impl ModpacksPage {
                     .font_weight(FontWeight::BOLD)
                     .child(t("cloudMembers")),
             )
-            .child(
-                gpui_component::Icon::new(MdIcon::ExpandMore)
-                    .size_6()
-                    .when(open, |icon| {
-                        icon.rotate(gpui::radians(std::f32::consts::PI))
-                    }),
-            );
+            .child(widgets::fold_arrow(open).size_6());
         let body = open.then(|| {
             let members = synced.owners.iter().map(|owner| {
                 let label: SharedString = if owner.admin {
@@ -567,9 +534,11 @@ impl ModpacksPage {
                 let kick = can_kick(synced, account, &owner.username).then(|| {
                     let (id, username) = (id.clone(), owner.username.clone());
                     let name = synced.name.clone();
-                    theme::kick_button(
+                    widgets::pill_button(
                         element_id(&format!("kick-{}", owner.username)),
+                        Tone::Kick,
                         t("kick"),
+                        None,
                         cx,
                     )
                     .mr_4()
@@ -620,7 +589,7 @@ impl ModpacksPage {
                 });
             let delete = {
                 let (id, name) = (id.clone(), synced.name.clone());
-                theme::pill_button(
+                widgets::pill_button(
                     element_id("delete-synced"),
                     Tone::Destructive,
                     t("delete"),
@@ -642,7 +611,7 @@ impl ModpacksPage {
             };
             let invite = {
                 let id = id.clone();
-                theme::pill_button(
+                widgets::pill_button(
                     element_id("invite"),
                     Tone::Positive,
                     t("invite"),
@@ -682,75 +651,45 @@ impl ModpacksPage {
         let username = cx.new(|cx| InputState::new(window, cx).placeholder(t("username")));
         let admin: Entity<bool> = cx.new(|_| false);
         let page = cx.entity();
-        let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let invite = {
-                let (username, admin, page, modpack_id) = (
-                    username.clone(),
-                    admin.clone(),
-                    page.clone(),
-                    modpack_id.clone(),
-                );
-                move |window: &mut Window, cx: &mut App| {
-                    let op = Op::Invite {
-                        modpack_id: modpack_id.clone(),
-                        username: username.read(cx).value().trim().to_string(),
-                        admin: *admin.read(cx),
-                    };
-                    page.update(cx, |page, cx| page.run(op, cx));
-                    window.close_dialog(cx);
-                }
-            };
-            let toggle_admin = {
+        let body = {
+            let (username, admin) = (username.clone(), admin.clone());
+            move |_: &mut Window, cx: &mut App| {
+                let is_admin = *admin.read(cx);
                 let admin = admin.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    admin.update(cx, |admin, _| *admin = !*admin);
-                    window.refresh();
-                }
-            };
-            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, invite.clone())
-                .w(theme::dialog_width(window))
-                .title(theme::dialog_title(t("invite")))
-                .child(
-                    v_flex()
-                        .gap_4()
-                        .child(pill(Input::new(&username).appearance(false)))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .child(
-                                    theme::setting_switch("invite-admin", *admin.read(cx))
-                                        .on_click(toggle_admin),
-                                )
-                                .child(
-                                    div()
-                                        .mx_2()
-                                        .font_weight(FontWeight::BLACK)
-                                        .child(t("admin")),
-                                ),
-                        ),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .flex_wrap()
-                        .justify_start()
-                        .child(
-                            theme::pill_button(
-                                "send-invite",
-                                Tone::Positive,
-                                t("invite"),
-                                None,
-                                cx,
-                            )
-                            .on_click(move |_, window, cx| invite(window, cx)),
-                        )
-                        .child(
-                            theme::cancel_button("cancel", t("cancel"), cx)
-                                .track_focus(&cancel)
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
-        });
+                v_flex()
+                    .gap_4()
+                    .child(pill(Input::new(&username).appearance(false)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .child(widgets::setting_switch("invite-admin", is_admin).on_click(
+                                move |_, window, cx| {
+                                    admin.update(cx, |admin, _| *admin = !*admin);
+                                    window.refresh();
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .mx_2()
+                                    .font_weight(FontWeight::BLACK)
+                                    .child(t("admin")),
+                            ),
+                    )
+            }
+        };
+        Ask::new(t("invite"), t("invite")).open(
+            body,
+            move |_, cx| {
+                let op = Op::Invite {
+                    modpack_id,
+                    username: username.read(cx).value().trim().to_string(),
+                    admin: *admin.read(cx),
+                };
+                page.update(cx, |page, cx| page.run(op, cx));
+            },
+            window,
+            cx,
+        );
     }
 
     /// The desktop app's question when the cloud copy is newer than this one.
@@ -761,47 +700,19 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) {
         let page = cx.entity();
-        let cancel = cx.focus_handle();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let sync = {
-                let (page, modpack) = (page.clone(), modpack.clone());
-                move |window: &mut Window, cx: &mut App| {
-                    let op = Op::Sync {
-                        modpack: Box::new(modpack.clone()),
-                        overwrite: true,
-                    };
-                    page.update(cx, |page, cx| page.run(op, cx));
-                    window.close_dialog(cx);
-                }
-            };
-            theme::enter_confirms(theme::dialog_surface(dialog), &cancel, sync.clone())
-                .w(theme::dialog_width(window))
-                .title(theme::dialog_title(t("cloudSyncNewerQuestion")))
-                .child(div().min_w_0().child(t_with(
-                    "cloudSyncNewerQuestionText",
-                    &[("name", &modpack.name)],
-                )))
-                .footer(
-                    DialogFooter::new()
-                        .flex_wrap()
-                        .justify_start()
-                        .child(
-                            theme::pill_button(
-                                "sync-anyway",
-                                Tone::Positive,
-                                t("syncAnyway"),
-                                None,
-                                cx,
-                            )
-                            .on_click(move |_, window, cx| sync(window, cx)),
-                        )
-                        .child(
-                            theme::cancel_button("cancel", t("cancel"), cx)
-                                .track_focus(&cancel)
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
-        });
+        let text = t_with("cloudSyncNewerQuestionText", &[("name", &modpack.name)]);
+        Ask::new(t("cloudSyncNewerQuestion"), t("syncAnyway")).open(
+            dialog::text(text),
+            move |_, cx| {
+                let op = Op::Sync {
+                    modpack: Box::new(modpack),
+                    overwrite: true,
+                };
+                page.update(cx, |page, cx| page.run(op, cx));
+            },
+            window,
+            cx,
+        );
     }
 
     /// The banner a Quadrant Share code in the search box brings up.
@@ -821,7 +732,7 @@ impl ModpacksPage {
         } else {
             Tone::Positive
         };
-        let button = theme::pill_button("share-download", tone, label, None, cx)
+        let button = widgets::pill_button("share-download", tone, label, None, cx)
             .w_full()
             .mt_4()
             .on_click(cx.listener({
@@ -844,6 +755,7 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_component::WindowExt as _;
     use quadrant_core::{
         account::quadrant_sync::ModpackOwner,
         models::{InstalledMod, ModLoader, ModSource, SyncInfo},

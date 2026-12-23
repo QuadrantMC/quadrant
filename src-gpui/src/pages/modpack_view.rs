@@ -48,6 +48,7 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 /// About one row of cards, for the scrollbar until rows are measured.
@@ -208,7 +209,7 @@ pub fn changeable(modpack: &LocalModpack) -> bool {
 /// synced, as the desktop app's broken-pack notice says it.
 pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
     let error = modpack.manifest_error.as_deref()?;
-    Some(theme::warning_box(t_with(
+    Some(widgets::warning_box(t_with(
         "modpackUnreadable",
         &[("error", error)],
     )))
@@ -372,7 +373,7 @@ pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &Ap
         )
         .when_some(search, |this, search| {
             this.child(
-                theme::pill_button(
+                widgets::pill_button(
                     "clear-mod-search",
                     Tone::Control,
                     t("clearSearch"),
@@ -1032,11 +1033,11 @@ impl ModpackView {
             self.mode == Mode::Uploads,
         );
         let back = self.back.then(|| {
-            theme::cancel_button("back", t("cancel"), cx)
+            widgets::cancel_button("back", t("cancel"), cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ModpackViewEvent::Back)))
         });
         let update = readable.then(|| {
-            theme::pill_button(
+            widgets::pill_button(
                 "updates",
                 Tone::Primary,
                 t("update"),
@@ -1046,7 +1047,7 @@ impl ModpackView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)))
         });
         let identify = (readable && self.modpack.unknown_mods).then(|| {
-            theme::pill_button(
+            widgets::pill_button(
                 "identify",
                 Tone::Inset,
                 t("identifyUnknownMods"),
@@ -1056,7 +1057,7 @@ impl ModpackView {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx)))
         });
         let upload = (readable && uploads).then(|| {
-            theme::pill_button(
+            widgets::pill_button(
                 "upload-unknown",
                 Tone::Inset,
                 t("uploadUnknownMods"),
@@ -1333,7 +1334,7 @@ pub fn grid_row(row: usize, rows: usize, gap: gpui::Rems, cards: gpui::Div) -> A
 }
 
 fn spinner() -> AnyElement {
-    theme::circular_progress("progress").into_any_element()
+    widgets::circular_progress("progress").into_any_element()
 }
 
 impl Render for ModpackView {
@@ -1346,10 +1347,7 @@ impl Render for ModpackView {
         let query = self.query(cx);
         let (rows, shown, trailers) = match self.grid_cards() {
             Some(cards) => {
-                let columns = match self.mode {
-                    Mode::Updates => mod_grid::update_columns(width),
-                    Mode::Mods | Mode::Identify | Mode::Uploads => mod_grid::modpack_columns(width),
-                };
+                let columns = mod_grid::modpack_columns(width);
                 let total = unfinished(cards, self.mode, &self.finished).len();
                 let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
                 let shown = shown_cards(merged, self.mode, &self.finished, &query);
@@ -1616,7 +1614,7 @@ mod tests {
         impl Render for Header {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 let action = |id: &'static str, label: &'static str, cx: &App| {
-                    theme::pill_button(id, Tone::Neutral, label, None, cx)
+                    widgets::pill_button(id, Tone::Neutral, label, None, cx)
                         .debug_selector(|| id.into())
                 };
                 let [back, update, identify] = self.0;

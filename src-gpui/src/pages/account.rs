@@ -20,6 +20,7 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets,
 };
 
 mod uploads;
@@ -248,7 +249,7 @@ impl AccountPage {
             .py_10()
             .rounded(theme::radius_card())
             .bg(theme::palette().surface)
-            .child(theme::circular_progress("progress"))
+            .child(widgets::circular_progress("progress"))
             .child(
                 div()
                     .mt_6()
@@ -299,7 +300,7 @@ impl AccountPage {
                     )
                     .when(self.offers_uploads(info, cx), |this| {
                         this.child(
-                            theme::block_button(
+                            widgets::block_button(
                                 "manage-uploads",
                                 Tone::Inset,
                                 t("uploadedModsManage"),
@@ -318,14 +319,14 @@ impl AccountPage {
                     .mt_4()
                     .gap_4()
                     .child(
-                        theme::pill_button("sign-out", Tone::Destructive, t("signout"), None, cx)
+                        widgets::pill_button("sign-out", Tone::Destructive, t("signout"), None, cx)
                             .flex_1()
                             .loading(self.running == Some(Op::SignOut))
                             .disabled(self.running.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.run(Op::SignOut, cx))),
                     )
                     .child(
-                        theme::pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
+                        widgets::pill_button("edit-account", Tone::Primary, t("edit"), None, cx)
                             .flex_1()
                             .on_click(|_, _, cx| cx.open_url(ACCOUNT_URL)),
                     ),
@@ -353,7 +354,7 @@ impl AccountPage {
                     .child(t("signIn")),
             )
             .when_some(warning, |this, warning| {
-                this.child(div().my_4().child(theme::warning_box(warning)))
+                this.child(div().my_4().child(widgets::warning_box(warning)))
             })
             .child(
                 h_flex()
@@ -361,7 +362,7 @@ impl AccountPage {
                     .flex_wrap()
                     .gap_4()
                     .child(
-                        theme::pill_button(
+                        widgets::pill_button(
                             "sign-in",
                             Tone::Primary,
                             t("signInWithOAuth"),
@@ -374,17 +375,22 @@ impl AccountPage {
                         .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                     )
                     .child(
-                        theme::block_button("register", Tone::Neutral, t("dontHaveAccount"), None)
-                            .flex_1()
-                            .min_w(rems(16.))
-                            .min_h_10()
-                            .px_4()
-                            .on_click(|_, _, cx| cx.open_url(REGISTER_URL)),
+                        widgets::block_button(
+                            "register",
+                            Tone::Neutral,
+                            t("dontHaveAccount"),
+                            None,
+                        )
+                        .flex_1()
+                        .min_w(rems(16.))
+                        .min_h_10()
+                        .px_4()
+                        .on_click(|_, _, cx| cx.open_url(REGISTER_URL)),
                     ),
             )
             .child(
                 div().mt_4().w_full().child(
-                    theme::block_button(
+                    widgets::block_button(
                         "privacy",
                         Tone::Neutral,
                         t("acceptQuadrantIDTOS"),
@@ -418,7 +424,7 @@ impl AccountPage {
                 .gap_3()
                 .items_start()
                 .child(
-                    theme::cancel_button("back", t("cancel"), cx).on_click(cx.listener(
+                    widgets::cancel_button("back", t("cancel"), cx).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.back(cx);
                         },

@@ -14,15 +14,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div, rems,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
 };
-use gpui_component::{
-    IndexPath,
-    button::Button,
-    select::{Select, SelectEvent, SelectItem, SelectState},
-    v_flex,
-};
+use gpui_component::button::Button;
 use quadrant_host::{
     app_paths,
     updates::{self, Channel, Update},
@@ -37,7 +31,8 @@ use crate::{
     i18n::{describe, t},
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
-    theme::{self, Tone},
+    theme::Tone,
+    widgets::{self, Choice, Picker},
 };
 
 const USER_AGENT: &str = concat!("QuadrantMC/quadrant/v", env!("CARGO_PKG_VERSION"));
@@ -79,23 +74,6 @@ pub fn detect() -> Option<updates::Bundle> {
     updates::detect(PACKAGE)
 }
 
-#[derive(Clone)]
-struct ChannelItem(Channel);
-
-impl SelectItem for ChannelItem {
-    type Value = Channel;
-
-    fn title(&self) -> SharedString {
-        t(self.0.as_str())
-    }
-
-    fn value(&self) -> &Channel {
-        &self.0
-    }
-}
-
-type ChannelSelect = SelectState<Vec<ChannelItem>>;
-
 pub struct Updater {
     check: Arc<updates::Updater>,
     /// What the installed release is started with.
@@ -111,9 +89,9 @@ pub struct Updater {
     retry_at: Option<Instant>,
     /// The `channel` setting; `None` until read.
     channel: Option<Channel>,
-    /// The settings page's picker, built on its first render.
-    channel_select: Option<Entity<ChannelSelect>>,
-    _channel_picked: Option<Subscription>,
+    /// The settings page's picker, made once the channel is read and there is
+    /// a window to show it in.
+    channel_picker: Option<Picker<Channel>>,
 }
 
 struct GlobalUpdater(Entity<Updater>);
@@ -167,8 +145,7 @@ impl Updater {
             failed_downloads: 0,
             retry_at: None,
             channel: None,
-            channel_select: None,
-            _channel_picked: None,
+            channel_picker: None,
         }
     }
 
@@ -308,37 +285,6 @@ impl Updater {
         .detach();
     }
 
-    fn channel_select(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<ChannelSelect>> {
-        if let Some(select) = &self.channel_select {
-            return Some(select.clone());
-        }
-        let channel = self.channel?;
-        let row = Channel::ALL.iter().position(|each| *each == channel);
-        let select = cx.new(|cx| {
-            let items = Channel::ALL.map(ChannelItem).to_vec();
-            SelectState::new(
-                items,
-                row.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
-        self._channel_picked = Some(cx.subscribe(
-            &select,
-            |this, _, event: &SelectEvent<Vec<ChannelItem>>, cx| {
-                if let SelectEvent::Confirm(Some(channel)) = event {
-                    this.set_channel(*channel, cx);
-                }
-            },
-        ));
-        self.channel_select = Some(select.clone());
-        Some(select)
-    }
-
     /// Installs the downloaded release and quits; the installed app starts
     /// in this one's place.
     pub fn install(&mut self, cx: &mut Context<Self>) {
@@ -423,7 +369,7 @@ pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
     let updater = Updater::global(cx)?;
     let button = match updater.read(cx).status() {
         Status::Idle => return None,
-        Status::Downloading(done) => theme::pill_button(
+        Status::Downloading(done) => widgets::pill_button(
             "app-update",
             Tone::Control,
             format!("{:.0}%", done * 100.),
@@ -439,7 +385,7 @@ pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
 
 fn ready_button(cx: &App) -> Button {
     let label = t("appUpdate");
-    theme::pill_button(
+    widgets::pill_button(
         "app-update",
         Tone::Positive,
         label.clone(),
@@ -450,30 +396,35 @@ fn ready_button(cx: &App) -> Button {
     .accessibility_label(label)
 }
 
-/// The settings page's update channel field, shown while the updater runs,
+/// The settings page's update channel picker, shown while the updater runs,
 /// as the desktop app shows it only when it can update itself.
-pub fn channel_setting(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub fn channel_field(window: &mut Window, cx: &mut App) -> Option<Div> {
     let updater = Updater::global(cx)?;
-    let select = updater.update(cx, |updater, cx| updater.channel_select(window, cx))?;
-    let field = v_flex()
-        .my_4()
-        .font_weight(FontWeight::BOLD)
-        .child(t("updateChannel"))
-        .child(
-            div().my_4().w_full().max_w(rems(20.)).child(
-                Select::new(&select)
-                    .appearance(false)
-                    .h_10()
-                    .rounded_full()
-                    .bg(theme::palette().control),
-            ),
-        );
-    Some(field.into_any_element())
+    let picked = updater.downgrade();
+    updater.update(cx, |updater, cx| {
+        let channel = updater.channel?;
+        let picker = updater.channel_picker.get_or_insert_with(|| {
+            Picker::new(
+                Channel::ALL
+                    .map(|channel| Choice::translated(channel.as_str(), channel))
+                    .to_vec(),
+                &channel,
+                move |channel, cx| {
+                    let _ = picked.update(cx, |updater, cx| updater.set_channel(channel, cx));
+                },
+                window,
+                cx,
+            )
+        });
+        Some(picker.field())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicUsize;
+
+    use gpui::InteractiveElement as _;
 
     use super::*;
 
@@ -530,8 +481,43 @@ mod tests {
 
     impl gpui::Render for Blank {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
-            div()
+            gpui::div()
         }
+    }
+
+    struct ChannelPage;
+
+    impl gpui::Render for ChannelPage {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let field = channel_field(window, cx).expect("the updater runs");
+            field.debug_selector(|| "channel".into())
+        }
+    }
+
+    #[gpui::test]
+    fn a_picked_channel_is_saved(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
+            let updater = cx.new(|_| Updater {
+                channel: Some(Channel::Stable),
+                // Or the new channel would be asked for a release.
+                ..Updater::new(check_for(updates::Bundle::Nsis), Status::Installing)
+            });
+            cx.set_global(GlobalUpdater(updater));
+            ChannelPage
+        });
+        let picker = cx.debug_bounds("channel").unwrap().center();
+        cx.simulate_click(picker, gpui::Modifiers::none());
+        cx.simulate_keystrokes("down enter");
+        let config = dir.path().join("data/config.json");
+        crate::test_app::wait_for(&mut cx, "the channel", |_| {
+            let config = std::fs::read_to_string(&config).unwrap();
+            config.contains(r#""channel": "preview""#)
+        });
     }
 
     #[gpui::test]

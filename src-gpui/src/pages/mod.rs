@@ -107,7 +107,7 @@ pub fn build(route: Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::Modpacks => cx.new(|cx| ModpacksPage::new(window, cx)).into(),
         Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
         Route::CurrentModpack => cx.new(CurrentModpackPage::new).into(),
-        Route::Settings => cx.new(SettingsPage::new).into(),
+        Route::Settings => cx.new(|cx| SettingsPage::new(window, cx)).into(),
         Route::InstalledContent => cx.new(InstalledContentPage::new).into(),
         Route::Account => cx.new(AccountPage::new).into(),
     }

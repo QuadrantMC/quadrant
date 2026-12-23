@@ -7,16 +7,11 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, rems,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    IndexPath, h_flex,
-    scroll::ScrollableElement as _,
-    select::{Select, SelectEvent, SelectItem, SelectState},
-    v_flex,
-};
+use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_host::QuadrantHost;
 use serde_json::Value;
 
@@ -32,6 +27,7 @@ use crate::{
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
+    widgets::{self, Choice, Picker, Round},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
@@ -39,74 +35,65 @@ const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
 /// The runtime the version line names, as the desktop app names Tauri's.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
-/// An on/off setting, in the order the page lists them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Toggle {
-    CollectData,
-    ClipIcons,
-    CurseForge,
-    Modrinth,
-    NativeDecorations,
-    AutoQuadrantSync,
-    ModpackUpdateNotifications,
-    SyncSettings,
-    ShowUnupgradeableMods,
-    PrismLauncher,
-    ExperimentalFeatures,
-    DevMode,
+/// Every on/off setting, in the order the page lists them: its `config.json`
+/// key, what the page calls it, and what Quadrant takes it for while the key is
+/// unset. A new user's defaults are core's, which startup writes.
+macro_rules! toggles {
+    ($($toggle:ident { key: $key:literal, label: $label:expr, when_unset: $when_unset:literal },)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Toggle {
+            $($toggle,)*
+        }
+
+        impl Toggle {
+            pub const ALL: [Toggle; [$($key),*].len()] = [$(Toggle::$toggle),*];
+
+            pub fn key(self) -> &'static str {
+                match self {
+                    $(Toggle::$toggle => $key,)*
+                }
+            }
+
+            fn label(self) -> SharedString {
+                match self {
+                    $(Toggle::$toggle => $label,)*
+                }
+            }
+
+            fn when_unset(self) -> bool {
+                match self {
+                    $(Toggle::$toggle => $when_unset,)*
+                }
+            }
+        }
+    };
 }
 
-impl Toggle {
-    pub const ALL: [Toggle; 12] = [
-        Toggle::CollectData,
-        Toggle::ClipIcons,
-        Toggle::CurseForge,
-        Toggle::Modrinth,
-        Toggle::NativeDecorations,
-        Toggle::AutoQuadrantSync,
-        Toggle::ModpackUpdateNotifications,
-        Toggle::SyncSettings,
-        Toggle::ShowUnupgradeableMods,
-        Toggle::PrismLauncher,
-        Toggle::ExperimentalFeatures,
-        Toggle::DevMode,
-    ];
-
-    /// The `config.json` key the desktop app keeps it under.
-    pub fn key(self) -> &'static str {
-        match self {
-            Toggle::CollectData => "collectUserData",
-            Toggle::ClipIcons => "clipIcons",
-            Toggle::CurseForge => "curseforge",
-            Toggle::Modrinth => "modrinth",
-            Toggle::NativeDecorations => "nativeDecorations",
-            Toggle::AutoQuadrantSync => "autoQuadrantSync",
-            Toggle::ModpackUpdateNotifications => "showModpackUpdateNotifications",
-            Toggle::SyncSettings => "syncSettings",
-            Toggle::ShowUnupgradeableMods => "showUnupgradeableMods",
-            Toggle::PrismLauncher => "prismLauncher",
-            Toggle::ExperimentalFeatures => "experimentalFeatures",
-            Toggle::DevMode => "devMode",
-        }
-    }
-
-    /// What the desktop app shows while the key is unset.
-    fn default(self) -> bool {
-        matches!(
-            self,
-            Toggle::ClipIcons | Toggle::ModpackUpdateNotifications | Toggle::PrismLauncher
-        )
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Toggle::CurseForge => "CurseForge".into(),
-            Toggle::Modrinth => "Modrinth".into(),
-            Toggle::SyncSettings => t("quadrantSettingsSync"),
-            Toggle::CollectData => t("collectData"),
-            other => t(other.key()),
-        }
-    }
+toggles! {
+    CollectData { key: "collectUserData", label: t("collectData"), when_unset: false },
+    ClipIcons { key: "clipIcons", label: t("clipIcons"), when_unset: true },
+    CurseForge { key: "curseforge", label: "CurseForge".into(), when_unset: false },
+    Modrinth { key: "modrinth", label: "Modrinth".into(), when_unset: false },
+    NativeDecorations { key: "nativeDecorations", label: t("nativeDecorations"), when_unset: false },
+    AutoQuadrantSync { key: "autoQuadrantSync", label: t("autoQuadrantSync"), when_unset: false },
+    ModpackUpdateNotifications {
+        key: "showModpackUpdateNotifications",
+        label: t("showModpackUpdateNotifications"),
+        when_unset: true
+    },
+    SyncSettings { key: "syncSettings", label: t("quadrantSettingsSync"), when_unset: false },
+    ShowUnupgradeableMods {
+        key: "showUnupgradeableMods",
+        label: t("showUnupgradeableMods"),
+        when_unset: false
+    },
+    PrismLauncher { key: "prismLauncher", label: t("prismLauncher"), when_unset: true },
+    ExperimentalFeatures {
+        key: "experimentalFeatures",
+        label: t("experimentalFeatures"),
+        when_unset: false
+    },
+    DevMode { key: "devMode", label: t("devMode"), when_unset: false },
 }
 
 /// What the page shows, read from the host's config.
@@ -115,18 +102,18 @@ pub struct Settings {
     pub mc_folder: String,
     /// `None` while Quadrant finds the Prism Launcher folder itself.
     pub prism_folder: Option<String>,
-    /// One per [`Toggle::ALL`], in that order.
+    /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
 }
 
 impl Settings {
     pub fn read(host: &QuadrantHost) -> anyhow::Result<Self> {
         let mut toggles = [false; Toggle::ALL.len()];
-        for (slot, toggle) in toggles.iter_mut().zip(Toggle::ALL) {
-            *slot = host
+        for toggle in Toggle::ALL {
+            toggles[toggle as usize] = host
                 .get_config_value(toggle.key())?
                 .and_then(|value| value.as_bool())
-                .unwrap_or(toggle.default());
+                .unwrap_or(toggle.when_unset());
         }
         Ok(Self {
             mc_folder: host.get_minecraft_folder()?.to_string_lossy().into_owned(),
@@ -138,16 +125,13 @@ impl Settings {
     }
 
     pub fn get(&self, toggle: Toggle) -> bool {
-        let index = Toggle::ALL.iter().position(|each| *each == toggle);
-        index.is_some_and(|index| self.toggles[index])
+        self.toggles[toggle as usize]
     }
 
     /// Shows a switch as `op` leaves it.
     fn show(&mut self, op: &Op) {
-        if let Op::Set(toggle, on) = op
-            && let Some(index) = Toggle::ALL.iter().position(|each| each == toggle)
-        {
-            self.toggles[index] = *on;
+        if let Op::Set(toggle, on) = op {
+            self.toggles[*toggle as usize] = *on;
         }
     }
 }
@@ -213,58 +197,21 @@ pub struct SettingsPage {
     /// Whether the login item is registered, read from the OS; `None`
     /// where this platform has none.
     autostart: Option<bool>,
-    /// The language picker, made on the first render, which has the window.
-    language: Option<Entity<SelectState<Vec<LanguageItem>>>>,
-    _language_picked: Option<Subscription>,
-    /// The color theme picker and the themes it lists, made like `language`.
-    color_theme: Option<Entity<SelectState<Vec<ThemeItem>>>>,
-    listed_themes: Vec<ThemeItem>,
-    /// [`Themes`] changed since the picker last listed it.
-    themes_changed: bool,
-    _color_theme_picked: Option<Subscription>,
+    language: Picker<Locale>,
+    color_theme: Picker<ThemeId>,
 }
 
-#[derive(Clone)]
-struct LanguageItem(Locale);
-
-impl SelectItem for LanguageItem {
-    type Value = Locale;
-
-    fn title(&self) -> SharedString {
-        self.0.native_name().into()
-    }
-
-    fn value(&self) -> &Locale {
-        &self.0
-    }
-}
-
-#[derive(Clone, PartialEq)]
-struct ThemeItem {
-    id: ThemeId,
-    name: SharedString,
-}
-
-impl SelectItem for ThemeItem {
-    type Value = ThemeId;
-
-    fn title(&self) -> SharedString {
-        self.name.clone()
-    }
-
-    fn value(&self) -> &ThemeId {
-        &self.id
-    }
-}
-
-fn theme_items(cx: &App) -> Vec<ThemeItem> {
+fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
     Themes::global(cx)
         .all()
-        .map(|theme| ThemeItem {
-            id: theme.id.clone(),
-            name: theme.name.clone(),
-        })
+        .map(|theme| Choice::new(theme.name.clone(), theme.id.clone()))
         .collect()
+}
+
+/// The theme in use, which isn't the chosen one when that is missing here.
+fn shown_theme(cx: &App) -> ThemeId {
+    let chosen = &Prefs::global(cx).color_theme;
+    Themes::global(cx).resolve(chosen).id.clone()
 }
 
 /// Puts a fresh scan of the user's themes in place and shows the chosen
@@ -276,28 +223,48 @@ fn rescanned(themes: Themes, cx: &mut App) {
 }
 
 impl SettingsPage {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Settings sync can change keys behind the page's back.
         events::listen_bursts(&["configChanged"], cx, |this, cx| this.reload(false, cx));
-        // The UI scale changes from the zoom shortcuts too.
-        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Themes>(|this, cx| {
-            this.themes_changed = true;
+        // Settings sync and the zoom shortcuts change these too.
+        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            let locale = Prefs::global(cx).locale;
+            this.language.select(&locale, window, cx);
+            this.color_theme.select(&shown_theme(cx), window, cx);
             cx.notify();
         })
         .detach();
+        cx.observe_global_in::<Themes>(window, |this, window, cx| {
+            this.color_theme
+                .offer(listed_themes(cx), &shown_theme(cx), window, cx);
+            cx.notify();
+        })
+        .detach();
+        let locale = Prefs::global(cx).locale;
+        let language = Picker::new(
+            Locale::ALL
+                .map(|locale| Choice::new(locale.native_name(), locale))
+                .to_vec(),
+            &locale,
+            Prefs::set_locale,
+            window,
+            cx,
+        );
+        let color_theme = Picker::new(
+            listed_themes(cx),
+            &shown_theme(cx),
+            Prefs::set_color_theme,
+            window,
+            cx,
+        );
         let mut page = Self {
             settings: Loadable::Idle,
             reads: 0,
             running: Vec::new(),
             waiting: Vec::new(),
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
-            language: None,
-            _language_picked: None,
-            color_theme: None,
-            listed_themes: Vec::new(),
-            themes_changed: false,
-            _color_theme_picked: None,
+            language,
+            color_theme,
         };
         page.reload(true, cx);
         page
@@ -465,242 +432,131 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn render_autostart(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .my_4()
-            .items_center()
-            .font_weight(FontWeight::BOLD)
-            .child(
-                theme::setting_switch("launchAtLogin", on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx))),
-            )
-            .child(div().flex_1().min_w_0().ml_4().child(t("launchAtLogin")))
-    }
-
-    fn language_select(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<LanguageItem>>> {
-        let current = Prefs::global(cx).locale;
-        if let Some(select) = self.language.clone() {
-            // Kept in step with a language set elsewhere.
-            if select.read(cx).selected_value() != Some(&current) {
-                select.update(cx, |select, cx| {
-                    select.set_selected_value(&current, window, cx)
-                });
-            }
-            return select;
-        }
-        let row = Locale::ALL.iter().position(|each| *each == current);
-        let select = cx.new(|cx| {
-            SelectState::new(
-                Locale::ALL.map(LanguageItem).to_vec(),
-                row.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
-        self._language_picked = Some(cx.subscribe(
-            &select,
-            |_, _, event: &SelectEvent<Vec<LanguageItem>>, cx| {
-                if let SelectEvent::Confirm(Some(locale)) = event {
-                    Prefs::set_locale(*locale, cx);
-                }
-            },
-        ));
-        self.language = Some(select.clone());
-        select
-    }
-
-    fn color_theme_select(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<ThemeItem>>> {
-        let current = Themes::global(cx)
-            .resolve(&Prefs::global(cx).color_theme)
-            .id
-            .clone();
-        if let Some(select) = self.color_theme.clone() {
-            // A rescan changes the list, settings sync the choice.
-            let relisted = std::mem::take(&mut self.themes_changed)
-                .then(|| theme_items(cx))
-                .filter(|items| *items != self.listed_themes);
-            if let Some(items) = &relisted {
-                self.listed_themes = items.clone();
-            }
-            select.update(cx, |select, cx| {
-                if let Some(items) = relisted {
-                    select.set_items(items, window, cx);
-                }
-                if select.selected_value() != Some(&current) {
-                    select.set_selected_value(&current, window, cx);
-                }
-            });
-            return select;
-        }
-        let items = theme_items(cx);
-        let row = items.iter().position(|item| item.id == current);
-        let select = cx.new(|cx| {
-            SelectState::new(
-                items.clone(),
-                row.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
-        self._color_theme_picked = Some(cx.subscribe(
-            &select,
-            |_, _, event: &SelectEvent<Vec<ThemeItem>>, cx| {
-                if let SelectEvent::Confirm(Some(id)) = event {
-                    Prefs::set_color_theme(id.clone(), cx);
-                }
-            },
-        ));
-        self.color_theme = Some(select.clone());
-        self.listed_themes = items;
-        select
-    }
-
-    /// The color theme picker, the language picker's twin, with the button
-    /// to the user's themes beside it and their broken files under it.
-    fn render_color_theme(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let select = self.color_theme_select(window, cx);
+    /// The color theme picker, with the button to the user's themes beside it
+    /// and their broken files under it.
+    fn render_color_theme(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let broken: Vec<_> = Themes::global(cx)
             .broken
             .iter()
             .map(|broken| {
-                theme::warning_note(t_with(
+                widgets::warning_note(t_with(
                     "brokenColorTheme",
                     &[("file", &broken.file), ("error", &broken.error)],
                 ))
             })
             .collect();
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("colorTheme"))
+        let picker = h_flex()
+            .gap_4()
+            .flex_wrap()
+            .child(self.color_theme.field())
             .child(
-                h_flex()
-                    .my_4()
-                    .gap_4()
-                    .flex_wrap()
-                    .items_center()
-                    .child(
-                        div().w_full().max_w(rems(20.)).child(
-                            Select::new(&select)
-                                .appearance(false)
-                                .h_10()
-                                .rounded_full()
-                                .bg(theme::palette().control),
-                        ),
-                    )
-                    .child(
-                        theme::pill_button(
-                            "open-themes-folder",
-                            Tone::Control,
-                            t("openThemesFolder"),
-                            Some(MdIcon::Folder),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.open_themes_folder(cx))),
-                    ),
-            )
-            .when(!broken.is_empty(), |this| {
-                this.child(v_flex().gap_2().max_w(rems(40.)).children(broken))
-            })
+                widgets::pill_button(
+                    "open-themes-folder",
+                    Tone::Control,
+                    t("openThemesFolder"),
+                    Some(MdIcon::Folder),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_themes_folder(cx))),
+            );
+        setting(t("colorTheme"), picker).when(!broken.is_empty(), |this| {
+            this.child(v_flex().gap_2().max_w(rems(40.)).children(broken))
+        })
     }
 
-    /// The language picker, as the desktop app's: a bold label over a
-    /// `max-w-xs` select.
-    fn render_language(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let select = self.language_select(window, cx);
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("language"))
-            .child(
-                div().my_4().w_full().max_w(rems(20.)).child(
-                    Select::new(&select)
-                        .appearance(false)
-                        .h_10()
-                        .rounded_full()
-                        .bg(theme::palette().control),
-                ),
-            )
-    }
-
-    /// The UI scale: a bold label over minus, the percent and plus.
+    /// The UI scale: minus, the percent and plus.
     fn render_ui_scale(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = i64::from(Prefs::global(cx).ui_scale);
         let step = i64::from(prefs::UI_SCALE_STEP);
-        v_flex()
-            .my_4()
-            .font_weight(FontWeight::BOLD)
-            .child(t("uiScale"))
+        let buttons = h_flex()
+            .flex_wrap()
+            .gap_2()
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .my_4()
-                    .gap_2()
-                    .child(
-                        theme::icon_button("ui-scale-down", Tone::Control, MdIcon::Remove, cx)
-                            .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
-                    )
-                    .child(
-                        div()
-                            .w_20()
-                            .px_4()
-                            .py_2()
-                            .bg(theme::palette().surface)
-                            .rounded(theme::radius_card())
-                            .text_center()
-                            .child(format!("{scale}%")),
-                    )
-                    .child(
-                        theme::icon_button("ui-scale-up", Tone::Control, MdIcon::Add, cx)
-                            .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
-                    ),
+                widgets::round_button(
+                    "ui-scale-down",
+                    Tone::Control,
+                    MdIcon::Remove,
+                    Round::Step,
+                    cx,
+                )
+                .on_click(move |_, _, cx| Prefs::set_ui_scale(scale - step, cx)),
             )
+            .child(
+                div()
+                    .w_20()
+                    .px_4()
+                    .py_2()
+                    .bg(theme::palette().surface)
+                    .rounded(theme::radius_card())
+                    .text_center()
+                    .child(format!("{scale}%")),
+            )
+            .child(
+                widgets::round_button("ui-scale-up", Tone::Control, MdIcon::Add, Round::Step, cx)
+                    .on_click(move |_, _, cx| Prefs::set_ui_scale(scale + step, cx)),
+            );
+        setting(t("uiScale"), buttons)
     }
 
-    fn render_toggle(&self, toggle: Toggle, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .my_4()
-            .items_center()
-            .font_weight(FontWeight::BOLD)
+    /// `toggle`'s switch, then whatever else belongs to it.
+    fn render_toggle(
+        &self,
+        toggle: Toggle,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> impl IntoIterator<Item = AnyElement> + use<> {
+        let on = settings.get(toggle);
+        let switch = widgets::setting_switch(toggle.key(), on)
+            .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
+        let more = match toggle {
+            Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
+            Toggle::PrismLauncher if on => {
+                Some(self.render_prism_folder(settings, cx).into_any_element())
+            }
+            Toggle::ExperimentalFeatures => self.autostart.map(|on| {
+                let switch = widgets::setting_switch("launchAtLogin", on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!on, cx)));
+                switch_row(switch, t("launchAtLogin")).into_any_element()
+            }),
+            _ => None,
+        };
+        std::iter::once(switch_row(switch, toggle.label()).into_any_element()).chain(more)
+    }
+
+    /// What the user can do about their usage data.
+    fn render_usage(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .items_start()
             .child(
-                theme::setting_switch(toggle.key(), on).on_click(
-                    cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)),
+                link_button("collect-data", Tone::Neutral, t("collectData")).on_click(
+                    cx.listener(|this, _, _, cx| this.run(Op::Set(Toggle::CollectData, true), cx)),
                 ),
             )
-            .child(div().flex_1().min_w_0().ml_4().child(toggle.label()))
+            .child(
+                link_button(
+                    "public-usage",
+                    Tone::Neutral,
+                    t_with("viewPublicUsage", &[("productName", &t("productName"))]),
+                )
+                .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL)),
+            )
+            .child(
+                link_button("own-usage", Tone::Neutral, t("viewYourUsageData"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_own_usage(cx))),
+            )
+            .child(
+                link_button("delete-usage", Tone::Destructive, t("deleteYourUsageData")).on_click(
+                    cx.listener(|this, _, _, cx| this.run(Op::Set(Toggle::CollectData, false), cx)),
+                ),
+            )
     }
 
     fn render_settings(
-        &mut self,
+        &self,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let toggle = |this: &Self, toggle: Toggle, cx: &mut Context<Self>| {
-            this.render_toggle(toggle, settings.get(toggle), cx)
-                .into_any_element()
-        };
-        let link_button = |id: &'static str, tone, label: SharedString, _cx: &mut Context<Self>| {
-            theme::block_button(id, tone, label, None)
-                .w_auto()
-                .max_w_full()
-                .min_h_10()
-                .px_4()
-                .my_2()
-        };
         v_flex()
             .child(panel(t_with(
                 "currentVersion",
@@ -710,9 +566,9 @@ impl SettingsPage {
                     ("runtimeVersion", RUNTIME.1),
                 ],
             )))
-            .children(update_channel(window, cx))
-            .child(self.render_language(window, cx))
-            .child(self.render_color_theme(window, cx))
+            .children(update_channel(window, cx).map(|field| setting(t("updateChannel"), field)))
+            .child(setting(t("language"), self.language.field()))
+            .child(self.render_color_theme(cx))
             .child(self.render_ui_scale(cx))
             .child(
                 panel(settings.mc_folder.clone()).mt_4().child(
@@ -721,7 +577,7 @@ impl SettingsPage {
                         .flex_wrap()
                         .gap_4()
                         .child(
-                            theme::block_button(
+                            widgets::block_button(
                                 "reset-mc-folder",
                                 Tone::Control,
                                 t("resetMinecraftFolder"),
@@ -738,7 +594,7 @@ impl SettingsPage {
                             ),
                         )
                         .child(
-                            theme::block_button(
+                            widgets::block_button(
                                 "override-mc-folder",
                                 Tone::Control,
                                 t("overrideMinecraftFolder"),
@@ -758,71 +614,20 @@ impl SettingsPage {
                         ),
                 ),
             )
-            .child(toggle(self, Toggle::CollectData, cx))
-            .child(
-                v_flex()
-                    .items_start()
-                    .child(
-                        link_button("collect-data", Tone::Neutral, t("collectData"), cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.run(Op::Set(Toggle::CollectData, true), cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        link_button(
-                            "public-usage",
-                            Tone::Neutral,
-                            t_with("viewPublicUsage", &[("productName", &t("productName"))]),
-                            cx,
-                        )
-                        .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL)),
-                    )
-                    .child(
-                        link_button("own-usage", Tone::Neutral, t("viewYourUsageData"), cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_own_usage(cx))),
-                    )
-                    .child(
-                        link_button(
-                            "delete-usage",
-                            Tone::Destructive,
-                            t("deleteYourUsageData"),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.run(Op::Set(Toggle::CollectData, false), cx)
-                        })),
-                    ),
-            )
             .children(
-                [
-                    Toggle::ClipIcons,
-                    Toggle::CurseForge,
-                    Toggle::Modrinth,
-                    Toggle::NativeDecorations,
-                    Toggle::AutoQuadrantSync,
-                    Toggle::ModpackUpdateNotifications,
-                    Toggle::SyncSettings,
-                    Toggle::ShowUnupgradeableMods,
-                    Toggle::PrismLauncher,
-                ]
-                .map(|each| toggle(self, each, cx)),
+                Toggle::ALL
+                    .into_iter()
+                    .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
-            .when(settings.get(Toggle::PrismLauncher), |this| {
-                this.child(self.render_prism_folder(settings, cx))
-            })
-            .child(toggle(self, Toggle::ExperimentalFeatures, cx))
-            .children(self.autostart.map(|on| self.render_autostart(on, cx)))
-            .child(toggle(self, Toggle::DevMode, cx))
             .child(
                 v_flex()
                     .items_start()
                     .child(
-                        link_button("terms", Tone::Neutral, t("termsOfService"), cx)
+                        link_button("terms", Tone::Neutral, t("termsOfService"))
                             .on_click(|_, _, cx| cx.open_url(TERMS_URL)),
                     )
                     .child(
-                        link_button("privacy", Tone::Neutral, t("privacyPolicy"), cx)
+                        link_button("privacy", Tone::Neutral, t("privacyPolicy"))
                             .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
                     ),
             )
@@ -863,7 +668,7 @@ impl SettingsPage {
                     ),
             )
             .child(
-                theme::pill_button(
+                widgets::pill_button(
                     "choose-prism-folder",
                     Tone::Control,
                     t("choosePrismLauncherFolder"),
@@ -880,7 +685,7 @@ impl SettingsPage {
                 })),
             )
             .child(
-                theme::pill_button(
+                widgets::pill_button(
                     "reset-prism-folder",
                     Tone::Control,
                     t("resetPrismLauncherFolder"),
@@ -894,14 +699,41 @@ impl SettingsPage {
 }
 
 /// The self-updater's channel picker, while it runs.
-fn update_channel(window: &mut Window, cx: &mut App) -> Option<gpui::AnyElement> {
+fn update_channel(window: &mut Window, cx: &mut App) -> Option<Div> {
     #[cfg(feature = "updater")]
-    return crate::updater::channel_setting(window, cx);
+    return crate::updater::channel_field(window, cx);
     #[cfg(not(feature = "updater"))]
     {
         let _ = (window, cx);
         None
     }
+}
+
+/// A setting that isn't a switch: its bold label over its `field`.
+fn setting(label: SharedString, field: Div) -> Div {
+    v_flex()
+        .my_4()
+        .font_weight(FontWeight::BOLD)
+        .child(label)
+        .child(field.my_4())
+}
+
+/// A setting's `switch` with its bold label.
+fn switch_row(switch: impl IntoElement, label: SharedString) -> impl IntoElement {
+    h_flex()
+        .my_4()
+        .font_weight(FontWeight::BOLD)
+        .child(switch)
+        .child(div().flex_1().min_w_0().ml_4().child(label))
+}
+
+fn link_button(id: &'static str, tone: Tone, label: SharedString) -> Stateful<Div> {
+    widgets::block_button(id, tone, label, None)
+        .w_auto()
+        .max_w_full()
+        .min_h_10()
+        .px_4()
+        .my_2()
 }
 
 /// A `bg-slate-800` panel around a `bg-slate-700` line of text.
@@ -931,7 +763,7 @@ impl Render for SettingsPage {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_8()
                 .justify_center()
-                .child(theme::circular_progress("progress"))
+                .child(widgets::circular_progress("progress"))
                 .into_any_element(),
             Loadable::Failed(error) => h_flex()
                 .p_8()
@@ -975,6 +807,7 @@ impl Render for SettingsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Entity;
     use quadrant_host::QuadrantHostOptions;
 
     #[test]
@@ -1018,12 +851,33 @@ mod tests {
         }
     }
 
+    /// As after `quadrantmc settings unset`. The host then neither sends usage
+    /// data nor syncs nor asks a provider, so those switches mustn't be on.
+    #[test]
+    fn an_unset_switch_shows_what_the_host_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = sandbox_host(temp.path());
+        for toggle in Toggle::ALL {
+            config::unset(&host, toggle.key()).unwrap();
+        }
+        let settings = Settings::read(&host).unwrap();
+        let on = Toggle::ALL.into_iter().filter(|each| settings.get(*each));
+        assert_eq!(
+            on.collect::<Vec<_>>(),
+            [
+                Toggle::ClipIcons,
+                Toggle::ModpackUpdateNotifications,
+                Toggle::PrismLauncher
+            ]
+        );
+    }
+
     /// An open page that has read the settings.
     fn open(
         dir: &std::path::Path,
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<SettingsPage>, gpui::VisualTestContext) {
-        let (page, mut cx) = crate::test_app::open(dir, cx, |_, cx| SettingsPage::new(cx));
+        let (page, mut cx) = crate::test_app::open(dir, cx, SettingsPage::new);
         crate::test_app::wait_for(&mut cx, "the settings", |cx| {
             page.read_with(cx, |page, _| matches!(page.settings, Loadable::Ready(_)))
         });
@@ -1080,6 +934,50 @@ mod tests {
         });
         wait_until_saved(&page, dir.path(), &[("devMode", false.into())], &mut cx);
         assert!(page.read_with(&cx, |page, _| !shown(page, Toggle::DevMode)));
+    }
+
+    #[gpui::test]
+    fn the_pickers_follow_a_choice_made_elsewhere(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| {
+                let theme = page.color_theme.selected(cx).cloned();
+                (page.language.selected(cx).copied(), theme)
+            })
+        };
+        let quadrant = ThemeId::default();
+        assert_eq!(
+            shown(&mut cx),
+            (Some(Locale::English), Some(quadrant.clone()))
+        );
+
+        let mine = ThemeId::new("custom:mine");
+        let prefs = Prefs {
+            locale: Locale::Turkish,
+            color_theme: mine.clone(),
+            ..Prefs::default()
+        };
+        // Not `apply`, which would change the language of every test.
+        cx.update(|_, cx| cx.set_global(prefs));
+        let turkish = Some(Locale::Turkish);
+        assert_eq!(
+            shown(&mut cx),
+            (turkish, Some(quadrant)),
+            "there is no such theme yet"
+        );
+
+        let themes = dir.path().join("data/themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(
+            themes.join("mine.json"),
+            color_theme::to_json("Mine", &theme::QUADRANT),
+        )
+        .unwrap();
+        page.update(&mut cx, |page, cx| page.revalidate(cx));
+        crate::test_app::wait_for(&mut cx, "the new theme", |cx| {
+            shown(cx) == (turkish, Some(mine.clone()))
+        });
     }
 
     #[test]

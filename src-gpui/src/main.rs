@@ -10,6 +10,7 @@ mod config;
 mod console;
 mod crash;
 mod deep_link;
+mod dialog;
 mod events;
 #[cfg(target_os = "linux")]
 mod hideable;
@@ -39,6 +40,7 @@ mod tray;
 #[cfg(feature = "updater")]
 mod updater;
 mod web;
+mod widgets;
 
 use std::{
     ffi::{OsStr, OsString},
