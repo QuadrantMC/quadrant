@@ -12,6 +12,7 @@ use std::{
 #[cfg(test)]
 mod account_tests;
 pub mod app_paths;
+pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
 pub mod updates;

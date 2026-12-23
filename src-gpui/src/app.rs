@@ -11,18 +11,19 @@ use gpui::{
     size,
 };
 use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
-use quadrant_core::links::{Link, SignInLink};
+use quadrant_core::links::Link;
 use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
     deep_link,
-    i18n::{describe, t},
-    motion, notifications, oauth,
+    i18n::t,
+    motion, notifications,
     pages::Page,
     prefs::{self, Prefs},
     route::{History, Route},
+    sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
     theme::{self, Tone},
     tray,
@@ -242,19 +243,20 @@ impl QuadrantApp {
                         page.update(cx, |page, cx| page.import_share(code, cx));
                     }
                 }
-                Link::SignIn(SignInLink {
-                    state,
-                    code,
-                    redirect_uri,
-                }) => {
-                    let task = Backend::global(cx).run(cx, move |host| {
-                        oauth::finish_redirect(host, state, code, redirect_uri)
+                Link::SignIn(link) => {
+                    let task = Backend::global(cx).run(cx, |host| async move {
+                        Ok(host.finish_sign_in(link).await)
                     });
                     cx.spawn(async move |_, cx| {
-                        if let Err(error) = task.await {
-                            cx.update(|cx| {
-                                snackbar::show(cx, SnackbarKind::Error, describe(error))
-                            });
+                        let Err(error) = task.await.unwrap_or_else(|error| Err(error.into()))
+                        else {
+                            return;
+                        };
+                        match sign_in::describe(error) {
+                            Some(reason) => {
+                                cx.update(|cx| snackbar::show(cx, SnackbarKind::Error, reason))
+                            }
+                            None => log::warn!("Ignored a link that answers no sign-in here"),
                         }
                     })
                     .detach();

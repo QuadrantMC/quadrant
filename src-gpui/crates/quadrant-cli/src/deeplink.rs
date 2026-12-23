@@ -4,7 +4,7 @@
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quadrant_core::{
-    links::{Link, ModLink, SignInLink},
+    links::{Link, ModLink},
     models::ModLoader,
 };
 
@@ -58,11 +58,7 @@ pub async fn open(link: OpenArgs, ctx: &Ctx) -> Result<Report> {
             .await
         }
         Link::SharedModpack(code) => modpack::import(ctx, &code, link.name, link.yes).await,
-        Link::SignIn(SignInLink {
-            state,
-            code,
-            redirect_uri,
-        }) => account::login_from_link(ctx, state, code, redirect_uri).await,
+        Link::SignIn(link) => account::login_from_link(ctx, link).await,
         Link::Unsupported => bail!("Quadrant can't open this kind of link"),
         Link::Foreign => bail!("not a Quadrant, CurseForge or Modrinth link"),
     }

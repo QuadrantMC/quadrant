@@ -18,8 +18,6 @@ chrono = { workspace = true }
 clap = { workspace = true }
 dirs = { workspace = true }
 futures = { workspace = true }
-getrandom = { workspace = true }
-hex = { workspace = true }
 open = { workspace = true }
 quadrant-core = { path = "../quadrant-core" }
 quadrant-host = { path = "../quadrant-host" }
