@@ -501,7 +501,7 @@ Important type:
 
 ### Apply a modpack to a Prism Launcher instance
 
-Exposed by `quadrant-host` as the `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`) commands. All four are behind `prismLauncher`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
+`QuadrantHost` has a method for each, with a Tauri command of the same name: `get_prism_instances`, `get_prism_sync_plans` (`name`), `apply_modpack_to_prism_instance` (`name`, `instanceId`) and `detach_prism_instance` (`instanceId`). All four are behind `prismLauncher`: the listings are empty while it is off and the two that act on an instance report `Forbidden`.
 
 1. check the `prismLauncher` config key
 2. `prism::find_data_dir` with the `prismLauncherFolder` override, then `prism::instances_dir`
@@ -517,7 +517,7 @@ Renaming or deleting a modpack maintains the links Quadrant made: `quadrant-host
 
 ### List, install into, copy between, and clear out content locations
 
-Exposed by `quadrant-host` as the `get_installed_content` (`includeFiles`, default true), `copy_content` (`fromLocation`, `toLocation`, `modType`, `fileNames`) and `delete_content` (`location`, `modType`, `fileNames`) commands. Passing `includeFiles: false` returns the locations with every section's `files` empty and reads no pack folder, which is what a caller that only needs ids and names should send. Opening a listed folder is a shell concern, so `content_folder(locationId, modType)` is host API only and the Tauri shell wraps it in `open_content_folder`.
+`QuadrantHost` has a method for each, with a Tauri command of the same name: `get_installed_content` (`includeFiles`, default true), `copy_content` (`fromLocation`, `toLocation`, `modType`, `fileNames`) and `delete_content` (`location`, `modType`, `fileNames`). Passing `includeFiles: false` returns the locations with every section's `files` empty and reads no pack folder, which is what a caller that only needs ids and names should send. Opening a listed folder is a shell concern, so `content_folder(locationId, modType)` is host API only and the Tauri shell wraps it in `open_content_folder`.
 
 1. `content::content_location`, or `content::content_location_header`, for the Minecraft folder
 2. `prism::list_instances`, then `prism::game_dir` and `content::prism_location_id` per instance

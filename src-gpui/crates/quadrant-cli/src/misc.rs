@@ -1,7 +1,5 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::Subcommand;
-use quadrant_host::QuadrantHost;
-use serde_json::Value;
 
 use crate::{
     Ctx,
@@ -108,31 +106,6 @@ pub async fn telemetry(command: TelemetryCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message("Telemetry removed."))
         }
     }
-}
-
-pub async fn invoke(
-    command: Option<String>,
-    payload: Option<String>,
-    list: bool,
-    ctx: &Ctx,
-) -> Result<Report> {
-    if list {
-        let commands = QuadrantHost::supported_commands();
-        return Report::new(&commands, |commands| commands.join("\n"));
-    }
-    let Some(command) = command else {
-        bail!("name a host command, or pass --list to see them");
-    };
-    let payload = match payload {
-        Some(raw) => serde_json::from_str(&raw)
-            .map_err(|error| anyhow::anyhow!("the payload is not valid JSON: {error}"))?,
-        None => Value::Null,
-    };
-    let result = ctx.host.invoke(&command, payload).await?;
-    Report::new(&result, |result| match result {
-        Value::Null => String::new(),
-        other => serde_json::to_string_pretty(other).unwrap_or_default(),
-    })
 }
 
 #[cfg(test)]

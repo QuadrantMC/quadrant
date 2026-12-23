@@ -109,16 +109,6 @@ enum Command {
     /// Inspect or send usage telemetry.
     #[command(subcommand)]
     Telemetry(misc::TelemetryCommand),
-    /// Call a host command directly with a JSON payload.
-    Invoke {
-        /// Host command name, as listed by --list.
-        command: Option<String>,
-        /// JSON payload with camelCase fields.
-        payload: Option<String>,
-        /// List the host commands.
-        #[arg(long, conflicts_with = "command")]
-        list: bool,
-    },
 }
 
 /// What every command handler gets: the host and where its output goes.
@@ -214,11 +204,6 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Versions => misc::versions(ctx).await,
         Command::News => misc::news(ctx).await,
         Command::Telemetry(command) => misc::telemetry(command, ctx).await,
-        Command::Invoke {
-            command,
-            payload,
-            list,
-        } => misc::invoke(command, payload, list, ctx).await,
     }
 }
 

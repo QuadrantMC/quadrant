@@ -169,17 +169,28 @@ quadrantmc open LINK [--modpack NAME] [--version V] [--loader L] [--name NAME] [
 quadrantmc versions
 quadrantmc news
 quadrantmc telemetry info | send | remove
-quadrantmc invoke --list
-quadrantmc invoke COMMAND [JSON]
 ```
 
 `open` takes the links the app registers for: `curseforge://install?addonId=…`, `modrinth://mod/<id>` (also `resourcepack`, `shader`, and wrapped `modrinth://https://modrinth.com/mod/<id>` links), `quadrantnext://modrinth|curseforge|modpack|login…`, and `https://usequadrant.dev/modpack/<code>`. Mod links install like `mod install`, modpack links import like `modpack import`, and login links finish a sign-in started by `account login`.
 
-`invoke` calls a host command directly with a camelCase JSON payload, for anything the other commands don't cover:
+### Instead of `invoke`
 
-```sh
-quadrantmc invoke get_config_value '{"key":"mcFolder"}'
-```
+Versions up to 27.1.0-preview.8 also had `quadrantmc invoke COMMAND [JSON]`, which called a host command by its internal name. It is gone. Scripts that used it call the command for the job and add `--json` to read the result. The ones whose names differ most:
+
+| `invoke` | Now |
+|---|---|
+| `get_config_value`, `set_config_value`, `remove_config_value` | `settings get`, `settings set`, `settings unset` |
+| `get_minecraft_folder`, `get_modpacks_folder` | `settings mc-folder`, `modpack folder` |
+| `frontend_apply_modpack` | `modpack apply` |
+| `check_mod_updates` | `modpack updates` |
+| `install_modpack` | `modpack import`, or `sync pull` for a synced modpack |
+| `get_installed_content` | `content list` |
+| `get_prism_instances`, `get_prism_sync_plans` | `prism list`, `prism plan` |
+| `get_mod_uploads`, `list_unknown_mods`, `upload_unknown_mod`, `delete_mod_upload` | `uploads list`, `uploads unknown`, `uploads add`, `uploads delete` |
+| `get_synced_modpacks`, `sync_modpack` | `sync list`, `sync push` |
+| `share_modpack`, `get_quadrant_share_modpack` | `modpack share`, `modpack import` |
+| `answer_invite` | `notifications accept`, `notifications decline` |
+| `get_quadrant_settings`, `submit_quadrant_settings` | `settings pull`, `settings push` |
 
 ## Examples
 
