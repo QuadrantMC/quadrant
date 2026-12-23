@@ -80,6 +80,7 @@ impl Session {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.account = Loadable::Loading;
         self.check(cx);
+        cx.notify();
     }
 
     /// Asks again while the account shown stays on screen.
@@ -87,6 +88,7 @@ impl Session {
         if self.checking.ask() {
             self.account.reload();
             self.check(cx);
+            cx.notify();
         }
     }
 
@@ -104,7 +106,6 @@ impl Session {
                 }
             });
         }));
-        cx.notify();
     }
 
     fn show(&mut self, found: anyhow::Result<Option<AccountInfo>>, cx: &mut Context<Self>) {
@@ -116,7 +117,14 @@ impl Session {
                 let _ = this.update(cx, |this, cx| this.check(cx));
             });
         }
-        self.account = Loadable::from_result(found);
+        let found = Loadable::from_result(found);
+        if let (Loadable::Failed(shown), Loadable::Failed(error)) = (&self.account, &found)
+            && shown == error
+        {
+            // The pages load their own data again whenever they hear of a change.
+            return;
+        }
+        self.account = found;
         self.match_workers(cx);
         cx.notify();
     }
@@ -207,22 +215,27 @@ mod tests {
             Loadable::Failed(_)
         )));
 
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _counting = cx.update(|_, cx| {
+            let told = told.clone();
+            cx.observe(&session, move |_, _| told.set(told.get() + 1))
+        });
+        session.update(&mut cx, |session, cx| session.preview_failed(cx));
+        cx.run_until_parked();
+        assert_eq!(told.get(), 0, "the pages heard about the same failure");
+
         cx.executor().advance_clock(RETRY_AFTER);
         // Without a token the check finds nobody signed in.
-        crate::test_app::wait_for(&mut cx, "the second check", |cx| {
+        crate::test_app::wait_for(&mut cx, "the next check", |cx| {
             session.read_with(cx, |session, _| {
                 matches!(session.account, Loadable::Ready(None))
             })
         });
+        assert_eq!(told.get(), 1, "the pages heard about the check itself");
 
-        let checks = std::rc::Rc::new(std::cell::Cell::new(0));
-        let _counting = cx.update(|_, cx| {
-            let checks = checks.clone();
-            cx.observe(&session, move |_, _| checks.set(checks.get() + 1))
-        });
         cx.executor().advance_clock(RETRY_AFTER * 3);
         cx.run_until_parked();
-        assert_eq!(checks.get(), 0, "a signed-out account was polled");
+        assert_eq!(told.get(), 1, "a signed-out account was polled");
     }
 
     #[test]
