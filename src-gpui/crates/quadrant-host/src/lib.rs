@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    convert::Infallible,
+    fmt, fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, Once, PoisonError,
@@ -1350,7 +1351,7 @@ impl QuadrantHost {
 
     /// Works for whoever is signed in. That can also change without a call
     /// here, when the refresh token is refused or another Quadrant process
-    /// signs in or out. One task runs all three loops, so ending it leaves none
+    /// signs in or out. Whichever loop notices first ends the session. One task runs all three loops, so ending it leaves none
     /// of them behind.
     async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
         loop {
@@ -1358,7 +1359,7 @@ impl QuadrantHost {
                 tokio::time::sleep(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS)).await;
             }
             tokio::select! {
-                () = self.notification_worker_loop(notifications) => {}
+                _ = self.notification_worker_loop(notifications) => {}
                 () = self.settings_sync_loop() => {}
                 () = self.token_refresh_loop() => {}
             }
@@ -1369,24 +1370,26 @@ impl QuadrantHost {
         }
     }
 
-    async fn notification_worker_loop(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
+    async fn notification_worker_loop(
+        &self,
+        notifications: &AsyncMutex<NotificationRuntimeState>,
+    ) -> std::result::Result<Infallible, AnotherAccount> {
         let mut reconnect_attempt = 0;
         loop {
-            if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::error!("Notification bootstrap failed: {error:#}");
-            }
+            let bootstrapped = self.bootstrap_notifications(notifications).await;
+            log_unless_another_account("Notification bootstrap failed", bootstrapped)?;
 
             let mut connected_for = None;
-            if let Err(error) = self
+            let socket = self
                 .run_notification_socket(notifications, &mut connected_for)
-                .await
-            {
-                log::warn!("Notification socket cycle ended: {error:#}");
-            }
+                .await;
+            log_unless_another_account("Notification socket cycle ended", socket)?;
 
-            if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::warn!("Notification catch-up failed after socket cycle: {error:#}");
-            }
+            let caught_up = self.bootstrap_notifications(notifications).await;
+            log_unless_another_account(
+                "Notification catch-up failed after socket cycle",
+                caught_up,
+            )?;
 
             reconnect_attempt = next_reconnect_attempt(reconnect_attempt, connected_for);
             tokio::time::sleep(reconnect_delay(reconnect_attempt)).await;
@@ -1467,7 +1470,7 @@ impl QuadrantHost {
 
         let merge_outcome = {
             let mut seen = seen.lock().await;
-            let merge_outcome = merge_notifications_and_collect_updates(&mut seen, notifications);
+            let merge_outcome = merge_notifications_and_collect_updates(&mut seen, notifications)?;
             if seen.cursor != next_cursor {
                 seen.cursor = next_cursor.clone();
             }
@@ -1560,7 +1563,7 @@ impl QuadrantHost {
             } => {
                 let notifications_to_emit = {
                     let mut seen = seen.lock().await;
-                    let outcome = seen.upsert(notification.clone());
+                    let outcome = seen.upsert(notification.clone())?;
                     outcome.changed.then(|| seen.notifications_for_ui())
                 };
 
@@ -1819,6 +1822,35 @@ struct UpsertOutcome {
     changed: bool,
 }
 
+/// A notification is for another account than those before it. The requests of
+/// a session use whichever tokens are stored, and another Quadrant process can
+/// replace them at any time.
+#[derive(Debug)]
+struct AnotherAccount;
+
+impl fmt::Display for AnotherAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the notifications are another account's")
+    }
+}
+
+impl std::error::Error for AnotherAccount {}
+
+/// The next step makes up for a failed one, except for [`AnotherAccount`].
+fn log_unless_another_account(
+    failure: &str,
+    result: Result<()>,
+) -> std::result::Result<(), AnotherAccount> {
+    match result.map_err(anyhow::Error::downcast) {
+        Ok(()) => Ok(()),
+        Err(Ok(another_account)) => Err(another_account),
+        Err(Err(error)) => {
+            log::warn!("{failure}: {error:#}");
+            Ok(())
+        }
+    }
+}
+
 struct MergeNotificationsOutcome {
     notifications_for_ui: Option<Vec<Notification>>,
     modpack_sync_notifications: Vec<Notification>,
@@ -1826,11 +1858,18 @@ struct MergeNotificationsOutcome {
 }
 
 impl NotificationRuntimeState {
-    fn upsert(&mut self, notification: Notification) -> UpsertOutcome {
+    fn upsert(
+        &mut self,
+        notification: Notification,
+    ) -> std::result::Result<UpsertOutcome, AnotherAccount> {
+        let known = self.by_key.values().next();
+        if known.is_some_and(|known| known.user_id != notification.user_id) {
+            return Err(AnotherAccount);
+        }
         self.advance_cursor(&notification);
         let identity_key = notification_identity_key(&notification);
-        match self.by_key.get(&identity_key) {
-            Some(existing) if existing == &notification => UpsertOutcome { changed: false },
+        let changed = match self.by_key.get(&identity_key) {
+            Some(existing) if existing == &notification => false,
             Some(_) => {
                 if let Some(previous) = self
                     .by_key
@@ -1841,7 +1880,7 @@ impl NotificationRuntimeState {
                 }
                 self.key_by_notification_id
                     .insert(notification.notification_id.clone(), identity_key);
-                UpsertOutcome { changed: true }
+                true
             }
             None => {
                 self.by_key
@@ -1851,9 +1890,10 @@ impl NotificationRuntimeState {
                 if self.by_key.len() > NOTIFICATION_HISTORY_LIMIT {
                     self.forget_oldest();
                 }
-                UpsertOutcome { changed: true }
+                true
             }
-        }
+        };
+        Ok(UpsertOutcome { changed })
     }
 
     /// Keeps a long session from growing the list without bound: the server
@@ -1949,7 +1989,7 @@ impl NotificationRuntimeState {
 fn merge_notifications_and_collect_updates(
     runtime: &mut NotificationRuntimeState,
     mut notifications: Vec<Notification>,
-) -> MergeNotificationsOutcome {
+) -> std::result::Result<MergeNotificationsOutcome, AnotherAccount> {
     notifications.sort_by(|left, right| {
         left.created_at_unix
             .cmp(&right.created_at_unix)
@@ -1964,7 +2004,7 @@ fn merge_notifications_and_collect_updates(
     for notification in notifications {
         let should_queue_modpack_sync =
             runtime.should_process_modpack_sync_notification(&notification);
-        let outcome = runtime.upsert(notification.clone());
+        let outcome = runtime.upsert(notification.clone())?;
         changed |= outcome.changed;
 
         // Gating on `changed` keeps a re-bootstrap of the same history from
@@ -1990,14 +2030,14 @@ fn merge_notifications_and_collect_updates(
         }
     }
 
-    MergeNotificationsOutcome {
+    Ok(MergeNotificationsOutcome {
         notifications_for_ui: changed.then(|| runtime.notifications_for_ui()),
         modpack_sync_notifications: modpack_sync_order
             .into_iter()
             .filter_map(|identity_key| latest_modpack_sync_by_key.remove(&identity_key))
             .collect(),
         membership_modpack_ids,
-    }
+    })
 }
 
 /// After `failures` refreshes in a row failed, how many checks to let pass
@@ -2317,11 +2357,13 @@ mod tests {
                 &mut state,
                 vec![notification("n1", 1, false), notification("n2", 2, false)]
             )
+            .unwrap()
             .notifications_for_ui
             .is_some()
         );
         assert!(
             merge_notifications_and_collect_updates(&mut state, vec![notification("n1", 1, false)])
+                .unwrap()
                 .notifications_for_ui
                 .is_none()
         );
@@ -2347,7 +2389,8 @@ mod tests {
                 .rev()
                 .map(|index| notification(&format!("n{index:04}"), index as i64, false))
                 .collect(),
-        );
+        )
+        .unwrap();
 
         let notifications = state.notifications_for_ui();
         assert_eq!(notifications.len(), super::NOTIFICATION_HISTORY_LIMIT);
@@ -2380,13 +2423,15 @@ mod tests {
                 membership_notification("m2", 2, "pack-1"),
                 membership_notification("m3", 3, "pack-2"),
             ],
-        );
+        )
+        .unwrap();
         assert_eq!(outcome.membership_modpack_ids, ["pack-1", "pack-2"]);
 
         let replayed = merge_notifications_and_collect_updates(
             &mut state,
             vec![membership_notification("m1", 1, "pack-1")],
-        );
+        )
+        .unwrap();
         assert!(replayed.membership_modpack_ids.is_empty());
     }
 
