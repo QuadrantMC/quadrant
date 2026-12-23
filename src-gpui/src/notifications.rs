@@ -5,8 +5,6 @@
 //! The bell turns red while an account notification shown in the panel is
 //! unread, else blue while a news post is new.
 
-use std::collections::HashMap;
-
 use gpui::{
     Animation, AnimationExt as _, App, AppContext as _, Context, Entity, FontWeight, Global,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
@@ -28,6 +26,7 @@ use crate::{
     i18n::{describe, t, t_with},
     loadable::Loadable,
     motion,
+    ops::{self, InFlight, op_button},
     session::Session,
     snackbar::{self, Message, SnackbarKind},
     theme::{self, Tone},
@@ -336,13 +335,26 @@ enum Op {
 }
 
 impl Op {
-    fn target(&self) -> &str {
+    fn notification(&self) -> &str {
         match self {
             Op::Read { notification_id }
             | Op::Answer {
                 notification_id, ..
             } => notification_id,
         }
+    }
+}
+
+impl ops::Op for Op {
+    type Done = ();
+
+    fn waits_for(&self, running: &Self) -> bool {
+        self.notification() == running.notification()
+    }
+
+    /// An invite's two answers have a button each.
+    fn same(&self, running: &Self) -> bool {
+        self == running
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
@@ -356,6 +368,21 @@ impl Op {
                 host.answer_invite(modpack_id, notification_id, accept)
                     .await
             }
+        }
+    }
+
+    /// The panel shows a failure itself while it is open.
+    fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        let Err(error) = result else { return };
+        log::error!("Notification action failed: {error}");
+        let notifications = view(cx);
+        if notifications.read(cx).is_open() {
+            notifications.update(cx, |this, cx| {
+                this.error = Some(error.clone());
+                cx.notify();
+            });
+        } else {
+            snackbar::show(cx, SnackbarKind::Error, error.clone());
         }
     }
 }
@@ -377,8 +404,6 @@ pub struct Notifications {
     reading: Task<()>,
     error: Option<SharedString>,
     panel: Panel,
-    /// Ops in flight, by the notification they change.
-    running: HashMap<String, Op>,
     session: Entity<Session>,
 }
 
@@ -420,6 +445,7 @@ pub fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
 
 impl Notifications {
     fn new(cx: &mut Context<Self>) -> Self {
+        InFlight::<Op>::follow(cx);
         let session = Session::global(cx);
         cx.observe(&session, |this, session, cx| {
             // Account notifications are the signed-in account's alone.
@@ -448,7 +474,6 @@ impl Notifications {
             reading: Task::ready(()),
             error: None,
             panel: Panel::Closed,
-            running: HashMap::new(),
             session,
         };
         this.read_config(cx);
@@ -534,27 +559,10 @@ impl Notifications {
         self.show_updates
     }
 
-    fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        let target = op.target().to_string();
-        if self.running.contains_key(&target) {
-            return;
+    fn start(&mut self, op: Op, _: &mut Window, cx: &mut Context<Self>) {
+        if InFlight::start(op, cx) {
+            self.error = None;
         }
-        self.error = None;
-        self.running.insert(target.clone(), op.clone());
-        let task = Backend::global(cx).run(cx, move |host| op.perform(host));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.running.remove(&target);
-                if let Err(error) = result {
-                    log::error!("Notification action failed: {error:#}");
-                    this.error = Some(describe(error));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Shows fixed contents, for screenshots: no host is asked.
@@ -622,32 +630,21 @@ impl Notifications {
             .map(|notification| {
                 let id = notification.notification_id.clone();
                 let Shown { message, action } = shown(notification);
-                let running = self.running.get(&id);
                 let buttons = match action {
                     Action::None => None,
-                    Action::Read => Some(
-                        widgets::panel_button(
+                    Action::Read => {
+                        let button = widgets::panel_button(
                             SharedString::from(format!("notification-read-{id}")),
                             Tone::Positive,
                             t("read"),
                             MdIcon::MarkEmailRead,
                             cx,
-                        )
-                        .w_full()
-                        .loading(matches!(running, Some(Op::Read { .. })))
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            move |this, _, _, cx| {
-                                this.run(
-                                    Op::Read {
-                                        notification_id: id.clone(),
-                                    },
-                                    cx,
-                                )
-                            }
-                        }))
-                        .into_any_element(),
-                    ),
+                        );
+                        let read = Op::Read {
+                            notification_id: id,
+                        };
+                        Some(op_button(button.w_full(), read, Self::start, cx).into_any_element())
+                    }
                     Action::Invite { modpack_id } => {
                         let answer = |accept: bool| Op::Answer {
                             modpack_id: modpack_id.clone(),
@@ -670,19 +667,17 @@ impl Notifications {
                                     MdIcon::Clear,
                                 )
                             };
-                            let op = answer(accept);
                             // Two `w-full` buttons share the row in CSS;
                             // here each takes half.
-                            widgets::panel_button(
+                            let button = widgets::panel_button(
                                 SharedString::from(format!("{key}-{id}")),
                                 tone,
                                 t(label),
                                 icon,
                                 cx,
                             )
-                            .flex_1()
-                            .loading(running == Some(&op))
-                            .on_click(cx.listener(move |this, _, _, cx| this.run(op.clone(), cx)))
+                            .flex_1();
+                            op_button(button, answer(accept), Self::start, cx)
                         };
                         Some(
                             h_flex()
@@ -990,6 +985,33 @@ mod tests {
     }
 
     // `Notifications.test.tsx` and the component's rules
+
+    #[gpui::test]
+    fn a_failed_answer_is_told_whether_the_panel_is_open_or_not(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let panel = cx.update(|_, cx| view(cx));
+        // Nobody is signed in, so every answer fails.
+        let answer = |cx: &mut gpui::VisualTestContext| {
+            let op = Op::Answer {
+                modpack_id: "pack".into(),
+                notification_id: "invite".into(),
+                accept: true,
+            };
+            assert!(cx.update(|_, cx| InFlight::start(op, cx)));
+            crate::test_app::wait_for(cx, "the answer", |cx| {
+                cx.update(|_, cx| !InFlight::<Op>::global(cx).read(cx).any(|_| true))
+            });
+        };
+        panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+        answer(&mut cx);
+        assert!(panel.read_with(&cx, |panel, _| panel.error.is_some()));
+        assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
+
+        panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+        answer(&mut cx);
+        assert!(cx.update(|_, cx| snackbar::text(cx)).is_some());
+    }
 
     #[test]
     fn pushed_notifications_sort_newest_first() {
