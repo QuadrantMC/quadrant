@@ -278,15 +278,18 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if args.interactive() {
+        // Before GPUI's platform, which panics when Windows won't set it up.
+        crash::install(
+            console,
+            data_dir.clone(),
+            args.relaunch(Relaunch::Replace),
+            restarted_at,
+        );
+    }
     let app = Application::with_platform(platform::current()).with_assets(assets::Assets);
     match args.mode {
         Mode::Interactive => {
-            crash::install(
-                console,
-                data_dir.clone(),
-                args.relaunch(Relaunch::Replace),
-                restarted_at,
-            );
             let (links, inbox) = futures::channel::mpsc::unbounded();
             let opened = links.clone();
             app.on_open_urls(move |urls| {
