@@ -729,11 +729,10 @@ impl SearchPage {
                     item.downloadable = true;
                     this.open_details(item, None, link.file_id, window, cx);
                 }
-                found => {
-                    if let Err(error) = found {
-                        log::warn!("No mod {} at {:?}: {error:#}", link.id, link.source);
-                    }
-                    snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"));
+                Ok(_) => snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload")),
+                Err(error) => {
+                    log::warn!("No mod {} at {:?}: {error:#}", link.id, link.source);
+                    snackbar::show(cx, SnackbarKind::Error, describe(error));
                 }
             });
         })
@@ -2026,6 +2025,25 @@ mod tests {
         results.lists[0].push(result("Lithium", ModSource::Modrinth, 20, "2026-01-01"));
         results.order(Sort::Downloads);
         assert_eq!(names(&results), ["Iris", "Lithium", "Sodium"]);
+    }
+
+    #[gpui::test]
+    fn a_link_to_a_mod_that_is_not_there_says_so(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, SearchPage::new);
+        page.update_in(&mut cx, |page, window, cx| {
+            let link = ModLink {
+                source: ModSource::Modrinth,
+                // No mod can have this id, so nobody is asked.
+                id: "..".into(),
+                file_id: None,
+                stop_after: true,
+            };
+            page.open_link(link, window, cx);
+        });
+        crate::test_app::wait_for(&mut cx, "the link's error", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorNotFound"))
+        });
     }
 
     #[gpui::test]
