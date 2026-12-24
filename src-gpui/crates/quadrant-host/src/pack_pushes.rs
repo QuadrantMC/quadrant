@@ -439,8 +439,12 @@ mod tests {
         fixture.folders.link(None);
 
         fixture.install_file("later", ModType::Mod).await;
-
         assert_eq!(pushes.count(), 0);
+
+        let pack = fixture.folders.pack(PACK).await;
+        fixture.host.sync_modpack(pack, false).await.unwrap();
+        let pack = fixture.folders.pack(PACK).await;
+        assert_eq!(pack.modpack_id.as_deref(), Some("created"));
     }
 
     /// The change is on disk by then, so reporting it as failed would be wrong.

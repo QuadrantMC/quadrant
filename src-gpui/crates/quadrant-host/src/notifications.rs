@@ -388,7 +388,10 @@ mod tests {
             membership("m1", "pack-1"),
             membership("m2", "pack-1"),
             membership("m3", "pack-2"),
-            notification("n1"),
+            Notification {
+                notification_type: Some("invite_to_sync".to_string()),
+                ..membership("i1", "pack-3")
+            },
         ];
         notifications.take_in(history).await.unwrap();
         assert_eq!(listed_again(), ["pack-1", "pack-2"]);
