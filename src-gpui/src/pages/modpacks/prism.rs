@@ -161,6 +161,12 @@ impl PrismMenus {
             this.refresh(cx)
         })
         .detach();
+        // An instance runs a modpack by its name.
+        let changes = InFlight::global(cx);
+        cx.subscribe(&changes, |this, _, _: &Ended<super::Op>, cx| {
+            this.refresh(cx)
+        })
+        .detach();
         let mut menus = Self {
             instances: Loadable::Idle,
             plans: HashMap::new(),

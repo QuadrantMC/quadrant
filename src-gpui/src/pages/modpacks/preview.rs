@@ -10,8 +10,8 @@ use super::ModpacksPage;
 
 impl ModpacksPage {
     pub fn open_create_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor
-            .update(cx, |editor, cx| editor.create(window, cx));
+        let editor = self.list.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| editor.create(window, cx));
     }
 
     pub fn open_update_dialog(
@@ -20,8 +20,8 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor
-            .update(cx, |editor, cx| editor.edit(modpack, window, cx));
+        let editor = self.list.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| editor.edit(modpack, window, cx));
     }
 }
 
@@ -39,16 +39,23 @@ mod pictures {
         /// Shows `records` as the account's Quadrant Sync packs. The answer to a
         /// request already made is dropped.
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
-            self.cloud
-                .update(cx, |cloud, cx| cloud.preview(records, cx));
+            let cloud = self.list.read(cx).cloud.clone();
+            cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
+        }
+
+        /// Unfolds or folds the Quadrant Sync panel of a cloud pack.
+        pub fn toggle_panel(&mut self, modpack_id: &str, cx: &mut Context<Self>) {
+            let panels = self.list.read(cx).cards.panels.clone();
+            panels.update(cx, |panels, cx| panels.toggle(modpack_id, cx));
         }
 
         pub fn preview_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-            self.search.update(cx, |input, cx| {
-                input.set_value(text.to_string(), window, cx)
+            self.list.update(cx, |list, cx| {
+                list.search.update(cx, |search, cx| {
+                    search.set_value(text.to_string(), window, cx)
+                });
+                list.relist(cx);
             });
-            self.rows_stale = true;
-            cx.notify();
         }
 
         /// Opens `synced` as a Quadrant Sync download whose mods are still being
@@ -96,8 +103,8 @@ mod pictures {
         /// or closes the open one.
         pub fn preview_prism_menu(&mut self, modpack: Option<&str>, cx: &mut Context<Self>) {
             let modpack = modpack.map(str::to_string);
-            self.prism
-                .update(cx, |menus, cx| menus.set_open(modpack, cx));
+            let prism = self.list.read(cx).cards.prism.clone();
+            prism.update(cx, |menus, cx| menus.set_open(modpack, cx));
         }
     }
 }
