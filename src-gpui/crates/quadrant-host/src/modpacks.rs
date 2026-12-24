@@ -8,6 +8,7 @@ use quadrant_core::{
     account::{quadrant_share::QuadrantShareSubmissionResponse, quadrant_sync::CloudLink},
     error::ErrorCode,
     events::HostEvent,
+    mc_mod::get_versions,
     models::{InstalledModpack, LocalModpack, ModLoader},
     modpacks::{
         FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
@@ -98,11 +99,21 @@ impl QuadrantHost {
         apply_modpack(&self.get_minecraft_folder()?, &name)
     }
 
-    /// Applies an empty pack for Minecraft `version`, so that no mods are.
-    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
+    /// Applies an empty pack for the newest Minecraft version, so that no mods
+    /// are. The version is only a label, so without a connection the pack has
+    /// none.
+    pub async fn clear_applied_modpack(&self) -> Result<()> {
+        let newest = match get_versions().await {
+            Ok(versions) => versions.into_iter().next().map(|newest| newest.version),
+            Err(error) => {
+                log::warn!("Couldn't ask for the newest Minecraft version: {error:#}");
+                None
+            }
+        };
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
         let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        let version = newest.unwrap_or_else(|| "-".to_string());
         self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
             .await?;
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
@@ -185,8 +196,42 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::Folders;
-    use quadrant_core::models::modpack_path;
+    use crate::testing::{Fixture, Folders, PACK};
+    use httpmock::Method::GET;
+    use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn no_mods_are_applied_after_clearing_with_or_without_a_connection() {
+        let fixture = Fixture::new();
+        let host = &fixture.host;
+        host.frontend_apply_modpack(PACK.to_string()).unwrap();
+        let versions = "/v2/tag/game_version";
+        let mut offline = fixture.server.mock(|when, then| {
+            when.method(GET).path(versions);
+            then.status(503);
+        });
+
+        host.clear_applied_modpack().await.unwrap();
+        let empty = fixture.folders.pack(FREE_MODPACK).await;
+        assert!(empty.is_applied);
+        assert_eq!(empty.version, "-");
+
+        offline.delete();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path(versions);
+            then.status(200).json_body(json!([
+                { "version": "26.1-snapshot-1", "version_type": "snapshot" },
+                { "version": "1.21.11", "version_type": "release" },
+                { "version": "1.21.10", "version_type": "release" },
+            ]));
+        });
+        host.clear_applied_modpack().await.unwrap();
+        let empty = fixture.folders.pack(FREE_MODPACK).await;
+        assert!(empty.is_applied);
+        assert_eq!(empty.version, "1.21.11");
+        assert!(empty.mods.is_empty());
+    }
 
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]

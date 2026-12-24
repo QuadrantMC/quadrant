@@ -225,8 +225,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message(format!("Applied {name}.")))
         }
         ModpackCommand::Clear => {
-            let version = latest_version().await?;
-            explain_apply(ctx, host.clear_applied_modpack(version).await)?;
+            explain_apply(ctx, host.clear_applied_modpack().await)?;
             Ok(Report::message("Cleared the mods folder."))
         }
         ModpackCommand::Export { name, output, yes } => {

@@ -31,8 +31,8 @@ pub enum Op {
     Delete(String),
     Create(NewModpack),
     /// Replaces the applied modpack with an empty one, like the desktop app's
-    /// "Clear" button. Carries the Minecraft version the empty pack targets.
-    Clear(String),
+    /// "Clear" button.
+    Clear,
     /// Renames a modpack or changes its version or loader.
     Update {
         from: String,
@@ -117,7 +117,7 @@ impl ops::Op for Op {
                 host.create_modpack(new.name, new.version, new.loader)
                     .await?
             }
-            Op::Clear(version) => host.clear_applied_modpack(version).await?,
+            Op::Clear => host.clear_applied_modpack().await?,
             Op::Update { from, to } => {
                 host.update_modpack(from, Some(to.name), Some(to.version), Some(to.loader))
                     .await?
@@ -233,7 +233,7 @@ impl Op {
             Op::Install { .. } => success(t("downloadSuccess")),
             Op::Invite { .. } => success(t("invite")),
             Op::DeleteSynced(_) => success(t("delete")),
-            Op::Clear(_)
+            Op::Clear
             | Op::Export { .. }
             | Op::Share(_)
             | Op::ShareRaw(_)
@@ -247,7 +247,7 @@ impl Op {
     fn lanes(&self) -> Vec<Lane<'_>> {
         match self {
             Op::Apply(name) => vec![Lane::Modpack(name), Lane::Applied],
-            Op::Clear(_) => vec![Lane::Modpack(FREE_MODPACK), Lane::Applied],
+            Op::Clear => vec![Lane::Modpack(FREE_MODPACK), Lane::Applied],
             Op::Delete(name) | Op::Export { name, .. } | Op::Share(name) => {
                 vec![Lane::Modpack(name)]
             }
@@ -300,7 +300,7 @@ mod tests {
         assert!(export("Alpha").waits_for(&Op::Delete("Alpha".into())));
         // Applying swaps the mods folder, whichever pack it applies.
         assert!(Op::Apply("Alpha".into()).waits_for(&Op::Apply("Beta".into())));
-        assert!(Op::Clear("1.21.1".into()).waits_for(&Op::Apply("Beta".into())));
+        assert!(Op::Clear.waits_for(&Op::Apply("Beta".into())));
         assert!(!Op::Apply("Alpha".into()).waits_for(&export("Beta")));
     }
 
@@ -330,7 +330,7 @@ mod tests {
             Op::Delete("Pack".into()).done_text(),
             Some((SnackbarKind::Deleted, SharedString::default()))
         );
-        assert_eq!(Op::Clear("1.21.1".into()).done_text(), None);
+        assert_eq!(Op::Clear.done_text(), None);
     }
 
     /// Runs each op against a throwaway Minecraft folder through the same host
@@ -390,7 +390,7 @@ mod tests {
             mc.join("modpacks").join("Alpha")
         );
 
-        run(Op::Clear("1.21.1".into())).unwrap();
+        run(Op::Clear).unwrap();
         assert_eq!(names(), ["Alpha", "free*"]);
 
         run(Op::Update {

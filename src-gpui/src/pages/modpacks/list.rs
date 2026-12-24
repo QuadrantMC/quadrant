@@ -36,7 +36,7 @@ use crate::{
     i18n::{t, t_with},
     loadable::Loadable,
     local_packs::LocalPacks,
-    ops::{InFlight, opener},
+    ops::{self, InFlight, op_button},
     pages::mod_grid::HintedList,
     prefs::Prefs,
     theme::{self, Tone},
@@ -126,6 +126,8 @@ impl ModpackList {
     /// Reads the modpacks and their Prism Launcher instances again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
+        self.editor
+            .update(cx, |editor, cx| editor.read_versions(cx));
         LocalPacks::changed(cx);
     }
 
@@ -133,6 +135,8 @@ impl ModpackList {
     /// page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
+        self.editor
+            .update(cx, |editor, cx| editor.read_versions(cx));
         self.cloud.update(cx, |cloud, cx| cloud.revalidate(cx));
     }
 
@@ -249,10 +253,10 @@ impl ModpackList {
                             .update(cx, |editor, cx| editor.create(window, cx))
                     })),
             )
-            .child(opener(
+            .child(op_button(
                 tool("clear", MdIcon::Clear, t("clear"), cx),
-                |op| matches!(op, Op::Clear(_)),
-                |this: &mut Self, _, cx| this.editor.update(cx, |editor, cx| editor.clear(cx)),
+                Op::Clear,
+                ops::start,
                 cx,
             ))
             .child(
@@ -333,6 +337,7 @@ impl Render for ModpackList {
 /// A round button of the toolbar.
 fn tool(id: &'static str, icon: MdIcon, label: SharedString, cx: &App) -> Button {
     widgets::round_button(id, Tone::Control, icon, Round::Toolbar, cx)
+        .debug_selector(|| id.into())
         .accessibility_label(label.clone())
         .tooltip(label)
 }
