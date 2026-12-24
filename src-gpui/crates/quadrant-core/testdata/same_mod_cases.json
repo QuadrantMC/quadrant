@@ -19,8 +19,8 @@
   },
   {
     "name": "same slug within one source is a different mod",
-    "a": { "id": "sodium-fork", "source": "ModSource.modRinth", "slug": "sodium" },
-    "b": { "id": "sodium", "source": "ModSource.modRinth", "slug": "sodium" },
+    "a": { "id": "394468", "source": "ModSource.curseForge", "slug": "sodium" },
+    "b": { "id": "360438", "source": "ModSource.curseForge", "slug": "sodium" },
     "same": false
   },
   {
