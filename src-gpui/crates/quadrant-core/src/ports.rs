@@ -41,7 +41,8 @@ pub trait EventSink {
     fn publish(&self, event: HostEvent);
 }
 
-/// Shell and dialog affordances that remain host-owned.
+/// Opening things and asking for a path, for a host to do. Only the retired
+/// Tauri app uses it, and it goes with that app.
 pub trait Shell {
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_path(&self, path: &Path) -> Result<()>;

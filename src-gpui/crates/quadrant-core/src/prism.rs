@@ -165,7 +165,8 @@ pub fn instances_dir(data_dir: &Path) -> PathBuf {
 }
 
 /// Resolves an existing instance's folder, rejecting an id that is not a single
-/// path component.
+/// path component. Everything else here takes the folder this returns, so an
+/// id is checked once.
 pub fn resolve_instance_dir(instances_dir: &Path, instance_id: &str) -> Result<PathBuf> {
     if !is_single_path_component(instance_id) {
         return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
@@ -446,7 +447,8 @@ pub fn sync_components(
 }
 
 /// Points an instance's `mods` folder at a modpack and syncs the instance's
-/// Minecraft version and mod loader to match it.
+/// Minecraft version and mod loader to match it. It asks Prism's server for a
+/// loader build only when the instance needs another one.
 pub async fn apply_modpack_to_instance(pack: &PackDir, instance_dir: &Path) -> Result<()> {
     let modpack = pack.manifest_or_empty()?;
     let plan = plan_sync(

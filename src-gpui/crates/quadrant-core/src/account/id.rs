@@ -57,7 +57,8 @@ pub struct Notification {
     /// Stable resource identifier when available.
     #[serde(default)]
     pub resource_id: Option<String>,
-    /// Human-readable notification message as a JSON string.
+    /// What it says, as text or JSON: [`Notice`](super::notice::Notice) reads
+    /// it.
     pub message: String,
     /// RFC3339 creation timestamp for new APIs, or a normalized string from legacy payloads.
     #[serde(deserialize_with = "deserialize_notification_created_at")]

@@ -27,7 +27,8 @@ pub enum SettingsPull {
 }
 
 impl<S: SecretStore> AccountClient<S> {
-    /// Pulls synced settings from the cloud into the local settings store.
+    /// Pulls synced settings from the cloud into the local settings store, in
+    /// one write, and then announces each.
     pub async fn get_quadrant_settings(
         &self,
         settings_store: &impl SettingsStore,

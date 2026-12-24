@@ -83,7 +83,6 @@
 //!
 //! - `docs/quadrant-core.md`
 //! - `docs/quadrant-core-architecture.md`
-//! - `docs/quadrant-core-api-reference.md`
 //! - `docs/creating-a-quadrant-frontend.md`
 // Tests hold a plain mutex across awaits to keep the environment to
 // themselves; each runs on a runtime of its own.

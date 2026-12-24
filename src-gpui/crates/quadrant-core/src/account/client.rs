@@ -46,7 +46,12 @@ pub struct AppCredentials {
     pub api_key: String,
 }
 
-/// Talks to the Quadrant API as the account whose tokens `S` holds.
+/// Talks to the Quadrant API as the account whose tokens `S` holds. The modules
+/// beside this one add its requests.
+///
+/// A request answered with 401 is tried once more with a fresh token. One that
+/// is refused fails with the server's own sentence, or with an [`ErrorCode`]
+/// when the server sent none, is failing, or asks to slow down.
 pub struct AccountClient<S> {
     secrets: S,
     pub(super) app: AppCredentials,
@@ -70,7 +75,8 @@ impl<S: SecretStore> AccountClient<S> {
         Ok(self.secrets.get_secret(ACCESS_TOKEN)?.is_some())
     }
 
-    /// Fails with [`ErrorCode::SignedOut`] when nobody is signed in.
+    /// For the notification socket, which this client doesn't open. Fails with
+    /// [`ErrorCode::SignedOut`] when nobody is signed in.
     pub fn access_token(&self) -> Result<String> {
         self.secret(ACCESS_TOKEN)
     }

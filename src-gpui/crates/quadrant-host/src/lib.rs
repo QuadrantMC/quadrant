@@ -263,6 +263,8 @@ impl QuadrantHost {
         self.inner.prism.instances()
     }
 
+    /// Fails with `Forbidden` while the `prismLauncher` setting is off, as does
+    /// everything else that acts on an instance.
     pub async fn apply_modpack_to_prism_instance(
         &self,
         name: String,

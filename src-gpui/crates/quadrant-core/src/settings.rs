@@ -267,6 +267,7 @@ pub fn is_edit(before: &Values, after: &Values) -> bool {
 
 /// Stores a first value for every setting that has none, or one of another
 /// type, in one write. A host calls it before anything reads a setting.
+/// A setting whose being unset means something stays unset.
 pub fn initialize(store: &impl SettingsStore) -> Result<()> {
     let stored = store.entries()?;
     if ALL

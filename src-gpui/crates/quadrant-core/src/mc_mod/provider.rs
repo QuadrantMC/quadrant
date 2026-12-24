@@ -9,6 +9,8 @@ use crate::{
     settings::{self, Setting},
 };
 
+/// A site to ask. A request it refuses is an error and never an empty answer,
+/// and a project it doesn't have, or no longer, is [`ErrorCode::NotFound`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     CurseForge,

@@ -113,7 +113,7 @@ pub struct UnknownModFiles {
     pub provider_check_failed: bool,
 }
 
-/// What [`upload_unknown_mod`] did with a jar.
+/// What [`AccountClient::upload_unknown_mod`] did with a jar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UploadOutcome {

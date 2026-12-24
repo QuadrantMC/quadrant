@@ -129,6 +129,9 @@ pub enum Replaced {
 /// What installing a pack as `name` replaces. `cloud_id` is the cloud pack it
 /// comes from, if it comes from one. The folder decides, so names match in
 /// whatever case the file system matches them.
+///
+/// Ask before an install, which replaces a pack that has nothing to do with
+/// the new one just the same.
 pub fn replaced_by_install(
     mc_folder: &Path,
     name: &str,
@@ -232,7 +235,8 @@ pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) ->
     Ok(decoded)
 }
 
-/// Discovers local modpacks under `<mcFolder>/modpacks`.
+/// Discovers local modpacks under `<mcFolder>/modpacks`. Names the manifests
+/// lack are fetched, so this can wait for the network.
 pub async fn get_modpacks(mc_folder: &Path, hide_free: bool) -> Result<Vec<LocalModpack>> {
     let mut modpacks = Vec::new();
     for pack in PackDir::all(mc_folder)? {
@@ -484,7 +488,7 @@ pub struct PackChange {
 
 /// Changes a modpack's name, Minecraft version and mod loader. A renamed pack
 /// stays applied in the Minecraft folder and in every instance under
-/// `prism_instances`.
+/// `prism_instances`. An instance whose link can't be changed is only logged.
 pub fn update_modpack(
     mc_folder: &Path,
     prism_instances: Option<&Path>,
@@ -547,7 +551,8 @@ fn rename_modpack(pack: &PackDir, prism_instances: Option<&Path>, name: &str) ->
 }
 
 /// Deletes a modpack and every link to it. The Prism instances that ran it get
-/// their own `mods` folder and components back.
+/// their own `mods` folder and components back; one whose link can't be changed
+/// is only logged.
 pub fn delete_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Deleting modpack \"{name}\"");

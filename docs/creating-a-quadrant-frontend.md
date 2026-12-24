@@ -6,7 +6,7 @@ Use this with:
 
 - [quadrant-core.md](./quadrant-core.md)
 - [quadrant-core-architecture.md](./quadrant-core-architecture.md)
-- [quadrant-core-api-reference.md](./quadrant-core-api-reference.md)
+- the documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
 - [backend-compatibility.md](./backend-compatibility.md)
 
 ## Start With The Correct Mental Model

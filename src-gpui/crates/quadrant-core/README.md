@@ -15,11 +15,12 @@ It does not create windows, show dialogs, register deep links, manage trays, or 
 
 ## Documentation Map
 
+The API is documented in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`.
+
 Repository-level documentation lives in:
 
 - `docs/quadrant-core.md`
 - `docs/quadrant-core-architecture.md`
-- `docs/quadrant-core-api-reference.md`
 - `docs/creating-a-quadrant-frontend.md`
 - `docs/backend-compatibility.md`
 
@@ -207,5 +208,4 @@ The crate is reusable, but it is still shaped by the existing app contract. In p
 
 - [Quadrant Core Overview](../../../docs/quadrant-core.md)
 - [Quadrant Core Architecture](../../../docs/quadrant-core-architecture.md)
-- [Quadrant Core API Reference](../../../docs/quadrant-core-api-reference.md)
 - [Creating a Quadrant Frontend](../../../docs/creating-a-quadrant-frontend.md)

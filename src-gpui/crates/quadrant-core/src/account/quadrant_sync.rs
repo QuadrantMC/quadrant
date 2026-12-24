@@ -40,7 +40,7 @@ pub struct SyncedModpack {
     pub minecraft_version: String,
     /// Target mod loader.
     pub mod_loader: ModLoader,
-    /// Serialized mod list payload.
+    /// The mod list as JSON, which [`Self::to_installed`] reads.
     pub mods: String,
     /// Owners and collaborators of the modpack.
     pub owners: Vec<ModpackOwner>,
@@ -132,6 +132,9 @@ impl<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>> Modpack<L, C> {
 /// records, or by name for one that records none, unless another local one is
 /// linked to that cloud copy. The cloud copies without a local one follow,
 /// the most recently synced first.
+///
+/// Automatic updates don't use this. They reach only a pack that records the
+/// cloud copy's id, never one that shares its name.
 pub fn pair_modpacks<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>>(
     locals: impl IntoIterator<Item = L>,
     cloud: impl IntoIterator<Item = C>,
