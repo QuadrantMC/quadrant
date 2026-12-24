@@ -1385,7 +1385,7 @@ impl ModpacksPage {
                         widgets::pill_button(
                             "retry",
                             Tone::Neutral,
-                            "Try again",
+                            t("tryAgain"),
                             Some(MdIcon::Refresh),
                             cx,
                         )
@@ -1393,7 +1393,7 @@ impl ModpacksPage {
                     )
                     .into_any_element(),
             ),
-            Loadable::Ready(_) => status_row("No modpacks here yet.".into_any_element()),
+            Loadable::Ready(_) => status_row(t("noModpacks").into_any_element()),
         }
     }
 }
