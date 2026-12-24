@@ -10,6 +10,7 @@ mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+mod pack_ui;
 pub mod search;
 mod settings;
 

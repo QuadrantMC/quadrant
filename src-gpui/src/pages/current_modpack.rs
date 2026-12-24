@@ -110,31 +110,11 @@ mod tests {
     use crate::{
         installs::{ModOp, Running},
         ops::{InFlight, Op as _},
-        pages::{
-            mod_ui::Offer,
-            modpack_view::{installed_cards, summary},
-        },
         snackbar, test_app,
     };
-    use quadrant_core::{
-        mc_mod::ModType,
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
-    };
+    use quadrant_core::models::{LocalModpack, ModLoader, ModSource};
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
     use std::{cell::Cell, rc::Rc};
-
-    fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
-        let mut entry = InstalledMod::minimal(
-            id.into(),
-            ModSource::Modrinth,
-            format!("https://cdn.modrinth.com/data/{id}/{name}.jar"),
-        );
-        entry.name = name.into();
-        entry.slug = name.to_lowercase();
-        entry.mod_type = ModType::Mod;
-        entry.download_count = downloads;
-        entry
-    }
 
     /// The page with Alpha applied, where identifying a file has just started.
     fn open_identifying(
@@ -229,18 +209,6 @@ mod tests {
             let shown = view.read(cx).status("fixture-unknown", cx);
             assert_eq!(shown.running, Some(Running::Register));
         });
-    }
-
-    #[test]
-    fn cards_come_from_the_manifest_most_downloaded_first() {
-        let mut pack =
-            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
-        pack.mods = vec![installed("a", "Lithium", 10), installed("b", "Sodium", 99)];
-        let cards = installed_cards(&pack);
-        assert_eq!(cards[0].project.name, "Sodium");
-        assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
-        assert!(matches!(cards[0].offer, Offer::Delete));
-        assert_eq!(summary(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
     }
 
     /// Deletes and registers mods in a throwaway Minecraft folder through

@@ -8,17 +8,14 @@
 use std::{cmp::Reverse, rc::Rc, sync::Arc};
 
 use chrono::Local;
-use futures::{StreamExt as _, stream};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon,
-    button::Button,
-    h_flex,
+    Icon, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
@@ -26,11 +23,8 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::id::AccountInfo,
-    mc_mod::{Project, UpdateCheck, check_update},
-    models::{InstalledMod, LocalModpack, ModSource},
-    settings,
+    models::{LocalModpack, ModSource},
 };
-use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
@@ -39,13 +33,14 @@ use crate::{
     installs::{Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
-    mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
+    mod_catalog::{ModCatalog, ModKey},
     motion::{self, CardEntrance},
     ops::InFlight,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card, waiting},
         mod_uploads::UnknownModUploads,
+        pack_ui::{Back, back_button, changeable, header_bar, summary, unreadable_notice},
     },
     prefs::Prefs,
     session::Session,
@@ -57,6 +52,10 @@ use crate::{
 /// About one row of cards, for the scrollbar until rows are measured.
 const ROW_HINT: Pixels = px(190.);
 
+mod checks;
+
+use checks::{Unknown, check_updates, identify};
+
 /// What the view lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -67,35 +66,11 @@ enum Mode {
     Uploads,
 }
 
-/// An unknown file and the mods it may be.
-#[derive(Clone, Debug)]
-pub struct Unknown {
-    pub file_name: String,
-    pub proposals: Vec<ModCard>,
-}
-
 /// Whether the header offers to upload `modpack`'s unknown jars: to an
 /// account that may upload, while there are some, and while the panel is
 /// open, so it stays closable once the last one is uploaded.
 pub fn offers_uploads(modpack: &LocalModpack, account: Option<&AccountInfo>, open: bool) -> bool {
     open || (modpack.unknown_mods && account.is_some_and(|account| account.can_upload_mods))
-}
-
-/// Whether the pages may offer to update, identify, share or sync `modpack`.
-/// The host refuses all of them for a pack whose `modConfigV2.json` doesn't
-/// parse; applying, exporting and deleting it still work.
-pub fn changeable(modpack: &LocalModpack) -> bool {
-    modpack.manifest_error.is_none()
-}
-
-/// Why a pack whose `modConfigV2.json` doesn't parse can't be changed or
-/// synced, as the desktop app's broken-pack notice says it.
-pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
-    let error = modpack.manifest_error.as_deref()?;
-    Some(widgets::warning_box(t_with(
-        "modpackUnreadable",
-        &[("error", error)],
-    )))
 }
 
 /// Splits a user search query into lowercase whitespace-separated tokens.
@@ -278,21 +253,27 @@ pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &Ap
         .into_any_element()
 }
 
-/// A mod as its manifest entry records it, which the card shows until its
-/// provider answers.
-pub fn installed_card(installed: &InstalledMod, offer: Offer) -> ModCard {
-    ModCard::new(Project::from(installed), offer)
-}
-
 /// The modpack's mods as cards, most downloaded first.
-pub fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
+fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
     let mut cards: Vec<ModCard> = modpack
         .mods
         .iter()
-        .map(|installed| installed_card(installed, Offer::Delete))
+        .map(|installed| ModCard::installed(installed, Offer::Delete))
         .collect();
     cards.sort_by_key(|card| Reverse(card.project.download_count));
     cards
+}
+
+/// The header's line about `modpack`, with the date of its last sync once
+/// there is one.
+fn headline(modpack: &LocalModpack, mods: usize) -> String {
+    let mut line = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
+    if let Some(at) = modpack.synced_at() {
+        let date = at.with_timezone(&Local).format("%a, %D, %H:%M").to_string();
+        line.push_str(" | ");
+        line.push_str(&t_with("localSyncDate", &[("date", &date)]));
+    }
+    line
 }
 
 /// `card` with its provider's record, when `catalog` has one.
@@ -312,152 +293,6 @@ pub fn catalog_keys(cards: &[ModCard]) -> Vec<ModKey> {
         .filter_map(|card| ModKey::new(&card.project.source, &card.project.id))
         .collect()
 }
-
-/// "Alpha | Fabric | 1.21.1 | 3 Mod(s)", plus the sync date once there is
-/// one.
-pub fn summary(modpack: &LocalModpack, count: usize) -> String {
-    let mut line = format!(
-        "{} | {} | {} | {}",
-        modpack.name,
-        modpack.mod_loader,
-        modpack.version,
-        t_with("modCount", &[("amount", &count.to_string())])
-    );
-    if let Some(at) = modpack.synced_at() {
-        let date = at.with_timezone(&Local).format("%a, %D, %H:%M").to_string();
-        line.push_str(" | ");
-        line.push_str(&t_with("localSyncDate", &[("date", &date)]));
-    }
-    line
-}
-
-/// The header's bar: the way back, then the summary and the pack's actions
-/// centred in what is left.
-fn header_bar(
-    back: Option<Button>,
-    summary: String,
-    actions: impl IntoIterator<Item = Button>,
-) -> Div {
-    header_row(back, summary.into(), actions)
-        .mt_2()
-        .mb_5()
-        .p_4()
-        .rounded(theme::radius_card())
-        .bg(theme::palette().control)
-}
-
-/// What a header's bar holds: a way back, then the summary and the actions.
-pub fn header_row(
-    back: Option<Button>,
-    summary: SharedString,
-    actions: impl IntoIterator<Item = Button>,
-) -> Div {
-    h_flex()
-        .w_full()
-        .items_center()
-        .font_weight(FontWeight::BOLD)
-        .children(back)
-        .child(
-            // A flex item is as wide as its content unless it may be
-            // narrower. In a bar too narrow for one line the buttons, which
-            // never shrink, move below the summary, and a summary longer
-            // than the bar wraps.
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .flex_wrap()
-                .justify_center()
-                .items_center()
-                .gap_x_4()
-                .gap_y_2()
-                .child(div().min_w_0().text_center().child(summary))
-                .children(actions),
-        )
-}
-
-/// The updates of `modpack`, and the mods it can't have one for if the user
-/// wants those listed. Asks about [`CONCURRENCY`] mods at a time.
-async fn check_updates(
-    host: QuadrantHost,
-    modpack: Arc<LocalModpack>,
-) -> anyhow::Result<Vec<ModCard>> {
-    let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
-    // An uploaded file has no newer versions to look for.
-    let mut entries = modpack.mods.clone();
-    entries.retain(|entry| entry.source != ModSource::Quadrant);
-    let checks: Vec<_> = stream::iter(entries)
-        .map(|entry| check_entry(entry, &modpack, show_unupgradeable))
-        .buffered(CONCURRENCY)
-        .collect()
-        .await;
-    let mut listed = Vec::new();
-    for check in checks {
-        match check {
-            Ok(card) => listed.extend(card),
-            Err(error) => log::warn!("update check failed: {error:#}"),
-        }
-    }
-    Ok(listed)
-}
-
-/// The card of an entry of `modpack` in its update list, if it gets one.
-async fn check_entry(
-    entry: InstalledMod,
-    modpack: &LocalModpack,
-    show_unupgradeable: bool,
-) -> anyhow::Result<Option<ModCard>> {
-    let offer = if entry.source.site().is_none() {
-        // Only the user can look whether a link has a newer file.
-        Offer::Nothing
-    } else {
-        match check_update(&entry, modpack.version.clone(), modpack.mod_loader).await? {
-            UpdateCheck::Available(file) => Offer::Update(file),
-            UpdateCheck::UpToDate | UpdateCheck::Barred if show_unupgradeable => Offer::Nothing,
-            UpdateCheck::UpToDate | UpdateCheck::Barred => return Ok(None),
-        }
-    };
-    Ok(Some(installed_card(&entry, offer)))
-}
-
-/// Looks each found file up, [`CONCURRENCY`] at a time, and groups the
-/// proposals by file in the order they were found.
-async fn identify(host: QuadrantHost, modpack: String) -> anyhow::Result<Vec<Unknown>> {
-    let found = host.identify_modpack(modpack).await?;
-    let lookups: Vec<_> = stream::iter(found)
-        .map(async |found| {
-            let installed = found.installed_mod;
-            let project = installed
-                .source
-                .provider()
-                .ok()?
-                .project(&installed.id)
-                .await;
-            let select = Offer::Select {
-                download_url: installed.download_url,
-            };
-            Some((found.file_name, ModCard::new(project.ok()?, select)))
-        })
-        .buffered(CONCURRENCY)
-        .collect()
-        .await;
-    let mut unknowns: Vec<Unknown> = Vec::new();
-    for (file_name, proposal) in lookups.into_iter().flatten() {
-        match unknowns
-            .iter_mut()
-            .find(|unknown| unknown.file_name == file_name)
-        {
-            Some(unknown) => unknown.proposals.push(proposal),
-            None => unknowns.push(Unknown {
-                file_name,
-                proposals: vec![proposal],
-            }),
-        }
-    }
-    Ok(unknowns)
-}
-
-/// The view's back button was pressed.
-pub struct Back;
 
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
@@ -853,10 +688,7 @@ impl ModpackView {
             self.session.read(cx).signed_in(),
             self.mode == Mode::Uploads,
         );
-        let back = self.back.then(|| {
-            widgets::cancel_button("back", t("cancel"), cx)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
-        });
+        let back = self.back.then(|| back_button(cx));
         let update = readable.then(|| {
             widgets::pill_button(
                 "updates",
@@ -889,7 +721,7 @@ impl ModpackView {
         });
         let header = header_bar(
             back,
-            summary(&self.modpack, count),
+            headline(&self.modpack, count),
             update.into_iter().chain(identify).chain(upload),
         );
         let query = self.query(cx);
@@ -1206,6 +1038,10 @@ impl Render for ModpackView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quadrant_core::{
+        mc_mod::{ModType, Project},
+        models::{InstalledMod, ModLoader},
+    };
 
     fn project(id: &str) -> Project {
         let installed = InstalledMod::minimal(
@@ -1222,11 +1058,8 @@ mod tests {
 
     #[test]
     fn uploads_are_offered_only_to_an_account_that_may_upload() {
-        let mut modpack = crate::pages::search::logic::tests::modpack(
-            "Pack",
-            "1.21.1",
-            quadrant_core::models::ModLoader::Fabric,
-        );
+        let mut modpack =
+            crate::pages::search::logic::tests::modpack("Pack", "1.21.1", ModLoader::Fabric);
         modpack.unknown_mods = true;
         let account = |can_upload_mods| AccountInfo {
             id: "1".into(),
@@ -1258,7 +1091,7 @@ mod tests {
         );
         installed.name = "Mine.jar".into();
         installed.slug = "mine".into();
-        let card = installed_card(&installed, Offer::Delete);
+        let card = ModCard::installed(&installed, Offer::Delete);
         let uploaded = &card.project;
 
         assert_eq!(uploaded.name, "Mine.jar");
@@ -1270,6 +1103,31 @@ mod tests {
                 "Uploaded"
             );
         });
+    }
+
+    fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
+        let mut entry = InstalledMod::minimal(
+            id.into(),
+            ModSource::Modrinth,
+            format!("https://cdn.modrinth.com/data/{id}/{name}.jar"),
+        );
+        entry.name = name.into();
+        entry.slug = name.to_lowercase();
+        entry.mod_type = ModType::Mod;
+        entry.download_count = downloads;
+        entry
+    }
+
+    #[test]
+    fn cards_come_from_the_manifest_most_downloaded_first() {
+        let mut pack =
+            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        pack.mods = vec![installed("a", "Lithium", 10), installed("b", "Sodium", 99)];
+        let cards = installed_cards(&pack);
+        assert_eq!(cards[0].project.name, "Sodium");
+        assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
+        assert!(matches!(cards[0].offer, Offer::Delete));
+        assert_eq!(headline(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
     }
 
     #[test]
@@ -1288,7 +1146,7 @@ mod tests {
                 let modpack = crate::pages::search::logic::tests::modpack(
                     "Alpha",
                     "1.21.1",
-                    quadrant_core::models::ModLoader::Fabric,
+                    ModLoader::Fabric,
                 );
                 ModpackView::new(Arc::new(modpack), false, cx)
             });
@@ -1313,11 +1171,8 @@ mod tests {
 
     /// The pack "Alpha" of mods from links, which no provider is asked about.
     fn alpha(mods: &[&str]) -> LocalModpack {
-        let mut modpack = crate::pages::search::logic::tests::modpack(
-            "Alpha",
-            "1.21.1",
-            quadrant_core::models::ModLoader::Fabric,
-        );
+        let mut modpack =
+            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
         modpack.mods = mods
             .iter()
             .map(|id| {
@@ -1380,20 +1235,6 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);
-    }
-
-    #[test]
-    fn a_pack_with_an_unreadable_manifest_is_shown_as_broken() {
-        let mut modpack = crate::pages::search::logic::tests::modpack(
-            "Pack",
-            "1.21.1",
-            quadrant_core::models::ModLoader::Fabric,
-        );
-        assert!(changeable(&modpack));
-        assert!(unreadable_notice(&modpack).is_none());
-        modpack.manifest_error = Some("expected value at line 1".into());
-        assert!(!changeable(&modpack));
-        assert!(unreadable_notice(&modpack).is_some());
     }
 
     #[test]
@@ -1489,89 +1330,5 @@ mod tests {
             &unknown,
             &tokenize_mod_query("sodium")
         ));
-    }
-
-    /// The header's bar in a real gpui window, with the actions a pack with
-    /// unknown mods has.
-    mod header {
-        use gpui::{Bounds, Context, Render, TestAppContext, VisualTestContext, size};
-
-        use super::super::*;
-
-        const SUMMARY: &str = "A Modpack With A Long Name | NeoForge | 1.21.1 | 128 Mod(s) \
-            | Last synced: Thu, 12/18/26, 09:14";
-
-        /// The labels of the back, update and identify buttons.
-        struct Header([&'static str; 3]);
-
-        const ENGLISH: [&str; 3] = ["Cancel", "Update", "Identify unknown mods"];
-        /// The longest set a language has.
-        const UKRAINIAN: [&str; 3] = ["Відміна", "Оновити", "Визначити невідомі моди"];
-
-        impl Render for Header {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let action = |id: &'static str, label: &'static str, cx: &App| {
-                    widgets::pill_button(id, Tone::Neutral, label, None, cx)
-                        .debug_selector(|| id.into())
-                };
-                let [back, update, identify] = self.0;
-                // The root fills the window; the bar inside keeps its own height.
-                div().child(
-                    header_bar(
-                        Some(action("back", back, cx)),
-                        SUMMARY.into(),
-                        [
-                            action("update", update, cx),
-                            action("identify", identify, cx),
-                        ],
-                    )
-                    .debug_selector(|| "header".into()),
-                )
-            }
-        }
-
-        fn drawn(
-            cx: &mut TestAppContext,
-            labels: [&'static str; 3],
-            width: f32,
-        ) -> impl FnMut(&'static str) -> Bounds<Pixels> {
-            cx.update(|cx| {
-                gpui_component::init(cx);
-                theme::install(cx);
-            });
-            let (_, cx): (_, &mut VisualTestContext) =
-                cx.add_window_view(move |_, _| Header(labels));
-            cx.simulate_resize(size(px(width), px(300.)));
-            cx.run_until_parked();
-            move |selector| cx.debug_bounds(selector).expect(selector)
-        }
-
-        /// 640px is narrower than the bar gets in the smallest window.
-        #[gpui::test]
-        fn the_actions_stay_inside_a_narrow_header(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, UKRAINIAN, 640.);
-            let header = bounds("header");
-            assert!(header.right() <= px(640.), "{header:?}");
-            let [back, update, identify] = ["back", "update", "identify"].map(&mut bounds);
-            for action in [back, update, identify] {
-                assert!(
-                    header.left() <= action.left() && action.right() <= header.right(),
-                    "{action:?} leaves {header:?}"
-                );
-            }
-            // They made room by moving below the summary, side by side.
-            assert_eq!(update.top(), identify.top());
-            assert!(update.right() <= identify.left());
-            assert!(update.top() > back.top());
-        }
-
-        #[gpui::test]
-        fn a_wide_header_keeps_the_summary_on_one_line(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, ENGLISH, 2000.);
-            assert_eq!(
-                bounds("header").size.height,
-                bounds("update").size.height + rems(2.).to_pixels(px(16.))
-            );
-        }
     }
 }

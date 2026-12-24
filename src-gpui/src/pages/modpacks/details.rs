@@ -36,9 +36,9 @@ use crate::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card},
         modpack_view::{
-            Back, catalog_keys, empty_mod_search, filtered_indices, grid_row, header_row,
-            installed_card, mod_search_bar, with_record,
+            catalog_keys, empty_mod_search, filtered_indices, grid_row, mod_search_bar, with_record,
         },
+        pack_ui::{Back, back_button, header_bar, summary},
     },
     prefs::Prefs,
     report::{PackOrigin, REPORT_EMAIL, report_link},
@@ -245,14 +245,8 @@ impl SharedPack {
             Origin::Cloud(link) => (Some(link), None),
             Origin::Share(code) => (None, Some(code.as_str())),
         };
-        let summary: SharedString = format!(
-            "{} | {} | {} | {}",
-            modpack.name,
-            modpack.mod_loader,
-            modpack.version,
-            t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
-        )
-        .into();
+        let mods = modpack.mods.len();
+        let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
         let download = Installer::button(
             &self.installer,
             "shared-download",
@@ -287,17 +281,8 @@ impl SharedPack {
                 t_with("reportContentSent", &[("email", REPORT_EMAIL)]),
             );
         });
-        let back = widgets::cancel_button("back", t("cancel"), cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
-        let header = v_flex()
+        let header = header_bar(Some(back_button(cx)), summary, [download, report])
             .debug_selector(|| "shared-header".into())
-            .mt_2()
-            .mb_5()
-            .p_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().control)
-            .font_weight(FontWeight::BOLD)
-            .child(header_row(Some(back), summary, [download, report]))
             .when(self.tally.pending > 0, |this| {
                 // Online mods have no provider to ask.
                 this.child(loading_status(self.tally.found, self.keys.len()))
@@ -381,7 +366,7 @@ fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
     modpack
         .mods
         .iter()
-        .map(|installed| installed_card(installed, Offer::Nothing))
+        .map(|installed| ModCard::installed(installed, Offer::Nothing))
         .collect()
 }
 

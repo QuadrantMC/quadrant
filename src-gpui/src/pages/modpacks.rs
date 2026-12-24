@@ -23,7 +23,7 @@ use crate::{
     local_packs::{LocalPacks, Watch},
     motion,
     ops::{Ended, InFlight},
-    pages::modpack_view::{Back, ModpackView},
+    pages::{modpack_view::ModpackView, pack_ui::Back},
     theme,
 };
 
