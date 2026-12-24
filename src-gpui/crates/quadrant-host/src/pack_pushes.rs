@@ -206,7 +206,8 @@ mod tests {
     use quadrant_core::{
         account::mod_uploads::UploadOutcome,
         fs::sha512_hex,
-        mc_mod::{FileChoice, ProjectRef, Provider},
+        install::{FileChoice, ProjectRef},
+        mc_mod::Provider,
         models::{ModLoader, ModType},
     };
     use serde_json::json;

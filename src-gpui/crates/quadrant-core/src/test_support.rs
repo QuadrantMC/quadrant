@@ -1,9 +1,13 @@
 //! What the tests of several modules share.
 
-use std::sync::{
-    Mutex, MutexGuard,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
+use tempfile::tempdir;
 
 use httpmock::MockServer;
 use once_cell::sync::Lazy;
@@ -12,8 +16,10 @@ use serde_json::Value;
 use crate::{
     Result,
     events::HostEvent,
+    fs::sha512_hex,
     http,
     mc_mod::curseforge,
+    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, modpack_path},
     ports::{EventSink, SettingsStore},
     settings::Values,
 };
@@ -181,4 +187,86 @@ impl Drop for ApiBase {
     fn drop(&mut self) {
         crate::http::set_backend_base_url_override(None).unwrap();
     }
+}
+
+pub(crate) fn setup_mc_folder() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempdir().unwrap();
+    let mc_folder = dir.path().join(".minecraft");
+    std::fs::create_dir_all(mc_folder.join("modpacks")).unwrap();
+    (dir, mc_folder)
+}
+
+pub(crate) fn online_mod(id: &str, download_url: String) -> InstalledMod {
+    InstalledMod {
+        id: id.to_string(),
+        source: ModSource::Online,
+        download_url,
+        name: id.to_string(),
+        download_count: 0,
+        version: String::new(),
+        mod_type: ModType::Unknown,
+        slug: String::new(),
+        thumbnail_urls: Vec::new(),
+        description: String::new(),
+        license: String::new(),
+        mod_icon_url: String::new(),
+        sha512: None,
+    }
+}
+
+pub(crate) fn incoming(mods: Vec<InstalledMod>) -> InstalledModpack {
+    InstalledModpack {
+        mod_config_version: "2".to_string(),
+        quadrant_version: String::new(),
+        name: "alpha".to_string(),
+        version: "1.20.1".to_string(),
+        mod_loader: ModLoader::Fabric,
+        mods,
+    }
+}
+
+pub(crate) fn hashed(mod_: InstalledMod, contents: &[u8]) -> InstalledMod {
+    InstalledMod {
+        sha512: Some(sha512_hex(contents)),
+        ..mod_
+    }
+}
+
+pub(crate) fn seed_pack(
+    mc_folder: &Path,
+    mods: Vec<InstalledMod>,
+    files: &[(&str, &str)],
+) -> String {
+    let folder = modpack_path(mc_folder, "alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = serde_json::to_string_pretty(&InstalledModpack {
+        mod_config_version: "2".to_string(),
+        quadrant_version: String::new(),
+        name: "alpha".to_string(),
+        version: "1.20.1".to_string(),
+        mod_loader: ModLoader::Fabric,
+        mods,
+    })
+    .unwrap();
+    std::fs::write(folder.join("modConfigV2.json"), &manifest).unwrap();
+    for (name, contents) in files {
+        std::fs::write(folder.join(name), contents).unwrap();
+    }
+    manifest
+}
+
+pub(crate) fn read_manifest(mc_folder: &Path, name: &str) -> InstalledModpack {
+    serde_json::from_slice(
+        &std::fs::read(modpack_path(mc_folder, name).join("modConfigV2.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Writes a manifest as another app sharing the game folder would.
+pub(crate) fn write_manifest(mc_folder: &Path, manifest: &InstalledModpack) {
+    std::fs::write(
+        modpack_path(mc_folder, &manifest.name).join("modConfigV2.json"),
+        serde_json::to_string_pretty(manifest).unwrap(),
+    )
+    .unwrap();
 }

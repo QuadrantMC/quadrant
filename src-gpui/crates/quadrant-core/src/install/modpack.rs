@@ -1,0 +1,1325 @@
+//! Installing a whole modpack: its files are downloaded beside it and put in
+//! place together, so one that fails leaves the pack that was there.
+
+use crate::{
+    Result,
+    download::{fetch, safe_download_file_name},
+    error::{ErrorCode, is_not_found},
+    events::{HostEvent, Progress},
+    fs::hash_file,
+    install::count_installed,
+    mc_mod::Provider,
+    models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
+    modpacks::{enrich_unnamed_mods, validate_new_modpack_name},
+    pack_dir::{PackDir, validate_modpack_name},
+    ports::{EventSink, SettingsStore},
+};
+use anyhow::{Context as _, anyhow};
+use chrono::Utc;
+use futures::StreamExt;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// What installing a pack replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replaced {
+    Nothing,
+    /// The local copy of the same cloud pack, which may predate the link.
+    OwnCopy,
+    /// A pack that has nothing to do with the one being installed.
+    AnotherPack,
+}
+
+/// What installing a pack as `name` replaces. `cloud_id` is the cloud pack it
+/// comes from, if it comes from one. The folder decides, so names match in
+/// whatever case the file system matches them.
+///
+/// Ask before an install, which replaces a pack that has nothing to do with
+/// the new one just the same.
+pub fn replaced_by_install(
+    mc_folder: &Path,
+    name: &str,
+    cloud_id: Option<&str>,
+) -> Result<Replaced> {
+    validate_modpack_name(name)?;
+    let pack = PackDir::at(mc_folder, name);
+    if !pack.path().exists() {
+        return Ok(Replaced::Nothing);
+    }
+    let Some(cloud_id) = cloud_id else {
+        return Ok(Replaced::AnotherPack);
+    };
+    Ok(match pack.sync_info().and_then(|info| info.modpack_id) {
+        Some(linked) if linked != cloud_id => Replaced::AnotherPack,
+        _ => Replaced::OwnCopy,
+    })
+}
+
+/// [`validate_new_modpack_name`] unless a pack folder has exactly this name,
+/// so packs named before the portable rule can still be updated. Only an exact
+/// entry counts: Windows resolves `Survival.` to `Survival`, which must still be
+/// refused.
+fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
+    validate_modpack_name(name)?;
+    let exists = PackDir::all(mc_folder)?
+        .iter()
+        .any(|pack| pack.name() == name);
+    if exists {
+        Ok(())
+    } else {
+        validate_new_modpack_name(name)
+    }
+}
+
+/// Downloads the files declared by a modpack manifest into its local folder.
+///
+/// Whatever pack had the name is replaced, so its Quadrant Sync link goes too:
+/// the next sync would push the new contents over the cloud copy of the old
+/// pack. A failed install leaves an existing pack and its link alone, and
+/// removes the folder it made for a new one.
+///
+/// Progress is emitted through [`HostEvent::ModpackDownloadProgress`].
+pub async fn install_modpack(
+    mc_folder: &Path,
+    mod_config: InstalledModpack,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    install(mc_folder, mod_config, None, settings, event_sink).await
+}
+
+/// [`install_modpack`] for a pack from Quadrant Sync, linked to its cloud copy
+/// in the same change.
+///
+/// Fails with [`ErrorCode::CloudLinkNotSaved`] when the pack was installed but
+/// the link couldn't be written. The pack is an ordinary local one then.
+pub async fn install_synced_modpack(
+    mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: &CloudLink,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    install(mc_folder, mod_config, Some(link), settings, event_sink).await
+}
+
+async fn install(
+    mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: Option<&CloudLink>,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    let mut announced = AnnouncedInstall {
+        modpack: mod_config.name.clone(),
+        event_sink,
+        finished: false,
+    };
+    install_files(mc_folder, mod_config, link, settings, event_sink).await?;
+    announced.finished = true;
+    Ok(())
+}
+
+/// Says that no more progress comes of an install that doesn't finish, also
+/// when its future is dropped: signing out ends an automatic update that way.
+struct AnnouncedInstall<'a, E: EventSink> {
+    modpack: String,
+    event_sink: &'a E,
+    finished: bool,
+}
+
+impl<E: EventSink> Drop for AnnouncedInstall<'_, E> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let modpack = std::mem::take(&mut self.modpack);
+            self.event_sink
+                .publish(HostEvent::ModpackDownloadFailed { modpack });
+        }
+    }
+}
+
+async fn install_files(
+    mc_folder: &Path,
+    mut mod_config: InstalledModpack,
+    link: Option<&CloudLink>,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    validate_install_modpack_name(mc_folder, &mod_config.name)?;
+    log::info!(
+        "Installing modpack \"{}\" ({} mod(s))",
+        mod_config.name,
+        mod_config.mods.len()
+    );
+
+    let expected_file_names = mod_config
+        .mods
+        .iter()
+        .map(|mod_| safe_download_file_name(&mod_.download_url, &mod_.source))
+        .collect::<Result<Vec<_>>>()?;
+    // Case-insensitive file systems would download both into one file.
+    let mut unique_file_names = HashSet::new();
+    for name in &expected_file_names {
+        if !unique_file_names.insert(name.to_lowercase()) {
+            return Err(anyhow!("Duplicate download file name: {name}"));
+        }
+    }
+
+    let pack = PackDir::at(mc_folder, &mod_config.name);
+    let modpack_folder = pack.path();
+    let mut new_folder = NewPackFolder::create(&modpack_folder)?;
+    let old_mod_config = pack.manifest()?;
+
+    enrich_unnamed_mods(&mut mod_config).await;
+
+    let staging = modpack_folder.join(format!(
+        ".quadrant-install-{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    std::fs::create_dir(&staging)?;
+    let staging = StagingDir(staging);
+    let downloaded = download_missing_files(
+        &mut mod_config,
+        &expected_file_names,
+        &modpack_folder,
+        &staging.0,
+        old_mod_config.as_ref(),
+        event_sink,
+    )
+    .await?;
+
+    let lock = pack.lock()?;
+    let current_mod_config = pack.manifest()?;
+    // Only files the manifest tracks now go, and the plan is made before
+    // anything moves. Entries from an older URL policy still name their jar.
+    let expected_lowercase: HashSet<_> = expected_file_names
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    let obsolete_files: Vec<_> = current_mod_config
+        .iter()
+        .flat_map(|old| &old.mods)
+        .filter_map(|old_mod| crate::download::download_file_name(&old_mod.download_url))
+        .filter(|old_name| !expected_lowercase.contains(&old_name.to_lowercase()))
+        .map(|old_name| modpack_folder.join(old_name))
+        .collect();
+
+    pack.forget_sync_info(&lock)?;
+
+    for entry in std::fs::read_dir(&staging.0)? {
+        let entry = entry?;
+        let placed = modpack_folder.join(entry.file_name());
+        std::fs::rename(entry.path(), &placed)?;
+        if let Some(folder) = &mut new_folder {
+            folder.placed.push(placed);
+        }
+    }
+    drop(staging);
+
+    for old_path in obsolete_files {
+        if old_path.is_file() {
+            std::fs::remove_file(old_path)?;
+        }
+    }
+
+    pack.write_manifest(&lock, mod_config)?;
+    if let Some(folder) = &mut new_folder {
+        folder.installed = true;
+    }
+
+    event_sink.publish(HostEvent::ModpackDownloadProgress {
+        modpack: pack.name().to_string(),
+        progress: Progress::DONE,
+    });
+    count_installed(settings, &downloaded);
+    log::info!("Modpack installation complete");
+    if let Some(link) = link {
+        let info = SyncInfo {
+            last_synced: link.synced_at.timestamp(),
+            modpack_id: Some(link.modpack_id.clone()),
+        };
+        pack.set_sync_info(&lock, &info)
+            .context(ErrorCode::CloudLinkNotSaved)?;
+    }
+    Ok(())
+}
+
+/// How many files a pack install downloads at once. More only gets Quadrant
+/// rate limited or reset by the CDNs.
+const DOWNLOAD_CONCURRENCY: usize = 6;
+
+/// Fills `staging` with every entry's file that the pack folder does not
+/// already hold, and records each entry's `sha512` in `mod_config`. An entry
+/// that carries one must match it, or nothing is installed. Returns where each
+/// file it downloaded from a provider came from.
+async fn download_missing_files(
+    mod_config: &mut InstalledModpack,
+    file_names: &[String],
+    modpack_folder: &Path,
+    staging: &Path,
+    old_mod_config: Option<&InstalledModpack>,
+    event_sink: &impl EventSink,
+) -> Result<Vec<Provider>> {
+    let mods = &mut mod_config.mods;
+    let total_mods = mods.len() as u64;
+    let mut downloads = Vec::new();
+    for (index, (mod_, file_name)) in mods.iter_mut().zip(file_names).enumerate() {
+        let final_path = modpack_folder.join(file_name);
+        // A version may keep its filename while changing its download URL.
+        // Reuse only a file recorded as the same download in the old manifest.
+        let same_download = old_mod_config.is_some_and(|old| {
+            old.mods.iter().any(|old_mod| {
+                old_mod.id == mod_.id
+                    && old_mod.source == mod_.source
+                    && old_mod.download_url == mod_.download_url
+            })
+        });
+        if same_download && final_path.is_file() {
+            let local_hash = tokio::task::spawn_blocking(move || hash_file(&final_path))
+                .await??
+                .sha512;
+            match &mod_.sha512 {
+                Some(expected) if !expected.eq_ignore_ascii_case(&local_hash) => {}
+                _ => {
+                    mod_.sha512 = Some(local_hash);
+                    continue;
+                }
+            }
+        }
+
+        let download = download_mod(mod_.clone(), staging.join(file_name));
+        downloads.push(async move { download.await.map(|hash| (index, hash)) });
+    }
+
+    // Dropping the stream on the first error cancels the downloads in flight.
+    let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
+    let mut downloaded = 0;
+    let mut providers = Vec::new();
+    while let Some(result) = downloads.next().await {
+        let (index, hash) = result?;
+        providers.extend(mods[index].source.site());
+        mods[index].sha512 = Some(hash);
+        downloaded += 1;
+        // install_modpack sends 1.0 once the files are moved into the pack.
+        event_sink.publish(HostEvent::ModpackDownloadProgress {
+            modpack: mod_config.name.clone(),
+            progress: Progress::of(downloaded, total_mods + 1),
+        });
+    }
+
+    Ok(providers)
+}
+
+/// Streams one entry's file to `file` and returns its SHA-512, failing with
+/// [`ErrorCode::Checksum`] when the entry records a different one.
+async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
+    safe_download_file_name(&mod_.download_url, &mod_.source)?;
+    let sha512 = match fetch(&mod_.download_url, &file, |_| {}).await {
+        Err(error) if mod_.source == ModSource::Quadrant && is_not_found(&error) => {
+            return Err(error.context(ErrorCode::UploadDeleted));
+        }
+        fetched => fetched?.sha512,
+    };
+    if mod_
+        .sha512
+        .as_ref()
+        .is_some_and(|expected| !expected.eq_ignore_ascii_case(&sha512))
+    {
+        return Err(anyhow::Error::from(ErrorCode::Checksum));
+    }
+    Ok(sha512)
+}
+
+/// A pack folder an install made, removed again unless the install finishes:
+/// left behind, it would be listed as a pack and a retry would ask to replace
+/// it.
+struct NewPackFolder {
+    path: PathBuf,
+    placed: Vec<PathBuf>,
+    installed: bool,
+}
+
+impl NewPackFolder {
+    /// Makes the folder, or returns `None` when there already is one.
+    fn create(path: &Path) -> std::io::Result<Option<Self>> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::create_dir(path) {
+            Ok(()) => Ok(Some(Self {
+                path: path.to_path_buf(),
+                placed: Vec::new(),
+                installed: false,
+            })),
+            Err(_) if path.is_dir() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Drop for NewPackFolder {
+    fn drop(&mut self) {
+        if self.installed {
+            return;
+        }
+        for file in &self.placed {
+            let _ = std::fs::remove_file(file);
+        }
+        // Only an empty folder goes, so a file added meanwhile keeps it.
+        let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
+/// The `.quadrant-install-*` folder a pack install downloads into. It is
+/// removed however the install ends, including when its future is dropped.
+struct StagingDir(PathBuf);
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        // A cancelled download's last write still runs on another thread, and
+        // Windows keeps the folder while its file is open.
+        for _ in 0..50 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => return,
+            }
+        }
+        log::warn!("Couldn't remove {}", self.0.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        fs::sha512_hex,
+        models::{LocalModpack, ModLoader, ModType, modpack_path},
+        modpacks::{create_modpack, get_modpack, get_modpacks, set_modpack_sync_date},
+        pack_dir::SYNC_INFO,
+        settings,
+        test_support::{
+            ApiBase, CollectingEvents, MemorySettings, hashed, incoming, online_mod, read_manifest,
+            seed_pack, setup_mc_folder,
+        },
+    };
+    use httpmock::{Method::GET, MockServer};
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn install_modpack_downloads_files_and_updates_usage() {
+        let server = MockServer::start();
+        let mod_jar = server.mock(|when, then| {
+            when.method(GET).path("/mod.jar");
+            then.status(200).body("mod-bytes");
+        });
+
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemorySettings::default();
+        let events = CollectingEvents::default();
+
+        install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod {
+                    id: "mod-1".to_string(),
+                    source: ModSource::Modrinth,
+                    download_url: format!("{}/mod.jar", server.base_url()),
+                    name: "Test Mod".to_string(),
+                    download_count: 0,
+                    version: String::new(),
+                    mod_type: ModType::Unknown,
+                    slug: String::new(),
+                    thumbnail_urls: Vec::new(),
+                    description: String::new(),
+                    license: String::new(),
+                    mod_icon_url: String::new(),
+                    sha512: None,
+                }],
+            },
+            &store,
+            &events,
+        )
+        .await
+        .unwrap();
+
+        mod_jar.assert();
+        assert!(modpack_path(&mc_folder, "alpha").join("mod.jar").exists());
+        let installed: InstalledModpack = serde_json::from_slice(
+            &std::fs::read(modpack_path(&mc_folder, "alpha").join("modConfigV2.json")).unwrap(),
+        )
+        .unwrap();
+        // An entry shared without a hash gets the one of the bytes written.
+        assert_eq!(installed.mods[0].sha512, Some(sha512_hex(b"mod-bytes")));
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 1);
+        assert!(events.all().contains(&HostEvent::ModpackDownloadProgress {
+            modpack: "alpha".to_string(),
+            progress: Progress::DONE,
+        }));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn an_uploaded_file_served_gzipped_installs_as_the_original_jar() {
+        use std::io::Write;
+        let jar = b"PK\x03\x04uploaded jar bytes".to_vec();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&jar).unwrap();
+        let gzipped = encoder.finish().unwrap();
+        let server = MockServer::start();
+        let _base = ApiBase::set(&server.base_url());
+        let redirect = server.mock(|when, then| {
+            when.method(GET).path("/quadrant/uploads/files/abc/up.jar");
+            then.status(302)
+                .header("location", server.url("/bucket/abc"))
+                .header("cache-control", "no-store");
+        });
+        let bucket = server.mock(|when, then| {
+            when.method(GET).path("/bucket/abc");
+            then.status(200)
+                .header("content-encoding", "gzip")
+                .header("content-type", "application/java-archive")
+                .body(gzipped);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemorySettings::default();
+
+        install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod {
+                    sha512: Some(sha512_hex(&jar)),
+                    ..InstalledMod::minimal(
+                        "abc".to_string(),
+                        ModSource::Quadrant,
+                        server.url("/quadrant/uploads/files/abc/up.jar"),
+                    )
+                }],
+            },
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        redirect.assert();
+        bucket.assert();
+        assert_eq!(
+            std::fs::read(modpack_path(&mc_folder, "alpha").join("up.jar")).unwrap(),
+            jar
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_deleted_upload_is_reported_as_deleted() {
+        let server = MockServer::start();
+        let _base = ApiBase::set(&server.base_url());
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/quadrant/uploads/files/abc/gone.jar");
+            then.status(404).body("File not found");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemorySettings::default();
+
+        let error = install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: String::new(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![InstalledMod {
+                    sha512: Some("abc".to_string()),
+                    ..InstalledMod::minimal(
+                        "abc".to_string(),
+                        ModSource::Quadrant,
+                        server.url("/quadrant/uploads/files/abc/gone.jar"),
+                    )
+                }],
+            },
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorUploadDeleted"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_pack_download_does_not_ask_to_sign_in() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/refused.jar");
+            then.status(403);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+
+        let error = install_modpack(
+            &mc_folder,
+            incoming(vec![online_mod("refused", server.url("/refused.jar"))]),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorDownloadRefused"
+        );
+    }
+
+    #[tokio::test]
+    async fn install_modpack_replaces_changed_download_with_same_file_name() {
+        let server = MockServer::start();
+        let download = server.mock(|when, then| {
+            when.method(GET).path("/v2/mod.jar");
+            then.status(200).body("new version");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        let folder = modpack_path(&mc_folder, "alpha");
+        let mut pack: InstalledModpack =
+            serde_json::from_slice(&std::fs::read(folder.join("modConfigV2.json")).unwrap())
+                .unwrap();
+        pack.mods = vec![online_mod(
+            "mod",
+            format!("{}/v1/mod.jar", server.base_url()),
+        )];
+        std::fs::write(
+            folder.join("modConfigV2.json"),
+            serde_json::to_vec(&pack).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(folder.join("mod.jar"), "old version").unwrap();
+        pack.mods[0].download_url = format!("{}/v2/mod.jar", server.base_url());
+
+        install_modpack(
+            &mc_folder,
+            pack.clone(),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        download.assert();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("mod.jar")).unwrap(),
+            "new version"
+        );
+        let installed: InstalledModpack =
+            serde_json::from_slice(&std::fs::read(folder.join("modConfigV2.json")).unwrap())
+                .unwrap();
+        assert_eq!(installed.mods[0].download_url, pack.mods[0].download_url);
+    }
+
+    #[tokio::test]
+    async fn install_modpack_rejects_duplicate_file_names_before_writing() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let result = install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: "2".to_string(),
+                quadrant_version: String::new(),
+                name: "alpha".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: vec![
+                    online_mod("one", "https://example.invalid/one/mod.jar".to_string()),
+                    online_mod("two", "https://example.invalid/two/mod.jar".to_string()),
+                ],
+            },
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await;
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Duplicate download file name")
+        );
+        assert!(!modpack_path(&mc_folder, "alpha").exists());
+    }
+
+    #[tokio::test]
+    async fn install_modpack_rejects_names_that_alias_another_pack_or_file() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "Survival", "1.20.1", ModLoader::Fabric).unwrap();
+        let manifest = modpack_path(&mc_folder, "Survival").join("modConfigV2.json");
+        let original = std::fs::read(&manifest).unwrap();
+        let pack = |name: &str, mods: Vec<InstalledMod>| InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: name.to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods,
+        };
+        let install = |pack: InstalledModpack| {
+            let mc_folder = mc_folder.clone();
+            async move {
+                install_modpack(
+                    &mc_folder,
+                    pack,
+                    &MemorySettings::default(),
+                    &CollectingEvents::default(),
+                )
+                .await
+            }
+        };
+
+        for name in ["Survival.", "Survival ", "NUL"] {
+            assert!(install(pack(name, Vec::new())).await.is_err(), "{name:?}");
+        }
+        for url in [
+            "https://example.invalid/NUL.jar",
+            "https://example.invalid/x.jar:s",
+        ] {
+            let mods = vec![online_mod("one", url.to_string())];
+            assert!(install(pack("Survival", mods)).await.is_err(), "{url}");
+        }
+        let mods = vec![
+            online_mod("one", "https://example.invalid/one/Sodium.jar".to_string()),
+            online_mod("two", "https://example.invalid/two/sodium.jar".to_string()),
+        ];
+        let error = install(pack("Survival", mods)).await.unwrap_err();
+        assert!(error.to_string().contains("Duplicate download file name"));
+        assert_eq!(std::fs::read(&manifest).unwrap(), original);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_fails_its_hash_leaves_the_existing_pack_untouched() {
+        let server = MockServer::start();
+        let tampered = server.mock(|when, then| {
+            when.method(GET).path("/new.jar");
+            then.status(200).body("tampered bytes");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let old = online_mod("old", "https://example.invalid/old.jar".to_string());
+        let manifest = seed_pack(&mc_folder, vec![old.clone()], &[("old.jar", "old")]);
+        let new = online_mod("new", format!("{}/new.jar", server.base_url()));
+
+        let error = install_modpack(
+            &mc_folder,
+            incoming(vec![hashed(new, b"expected bytes")]),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        tampered.assert();
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorChecksum"
+        );
+        let folder = modpack_path(&mc_folder, "alpha");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("modConfigV2.json")).unwrap(),
+            manifest
+        );
+        assert!(folder.join("old.jar").exists());
+        assert!(!folder.join("new.jar").exists());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn install_modpack_verifies_hashes_and_records_reused_files() {
+        let server = MockServer::start();
+        let fresh = server.mock(|when, then| {
+            when.method(GET).path("/fresh.jar");
+            then.status(200).body("fresh bytes");
+        });
+        let replaced = server.mock(|when, then| {
+            when.method(GET).path("/kept.jar");
+            then.status(200).body("kept bytes");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let reused = online_mod("reused", format!("{}/reused.jar", server.base_url()));
+        let kept = online_mod("kept", format!("{}/kept.jar", server.base_url()));
+        seed_pack(
+            &mc_folder,
+            vec![reused.clone(), kept.clone()],
+            &[
+                ("reused.jar", "reused bytes"),
+                ("kept.jar", "locally changed"),
+            ],
+        );
+        let fresh_mod = online_mod("fresh", format!("{}/fresh.jar", server.base_url()));
+
+        install_modpack(
+            &mc_folder,
+            incoming(vec![
+                reused,
+                hashed(kept, b"kept bytes"),
+                hashed(fresh_mod, b"fresh bytes"),
+            ]),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        fresh.assert();
+        // The file on disk no longer matches the hash the pack names.
+        replaced.assert();
+        let installed = read_manifest(&mc_folder, "alpha");
+        let hashes: Vec<_> = installed
+            .mods
+            .iter()
+            .map(|mod_| mod_.sha512.clone().unwrap())
+            .collect();
+        assert_eq!(
+            hashes,
+            [b"reused bytes".as_slice(), b"kept bytes", b"fresh bytes"].map(sha512_hex)
+        );
+        assert_eq!(
+            std::fs::read(modpack_path(&mc_folder, "alpha").join("kept.jar")).unwrap(),
+            b"kept bytes"
+        );
+    }
+
+    #[tokio::test]
+    async fn install_modpack_removes_obsolete_files_named_under_an_older_url_policy() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let legacy = online_mod("legacy", "http://example.invalid/legacy.jar".to_string());
+        seed_pack(&mc_folder, vec![legacy], &[("legacy.jar", "legacy")]);
+
+        install_modpack(
+            &mc_folder,
+            incoming(Vec::new()),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            !modpack_path(&mc_folder, "alpha")
+                .join("legacy.jar")
+                .exists()
+        );
+        assert!(read_manifest(&mc_folder, "alpha").mods.is_empty());
+    }
+
+    #[tokio::test]
+    async fn install_modpack_rejects_traversal_names_and_file_names() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemorySettings::default();
+        let events = CollectingEvents::default();
+
+        let unsafe_pack = InstalledModpack {
+            mod_config_version: String::new(),
+            quadrant_version: String::new(),
+            name: "../escape".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: Vec::new(),
+        };
+        assert!(
+            install_modpack(&mc_folder, unsafe_pack, &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(!mc_folder.join("escape").exists());
+
+        let unsafe_file = InstalledModpack {
+            mod_config_version: String::new(),
+            quadrant_version: String::new(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: vec![online_mod(
+                "unsafe",
+                format!("{}/..%2Fescape.jar", server.base_url()),
+            )],
+        };
+        assert!(
+            install_modpack(&mc_folder, unsafe_file, &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(!mc_folder.join("escape.jar").exists());
+    }
+
+    #[tokio::test]
+    async fn failed_install_preserves_existing_pack_and_metadata() {
+        let server = MockServer::start();
+        let failed_download = server.mock(|when, then| {
+            when.method(GET).path("/new.jar");
+            then.status(500).body("failed");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack_folder = modpack_path(&mc_folder, "alpha");
+        std::fs::create_dir_all(&pack_folder).unwrap();
+        let old_pack = InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: "old".to_string(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: vec![online_mod(
+                "old",
+                "https://example.invalid/old.jar".to_string(),
+            )],
+        };
+        let old_manifest = serde_json::to_string_pretty(&old_pack).unwrap();
+        std::fs::write(pack_folder.join("modConfigV2.json"), &old_manifest).unwrap();
+        std::fs::write(pack_folder.join("old.jar"), "old").unwrap();
+        std::fs::write(pack_folder.join("quadrantSync.json"), "sync").unwrap();
+        std::fs::write(pack_folder.join("notes.txt"), "user file").unwrap();
+
+        let new_pack = InstalledModpack {
+            mods: vec![online_mod("new", format!("{}/new.jar", server.base_url()))],
+            quadrant_version: String::new(),
+            ..old_pack
+        };
+        assert!(
+            install_modpack(
+                &mc_folder,
+                new_pack,
+                &MemorySettings::default(),
+                &CollectingEvents::default(),
+            )
+            .await
+            .is_err()
+        );
+
+        failed_download.assert_calls(3);
+        assert_eq!(
+            std::fs::read_to_string(pack_folder.join("modConfigV2.json")).unwrap(),
+            old_manifest
+        );
+        assert!(pack_folder.join("old.jar").exists());
+        assert!(pack_folder.join("quadrantSync.json").exists());
+        assert!(pack_folder.join("notes.txt").exists());
+        assert!(!pack_folder.join("new.jar").exists());
+        assert!(!has_staging_folder(&pack_folder));
+    }
+
+    fn has_staging_folder(pack_folder: &Path) -> bool {
+        std::fs::read_dir(pack_folder).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".quadrant-install-")
+        })
+    }
+
+    #[test]
+    fn a_staging_folder_goes_once_a_cancelled_download_lets_go_of_its_file() {
+        let dir = tempdir().unwrap();
+        let staging = dir.path().join(".quadrant-install-1");
+        std::fs::create_dir(&staging).unwrap();
+        // Opened without sharing deletion, which std's own files allow.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let file = options.open(staging.join("partial.jar")).unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(file);
+        });
+
+        drop(StagingDir(staging.clone()));
+
+        assert!(!staging.exists());
+        writer.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_first_install_leaves_only_files_it_did_not_bring() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/good.jar");
+            then.status(200).body("good");
+        });
+        let mut missing = server.mock(|when, then| {
+            when.method(GET).path("/missing.jar");
+            then.status(404);
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack_folder = modpack_path(&mc_folder, "alpha");
+        let pack = incoming(
+            ["good", "missing"]
+                .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
+                .to_vec(),
+        );
+        let store = MemorySettings::default();
+        let events = CollectingEvents::default();
+
+        assert!(
+            install_modpack(&mc_folder, pack.clone(), &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(!pack_folder.exists());
+        assert!(get_modpacks(&mc_folder, false).await.unwrap().is_empty());
+
+        // The folder was there before this attempt, even with no manifest.
+        std::fs::create_dir(&pack_folder).unwrap();
+        assert!(
+            install_modpack(&mc_folder, pack.clone(), &store, &events)
+                .await
+                .is_err()
+        );
+        assert!(pack_folder.exists());
+        std::fs::remove_dir(&pack_folder).unwrap();
+
+        missing.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/missing.jar");
+            then.status(200).body("found");
+        });
+        install_modpack(&mc_folder, pack, &store, &events)
+            .await
+            .unwrap();
+        assert!(pack_folder.join("good.jar").exists());
+        assert!(pack_folder.join("missing.jar").exists());
+    }
+
+    #[test]
+    fn an_unfinished_new_pack_folder_removes_what_it_placed_and_nothing_else() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let folder = modpack_path(&mc_folder, "alpha");
+        let mut new_folder = NewPackFolder::create(&folder).unwrap().unwrap();
+        assert!(NewPackFolder::create(&folder).unwrap().is_none());
+        std::fs::write(folder.join("placed.jar"), "jar").unwrap();
+        new_folder.placed.push(folder.join("placed.jar"));
+        std::fs::write(folder.join("notes.txt"), "user file").unwrap();
+        drop(new_folder);
+
+        assert!(!folder.join("placed.jar").exists());
+        assert!(folder.join("notes.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn replacing_a_synced_pack_drops_its_cloud_link() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud-1")).unwrap();
+        let linked_to = async || {
+            let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+            (pack.modpack_id, pack.last_synced)
+        };
+        assert_eq!(linked_to().await, (Some("cloud-1".to_string()), 42_000));
+
+        install_modpack(
+            &mc_folder,
+            incoming(Vec::new()),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(linked_to().await, (None, 0));
+
+        // What every install of a cloud pack does next.
+        set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud-1")).unwrap();
+        assert_eq!(linked_to().await, (Some("cloud-1".to_string()), 43_000));
+    }
+
+    #[tokio::test]
+    async fn dropped_install_removes_its_staging_folder() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/slow.jar");
+            then.status(200)
+                .delay(std::time::Duration::from_secs(10))
+                .body("slow");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: vec![online_mod(
+                "slow",
+                format!("{}/slow.jar", server.base_url()),
+            )],
+        };
+        let store = MemorySettings::default();
+        let events = CollectingEvents::default();
+        let install = install_modpack(&mc_folder, pack, &store, &events);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), install)
+                .await
+                .is_err()
+        );
+
+        assert!(!modpack_path(&mc_folder, "alpha").exists());
+    }
+
+    #[tokio::test]
+    async fn files_that_never_reach_the_modpack_do_not_count_as_usage() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/mod.jar");
+            then.status(200).body("jar");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        // Nothing can be moved over a folder that isn't empty.
+        let in_the_way = modpack_path(&mc_folder, "alpha").join("mod.jar/kept");
+        std::fs::create_dir_all(in_the_way).unwrap();
+        let mod_ = InstalledMod {
+            name: "Mod".to_string(),
+            source: ModSource::Modrinth,
+            ..online_mod("mod", server.url("/mod.jar"))
+        };
+        let store = MemorySettings::default();
+
+        let installed = install_modpack(
+            &mc_folder,
+            incoming(vec![mod_]),
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await;
+
+        installed.unwrap_err();
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn install_modpack_counts_provider_usage_once_per_install() {
+        let server = MockServer::start();
+        let jars = server.mock(|when, then| {
+            when.method(GET).path_includes("/many-");
+            then.status(200).body("jar");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let store = MemorySettings::default();
+        store.set(&settings::MODRINTH_USAGE, 5).unwrap();
+        let events = CollectingEvents::default();
+        let mods = (0..(DOWNLOAD_CONCURRENCY * 2 + 1))
+            .map(|index| {
+                InstalledMod::minimal(
+                    format!("mod-{index}"),
+                    ModSource::Modrinth,
+                    format!("{}/many-{index}.jar", server.base_url()),
+                )
+            })
+            .map(|mod_| InstalledMod {
+                name: mod_.id.clone(),
+                ..mod_
+            })
+            .collect::<Vec<_>>();
+        let total = mods.len();
+        install_modpack(
+            &mc_folder,
+            InstalledModpack {
+                mod_config_version: "2".to_string(),
+                quadrant_version: String::new(),
+                name: "many".to_string(),
+                version: "1.20.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods,
+            },
+            &store,
+            &events,
+        )
+        .await
+        .unwrap();
+
+        jars.assert_calls(total);
+        assert_eq!(
+            store.get(&settings::MODRINTH_USAGE).unwrap(),
+            5 + total as i64
+        );
+        let progress: Vec<Progress> = events
+            .all()
+            .into_iter()
+            .filter_map(|event| match event {
+                HostEvent::ModpackDownloadProgress { modpack, progress } => {
+                    assert_eq!(modpack, "many");
+                    Some(progress)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(progress.len(), total + 1);
+        assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
+        assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
+    }
+
+    /// A pack of two files, the second of which turns out to be gone after
+    /// `delay`.
+    fn half_served_pack(server: &MockServer, delay: std::time::Duration) -> InstalledModpack {
+        server.mock(|when, then| {
+            when.method(GET).path("/here.jar");
+            then.status(200).body("jar");
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/gone.jar");
+            then.status(404).delay(delay);
+        });
+        InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: ["here", "gone"]
+                .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
+                .to_vec(),
+        }
+    }
+
+    fn one_file_and_no_more() -> [HostEvent; 2] {
+        let modpack = || "alpha".to_string();
+        [
+            HostEvent::ModpackDownloadProgress {
+                modpack: modpack(),
+                progress: Progress::of(1, 3),
+            },
+            HostEvent::ModpackDownloadFailed { modpack: modpack() },
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_install_that_fails_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_millis(300));
+        let events = CollectingEvents::default();
+
+        install_modpack(&mc_folder, pack, &MemorySettings::default(), &events)
+            .await
+            .unwrap_err();
+
+        assert_eq!(events.all(), one_file_and_no_more());
+    }
+
+    #[tokio::test]
+    async fn an_install_given_up_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_secs(60));
+        let events = CollectingEvents::default();
+        let settings = MemorySettings::default();
+        let first_progress = async {
+            while events.all().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+
+        tokio::select! {
+            installed = install_modpack(&mc_folder, pack, &settings, &events) => {
+                panic!("nothing gave it up: {installed:?}")
+            }
+            () = first_progress => {}
+        }
+
+        assert_eq!(events.all(), one_file_and_no_more());
+    }
+
+    async fn install_cloud_copy(
+        mc_folder: &Path,
+        version: &str,
+        events: &impl EventSink,
+    ) -> Result<LocalModpack> {
+        let pack = InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "pack".to_string(),
+            version: version.to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: Vec::new(),
+        };
+        let link = CloudLink {
+            modpack_id: "cloud".to_string(),
+            synced_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+        };
+        install_synced_modpack(mc_folder, pack, &link, &MemorySettings::default(), events).await?;
+        Ok(get_modpack(mc_folder, "pack").await?.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_cloud_pack_is_linked_as_it_is_installed() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let installed = install_cloud_copy(&mc_folder, "1.21.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+        assert_eq!(installed.modpack_id.as_deref(), Some("cloud"));
+        assert_eq!(installed.last_synced, 1_700_000_000_000);
+    }
+
+    /// Puts a folder where the link goes once the pack's files are in place.
+    struct BlocksTheLink(PathBuf);
+
+    impl EventSink for BlocksTheLink {
+        fn publish(&self, event: HostEvent) {
+            if let HostEvent::ModpackDownloadProgress { progress, .. } = event
+                && progress.is_done()
+            {
+                std::fs::create_dir(self.0.join(SYNC_INFO)).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cloud_pack_that_cant_be_linked_is_an_unsynced_one() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        install_cloud_copy(&mc_folder, "1.20.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+
+        let blocked = BlocksTheLink(modpack_path(&mc_folder, "pack"));
+        let error = install_cloud_copy(&mc_folder, "1.21.1", &blocked)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorCloudLinkNotSaved"
+        );
+        let installed = get_modpack(&mc_folder, "pack").await.unwrap().unwrap();
+        assert_eq!(installed.version, "1.21.1");
+        assert_eq!((installed.modpack_id, installed.last_synced), (None, 0));
+    }
+
+    #[test]
+    fn an_install_says_whose_pack_it_replaces() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let replaced = |cloud_id| replaced_by_install(&mc_folder, "pack", cloud_id).unwrap();
+        assert_eq!(replaced(None), Replaced::Nothing);
+
+        std::fs::create_dir(mc_folder.join("modpacks/pack")).unwrap();
+        assert_eq!(replaced(None), Replaced::AnotherPack);
+        assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
+
+        set_modpack_sync_date(&mc_folder, 1, "pack", Some("one")).unwrap();
+        assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
+        assert_eq!(replaced(Some("two")), Replaced::AnotherPack);
+        assert_eq!(replaced(None), Replaced::AnotherPack);
+        assert!(replaced_by_install(&mc_folder, "../pack", None).is_err());
+    }
+}

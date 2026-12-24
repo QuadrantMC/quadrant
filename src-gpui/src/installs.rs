@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
-    mc_mod::{FileChoice, Project, ProjectRef},
+    install::{FileChoice, ProjectRef},
+    mc_mod::Project,
     models::{InstalledMod, LocalModpack, ModSource, ModType},
 };
 use quadrant_host::QuadrantHost;

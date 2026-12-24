@@ -5,10 +5,11 @@ use clap::Subcommand;
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
+    install::{FileChoice, ProjectRef, modpack::Replaced},
     links::{parse_share_code, share_link},
-    mc_mod::{FileChoice, Project, ProjectRef, UpdateCheck, check_update, get_versions},
+    mc_mod::{Project, UpdateCheck, check_update, get_versions},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, UniversalModFile},
-    modpacks::{Replaced, clean_name, listing_order, review_incoming_mods},
+    modpacks::{clean_name, listing_order, review_incoming_mods},
     settings,
 };
 use quadrant_host::QuadrantHost;

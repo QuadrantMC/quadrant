@@ -4,7 +4,8 @@
 use quadrant_core::{
     Result,
     account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-    mc_mod::{FileChoice, IdentifiedMod, ProjectRef, identify_modpack, install},
+    install::{FileChoice, ProjectRef, install},
+    mc_mod::{IdentifiedMod, identify_modpack},
     models::{InstalledMod, ModType},
     modpacks::{delete_mod, register_mod},
     settings,

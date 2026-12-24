@@ -3,8 +3,9 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
+    install::{FileChoice, ProjectRef},
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    mc_mod::{self, FileChoice, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck},
+    mc_mod::{self, Project, Provider, SearchQuery, SortBy, UpdateCheck},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
     search::{self, MergedCategory},
     settings,

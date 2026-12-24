@@ -22,7 +22,8 @@
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
-//! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
+//! - [`mc_mod`]: mod provider integration and identification
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`search`]: which providers a search asks and how their results are ordered
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`account`]: account, sync, share, and settings-sync logic
@@ -104,6 +105,7 @@ pub mod events;
 pub mod fs;
 pub mod game_dir;
 pub mod http;
+pub mod install;
 pub mod install_defaults;
 mod jar;
 pub mod links;

@@ -8,8 +8,8 @@ use gpui::{App, Context, ElementId, Entity, SharedString, Window};
 use gpui_component::button::Button;
 use quadrant_core::{
     events::HostEvent,
+    install::modpack::Replaced,
     models::{CloudLink, InstalledModpack},
-    modpacks::Replaced,
 };
 
 use super::{

@@ -14,7 +14,8 @@ use httpmock::{
 use quadrant_core::{
     account::quadrant_sync::SyncedModpack,
     cache,
-    mc_mod::{FileChoice, ProjectRef, Provider},
+    install::{FileChoice, ProjectRef},
+    mc_mod::Provider,
     models::{InstalledMod, ModLoader, ModType, Notification, UniversalModFile},
     settings,
 };

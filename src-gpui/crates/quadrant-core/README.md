@@ -52,7 +52,8 @@ Right now it is a Rust library with explicit host integration points. If your fr
 - `events`: typed backend events for progress and frontend refreshes
 - `ports`: host-provided abstractions such as settings, secrets, and events
 - `modpacks`: local modpack filesystem logic
-- `mc_mod`: mod provider integration, cache handling, install flows, and mod identification
+- `mc_mod`: mod provider integration and mod identification
+- `install`: installing a mod, a resource or shader pack, or a whole modpack
 - `account`: account, sync, share, and settings-sync logic
 - `rss`: Quadrant news feed fetching
 - `telemetry`: telemetry payload and submission logic

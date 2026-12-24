@@ -82,25 +82,24 @@ Owns local modpack filesystem behavior:
 - creating/updating/deleting modpacks
 - registering/removing mods from a modpack
 - syncing local sync metadata
-- downloading and installing modpack contents
 - exporting modpacks to zip
 
 ### `mc_mod`
 
-Owns mod-provider and mod-install behavior:
+Owns what is asked of the mod providers:
 
 - Minecraft version fetch
 - search across providers
 - one `Provider` type for everything asked of Modrinth or CurseForge
 - update checks
-- remote file download
-- install into modpacks/resourcepacks/shaderpacks
-- cache handling
 - mod identification
 
-Submodules:
+### `install`
 
-- `cache`
+Puts files where Minecraft finds them:
+
+- a mod into a modpack, or a resource or shader pack into game folders
+- `install::modpack`: a whole modpack, all of it or nothing
 
 ### `account`
 

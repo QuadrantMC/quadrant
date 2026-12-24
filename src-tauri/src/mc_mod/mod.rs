@@ -1,6 +1,7 @@
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{FileChoice, ProjectRef, SearchQuery, SortBy},
+    install::{FileChoice, ProjectRef},
+    mc_mod::{SearchQuery, SortBy},
     models::ModLoader,
     pack_dir::PackDir,
     settings,

@@ -5,8 +5,6 @@ use crate::{
     Result,
     error::ErrorCode,
     models::{ModLoader, ModSource, ModType, UniversalModFile},
-    ports::SettingsStore,
-    settings::{self, Setting},
 };
 
 /// A site to ask. A request it refuses is an error and never an empty answer,
@@ -180,18 +178,10 @@ impl Provider {
 
     /// The project's file with this id, which Modrinth calls a version. A file
     /// of another project is not found.
-    pub(super) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
+    pub(crate) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
         match self {
             Self::CurseForge => curseforge::file(id, file_id).await,
             Self::Modrinth => modrinth::file(id, file_id).await,
-        }
-    }
-
-    /// The setting that counts the files installed from here.
-    fn usage_setting(self) -> &'static Setting<i64> {
-        match self {
-            Self::CurseForge => &settings::CURSEFORGE_USAGE,
-            Self::Modrinth => &settings::MODRINTH_USAGE,
         }
     }
 
@@ -219,22 +209,6 @@ impl Provider {
             Self::CurseForge => format!("https://curseforge.com/members/{username}"),
             Self::Modrinth => format!("https://modrinth.com/user/{username}"),
         }
-    }
-}
-
-/// Adds installed files, named by where each came from, to the usage report.
-/// They are installed by now, so a count that fails is only logged.
-pub(crate) fn count_installed(settings: &impl SettingsStore, files: &[Provider]) {
-    if files.is_empty() {
-        return;
-    }
-    let counted = settings.edit(|values| {
-        for provider in files {
-            provider.usage_setting().add(values, 1);
-        }
-    });
-    if let Err(error) = counted {
-        log::warn!("Failed to count {} installed file(s): {error}", files.len());
     }
 }
 
