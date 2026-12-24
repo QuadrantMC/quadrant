@@ -1,10 +1,10 @@
 //! Getting a file onto the disk, with the hashes of the bytes written.
 
-use super::http::{check_status, provider_http_client};
 use crate::{
     Result,
     error::{ErrorCode, is_temporary},
     fs::{Hasher, Hashes},
+    http::{check_status, provider_http_client},
 };
 use futures::StreamExt;
 use std::{path::Path, time::Duration};

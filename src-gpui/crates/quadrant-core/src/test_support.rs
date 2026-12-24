@@ -12,7 +12,8 @@ use serde_json::Value;
 use crate::{
     Result,
     events::HostEvent,
-    mc_mod::{curseforge, http},
+    http,
+    mc_mod::curseforge,
     ports::{EventSink, SettingsStore},
     settings::Values,
 };

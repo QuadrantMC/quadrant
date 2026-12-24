@@ -1,5 +1,4 @@
-use super::get_user_agent;
-use crate::{Result, error::ErrorCode};
+use crate::{Result, error::ErrorCode, mc_mod::get_user_agent};
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions, MokaManager};
 use moka::future::Cache as MokaCache;
 use once_cell::sync::Lazy;

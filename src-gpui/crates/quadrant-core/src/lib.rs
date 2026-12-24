@@ -7,6 +7,7 @@
 //!
 //! # Module Overview
 //!
+//! - [`cache`]: the downloads kept for the next install of the same file
 //! - [`config`]: where Minecraft's folder is by default
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`models`]: shared serialization-friendly types
@@ -93,13 +94,16 @@
 )]
 
 pub mod account;
+pub mod cache;
 pub mod config;
 pub mod content;
 pub mod error;
 pub mod events;
 pub mod fs;
 pub mod game_dir;
+pub(crate) mod http;
 pub mod install_defaults;
+mod jar;
 pub mod links;
 pub mod mc_mod;
 pub mod models;

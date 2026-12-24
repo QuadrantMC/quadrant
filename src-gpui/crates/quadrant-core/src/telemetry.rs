@@ -4,8 +4,7 @@ use chrono::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Result, account::backend_base_url, mc_mod::http::provider_http_client, ports::SettingsStore,
-    settings,
+    Result, account::backend_base_url, http::provider_http_client, ports::SettingsStore, settings,
 };
 
 /// Telemetry payload submitted to the Quadrant backend.

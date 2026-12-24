@@ -254,7 +254,7 @@ impl QuadrantHost {
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
-        quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
+        quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
     /// Lists Prism instances, or nothing when the feature is off or Prism is

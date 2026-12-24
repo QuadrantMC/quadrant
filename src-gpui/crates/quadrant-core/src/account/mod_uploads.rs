@@ -13,6 +13,7 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{is_portable_file_name, sha512_hex},
+    jar::is_jar,
     mc_mod::{
         IdentifiedMod, ModType, download_file_name, has_jar_extension, identify_jars, unknown_jars,
     },
@@ -137,7 +138,7 @@ pub enum UploadOutcome {
 /// Sending can take far longer than the shared client's read timeout allows,
 /// so uploads get a client without one and a deadline sized to the file.
 static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    crate::mc_mod::http::client_builder_without_read_timeout()
+    crate::http::client_builder_without_read_timeout()
         .build()
         .expect("failed to build the upload HTTP client")
 });
@@ -307,7 +308,7 @@ struct ReadJar {
 /// Reads and hashes a jar on the blocking pool.
 async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar> {
     tokio::task::spawn_blocking(move || {
-        if upload_blocker(&file_name, crate::mc_mod::is_jar(&path)).is_some() {
+        if upload_blocker(&file_name, is_jar(&path)).is_some() {
             return Err(ErrorCode::UploadRejected.into());
         }
         let contents = std::fs::read(&path)?;

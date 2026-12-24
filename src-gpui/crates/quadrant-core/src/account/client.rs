@@ -26,7 +26,7 @@ const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sends no `User-Agent` of its own: [`AccountClient::request`] adds the host's.
 pub(super) static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
-    crate::mc_mod::http::shared_client_builder()
+    crate::http::shared_client_builder()
         .build()
         .expect("failed to build shared account HTTP client")
 });

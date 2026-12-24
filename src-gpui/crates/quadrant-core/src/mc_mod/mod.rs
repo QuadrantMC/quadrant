@@ -6,32 +6,27 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Result,
+    Result, cache,
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{Hashes, copy_hashing, hash_file, write_atomically},
     game_dir::{ContentKind, GameDir},
+    http,
+    jar::is_jar,
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
 };
 
-#[cfg(test)]
-use cache::file_hash;
-use cache::get_cache_index;
 use download::fetch;
 pub(crate) use provider::count_installed;
 
-pub mod cache;
 pub(crate) mod curseforge;
 mod curseforge_fingerprint;
 pub(crate) mod download;
-pub(crate) mod http;
-mod jar;
 mod modrinth;
 mod provider;
 
-pub(crate) use jar::is_jar;
 pub use provider::{Provider, SearchQuery, SortBy};
 
 /// Broad category of downloadable Minecraft content.
@@ -478,7 +473,7 @@ async fn get_file(file: UniversalModFile, downloading: impl Fn(Progress)) -> Res
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
 
-    if let Some(cached_file) = get_cache_index(file.sha1.clone()).await? {
+    if let Some(cached_file) = cache::get_cache_index(file.sha1.clone()).await? {
         log::info!("Cache hit for {} (sha1={})", file.file_name, file.sha1);
         let cached_path = PathBuf::from(&cached_file.file_name);
         let hashed = {
@@ -794,7 +789,10 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
-    use crate::fs::sha512_hex;
+    use crate::{
+        cache::{add_cache_index, file_hash},
+        fs::sha512_hex,
+    };
     use serde_json::{Value, json};
 
     use super::*;
@@ -1510,11 +1508,10 @@ mod tests {
             then.status(200).body("fresh bytes");
         });
         let bytes = b"fresh bytes";
-        let sha1 = crate::mc_mod::cache::file_hash(bytes);
-        let cached =
-            crate::mc_mod::cache::add_cache_index("mod.jar".to_string(), bytes, sha1.clone())
-                .await
-                .unwrap();
+        let sha1 = file_hash(bytes);
+        let cached = add_cache_index("mod.jar".to_string(), bytes, sha1.clone())
+            .await
+            .unwrap();
         std::fs::remove_file(&cached).unwrap();
 
         let path = get_file(

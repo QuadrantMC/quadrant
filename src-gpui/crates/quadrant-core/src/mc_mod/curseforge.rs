@@ -17,7 +17,7 @@ use super::{
     IdentifiedMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
     UniversalModFile, UnknownJar, check_provider_id,
 };
-use crate::mc_mod::http::{Api, List};
+use crate::http::{Api, List};
 
 const API: Api = Api {
     base: "https://api.curseforge.com",

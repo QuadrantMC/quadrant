@@ -8,10 +8,10 @@ use serde_json::json;
 use crate::{
     Result,
     error::ErrorCode,
+    http::{Api, List},
     models::{ModLoader, ModSource},
 };
 
-use super::http::{Api, List};
 use super::{
     IdentifiedMod, InstalledMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
     UniversalModFile, UnknownJar, check_provider_id,

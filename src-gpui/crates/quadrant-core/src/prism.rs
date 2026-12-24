@@ -10,7 +10,7 @@ use crate::{
     error::ErrorCode,
     fs::{is_single_path_component, write_file_atomically},
     game_dir::GameDir,
-    mc_mod::http::Api,
+    http::Api,
     models::{InstalledModpack, ModLoader},
     pack_dir::{PackDir, PacksLock, lock_packs},
 };
