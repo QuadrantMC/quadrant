@@ -28,8 +28,9 @@ pub(crate) struct PackUpdates {
     account: Arc<Account>,
     config: ConfigStore,
     events: Events,
-    /// The last notification carried out for each modpack, since the history
-    /// can bring one again.
+    /// The time of the last notification carried out for each modpack, since
+    /// the history can bring one again. Its id says nothing: the API keeps one
+    /// notification per modpack and only moves its time with each push.
     done: Mutex<HashMap<String, String>>,
 }
 
@@ -50,7 +51,7 @@ impl PackUpdates {
         let mut pending: Vec<&Notification> = Vec::new();
         for notification in history.iter().filter(|it| is_update(it)) {
             let modpack = modpack_key(notification);
-            if done.get(modpack) != Some(&notification.notification_id) {
+            if done.get(modpack) != Some(&notification.created_at) {
                 pending.retain(|earlier| modpack_key(earlier) != modpack);
                 pending.push(notification);
             }
@@ -70,7 +71,7 @@ impl PackUpdates {
             Ok(()) => {
                 self.done().insert(
                     modpack_key(notification).to_string(),
-                    notification.notification_id.clone(),
+                    notification.created_at.clone(),
                 );
             }
             Err(error) => log::warn!("Failed to process a modpack sync notification: {error:#}"),
@@ -410,27 +411,25 @@ mod tests {
     async fn only_the_last_update_of_each_pack_is_carried_out_and_only_once() {
         let folders = Folders::new();
         let updates = updates(&folders);
-        let announce = |id: &str, modpack_id: &str| {
+        let announce = |minute: u32, modpack_id: &str| {
             let mut pack = pushed_elsewhere(&[]);
             pack.modpack_id = modpack_id.to_string();
-            update_notification(id, &pack)
+            Notification {
+                created_at: format!("2026-12-01T00:{minute:02}:00Z"),
+                ..update_notification(modpack_id, &pack)
+            }
         };
-        let history = [
-            announce("first", "a"),
-            announce("other", "b"),
-            announce("second", "a"),
-        ];
-        let ids = |pending: Vec<Notification>| {
-            let ids = pending.into_iter().map(|update| update.notification_id);
-            ids.collect::<Vec<_>>()
-        };
-        assert_eq!(ids(updates.pending(&history)), ["other", "second"]);
+        let history = [announce(1, "a"), announce(2, "b"), announce(3, "a")];
+        let [_, other, last] = history.clone();
+        let both = [other.clone(), last.clone()];
+        assert_eq!(updates.pending(&history), both);
 
-        updates.carry_out(&history[2]).await;
-        assert_eq!(ids(updates.pending(&history[1..])), ["other"]);
-        assert_eq!(ids(updates.pending(&[announce("third", "a")])), ["third"]);
+        updates.carry_out(&last).await;
+        assert_eq!(updates.pending(&history[1..]), [other]);
+        let next = announce(4, "a");
+        assert_eq!(updates.pending(std::slice::from_ref(&next)), [next]);
 
         updates.reset();
-        assert_eq!(ids(updates.pending(&history)), ["other", "second"]);
+        assert_eq!(updates.pending(&history), both);
     }
 }

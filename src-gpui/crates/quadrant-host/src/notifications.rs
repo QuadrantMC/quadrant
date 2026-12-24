@@ -197,7 +197,7 @@ impl Notifications {
     }
 
     /// Shows notifications, which run from old to new, and does what they ask
-    /// for. Both can bring one again, and then nothing happens.
+    /// for. The history and the socket can bring one again, which does nothing.
     async fn take_in(&self, notifications: Vec<Notification>) -> Result<()> {
         let updates = self.updates.pending(&notifications);
         let news = {
@@ -396,6 +396,37 @@ mod tests {
         let seen = vec![membership("m1", "pack-1")];
         notifications.take_in(seen).await.unwrap();
         assert!(listed_again().is_empty());
+    }
+
+    /// The API has one notification per modpack. Each push gives it another time
+    /// and message but leaves its id.
+    #[tokio::test]
+    async fn every_push_to_a_modpack_updates_it_here() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        for pushed_after in [60, 120] {
+            let last_synced = SYNCED_AT + pushed_after;
+            let update = Notification {
+                created_at: format!("2026-12-01T00:{:02}:00Z", pushed_after / 60),
+                ..update_notification(
+                    "update",
+                    &SyncedModpack {
+                        name: PACK.to_string(),
+                        minecraft_version: "1.21.1".to_string(),
+                        mod_loader: ModLoader::Fabric,
+                        mods: "[]".to_string(),
+                        owners: Vec::new(),
+                        last_synced,
+                        modpack_id: CLOUD_PACK.to_string(),
+                    },
+                )
+            };
+
+            notifications.take_in_frame(&frame(&update)).await.unwrap();
+
+            let pack = fixture.folders.pack(PACK).await;
+            assert_eq!(pack.last_synced, last_synced * 1000);
+        }
     }
 
     /// The user can then install it from the list of cloud packs, so that has to
