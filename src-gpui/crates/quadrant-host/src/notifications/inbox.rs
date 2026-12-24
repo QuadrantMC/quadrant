@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, collections::HashMap, fmt};
 
-use quadrant_core::account::id::Notification;
+use quadrant_core::account::id::{Notification, NotificationCursor};
 
 use super::socket::REPLAY_LIMIT;
 use crate::pack_updates::is_update;
@@ -12,6 +12,8 @@ use crate::pack_updates::is_update;
 #[derive(Default)]
 pub(super) struct Inbox {
     by_key: HashMap<String, Notification>,
+    /// How far its history was fetched, once that was asked for.
+    pub(super) cursor: Option<NotificationCursor>,
 }
 
 /// A notification is for another account than those before it. The requests of
@@ -73,12 +75,6 @@ impl Inbox {
             }
             None => false,
         }
-    }
-
-    /// When the newest one was created.
-    pub(super) fn last_time(&self) -> Option<String> {
-        let newest = self.by_key.values().max_by(|a, b| by_age(a, b))?;
-        Some(newest.created_at.clone())
     }
 
     /// All of them, from new to old.

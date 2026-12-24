@@ -41,7 +41,8 @@ pub enum NotificationsCommand {
     /// Those workers change state: settings sync may pull the cloud settings
     /// over the local ones or push the local ones, modpacks with a remote
     /// update are updated when autoQuadrantSync is on, and the notification
-    /// cursor the desktop app shares moves forward.
+    /// cursor the desktop app shares moves forward, so an app started later
+    /// doesn't show what was printed here.
     Watch,
 }
 
