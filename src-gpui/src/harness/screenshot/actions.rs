@@ -71,7 +71,9 @@ impl Stage {
 
     /// Opens the Details of the modpack `name`.
     pub fn open_details(&self, name: &str) -> Result<()> {
-        self.on_modpack(name, |page, modpack, _, cx| page.open_details(modpack, cx))
+        self.on_modpack(name, |page, modpack, window, cx| {
+            page.open_details(modpack, window, cx)
+        })
     }
 
     pub fn resize(&self, size: Size<Pixels>) -> Result<()> {

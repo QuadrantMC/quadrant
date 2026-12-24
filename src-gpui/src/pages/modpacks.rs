@@ -101,7 +101,7 @@ impl ModpacksPage {
             &list,
             window,
             |this, _, open: &OpenMods, window, cx| match open {
-                OpenMods::Local(modpack) => this.open_details(modpack.clone(), cx),
+                OpenMods::Local(modpack) => this.open_details(modpack.clone(), window, cx),
                 OpenMods::Cloud(modpack, link) => {
                     let origin = Origin::Cloud(link.clone());
                     this.open_shared((**modpack).clone(), origin, window, cx);
@@ -220,8 +220,13 @@ impl ModpacksPage {
         }
     }
 
-    pub fn open_details(&mut self, modpack: Arc<LocalModpack>, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| ModpackView::new(modpack, true, cx));
+    pub fn open_details(
+        &mut self,
+        modpack: Arc<LocalModpack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| ModpackView::new(modpack, true, window, cx));
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Details {

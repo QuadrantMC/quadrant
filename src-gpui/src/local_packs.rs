@@ -238,7 +238,7 @@ mod tests {
     #[gpui::test]
     fn a_change_made_outside_is_seen_while_a_page_watches(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| CurrentModpackPage::new(cx));
+        let (page, mut cx) = test_app::open(dir.path(), cx, CurrentModpackPage::new);
         let packs = cx.update(|_, cx| LocalPacks::global(cx));
         settle(&mut cx);
         let told = Rc::new(Cell::new(0));

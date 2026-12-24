@@ -275,10 +275,6 @@ impl GridList {
         &self.list.state
     }
 
-    pub fn shape(&self) -> Shape {
-        self.shape
-    }
-
     /// Re-shapes the list for this frame's items, and hints them again when
     /// gpui dropped their heights.
     pub fn set_shape(&mut self, shape: Shape) {
@@ -550,12 +546,12 @@ mod tests {
                 } else {
                     2
                 };
-                self.list.set_shape(Shape {
+                let shape = Shape {
                     headers: 1,
                     rows: Rows::new(CARDS, columns),
                     trailers: 0,
-                });
-                let shape = self.list.shape();
+                };
+                self.list.set_shape(shape);
                 div()
                     .size_full()
                     .child(

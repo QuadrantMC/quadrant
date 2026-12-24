@@ -24,16 +24,18 @@ pub struct CurrentModpackPage {
 }
 
 impl CurrentModpackPage {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this: &mut Self, _, cx| this.show_applied(cx));
+        let packs_changed = cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.show_applied(window, cx)
+        });
         let mut page = Self {
             packs,
             view: None,
             watch: Some(LocalPacks::watch(cx)),
             _packs_changed: packs_changed,
         };
-        page.show_applied(cx);
+        page.show_applied(window, cx);
         page
     }
 
@@ -55,7 +57,7 @@ impl CurrentModpackPage {
 
     /// Points the view at the applied modpack, which it then follows by
     /// itself. Another pack gets a view of its own.
-    fn show_applied(&mut self, cx: &mut Context<Self>) {
+    fn show_applied(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let applied = self.packs.read(cx).applied().cloned();
         if let Some(shown) = &self.view {
             let name = &shown.read(cx).modpack().name;
@@ -67,7 +69,8 @@ impl CurrentModpackPage {
             }
             shown.update(cx, |view, cx| view.close_uploads(cx));
         }
-        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, cx)));
+        self.view =
+            applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, window, cx)));
         cx.notify();
     }
 
@@ -129,7 +132,7 @@ mod tests {
             r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
         )
         .unwrap();
-        let (page, mut cx) = test_app::open(dir, cx, |_, cx| CurrentModpackPage::new(cx));
+        let (page, mut cx) = test_app::open(dir, cx, CurrentModpackPage::new);
         page.update(&mut cx, |page, cx| page.hidden(cx));
         apply("Alpha", &mut cx);
         cx.update(|_, cx| {
@@ -161,7 +164,7 @@ mod tests {
     #[gpui::test]
     fn a_change_to_another_pack_draws_nothing(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| CurrentModpackPage::new(cx));
+        let (page, mut cx) = test_app::open(dir.path(), cx, CurrentModpackPage::new);
         page.update(&mut cx, |page, cx| page.hidden(cx));
         apply("Alpha", &mut cx);
         let drawn = Rc::new(Cell::new(false));
@@ -206,8 +209,8 @@ mod tests {
         apply("Alpha", &mut cx);
         page.read_with(&cx, |page, cx| {
             let view = page.view.as_ref().unwrap();
-            let shown = view.read(cx).status("fixture-unknown", cx);
-            assert_eq!(shown.running, Some(Running::Register));
+            let running = view.read(cx).running("fixture-unknown", cx);
+            assert_eq!(running, Some(Running::Register));
         });
     }
 

@@ -657,7 +657,9 @@ mod tests {
                 };
                 page.update(cx, |page, cx| {
                     let alpha = LocalPacks::global(cx).read(cx).named("Alpha").cloned();
-                    alpha.map(|alpha| page.open_details(alpha, cx)).is_some()
+                    alpha
+                        .map(|alpha| page.open_details(alpha, window, cx))
+                        .is_some()
                 })
             })
         });

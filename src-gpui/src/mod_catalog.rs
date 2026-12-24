@@ -30,18 +30,22 @@ pub const CONCURRENCY: usize = 6;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ModKey {
+struct ModKey {
     provider: Provider,
     id: String,
 }
 
 impl ModKey {
     /// `None` for a source no provider answers for.
-    pub fn new(source: &ModSource, id: &str) -> Option<Self> {
+    fn new(source: &ModSource, id: &str) -> Option<Self> {
         Some(Self {
             provider: source.provider().ok()?,
             id: id.to_string(),
         })
+    }
+
+    fn of(project: &Project) -> Option<Self> {
+        Self::new(&project.source, &project.id)
     }
 }
 
@@ -82,6 +86,8 @@ fn unreachable(error: anyhow::Error) -> bool {
 /// How far the catalog got with a set of mods, for `loadingMods`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
+    /// The mods a provider is asked about at all.
+    pub asked: usize,
     pub found: usize,
     pub pending: usize,
 }
@@ -111,34 +117,39 @@ impl ModCatalog {
         catalog
     }
 
-    /// The provider's record of a mod, once it has answered.
-    pub fn get(&self, source: &ModSource, id: &str) -> Option<&Arc<Project>> {
-        match self.known.get(&ModKey::new(source, id)?)? {
-            Answer::Found(found) => Some(found),
-            Answer::Pending | Answer::Missing | Answer::Unreachable(_) => None,
+    /// What the provider of `project` says about it, or `project` itself until
+    /// it has answered.
+    pub fn record<'a>(&'a self, project: &'a Arc<Project>) -> &'a Arc<Project> {
+        match ModKey::of(project).and_then(|key| self.known.get(&key)) {
+            Some(Answer::Found(found)) => found,
+            _ => project,
         }
     }
 
-    /// How many of `keys` have a record and how many are still being asked
-    /// about. A key never asked about counts as neither.
-    pub fn tally<'a>(&self, keys: impl IntoIterator<Item = &'a ModKey>) -> Tally {
-        keys.into_iter().fold(Tally::default(), |mut tally, key| {
-            match self.known.get(key) {
+    pub fn tally<'a>(&self, mods: impl IntoIterator<Item = &'a Project>) -> Tally {
+        let mut tally = Tally::default();
+        for key in mods.into_iter().filter_map(ModKey::of) {
+            tally.asked += 1;
+            match self.known.get(&key) {
                 Some(Answer::Found(_)) => tally.found += 1,
                 Some(Answer::Pending) => tally.pending += 1,
                 Some(Answer::Missing | Answer::Unreachable(_)) | None => {}
             }
-            tally
-        })
+        }
+        tally
     }
 
     /// Asks about every mod not asked about yet, and again about those a
     /// provider couldn't answer for a while ago. Observers are notified when
     /// records arrive and once the queue runs dry; a mod the provider doesn't
     /// know changes nothing before then.
-    pub fn want(&mut self, mods: impl IntoIterator<Item = ModKey>, cx: &mut Context<Self>) {
+    pub fn want<'a>(
+        &mut self,
+        mods: impl IntoIterator<Item = &'a Project>,
+        cx: &mut Context<Self>,
+    ) {
         let now = Instant::now();
-        for key in mods {
+        for key in mods.into_iter().filter_map(ModKey::of) {
             if self.known.get(&key).is_none_or(|answer| answer.due(now)) {
                 self.known.insert(key.clone(), Answer::Pending);
                 self.queue.push_back(key);
@@ -161,7 +172,7 @@ impl ModCatalog {
     /// Takes `record` for its provider's answer.
     #[cfg(test)]
     pub fn answer(&mut self, record: Project, cx: &mut Context<Self>) {
-        if let Some(key) = ModKey::new(&record.source, &record.id) {
+        if let Some(key) = ModKey::of(&record) {
             self.known.insert(key, Answer::Found(Arc::new(record)));
             cx.notify();
         }
@@ -261,6 +272,27 @@ mod tests {
         assert!(unreachable.due(later));
         for settled in [Answer::Pending, Answer::Missing] {
             assert!(!settled.due(later));
+        }
+    }
+
+    #[test]
+    fn only_a_providers_mod_is_asked_about() {
+        use quadrant_core::models::InstalledMod;
+
+        for (source, asked) in [
+            (ModSource::Modrinth, true),
+            (ModSource::CurseForge, true),
+            (ModSource::Quadrant, false),
+            (ModSource::Online, false),
+        ] {
+            let link = "https://example.com/a.jar".to_string();
+            let project = Project::from(&InstalledMod::minimal("a".into(), source, link));
+            assert_eq!(
+                ModKey::of(&project).is_some(),
+                asked,
+                "{:?}",
+                project.source
+            );
         }
     }
 }
