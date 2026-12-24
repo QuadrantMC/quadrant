@@ -1,7 +1,7 @@
 use crate::{
     Result,
     events::HostEvent,
-    settings::{Setting, SettingValue, Values},
+    settings::{self, Setting, SettingValue, Values},
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,16 @@ pub trait SettingsStore {
     /// Makes `change` in one write: other readers and writers see all of it or
     /// nothing, and so does the disk when it fails.
     fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()>;
+
+    /// Stores a first value for every setting that has none, or one of another
+    /// type, in one write. A host calls it before anything reads a setting.
+    /// A setting whose being unset means something stays unset.
+    fn initialize(&self) -> Result<()> {
+        if settings::missing_from(&self.entries()?).is_empty() {
+            return Ok(());
+        }
+        self.edit(|values| values.extend(settings::missing_from(values)))
+    }
 
     fn get<T: SettingValue>(&self, setting: &Setting<T>) -> Result<T> {
         Ok(setting.parse(self.get_value(setting.key)?.as_ref()))

@@ -3,7 +3,7 @@ use quadrant_core::{
     events::HostEvent,
     modpacks,
     ports::{EventSink, SettingsStore},
-    settings::{self, Values},
+    settings::Values,
 };
 use serde_json::Value;
 use std::{cell::RefCell, env, path::PathBuf};
@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
     let mc_folder = PathBuf::from(&args[1]);
     let command = &args[2];
     let store = MemoryStore::default();
-    settings::initialize(&store)?;
+    store.initialize()?;
     let events = LoggingEvents;
 
     match command.as_str() {

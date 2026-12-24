@@ -77,7 +77,7 @@
 //!
 //! let store = MemoryStore::default();
 //! let _events = NoopEvents;
-//! settings::initialize(&store)?;
+//! store.initialize()?;
 //! assert!(store.get(&settings::MODRINTH)?);
 //! # Ok::<(), quadrant_core::Error>(())
 //! ```

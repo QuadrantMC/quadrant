@@ -151,10 +151,8 @@ impl EventSink for NoopEvents {
 Store the defaults of settings that have no value yet:
 
 ```rust
-use quadrant_core::settings;
-
 let store = MemoryStore::default();
-settings::initialize(&store)?;
+store.initialize()?;
 ```
 
 Run core operations:
@@ -170,7 +168,7 @@ let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
 From there, the usual integration order is:
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Run `settings::initialize`.
+2. Call `SettingsStore::initialize`.
 3. Expose modpack flows.
 4. Expose mod search and install flows.
 5. Add account, sync, share, RSS, and telemetry surfaces.

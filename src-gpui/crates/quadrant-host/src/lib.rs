@@ -122,7 +122,7 @@ impl QuadrantHost {
         quadrant_core::http::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
-        settings::initialize(&config_store)?;
+        config_store.initialize()?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 

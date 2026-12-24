@@ -2,7 +2,7 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
-use crate::{Result, config::get_mc_folder, ports::SettingsStore};
+use crate::config::get_mc_folder;
 use chrono::{Days, Utc};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
@@ -39,7 +39,8 @@ enum CloudSync {
 
 impl<T: SettingValue> Setting<T> {
     /// A setting that is `default` while nothing of its type is stored.
-    /// [`initialize`] stores the default, unless it is `None`.
+    /// [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize)
+    /// stores the default, unless it is `None`.
     pub const fn new(key: &'static str, default: fn() -> T) -> Self {
         Self {
             key,
@@ -118,7 +119,7 @@ pub trait AnySetting: Sync {
     /// Whether settings sync may store `value`. A cloud copy that was tampered
     /// with, or written by a client with other ideas, can't break a reader.
     fn accepts(&self, value: &Value) -> bool;
-    /// What [`initialize`] adds to `values`.
+    /// What [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize) adds to `values`.
     fn missing_from(&self, values: &Values) -> Option<Value>;
 }
 
@@ -264,30 +265,18 @@ pub fn is_edit(before: &Values, after: &Values) -> bool {
         .any(|setting| before.get(setting.key()) != after.get(setting.key()))
 }
 
-/// Stores a first value for every setting that has none, or one of another
-/// type, in one write. A host calls it before anything reads a setting.
-/// A setting whose being unset means something stays unset.
-pub fn initialize(store: &impl SettingsStore) -> Result<()> {
-    let stored = store.entries()?;
-    if ALL
-        .iter()
-        .all(|setting| setting.missing_from(&stored).is_none())
-    {
-        return Ok(());
-    }
-    store.edit(|values| {
-        for setting in ALL {
-            if let Some(initial) = setting.missing_from(values) {
-                values.insert(setting.key().to_string(), initial);
-            }
-        }
-    })
+/// The first value of every setting that has none in `values`, or one of
+/// another type. A setting whose being unset means something isn't among them.
+pub(crate) fn missing_from(values: &Values) -> Values {
+    ALL.iter()
+        .filter_map(|setting| Some((setting.key().to_string(), setting.missing_from(values)?)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::MemorySettings;
+    use crate::{ports::SettingsStore as _, test_support::MemorySettings};
     use serde_json::json;
 
     #[test]
@@ -302,7 +291,7 @@ mod tests {
     #[test]
     fn a_first_start_stores_every_default_in_one_write() {
         let store = MemorySettings::default();
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         assert_eq!(store.writes(), 1);
         let mut stored = store.entries().unwrap();
@@ -350,10 +339,10 @@ mod tests {
     #[test]
     fn a_later_start_writes_nothing() {
         let store = MemorySettings::default();
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
         let first = store.entries().unwrap();
 
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         assert_eq!(store.entries().unwrap(), first);
         assert_eq!(store.writes(), 1);
@@ -378,7 +367,7 @@ mod tests {
             })
             .unwrap();
 
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         let stored = store.entries().unwrap();
         for (key, value) in kept.as_object().unwrap() {

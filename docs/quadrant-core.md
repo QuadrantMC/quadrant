@@ -36,7 +36,7 @@ Use this page as the index for the rest of the documentation set.
 
 1. Add `quadrant-core` to a Rust host.
 2. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-3. Call `settings::initialize`.
+3. Call `SettingsStore::initialize`.
 4. Expose the backend operations your frontend needs.
 5. Translate `HostEvent` into frontend-facing events.
 6. Keep the storage keys and on-disk layout unchanged if you want compatibility with existing Quadrant data.
