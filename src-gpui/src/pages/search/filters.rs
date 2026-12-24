@@ -1,0 +1,518 @@
+//! The filters sidebar: what a search is narrowed to, and where its results
+//! are installed. `sidebar.rs` draws it.
+
+mod sidebar;
+
+use std::sync::Arc;
+
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, ScrollHandle, Task, Window};
+use gpui_component::select::{SearchableVec, SelectEvent, SelectState};
+use quadrant_core::{
+    mc_mod::{Provider, SearchCategory, SearchQuery, get_versions},
+    models::{LocalModpack, ModLoader},
+    search::{MergedCategory, merge_categories},
+    settings,
+};
+
+use super::logic::{Chip, ContentType, Filters, Section, sections};
+use crate::{
+    backend::Backend,
+    loadable::Loadable,
+    local_packs::LocalPacks,
+    motion::Clock,
+    pages::{
+        install_location::LocationPicker,
+        mod_install::{LastUsed, remember},
+        mod_ui::pack_label,
+    },
+    widgets::Choice,
+};
+
+type Picker<V> = Entity<SelectState<SearchableVec<Choice<V>>>>;
+
+/// The saved filters on their way into the panel. Until they are there,
+/// changes neither search nor save.
+enum Boot {
+    Reading,
+    /// They may name a modpack, and the modpacks aren't read yet.
+    Read(Saved),
+    Done,
+}
+
+struct Saved {
+    filters: Filters,
+    open: bool,
+    /// The versions to pick from.
+    versions: Vec<String>,
+}
+
+/// A search finds something else now.
+pub struct FiltersChanged;
+
+pub struct FiltersPanel {
+    filters: Filters,
+    open: bool,
+    /// The panel folding away or out.
+    fold: Clock,
+    /// Facet sections the user folded away, by header.
+    folded: Vec<String>,
+    categories: Loadable<Vec<MergedCategory>>,
+    /// `categories` grouped for the sidebar, made as they load.
+    facets: Vec<Section>,
+    packs: Entity<LocalPacks>,
+    target_picker: Picker<Option<String>>,
+    version_picker: Picker<Option<String>>,
+    /// Where a quick-installed pack goes. Not saved: it follows the
+    /// content type.
+    install_to: Entity<LocationPicker>,
+    scroll: ScrollHandle,
+    loading_categories: Task<()>,
+    boot: Boot,
+}
+
+impl EventEmitter<FiltersChanged> for FiltersPanel {}
+
+impl FiltersPanel {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let target_picker =
+            cx.new(|cx| SelectState::new(SearchableVec::new(vec![no_target()]), None, window, cx));
+        let version_picker = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(vec![any_version()]), None, window, cx)
+                .searchable(true)
+        });
+        let packs = LocalPacks::global(cx);
+        cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.offer_targets(window, cx);
+            this.finish_boot(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&target_picker, window, |this, _, event, window, cx| {
+            let SelectEvent::Confirm(Some(name)) = event else {
+                return;
+            };
+            this.pick_target(name.clone(), window, cx);
+        })
+        .detach();
+        cx.subscribe_in(&version_picker, window, |this, _, event, window, cx| {
+            let SelectEvent::Confirm(Some(version)) = event else {
+                return;
+            };
+            let version = version.clone();
+            remember(cx, LastUsed::Version(version.as_deref()));
+            let target = this.target_modpack(cx);
+            this.change(window, cx, |filters| {
+                filters.set_version(version, target.as_deref())
+            });
+        })
+        .detach();
+        let mut panel = Self {
+            filters: Filters::default(),
+            open: true,
+            fold: Clock::Rest,
+            folded: Vec::new(),
+            categories: Loadable::Idle,
+            facets: Vec::new(),
+            packs,
+            target_picker,
+            version_picker,
+            install_to: cx.new(|cx| LocationPicker::new(window, cx)),
+            scroll: ScrollHandle::new(),
+            loading_categories: Task::ready(()),
+            boot: Boot::Reading,
+        };
+        panel.offer_targets(window, cx);
+        panel.start_boot(window, cx);
+        panel
+    }
+
+    fn start_boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = Backend::global(cx).run(cx, |host| async move {
+            // A version list that fails to load leaves only "Any version".
+            let versions = get_versions()
+                .await
+                .map(|versions| versions.into_iter().map(|v| v.version).collect())
+                .unwrap_or_default();
+            let config = host.config_values()?;
+            let saved = settings::SEARCH_FILTERS.read(&config);
+            Ok(Saved {
+                open: !saved.filters_collapsed,
+                filters: Filters::restore(
+                    saved,
+                    settings::CURSEFORGE.read(&config),
+                    settings::MODRINTH.read(&config),
+                ),
+                versions,
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.boot = Boot::Read(result.unwrap_or_else(|error| {
+                    log::warn!("Couldn't read the search filters: {error:#}");
+                    Saved {
+                        filters: Filters::default(),
+                        open: true,
+                        versions: Vec::new(),
+                    }
+                }));
+                this.finish_boot(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Restores the saved filters once they and the modpacks are read, and
+    /// searches with them.
+    fn finish_boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.packs.read(cx).packs(), Loadable::Loading)
+            || !matches!(self.boot, Boot::Read(_))
+        {
+            return;
+        }
+        let Boot::Read(saved) = std::mem::replace(&mut self.boot, Boot::Done) else {
+            return;
+        };
+        self.filters = saved.filters;
+        self.open = saved.open;
+        if self.target_modpack(cx).is_none() {
+            self.filters.target = None;
+        }
+        let versions: Vec<_> = std::iter::once(any_version())
+            .chain(
+                saved
+                    .versions
+                    .into_iter()
+                    .map(|version| Choice::new(version.clone(), Some(version))),
+            )
+            .collect();
+        self.version_picker.update(cx, |picker, cx| {
+            picker.set_items(SearchableVec::new(versions), window, cx)
+        });
+        self.load_locations(window, cx);
+        self.sync_pickers(window, cx);
+        self.load_categories(cx);
+        cx.emit(FiltersChanged);
+    }
+
+    /// Fills the target picker with the modpacks as they are now.
+    fn offer_targets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choices: Vec<_> = std::iter::once(no_target())
+            .chain(self.packs.read(cx).listed().map(|modpack| {
+                let choice = Choice::new(pack_label(modpack), Some(modpack.name.clone()));
+                if modpack.is_applied {
+                    choice.noted("currentModpack")
+                } else {
+                    choice
+                }
+            }))
+            .collect();
+        let target = self.filters.target.clone();
+        self.target_picker.update(cx, |picker, cx| {
+            picker.set_items(SearchableVec::new(choices), window, cx);
+            picker.set_selected_value(&target, window, cx);
+        });
+    }
+
+    /// Re-reads the "Install to" locations as the page is shown again, once
+    /// the first load is done.
+    pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.booted() {
+            return;
+        }
+        let mod_type = self.filters.content.mod_type();
+        self.install_to
+            .update(cx, |picker, cx| picker.revalidate(mod_type, window, cx));
+    }
+
+    /// Whether the saved filters are restored, and searched with.
+    pub fn booted(&self) -> bool {
+        matches!(self.boot, Boot::Done)
+    }
+
+    pub fn filters(&self) -> &Filters {
+        &self.filters
+    }
+
+    fn categories(&self) -> &[MergedCategory] {
+        match &self.categories {
+            Loadable::Ready(categories) => categories,
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
+        }
+    }
+
+    /// The filters that can be taken back one by one.
+    pub fn chips(&self) -> Vec<Chip> {
+        self.filters.chips(self.categories())
+    }
+
+    /// The providers a search asks.
+    pub fn active_providers(&self) -> Vec<Provider> {
+        self.filters.active_providers(self.categories())
+    }
+
+    /// See [`Filters::requests`].
+    pub fn requests(&self, query: &str, offsets: &[usize]) -> Vec<(Provider, SearchQuery)> {
+        self.filters.requests(query, self.categories(), offsets)
+    }
+
+    /// The content location a pack goes to, when one is picked.
+    pub fn install_location(&self, cx: &App) -> Option<String> {
+        self.install_to.read(cx).selected(cx)
+    }
+
+    /// The modpack the results install into, while it exists.
+    pub fn target_modpack(&self, cx: &App) -> Option<Arc<LocalModpack>> {
+        self.pickable(self.filters.target.as_ref()?, cx)
+    }
+
+    /// The modpack called `name`, if the target picker offers it.
+    fn pickable(&self, name: &str, cx: &App) -> Option<Arc<LocalModpack>> {
+        let mut packs = self.packs.read(cx).listed();
+        packs.find(|modpack| modpack.name == name).cloned()
+    }
+
+    /// Applies a filter change, saves the filters and has them searched with.
+    pub fn change(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Filters),
+    ) {
+        let before = self.filters.clone();
+        edit(&mut self.filters);
+        if self.filters == before {
+            return;
+        }
+        if self.filters.content != before.content {
+            self.load_locations(window, cx);
+        }
+        if self.filters.content != before.content
+            || self.filters.curseforge != before.curseforge
+            || self.filters.modrinth != before.modrinth
+        {
+            self.load_categories(cx);
+        }
+        self.sync_pickers(window, cx);
+        self.save(cx);
+        cx.emit(FiltersChanged);
+    }
+
+    pub fn select_content(
+        &mut self,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(window, cx, |filters| filters.select_content(content));
+    }
+
+    fn load_locations(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let mod_type = self.filters.content.mod_type();
+        self.install_to.update(cx, |picker, cx| {
+            picker.load_for_search(mod_type, window, cx)
+        });
+    }
+
+    pub fn pick_target(
+        &mut self,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modpack = name.and_then(|name| self.pickable(&name, cx));
+        if let Some(modpack) = &modpack {
+            remember(cx, LastUsed::Pack(modpack));
+        }
+        self.change(window, cx, |filters| {
+            filters.select_target(modpack.as_deref())
+        });
+    }
+
+    fn pick_loader(
+        &mut self,
+        loader: Option<ModLoader>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        remember(cx, LastUsed::Loader(loader));
+        let target = self.target_modpack(cx);
+        self.change(window, cx, |filters| {
+            filters.set_loader(loader, target.as_deref())
+        });
+    }
+
+    /// Points the pickers at the filters after a change made elsewhere,
+    /// such as a removed chip.
+    fn sync_pickers(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.filters.target.clone();
+        self.target_picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&target, window, cx)
+        });
+        let version = self.filters.version.clone();
+        self.version_picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&version, window, cx)
+        });
+    }
+
+    fn save(&self, cx: &mut Context<Self>) {
+        if !self.booted() {
+            return;
+        }
+        let saved = self.filters.to_saved(!self.open);
+        Backend::global(cx).run_logged(cx, "save the search filters", move |host| async move {
+            host.change_settings(|values| settings::SEARCH_FILTERS.write(values, saved))
+        });
+    }
+
+    fn load_categories(&mut self, cx: &mut Context<Self>) {
+        let curseforge = self.filters.curseforge && Provider::CurseForge.is_available();
+        let modrinth = self.filters.modrinth;
+        let mod_type = self.filters.content.mod_type();
+        self.categories = Loadable::Loading;
+        self.facets.clear();
+        let task = Backend::global(cx).run(cx, move |_| async move {
+            let fetch = |enabled: bool, provider: Provider| async move {
+                if !enabled {
+                    return Vec::new();
+                }
+                // A provider without facets leaves the sidebar without them.
+                provider.categories(mod_type).await.unwrap_or_default()
+            };
+            let (curseforge, modrinth): (Vec<SearchCategory>, _) = futures::join!(
+                fetch(curseforge, Provider::CurseForge),
+                fetch(modrinth, Provider::Modrinth)
+            );
+            Ok(merge_categories(&curseforge, &modrinth))
+        });
+        self.loading_categories = cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.categories = Loadable::from_result(result);
+                this.facets = sections(this.categories());
+                // Picked categories gain or lose provider ids with the
+                // taxonomy, which changes the requests.
+                if !this.filters.selected.is_empty() {
+                    cx.emit(FiltersChanged);
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open != self.open {
+            self.fold.restart();
+        }
+        self.open = open;
+        self.save(cx);
+        cx.notify();
+    }
+
+    /// Whether the panel is on its way to being open or folded away.
+    pub fn is_folding(&self) -> bool {
+        !matches!(self.fold, Clock::Rest)
+    }
+}
+
+fn no_target() -> Choice<Option<String>> {
+    Choice::translated("noTargetModpack", None)
+}
+
+fn any_version() -> Choice<Option<String>> {
+    Choice::translated("anyVersion", None)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use quadrant_core::content::{ContentLocation, ContentLocationKind};
+
+    use super::*;
+    use crate::{pages::search::logic::tests::modpack, test_app};
+
+    #[gpui::test]
+    fn a_modpack_made_elsewhere_can_be_picked(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        let _watch = cx.update(|_, cx| LocalPacks::watch(cx));
+        wait_until_booted(&panel, &mut cx);
+        let pick = |cx: &mut gpui::VisualTestContext| {
+            panel.update_in(cx, |panel, window, cx| {
+                panel.pick_target(Some("Beta".into()), window, cx);
+                panel.filters.target.clone()
+            })
+        };
+        assert_eq!(pick(&mut cx), None);
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(host.create_modpack("Beta".into(), "1.20.1".into(), ModLoader::Forge))
+            .unwrap();
+        test_app::wait_for(&mut cx, "the new modpack", |cx| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            pick(cx).is_some()
+        });
+    }
+
+    #[gpui::test]
+    fn a_changed_modpack_leaves_what_is_typed_into_a_picker(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.version_picker.update(cx, |picker, cx| {
+                let versions = ["1.21.1", "1.20.1"].map(|v| Choice::new(v, Some(v.to_string())));
+                picker.set_items(SearchableVec::new(versions.to_vec()), window, cx);
+                picker.focus(window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("1.20");
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| {
+                let alpha = modpack("Alpha", "1.21.1", ModLoader::Quilt);
+                packs.found(Ok(vec![alpha]), cx)
+            });
+        });
+        cx.simulate_keystrokes("down enter");
+        let picked = panel.read_with(&cx, |panel, _| panel.filters.version.clone());
+        assert_eq!(picked.as_deref(), Some("1.20.1"));
+    }
+
+    pub fn wait_until_booted(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) {
+        test_app::wait_for(cx, "the filters", |cx| {
+            panel.read_with(cx, |panel, _| panel.booted())
+        });
+    }
+
+    /// Changes the filters without having them searched with.
+    pub fn edit(panel: &mut FiltersPanel, edit: impl FnOnce(&mut Filters)) {
+        edit(&mut panel.filters);
+    }
+
+    /// Picks `location` of Minecraft's folder and the launcher instance
+    /// `prism:survival`, or the automatic one.
+    pub fn pick_location(
+        panel: &FiltersPanel,
+        location: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let locations = ["minecraft", "prism:survival"].map(|id| ContentLocation {
+            id: id.into(),
+            kind: ContentLocationKind::Minecraft,
+            name: id.into(),
+            path: String::new(),
+            sections: Vec::new(),
+        });
+        let (automatic, location) = (Some("Automatic".into()), location.map(str::to_string));
+        panel.install_to.update(cx, |picker, cx| {
+            picker.set_locations(locations.into(), automatic, location, window, cx)
+        });
+    }
+}

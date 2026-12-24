@@ -39,7 +39,7 @@ pub async fn search_resource_packs(stage: &Stage) -> Result<()> {
 /// Opens the install page of the first result.
 pub fn open_first_result(stage: &Stage) -> Result<()> {
     stage.search(|page, window, cx| {
-        let first = page.answer().and_then(|results| results.first());
+        let first = page.answer(cx).and_then(|results| results.first());
         let first = first.context("the search found nothing")?.project.clone();
         page.open_details(first, OpenedFrom::Link { file_id: None }, window, cx);
         Ok(())

@@ -1,0 +1,471 @@
+//! How the filters sidebar is drawn.
+
+use gpui::{
+    AnyElement, App, Context, Div, Empty, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px, rems,
+};
+use gpui_component::{
+    Icon, h_flex, scroll::ScrollableElement as _, select::Select, tooltip::Tooltip, v_flex,
+};
+use quadrant_core::{mc_mod::Provider, search::MergedCategory};
+
+use super::{
+    super::{
+        controls,
+        logic::{ContentType, Filters, loader_options},
+    },
+    FiltersPanel,
+};
+use crate::{
+    assets::MdIcon,
+    i18n::{t, t_with},
+    motion,
+    pages::mod_ui,
+    theme, widgets,
+};
+
+/// `w-79`: the panel, and the space it takes when open.
+const WIDTH: Rems = rems(19.75);
+
+impl Render for FiltersPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(elapsed) = self.fold.elapsed(motion::SIDEBAR, window) else {
+            return match self.open {
+                true => self.render_panel(cx).into_any_element(),
+                false => Empty.into_any_element(),
+            };
+        };
+        let (width, opacity) = motion::sidebar(elapsed, self.open);
+        // The `aside` grows or shrinks around the panel, which keeps its full
+        // width and is clipped.
+        div()
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .w(WIDTH.to_pixels(theme::rem()) * width)
+            .when(opacity > 0., |this| {
+                this.child(self.render_panel(cx).opacity(opacity))
+            })
+            .into_any_element()
+    }
+}
+
+impl FiltersPanel {
+    fn render_panel(&self, cx: &mut Context<Self>) -> Div {
+        let chips = self.chips().len();
+        let header = h_flex()
+            .flex_none()
+            .justify_between()
+            .items_center()
+            .px_6()
+            .pt_5()
+            .pb_3()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Icon::new(MdIcon::FilterAlt)
+                            .flex_none()
+                            .size(rems(1.125))
+                            .text_color(theme::palette().text_badge),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(rems(17. / theme::FONT_SIZE))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .child(t("filter")),
+                    )
+                    .when(chips > 0, |this| this.child(controls::count_badge(chips))),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .when(chips > 0, |this| {
+                        this.child(
+                            div()
+                                .id("clear-all")
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::palette().text_muted)
+                                .cursor_pointer()
+                                .hover(|this| this.text_color(theme::palette().text_danger))
+                                .child(t("clearAll"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.change(window, cx, Filters::clear_all)
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("collapse-filters")
+                            .tooltip(|window, cx| {
+                                Tooltip::new(t("collapseFilters")).build(window, cx)
+                            })
+                            .text_color(theme::palette().text_muted)
+                            .cursor_pointer()
+                            .hover(|this| this.text_color(theme::palette().text_bright))
+                            .child(Icon::new(MdIcon::ChevronLeft).size_5())
+                            .on_click(cx.listener(|this, _, _, cx| this.set_open(false, cx))),
+                    ),
+            );
+
+        widgets::panel()
+            .w(WIDTH)
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(header)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("filters-scroll")
+                            .size_full()
+                            .track_scroll(&self.scroll)
+                            .overflow_y_scroll()
+                            .px_6()
+                            .pb_6()
+                            .child(self.render_sources(cx))
+                            .child(self.render_content_types(cx))
+                            .child(self.render_target(cx))
+                            .children(self.render_install_to(cx))
+                            .child(self.render_version())
+                            .children(self.render_loaders(cx))
+                            .children(self.render_facets(cx))
+                            .child(self.render_open_source(cx)),
+                    )
+                    .vertical_scrollbar(&self.scroll),
+            )
+    }
+
+    fn render_sources(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let categories = self.categories();
+        let filters = &self.filters;
+        let lock = filters.lock(categories);
+        let active = filters.active_providers(categories);
+        v_flex()
+            .mb_6()
+            .child(controls::filter_label(t("source")))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .children(Provider::available().iter().map(|&provider| {
+                        let disabled = filters.source_disabled(provider, categories);
+                        let dot = match provider {
+                            Provider::CurseForge => theme::CURSEFORGE_DOT,
+                            Provider::Modrinth => theme::MODRINTH_DOT,
+                        };
+                        controls::source_toggle(
+                            SharedString::from(format!("source-{}", provider.label())),
+                            provider.label(),
+                            dot,
+                            active.contains(&provider),
+                            disabled,
+                        )
+                        .when(!disabled, |this| {
+                            this.on_click(cx.listener(move |this, _, window, cx| {
+                                this.change(window, cx, |filters| filters.toggle_source(provider))
+                            }))
+                        })
+                    })),
+            )
+            .when_some(lock, |this, lock| {
+                this.child(div().mt_2p5().child(widgets::warning_note(t_with(
+                    "sourceLockHint",
+                    &[("source", lock.label())],
+                ))))
+            })
+    }
+
+    fn render_content_types(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let filters = &self.filters;
+        v_flex()
+            .mb_6()
+            .child(controls::filter_label(t("contentType")))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(ContentType::ALL.map(|content| {
+                        controls::option_chip(
+                            SharedString::from(format!("content-{content:?}")),
+                            t(content.label_key()),
+                            Some(content.icon()),
+                            filters.content == content,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.select_content(content, window, cx),
+                        ))
+                    })),
+            )
+    }
+
+    fn render_target(&self, cx: &App) -> impl IntoElement + use<> {
+        let filters = &self.filters;
+        let no_modpacks = self.packs.read(cx).listed().next().is_none();
+        let target_hint = if filters.target.is_some() {
+            t("installIntoHint")
+        } else {
+            t("noTargetModpackHint")
+        };
+        let target_color = if filters.target.is_some() {
+            theme::palette().primary
+        } else {
+            theme::palette().control
+        };
+        v_flex()
+            .mb_6()
+            .child(controls::filter_label(t("installInto")))
+            .child(picker(Select::new(&self.target_picker).disabled(no_modpacks)).bg(target_color))
+            .child(
+                div()
+                    .mt_1p5()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::palette().text_subtle)
+                    .text_center()
+                    .child(target_hint),
+            )
+    }
+
+    /// Which location a quick-installed pack goes to, when there is a choice.
+    fn render_install_to(&self, cx: &App) -> Option<impl IntoElement> {
+        let select = self.install_to.read(cx).select()?;
+        Some(
+            v_flex()
+                .mb_6()
+                .child(controls::filter_label(t("installedContentInstallTo")))
+                .child(picker(select).bg(theme::palette().control)),
+        )
+    }
+
+    fn render_version(&self) -> impl IntoElement {
+        v_flex()
+            .mb_6()
+            .child(controls::filter_label(t("minecraftVersion")))
+            .child(picker(Select::new(&self.version_picker)).bg(theme::palette().control))
+    }
+
+    /// Only mods have a loader, so the section is absent for packs.
+    fn render_loaders(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let categories = self.categories();
+        let filters = &self.filters;
+        filters.content.has_loader().then(|| {
+            let providers = filters.active_providers(categories);
+            v_flex()
+                .mb_6()
+                .child(controls::filter_label(t("loader")))
+                .child(h_flex().flex_wrap().gap_1p5().children(
+                    loader_options(&providers).into_iter().map(|loader| {
+                        let picked = filters.loader == Some(loader);
+                        controls::option_chip(
+                            SharedString::from(format!("loader-{loader:?}")),
+                            loader.to_string(),
+                            None,
+                            picked,
+                            false,
+                        )
+                        .px_3p5()
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.pick_loader((!picked).then_some(loader), window, cx)
+                            },
+                        ))
+                    }),
+                ))
+        })
+    }
+
+    fn render_facets(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement> {
+        let categories = self.categories();
+        let lock = self.filters.lock(categories);
+        self.facets
+            .iter()
+            .enumerate()
+            .map(|(index, section)| {
+                let folded = self.folded.contains(&section.header);
+                let header = section.header.clone();
+                let options: Vec<AnyElement> = section
+                    .options
+                    .iter()
+                    .filter_map(|&option| Some((option, categories.get(option)?)))
+                    .map(|(option, category)| {
+                        self.render_category(option, category, section.pills, lock, cx)
+                    })
+                    .collect();
+                v_flex()
+                    .border_t_1()
+                    .border_color(theme::palette().rule)
+                    .pt_4()
+                    .mb_3p5()
+                    .child(
+                        h_flex()
+                            .id(("section", index))
+                            .w_full()
+                            .pb_3()
+                            .justify_between()
+                            .items_center()
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(rems(15. / theme::FONT_SIZE))
+                                    .font_weight(FontWeight::EXTRA_BOLD)
+                                    .child(section.title()),
+                            )
+                            .child(
+                                widgets::fold_arrow(folded)
+                                    .size(rems(1.0625))
+                                    .text_color(theme::palette().text_muted),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                match this.folded.iter().position(|h| h == &header) {
+                                    Some(index) => {
+                                        this.folded.remove(index);
+                                    }
+                                    None => this.folded.push(header.clone()),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(!folded, |this| {
+                        if section.pills {
+                            this.child(h_flex().flex_wrap().gap_1p5().children(options))
+                        } else {
+                            this.child(v_flex().gap(px(1.)).children(options))
+                        }
+                    })
+            })
+            .collect()
+    }
+
+    fn render_open_source(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let open_source = self.filters.open_source;
+        v_flex()
+            .border_t_1()
+            .border_color(theme::palette().rule)
+            .pt_4()
+            .child(
+                h_flex()
+                    .id("open-source")
+                    .w_full()
+                    .gap_2()
+                    .justify_between()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::palette().text_soft)
+                            .child(t("openSourceOnly")),
+                    )
+                    .child(controls::filter_switch(open_source))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let categories = this.categories().to_vec();
+                        this.change(window, cx, |filters| {
+                            filters.toggle_open_source(&categories)
+                        })
+                    })),
+            )
+    }
+
+    /// Category `index` of the loaded ones; `lock` is the filters' lock.
+    fn render_category(
+        &self,
+        index: usize,
+        category: &MergedCategory,
+        pill: bool,
+        lock: Option<Provider>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let picked = self.filters.selected.contains(&category.key);
+        let disabled = self.filters.category_disabled(category, lock);
+        let key = category.key.clone();
+        let toggle = cx.listener(move |this, _, window, cx| {
+            this.change(window, cx, |filters| filters.toggle_category(&key))
+        });
+        let id = ("category", index);
+        if pill {
+            return controls::option_chip(
+                id,
+                category.name.clone(),
+                None,
+                picked && !disabled,
+                disabled,
+            )
+            .px_3p5()
+            .when(!disabled, |this| this.on_click(toggle))
+            .into_any_element();
+        }
+        let label_color = if disabled {
+            theme::palette().text_disabled
+        } else if picked {
+            theme::palette().text
+        } else {
+            theme::palette().text_soft
+        };
+        h_flex()
+            .id(id)
+            .w_full()
+            .px_2()
+            .py_1p5()
+            .gap_2p5()
+            .items_center()
+            .rounded_xl()
+            .when(disabled, |this| this.opacity(0.55))
+            .when(!disabled, |this| {
+                this.cursor_pointer()
+                    .hover(|this| this.bg(theme::palette().option_hover))
+                    .on_click(toggle)
+            })
+            .child(controls::filter_checkbox(picked, disabled))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(rems(13.5 / theme::FONT_SIZE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(label_color)
+                    .child(category.name.clone()),
+            )
+            .when_some(category.only_on(), |this, provider| {
+                let label = if provider == Provider::CurseForge {
+                    "CF"
+                } else {
+                    "MR"
+                };
+                this.child(
+                    mod_ui::source_pill(label, &provider.into())
+                        .text_size(px(9.5))
+                        .px_1p5()
+                        .rounded_md(),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// A sidebar select: an `h-11` pill.
+fn picker<E: gpui::Styled>(select: E) -> E {
+    select
+        .h(rems(2.75))
+        .px_2()
+        .rounded_full()
+        .text_sm()
+        .font_weight(FontWeight::BOLD)
+}

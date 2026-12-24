@@ -105,7 +105,7 @@ impl Stage {
     /// change made before, and the answer to its last search.
     pub async fn settle_search(&self) -> Result<()> {
         let started = Instant::now();
-        while !self.search(|page, _, _| page.answer().is_some())? {
+        while !self.search(|page, _, cx| page.answer(cx).is_some())? {
             ensure!(
                 started.elapsed() < SEARCH_TIMEOUT,
                 "the search did not answer within {SEARCH_TIMEOUT:?}"
