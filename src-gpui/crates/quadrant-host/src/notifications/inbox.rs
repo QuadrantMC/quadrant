@@ -75,6 +75,12 @@ impl Inbox {
         }
     }
 
+    /// When the newest one was created.
+    pub(super) fn last_time(&self) -> Option<String> {
+        let newest = self.by_key.values().max_by(|a, b| by_age(a, b))?;
+        Some(newest.created_at.clone())
+    }
+
     /// All of them, from new to old.
     pub(super) fn list(&self) -> Vec<Notification> {
         let mut notifications: Vec<_> = self.by_key.values().cloned().collect();

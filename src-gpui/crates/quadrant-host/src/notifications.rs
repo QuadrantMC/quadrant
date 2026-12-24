@@ -151,12 +151,14 @@ impl Notifications {
 
     async fn connect(&self) -> Result<Socket> {
         let token = self.account.access_token()?;
-        let seen = self.saved_cursor()?;
+        // Another Quadrant process moves the saved cursor too, past what only it saw.
+        let last_seen = self.inbox().last_time();
+        let since = last_seen.or(self.saved_cursor()?.created_at);
         let connection = Connection {
             token: &token,
             user_agent: &self.user_agent,
             connection_id: &self.connection_id,
-            since: seen.created_at.as_deref(),
+            since: since.as_deref(),
         };
         connection.open().await
     }
@@ -314,15 +316,36 @@ mod tests {
         assert_eq!(shown(&mut events), [["seen"]]);
         let cursor = notifications.saved_cursor().unwrap();
         assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
+    }
 
-        let socket = fixture.server.mock(|when, then| {
-            when.path("/account/notifications/ws")
-                .header("authorization", "Bearer access")
-                .query_param("since", notification("seen").created_at);
-            then.status(503);
-        });
-        assert!(notifications.connect().await.is_err());
-        socket.assert();
+    /// `quadrantmc notifications watch` moves the saved place too, past what only
+    /// it has shown.
+    #[tokio::test]
+    async fn the_socket_brings_everything_since_the_last_one_seen_here() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let connects_from = async |since: &str| {
+            let socket = fixture.server.mock(|when, then| {
+                when.path("/account/notifications/ws")
+                    .header("authorization", "Bearer access")
+                    .query_param("since", since);
+                then.status(503);
+            });
+            assert!(notifications.connect().await.is_err());
+            socket.assert();
+        };
+
+        let saved = "2026-12-02T00:00:00Z";
+        let cursor = NotificationCursor {
+            created_at: Some(saved.to_string()),
+            notification_id: Some("seen there".to_string()),
+        };
+        notifications.save_cursor(cursor).unwrap();
+        connects_from(saved).await;
+
+        let seen = notification("seen here");
+        notifications.take_in(vec![seen.clone()]).await.unwrap();
+        connects_from(&seen.created_at).await;
     }
 
     #[tokio::test]
