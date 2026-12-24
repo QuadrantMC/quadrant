@@ -5,8 +5,8 @@ use quadrant_core::{
     Result,
     account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
     mc_mod::{
-        IdentifiedMod, ModType, UniversalModFile, identify_modpack, install_mod,
-        install_remote_file,
+        FileChoice, IdentifiedMod, InstallTarget, ModType, ProjectRef, UniversalModFile,
+        identify_modpack, install,
     },
     models::{InstalledMod, ModLoader, ModSource},
     modpacks::{delete_mod, register_mod},
@@ -16,6 +16,32 @@ use quadrant_core::{
 use crate::QuadrantHost;
 
 impl QuadrantHost {
+    /// Installs one of a project's files: a mod into `modpack`, a resource or
+    /// shader pack to `content_location`, or else to wherever `modpack` is
+    /// applied, or else into the Minecraft folder.
+    pub async fn install(
+        &self,
+        project: &ProjectRef,
+        file: FileChoice,
+        mod_type: ModType,
+        modpack: Option<&str>,
+        content_location: Option<&str>,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let target = inner
+            .content
+            .install_target(mod_type, modpack, content_location)?;
+        let changed = match &target {
+            InstallTarget::Pack(pack) => Some(pack.name().to_string()),
+            InstallTarget::GameDirs { .. } => None,
+        };
+        install(project, file, target, &inner.config_store, &inner.events).await?;
+        if let Some(modpack) = changed {
+            inner.pushes.push_change(&modpack).await;
+        }
+        Ok(())
+    }
+
     pub async fn install_mod(
         &self,
         id: String,
@@ -27,28 +53,22 @@ impl QuadrantHost {
         file_id: Option<String>,
         content_location: Option<String>,
     ) -> Result<()> {
-        let install_roots = self.inner.content.install_roots(
+        let provider = source.provider()?;
+        let file = match file_id {
+            Some(file_id) => FileChoice::Exact(file_id),
+            None => FileChoice::Newest {
+                minecraft: minecraft_version,
+                loader: mod_loader,
+            },
+        };
+        self.install(
+            &ProjectRef { provider, id },
+            file,
             mod_type,
             modpack.as_deref(),
             content_location.as_deref(),
-        )?;
-        install_mod(
-            &install_roots,
-            &self.inner.config_store,
-            &self.inner.events,
-            id,
-            minecraft_version,
-            mod_loader,
-            source,
-            modpack.clone(),
-            mod_type,
-            file_id,
         )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.inner.pushes.push_change(&modpack).await;
-        }
-        Ok(())
+        .await
     }
 
     pub async fn install_remote_file(
@@ -59,24 +79,15 @@ impl QuadrantHost {
         source: ModSource,
         id: String,
     ) -> Result<()> {
-        let install_roots = self
-            .inner
-            .content
-            .install_roots(mod_type, modpack.as_deref(), None)?;
-        install_remote_file(
-            &install_roots,
-            &self.inner.events,
-            file,
+        let provider = source.provider()?;
+        self.install(
+            &ProjectRef { provider, id },
+            FileChoice::Resolved(file),
             mod_type,
-            modpack.clone(),
-            source,
-            id,
+            modpack.as_deref(),
+            None,
         )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.inner.pushes.push_change(&modpack).await;
-        }
-        Ok(())
+        .await
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {

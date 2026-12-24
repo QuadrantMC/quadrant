@@ -12,7 +12,8 @@ use quadrant_core::{
     },
     error::ErrorCode,
     game_dir::{ContentKind, GameDir},
-    mc_mod::ModType,
+    mc_mod::{InstallTarget, ModType},
+    pack_dir::PackDir,
     prism,
 };
 
@@ -110,24 +111,31 @@ impl InstalledContent {
         delete_content_files(&self.folder(location, mod_type)?, file_names)
     }
 
-    /// Where a single install of `mod_type` should land, with the content
-    /// location a caller named resolved to a game directory first.
-    pub(crate) fn install_roots(
+    /// Where an install of `mod_type` goes: a mod into the modpack, a pack to
+    /// the content location the caller names, or else to every game folder the
+    /// modpack is applied to.
+    pub(crate) fn install_target(
         &self,
         mod_type: ModType,
         modpack: Option<&str>,
         content_location: Option<&str>,
-    ) -> Result<Vec<PathBuf>> {
-        let chosen = content_location
-            .map(|location_id| self.game_dir(location_id))
-            .transpose()?;
-        Ok(prism::install_roots(
-            &self.config.minecraft_folder()?,
-            self.prism.instances_dir()?.as_deref(),
-            mod_type,
-            modpack,
-            chosen,
-        ))
+    ) -> Result<InstallTarget> {
+        let mc_folder = self.config.minecraft_folder()?;
+        if mod_type == ModType::Mod {
+            let modpack = modpack.ok_or(ErrorCode::ModpackRequired)?;
+            return Ok(InstallTarget::Pack(PackDir::open(&mc_folder, modpack)?));
+        }
+        // A modpack is imported, and a data pack goes into a world.
+        let kind = ContentKind::of(mod_type).ok_or(ErrorCode::UnsupportedDownload)?;
+        let dirs = match (content_location, modpack) {
+            (Some(location_id), _) => vec![self.game_dir(location_id)?],
+            (None, Some(modpack)) => {
+                let instances_dir = self.prism.instances_dir()?;
+                prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack)
+            }
+            (None, None) => vec![GameDir::minecraft(&mc_folder)],
+        };
+        Ok(InstallTarget::GameDirs { kind, dirs })
     }
 }
 
@@ -278,34 +286,41 @@ mod tests {
         }
     }
 
+    fn into(kind: ContentKind, dir: GameDir) -> InstallTarget {
+        InstallTarget::GameDirs {
+            kind,
+            dirs: vec![dir],
+        }
+    }
+
     #[test]
-    fn install_roots_resolve_a_named_content_location_and_stay_gated() {
+    fn a_pack_goes_to_the_content_location_it_is_sent_to() {
         let folders = Folders::new();
         let content = folders.content();
-        let game_dir = folders.write_instance("alpha", "Alpha").join("minecraft");
-        let minecraft_only = vec![folders.mc_folder.clone()];
+        let instance = folders.write_instance("alpha", "Alpha");
+        let minecraft = GameDir::minecraft(&folders.mc_folder);
         folders.use_prism(true);
+        let resource_pack =
+            |modpack, location| content.install_target(ModType::ResourcePack, modpack, location);
 
         assert_eq!(
-            content
-                .install_roots(ModType::ResourcePack, Some("pack"), Some("prism:alpha"))
-                .unwrap(),
-            [game_dir]
+            resource_pack(Some("pack"), Some("prism:alpha")).unwrap(),
+            into(ContentKind::ResourcePack, GameDir::prism(&instance))
         );
         assert_eq!(
             content
-                .install_roots(ModType::ShaderPack, None, Some("minecraft"))
+                .install_target(ModType::ShaderPack, None, Some("minecraft"))
                 .unwrap(),
-            minecraft_only
+            into(ContentKind::ShaderPack, minecraft.clone())
         );
         // No location falls back to following the modpack, which is applied
         // nowhere here.
-        assert_eq!(
-            content
-                .install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            minecraft_only
-        );
+        for modpack in [Some("pack"), None] {
+            assert_eq!(
+                resource_pack(modpack, None).unwrap(),
+                into(ContentKind::ResourcePack, minecraft.clone())
+            );
+        }
 
         for (location_id, expected) in [
             ("nowhere", "errorInvalidRequest"),
@@ -313,24 +328,38 @@ mod tests {
             ("", "errorInvalidRequest"),
             ("prism:ghost", "errorPrismInstanceMissing"),
         ] {
-            assert!(
-                content
-                    .install_roots(ModType::ResourcePack, None, Some(location_id))
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "{location_id:?}"
-            );
+            let error = resource_pack(None, Some(location_id)).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{location_id:?}");
         }
 
         folders.use_prism(false);
-        assert!(
+        let error = resource_pack(None, Some("prism:alpha")).unwrap_err();
+        assert_eq!(error.to_string(), "errorForbidden");
+    }
+
+    #[test]
+    fn a_mod_goes_into_a_modpack_and_other_types_nowhere() {
+        let folders = Folders::new();
+        let content = folders.content();
+        fs::create_dir_all(folders.mc_folder.join("modpacks/pack")).unwrap();
+        fs::create_dir_all(folders.mc_folder.join("outside")).unwrap();
+
+        assert_eq!(
             content
-                .install_roots(ModType::ResourcePack, None, Some("prism:alpha"))
-                .unwrap_err()
-                .to_string()
-                .contains("errorForbidden")
+                .install_target(ModType::Mod, Some("pack"), None)
+                .unwrap(),
+            InstallTarget::Pack(PackDir::open(&folders.mc_folder, "pack").unwrap())
         );
+        for (mod_type, modpack, expected) in [
+            (ModType::Mod, None, "modpackRequired"),
+            (ModType::Mod, Some("ghost"), "errorModpackMissing"),
+            (ModType::Mod, Some("../outside"), "errorInvalidModpackName"),
+            (ModType::Modpack, Some("pack"), "unsupportedDownload"),
+            (ModType::DataPack, Some("pack"), "unsupportedDownload"),
+        ] {
+            let error = content.install_target(mod_type, modpack, None).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{mod_type:?} {modpack:?}");
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -348,28 +377,19 @@ mod tests {
         let instances = prism.instances().unwrap();
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
-        assert_eq!(
+        let target = || {
             content
-                .install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            [instance.join("minecraft")]
-        );
-        // Mods still install into the Minecraft folder, whose own `mods` link is
-        // what decides the modpack folder they land in.
+                .install_target(ModType::ResourcePack, Some("pack"), None)
+                .unwrap()
+        };
         assert_eq!(
-            content
-                .install_roots(ModType::Mod, Some("pack"), None)
-                .unwrap(),
-            std::slice::from_ref(&folders.mc_folder)
+            target(),
+            into(ContentKind::ResourcePack, GameDir::prism(&instance))
         );
 
         folders.use_prism(false);
-        assert_eq!(
-            content
-                .install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            std::slice::from_ref(&folders.mc_folder)
-        );
+        let minecraft = GameDir::minecraft(&folders.mc_folder);
+        assert_eq!(target(), into(ContentKind::ResourcePack, minecraft));
 
         folders.use_prism(true);
         prism.detach("alpha").unwrap();

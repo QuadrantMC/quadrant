@@ -178,7 +178,7 @@ pub struct MinecraftVersion {
 }
 
 /// Provider-agnostic downloadable file representation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UniversalModFile {
     /// Optional provider-specific file identifier.
     pub id: Option<String>,
@@ -345,130 +345,127 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     })
 }
 
-/// Downloads and installs a provider-backed mod into every requested root.
-///
-/// The file is resolved and enriched once and then placed into each root, so a
-/// resource pack that follows a modpack into several game directories costs one
-/// download and one run of progress events. An empty `install_roots` is
-/// [`ErrorCode::InvalidRequest`](crate::error::ErrorCode::InvalidRequest).
-///
-/// Progress is emitted through [`HostEvent::ModProgress`].
-pub async fn install_mod(
-    install_roots: &[PathBuf],
+/// A project on the provider that has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRef {
+    pub provider: Provider,
+    /// The project's id or, on Modrinth, its slug.
+    pub id: String,
+}
+
+/// Which of a project's files to install.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileChoice {
+    /// The newest for this version and, unless it is a resource or shader
+    /// pack, this loader.
+    Newest {
+        minecraft: String,
+        loader: ModLoader,
+    },
+    /// The one with this id, which Modrinth calls a version.
+    Exact(String),
+    /// The one an update check found.
+    Resolved(UniversalModFile),
+}
+
+/// Where a file goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallTarget {
+    /// A mod: its jar goes into the pack and its entry into the manifest.
+    Pack(PackDir),
+    /// A resource or shader pack, copied into each game folder.
+    GameDirs {
+        kind: ContentKind,
+        dirs: Vec<GameDir>,
+    },
+}
+
+/// Downloads one of a project's files, if there is somewhere to put it, and
+/// puts it there. [`HostEvent::ModProgress`] tells how far it is. A file the
+/// user asked for counts as usage once it is installed, and an update doesn't.
+pub async fn install(
+    project: &ProjectRef,
+    file: FileChoice,
+    target: InstallTarget,
     settings: &impl SettingsStore,
-    event_sink: &impl EventSink,
-    id: String,
-    minecraft_version: String,
-    mod_loader: ModLoader,
-    source: ModSource,
-    modpack: Option<String>,
-    mod_type: ModType,
-    file_id: Option<String>,
+    events: &impl EventSink,
 ) -> Result<()> {
-    if install_roots.is_empty() {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
-    }
-    log::info!(
-        "Installing mod {id} from {source:?} for {minecraft_version} (type={mod_type:?}, loader={mod_loader:?}, file_id={file_id:?})"
-    );
-    let provider = source.provider()?;
-    let file = match file_id {
-        Some(file_id) => provider.file(&id, &file_id).await?,
-        None => provider
-            .latest_file(&id, minecraft_version, mod_loader, mod_type)
-            .await?
-            .ok_or(ErrorCode::NoVersion)?,
-    };
-    ensure_downloadable(&file)?;
-    let download_path = get_file(file, id.clone(), event_sink).await?;
-
-    let installing = |progress| {
-        event_sink.publish(HostEvent::ModProgress(ModProgress {
-            mod_id: id.clone(),
-            stage: ModStage::Install,
-            progress,
-        }))
-    };
-    installing(Progress::new(0.5));
-
-    let mod_to_install = enrich_installed_mod(InstalledMod::minimal(
-        id.clone(),
-        source.clone(),
-        download_path.1.clone(),
-    ))
-    .await
-    .unwrap_or_else(|e| {
-        log::warn!("Failed to enrich mod {id} on install: {}", e);
-        InstalledMod::minimal(id.clone(), source, download_path.1.clone())
-    });
-
-    place_in_every_root(
-        install_roots.to_vec(),
-        download_path.0.clone(),
-        mod_to_install,
-        mod_type,
-        modpack,
-    )
-    .await?;
-
-    installing(Progress::DONE);
-    count_installed(settings, &[provider]);
-
-    Ok(())
-}
-
-/// Installs one downloaded file into every root. A [`ModType::Mod`] goes into
-/// a modpack and always has exactly one root. The copies and hashing run on a
-/// blocking thread.
-async fn place_in_every_root(
-    install_roots: Vec<PathBuf>,
-    file: PathBuf,
-    local_mod: InstalledMod,
-    mod_type: ModType,
-    modpack: Option<String>,
-) -> Result<()> {
-    tokio::task::spawn_blocking(move || {
-        for root in &install_roots {
-            install_local_file(
-                root,
-                file.clone(),
-                local_mod.clone(),
-                mod_type,
-                modpack.clone(),
-            )?;
+    let ProjectRef { provider, id } = project;
+    log::info!("Installing {file:?} of {id} from {provider:?} into {target:?}");
+    match &target {
+        InstallTarget::Pack(pack) if pack.manifest()?.is_none() => {
+            return Err(ErrorCode::ModpackMissing.into());
         }
-        Ok(())
-    })
-    .await?
-}
+        InstallTarget::GameDirs { dirs, .. } if dirs.is_empty() => {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        InstallTarget::Pack(_) | InstallTarget::GameDirs { .. } => {}
+    }
 
-fn ensure_downloadable(file: &UniversalModFile) -> Result<()> {
+    let is_update = matches!(file, FileChoice::Resolved(_));
+    let file = match file {
+        FileChoice::Newest { minecraft, loader } => {
+            let mod_type = match target {
+                InstallTarget::Pack(_) => ModType::Mod,
+                InstallTarget::GameDirs { kind, .. } => kind.mod_type(),
+            };
+            let newest = provider.latest_file(id, minecraft, loader, mod_type);
+            newest.await?.ok_or(ErrorCode::NoVersion)?
+        }
+        FileChoice::Exact(file_id) => provider.file(id, &file_id).await?,
+        FileChoice::Resolved(file) => file,
+    };
     if file.is_barred() {
-        return Err(crate::error::ErrorCode::ThirdPartyDownloadDisabled.into());
+        return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
+    }
+    let source = ModSource::from(*provider);
+    let file_name = crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
+    let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
+
+    let report = |stage, progress| {
+        events.publish(HostEvent::ModProgress(ModProgress {
+            mod_id: id.clone(),
+            stage,
+            progress,
+        }))
+    };
+    let download = get_file(file, |progress| report(ModStage::Download, progress)).await?;
+    report(ModStage::Install, Progress::new(0.5));
+    match target {
+        InstallTarget::Pack(pack) => {
+            let entry = enrich_installed_mod(entry.clone())
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!("Failed to look up the details of {id}: {error}");
+                    entry
+                });
+            let put = move || put_in_pack(&pack, &download, &file_name, entry);
+            tokio::task::spawn_blocking(put).await??;
+        }
+        InstallTarget::GameDirs { kind, dirs } => {
+            let put = move || {
+                dirs.iter()
+                    .try_for_each(|dir| put_in_game_dir(dir, kind, &download, &file_name))
+            };
+            tokio::task::spawn_blocking(put).await??;
+        }
+    }
+    report(ModStage::Install, Progress::DONE);
+
+    if !is_update {
+        count_installed(settings, &[*provider]);
     }
     Ok(())
 }
 
-/// Downloads a specific file, using the shared cache when possible.
-pub async fn get_file(
-    file: UniversalModFile,
-    id: String,
-    event_sink: &impl EventSink,
-) -> Result<(PathBuf, String)> {
-    ensure_downloadable(&file)?;
-    let downloading = |progress| {
-        event_sink.publish(HostEvent::ModProgress(ModProgress {
-            mod_id: id.clone(),
-            stage: ModStage::Download,
-            progress,
-        }))
-    };
+/// Downloads a file, or finds it in the shared cache, and returns where it is.
+async fn get_file(file: UniversalModFile, downloading: impl Fn(Progress)) -> Result<PathBuf> {
     if file.sha1.is_empty() && file.sha512.is_none() {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
 
     if let Some(cached_file) = get_cache_index(file.sha1.clone()).await? {
-        log::info!("Cache hit for mod {id} (sha1={})", file.sha1);
+        log::info!("Cache hit for {} (sha1={})", file.file_name, file.sha1);
         let cached_path = PathBuf::from(&cached_file.file_name);
         let hashed = {
             let cached_path = cached_path.clone();
@@ -481,7 +478,7 @@ pub async fn get_file(
                 match cache::refresh_cache_entry(file.file_name.clone(), hashes.sha1).await {
                     Ok(file_path) if file_path == cached_path => {
                         downloading(Progress::DONE);
-                        return Ok((file_path, file.download_url));
+                        return Ok(file_path);
                     }
                     Ok(_) => log::warn!(
                         "Cache entry for sha1={} moved while it was read; re-downloading",
@@ -509,10 +506,7 @@ pub async fn get_file(
         }
     }
 
-    log::info!(
-        "Cache miss for mod {id}, downloading from {}",
-        file.download_url
-    );
+    log::info!("Cache miss, downloading from {}", file.download_url);
     let download = PartialDownload(cache::download_path()?);
     let hashes = fetch(&file.download_url, &download.0, |received| {
         downloading(Progress::of(received, file.size).unfinished());
@@ -521,9 +515,9 @@ pub async fn get_file(
     if !file.matches_hashes(&hashes) {
         return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
     }
-    let file_path = cache::add_cache_file(file.file_name.clone(), &download.0, hashes.sha1).await?;
+    let file_path = cache::add_cache_file(file.file_name, &download.0, hashes.sha1).await?;
     downloading(Progress::DONE);
-    Ok((file_path, file.download_url))
+    Ok(file_path)
 }
 
 /// A download in the cache folder that is not in the cache yet, removed if
@@ -554,46 +548,6 @@ pub(crate) fn download_file_name(download_url: &str) -> Option<String> {
             let mut components = Path::new(name).components();
             matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
         })
-}
-
-/// Installs an already-downloaded file into a modpack or game content folder.
-pub fn install_local_file(
-    mc_folder: &Path,
-    file: PathBuf,
-    local_mod: InstalledMod,
-    mod_type: ModType,
-    modpack: Option<String>,
-) -> Result<()> {
-    let id = local_mod.id.clone();
-    let source = local_mod.source.clone();
-    let file_name = download_file_name(&local_mod.download_url)
-        .filter(|name| crate::models::is_portable_file_name(name))
-        .ok_or_else(|| anyhow::Error::from(crate::error::ErrorCode::UnsafeDownload))?;
-    match mod_type {
-        ModType::Mod => {
-            let modpack = modpack.ok_or(ErrorCode::ModpackRequired)?;
-            put_in_pack(
-                &PackDir::open(mc_folder, &modpack)?,
-                &file,
-                &file_name,
-                local_mod,
-            )?;
-        }
-        ModType::ResourcePack | ModType::ShaderPack => {
-            let kind = ContentKind::of(mod_type).ok_or(ErrorCode::UnsupportedDownload)?;
-            let folder = GameDir::minecraft(mc_folder).content_folder(kind);
-            std::fs::create_dir_all(&folder)?;
-            copy_into_place(&file, &folder.join(file_name))?;
-        }
-        // Modpacks and data packs are browsable in search but are not installed
-        // through the single-file mod path (modpacks use the import flow; data
-        // packs are per-world). The UI surfaces "open in web" for these instead.
-        ModType::Modpack | ModType::DataPack | ModType::Unknown => {
-            return Err(ErrorCode::UnsupportedDownload.into());
-        }
-    }
-    log::info!("Installed mod {id} ({mod_type:?}) from {source:?}");
-    Ok(())
 }
 
 /// Puts a mod's file into a pack instead of the files the mod had there, and
@@ -632,6 +586,13 @@ fn put_in_pack(
     })
 }
 
+fn put_in_game_dir(dir: &GameDir, kind: ContentKind, file: &Path, file_name: &str) -> Result<()> {
+    let folder = dir.content_folder(kind);
+    std::fs::create_dir_all(&folder)?;
+    copy_into_place(file, &folder.join(file_name))?;
+    Ok(())
+}
+
 /// Copies `file` over `target` in one step and returns its SHA-512.
 fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     // Writing through a link would replace whatever file it points at.
@@ -645,49 +606,6 @@ fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
         Ok(())
     })?;
     Ok(sha512)
-}
-
-/// Downloads a provider file once and installs it into every requested root.
-/// The caller names the file, so its URL must be on the CDN of `source`, and
-/// an Online `source`, which would allow any host, is refused: only
-/// [`check_mod_updates`] produces these files, and never for Online mods.
-///
-/// An empty `install_roots` is
-/// [`ErrorCode::InvalidRequest`](crate::error::ErrorCode::InvalidRequest).
-pub async fn install_remote_file(
-    install_roots: &[PathBuf],
-    event_sink: &impl EventSink,
-    file: UniversalModFile,
-    mod_type: ModType,
-    modpack: Option<String>,
-    source: ModSource,
-    id: String,
-) -> Result<()> {
-    if install_roots.is_empty() {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::InvalidRequest));
-    }
-    source.site().ok_or(ErrorCode::UnsupportedDownload)?;
-    ensure_downloadable(&file)?;
-    crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
-    let downloaded_file = get_file(file, id.clone(), event_sink).await?;
-    let mod_to_install = enrich_installed_mod(InstalledMod::minimal(
-        id.clone(),
-        source.clone(),
-        downloaded_file.1.clone(),
-    ))
-    .await
-    .unwrap_or_else(|e| {
-        log::warn!("Failed to enrich mod {id} on remote install: {}", e);
-        InstalledMod::minimal(id.clone(), source, downloaded_file.1.clone())
-    });
-    place_in_every_root(
-        install_roots.to_vec(),
-        downloaded_file.0.clone(),
-        mod_to_install,
-        mod_type,
-        modpack,
-    )
-    .await
 }
 
 /// Attempts to identify local mod files in a modpack using enabled providers.
@@ -865,7 +783,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::models::InstalledModpack;
+    use crate::{models::InstalledModpack, settings::MemorySettings};
 
     #[test]
     fn mod_type_reads_every_label_a_frontend_sends() {
@@ -890,111 +808,43 @@ mod tests {
     }
 
     #[test]
-    fn install_local_file_rejects_modpack_path_traversal_before_writing() {
+    fn a_mods_file_goes_into_the_pack_and_its_entry_into_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
-        let mc_folder = dir.path().join("minecraft");
-        std::fs::create_dir_all(mc_folder.join("modpacks")).unwrap();
-        let outside = mc_folder.join("outside");
-        std::fs::create_dir(&outside).unwrap();
-        let manifest = serde_json::to_vec(&InstalledModpack {
-            mod_config_version: "2".to_string(),
-            quadrant_version: String::new(),
-            name: "outside".to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-        })
-        .unwrap();
-        std::fs::write(outside.join("modConfigV2.json"), &manifest).unwrap();
-        let source_file = dir.path().join("download.jar");
-        std::fs::write(&source_file, "mod bytes").unwrap();
-        let local_mod = InstalledMod::minimal(
-            "mod".to_string(),
-            ModSource::Online,
-            "https://example.invalid/mod.jar".to_string(),
-        );
+        seed_modpack(dir.path(), "alpha", Vec::new());
 
-        for name in [
-            "../outside".to_string(),
-            outside.to_string_lossy().to_string(),
-        ] {
-            assert!(
-                install_local_file(
-                    &mc_folder,
-                    source_file.clone(),
-                    local_mod.clone(),
-                    ModType::Mod,
-                    Some(name),
-                )
-                .is_err()
-            );
-            assert!(!outside.join("mod.jar").exists());
-            assert_eq!(
-                std::fs::read(outside.join("modConfigV2.json")).unwrap(),
-                manifest
-            );
-        }
-    }
-
-    #[test]
-    fn install_local_file_installs_into_valid_modpack() {
-        let dir = tempfile::tempdir().unwrap();
-        crate::modpacks::create_modpack(dir.path(), "alpha", "1.20.1", ModLoader::Fabric).unwrap();
-        let source_file = dir.path().join("download.jar");
-        std::fs::write(&source_file, "mod bytes").unwrap();
-        install_local_file(
+        let saved = install_into_alpha(
             dir.path(),
-            source_file,
-            InstalledMod::minimal(
-                "mod".to_string(),
-                ModSource::Online,
-                "https://example.invalid/my%20mod.jar".to_string(),
-            ),
-            ModType::Mod,
-            Some("alpha".to_string()),
-        )
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("modpacks/alpha/my mod.jar")).unwrap(),
-            "mod bytes"
+            mod_entry("mod", ModSource::Online, "", "mod.jar"),
         );
-        let saved = manifest(dir.path(), "alpha");
+
         assert_eq!(saved.mods.len(), 1);
-        assert_eq!(saved.mods[0].sha512, Some(cache::sha512_hex(b"mod bytes")));
+        assert_eq!(saved.mods[0].sha512, Some(cache::sha512_hex(b"new bytes")));
+        let folder = dir.path().join("modpacks/alpha");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("mod.jar")).unwrap(),
+            "new bytes"
+        );
         // The copy goes through a temp file that does not outlive it.
-        let mut names: Vec<_> = std::fs::read_dir(dir.path().join("modpacks/alpha"))
+        let mut names: Vec<_> = std::fs::read_dir(folder)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["modConfigV2.json", "my mod.jar"]);
+        assert_eq!(names, ["mod.jar", "modConfigV2.json"]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn install_local_file_never_writes_through_a_symlink() {
+    fn a_mods_file_is_never_written_through_a_symlink() {
         let dir = tempfile::tempdir().unwrap();
-        crate::modpacks::create_modpack(dir.path(), "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        seed_modpack(dir.path(), "alpha", Vec::new());
         let elsewhere = dir.path().join("elsewhere.txt");
         std::fs::write(&elsewhere, "keep").unwrap();
         std::os::unix::fs::symlink(&elsewhere, dir.path().join("modpacks/alpha/mod.jar")).unwrap();
-        let source_file = dir.path().join("download.jar");
-        std::fs::write(&source_file, "mod bytes").unwrap();
 
-        assert!(
-            install_local_file(
-                dir.path(),
-                source_file,
-                InstalledMod::minimal(
-                    "mod".to_string(),
-                    ModSource::Online,
-                    "https://example.invalid/mod.jar".to_string(),
-                ),
-                ModType::Mod,
-                Some("alpha".to_string()),
-            )
-            .is_err()
-        );
+        let entry = mod_entry("mod", ModSource::Online, "", "mod.jar");
+        assert!(try_install_into_alpha(dir.path(), entry).is_err());
+
         assert_eq!(std::fs::read_to_string(elsewhere).unwrap(), "keep");
     }
 
@@ -1051,22 +901,25 @@ mod tests {
         }
     }
 
-    fn install_into_alpha(mc_folder: &Path, mod_: InstalledMod) -> InstalledModpack {
-        let source_file = mc_folder.join("download.jar");
-        std::fs::write(&source_file, "new bytes").unwrap();
-        install_local_file(
-            mc_folder,
-            source_file,
-            mod_,
-            ModType::Mod,
-            Some("alpha".to_string()),
+    fn try_install_into_alpha(mc_folder: &Path, entry: InstalledMod) -> Result<()> {
+        let file = mc_folder.join("download.jar");
+        std::fs::write(&file, "new bytes").unwrap();
+        let file_name = download_file_name(&entry.download_url).unwrap();
+        put_in_pack(
+            &PackDir::open(mc_folder, "alpha")?,
+            &file,
+            &file_name,
+            entry,
         )
-        .unwrap();
+    }
+
+    fn install_into_alpha(mc_folder: &Path, entry: InstalledMod) -> InstalledModpack {
+        try_install_into_alpha(mc_folder, entry).unwrap();
         manifest(mc_folder, "alpha")
     }
 
     #[test]
-    fn install_local_file_replaces_same_mod_with_new_file_name() {
+    fn a_new_file_of_a_mod_replaces_the_old_one() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(
             dir.path(),
@@ -1094,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn install_local_file_overwrites_same_mod_with_same_file_name() {
+    fn a_new_file_of_a_mod_can_have_the_name_of_the_old_one() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(
             dir.path(),
@@ -1115,7 +968,7 @@ mod tests {
     // On a case-insensitive filesystem both names are one file, and deleting
     // the "old" jar would delete the one just installed.
     #[test]
-    fn install_local_file_keeps_the_new_jar_when_names_differ_only_by_case() {
+    fn a_new_file_stays_when_its_name_differs_from_the_old_one_only_by_case() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(
             dir.path(),
@@ -1145,7 +998,7 @@ mod tests {
     // entry must survive so the next install still knows to remove it.
     #[cfg(windows)]
     #[test]
-    fn install_local_file_keeps_the_entry_of_a_jar_it_could_not_delete() {
+    fn the_entry_of_a_jar_that_could_not_be_deleted_stays() {
         use std::os::windows::fs::OpenOptionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1165,21 +1018,14 @@ mod tests {
             .share_mode(0)
             .open(&locked_jar)
             .unwrap();
-        let source_file = dir.path().join("download.jar");
-        std::fs::write(&source_file, "new bytes").unwrap();
         let install = || {
-            install_local_file(
-                dir.path(),
-                source_file.clone(),
-                mod_entry(
-                    "AANobbMI",
-                    ModSource::Modrinth,
-                    "sodium",
-                    "sodium-modrinth.jar",
-                ),
-                ModType::Mod,
-                Some("alpha".to_string()),
-            )
+            let entry = mod_entry(
+                "AANobbMI",
+                ModSource::Modrinth,
+                "sodium",
+                "sodium-modrinth.jar",
+            );
+            try_install_into_alpha(dir.path(), entry)
         };
 
         assert!(install().is_err());
@@ -1192,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn install_local_file_replaces_same_slug_from_other_provider() {
+    fn a_mod_replaces_the_same_one_from_the_other_provider() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(
             dir.path(),
@@ -1227,7 +1073,7 @@ mod tests {
     }
 
     #[test]
-    fn install_local_file_keeps_other_mods_from_other_providers() {
+    fn other_mods_stay_when_one_is_installed() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(
             dir.path(),
@@ -1320,24 +1166,38 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn install_mod_rejects_online_source_without_panicking() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = install_mod(
-            &[dir.path().to_path_buf()],
-            &crate::settings::MemorySettings::default(),
-            &CollectingEvents::default(),
-            "mod".to_string(),
-            "1.20.1".to_string(),
-            ModLoader::Fabric,
-            ModSource::Online,
-            Some("alpha".to_string()),
-            ModType::Mod,
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(error.to_string().contains("unsupportedDownload"));
+    fn mod_on_modrinth(id: &str) -> ProjectRef {
+        ProjectRef {
+            provider: Provider::Modrinth,
+            id: id.to_string(),
+        }
+    }
+
+    fn newest() -> FileChoice {
+        FileChoice::Newest {
+            minecraft: "1.20.1".to_string(),
+            loader: ModLoader::Fabric,
+        }
+    }
+
+    /// A file of `bytes` at `url`.
+    fn file_at(url: String, bytes: &[u8]) -> UniversalModFile {
+        UniversalModFile {
+            id: None,
+            file_name: "file".to_string(),
+            download_url: url,
+            sha1: file_hash(bytes),
+            sha512: None,
+            size: bytes.len() as u64,
+        }
+    }
+
+    /// A modpack to install into.
+    fn into_alpha(mc_folder: &Path) -> InstallTarget {
+        if !crate::models::modpack_path(mc_folder, "alpha").exists() {
+            seed_modpack(mc_folder, "alpha", Vec::new());
+        }
+        InstallTarget::Pack(PackDir::open(mc_folder, "alpha").unwrap())
     }
 
     /// A Modrinth version of Sodium whose file is `name`, with these bytes.
@@ -1365,36 +1225,29 @@ mod tests {
             then.status(200).json_body(json!([version]));
         });
         let dir = tempfile::tempdir().unwrap();
-        seed_modpack(dir.path(), "alpha", Vec::new());
-        let settings = crate::settings::MemorySettings::default();
-        let install = async || {
-            install_mod(
-                &[dir.path().to_path_buf()],
-                &settings,
-                &CollectingEvents::default(),
-                "sodium".to_string(),
-                "1.20.1".to_string(),
-                ModLoader::Fabric,
-                ModSource::Modrinth,
-                Some("alpha".to_string()),
-                ModType::Mod,
-                None,
-            )
-            .await
+        let settings = MemorySettings::default();
+        let install_file = async |file| {
+            let events = CollectingEvents::default();
+            let sodium = mod_on_modrinth("sodium");
+            install(&sodium, file, into_alpha(dir.path()), &settings, &events).await
         };
         let counted = || settings.get(&crate::settings::MODRINTH_USAGE).unwrap();
 
         // The download answers 404.
-        install().await.unwrap_err();
+        install_file(newest()).await.unwrap_err();
         assert_eq!(counted(), 0);
 
         server.mock(|when, then| {
             when.path("/sodium.jar");
             then.status(200).body("mod bytes");
         });
-        install().await.unwrap();
+        install_file(newest()).await.unwrap();
         assert_eq!(counted(), 1);
         assert_eq!(settings.writes(), 1);
+
+        let update = file_at(server.url("/sodium.jar"), b"mod bytes");
+        install_file(FileChoice::Resolved(update)).await.unwrap();
+        assert_eq!(counted(), 1);
     }
 
     #[tokio::test]
@@ -1426,32 +1279,25 @@ mod tests {
             });
         }
         let dir = tempfile::tempdir().unwrap();
-        seed_modpack(dir.path(), "alpha", Vec::new());
-        let settings = crate::settings::MemorySettings::default();
-        let install = async |id: &str| {
-            install_mod(
-                &[dir.path().to_path_buf()],
-                &settings,
+        let install_named = async |id: &str| {
+            install(
+                &mod_on_modrinth(id),
+                FileChoice::Exact("named".to_string()),
+                into_alpha(dir.path()),
+                &MemorySettings::default(),
                 &CollectingEvents::default(),
-                id.to_string(),
-                "1.20.1".to_string(),
-                ModLoader::Fabric,
-                ModSource::Modrinth,
-                Some("alpha".to_string()),
-                ModType::Mod,
-                Some("named".to_string()),
             )
             .await
         };
 
-        install("sodium").await.unwrap();
+        install_named("sodium").await.unwrap();
         assert!(dir.path().join("modpacks/alpha/old.jar").is_file());
         assert!(!dir.path().join("modpacks/alpha/new.jar").exists());
         // Not under the slug it was asked for by.
         assert_eq!(manifest(dir.path(), "alpha").mods[0].id, "AANobbMI");
 
         // The version is Sodium's.
-        let error = install("lithium").await.unwrap_err();
+        let error = install_named("lithium").await.unwrap_err();
         assert_eq!(
             crate::error::user_facing(error).to_string(),
             "errorNotFound"
@@ -1460,102 +1306,138 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn install_remote_file_downloads_once_and_places_the_file_in_every_root() {
-        let _guard = crate::mc_mod::cache::tests::set_cache_dir();
-        let dir = tempfile::tempdir().unwrap();
-        let roots = [dir.path().join("minecraft"), dir.path().join("instance")];
-        let bytes = b"pack bytes";
-        // The name lookup after the install gets a 404 instead of reaching
-        // Modrinth.
+    async fn an_update_says_how_far_it_is_like_any_install() {
+        let _guard = cache::tests::set_cache_dir();
         let server = http::ProviderServer::start().await;
-        let download = server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/Faithful.zip");
-            then.status(200).body(bytes);
+        server.mock(|when, then| {
+            when.path("/sodium.jar");
+            then.status(200).body("mod bytes");
         });
-        let file = UniversalModFile {
-            id: None,
-            file_name: "Faithful.zip".to_string(),
-            download_url: format!("{}/Faithful.zip", server.base_url()),
-            sha1: crate::mc_mod::cache::file_hash(bytes),
-            sha512: None,
-            size: bytes.len() as u64,
-        };
+        let dir = tempfile::tempdir().unwrap();
         let events = CollectingEvents::default();
 
-        let installed = install_remote_file(
-            &roots,
+        install(
+            &mod_on_modrinth("sodium"),
+            FileChoice::Resolved(file_at(server.url("/sodium.jar"), b"mod bytes")),
+            into_alpha(dir.path()),
+            &MemorySettings::default(),
             &events,
-            file.clone(),
-            ModType::ResourcePack,
-            None,
-            ModSource::Modrinth,
-            "faithful".to_string(),
-        )
-        .await;
-
-        installed.unwrap();
-        download.assert_calls(1);
-        for root in &roots {
-            assert_eq!(
-                std::fs::read(root.join("resourcepacks").join("Faithful.zip")).unwrap(),
-                bytes
-            );
-        }
-
-        let error = install_remote_file(
-            &[],
-            &events,
-            file,
-            ModType::ResourcePack,
-            None,
-            ModSource::Modrinth,
-            "faithful".to_string(),
         )
         .await
-        .unwrap_err();
-        assert!(error.to_string().contains("errorInvalidRequest"));
-        download.assert_calls(1);
+        .unwrap();
+
+        let events = events.events.into_inner().unwrap();
+        let at = |stage, progress| {
+            HostEvent::ModProgress(ModProgress {
+                mod_id: "sodium".to_string(),
+                stage,
+                progress,
+            })
+        };
+        assert_eq!(
+            events[events.len() - 3..],
+            [
+                at(ModStage::Download, Progress::DONE),
+                at(ModStage::Install, Progress::new(0.5)),
+                at(ModStage::Install, Progress::DONE),
+            ]
+        );
     }
 
     #[tokio::test]
-    async fn install_remote_file_downloads_only_from_the_named_providers_cdn() {
+    async fn a_pack_is_downloaded_once_for_every_game_folder_it_goes_to() {
+        let _guard = cache::tests::set_cache_dir();
+        let server = http::ProviderServer::start().await;
+        let download = server.mock(|when, then| {
+            when.path("/Faithful.zip");
+            then.status(200).body("pack bytes");
+        });
         let dir = tempfile::tempdir().unwrap();
-        let roots = [dir.path().join("minecraft")];
-        let events = CollectingEvents::default();
-        let file = |url: &str| UniversalModFile {
-            id: None,
-            file_name: "x.jar".to_string(),
-            download_url: url.to_string(),
-            sha1: "0000000000000000000000000000000000000000".to_string(),
-            sha512: None,
-            size: 1,
+        let roots = [dir.path().join("minecraft"), dir.path().join("other")];
+
+        install(
+            &mod_on_modrinth("faithful"),
+            FileChoice::Resolved(file_at(server.url("/Faithful.zip"), b"pack bytes")),
+            InstallTarget::GameDirs {
+                kind: ContentKind::ResourcePack,
+                dirs: roots.iter().map(|root| GameDir::minecraft(root)).collect(),
+            },
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        download.assert_calls(1);
+        for root in roots {
+            let pack = std::fs::read(root.join("resourcepacks/Faithful.zip"));
+            assert_eq!(pack.unwrap(), b"pack bytes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_target_nothing_can_go_to_is_refused_before_the_download() {
+        let server = http::ProviderServer::start().await;
+        let any = server.mock(|_, then| {
+            then.status(200);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("modpacks/bare")).unwrap();
+        let without_manifest = InstallTarget::Pack(PackDir::open(dir.path(), "bare").unwrap());
+        let nowhere = InstallTarget::GameDirs {
+            kind: ContentKind::ShaderPack,
+            dirs: Vec::new(),
         };
-        let attempts = [
-            ("https://evil.example/x.jar", ModSource::Online),
-            ("https://cdn.modrinth.com/data/x.jar", ModSource::Online),
-            ("https://evil.example/x.jar", ModSource::Modrinth),
-            ("https://edge.forgecdn.net/files/x.jar", ModSource::Modrinth),
-            ("https://cdn.modrinth.com/data/x.jar", ModSource::CurseForge),
-        ];
-        for (url, source) in attempts {
-            let error = install_remote_file(
-                &roots,
-                &events,
-                file(url),
-                ModType::Mod,
-                None,
-                source.clone(),
-                "x".to_string(),
+        for (target, expected) in [
+            (without_manifest, "errorModpackMissing"),
+            (nowhere, "errorInvalidRequest"),
+        ] {
+            let error = install(
+                &mod_on_modrinth("sodium"),
+                newest(),
+                target,
+                &MemorySettings::default(),
+                &CollectingEvents::default(),
             )
             .await
             .unwrap_err();
-            let error = error.to_string();
-            assert!(
-                error.contains("unsupportedDownload") || error.contains("errorUnsafeDownload"),
-                "{url} {source:?}: {error}"
-            );
+            assert_eq!(error.to_string(), expected);
         }
-        assert!(!roots[0].exists());
+        any.assert_calls(0);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_downloaded_only_from_its_providers_cdn() {
+        let dir = tempfile::tempdir().unwrap();
+        let attempt = async |provider, url: &str| {
+            let events = CollectingEvents::default();
+            let error = install(
+                &ProjectRef {
+                    provider,
+                    id: "x".to_string(),
+                },
+                FileChoice::Resolved(file_at(url.to_string(), b"mod bytes")),
+                into_alpha(dir.path()),
+                &MemorySettings::default(),
+                &events,
+            )
+            .await
+            .unwrap_err();
+            assert!(events.events.lock().unwrap().is_empty(), "{url}");
+            error.to_string()
+        };
+        for (provider, url) in [
+            (Provider::Modrinth, "https://evil.example/x.jar"),
+            (Provider::Modrinth, "https://edge.forgecdn.net/files/x.jar"),
+            (Provider::CurseForge, "https://cdn.modrinth.com/data/x.jar"),
+        ] {
+            let error = attempt(provider, url).await;
+            assert_eq!(error, "errorUnsafeDownload", "{provider:?} {url}");
+        }
+        // Its author bars other apps from downloading it.
+        let barred = attempt(Provider::CurseForge, "").await;
+        assert_eq!(barred, "thirdPartyDownloadDisabled");
+        assert!(manifest(dir.path(), "alpha").mods.is_empty());
     }
 
     #[tokio::test]
@@ -1627,7 +1509,7 @@ mod tests {
                 .unwrap();
         std::fs::remove_file(&cached).unwrap();
 
-        let (path, _) = get_file(
+        let path = get_file(
             UniversalModFile {
                 id: None,
                 file_name: "mod.jar".to_string(),
@@ -1636,8 +1518,7 @@ mod tests {
                 sha512: None,
                 size: bytes.len() as u64,
             },
-            "mod".to_string(),
-            &CollectingEvents::default(),
+            |_| {},
         )
         .await
         .unwrap();
@@ -1665,8 +1546,7 @@ mod tests {
                 sha512: None,
                 size: 1,
             },
-            "mod".to_string(),
-            &CollectingEvents::default(),
+            |_| {},
         )
         .await
         .unwrap_err();
@@ -1675,29 +1555,6 @@ mod tests {
             crate::error::user_facing(error).to_string(),
             "errorDownloadRefused"
         );
-    }
-
-    #[tokio::test]
-    async fn get_file_rejects_a_file_without_a_download_url() {
-        let events = CollectingEvents::default();
-
-        let error = get_file(
-            UniversalModFile {
-                id: None,
-                file_name: "mod.jar".to_string(),
-                download_url: String::new(),
-                sha1: String::new(),
-                sha512: None,
-                size: 0,
-            },
-            "mod".to_string(),
-            &events,
-        )
-        .await
-        .unwrap_err();
-
-        assert_eq!(error.to_string(), "thirdPartyDownloadDisabled");
-        assert!(events.events.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1717,13 +1574,7 @@ mod tests {
             size: 8,
         };
 
-        let error = get_file(
-            file("", None),
-            "mod".to_string(),
-            &CollectingEvents::default(),
-        )
-        .await
-        .unwrap_err();
+        let error = get_file(file("", None), |_| {}).await.unwrap_err();
         assert_eq!(error.to_string(), "errorChecksum");
         download.assert_calls(0);
 
@@ -1732,8 +1583,7 @@ mod tests {
                 &file_hash(b"tampered"),
                 Some(cache::sha512_hex(b"original")),
             ),
-            "mod".to_string(),
-            &CollectingEvents::default(),
+            |_| {},
         )
         .await
         .unwrap_err();
