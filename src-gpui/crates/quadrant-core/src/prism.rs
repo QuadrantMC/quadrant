@@ -9,7 +9,7 @@ use crate::{
     Result,
     error::ErrorCode,
     game_dir::{GameDir, content_subfolder},
-    mc_mod::{ModType, http::provider_cached_client},
+    mc_mod::{ModType, http::Api},
     models::{InstalledModpack, ModLoader, is_single_path_component},
     modpacks::write_file_atomically,
     pack_dir::{PackDir, PacksLock, lock_packs},
@@ -611,14 +611,12 @@ pub fn install_roots(
     content_roots(mc_folder, instances_dir, modpack.unwrap_or_default())
 }
 
-fn prism_meta_base() -> String {
-    #[cfg(test)]
-    if let Ok(base_url) = std::env::var("QUADRANT_TEST_PRISM_META_BASE") {
-        return base_url;
-    }
-
-    "https://meta.prismlauncher.org".to_string()
-}
+/// Where Prism itself looks up which loader builds there are.
+const META: Api = Api {
+    base: "https://meta.prismlauncher.org",
+    test_base: "QUADRANT_TEST_PRISM_META_BASE",
+    key: None,
+};
 
 #[derive(Deserialize)]
 struct MetaIndex {
@@ -664,13 +662,7 @@ struct MetaRequirement {
 /// newest compatible build of any kind.
 pub async fn resolve_loader_version(loader: ModLoader, minecraft_version: &str) -> Result<String> {
     let uid = loader_component_uid(loader).ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
-    let index: MetaIndex = provider_cached_client()
-        .get(format!("{}/v1/{uid}/index.json", prism_meta_base()))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let index: MetaIndex = META.get(&format!("/v1/{uid}/index.json"), &[]).await?;
 
     let mut candidates: Vec<&MetaVersion> = index
         .versions
@@ -691,11 +683,11 @@ pub async fn resolve_loader_version(loader: ModLoader, minecraft_version: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache};
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::modpacks::{PackChange, create_modpack, delete_modpack, update_modpack};
-    use httpmock::prelude::*;
+    use crate::{error::user_facing, mc_mod::http::ProviderServer};
+    use httpmock::Method::GET;
     use tempfile::{TempDir, tempdir};
 
     fn pack_with(components: Value) -> Value {
@@ -1661,12 +1653,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn applying_moves_an_instance_to_the_version_and_loader_the_modpack_has_now() {
-        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
-        }
+        let server = ProviderServer::start().await;
         server.mock(|when, then| {
             when.method(GET).path("/v1/net.neoforged/index.json");
             then.status(200).json_body(json!({
@@ -1686,13 +1673,8 @@ mod tests {
         create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::NeoForge).unwrap();
         let pack = PackDir::open(&mc_folder, "pack").unwrap();
 
-        let applied = apply_modpack_to_instance(&pack, &instance).await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
-        }
-        clear_provider_http_cache().await;
+        apply_modpack_to_instance(&pack, &instance).await.unwrap();
 
-        applied.unwrap();
         let instances = list_instances(&instances_dir, &mc_folder).unwrap();
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
         assert_eq!(instances[0].minecraft_version.as_deref(), Some("1.21.1"));
@@ -1702,14 +1684,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_loader_version_prefers_the_newest_recommended_build() {
-        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
-        }
-
+        let server = ProviderServer::start().await;
         let fabric = server.mock(|when, then| {
             when.method(GET).path("/v1/net.fabricmc.fabric-loader/index.json");
             then.status(200).json_body(json!({
@@ -1809,10 +1784,16 @@ mod tests {
         fabric.assert_calls(1);
         forge.assert_calls(2);
         neoforge.assert_calls(1);
+    }
 
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
-        }
-        clear_provider_http_cache().await;
+    #[tokio::test]
+    async fn the_loader_builds_out_of_reach_are_a_network_error() {
+        let _server = ProviderServer::start().await;
+        ProviderServer::answer_from("http://127.0.0.1:1");
+        let looked_up = resolve_loader_version(ModLoader::Fabric, "1.21.1").await;
+        assert_eq!(
+            user_facing(looked_up.unwrap_err()).to_string(),
+            "errorNetwork"
+        );
     }
 }

@@ -68,12 +68,12 @@ pub(crate) fn provider_http_client() -> &'static reqwest::Client {
     &PROVIDER_HTTP_CLIENT
 }
 
-pub(crate) fn provider_cached_client() -> &'static ClientWithMiddleware {
+fn provider_cached_client() -> &'static ClientWithMiddleware {
     &PROVIDER_CACHED_CLIENT
 }
 
-/// A mod provider's API. Every request to it goes through here, so none can
-/// miss its key or take an error status for an answer.
+/// The API of a mod provider or of Prism's metadata. Every request to it goes
+/// through here, so none can miss its key or take an error status for an answer.
 pub(crate) struct Api {
     pub base: &'static str,
     /// The variable a test names another base in.
@@ -168,24 +168,31 @@ impl<T> IntoIterator for List<T> {
 }
 
 #[cfg(test)]
-pub(crate) static PROVIDER_HTTP_TEST_MUTEX: Lazy<tokio::sync::Mutex<()>> =
+static PROVIDER_HTTP_TEST_MUTEX: Lazy<tokio::sync::Mutex<()>> =
     Lazy::new(|| tokio::sync::Mutex::new(()));
 
 #[cfg(test)]
-pub(crate) async fn clear_provider_http_cache() {
+async fn clear_provider_http_cache() {
     PROVIDER_HTTP_CACHE_MANAGER
         .clear()
         .await
         .expect("failed to clear provider HTTP cache");
 }
 
-/// A mock server both providers' requests go to instead of the real ones, for
-/// one test at a time and with nothing cached.
+/// A mock server that every request through an [`Api`] goes to instead of the
+/// real one, for one test at a time and with nothing cached.
 #[cfg(test)]
 pub(crate) struct ProviderServer {
     server: httpmock::MockServer,
     _turn: tokio::sync::MutexGuard<'static, ()>,
 }
+
+#[cfg(test)]
+const TEST_BASES: [&str; 3] = [
+    "QUADRANT_TEST_MODRINTH_API_BASE",
+    "QUADRANT_TEST_CURSEFORGE_API_BASE",
+    "QUADRANT_TEST_PRISM_META_BASE",
+];
 
 #[cfg(test)]
 impl ProviderServer {
@@ -204,8 +211,9 @@ impl ProviderServer {
     /// Sends the requests that follow to `address`.
     pub(crate) fn answer_from(address: &str) {
         unsafe {
-            std::env::set_var("QUADRANT_TEST_MODRINTH_API_BASE", address);
-            std::env::set_var("QUADRANT_TEST_CURSEFORGE_API_BASE", address);
+            for base in TEST_BASES {
+                std::env::set_var(base, address);
+            }
         }
     }
 }
@@ -223,8 +231,9 @@ impl std::ops::Deref for ProviderServer {
 impl Drop for ProviderServer {
     fn drop(&mut self) {
         unsafe {
-            std::env::remove_var("QUADRANT_TEST_MODRINTH_API_BASE");
-            std::env::remove_var("QUADRANT_TEST_CURSEFORGE_API_BASE");
+            for base in TEST_BASES {
+                std::env::remove_var(base);
+            }
         }
     }
 }
