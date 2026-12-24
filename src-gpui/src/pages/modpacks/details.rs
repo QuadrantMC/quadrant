@@ -18,7 +18,7 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use quadrant_core::{account::quadrant_sync::CloudLink, mc_mod::Mod, models::InstalledModpack};
+use quadrant_core::{account::quadrant_sync::CloudLink, models::InstalledModpack};
 
 use super::{
     ModpacksPage, View,
@@ -32,7 +32,7 @@ use crate::{
     motion,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
-        mod_ui::{CardStatus, OnCardPress, card_key, mod_card},
+        mod_ui::{CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card},
         modpack_view::{
             catalog_keys, empty_mod_search, filtered_indices, grid_row, header_row, installed_card,
             mod_search_bar, with_record,
@@ -61,9 +61,9 @@ pub struct SharedPack {
     share_code: Option<String>,
     review: Review,
     /// The pack's mods as cards that only open in the web.
-    cards: Vec<Mod>,
+    cards: Vec<ModCard>,
     /// `cards` as their providers know them, kept as the catalog notifies.
-    merged: Vec<Rc<Mod>>,
+    merged: Vec<ModCard>,
     /// The indices into `merged` matching the current search query.
     shown: Vec<usize>,
     keys: Vec<ModKey>,
@@ -169,7 +169,7 @@ impl SharedPack {
         self.merged = self
             .cards
             .iter()
-            .map(|card| Rc::new(with_record(card, catalog.get(&card.source, &card.id))))
+            .map(|card| with_record(card, catalog))
             .collect();
     }
 
@@ -195,14 +195,11 @@ impl SharedPack {
 }
 
 /// The pack's mods as cards that only open in the web.
-fn cards(modpack: &InstalledModpack) -> Vec<Mod> {
+fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
     modpack
         .mods
         .iter()
-        .map(|installed| Mod {
-            deleteable: false,
-            ..installed_card(installed, &modpack.name)
-        })
+        .map(|installed| installed_card(installed, Offer::Nothing))
         .collect()
 }
 
@@ -264,7 +261,7 @@ impl ModpacksPage {
                 .child(self.render_shared_header(shared, cx))
                 .into_any_element(),
             Item::Row { row, cards } => {
-                let shown: Vec<&Rc<Mod>> = shared.shown[cards.clone()]
+                let shown: Vec<&ModCard> = shared.shown[cards.clone()]
                     .iter()
                     .filter_map(|&card| shared.merged.get(card))
                     .collect();
@@ -452,7 +449,8 @@ mod tests {
             None,
         );
         assert_eq!(shared.cards.len(), 2);
-        assert!(shared.cards.iter().all(|card| !card.deleteable));
+        let nothing = |card: &super::ModCard| matches!(card.offer, super::Offer::Nothing);
+        assert!(shared.cards.iter().all(nothing));
         assert_eq!(shared.keys().len(), 2);
     }
 
@@ -486,11 +484,11 @@ mod tests {
             },
             None,
         );
-        let merged: Vec<_> = shared.cards.iter().cloned().map(std::rc::Rc::new).collect();
-        assert_eq!(super::filtered_indices(&merged, "rendering"), [0]);
-        assert_eq!(super::filtered_indices(&merged, "server tweaks"), [1]);
-        assert_eq!(super::filtered_indices(&merged, "aanobbmi"), [0]);
-        assert!(super::filtered_indices(&merged, "backpacks").is_empty());
+        let cards = &shared.cards;
+        assert_eq!(super::filtered_indices(cards, "rendering"), [0]);
+        assert_eq!(super::filtered_indices(cards, "server tweaks"), [1]);
+        assert_eq!(super::filtered_indices(cards, "aanobbmi"), [0]);
+        assert!(super::filtered_indices(cards, "backpacks").is_empty());
     }
 
     #[cfg(target_os = "linux")]

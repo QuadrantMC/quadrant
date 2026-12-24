@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use anyhow::anyhow;
 use chrono::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -12,7 +13,7 @@ use crate::{
 
 use super::http::{Api, List};
 use super::{
-    IdentifiedMod, InstalledMod, Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy,
+    IdentifiedMod, InstalledMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
     UniversalModFile, UnknownJar, check_provider_id,
 };
 
@@ -25,7 +26,7 @@ pub(super) const API: Api = Api {
 /// A project as its own route returns it, or as a search hit, which has other
 /// names for some of the fields.
 #[derive(Deserialize)]
-struct Project {
+struct Record {
     #[serde(alias = "project_id")]
     id: String,
     /// Of a hit, the type it is most of all: a mod that is also a data pack
@@ -58,11 +59,11 @@ enum Picture {
     Project { url: String },
 }
 
-impl Project {
-    fn into_mod(self, mod_type: ModType) -> Mod {
+impl Record {
+    fn into_project(self, mod_type: ModType) -> Project {
         // An id opens the same page as the slug.
         let slug = self.slug.unwrap_or_else(|| self.id.clone());
-        Mod {
+        Project {
             id: self.id,
             name: self.title,
             description: self.description.unwrap_or_default(),
@@ -87,31 +88,24 @@ impl Project {
                 .map(|(License::Hit(name) | License::Project { name })| name)
                 .unwrap_or_default(),
             mod_icon_url: self.icon_url.unwrap_or_default(),
-            downloadable: true,
-            show_previous_version: false,
-            new_version: None,
-            deleteable: false,
-            autoinstallable: false,
-            selectable: false,
-            select_url: None,
-            modpack: None,
+            distributable: true,
         }
     }
 
     /// The project as something Quadrant can install, which a modpack or a
     /// plugin isn't.
-    fn into_installable_mod(self) -> Result<Mod> {
+    fn into_installable(self) -> Result<Project> {
         let mod_type = match self.project_type.as_str() {
             "mod" => ModType::Mod,
             "resourcepack" => ModType::ResourcePack,
             "shader" => ModType::ShaderPack,
             _ => return Err(ErrorCode::UnsupportedDownload.into()),
         };
-        Ok(self.into_mod(mod_type))
+        Ok(self.into_project(mod_type))
     }
 }
 
-pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
+pub(super) async fn search(query: SearchQuery) -> Result<Vec<Project>> {
     let mod_type = query.mod_type;
 
     // Facet groups are AND-ed together; identifiers within a single group are
@@ -141,7 +135,7 @@ pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
 
     #[derive(Deserialize)]
     struct Found {
-        hits: List<Project>,
+        hits: List<Record>,
     }
     let params = [
         ("query", query.text),
@@ -151,12 +145,11 @@ pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
         ("facets", serde_json::to_string(&facets)?),
     ];
     let found: Found = API.get("/v2/search", &params).await?;
-    let mods = found.hits.into_iter().map(|hit| Mod {
+    let projects = found.hits.into_iter().map(|hit| Project {
         version: String::new(),
-        autoinstallable: query.installable,
-        ..hit.into_mod(mod_type)
+        ..hit.into_project(mod_type)
     });
-    Ok(mods.collect())
+    Ok(projects.collect())
 }
 
 /// Fetches the Modrinth tag list and maps it into selectable search facets for
@@ -201,10 +194,10 @@ fn prettify_slug(slug: &str) -> String {
         .join(" ")
 }
 
-pub(super) async fn project(id: &str) -> Result<Mod> {
+pub(super) async fn project(id: &str) -> Result<Project> {
     let id = check_provider_id(id, false)?;
-    let project: Project = API.get(&format!("/v2/project/{id}"), &[]).await?;
-    project.into_installable_mod()
+    let record: Record = API.get(&format!("/v2/project/{id}"), &[]).await?;
+    record.into_installable()
 }
 
 pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
@@ -225,10 +218,10 @@ pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
+pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
     #[derive(Deserialize)]
     struct Dependencies {
-        projects: List<Project>,
+        projects: List<Record>,
     }
 
     let id = check_provider_id(id, false)?;
@@ -239,7 +232,7 @@ pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
     Ok(dependencies
         .projects
         .into_iter()
-        .filter_map(|project| project.into_installable_mod().ok())
+        .filter_map(|record| record.into_installable().ok())
         .collect())
 }
 
@@ -248,6 +241,14 @@ struct Version {
     project_id: String,
     date_published: DateTime<Utc>,
     files: List<File>,
+}
+
+impl Version {
+    fn main_file(self) -> Option<UniversalModFile> {
+        let files = self.files.0;
+        let primary = files.iter().find(|file| file.primary);
+        primary.or(files.first()).cloned().map(Into::into)
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -330,9 +331,18 @@ pub(super) async fn latest_file(
         .into_iter()
         .min_by_key(|version| std::cmp::Reverse(version.date_published))
         .ok_or(ErrorCode::NoVersion)?;
-    let files = newest.files.0;
-    let primary = files.iter().find(|file| file.primary);
-    Ok(primary.or(files.first()).cloned().map(Into::into))
+    Ok(newest.main_file())
+}
+
+pub(super) async fn file(id: &str, version_id: &str) -> Result<UniversalModFile> {
+    let version_id = check_provider_id(version_id, false)?;
+    let version: Version = API.get(&format!("/v2/version/{version_id}"), &[]).await?;
+    // The project may have been asked for by its slug.
+    if version.project_id != id && version.project_id != project(id).await?.id {
+        return Err(anyhow!("Modrinth's version {version_id} isn't one of {id}")
+            .context(ErrorCode::NotFound));
+    }
+    Ok(version.main_file().ok_or(ErrorCode::NoVersion)?)
 }
 
 /// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
@@ -405,7 +415,6 @@ mod tests {
             open_source: false,
             sort: SortBy::Relevance,
             offset: 0,
-            installable: false,
         }
     }
 
@@ -441,6 +450,7 @@ mod tests {
         assert_eq!(shown(project("gone").await), "errorNotFound");
         assert_eq!(shown(owners("gone").await), "errorNotFound");
         assert_eq!(shown(dependencies("gone").await), "errorNotFound");
+        assert_eq!(shown(file("gone", "version").await), "errorNotFound");
     }
 
     // Its errors are JSON, which once passed for an answer with nothing in it.
@@ -651,7 +661,7 @@ mod tests {
         assert_eq!(deps.len(), 1);
         assert_eq!(deps[0].id, "lib");
         assert_eq!(deps[0].name, "Lib");
-        assert!(deps[0].downloadable);
+        assert!(deps[0].distributable);
     }
 
     #[tokio::test]

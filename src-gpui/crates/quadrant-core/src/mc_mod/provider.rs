@@ -1,10 +1,11 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{GetModArgs, Mod, ModType, SearchCategory, UniversalModFile, curseforge, modrinth};
+use super::{ModType, Project, SearchCategory, UniversalModFile, curseforge, modrinth};
 use crate::{
     Result,
     error::ErrorCode,
     models::{ModLoader, ModSource},
+    ports::SettingsStore,
     settings::{self, Setting},
 };
 
@@ -28,9 +29,6 @@ pub struct SearchQuery {
     pub sort: SortBy,
     /// How many results to skip.
     pub offset: u32,
-    /// Whether what is found fits the modpack it would go into, so a card can
-    /// offer to install it at once.
-    pub installable: bool,
 }
 
 /// The order results are asked for and shown in.
@@ -118,7 +116,7 @@ impl Provider {
     }
 
     /// A page of results.
-    pub async fn search(self, query: SearchQuery) -> Result<Vec<Mod>> {
+    pub async fn search(self, query: SearchQuery) -> Result<Vec<Project>> {
         match self {
             Self::CurseForge => curseforge::search(query).await,
             Self::Modrinth => modrinth::search(query).await,
@@ -133,21 +131,12 @@ impl Provider {
         }
     }
 
-    pub async fn project(self, args: GetModArgs) -> Result<Mod> {
-        let found = match self {
-            Self::CurseForge => curseforge::project(&args.id).await?,
-            Self::Modrinth => modrinth::project(&args.id).await?,
-        };
-        Ok(Mod {
-            id: args.id,
-            downloadable: args.downloadable && found.downloadable,
-            show_previous_version: args.show_previous_version,
-            deleteable: args.deletable,
-            selectable: args.selectable,
-            select_url: args.select_url,
-            modpack: Some(args.modpack),
-            ..found
-        })
+    /// The project with this id or, on Modrinth, this slug.
+    pub async fn project(self, id: &str) -> Result<Project> {
+        match self {
+            Self::CurseForge => curseforge::project(id).await,
+            Self::Modrinth => modrinth::project(id).await,
+        }
     }
 
     /// The user names of the project's authors.
@@ -160,34 +149,26 @@ impl Provider {
 
     /// The projects this one names as dependencies, each once. CurseForge's
     /// are the required ones; Modrinth doesn't tell those from optional ones.
-    pub async fn dependencies(self, id: &str) -> Result<Vec<Mod>> {
-        let dependencies = match self {
-            Self::CurseForge => curseforge::dependencies(id).await?,
-            Self::Modrinth => modrinth::dependencies(id).await?,
-        };
-        Ok(dependencies
-            .into_iter()
-            .map(|dependency| Mod {
-                modpack: Some(String::new()),
-                ..dependency
-            })
-            .collect())
+    pub async fn dependencies(self, id: &str) -> Result<Vec<Project>> {
+        match self {
+            Self::CurseForge => curseforge::dependencies(id).await,
+            Self::Modrinth => modrinth::dependencies(id).await,
+        }
     }
 
-    /// The newest file for this version and loader, or the one `file_id`
-    /// names. `None` when the provider doesn't know the loader. A file whose
-    /// author bars other apps from downloading it has no URL.
-    pub(super) async fn latest_file(
+    /// The project's newest file for this version and, for a mod, this loader.
+    /// `None` when the provider doesn't know the loader. A file whose author
+    /// bars other apps from downloading it has no URL.
+    pub async fn latest_file(
         self,
         id: &str,
         minecraft_version: String,
         mod_loader: ModLoader,
         mod_type: ModType,
-        file_id: Option<&str>,
     ) -> Result<Option<UniversalModFile>> {
         match self {
             Self::CurseForge => {
-                curseforge::latest_file(id, minecraft_version, mod_loader, mod_type, file_id).await
+                curseforge::latest_file(id, minecraft_version, mod_loader, mod_type).await
             }
             Self::Modrinth => {
                 modrinth::latest_file(id, minecraft_version, mod_loader, mod_type).await
@@ -195,8 +176,17 @@ impl Provider {
         }
     }
 
+    /// The project's file with this id, which Modrinth calls a version. A file
+    /// of another project is not found.
+    pub(super) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
+        match self {
+            Self::CurseForge => curseforge::file(id, file_id).await,
+            Self::Modrinth => modrinth::file(id, file_id).await,
+        }
+    }
+
     /// The setting that counts the files installed from here.
-    pub(super) fn usage_setting(self) -> &'static Setting<i64> {
+    fn usage_setting(self) -> &'static Setting<i64> {
         match self {
             Self::CurseForge => &settings::CURSEFORGE_USAGE,
             Self::Modrinth => &settings::MODRINTH_USAGE,
@@ -227,6 +217,22 @@ impl Provider {
             Self::CurseForge => format!("https://curseforge.com/members/{username}"),
             Self::Modrinth => format!("https://modrinth.com/user/{username}"),
         }
+    }
+}
+
+/// Adds installed files, named by where each came from, to the usage report.
+/// They are installed by now, so a count that fails is only logged.
+pub(crate) fn count_installed(settings: &impl SettingsStore, files: &[Provider]) {
+    if files.is_empty() {
+        return;
+    }
+    let counted = settings.edit(|values| {
+        for provider in files {
+            provider.usage_setting().add(values, 1);
+        }
+    });
+    if let Err(error) = counted {
+        log::warn!("Failed to count {} installed file(s): {error}", files.len());
     }
 }
 

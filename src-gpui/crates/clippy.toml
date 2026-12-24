@@ -1,2 +1,0 @@
-# For these crates alone; the app keeps to clippy's own limit.
-too-many-arguments-threshold = 10

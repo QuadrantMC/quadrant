@@ -8,7 +8,7 @@
 use crate::{
     Result,
     error::ErrorCode,
-    game_dir::{GameDir, remove_link},
+    game_dir::{ContentKind, GameDir, remove_link},
     mc_mod::ModType,
     models::is_single_path_component,
     modpacks::write_atomically,
@@ -19,10 +19,6 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-
-/// The content types a game directory holds beside `mods`, in the order every
-/// listing reports them.
-pub const PACK_TYPES: [ModType; 2] = [ModType::ResourcePack, ModType::ShaderPack];
 
 /// Identifier of the Minecraft folder as a content location.
 pub const MINECRAFT_LOCATION_ID: &str = "minecraft";
@@ -58,7 +54,7 @@ pub struct ContentSection {
 }
 
 /// A game directory and everything installed in it, one section per
-/// [`PACK_TYPES`] entry and always in that order.
+/// [`ContentKind`] and always in the order of [`ContentKind::ALL`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentLocation {
@@ -180,14 +176,11 @@ fn location(
         kind,
         name: name.to_string(),
         path: game_dir.root().to_string_lossy().into_owned(),
-        sections: PACK_TYPES
+        sections: ContentKind::ALL
             .into_iter()
-            .map(|mod_type| ContentSection {
-                mod_type,
-                files: game_dir
-                    .content_folder(mod_type)
-                    .map(|folder| list(&folder))
-                    .unwrap_or_default(),
+            .map(|kind| ContentSection {
+                mod_type: kind.mod_type(),
+                files: list(&game_dir.content_folder(kind)),
             })
             .collect(),
     }
@@ -406,7 +399,7 @@ mod tests {
                 .iter()
                 .map(|section| section.mod_type)
                 .collect::<Vec<_>>(),
-            PACK_TYPES
+            [ModType::ResourcePack, ModType::ShaderPack]
         );
         assert_eq!(names(&location.sections[0].files), ["pack.zip"]);
         assert_eq!(names(&location.sections[1].files), ["shader.zip"]);
@@ -425,7 +418,7 @@ mod tests {
                 .iter()
                 .all(|section| section.files.is_empty())
         );
-        assert_eq!(header.sections.len(), PACK_TYPES.len());
+        assert_eq!(header.sections.len(), 2);
     }
 
     #[test]

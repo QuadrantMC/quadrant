@@ -58,6 +58,8 @@ pub enum ModStage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModProgress {
     pub mod_id: String,
+    /// The modpack a mod goes into. A resource or shader pack goes into none.
+    pub modpack: Option<String>,
     pub stage: ModStage,
     pub progress: Progress,
 }
@@ -86,6 +88,11 @@ pub enum HostEvent {
     ModpackDownloadProgress {
         modpack: String,
         progress: Progress,
+    },
+    /// The install of a modpack failed or was given up, so no more progress of
+    /// its download comes.
+    ModpackDownloadFailed {
+        modpack: String,
     },
     /// How far the export of a modpack has come.
     ExportProgress(Progress),

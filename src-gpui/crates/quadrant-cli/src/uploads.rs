@@ -206,8 +206,6 @@ mod tests {
         account::mod_uploads::{ModUpload, UploadLimits, UploadUsage},
         models::{InstalledMod, ModLoader},
     };
-    use quadrant_host::{QuadrantHost, QuadrantHostOptions};
-    use serde_json::json;
 
     use super::*;
     use crate::output::Output;
@@ -216,17 +214,6 @@ mod tests {
         json: false,
         quiet: true,
     };
-
-    /// A build without credentials, so nothing here can reach an account.
-    fn ctx(dir: &tempfile::TempDir) -> Ctx {
-        let mut options = QuadrantHostOptions::new(dir.path().join("data"), "", "", "");
-        options.mc_folder = Some(dir.path().join("mc"));
-        let host = QuadrantHost::new(options).unwrap();
-        for provider in ["modrinth", "curseforge"] {
-            host.set_config_value(provider, json!(false)).unwrap();
-        }
-        Ctx { host, out: QUIET }
-    }
 
     fn text(report: &Report) -> String {
         report.rendered(false).unwrap().unwrap_or_default()
@@ -246,7 +233,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_lists_the_files_a_modpack_does_not_track() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = ctx(&dir);
+        let ctx = Ctx::in_dir(dir.path());
         ctx.host
             .create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric)
             .await
@@ -277,7 +264,7 @@ mod tests {
     #[tokio::test]
     async fn account_commands_name_the_credentials_a_build_lacks() {
         let dir = tempfile::tempdir().unwrap();
-        let ctx = ctx(&dir);
+        let ctx = Ctx::in_dir(dir.path());
         for command in [
             UploadsCommand::List,
             UploadsCommand::Add {

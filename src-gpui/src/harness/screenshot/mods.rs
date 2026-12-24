@@ -4,10 +4,7 @@
 
 use anyhow::{Context as _, Result};
 use gpui::{px, size};
-use quadrant_core::{
-    mc_mod::Mod,
-    models::{InstalledMod, ModSource},
-};
+use quadrant_core::models::{InstalledMod, ModSource};
 
 use super::{Camera, NETWORK_SETTLE, Stage, samples::ALPHA_PACK};
 use crate::{
@@ -40,7 +37,7 @@ pub async fn search_resource_packs(stage: &Stage) -> Result<()> {
 pub fn open_first_result(stage: &Stage) -> Result<()> {
     stage.search(|page, window, cx| {
         let first = page.answer().and_then(|results| results.first());
-        let first = Mod::clone(first.context("the search found nothing")?);
+        let first = first.context("the search found nothing")?.project.clone();
         page.open_details(first, None, None, window, cx);
         Ok(())
     })?

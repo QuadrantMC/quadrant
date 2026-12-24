@@ -47,7 +47,8 @@ impl Jobs {
 struct Taskbar {
     jobs: Jobs,
     shown: Option<u8>,
-    bar: platform::Bar,
+    /// `None` in tests, which have no taskbar.
+    bar: Option<platform::Bar>,
 }
 
 impl Global for Taskbar {}
@@ -62,7 +63,7 @@ pub fn install(window: Option<WindowHandle<Root>>, cx: &mut App) {
     cx.set_global(Taskbar {
         jobs: Jobs::default(),
         shown: None,
-        bar,
+        bar: Some(bar),
     });
 }
 
@@ -85,7 +86,9 @@ fn change(cx: &mut App, f: impl FnOnce(&mut Jobs)) {
     let shown = taskbar.jobs.shown();
     if shown != taskbar.shown {
         taskbar.shown = shown;
-        taskbar.bar.show(shown);
+        if let Some(bar) = &taskbar.bar {
+            bar.show(shown);
+        }
     }
 }
 
@@ -324,7 +327,35 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    use quadrant_core::events::HostEvent;
+
     use super::*;
+    use crate::{events::report, test_app};
+
+    #[gpui::test]
+    fn a_modpack_that_fails_halfway_leaves_the_bar(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        cx.update(|_, cx| {
+            cx.set_global(Taskbar {
+                jobs: Jobs::default(),
+                shown: None,
+                bar: None,
+            })
+        });
+        let modpack = || "Alpha".to_string();
+        let halfway = HostEvent::ModpackDownloadProgress {
+            modpack: modpack(),
+            progress: Progress::new(0.5),
+        };
+        report(halfway, &mut cx);
+        assert_eq!(cx.update(|_, cx| cx.global::<Taskbar>().shown), Some(50));
+        report(
+            HostEvent::ModpackDownloadFailed { modpack: modpack() },
+            &mut cx,
+        );
+        assert_eq!(cx.update(|_, cx| cx.global::<Taskbar>().shown), None);
+    }
 
     #[test]
     fn the_last_job_to_move_owns_the_bar() {

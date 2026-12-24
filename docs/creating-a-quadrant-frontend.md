@@ -200,10 +200,15 @@ export interface QuadrantBackendClient {
   exportModpack(name: string): Promise<void>;
 
   getVersions(): Promise<MinecraftVersion[]>;
-  searchMods(args: GlobalSearchModsArgs): Promise<Mod[]>;
-  getMod(source: ModSource, args: GetModArgs): Promise<Mod>;
-  installMod(...args: unknown[]): Promise<void>;
-  installRemoteFile(...args: unknown[]): Promise<void>;
+  searchMods(provider: Provider, query: SearchQuery): Promise<Project[]>;
+  getProject(provider: Provider, id: string): Promise<Project>;
+  install(
+    project: ProjectRef,
+    file: FileChoice,
+    modType: ModType,
+    modpack?: string,
+    contentLocation?: string,
+  ): Promise<void>;
   identifyModpack(modpack: string): Promise<IdentifiedMod[]>;
 
   getAccountInfo(): Promise<AccountInfo>;

@@ -8,6 +8,7 @@ use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::select::{SearchableVec, Select, SelectState};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind},
+    game_dir::ContentKind,
     mc_mod::ModType,
 };
 use quadrant_host::QuadrantHost;
@@ -22,7 +23,7 @@ use crate::{
 
 /// Whether this kind of content can be sent to a location of its own.
 pub fn is_pack(mod_type: ModType) -> bool {
-    matches!(mod_type, ModType::ResourcePack | ModType::ShaderPack)
+    ContentKind::of(mod_type).is_some()
 }
 
 /// How a location reads in the picker, saying which ones Prism Launcher owns.

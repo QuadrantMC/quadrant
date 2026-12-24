@@ -5,6 +5,7 @@ use std::{
     cell::Cell,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui::{
@@ -15,7 +16,7 @@ use gpui::{
 };
 use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
-    mc_mod::{Mod, ModType},
+    mc_mod::{ModType, Project, UniversalModFile},
     models::{LocalModpack, ModSource},
 };
 
@@ -41,6 +42,37 @@ pub fn waiting(content: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+/// A mod as a page lists it.
+#[derive(Clone, Debug)]
+pub struct ModCard {
+    pub project: Arc<Project>,
+    pub offer: Offer,
+}
+
+impl ModCard {
+    pub fn new(project: Project, offer: Offer) -> Self {
+        Self {
+            project: Arc::new(project),
+            offer,
+        }
+    }
+}
+
+/// What a page offers to do with a mod on it, beside opening its page.
+#[derive(Clone, Debug)]
+pub enum Offer {
+    Nothing,
+    /// To install it, unless its author bars other apps from that.
+    Install,
+    Delete,
+    /// To install the newer file an update check found.
+    Update(UniversalModFile),
+    /// To take it for what an unknown file is, which downloads from here.
+    Select {
+        download_url: String,
+    },
+}
+
 /// The main action a card offers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Primary {
@@ -48,8 +80,8 @@ pub enum Primary {
     Installed,
     /// Installs the newer file an update check found.
     Update,
-    /// Installs straight away when the result is one-click installable,
-    /// otherwise opens the install page.
+    /// Installs straight away into a target the search is for, otherwise opens
+    /// the install page.
     Download,
 }
 
@@ -65,27 +97,21 @@ pub struct CardActions {
 
 /// `installed` says the target modpack has the mod; `finished` that it was
 /// installed since the card appeared, which retires its download button.
-pub fn card_actions(item: &Mod, installed: bool, finished: bool) -> CardActions {
+pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActions {
+    let ModCard { project, offer } = card;
     let can_download =
-        item.downloadable && !matches!(item.mod_type, ModType::Modpack | ModType::DataPack);
-    let primary = if installed && can_download {
-        Some(Primary::Installed)
-    } else if can_download && !finished {
-        Some(
-            if item.new_version.is_some() && item.show_previous_version {
-                Primary::Update
-            } else {
-                Primary::Download
-            },
-        )
-    } else {
-        None
+        project.distributable && !matches!(project.mod_type, ModType::Modpack | ModType::DataPack);
+    let primary = match offer {
+        Offer::Install if can_download && installed => Some(Primary::Installed),
+        Offer::Install if can_download && !finished => Some(Primary::Download),
+        Offer::Update(_) => Some(Primary::Update),
+        Offer::Install | Offer::Nothing | Offer::Delete | Offer::Select { .. } => None,
     };
     CardActions {
-        delete: item.deleteable,
+        delete: matches!(offer, Offer::Delete),
         primary,
-        select: item.selectable,
-        open_web: !item.url.trim().is_empty(),
+        select: matches!(offer, Offer::Select { .. }),
+        open_web: !project.url.trim().is_empty(),
     }
 }
 
@@ -142,20 +168,21 @@ pub fn type_key(mod_type: &ModType) -> &'static str {
     }
 }
 
-/// What a card's press runs: the press, the card's mod and where the card
-/// was on screen, which an install page it opens grows out of.
+/// What a card's press runs: the press, the card and where it was on screen,
+/// which an install page it opens grows out of.
 pub type OnCardPress<P> =
-    Rc<dyn Fn(&mut P, CardPress, &Mod, Bounds<Pixels>, &mut Window, &mut Context<P>)>;
+    Rc<dyn Fn(&mut P, CardPress, &ModCard, Bounds<Pixels>, &mut Window, &mut Context<P>)>;
 
 /// What decides a card's height besides its width: the rows that can wrap
 /// (downloads, provider and "Installed"; the buttons and their labels).
 /// The name keeps to one line and the description to two.
-pub fn card_key(item: &Mod, status: CardStatus) -> u64 {
+pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
+    let item = &card.project;
     let mut hasher = DefaultHasher::new();
     item.id.hash(&mut hasher);
     item.download_count.hash(&mut hasher);
     source_label(&item.source).hash(&mut hasher);
-    card_actions(item, status.installed, status.finished).hash(&mut hasher);
+    card_actions(card, status.installed, status.finished).hash(&mut hasher);
     (status.installed, status.running).hash(&mut hasher);
     hasher.finish()
 }
@@ -167,21 +194,22 @@ pub fn card_key(item: &Mod, status: CardStatus) -> u64 {
 /// changed, so each lays out once.
 pub fn mod_card<P: 'static>(
     index: usize,
-    item: &Rc<Mod>,
+    card: &ModCard,
     status: CardStatus,
     slot: Option<CardSlot>,
     on_press: OnCardPress<P>,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    let actions = card_actions(item, status.installed, status.finished);
+    let item = &card.project;
+    let actions = card_actions(card, status.installed, status.finished);
     // Where the card was drawn last, for the press to hand on.
     let origin = Rc::new(Cell::new(Bounds::default()));
     let press = |what: CardPress| {
         let on_press = on_press.clone();
-        let item = item.clone();
+        let card = card.clone();
         let origin = origin.clone();
         cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            on_press(this, what, &item, origin.get(), window, cx)
+            on_press(this, what, &card, origin.get(), window, cx)
         })
     };
     let mut buttons: Vec<AnyElement> = Vec::new();
@@ -241,7 +269,7 @@ pub fn mod_card<P: 'static>(
 
     let source = source_label(&item.source);
     let open = press(CardPress::Open);
-    let key = slot.as_ref().map(|_| card_key(item, status));
+    let key = slot.as_ref().map(|_| card_key(card, status));
     let sized = |part: u64, element| match (&slot, key) {
         (Some(slot), Some(key)) => slot.heights.apply(slot.part(key, part), true, element),
         _ => element,
@@ -474,7 +502,6 @@ pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) 
 mod tests {
     use super::*;
     use crate::pages::search::logic::tests::result;
-    use quadrant_core::mc_mod::UniversalModFile;
 
     #[test]
     fn every_project_type_has_its_own_label() {
@@ -487,29 +514,34 @@ mod tests {
 
     #[test]
     fn a_search_result_downloads_until_it_is_installed() {
-        let item = result("Sodium", ModSource::Modrinth, 0, "");
-        let actions = card_actions(&item, false, false);
+        let mut project = result("Sodium", ModSource::Modrinth, 0, "");
+        let card = ModCard::new(project.clone(), Offer::Install);
+        let actions = card_actions(&card, false, false);
         assert_eq!(actions.primary, Some(Primary::Download));
         assert!(actions.open_web);
         assert!(!actions.delete);
         assert_eq!(
-            card_actions(&item, true, false).primary,
+            card_actions(&card, true, false).primary,
             Some(Primary::Installed)
         );
-        assert_eq!(card_actions(&item, false, true).primary, None);
+        assert_eq!(card_actions(&card, false, true).primary, None);
+
+        project.distributable = false;
+        let barred = ModCard::new(project, Offer::Install);
+        assert_eq!(card_actions(&barred, false, false).primary, None);
+        assert!(card_actions(&barred, false, false).open_web);
     }
 
     #[test]
     fn modpacks_and_installed_mods_are_not_downloadable() {
-        let mut item = result("Pack", ModSource::Modrinth, 0, "");
-        item.mod_type = ModType::Modpack;
-        assert_eq!(card_actions(&item, false, false).primary, None);
+        let mut pack = result("Pack", ModSource::Modrinth, 0, "");
+        pack.mod_type = ModType::Modpack;
+        let pack = ModCard::new(pack, Offer::Install);
+        assert_eq!(card_actions(&pack, false, false).primary, None);
 
         let mut installed = result("Lithium", ModSource::Modrinth, 0, "");
-        installed.downloadable = false;
-        installed.deleteable = true;
         installed.url = String::new();
-        let actions = card_actions(&installed, false, false);
+        let actions = card_actions(&ModCard::new(installed, Offer::Delete), false, false);
         assert_eq!(actions.primary, None);
         assert!(actions.delete);
         assert!(!actions.open_web);
@@ -517,9 +549,8 @@ mod tests {
 
     #[test]
     fn an_update_check_result_offers_the_update() {
-        let mut item = result("Iris", ModSource::Modrinth, 0, "");
-        item.show_previous_version = true;
-        item.new_version = Some(UniversalModFile {
+        let iris = result("Iris", ModSource::Modrinth, 0, "");
+        let update = Offer::Update(UniversalModFile {
             id: None,
             file_name: "iris-2.jar".into(),
             download_url: "https://cdn.modrinth.com/iris-2.jar".into(),
@@ -527,9 +558,8 @@ mod tests {
             sha512: None,
             size: 0,
         });
-        assert_eq!(
-            card_actions(&item, false, false).primary,
-            Some(Primary::Update)
-        );
+        let actions = card_actions(&ModCard::new(iris, update), false, false);
+        assert_eq!(actions.primary, Some(Primary::Update));
+        assert!(!actions.delete);
     }
 }

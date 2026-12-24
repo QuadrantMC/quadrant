@@ -110,11 +110,14 @@ mod tests {
     use crate::{
         installs::{ModOp, Running},
         ops::{InFlight, Op as _},
-        pages::modpack_view::{installed_card, installed_cards, summary},
+        pages::{
+            mod_ui::Offer,
+            modpack_view::{installed_cards, summary},
+        },
         snackbar, test_app,
     };
     use quadrant_core::{
-        mc_mod::{ModType, UniversalModFile},
+        mc_mod::ModType,
         models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     };
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
@@ -234,44 +237,10 @@ mod tests {
             crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
         pack.mods = vec![installed("a", "Lithium", 10), installed("b", "Sodium", 99)];
         let cards = installed_cards(&pack);
-        assert_eq!(cards[0].name, "Sodium");
-        assert_eq!(cards[0].url, "https://modrinth.com/mod/sodium");
-        assert!(cards[0].deleteable && !cards[0].downloadable);
-        assert_eq!(cards[0].modpack.as_deref(), Some("Alpha"));
+        assert_eq!(cards[0].project.name, "Sodium");
+        assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
+        assert!(matches!(cards[0].offer, Offer::Delete));
         assert_eq!(summary(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
-    }
-
-    #[test]
-    fn a_provider_record_keeps_the_cards_own_actions() {
-        let card = installed_card(&installed("a", "Iris", 3), "Alpha");
-        let mut record = card.clone();
-        record.name = "Iris Shaders".into();
-        record.download_count = 9_000_000;
-        record.deleteable = false;
-        record.modpack = Some(String::new());
-        let shown = crate::pages::modpack_view::with_record(&card, Some(&record));
-        assert_eq!(shown.name, "Iris Shaders");
-        assert_eq!(shown.download_count, 9_000_000);
-        assert!(shown.deleteable);
-        assert_eq!(shown.modpack.as_deref(), Some("Alpha"));
-    }
-
-    #[test]
-    fn an_update_needs_a_file() {
-        let mut card = installed_card(&installed("a", "Iris", 0), "Alpha");
-        assert!(ModOp::update("Alpha", &card).is_none());
-        card.new_version = Some(UniversalModFile {
-            id: None,
-            file_name: "iris.jar".into(),
-            download_url: "https://cdn.modrinth.com/iris.jar".into(),
-            sha1: String::new(),
-            sha512: None,
-            size: 0,
-        });
-        assert!(matches!(
-            ModOp::update("Alpha", &card),
-            Some(ModOp::Update { .. })
-        ));
     }
 
     /// Deletes and registers mods in a throwaway Minecraft folder through

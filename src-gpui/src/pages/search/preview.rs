@@ -1,17 +1,14 @@
 //! What only a harness asks of the page.
 
-use std::rc::Rc;
-
 use gpui::{Context, Window};
-use quadrant_core::mc_mod::Mod;
 
 use super::SearchPage;
-use crate::loadable::Loadable;
+use crate::{loadable::Loadable, pages::mod_ui::ModCard};
 
 impl SearchPage {
     /// The results shown, none for a failed search, or `None` until the page
     /// has booted and its search has answered.
-    pub fn answer(&self) -> Option<&[Rc<Mod>]> {
+    pub fn answer(&self) -> Option<&[ModCard]> {
         match &self.results {
             _ if !self.booted => None,
             Loadable::Loading => None,
@@ -37,7 +34,7 @@ impl SearchPage {
             Loadable::Ready(results) => results.shown.first(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
         };
-        let running = first.map(Rc::as_ref).zip(progress);
+        let running = first.map(|card| card.project.as_ref()).zip(progress);
         self.installs
             .update(cx, |installs, cx| installs.preview(running, cx));
     }

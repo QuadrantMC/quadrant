@@ -84,6 +84,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         HostEvent::ModpackDownloadProgress { progress, .. } => {
             taskbar::progress(cx, Job::ModpackDownload, *progress)
         }
+        HostEvent::ModpackDownloadFailed { .. } => taskbar::clear(cx, Job::ModpackDownload),
         HostEvent::ModpackSyncWarning(warning) => {
             snackbar::present(cx, sync_warning_snack(warning))
         }
@@ -231,6 +232,7 @@ mod tests {
         for event in [
             HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".into(),
+                modpack: Some("Alpha".into()),
                 stage: ModStage::Download,
                 progress: Progress::DONE,
             }),

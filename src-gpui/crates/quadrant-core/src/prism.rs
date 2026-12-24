@@ -8,8 +8,8 @@
 use crate::{
     Result,
     error::ErrorCode,
-    game_dir::{GameDir, content_subfolder},
-    mc_mod::{ModType, http::provider_cached_client},
+    game_dir::GameDir,
+    mc_mod::http::Api,
     models::{InstalledModpack, ModLoader, is_single_path_component},
     modpacks::write_file_atomically,
     pack_dir::{PackDir, PacksLock, lock_packs},
@@ -567,58 +567,28 @@ pub(crate) fn instances_running(instances_dir: Option<&Path>, pack: &PackDir) ->
     dirs
 }
 
-/// Every root the named modpack is applied to, as a place to install content
-/// that lives beside `mods` rather than inside it.
-///
-/// Falls back to `mc_folder` when the modpack is applied nowhere, which keeps
-/// resource pack and shader installs working for an unapplied pack.
-fn content_roots(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &str) -> Vec<PathBuf> {
+/// Every game folder the modpack is applied to, which is where its resource and
+/// shader packs go: they live beside `mods` and not in the modpack. The
+/// Minecraft folder stands in for a modpack that is applied nowhere.
+pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &str) -> Vec<GameDir> {
     let pack = PackDir::at(mc_folder, modpack);
-    let mut roots = Vec::new();
-    if GameDir::minecraft(mc_folder).runs(&pack) {
-        roots.push(mc_folder.to_path_buf());
+    let mut dirs: Vec<_> = instances_running(instances_dir, &pack)
+        .iter()
+        .map(|dir| GameDir::prism(dir))
+        .collect();
+    let minecraft = GameDir::minecraft(mc_folder);
+    if dirs.is_empty() || minecraft.runs(&pack) {
+        dirs.insert(0, minecraft);
     }
-    roots.extend(
-        instances_running(instances_dir, &pack)
-            .iter()
-            .map(|dir| GameDir::prism(dir).root().to_path_buf()),
-    );
-    if roots.is_empty() {
-        roots.push(mc_folder.to_path_buf());
-    }
-    roots
+    dirs
 }
 
-/// Where a single install of `mod_type` should land.
-///
-/// Resource packs and shaders live beside `mods` rather than inside it, so a
-/// caller can send one to a game directory it chose, and otherwise they follow
-/// the modpack into every place it is applied. Every other type installs into
-/// the Minecraft folder, whatever the caller asked for.
-pub fn install_roots(
-    mc_folder: &Path,
-    instances_dir: Option<&Path>,
-    mod_type: ModType,
-    modpack: Option<&str>,
-    chosen: Option<GameDir>,
-) -> Vec<PathBuf> {
-    if content_subfolder(mod_type).is_none() {
-        return vec![mc_folder.to_path_buf()];
-    }
-    if let Some(game_dir) = chosen {
-        return vec![game_dir.root().to_path_buf()];
-    }
-    content_roots(mc_folder, instances_dir, modpack.unwrap_or_default())
-}
-
-fn prism_meta_base() -> String {
-    #[cfg(test)]
-    if let Ok(base_url) = std::env::var("QUADRANT_TEST_PRISM_META_BASE") {
-        return base_url;
-    }
-
-    "https://meta.prismlauncher.org".to_string()
-}
+/// Where Prism itself looks up which loader builds there are.
+const META: Api = Api {
+    base: "https://meta.prismlauncher.org",
+    test_base: "QUADRANT_TEST_PRISM_META_BASE",
+    key: None,
+};
 
 #[derive(Deserialize)]
 struct MetaIndex {
@@ -664,13 +634,7 @@ struct MetaRequirement {
 /// newest compatible build of any kind.
 pub async fn resolve_loader_version(loader: ModLoader, minecraft_version: &str) -> Result<String> {
     let uid = loader_component_uid(loader).ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
-    let index: MetaIndex = provider_cached_client()
-        .get(format!("{}/v1/{uid}/index.json", prism_meta_base()))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let index: MetaIndex = META.get(&format!("/v1/{uid}/index.json"), &[]).await?;
 
     let mut candidates: Vec<&MetaVersion> = index
         .versions
@@ -691,11 +655,11 @@ pub async fn resolve_loader_version(loader: ModLoader, minecraft_version: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mc_mod::http::{PROVIDER_HTTP_TEST_MUTEX, clear_provider_http_cache};
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::modpacks::{PackChange, create_modpack, delete_modpack, update_modpack};
-    use httpmock::prelude::*;
+    use crate::{error::user_facing, mc_mod::http::ProviderServer};
+    use httpmock::Method::GET;
     use tempfile::{TempDir, tempdir};
 
     fn pack_with(components: Value) -> Value {
@@ -1528,70 +1492,23 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
-    fn content_roots_covers_every_place_a_modpack_is_applied() {
-        let (_dir, mc_folder, instances_dir) = setup_dirs();
-        let modpack_dir = modpack_path(&mc_folder, "pack");
-        std::fs::create_dir_all(&modpack_dir).unwrap();
-        write_instance(
-            &instances_dir,
-            "alpha",
-            "Alpha",
-            &pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }])),
-        );
-        write_instance(
-            &instances_dir,
-            "beta",
-            "Beta",
-            &pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }])),
-        );
-
-        assert_eq!(
-            content_roots(&mc_folder, Some(&instances_dir), "pack"),
-            [mc_folder.clone()]
-        );
-        assert_eq!(
-            content_roots(&mc_folder, Some(&instances_dir), ""),
-            [mc_folder.clone()]
-        );
-
-        apply(
-            &mc_folder,
-            &instances_dir.join("alpha"),
-            ("pack", "1.21.1", ModLoader::Fabric),
-            Some("0.16.9"),
-        )
-        .unwrap();
-        assert_eq!(
-            content_roots(&mc_folder, Some(&instances_dir), "pack"),
-            [instances_dir.join("alpha").join("minecraft")]
-        );
-
-        crate::modpacks::apply_modpack(&mc_folder, "pack").unwrap();
-        assert_eq!(
-            content_roots(&mc_folder, Some(&instances_dir), "pack"),
-            [
-                mc_folder.clone(),
-                instances_dir.join("alpha").join("minecraft"),
-            ]
-        );
-        assert_eq!(content_roots(&mc_folder, None, "pack"), [mc_folder.clone()]);
-        assert_eq!(
-            content_roots(&mc_folder, Some(&instances_dir), "other"),
-            [mc_folder]
-        );
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn install_roots_follows_the_modpack_unless_a_game_directory_was_chosen() {
+    fn a_modpacks_game_dirs_are_every_place_it_is_applied() {
         let (_dir, mc_folder, instances_dir) = setup_dirs();
         std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        let instance = write_instance(
-            &instances_dir,
-            "alpha",
-            "Alpha",
-            &pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }])),
-        );
+        for (id, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
+            write_instance(
+                &instances_dir,
+                id,
+                name,
+                &pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }])),
+            );
+        }
+        let minecraft = GameDir::minecraft(&mc_folder);
+        let alpha = GameDir::prism(&instances_dir.join("alpha"));
+        let dirs_of = |modpack| game_dirs_of(&mc_folder, Some(&instances_dir), modpack);
+
+        assert_eq!(dirs_of("pack"), [minecraft.clone()]);
+
         apply(
             &mc_folder,
             &instances_dir.join("alpha"),
@@ -1599,53 +1516,12 @@ mod tests {
             Some("0.16.9"),
         )
         .unwrap();
-        let game_dir = instances_dir.join("alpha").join("minecraft");
-        let instances_dir = Some(instances_dir.as_path());
+        assert_eq!(dirs_of("pack"), [alpha.clone()]);
 
-        assert_eq!(
-            install_roots(
-                &mc_folder,
-                instances_dir,
-                ModType::ResourcePack,
-                Some("pack"),
-                None
-            ),
-            [game_dir.clone()]
-        );
-        assert_eq!(
-            install_roots(
-                &mc_folder,
-                instances_dir,
-                ModType::ShaderPack,
-                Some("pack"),
-                Some(GameDir::minecraft(&mc_folder))
-            ),
-            [mc_folder.clone()]
-        );
-        // Every other type installs into the Minecraft folder whatever the
-        // caller asks for.
-        for mod_type in [ModType::Mod, ModType::Modpack, ModType::DataPack] {
-            assert_eq!(
-                install_roots(
-                    &mc_folder,
-                    instances_dir,
-                    mod_type,
-                    Some("pack"),
-                    Some(GameDir::prism(&instance))
-                ),
-                [mc_folder.clone()],
-                "{mod_type:?}"
-            );
-        }
-        // Without Prism the modpack is only followed into the Minecraft folder.
-        assert_eq!(
-            install_roots(&mc_folder, None, ModType::ResourcePack, Some("pack"), None),
-            [mc_folder.clone()]
-        );
-        assert_eq!(
-            install_roots(&mc_folder, instances_dir, ModType::ResourcePack, None, None),
-            [mc_folder]
-        );
+        crate::modpacks::apply_modpack(&mc_folder, "pack").unwrap();
+        assert_eq!(dirs_of("pack"), [minecraft.clone(), alpha]);
+        assert_eq!(dirs_of("other"), [minecraft.clone()]);
+        assert_eq!(game_dirs_of(&mc_folder, None, "pack"), [minecraft]);
     }
 
     #[test]
@@ -1661,12 +1537,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn applying_moves_an_instance_to_the_version_and_loader_the_modpack_has_now() {
-        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
-        }
+        let server = ProviderServer::start().await;
         server.mock(|when, then| {
             when.method(GET).path("/v1/net.neoforged/index.json");
             then.status(200).json_body(json!({
@@ -1686,13 +1557,8 @@ mod tests {
         create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::NeoForge).unwrap();
         let pack = PackDir::open(&mc_folder, "pack").unwrap();
 
-        let applied = apply_modpack_to_instance(&pack, &instance).await;
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
-        }
-        clear_provider_http_cache().await;
+        apply_modpack_to_instance(&pack, &instance).await.unwrap();
 
-        applied.unwrap();
         let instances = list_instances(&instances_dir, &mc_folder).unwrap();
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
         assert_eq!(instances[0].minecraft_version.as_deref(), Some("1.21.1"));
@@ -1702,14 +1568,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_loader_version_prefers_the_newest_recommended_build() {
-        let _guard = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-
-        let server = MockServer::start();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_PRISM_META_BASE", server.base_url());
-        }
-
+        let server = ProviderServer::start().await;
         let fabric = server.mock(|when, then| {
             when.method(GET).path("/v1/net.fabricmc.fabric-loader/index.json");
             then.status(200).json_body(json!({
@@ -1809,10 +1668,16 @@ mod tests {
         fabric.assert_calls(1);
         forge.assert_calls(2);
         neoforge.assert_calls(1);
+    }
 
-        unsafe {
-            std::env::remove_var("QUADRANT_TEST_PRISM_META_BASE");
-        }
-        clear_provider_http_cache().await;
+    #[tokio::test]
+    async fn the_loader_builds_out_of_reach_are_a_network_error() {
+        let _server = ProviderServer::start().await;
+        ProviderServer::answer_from("http://127.0.0.1:1");
+        let looked_up = resolve_loader_version(ModLoader::Fabric, "1.21.1").await;
+        assert_eq!(
+            user_facing(looked_up.unwrap_err()).to_string(),
+            "errorNetwork"
+        );
     }
 }

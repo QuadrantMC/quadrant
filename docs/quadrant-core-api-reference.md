@@ -16,7 +16,7 @@ Public modules:
 - `config`
 - `content`
 - `events`
-- `install_target`
+- `install_defaults`
 - `links`
 - `mc_mod`
 - `models`
@@ -102,6 +102,7 @@ Nothing in the crate uses this trait. Only the Tauri app implements it, and it g
 ### `ModProgress`
 
 - `mod_id: String`
+- `modpack: Option<String>`, the modpack a mod goes into. A resource or shader pack goes into none
 - `stage: ModStage`, which is `Download` or `Install`
 - `progress: Progress`
 
@@ -191,14 +192,15 @@ Operational notes:
 - `GameDir::prism(instance_dir)`
 - `GameDir::root()`
 - `GameDir::applied_pack(mc_folder)`
-- `GameDir::content_folder(mod_type)`
+- `GameDir::content_folder(kind)`
+- `ContentKind`, with `ContentKind::ALL` and `ContentKind::of(mod_type)`
 
 Operational notes:
 
 - a `GameDir` is a folder Minecraft runs from, the Minecraft folder or a Prism instance's, and applying a modpack to either makes its `mods` a link to the pack's folder
 - `applied_pack` reads that link and is the only test for what is applied: `is_applied`, `PrismInstance::applied_modpack` and every change to a link ask it, and no binding is persisted
 - the link is only made and removed here. A real `mods` directory is set aside as `mods-backup-<timestamp>` before linking and put back if creating the link fails, which is what Windows does without the symlink privilege, so a failed apply never leaves a game directory with no `mods` folder at all. The backup goes into `<mcFolder>/modpacks`, and for an instance beside its `mods`
-- `content_folder` is `None` for every type but `ResourcePack` and `ShaderPack`, and is the single source of the `resourcepacks`/`shaderpacks` folder names and of what counts as a pack, including for `mc_mod::install_local_file` and `prism::install_roots`
+- `ContentKind` is a resource pack or a shader pack, and the single source of the `resourcepacks`/`shaderpacks` folder names and of what counts as a pack. `of` is `None` for every other `ModType`
 
 ## `modpacks`
 
@@ -270,7 +272,7 @@ Gated by the `prismLauncher` config key, which is on by default. Applies a Quadr
 - `list_instances(instances_dir, mc_folder)`
 - `resolve_instance_dir(instances_dir, instance_id)`
 - `read_pack_manifest(instance_dir)`
-- `install_roots(mc_folder, instances_dir, mod_type, modpack, chosen)`
+- `game_dirs_of(mc_folder, instances_dir, modpack)`, every game folder a modpack is applied to, or the Minecraft folder for one applied nowhere
 
 ### Selection
 
@@ -309,12 +311,11 @@ What a search asks of each provider and how their answers become one list. Pure 
 
 - `merge_categories(curseforge, modrinth)` pairs the providers' categories into `MergedCategory` rows, `find_category(merged, wanted)` finds one by name, key or id
 - `plan_providers(enabled, selected, open_source, loader)` gives a `ProviderQuery` per provider to ask; `locked_to` and `rules_out` say why one is left out
-- `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
 - `order_results(lists, sort)` merges one list per provider by `SortBy`
 
-## `install_target`
+## `install_defaults`
 
-- `install_target(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
+- `install_defaults(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
 
 ## `content`
 
@@ -327,7 +328,6 @@ Read-only listing of the resource packs and shader packs installed in a game dir
 - `ContentLocation`
 - `ContentLocationKind`
 - `LocationRef`
-- `PACK_TYPES`
 
 ### Listing
 
@@ -351,7 +351,7 @@ Operational notes:
 - a location is addressed by its id, so a frontend never hands the backend a filesystem path to read or open
 - a missing or unreadable folder lists as empty rather than failing, because a game directory only grows these folders once something is installed into it
 - only directories and `.zip` files are listed, which drops the sidecar option files a shader loader writes next to a pack
-- a `ContentLocation` carries one `ContentSection` per `PACK_TYPES` entry, always in that order, each naming its `modType` (`ResourcePack`, `ShaderPack`) and its files, so a caller loops over the sections instead of branching per pack type
+- a `ContentLocation` carries one `ContentSection` per `ContentKind`, always in the order of `ContentKind::ALL`, each naming its `modType` (`ResourcePack`, `ShaderPack`) and its files, so a caller loops over the sections instead of branching per pack type
 - `content_location_header` does not read the pack folders at all and returns every section with an empty file list, for a caller that only needs each location's id, name and path
 - both `copy_content_files` and `delete_content_files` take bare file names from a listing: each must be a single path component (`InvalidRequest` otherwise) and must name a pack the listing would show (`ContentMissing` otherwise), and every name is checked before anything is written or removed
 - copying into the source folder is `InvalidRequest`, and a destination entry that already exists is overwritten, so a repeated copy converges instead of failing
@@ -364,31 +364,33 @@ Operational notes:
 ### Shared types
 
 - `ModType`
-- `Mod`
+- `Project`
 - `MinecraftVersion`
 - `UniversalModFile`
 - `SearchQuery`, `SortBy`
-- `GetModArgs`
+- `UpdateCheck`
 - `IdentifiedMod`
 
 Type note:
 
 - `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
 - `InstalledMod::mod_type` also loads an empty or unknown word, as `Unknown`, because old manifests have them
+- `Project` is what a provider knows of a mod or pack, or what a manifest records of an installed one (`Project::from(&InstalledMod)`). What a page offers to do with it is the frontend's own state
 - `ModType::modrinth_name()` is the word Modrinth uses in its searches and links
 
 ### General operations
 
 - `get_versions()`
-- `check_mod_updates(mod_to_update, minecraft_version, mod_loader, installed, show_unupgradeable_mods)`
-- `install_mod(install_roots, settings, event_sink, ...)`
-- `install_remote_file(install_roots, event_sink, ...)`
+- `check_update(installed, minecraft_version, mod_loader)` says whether the entry is up to date, has another file to install, or has one its author bars other apps from downloading
+- `install(project, file, target, settings, events)`
 - `identify_modpack(mc_folder, modpack, curseforge_enabled, modrinth_enabled)`
 - `get_user_agent()`
 
 Install note:
 
-- `install_mod` and `install_remote_file` take a slice of install roots. They resolve, download and enrich once and then place the file into every root, so progress events fire once per install rather than once per root. An empty slice is `InvalidRequest`. A `Mod` goes into a modpack and always has exactly one root.
+- `project` is a `ProjectRef`, a provider and an id or slug. `file` is a `FileChoice`: the `Newest` for a version and loader, the `Exact` one with an id (on Modrinth a version's, which must be the project's), or the one an update check `Resolved`.
+- `target` is an `InstallTarget`: the `Pack` a mod goes into, or the `GameDirs` a resource or shader pack is copied to. A target nothing can go to is refused before the download, and the file is downloaded once, however many folders it goes to.
+- An install counts as usage once it has finished, and an update never does.
 - A single install and a pack install download the same way. A lost connection, a timeout, a 429 and a 5xx are tried twice more; a 401 or 403 is `DownloadRefused`.
 
 ### `Provider`
@@ -398,9 +400,10 @@ Modrinth or CurseForge. `ModSource::provider()` gives the one to ask about an en
 - `available()`, `is_available()`, `label()`, `supports(loader)`
 - `search(query)`
 - `categories(mod_type)`
-- `project(args)`
+- `project(id)`
 - `owners(id)`
 - `dependencies(id)`
+- `latest_file(id, minecraft_version, mod_loader, mod_type)`
 - `mod_url(slug, mod_type)`
 - `user_url(username)`
 
@@ -534,7 +537,7 @@ Important type:
 
 1. `mc_mod::Provider::search`
 2. `mc_mod::Provider::project`, for the details
-3. `mc_mod::install_mod`
+3. `mc_mod::install`
 4. forward `HostEvent::ModProgress`
 
 ### Export a modpack
@@ -560,7 +563,7 @@ Important type:
 
 `get_prism_sync_plans` returns one `PrismSyncPlan` per listed instance, each naming the `minecraftVersion` and `modLoader` applying the modpack would move that instance to (`null` for a field it would leave alone), so a frontend shows the change without reimplementing the component rules. It reads no network, and skips an instance whose manifest it cannot plan.
 
-Resource pack and shader installs hand `prism::install_roots` straight to `mc_mod::install_mod` as its install roots, so one call places the file in every root the modpack is applied to, unless the caller names one content location.
+A resource or shader pack that is installed for a modpack goes to `prism::game_dirs_of` it, so one call places the file in every game folder the modpack is applied to, unless the caller names one content location.
 
 Renaming or deleting a modpack maintains the links Quadrant made: `modpacks::update_modpack` relinks every instance that ran the modpack after a rename, and `modpacks::delete_modpack` unlinks them before a delete so each gets its own `mods` folder and components back. This is repair rather than a feature, so `quadrant-host` hands them the instances folder with `prismLauncher` off too, and a link they cannot maintain is logged rather than failing the rename or delete.
 
@@ -573,4 +576,4 @@ Renaming or deleting a modpack maintains the links Quadrant made: `modpacks::upd
 3. `content::parse_location_id` and `GameDir::content_folder` to turn a listed id back into a folder, which for a Prism id goes through `prism::resolve_instance_dir`
 4. `content::copy_content_files` between two such folders, or `content::delete_content_files` within one, which `copy_content` and `delete_content` return the number of copied or removed packs from
 
-`install_mod` takes an optional `contentLocation` id. For a `ResourcePack` or `ShaderPack` it makes that location's game directory the single install root, and for every other type it is ignored. Omitting it keeps the modpack-following behaviour above; an empty string is not a way to ask for that and reads as an unknown location (`InvalidRequest`). `install_remote_file` has no such argument and always follows the modpack. A Prism location id resolves only while `prismLauncher` is on, in both the install and the copy path (`Forbidden` otherwise).
+`QuadrantHost::install` takes an optional content location id. A `ResourcePack` or `ShaderPack` goes to that location's game folder alone, and for every other type it is ignored. Omitting it keeps the modpack-following behaviour above; an empty string is not a way to ask for that and reads as an unknown location (`InvalidRequest`). A Prism location id resolves only while `prismLauncher` is on, in both the install and the copy path (`Forbidden` otherwise).

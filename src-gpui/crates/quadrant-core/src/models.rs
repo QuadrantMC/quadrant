@@ -93,13 +93,23 @@ impl InstalledMod {
     /// The same mod from the other provider ships a different id, so slugs are
     /// compared too, or both jars end up installed at once. `isInstalledIn`
     /// in `src/installedMods.ts` marks search results by the same rule; both
-    /// are tested against `testdata/same_mod_cases.json`.
+    /// are tested against `testdata/same_mod_cases.json`. An entry can also be
+    /// recorded under its Modrinth slug instead of the project's id, which
+    /// only this one knows about.
     pub fn is_same_mod(&self, other: &InstalledMod) -> bool {
-        let slug = self.slug.trim().to_lowercase();
-        self.id == other.id
-            || (self.source != other.source
-                && !slug.is_empty()
-                && slug == other.slug.trim().to_lowercase())
+        self.is_mod(&other.id, &other.source, &other.slug)
+    }
+
+    /// Whether this is the entry of the mod with these.
+    pub(crate) fn is_mod(&self, id: &str, source: &ModSource, slug: &str) -> bool {
+        let is = |a: &str, b: &str| {
+            let a = a.trim();
+            !a.is_empty() && a.to_lowercase() == b.trim().to_lowercase()
+        };
+        let named_by_slug = *source == ModSource::Modrinth
+            && self.source == ModSource::Modrinth
+            && (is(&self.id, slug) || is(&self.slug, id));
+        self.id == id || named_by_slug || (self.source != *source && is(&self.slug, slug))
     }
 
     /// Creates an `InstalledMod` with only the required fields populated;
@@ -122,8 +132,17 @@ impl InstalledMod {
         }
     }
 
-    /// The name a warning shows for this entry, which may never have been
-    /// enriched with one.
+    /// What the entry installs. One that was never enriched doesn't say, and
+    /// a modpack holds mods.
+    pub fn content_type(&self) -> ModType {
+        match self.mod_type {
+            ModType::Unknown => ModType::Mod,
+            mod_type => mod_type,
+        }
+    }
+
+    /// The name shown for this entry, which may never have been enriched with
+    /// one.
     pub fn display_name(&self) -> &str {
         if self.name.is_empty() {
             &self.id
@@ -489,6 +508,25 @@ pub(crate) fn is_portable_file_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_entry_recorded_by_its_slug_is_the_project_with_that_slug() {
+        let entry = |id: &str, source, slug: &str| InstalledMod {
+            slug: slug.to_string(),
+            ..InstalledMod::minimal(id.to_string(), source, String::new())
+        };
+        let sodium = entry("AANobbMI", ModSource::Modrinth, "sodium");
+        for (other, same) in [
+            (entry("Sodium", ModSource::Modrinth, "sodium"), true),
+            // Its details were never fetched.
+            (entry("sodium", ModSource::Modrinth, ""), true),
+            (entry("sodium-extra", ModSource::Modrinth, ""), false),
+            (entry("sodium", ModSource::Online, ""), false),
+        ] {
+            assert_eq!(sodium.is_same_mod(&other), same, "{other:?}");
+            assert_eq!(other.is_same_mod(&sodium), same, "{other:?}");
+        }
+    }
 
     #[test]
     fn is_same_mod_matches_the_shared_cases() {

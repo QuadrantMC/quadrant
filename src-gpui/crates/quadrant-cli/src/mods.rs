@@ -3,8 +3,10 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    install_target::{InstallChoices, InstallTarget, install_target},
-    mc_mod::{self, GetModArgs, Mod, ModType, Provider, SearchQuery, SortBy},
+    install_defaults::{InstallChoices, InstallDefaults, install_defaults},
+    mc_mod::{
+        self, FileChoice, ModType, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck,
+    },
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     search::{self, MergedCategory},
     settings,
@@ -13,7 +15,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args, i18n,
-    modpack::{find_modpack, modpack_entry},
+    modpack::{Update, find_modpack, install_update, project_of},
     output::{Report, table},
 };
 
@@ -30,9 +32,17 @@ pub enum ModCommand {
     /// Install a mod, resource pack or shader pack.
     Install(InstallArgs),
     /// Remove a mod from a modpack.
-    Remove { modpack: String, id: String },
+    Remove {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+    },
     /// Update one mod of a modpack to its newest compatible file.
-    Update { modpack: String, id: String },
+    Update {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+    },
     /// List the categories `mod search --category` accepts.
     Categories {
         /// Only this provider's categories [default: every enabled provider]
@@ -104,7 +114,8 @@ pub struct InstallArgs {
     /// Mod loader [default: the modpack's, or the last used]
     #[arg(long, value_parser = args::loader)]
     pub loader: Option<ModLoader>,
-    /// A specific CurseForge file id.
+    /// A file to install instead of the newest: a CurseForge file id or a
+    /// Modrinth version id
     #[arg(long)]
     pub file_id: Option<String>,
     /// Where a resource or shader pack goes, as `content list` names it
@@ -122,7 +133,7 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
     match command {
         ModCommand::Search(search) => search_mods(ctx, search).await,
         ModCommand::Info(ModRef { id, source }) => {
-            let mod_ = source.provider()?.project(install_lookup(&id)).await?;
+            let mod_ = source.provider()?.project(&id).await?;
             Report::new(&mod_, describe_mod)
         }
         ModCommand::Deps(ModRef { id, source }) => {
@@ -156,7 +167,9 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModCommand::Install(install_args) => install(ctx, install_args).await,
         ModCommand::Remove { modpack, id } => {
-            host.delete_mod(modpack.clone(), id.clone()).await?;
+            let pack = find_modpack(host, &modpack).await?;
+            let mod_id = find_mod(&pack, &id).map_or(&id, |mod_| &mod_.id);
+            host.delete_mod(modpack.clone(), mod_id.clone()).await?;
             Ok(Report::message(format!("Removed {id} from {modpack}.")))
         }
         ModCommand::Update { modpack, id } => update(ctx, &modpack, &id).await,
@@ -276,10 +289,6 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
         bail!("no provider can run this search; check --source, --open-source and --loader");
     }
 
-    // Results only count as auto-installable into a modpack they match.
-    let installable = target
-        .as_ref()
-        .is_some_and(|modpack| search::fits(modpack, search.mod_type, version.as_deref(), loader));
     let text = search.query.unwrap_or_default().trim().to_lowercase();
     let requests = plan.into_iter().map(|asked| {
         asked.provider.search(SearchQuery {
@@ -291,7 +300,6 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
             open_source: search.open_source,
             sort: search.sort,
             offset: search.offset,
-            installable,
         })
     });
 
@@ -332,7 +340,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
 pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let host = &ctx.host;
     let provider = request.source.provider()?;
-    let mod_ = provider.project(install_lookup(&request.id)).await?;
+    let mod_ = provider.project(&request.id).await?;
     if matches!(
         mod_.mod_type,
         ModType::Unknown | ModType::Modpack | ModType::DataPack
@@ -361,11 +369,11 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         version: request.version.clone(),
         loader: request.loader,
     };
-    let InstallTarget {
+    let InstallDefaults {
         modpack,
         version,
         loader,
-    } = install_target(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
+    } = install_defaults(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
     if request.modpack.is_some() && modpack != request.modpack {
         bail!(ErrorCode::ModpackMissing);
     }
@@ -377,10 +385,9 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     }
 
     remember_choices(ctx, &request, &modpacks)?;
-    if mod_.mod_type == ModType::Mod
-        && let Some(modpack) = modpacks
-            .iter()
-            .find(|pack| Some(&pack.name) == modpack.as_ref())
+    if let Some(modpack) = modpacks
+        .iter()
+        .find(|pack| Some(&pack.name) == modpack.as_ref())
     {
         warn_if_installed(ctx, &mod_, modpack);
     }
@@ -393,17 +400,23 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         (None, _) => format!("Installing for Minecraft {version}."),
     });
     let _progress = ctx.out.track_progress(host);
-    host.install_mod(
-        mod_.id.clone(),
-        version.clone(),
+    let newest = FileChoice::Newest {
+        minecraft: version.clone(),
         loader,
-        mod_.source.clone(),
-        modpack.clone(),
-        mod_.mod_type,
-        request.file_id.clone(),
-        request.location.clone(),
-    )
-    .await?;
+    };
+    let install = async |project: &Project, file: FileChoice| {
+        let id = project.id.clone();
+        host.install(
+            &ProjectRef { provider, id },
+            file,
+            project.mod_type,
+            modpack.as_deref(),
+            request.location.as_deref(),
+        )
+        .await
+    };
+    let file = request.file_id.clone().map(FileChoice::Exact);
+    install(&mod_, file.unwrap_or(newest.clone())).await?;
 
     let mut dependencies = Vec::new();
     let mut failed_dependencies = Vec::new();
@@ -413,25 +426,10 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
             None => Vec::new(),
         };
         for dep in provider.dependencies(&mod_.id).await? {
-            if installed_mods
-                .iter()
-                .any(|installed| installed.is_same_mod(&as_installed(&dep)))
-            {
+            if dep.installed_in(&installed_mods).is_some() {
                 continue;
             }
-            let result = host
-                .install_mod(
-                    dep.id.clone(),
-                    version.clone(),
-                    loader,
-                    dep.source.clone(),
-                    modpack.clone(),
-                    dep.mod_type,
-                    None,
-                    request.location.clone(),
-                )
-                .await;
-            match result {
+            match install(&dep, newest.clone()).await {
                 Ok(()) => dependencies.push(dep.name),
                 Err(error) => {
                     ctx.out.warn(format!(
@@ -513,35 +511,8 @@ fn remember_choices(ctx: &Ctx, request: &InstallArgs, modpacks: &[LocalModpack])
     })
 }
 
-/// A mod looked up to install it, as the deep-link handler and install page do.
-fn install_lookup(id: &str) -> GetModArgs {
-    GetModArgs {
-        id: id.to_string(),
-        downloadable: true,
-        show_previous_version: false,
-        deletable: false,
-        version_target: String::new(),
-        mod_loader: ModLoader::Unknown,
-        modpack: String::new(),
-        selectable: false,
-        select_url: None,
-    }
-}
-
-fn as_installed(mod_: &Mod) -> InstalledMod {
-    InstalledMod {
-        slug: mod_.slug.clone(),
-        ..InstalledMod::minimal(mod_.id.clone(), mod_.source.clone(), String::new())
-    }
-}
-
-fn warn_if_installed(ctx: &Ctx, mod_: &Mod, modpack: &LocalModpack) {
-    let candidate = as_installed(mod_);
-    let Some(existing) = modpack
-        .mods
-        .iter()
-        .find(|installed| installed.is_same_mod(&candidate))
-    else {
+fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack) {
+    let Some(existing) = mod_.installed_in(&modpack.mods) else {
         return;
     };
     if existing.source == mod_.source {
@@ -560,53 +531,44 @@ fn warn_if_installed(ctx: &Ctx, mod_: &Mod, modpack: &LocalModpack) {
     }
 }
 
+/// The mod of `modpack` with this project id or, as `mod install` takes one too,
+/// this Modrinth slug.
+fn find_mod<'a>(modpack: &'a LocalModpack, id: &str) -> Option<&'a InstalledMod> {
+    let wanted = InstalledMod::minimal(id.to_string(), ModSource::Modrinth, String::new());
+    modpack.mods.iter().find(|mod_| mod_.is_same_mod(&wanted))
+}
+
 async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
     let host = &ctx.host;
     let modpack = find_modpack(host, modpack_name).await?;
-    let installed = modpack
-        .mods
-        .iter()
-        .find(|mod_| mod_.id == id)
-        .ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
-    let mod_ = installed
-        .source
-        .provider()?
-        .project(modpack_entry(id, &modpack))
-        .await?;
-    let update = host
-        .check_mod_updates(
-            mod_,
-            modpack.version.clone(),
-            modpack.mod_loader,
-            modpack.name.clone(),
-        )
-        .await?;
-    let Some((update, file)) = update.and_then(|update| {
-        let file = update.new_version.clone().filter(|_| update.downloadable)?;
-        Some((update, file))
-    }) else {
-        return Ok(Report::message(format!(
-            "{} is up to date.",
-            installed.name
-        )));
+    let installed =
+        find_mod(&modpack, id).ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
+    let check =
+        mc_mod::check_update(installed, modpack.version.clone(), modpack.mod_loader).await?;
+    let file = match check {
+        UpdateCheck::Available(file) => file,
+        UpdateCheck::UpToDate => {
+            return Ok(Report::message(format!(
+                "{} is up to date.",
+                installed.name
+            )));
+        }
+        UpdateCheck::Barred => bail!(ErrorCode::ThirdPartyDownloadDisabled),
     };
+    let project = project_of(installed).await?;
 
     let _progress = ctx.out.track_progress(host);
-    let file_name = file.file_name.clone();
-    host.install_remote_file(
-        file,
-        update.mod_type,
-        Some(modpack.name.clone()),
-        update.source.clone(),
-        update.id.clone(),
-    )
-    .await?;
+    install_update(host, &project, file.clone(), &modpack.name).await?;
+    let update = Update {
+        project,
+        new_version: Some(file.clone()),
+    };
     Report::new(&update, |update| {
-        format!("Updated {} to {file_name}.", update.name)
+        format!("Updated {} to {}.", update.project.name, file.file_name)
     })
 }
 
-fn mod_table(mods: &[Mod]) -> String {
+fn mod_table(mods: &[Project]) -> String {
     let rows: Vec<[String; 4]> = mods
         .iter()
         .map(|mod_| {
@@ -621,7 +583,7 @@ fn mod_table(mods: &[Mod]) -> String {
     table(&rows)
 }
 
-fn describe_mod(mod_: &Mod) -> String {
+fn describe_mod(mod_: &Project) -> String {
     let mut rows = vec![
         ["name".to_string(), mod_.name.clone()],
         ["id".to_string(), mod_.id.clone()],
@@ -640,4 +602,44 @@ fn describe_mod(mod_: &Mod) -> String {
     ];
     rows.retain(|[_, value]| !value.is_empty());
     format!("{}\n\n{}", table(&rows), mod_.description)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remove_takes_the_slug_a_mod_was_installed_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let host = &ctx.host;
+        host.create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        for (id, source) in [
+            ("394468", ModSource::CurseForge),
+            ("AANobbMI", ModSource::Modrinth),
+        ] {
+            let entry = InstalledMod {
+                name: "Sodium".to_string(),
+                slug: "sodium".to_string(),
+                ..InstalledMod::minimal(
+                    id.to_string(),
+                    source,
+                    "https://cdn.modrinth.com/sodium.jar".to_string(),
+                )
+            };
+            host.register_mod(entry, "Pack".to_string()).await.unwrap();
+        }
+
+        let remove = ModCommand::Remove {
+            modpack: "Pack".to_string(),
+            id: "sodium".to_string(),
+        };
+        run(remove, &ctx).await.unwrap();
+
+        let left = find_modpack(host, "Pack").await.unwrap().mods;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "394468");
+    }
 }

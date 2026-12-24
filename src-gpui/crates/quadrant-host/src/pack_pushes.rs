@@ -205,8 +205,8 @@ mod tests {
     use httpmock::Method::{DELETE, GET, POST, PUT};
     use quadrant_core::{
         account::mod_uploads::UploadOutcome,
-        mc_mod::{ModType, cache},
-        models::{ModLoader, ModSource},
+        mc_mod::{FileChoice, ModType, ProjectRef, Provider, cache},
+        models::ModLoader,
     };
     use serde_json::json;
     use std::{fs, time::Duration};
@@ -240,14 +240,17 @@ mod tests {
         });
         fixture
             .host
-            .install_mod(
-                "latest".to_string(),
-                "1.21.1".to_string(),
-                ModLoader::Fabric,
-                ModSource::Modrinth,
-                Some(PACK.to_string()),
+            .install(
+                &ProjectRef {
+                    provider: Provider::Modrinth,
+                    id: "latest".to_string(),
+                },
+                FileChoice::Newest {
+                    minecraft: "1.21.1".to_string(),
+                    loader: ModLoader::Fabric,
+                },
                 ModType::Mod,
-                None,
+                Some(PACK),
                 None,
             )
             .await

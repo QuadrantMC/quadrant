@@ -7,6 +7,7 @@ use crate::{
     events::{HostEvent, Progress},
     game_dir::GameDir,
     mc_mod::{
+        Provider, count_installed,
         download::{fetch, hash_file},
         enrich_installed_mod,
     },
@@ -16,7 +17,7 @@ use crate::{
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
-    prism, settings,
+    prism,
 };
 use anyhow::{Context as _, anyhow};
 use chrono::Utc;
@@ -391,7 +392,12 @@ async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool {
         match result {
             Ok(enriched) if !enriched.name.is_empty() => {
                 failures.remove(&key);
-                modpack.mods[index] = enriched;
+                // A listing leaves the id as the manifest has it, which is
+                // what a change to the entry names.
+                modpack.mods[index] = InstalledMod {
+                    id: key.1,
+                    ..enriched
+                };
                 changed = true;
             }
             // The provider has no name for it either.
@@ -598,7 +604,10 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
     }
 
     pack.edit_or_create(|manifest| {
-        if manifest.mods.iter().any(|existing| existing.id == mod_.id) {
+        let registered = |existing: &InstalledMod| {
+            existing.id == mod_.id || existing.source == mod_.source && existing.is_same_mod(&mod_)
+        };
+        if manifest.mods.iter().any(registered) {
             return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
         }
         // An uploaded entry is named by its file's hash. One whose file has been
@@ -828,6 +837,41 @@ pub async fn install_synced_modpack(
 
 async fn install(
     mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: Option<&CloudLink>,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    let mut announced = AnnouncedInstall {
+        modpack: mod_config.name.clone(),
+        event_sink,
+        finished: false,
+    };
+    install_files(mc_folder, mod_config, link, settings, event_sink).await?;
+    announced.finished = true;
+    Ok(())
+}
+
+/// Says that no more progress comes of an install that doesn't finish, also
+/// when its future is dropped: signing out ends an automatic update that way.
+struct AnnouncedInstall<'a, E: EventSink> {
+    modpack: String,
+    event_sink: &'a E,
+    finished: bool,
+}
+
+impl<E: EventSink> Drop for AnnouncedInstall<'_, E> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let modpack = std::mem::take(&mut self.modpack);
+            self.event_sink
+                .publish(HostEvent::ModpackDownloadFailed { modpack });
+        }
+    }
+}
+
+async fn install_files(
+    mc_folder: &Path,
     mut mod_config: InstalledModpack,
     link: Option<&CloudLink>,
     settings: &impl SettingsStore,
@@ -866,13 +910,12 @@ async fn install(
     ));
     std::fs::create_dir(&staging)?;
     let staging = StagingDir(staging);
-    download_missing_files(
+    let downloaded = download_missing_files(
         &mut mod_config,
         &expected_file_names,
         &modpack_folder,
         &staging.0,
         old_mod_config.as_ref(),
-        settings,
         event_sink,
     )
     .await?;
@@ -920,6 +963,7 @@ async fn install(
         modpack: pack.name().to_string(),
         progress: Progress::DONE,
     });
+    count_installed(settings, &downloaded);
     log::info!("Modpack installation complete");
     if let Some(link) = link {
         let info = SyncInfo {
@@ -1031,16 +1075,16 @@ const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
 /// already hold, and records each entry's `sha512` in `mod_config`. An entry
-/// that carries one must match it, or nothing is installed.
+/// that carries one must match it, or nothing is installed. Returns where each
+/// file it downloaded from a provider came from.
 async fn download_missing_files(
     mod_config: &mut InstalledModpack,
     file_names: &[String],
     modpack_folder: &Path,
     staging: &Path,
     old_mod_config: Option<&InstalledModpack>,
-    settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<()> {
+) -> Result<Vec<Provider>> {
     let mods = &mut mod_config.mods;
     let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
@@ -1075,14 +1119,10 @@ async fn download_missing_files(
     // Dropping the stream on the first error cancels the downloads in flight.
     let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
     let mut downloaded = 0;
-    let (mut modrinth, mut curseforge) = (0_i64, 0_i64);
+    let mut providers = Vec::new();
     while let Some(result) = downloads.next().await {
         let (index, hash) = result?;
-        match mods[index].source {
-            ModSource::Modrinth => modrinth += 1,
-            ModSource::CurseForge => curseforge += 1,
-            ModSource::Online | ModSource::Quadrant => {}
-        }
+        providers.extend(mods[index].source.site());
         mods[index].sha512 = Some(hash);
         downloaded += 1;
         // install_modpack sends 1.0 once the files are moved into the pack.
@@ -1092,13 +1132,7 @@ async fn download_missing_files(
         });
     }
 
-    if modrinth + curseforge > 0 {
-        settings.edit(|values| {
-            settings::MODRINTH_USAGE.add(values, modrinth);
-            settings::CURSEFORGE_USAGE.add(values, curseforge);
-        })?;
-    }
-    Ok(())
+    Ok(providers)
 }
 
 /// Streams one entry's file to `file` and returns its SHA-512, failing with
@@ -1184,7 +1218,10 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mc_mod::ModType, settings::MemorySettings};
+    use crate::{
+        mc_mod::{ModType, http::ProviderServer},
+        settings::{self, MemorySettings},
+    };
     use httpmock::prelude::*;
     use std::{cell::RefCell, io::Read};
     use tempfile::tempdir;
@@ -1405,6 +1442,35 @@ mod tests {
         assert!(one.manifest_error.is_none());
         assert!(get_modpack(&mc_folder, "missing").await.unwrap().is_none());
         assert!(get_modpack(&mc_folder, "../one").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn listing_names_an_entry_without_changing_what_it_is_known_by() {
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/v2/project/listed-by-slug");
+            then.status(200).json_body(serde_json::json!({
+                "id": "AANobbMI", "slug": "listed-by-slug", "title": "Sodium", "project_type": "mod"
+            }));
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let bare = InstalledMod::minimal(
+            "listed-by-slug".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/sodium.jar".to_string(),
+        );
+        seed_pack(&mc_folder, vec![bare], &[]);
+
+        let listed = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let saved = pack.manifest().unwrap().unwrap();
+        for entry in [&listed.mods[0], &saved.mods[0]] {
+            assert_eq!(
+                (entry.id.as_str(), entry.name.as_str()),
+                ("listed-by-slug", "Sodium")
+            );
+        }
     }
 
     #[tokio::test]
@@ -2147,6 +2213,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn register_mod_refuses_a_mod_the_pack_has_under_its_slug() {
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/v2/project/registered-slug");
+            then.status(200).json_body(serde_json::json!({
+                "id": "AANobbMI", "slug": "registered-slug", "title": "Sodium", "project_type": "mod"
+            }));
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let by_slug = InstalledMod::minimal(
+            "registered-slug".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/sodium.jar".to_string(),
+        );
+        seed_pack(&mc_folder, vec![by_slug.clone()], &[]);
+
+        let error = register_mod(&mc_folder, "alpha", by_slug)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorModAlreadyRegistered"
+        );
+        assert_eq!(read_manifest(&mc_folder, "alpha").mods.len(), 1);
+    }
+
+    #[tokio::test]
     async fn backfill_records_missing_hashes_once_and_leaves_the_rest_alone() {
         let (_dir, mc_folder) = setup_mc_folder();
         let present = online_mod("present", "https://example.invalid/present.jar".to_string());
@@ -2707,6 +2801,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn files_that_never_reach_the_modpack_do_not_count_as_usage() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/mod.jar");
+            then.status(200).body("jar");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        // Nothing can be moved over a folder that isn't empty.
+        let in_the_way = modpack_path(&mc_folder, "alpha").join("mod.jar/kept");
+        std::fs::create_dir_all(in_the_way).unwrap();
+        let mod_ = InstalledMod {
+            name: "Mod".to_string(),
+            source: ModSource::Modrinth,
+            ..online_mod("mod", server.url("/mod.jar"))
+        };
+        let store = MemorySettings::default();
+
+        let installed = install_modpack(
+            &mc_folder,
+            incoming(vec![mod_]),
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await;
+
+        installed.unwrap_err();
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 0);
+    }
+
+    #[tokio::test]
     async fn install_modpack_counts_provider_usage_once_per_install() {
         let server = MockServer::start();
         let jars = server.mock(|when, then| {
@@ -2768,6 +2893,77 @@ mod tests {
         assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
+    }
+
+    /// A pack of two files, the second of which turns out to be gone after
+    /// `delay`.
+    fn half_served_pack(server: &MockServer, delay: std::time::Duration) -> InstalledModpack {
+        server.mock(|when, then| {
+            when.method(GET).path("/here.jar");
+            then.status(200).body("jar");
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/gone.jar");
+            then.status(404).delay(delay);
+        });
+        InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: ["here", "gone"]
+                .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
+                .to_vec(),
+        }
+    }
+
+    fn one_file_and_no_more() -> [HostEvent; 2] {
+        let modpack = || "alpha".to_string();
+        [
+            HostEvent::ModpackDownloadProgress {
+                modpack: modpack(),
+                progress: Progress::of(1, 3),
+            },
+            HostEvent::ModpackDownloadFailed { modpack: modpack() },
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_install_that_fails_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_millis(300));
+        let events = CollectingEvents::default();
+
+        install_modpack(&mc_folder, pack, &MemorySettings::default(), &events)
+            .await
+            .unwrap_err();
+
+        assert_eq!(*events.events.borrow(), one_file_and_no_more());
+    }
+
+    #[tokio::test]
+    async fn an_install_given_up_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_secs(60));
+        let events = CollectingEvents::default();
+        let settings = MemorySettings::default();
+        let first_progress = async {
+            while events.events.borrow().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+
+        tokio::select! {
+            installed = install_modpack(&mc_folder, pack, &settings, &events) => {
+                panic!("nothing gave it up: {installed:?}")
+            }
+            () = first_progress => {}
+        }
+
+        assert_eq!(*events.events.borrow(), one_file_and_no_more());
     }
 
     async fn install_cloud_copy(
