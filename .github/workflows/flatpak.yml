@@ -56,7 +56,7 @@ jobs:
 
           # TAG and RELEASE_REPO come from a caller or a manual run and end up
           # in a branch name, a release download and a pull request head.
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-stable$ ]]; then
             echo "Expected TAG like v26.3.1-stable, got: $TAG" >&2
             exit 1
           fi
