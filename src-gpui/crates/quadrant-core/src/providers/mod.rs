@@ -10,7 +10,7 @@ use crate::{
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
 
-pub(crate) mod curseforge;
+mod curseforge;
 pub(crate) mod curseforge_fingerprint;
 mod modrinth;
 mod provider;
