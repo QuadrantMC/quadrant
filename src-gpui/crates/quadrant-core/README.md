@@ -153,7 +153,7 @@ use quadrant_core::modpacks;
 use std::path::PathBuf;
 
 let mc_folder = PathBuf::from("C:/Users/you/AppData/Roaming/.minecraft");
-let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
+let modpacks = modpacks::get_modpacks(&mc_folder, false).await?;
 ```
 
 From there, the usual integration order is:

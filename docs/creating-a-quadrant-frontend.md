@@ -375,7 +375,8 @@ use quadrant_core::{
     settings,
 };
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let store = MySettingsStore::new()?;
     let _secrets = MySecretStore::new()?;
     let _events = MyEventSink::new();
@@ -383,7 +384,7 @@ fn main() -> Result<()> {
     store.initialize()?;
 
     let mc_folder = std::path::PathBuf::from(store.get(&settings::MC_FOLDER)?);
-    let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
+    let modpacks = modpacks::get_modpacks(&mc_folder, false).await?;
     println!("Loaded {} modpacks", modpacks.len());
 
     Ok(())

@@ -55,9 +55,9 @@ code as `*.test.ts` / `*.test.tsx`.
 `quadrant-core` takes its host services as `&impl Trait` parameters
 (`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
 `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
-there is **no mocking framework** and we don't add one. The
-settings and events most tests take are in `test_support.rs`. The account tests share
-their secrets, with the server they talk to, in `account/client.rs` (`testing`).
+there is **no mocking framework** and we don't add one. The settings store and event
+sink most tests pass in are in `test_support.rs`. The account tests share their secret
+store, and the server they talk to, in `account/client.rs` (`testing`).
 
 - **Pure logic** (model conversions, serde round-trips, fingerprinting, name/path
   validation, RSS parsing): tested directly with fixed inputs.
