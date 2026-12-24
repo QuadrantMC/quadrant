@@ -7,9 +7,9 @@ use crate::{
     error::ErrorCode,
     fs::{Hashes, is_portable_file_name},
     jar::{has_jar_extension, is_jar},
-    mc_mod::{IdentifiedMod, UnknownJar, curseforge_fingerprint::compute_hash, identify_jars},
     models::{InstalledMod, ModSource, modpack_path},
     modpacks::{get_modpack, jar_names, unlisted},
+    providers::{IdentifiedMod, UnknownJar, curseforge_fingerprint::compute_hash, identify_jars},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;

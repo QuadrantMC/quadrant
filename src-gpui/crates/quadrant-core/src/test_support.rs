@@ -19,9 +19,9 @@ use crate::{
     events::HostEvent,
     fs::sha512_hex,
     http,
-    mc_mod::curseforge,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, modpack_path},
     ports::{EventSink, SettingsStore},
+    providers::curseforge,
     settings::Values,
 };
 

@@ -475,7 +475,7 @@ mod tests {
             shown(dependencies("sodium").await),
             shown(search(search_for("sodium")).await),
             shown(categories(ModType::Mod).await),
-            shown(crate::mc_mod::get_versions().await.map(|_| ())),
+            shown(crate::providers::get_versions().await.map(|_| ())),
             shown(latest.await),
         ] {
             assert_eq!(shown, "errorRateLimited");

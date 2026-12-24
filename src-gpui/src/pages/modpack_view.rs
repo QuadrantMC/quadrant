@@ -27,8 +27,8 @@ use gpui_component::{
 use quadrant_core::{
     account::id::AccountInfo,
     install::FileChoice,
-    mc_mod::{Project, UpdateCheck, check_update},
     models::{InstalledMod, LocalModpack, ModSource},
+    providers::{Project, UpdateCheck, check_update},
     settings,
 };
 use quadrant_host::QuadrantHost;

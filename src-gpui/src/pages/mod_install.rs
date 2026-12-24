@@ -18,8 +18,8 @@ use quadrant_core::{
     content::ContentLocation,
     install::FileChoice,
     install_defaults::{InstallChoices, install_defaults},
-    mc_mod::{MinecraftVersion, Project, get_versions},
     models::{LocalModpack, ModLoader, ModSource, ModType},
+    providers::{MinecraftVersion, Project, get_versions},
     settings::{self, Setting, Values},
 };
 use quadrant_host::QuadrantHost;

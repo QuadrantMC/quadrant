@@ -207,8 +207,8 @@ mod tests {
         account::mod_uploads::UploadOutcome,
         fs::sha512_hex,
         install::{FileChoice, ProjectRef},
-        mc_mod::Provider,
         models::{ModLoader, ModType},
+        providers::Provider,
     };
     use serde_json::json;
     use std::{fs, time::Duration};

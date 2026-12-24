@@ -5,8 +5,8 @@ use chrono::DateTime;
 use serde::Serialize;
 
 use crate::{
-    mc_mod::{Project, Provider, SearchCategory, SortBy},
     models::ModLoader,
+    providers::{Project, Provider, SearchCategory, SortBy},
 };
 
 /// A category both providers may have under different ids, so one choice

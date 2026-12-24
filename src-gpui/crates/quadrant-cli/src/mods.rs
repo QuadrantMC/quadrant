@@ -5,8 +5,8 @@ use quadrant_core::{
     error::ErrorCode,
     install::{FileChoice, ProjectRef},
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    mc_mod::{self, Project, Provider, SearchQuery, SortBy, UpdateCheck},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
+    providers::{self, Project, Provider, SearchQuery, SortBy, UpdateCheck},
     search::{self, MergedCategory},
     settings,
 };
@@ -351,7 +351,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     }
 
     let modpacks = host.get_modpacks(true).await?;
-    let versions: Vec<String> = mc_mod::get_versions()
+    let versions: Vec<String> = providers::get_versions()
         .await?
         .into_iter()
         .map(|version| version.version)
@@ -543,7 +543,7 @@ async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
     let installed =
         find_mod(&modpack, id).ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
     let check =
-        mc_mod::check_update(installed, modpack.version.clone(), modpack.mod_loader).await?;
+        providers::check_update(installed, modpack.version.clone(), modpack.mod_loader).await?;
     let file = match check {
         UpdateCheck::Available(file) => file,
         UpdateCheck::UpToDate => {

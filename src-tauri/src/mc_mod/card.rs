@@ -1,6 +1,6 @@
 //! The React app's mod: a project with what its card shows and offers.
 
-use quadrant_core::{mc_mod::Project, models::UniversalModFile};
+use quadrant_core::{models::UniversalModFile, providers::Project};
 use serde::{Deserialize, Serialize};
 
 /// A project as a card. Its `downloadable` says whether the card offers the

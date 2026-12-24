@@ -14,9 +14,9 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::get_versions,
     models::{LocalModpack, ModLoader},
     pack_dir::{clean_name, strip_refused_characters},
+    providers::get_versions,
 };
 
 use super::{

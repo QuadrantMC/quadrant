@@ -84,7 +84,7 @@ Owns local modpack filesystem behavior:
 - syncing local sync metadata
 - exporting modpacks to zip
 
-### `mc_mod`
+### `providers`
 
 Owns what is asked of the mod providers:
 

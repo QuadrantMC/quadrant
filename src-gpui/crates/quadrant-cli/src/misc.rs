@@ -7,7 +7,7 @@ use crate::{
 };
 
 pub async fn versions() -> Result<Report> {
-    let versions = quadrant_core::mc_mod::get_versions().await?;
+    let versions = quadrant_core::providers::get_versions().await?;
     Report::new(&versions, |versions| {
         versions
             .iter()

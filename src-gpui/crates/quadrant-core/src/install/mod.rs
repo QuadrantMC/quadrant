@@ -7,11 +7,11 @@ use crate::{
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{copy_hashing, write_atomically},
     game_dir::{ContentKind, GameDir},
-    mc_mod::Provider,
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
     modpacks::enrich::enrich_installed_mod,
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
+    providers::Provider,
     settings::{self, Setting},
 };
 use std::path::Path;

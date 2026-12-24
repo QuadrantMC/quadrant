@@ -1,9 +1,9 @@
 use quadrant_core::{
     error::ErrorCode,
     install::{FileChoice, ProjectRef},
-    mc_mod::{SearchQuery, SortBy},
     models::ModLoader,
     pack_dir::PackDir,
+    providers::{SearchQuery, SortBy},
     settings,
 };
 use quadrant_host::QuadrantHost;
@@ -15,8 +15,8 @@ use crate::command_error;
 pub use card::{GetModArgs, Mod};
 pub use quadrant_core::models::{InstalledMod, ModSource};
 pub use quadrant_core::{
-    mc_mod::{IdentifiedMod, MinecraftVersion, SearchCategory},
     models::{ModType, UniversalModFile},
+    providers::{IdentifiedMod, MinecraftVersion, SearchCategory},
 };
 
 mod card;
@@ -140,7 +140,7 @@ pub fn get_user_url(username: String, source: ModSource) -> String {
 
 #[tauri::command]
 pub async fn get_versions() -> Result<Vec<MinecraftVersion>, tauri::Error> {
-    quadrant_core::mc_mod::get_versions()
+    quadrant_core::providers::get_versions()
         .await
         .map_err(command_error)
 }

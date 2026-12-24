@@ -985,9 +985,10 @@ mod tests {
         );
 
         let found =
-            crate::mc_mod::check_update(&installed, "1.20.1".to_string(), ModLoader::Forge).await;
+            crate::providers::check_update(&installed, "1.20.1".to_string(), ModLoader::Forge)
+                .await;
 
-        assert!(matches!(found, Ok(crate::mc_mod::UpdateCheck::Barred)));
+        assert!(matches!(found, Ok(crate::providers::UpdateCheck::Barred)));
     }
 
     #[tokio::test]

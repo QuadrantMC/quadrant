@@ -8,8 +8,8 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
     install::{FileChoice, ProjectRef},
-    mc_mod::Project,
     models::{InstalledMod, LocalModpack, ModSource, ModType},
+    providers::Project,
 };
 use quadrant_host::QuadrantHost;
 

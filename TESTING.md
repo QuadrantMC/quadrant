@@ -65,7 +65,7 @@ their secrets, with the server they talk to, in `account/client.rs` (`testing`).
   Functions take `mc_folder: &Path`, so tests point them at a temp dir. `cache.rs`
   reads a global cache dir; a test-only `QUADRANT_TEST_CACHE_DIR` override
   seam redirects it (guarded by a test mutex).
-- **HTTP** (`mc_mod/*`, `account/*`): tested with `httpmock`. Provider tests start a
+- **HTTP** (`providers/*`, `account/*`): tested with `httpmock`. Provider tests start a
   `test_support::ProviderServer`: it sends both providers' requests to one mock server
   through a test-only env seam (`QUADRANT_TEST_MODRINTH_API_BASE`,
   `QUADRANT_TEST_CURSEFORGE_API_BASE`), empties the process-wide HTTP cache and keeps

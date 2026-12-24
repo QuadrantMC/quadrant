@@ -8,11 +8,11 @@ use crate::{
     events::{HostEvent, Progress},
     fs::hash_file,
     install::count_installed,
-    mc_mod::Provider,
     models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
     modpacks::enrich::enrich_unnamed_mods,
     pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
     ports::{EventSink, SettingsStore},
+    providers::Provider,
 };
 use anyhow::{Context as _, anyhow};
 use chrono::Utc;

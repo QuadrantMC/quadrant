@@ -15,8 +15,8 @@ use quadrant_core::{
     account::quadrant_sync::SyncedModpack,
     cache,
     install::{FileChoice, ProjectRef},
-    mc_mod::Provider,
     models::{InstalledMod, ModLoader, ModType, Notification, UniversalModFile},
+    providers::Provider,
     settings,
 };
 use serde_json::{Value, json};

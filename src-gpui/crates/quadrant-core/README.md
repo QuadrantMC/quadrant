@@ -52,7 +52,7 @@ Right now it is a Rust library with explicit host integration points. If your fr
 - `events`: typed backend events for progress and frontend refreshes
 - `ports`: host-provided abstractions such as settings, secrets, and events
 - `modpacks`: local modpack filesystem logic
-- `mc_mod`: mod provider integration and mod identification
+- `providers`: mod provider integration and mod identification
 - `install`: installing a mod, a resource or shader pack, or a whole modpack
 - `unknown_mods`: the jars in a modpack that its manifest doesn't name
 - `account`: account, sync, share, mod uploads, and settings-sync logic
@@ -192,7 +192,7 @@ cargo run -p quadrant-core --example smoke -- <mc-folder> export <modpack>
 
 ## Features
 
-- `curseforge`: lets `mc_mod::Provider` ask CurseForge, with the key `ETERNAL_API_TOKEN` holds at compile time
+- `curseforge`: lets `providers::Provider` ask CurseForge, with the key `ETERNAL_API_TOKEN` holds at compile time
 
 Without this feature, Modrinth paths still work and CurseForge-specific operations return no results or errors depending on the call.
 

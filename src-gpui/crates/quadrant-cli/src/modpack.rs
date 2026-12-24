@@ -7,10 +7,10 @@ use quadrant_core::{
     error::ErrorCode,
     install::{FileChoice, ProjectRef, modpack::Replaced},
     links::{parse_share_code, share_link},
-    mc_mod::{Project, UpdateCheck, check_update, get_versions},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, UniversalModFile},
     modpacks::{listing_order, review::review_incoming_mods},
     pack_dir::clean_name,
+    providers::{Project, UpdateCheck, check_update, get_versions},
     settings,
 };
 use quadrant_host::QuadrantHost;
