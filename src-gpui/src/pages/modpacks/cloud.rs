@@ -417,9 +417,8 @@ impl ModpacksPage {
                     };
                     let (username, name) = (owner.username.clone(), synced.name.clone());
                     let ask =
-                        move |this: &mut Self, op, window: &mut Window, cx: &mut Context<_>| {
-                            this.confirm_run(
-                                op,
+                        move |_: &mut Self, op: Op, window: &mut Window, cx: &mut Context<_>| {
+                            op.confirm(
                                 t_with("confirmKickMember", &[("username", &username)]),
                                 t_with(
                                     "confirmKickMemberText",
@@ -470,9 +469,9 @@ impl ModpacksPage {
                 .flex_1()
                 .debug_selector(|| "delete-synced".into());
                 let title = t_with("confirmDeleteSyncedModpack", &[("name", &synced.name)]);
-                let ask = move |this: &mut Self, op, window: &mut Window, cx: &mut Context<_>| {
+                let ask = move |_: &mut Self, op: Op, window: &mut Window, cx: &mut Context<_>| {
                     let text = t("confirmDeleteSyncedModpackText");
-                    this.confirm_run(op, title.clone(), text, t("delete"), window, cx)
+                    op.confirm(title.clone(), text, t("delete"), window, cx)
                 };
                 op_button(button, Op::DeleteSynced(id.clone()), ask, cx)
             };
@@ -1110,7 +1109,7 @@ mod tests {
             page.update(cx, |page, cx| {
                 // Loaded, the version is a dropdown that takes the first Enter;
                 // whether it loads in time depends on the network.
-                page.versions = crate::loadable::Loadable::Idle;
+                page.editor.update(cx, |editor, _| editor.forget_versions());
                 open(page, window, cx)
             });
         });
@@ -1158,9 +1157,15 @@ mod tests {
     const SYNC: OpenDialog =
         |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
     const INVITE: OpenDialog = |page, window, cx| page.open_invite_dialog("one".into(), window, cx);
-    const CREATE: OpenDialog = |page, window, cx| page.open_create_dialog(window, cx);
-    const EDIT: OpenDialog =
-        |page, window, cx| page.open_update_dialog(local("Pack", None), window, cx);
+    const CREATE: OpenDialog = |page, window, cx| {
+        page.editor
+            .update(cx, |editor, cx| editor.create(window, cx))
+    };
+    const EDIT: OpenDialog = |page, window, cx| {
+        page.editor.update(cx, |editor, cx| {
+            editor.edit(local("Pack", None), window, cx)
+        })
+    };
 
     #[gpui::test]
     fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {
