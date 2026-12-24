@@ -398,8 +398,9 @@ impl ModInstallView {
     /// Fills the pickers once everything they offer is read. After that only
     /// the modpacks to pick from follow a change, not what is picked.
     fn offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let modpacks = match self.packs.read(cx).packs() {
-            Loadable::Ready(modpacks) => modpacks.clone(),
+        let packs = self.packs.read(cx);
+        let modpacks: Vec<_> = match packs.packs() {
+            Loadable::Ready(_) => packs.listed().cloned().collect(),
             Loadable::Failed(error) if self.choices.is_some() => {
                 self.pickers = Loadable::Failed(error.clone());
                 return;
@@ -1086,7 +1087,7 @@ mod tests {
         pages::search::logic::tests::{modpack, result},
         test_app,
     };
-    use quadrant_core::models::InstalledMod;
+    use quadrant_core::{models::InstalledMod, modpacks::FREE_MODPACK};
 
     /// [`modpack`]s as the store hands them out.
     fn packs<const N: usize>(modpacks: [LocalModpack; N]) -> Vec<Arc<LocalModpack>> {
@@ -1178,6 +1179,28 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[gpui::test]
+    fn the_scratch_modpack_is_not_offered(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let sodium = result("Sodium", ModSource::Online, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            let mut scratch = modpack(FREE_MODPACK, "1.21.1", ModLoader::Unknown);
+            scratch.is_applied = true;
+            LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![scratch]), cx));
+            ModInstallView::new(sodium.into(), None, None, None, None, window, cx)
+        });
+        test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
+            view.read_with(cx, |view, _| view.offers())
+        });
+        assert!(view.read_with(&cx, |view, cx| view.request(cx).is_none()));
+        view.update_in(&mut cx, |view, window, cx| {
+            view.modpack.update(cx, |select, cx| {
+                select.set_selected_value(&FREE_MODPACK.to_string(), window, cx);
+                assert_eq!(select.selected_value(), None);
+            });
+        });
     }
 
     #[gpui::test]
