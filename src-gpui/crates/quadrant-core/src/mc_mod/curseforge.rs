@@ -10,14 +10,14 @@ use serde_json::json;
 use crate::{
     Result,
     error::{ErrorCode, is_not_found},
-    models::{InstalledMod, ModLoader, ModSource, ModType},
+    http::{Api, List},
+    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
 
 use super::{
-    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UniversalModFile,
-    UnknownJar, check_provider_id,
+    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UnknownJar,
+    check_provider_id,
 };
-use crate::http::{Api, List};
 
 const API: Api = Api {
     base: "https://api.curseforge.com",

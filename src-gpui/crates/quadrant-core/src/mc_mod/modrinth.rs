@@ -9,12 +9,12 @@ use crate::{
     Result,
     error::ErrorCode,
     http::{Api, List},
-    models::{InstalledMod, ModLoader, ModSource, ModType},
+    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
 
 use super::{
-    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UniversalModFile,
-    UnknownJar, check_provider_id,
+    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UnknownJar,
+    check_provider_id,
 };
 
 pub(super) const API: Api = Api {

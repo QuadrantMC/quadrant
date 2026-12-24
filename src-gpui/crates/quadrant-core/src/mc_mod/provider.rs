@@ -1,10 +1,10 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{Project, SearchCategory, UniversalModFile, curseforge, modrinth};
+use super::{Project, SearchCategory, curseforge, modrinth};
 use crate::{
     Result,
     error::ErrorCode,
-    models::{ModLoader, ModSource, ModType},
+    models::{ModLoader, ModSource, ModType, UniversalModFile},
     ports::SettingsStore,
     settings::{self, Setting},
 };

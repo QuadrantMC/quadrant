@@ -162,3 +162,23 @@ pub(crate) fn set_cache_dir() -> CacheDirGuard {
 
 /// Held by every test that says where the Quadrant API is.
 pub(crate) static ACCOUNT_ENV_TEST_MUTEX: Mutex<()> = Mutex::new(());
+
+/// Points the client at `base` until dropped, holding the lock every test
+/// that reads the API base takes.
+pub(crate) struct ApiBase(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl ApiBase {
+    pub(crate) fn set(base: &str) -> Self {
+        let guard = ACCOUNT_ENV_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::http::set_backend_base_url_override(Some(base)).unwrap();
+        Self(guard)
+    }
+}
+
+impl Drop for ApiBase {
+    fn drop(&mut self) {
+        crate::http::set_backend_base_url_override(None).unwrap();
+    }
+}

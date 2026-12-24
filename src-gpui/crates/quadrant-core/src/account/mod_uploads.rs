@@ -11,12 +11,13 @@ use serde::{Deserialize, Serialize};
 use super::client::{AccountClient, json, preview, refusal};
 use crate::{
     Result,
+    download::{download_file_name, safe_download_file_name},
     error::ErrorCode,
     fs::{is_portable_file_name, sha512_hex},
     jar::{has_jar_extension, is_jar},
-    mc_mod::{IdentifiedMod, download_file_name, identify_jars, unknown_jars},
+    mc_mod::{IdentifiedMod, identify_jars, unknown_jars},
     models::{InstalledMod, ModSource, ModType},
-    modpacks::{register_mod, safe_download_file_name},
+    modpacks::register_mod,
     pack_dir::PackDir,
     ports::SecretStore,
 };

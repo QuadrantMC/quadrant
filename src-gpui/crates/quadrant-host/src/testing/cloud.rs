@@ -14,8 +14,8 @@ use httpmock::{
 use quadrant_core::{
     account::quadrant_sync::SyncedModpack,
     cache,
-    mc_mod::{FileChoice, ProjectRef, Provider, UniversalModFile},
-    models::{InstalledMod, ModLoader, ModType, Notification},
+    mc_mod::{FileChoice, ProjectRef, Provider},
+    models::{InstalledMod, ModLoader, ModType, Notification, UniversalModFile},
     settings,
 };
 use serde_json::{Value, json};

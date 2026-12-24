@@ -2,7 +2,7 @@
 
 use crate::{
     Result,
-    download::fetch,
+    download::{fetch, safe_download_file_name},
     error::{ErrorCode, is_not_found},
     events::{HostEvent, Progress},
     fs::{hash_file, is_portable_file_name, is_refused_in_names},
@@ -107,65 +107,6 @@ fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
     } else {
         validate_new_modpack_name(name)
     }
-}
-
-/// Whether a manifest entry from `source` may download from `url`. Provider
-/// entries come only from that provider's CDN over HTTPS, and uploaded files
-/// only from the files route of the Quadrant API this build talks to, so a
-/// shared or synced pack can not dress up another server as one of them.
-pub fn is_trusted_download_url(source: &ModSource, url: &reqwest::Url) -> bool {
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let test_server = cfg!(test) && host == "127.0.0.1";
-    let host_trusted = match source {
-        ModSource::Modrinth => host == "cdn.modrinth.com",
-        ModSource::CurseForge => {
-            matches!(
-                host.as_str(),
-                "edge.forgecdn.net" | "mediafilez.forgecdn.net"
-            )
-        }
-        // Online mods are links the user added, so any HTTPS host is theirs to
-        // pick. Frontends name the host before such a pack is installed.
-        ModSource::Online => true,
-        ModSource::Quadrant => return is_upload_file_url(url),
-    };
-    (url.scheme() == "https" || test_server && url.scheme() == "http")
-        && (host_trusted || test_server)
-}
-
-/// Whether `url` is under the configured API's `/quadrant/uploads/files/`,
-/// on its scheme, host and port. The API base already only allows plain HTTP
-/// to this machine, so a development API works here exactly when the app
-/// talks to one.
-fn is_upload_file_url(url: &reqwest::Url) -> bool {
-    let Ok(base) = reqwest::Url::parse(&crate::http::backend_base_url()) else {
-        return false;
-    };
-    let files = format!(
-        "{}/quadrant/uploads/files/",
-        base.path().trim_end_matches('/')
-    );
-    url.scheme() == base.scheme()
-        && url.host() == base.host()
-        && url.port_or_known_default() == base.port_or_known_default()
-        && url.path().starts_with(&files)
-}
-
-pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) -> Result<String> {
-    let url = reqwest::Url::parse(download_url)?;
-    if !is_trusted_download_url(source, &url) {
-        return Err(anyhow::Error::from(ErrorCode::UnsafeDownload));
-    }
-
-    let encoded = url
-        .path_segments()
-        .and_then(|mut segments| segments.rfind(|part| !part.is_empty()))
-        .ok_or_else(|| anyhow::Error::from(ErrorCode::UnsafeDownload))?;
-    let decoded = urlencoding::decode(encoded)?.into_owned();
-    if !is_portable_file_name(&decoded) {
-        return Err(anyhow::Error::from(ErrorCode::UnsafeDownload));
-    }
-    Ok(decoded)
 }
 
 /// Discovers local modpacks under `<mcFolder>/modpacks`. Names the manifests
@@ -522,7 +463,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
 
     // The file already in the pack is what this entry installs. A hash sent
     // along (from identifying a renamed file) only stands in when it is absent.
-    let file_name = crate::mc_mod::download_file_name(&mod_.download_url);
+    let file_name = crate::download::download_file_name(&mod_.download_url);
     let installed_file = file_name
         .as_ref()
         .map(|file_name| pack.path().join(file_name))
@@ -555,7 +496,7 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
             manifest.mods.retain(|existing| {
                 existing.source != ModSource::Quadrant
                     || existing.id == sha512
-                    || crate::mc_mod::download_file_name(&existing.download_url) != file_name
+                    || crate::download::download_file_name(&existing.download_url) != file_name
             });
         }
         manifest.mods.push(mod_);
@@ -634,7 +575,7 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
         .into_iter()
         .filter(|mod_| mod_.sha512.is_none())
         .filter_map(|mod_| {
-            let path = folder.join(crate::mc_mod::download_file_name(&mod_.download_url)?);
+            let path = folder.join(crate::download::download_file_name(&mod_.download_url)?);
             let hash = hash_file(&path).ok()?.sha512;
             Some((mod_.download_url, hash))
         })
@@ -870,7 +811,7 @@ async fn install_files(
     let obsolete_files: Vec<_> = current_mod_config
         .iter()
         .flat_map(|old| &old.mods)
-        .filter_map(|old_mod| crate::mc_mod::download_file_name(&old_mod.download_url))
+        .filter_map(|old_mod| crate::download::download_file_name(&old_mod.download_url))
         .filter(|old_name| !expected_lowercase.contains(&old_name.to_lowercase()))
         .map(|old_name| modpack_folder.join(old_name))
         .collect();
@@ -1161,7 +1102,7 @@ mod tests {
         fs::{lock_file, sha512_hex},
         models::ModType,
         settings,
-        test_support::{ACCOUNT_ENV_TEST_MUTEX, CollectingEvents, MemorySettings, ProviderServer},
+        test_support::{ApiBase, CollectingEvents, MemorySettings, ProviderServer},
     };
     use httpmock::prelude::*;
     use std::io::Read;
@@ -2282,122 +2223,6 @@ mod tests {
         );
     }
 
-    /// Points the client at `base` until dropped, holding the lock every test
-    /// that reads the API base takes.
-    struct ApiBase(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
-
-    impl ApiBase {
-        fn set(base: &str) -> Self {
-            let guard = ACCOUNT_ENV_TEST_MUTEX
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            crate::http::set_backend_base_url_override(Some(base)).unwrap();
-            Self(guard)
-        }
-    }
-
-    impl Drop for ApiBase {
-        fn drop(&mut self) {
-            crate::http::set_backend_base_url_override(None).unwrap();
-        }
-    }
-
-    fn upload_file_name(base: &str, url: &str) -> Option<String> {
-        let _base = ApiBase::set(base);
-        safe_download_file_name(url, &ModSource::Quadrant).ok()
-    }
-
-    #[test]
-    fn uploaded_entries_download_only_from_the_api_files_route() {
-        let https = "https://api.example.test/api/v3";
-        assert_eq!(
-            upload_file_name(
-                https,
-                "https://api.example.test/api/v3/quadrant/uploads/files/abc/My%20Mod%20%C3%A7.jar"
-            )
-            .as_deref(),
-            Some("My Mod ç.jar")
-        );
-        for refused in [
-            "https://files.evil.example/api/v3/quadrant/uploads/files/abc/mod.jar",
-            "https://cdn.modrinth.com/api/v3/quadrant/uploads/files/abc/mod.jar",
-            "https://api.example.test:8443/api/v3/quadrant/uploads/files/abc/mod.jar",
-            "http://api.example.test/api/v3/quadrant/uploads/files/abc/mod.jar",
-            "https://api.example.test/quadrant/uploads/files/abc/mod.jar",
-            "https://api.example.test/api/v3/quadrant/uploads/files-evil/abc/mod.jar",
-            "https://api.example.test/api/v3/quadrant/uploads/files/../../../other/mod.jar",
-            "https://api.example.test/api/v3/sync/abc/mod.jar",
-        ] {
-            assert_eq!(upload_file_name(https, refused), None, "{refused}");
-        }
-
-        for (base, other_host) in [
-            ("http://localhost:4100", "127.0.0.1"),
-            ("http://127.0.0.1:4100/api/v3/", "localhost"),
-        ] {
-            let host = reqwest::Url::parse(base)
-                .unwrap()
-                .host_str()
-                .unwrap()
-                .to_string();
-            let files = format!("{}/quadrant/uploads/files", base.trim_end_matches('/'));
-            assert_eq!(
-                upload_file_name(base, &format!("{files}/abc/mod.jar")).as_deref(),
-                Some("mod.jar"),
-                "{base}"
-            );
-            for refused in [
-                files.replace(":4100", ":4101"),
-                files.replace("http:", "https:"),
-                files.replace("/quadrant/uploads/files", "/elsewhere"),
-                files.replace(&host, other_host),
-            ] {
-                assert_eq!(
-                    upload_file_name(base, &format!("{refused}/abc/mod.jar")),
-                    None,
-                    "{refused}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn provider_entries_download_only_from_their_cdn() {
-        let trusted = [
-            (ModSource::Modrinth, "cdn.modrinth.com"),
-            (ModSource::CurseForge, "edge.forgecdn.net"),
-            (ModSource::CurseForge, "mediafilez.forgecdn.net"),
-            (ModSource::Online, "example.com"),
-        ];
-        let url = |host: &str| reqwest::Url::parse(&format!("https://{host}/mod.jar")).unwrap();
-        for (source, host) in trusted {
-            assert!(
-                is_trusted_download_url(&source, &url(host)),
-                "{source:?} {host}"
-            );
-        }
-        let untrusted = [
-            (ModSource::Modrinth, "evil.example"),
-            (ModSource::Modrinth, "cdn.modrinth.com.evil.example"),
-            (ModSource::Modrinth, "edge.forgecdn.net"),
-            (ModSource::CurseForge, "evil.forgecdn.net"),
-            (ModSource::CurseForge, "cdn.modrinth.com"),
-        ];
-        for (source, host) in untrusted {
-            assert!(
-                !is_trusted_download_url(&source, &url(host)),
-                "{source:?} {host}"
-            );
-        }
-        assert!(
-            safe_download_file_name("https://evil.example/sodium.jar", &ModSource::Modrinth)
-                .is_err()
-        );
-        assert!(
-            safe_download_file_name("https://evil.example/sodium.jar", &ModSource::Online).is_ok()
-        );
-    }
-
     #[test]
     fn create_modpack_keeps_the_manifest_of_an_existing_pack() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -2998,78 +2823,6 @@ mod tests {
             "modpacks/../../x",
         ] {
             assert!(validate_modpack_name(name).is_err(), "{name:?}");
-        }
-    }
-
-    #[test]
-    fn safe_download_file_name_extracts_and_decodes_names() {
-        assert_eq!(
-            safe_download_file_name(
-                "https://cdn.modrinth.com/data/AANobbMI/versions/mod.jar",
-                &ModSource::Modrinth,
-            )
-            .unwrap(),
-            "mod.jar"
-        );
-        assert_eq!(
-            safe_download_file_name(
-                "https://cdn.modrinth.com/data/my%20mod%20v1.2.jar",
-                &ModSource::Modrinth,
-            )
-            .unwrap(),
-            "my mod v1.2.jar"
-        );
-        assert_eq!(
-            safe_download_file_name(
-                "https://mediafilez.forgecdn.net/files/1/2/jei.jar",
-                &ModSource::CurseForge,
-            )
-            .unwrap(),
-            "jei.jar"
-        );
-        assert_eq!(
-            safe_download_file_name("https://example.com/files/пак.jar", &ModSource::Online)
-                .unwrap(),
-            "пак.jar"
-        );
-        assert_eq!(
-            safe_download_file_name("https://cdn.modrinth.com/mod.jar/", &ModSource::Modrinth)
-                .unwrap(),
-            "mod.jar"
-        );
-    }
-
-    #[test]
-    fn safe_download_file_name_restricts_schemes() {
-        assert!(
-            safe_download_file_name("http://127.0.0.1:8080/mod.jar", &ModSource::Modrinth).is_ok()
-        );
-        assert!(
-            safe_download_file_name("http://localhost:8080/mod.jar", &ModSource::Modrinth).is_err()
-        );
-        assert!(safe_download_file_name("http://example.com/mod.jar", &ModSource::Online).is_err());
-        assert!(
-            safe_download_file_name("ftp://cdn.modrinth.com/mod.jar", &ModSource::Modrinth)
-                .is_err()
-        );
-        assert!(safe_download_file_name("file:///etc/passwd", &ModSource::Online).is_err());
-    }
-
-    #[test]
-    fn safe_download_file_name_rejects_traversal_and_empty_names() {
-        for url in [
-            "https://cdn.modrinth.com/..%2Fescape.jar",
-            "https://cdn.modrinth.com/%2E%2E",
-            "https://cdn.modrinth.com/a%2Fb.jar",
-            "https://cdn.modrinth.com/%2Fetc%2Fpasswd",
-            "https://cdn.modrinth.com",
-            "https://cdn.modrinth.com/",
-            "not a url",
-        ] {
-            assert!(
-                safe_download_file_name(url, &ModSource::Modrinth).is_err(),
-                "{url}"
-            );
         }
     }
 

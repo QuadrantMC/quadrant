@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::fs::Hashes;
+
 /// Broad category of downloadable Minecraft content.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy, Default)]
 pub enum ModType {
@@ -334,9 +336,53 @@ impl std::fmt::Display for ModLoader {
     }
 }
 
+/// Provider-agnostic downloadable file representation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UniversalModFile {
+    /// Optional provider-specific file identifier.
+    pub id: Option<String>,
+    /// File name to store locally.
+    pub file_name: String,
+    /// Direct download URL, empty when the author bars other apps from
+    /// downloading the file.
+    pub download_url: String,
+    /// Expected SHA-1 file hash.
+    pub sha1: String,
+    /// Expected SHA-512 file hash, which only Modrinth publishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha512: Option<String>,
+    /// Expected file size in bytes.
+    pub size: u64,
+}
+
+impl UniversalModFile {
+    /// Whether its author bars other apps from downloading it.
+    pub fn is_barred(&self) -> bool {
+        self.download_url.trim().is_empty()
+    }
+
+    /// Whether `bytes` are this file. Every provider file names at least one
+    /// hash, so a file without any is refused rather than trusted.
+    #[cfg(test)]
+    fn matches(&self, bytes: &[u8]) -> bool {
+        self.matches_hashes(&Hashes::of(bytes))
+    }
+
+    /// [`Self::matches`] for a file whose hashes are known.
+    pub(crate) fn matches_hashes(&self, hashes: &Hashes) -> bool {
+        let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
+        let sha512_matches = self
+            .sha512
+            .as_ref()
+            .is_none_or(|expected| hashes.sha512.eq_ignore_ascii_case(expected));
+        (!self.sha1.is_empty() || self.sha512.is_some()) && sha1_matches && sha512_matches
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{cache::file_hash, fs::sha512_hex};
     use serde_json::json;
 
     #[test]
@@ -681,5 +727,25 @@ mod tests {
                 "{word:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_provider_file_must_match_every_hash_it_names() {
+        let file = |sha1: &str, sha512: Option<String>| UniversalModFile {
+            id: None,
+            file_name: "mod.jar".to_string(),
+            download_url: "https://cdn.modrinth.com/mod.jar".to_string(),
+            sha1: sha1.to_string(),
+            sha512,
+            size: 3,
+        };
+        let sha1 = file_hash(b"jar");
+        let sha512 = Some(sha512_hex(b"jar"));
+        assert!(file(&sha1, None).matches(b"jar"));
+        assert!(file("", sha512.clone()).matches(b"jar"));
+        assert!(file(&sha1, sha512.clone()).matches(b"jar"));
+        assert!(!file(&sha1, Some(sha512_hex(b"other"))).matches(b"jar"));
+        assert!(!file(&file_hash(b"other"), sha512).matches(b"jar"));
+        assert!(!file("", None).matches(b"jar"));
     }
 }

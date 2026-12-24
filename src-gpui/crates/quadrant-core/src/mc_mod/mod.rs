@@ -1,20 +1,20 @@
 //! Mod provider integration, install flows, and mod identification APIs.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Result, cache,
-    download::fetch,
+    Result,
+    download::{download_file_name, get_file},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{Hashes, copy_hashing, hash_file, write_atomically},
     game_dir::{ContentKind, GameDir},
     http,
     jar::{has_jar_extension, is_jar},
-    models::{InstalledMod, ModLoader, ModSource, ModType},
+    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
 };
@@ -104,49 +104,6 @@ pub struct MinecraftVersion {
     pub version: String,
     /// Version type, such as `release`.
     pub version_type: String,
-}
-
-/// Provider-agnostic downloadable file representation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UniversalModFile {
-    /// Optional provider-specific file identifier.
-    pub id: Option<String>,
-    /// File name to store locally.
-    pub file_name: String,
-    /// Direct download URL, empty when the author bars other apps from
-    /// downloading the file.
-    pub download_url: String,
-    /// Expected SHA-1 file hash.
-    pub sha1: String,
-    /// Expected SHA-512 file hash, which only Modrinth publishes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha512: Option<String>,
-    /// Expected file size in bytes.
-    pub size: u64,
-}
-
-impl UniversalModFile {
-    /// Whether its author bars other apps from downloading it.
-    pub fn is_barred(&self) -> bool {
-        self.download_url.trim().is_empty()
-    }
-
-    /// Whether `bytes` are this file. Every provider file names at least one
-    /// hash, so a file without any is refused rather than trusted.
-    #[cfg(test)]
-    fn matches(&self, bytes: &[u8]) -> bool {
-        self.matches_hashes(&Hashes::of(bytes))
-    }
-
-    /// [`Self::matches`] for a file whose hashes are known.
-    fn matches_hashes(&self, hashes: &Hashes) -> bool {
-        let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
-        let sha512_matches = self
-            .sha512
-            .as_ref()
-            .is_none_or(|expected| hashes.sha512.eq_ignore_ascii_case(expected));
-        (!self.sha1.is_empty() || self.sha512.is_some()) && sha1_matches && sha512_matches
-    }
 }
 
 /// A selectable search facet exposed by a provider (category, resolution,
@@ -351,7 +308,7 @@ pub async fn install(
         return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
     }
     let source = ModSource::from(*provider);
-    let file_name = crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
+    let file_name = crate::download::safe_download_file_name(&file.download_url, &source)?;
     let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
 
     let modpack = target.modpack().map(str::to_string);
@@ -390,98 +347,6 @@ pub async fn install(
         count_installed(settings, &[*provider]);
     }
     Ok(())
-}
-
-/// Downloads a file, or finds it in the shared cache, and returns where it is.
-async fn get_file(file: UniversalModFile, downloading: impl Fn(Progress)) -> Result<PathBuf> {
-    if file.sha1.is_empty() && file.sha512.is_none() {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
-    }
-
-    if let Some(cached_file) = cache::get_cache_index(file.sha1.clone()).await? {
-        log::info!("Cache hit for {} (sha1={})", file.file_name, file.sha1);
-        let cached_path = PathBuf::from(&cached_file.file_name);
-        let hashed = {
-            let cached_path = cached_path.clone();
-            tokio::task::spawn_blocking(move || hash_file(&cached_path)).await?
-        };
-        match hashed {
-            Ok(hashes) if file.matches_hashes(&hashes) => {
-                // The entry can lose its file, or point at another one, between
-                // the hash and the refresh. Only the file just hashed is used.
-                match cache::refresh_cache_entry(file.file_name.clone(), hashes.sha1).await {
-                    Ok(file_path) if file_path == cached_path => {
-                        downloading(Progress::DONE);
-                        return Ok(file_path);
-                    }
-                    Ok(_) => log::warn!(
-                        "Cache entry for sha1={} moved while it was read; re-downloading",
-                        file.sha1
-                    ),
-                    Err(error) => log::warn!(
-                        "Cache entry for sha1={} went away ({error}); re-downloading",
-                        file.sha1
-                    ),
-                }
-            }
-            Ok(_) => {
-                log::warn!("Discarding corrupt cache entry for sha1={}", file.sha1);
-                let _ = std::fs::remove_file(&cached_path);
-            }
-            Err(error) => {
-                // Not fatal: the download below writes the file again under
-                // the same entry.
-                log::warn!(
-                    "Cached file for sha1={} is unreadable ({error}); re-downloading",
-                    file.sha1
-                );
-                let _ = std::fs::remove_file(&cached_path);
-            }
-        }
-    }
-
-    log::info!("Cache miss, downloading from {}", file.download_url);
-    let download = PartialDownload(cache::download_path()?);
-    let hashes = fetch(&file.download_url, &download.0, |received| {
-        downloading(Progress::of(received, file.size).unfinished());
-    })
-    .await?;
-    if !file.matches_hashes(&hashes) {
-        return Err(anyhow::Error::from(crate::error::ErrorCode::Checksum));
-    }
-    let file_path = cache::add_cache_file(file.file_name, &download.0, hashes.sha1).await?;
-    downloading(Progress::DONE);
-    Ok(file_path)
-}
-
-/// A download in the cache folder that is not in the cache yet, removed if
-/// the download fails or its future is dropped.
-struct PartialDownload(PathBuf);
-
-impl Drop for PartialDownload {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Resolves the file name a download URL installs as.
-///
-/// Lenient on purpose, unlike `crate::modpacks::safe_download_file_name`: an
-/// entry written under an older URL policy must still resolve to the jar it
-/// created, so it can be removed.
-pub(crate) fn download_file_name(download_url: &str) -> Option<String> {
-    reqwest::Url::parse(download_url)
-        .ok()
-        .and_then(|url| url.path_segments()?.next_back().map(ToOwned::to_owned))
-        .and_then(|name| {
-            urlencoding::decode(&name)
-                .ok()
-                .map(|name| name.into_owned())
-        })
-        .filter(|name| {
-            let mut components = Path::new(name).components();
-            matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
-        })
 }
 
 /// Puts a mod's file into a pack instead of the files the mod had there, and
@@ -709,16 +574,15 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use crate::{
-        cache::{add_cache_index, file_hash},
+        cache::file_hash,
+        download::download_file_name,
         fs::sha512_hex,
+        models::{InstalledModpack, UniversalModFile},
+        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
     };
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{
-        models::InstalledModpack,
-        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
-    };
 
     #[test]
     fn a_mods_file_goes_into_the_pack_and_its_entry_into_the_manifest() {
@@ -759,26 +623,6 @@ mod tests {
         assert!(try_install_into_alpha(dir.path(), entry).is_err());
 
         assert_eq!(std::fs::read_to_string(elsewhere).unwrap(), "keep");
-    }
-
-    #[test]
-    fn a_provider_file_must_match_every_hash_it_names() {
-        let file = |sha1: &str, sha512: Option<String>| UniversalModFile {
-            id: None,
-            file_name: "mod.jar".to_string(),
-            download_url: "https://cdn.modrinth.com/mod.jar".to_string(),
-            sha1: sha1.to_string(),
-            sha512,
-            size: 3,
-        };
-        let sha1 = file_hash(b"jar");
-        let sha512 = Some(sha512_hex(b"jar"));
-        assert!(file(&sha1, None).matches(b"jar"));
-        assert!(file("", sha512.clone()).matches(b"jar"));
-        assert!(file(&sha1, sha512.clone()).matches(b"jar"));
-        assert!(!file(&sha1, Some(sha512_hex(b"other"))).matches(b"jar"));
-        assert!(!file(&file_hash(b"other"), sha512).matches(b"jar"));
-        assert!(!file("", None).matches(b"jar"));
     }
 
     fn seed_modpack(mc_folder: &Path, name: &str, mods: Vec<InstalledMod>) {
@@ -1342,101 +1186,6 @@ mod tests {
         assert_eq!(pack.installed_in(&mods), None);
     }
 
-    #[tokio::test]
-    async fn get_file_redownloads_when_cached_file_is_missing() {
-        let _guard = set_cache_dir();
-        let server = httpmock::MockServer::start();
-        let download = server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/mod.jar");
-            then.status(200).body("fresh bytes");
-        });
-        let bytes = b"fresh bytes";
-        let sha1 = file_hash(bytes);
-        let cached = add_cache_index("mod.jar".to_string(), bytes, sha1.clone())
-            .await
-            .unwrap();
-        std::fs::remove_file(&cached).unwrap();
-
-        let path = get_file(
-            UniversalModFile {
-                id: None,
-                file_name: "mod.jar".to_string(),
-                download_url: format!("{}/mod.jar", server.base_url()),
-                sha1,
-                sha512: None,
-                size: bytes.len() as u64,
-            },
-            |_| {},
-        )
-        .await
-        .unwrap();
-
-        download.assert();
-        assert_eq!(std::fs::read(path).unwrap(), bytes);
-        assert!(partial_downloads().is_empty());
-    }
-
-    #[tokio::test]
-    async fn get_file_reports_a_refused_download_without_blaming_sign_in() {
-        let _guard = set_cache_dir();
-        let server = httpmock::MockServer::start();
-        server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/refused.jar");
-            then.status(403);
-        });
-
-        let error = get_file(
-            UniversalModFile {
-                id: None,
-                file_name: "refused.jar".to_string(),
-                download_url: format!("{}/refused.jar", server.base_url()),
-                sha1: "0000000000000000000000000000000000000000".to_string(),
-                sha512: None,
-                size: 1,
-            },
-            |_| {},
-        )
-        .await
-        .unwrap_err();
-
-        assert_eq!(
-            crate::error::user_facing(error).to_string(),
-            "errorDownloadRefused"
-        );
-    }
-
-    #[tokio::test]
-    async fn get_file_refuses_a_file_with_no_hash_and_a_wrong_sha512() {
-        let _guard = set_cache_dir();
-        let server = httpmock::MockServer::start();
-        let download = server.mock(|when, then| {
-            when.method(httpmock::Method::GET).path("/mod.jar");
-            then.status(200).body("tampered");
-        });
-        let file = |sha1: &str, sha512: Option<String>| UniversalModFile {
-            id: None,
-            file_name: "mod.jar".to_string(),
-            download_url: format!("{}/mod.jar", server.base_url()),
-            sha1: sha1.to_string(),
-            sha512,
-            size: 8,
-        };
-
-        let error = get_file(file("", None), |_| {}).await.unwrap_err();
-        assert_eq!(error.to_string(), "errorChecksum");
-        download.assert_calls(0);
-
-        let error = get_file(
-            file(&file_hash(b"tampered"), Some(sha512_hex(b"original"))),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "errorChecksum");
-        download.assert_calls(1);
-        assert!(partial_downloads().is_empty());
-    }
-
     #[test]
     fn provider_ids_cannot_steer_a_request_path() {
         for (id, numeric) in [
@@ -1482,14 +1231,5 @@ mod tests {
         let result = Provider::Modrinth.dependencies("../../v2/search?x=").await;
         assert!(result.is_err());
         any.assert_calls(0);
-    }
-
-    fn partial_downloads() -> Vec<String> {
-        let cache_dir = std::env::var("QUADRANT_TEST_CACHE_DIR").unwrap();
-        std::fs::read_dir(cache_dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
-            .filter(|name| name.ends_with(".part"))
-            .collect()
     }
 }

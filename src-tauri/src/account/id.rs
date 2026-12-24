@@ -1,7 +1,10 @@
 use quadrant_host::QuadrantHost;
 use tauri::{AppHandle, Manager};
 
-pub use quadrant_core::{account::id::{AccountInfo, NotificationCursor, NotificationWsFrame}, models::Notification};
+pub use quadrant_core::{
+    account::id::{AccountInfo, NotificationCursor, NotificationWsFrame},
+    models::Notification,
+};
 
 account_commands! {
     get_account_info() -> AccountInfo;

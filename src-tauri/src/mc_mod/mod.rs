@@ -12,8 +12,11 @@ use tauri::Manager;
 use crate::command_error;
 
 pub use card::{GetModArgs, Mod};
-pub use quadrant_core::{mc_mod::{IdentifiedMod, MinecraftVersion, SearchCategory, UniversalModFile}, models::ModType};
 pub use quadrant_core::models::{InstalledMod, ModSource};
+pub use quadrant_core::{
+    mc_mod::{IdentifiedMod, MinecraftVersion, SearchCategory},
+    models::{ModType, UniversalModFile},
+};
 
 mod card;
 pub mod content;
@@ -117,12 +120,7 @@ async fn updated(
     let newest = match project.source.provider() {
         Ok(provider) => {
             provider
-                .latest_file(
-                    &project.id,
-                    minecraft_version,
-                    mod_loader,
-                    project.mod_type,
-                )
+                .latest_file(&project.id, minecraft_version, mod_loader, project.mod_type)
                 .await?
         }
         Err(ErrorCode::CurseforgeDisabled) => return Ok(None),

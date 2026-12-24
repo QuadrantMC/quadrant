@@ -11,4 +11,4 @@ pub use modpacks::{
     InstalledModpack, LocalModpack, SyncInfo, modpack_path, quadrant_version, set_quadrant_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
-pub use mods::{InstalledMod, ModLoader, ModSource, ModType};
+pub use mods::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};

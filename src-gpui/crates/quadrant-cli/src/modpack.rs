@@ -6,10 +6,8 @@ use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
     links::{parse_share_code, share_link},
-    mc_mod::{
-        FileChoice, Project, ProjectRef, UniversalModFile, UpdateCheck, check_update, get_versions,
-    },
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    mc_mod::{FileChoice, Project, ProjectRef, UpdateCheck, check_update, get_versions},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource, UniversalModFile},
     modpacks::{Replaced, clean_name, listing_order, review_incoming_mods},
     settings,
 };
