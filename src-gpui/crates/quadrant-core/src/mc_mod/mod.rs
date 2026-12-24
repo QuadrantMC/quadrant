@@ -12,7 +12,7 @@ use crate::{
     fs::{Hashes, copy_hashing, hash_file, write_atomically},
     game_dir::{ContentKind, GameDir},
     http,
-    jar::is_jar,
+    jar::{has_jar_extension, is_jar},
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
@@ -261,14 +261,6 @@ pub(crate) fn check_provider_id(id: &str, numeric: bool) -> Result<&str> {
     } else {
         Err(anyhow!("{id:?} is not a valid mod or file id").context(ErrorCode::NotFound))
     }
-}
-
-/// Returns the default Quadrant user agent used for upstream requests.
-pub fn get_user_agent() -> String {
-    format!(
-        "QuadrantMC/quadrant/v{} (usequadrant.dev) (QUADRANT NEXT/TAURI)",
-        env!("CARGO_PKG_VERSION")
-    )
 }
 
 /// Fetches release Minecraft versions from Modrinth.
@@ -634,12 +626,6 @@ pub async fn identify_modpack(
     }
     log::info!("Identified {} mod(s)", found.mods.len());
     Ok(found.mods)
-}
-
-/// Whether `file_name` ends in `.jar`, in any case.
-pub(crate) fn has_jar_extension(file_name: &str) -> bool {
-    let bytes = file_name.as_bytes();
-    bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
 /// The names of the `.jar` files in a pack's folder.
@@ -1162,13 +1148,6 @@ mod tests {
         assert_eq!(ModType::Modpack.modrinth_name(), "modpack");
         assert_eq!(ModType::DataPack.modrinth_name(), "datapack");
         assert_eq!(ModType::Unknown.modrinth_name(), "unknown");
-    }
-
-    #[test]
-    fn get_user_agent_embeds_crate_version() {
-        let agent = get_user_agent();
-        assert!(agent.starts_with("QuadrantMC/quadrant/v"));
-        assert!(agent.contains(env!("CARGO_PKG_VERSION")));
     }
 
     fn mod_on_modrinth(id: &str) -> ProjectRef {

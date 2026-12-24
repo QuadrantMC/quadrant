@@ -138,7 +138,7 @@ pub fn is_trusted_download_url(source: &ModSource, url: &reqwest::Url) -> bool {
 /// to this machine, so a development API works here exactly when the app
 /// talks to one.
 fn is_upload_file_url(url: &reqwest::Url) -> bool {
-    let Ok(base) = reqwest::Url::parse(&crate::account::backend_base_url()) else {
+    let Ok(base) = reqwest::Url::parse(&crate::http::backend_base_url()) else {
         return false;
     };
     let files = format!(
@@ -2291,14 +2291,14 @@ mod tests {
             let guard = ACCOUNT_ENV_TEST_MUTEX
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            crate::account::set_backend_base_url_override(Some(base)).unwrap();
+            crate::http::set_backend_base_url_override(Some(base)).unwrap();
             Self(guard)
         }
     }
 
     impl Drop for ApiBase {
         fn drop(&mut self) {
-            crate::account::set_backend_base_url_override(None).unwrap();
+            crate::http::set_backend_base_url_override(None).unwrap();
         }
     }
 

@@ -32,7 +32,8 @@ use quadrant_core::{
     },
     content::ContentLocation,
     events::HostEvent,
-    mc_mod::{ModType, get_user_agent},
+    http::get_user_agent,
+    mc_mod::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},
@@ -118,7 +119,7 @@ impl QuadrantHost {
             colog::init();
         });
         fs::create_dir_all(&options.data_dir)?;
-        quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
+        quadrant_core::http::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
         settings::initialize(&config_store)?;

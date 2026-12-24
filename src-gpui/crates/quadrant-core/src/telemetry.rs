@@ -4,7 +4,10 @@ use chrono::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Result, account::backend_base_url, http::provider_http_client, ports::SettingsStore, settings,
+    Result,
+    http::{backend_base_url, provider_http_client},
+    ports::SettingsStore,
+    settings,
 };
 
 /// Telemetry payload submitted to the Quadrant backend.
@@ -122,6 +125,6 @@ mod tests {
     #[test]
     fn the_user_agent_passes_the_usage_gate() {
         // Quadrant ID takes usage only from a User-Agent naming one of its sites.
-        assert!(crate::mc_mod::get_user_agent().contains("usequadrant.dev"));
+        assert!(crate::http::get_user_agent().contains("usequadrant.dev"));
     }
 }

@@ -15,17 +15,26 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const FILE_SIGNATURE: [u8; 4] = *b"PK\x03\x04";
+
 const END_SIGNATURE: [u8; 4] = *b"PK\x05\x06";
+
 const END_LEN: u64 = 22;
+
 /// How far from the end of the file an end record may start. One with the
 /// longest comment starts 22 + 65,535 bytes from the end, and Java's backward
 /// scan in overlapping blocks reaches 79 bytes farther.
 const END_SEARCH_LEN: u64 = 65_636;
+
 const ZIP64_LOCATOR_SIGNATURE: [u8; 4] = *b"PK\x06\x07";
+
 const ZIP64_LOCATOR_LEN: u64 = 20;
+
 const ZIP64_END_SIGNATURE: [u8; 4] = *b"PK\x06\x06";
+
 const ZIP64_END_LEN: u64 = 56;
+
 const ENTRY_SIGNATURE: [u8; 4] = *b"PK\x01\x02";
+
 const ENTRY_LEN: u64 = 46;
 
 /// An entry with one of these names, in any ASCII letter case, makes a zip a
@@ -39,6 +48,7 @@ const MARKER_NAMES: [&str; 7] = [
     "mcmod.info",
     "litemod.json",
 ];
+
 const CLASS_SUFFIX: &[u8] = b".class";
 
 fn u16_at(bytes: &[u8], at: usize) -> u64 {
@@ -245,6 +255,12 @@ pub(crate) fn is_jar(path: &Path) -> bool {
         return false;
     };
     reads_as_jar(io::BufReader::new(file), len).unwrap_or(false)
+}
+
+/// Whether `file_name` ends in `.jar`, in any case.
+pub(crate) fn has_jar_extension(file_name: &str) -> bool {
+    let bytes = file_name.as_bytes();
+    bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".jar")
 }
 
 #[cfg(test)]

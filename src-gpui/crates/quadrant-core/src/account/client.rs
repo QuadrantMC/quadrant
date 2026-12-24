@@ -8,7 +8,7 @@ use once_cell::sync::Lazy;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Result, account::backend_base_url, error::ErrorCode, ports::SecretStore};
+use crate::{Result, error::ErrorCode, http::backend_base_url, ports::SecretStore};
 
 const ACCESS_TOKEN: &str = "accountToken";
 const REFRESH_TOKEN: &str = "refreshToken";

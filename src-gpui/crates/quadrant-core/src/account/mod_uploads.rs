@@ -13,10 +13,8 @@ use crate::{
     Result,
     error::ErrorCode,
     fs::{is_portable_file_name, sha512_hex},
-    jar::is_jar,
-    mc_mod::{
-        IdentifiedMod, ModType, download_file_name, has_jar_extension, identify_jars, unknown_jars,
-    },
+    jar::{has_jar_extension, is_jar},
+    mc_mod::{IdentifiedMod, ModType, download_file_name, identify_jars, unknown_jars},
     models::{InstalledMod, ModSource},
     modpacks::{register_mod, safe_download_file_name},
     pack_dir::PackDir,

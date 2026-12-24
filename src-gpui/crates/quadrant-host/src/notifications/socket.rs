@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use futures::StreamExt as _;
-use quadrant_core::{Result, account::backend_base_url};
+use quadrant_core::{Result, http::backend_base_url};
 use tokio::{
     net::TcpStream,
     time::{Instant, timeout},

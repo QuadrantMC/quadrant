@@ -13,6 +13,7 @@
 //! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`fs`]: locking, writing, hashing and naming files
+//! - [`http`]: the HTTP clients and the address of the Quadrant API
 //! - [`events`]: typed backend event payloads
 //! - [`settings`]: every setting's key, type, default and place in settings sync
 //! - [`links`]: what the links Quadrant answers ask for
@@ -101,7 +102,7 @@ pub mod error;
 pub mod events;
 pub mod fs;
 pub mod game_dir;
-pub(crate) mod http;
+pub mod http;
 pub mod install_defaults;
 mod jar;
 pub mod links;
