@@ -152,7 +152,7 @@ impl Editor {
 
     /// As if the versions couldn't be read.
     #[cfg(test)]
-    pub fn forget_versions(&mut self) {
+    pub fn fail_versions(&mut self) {
         self.versions = Loadable::Failed("offline".into());
     }
 
@@ -336,11 +336,12 @@ mod tests {
         cx.run_until_parked();
         let editor = page.read_with(&cx, |page, cx| page.list.read(cx).editor.clone());
         let offline = |cx: &mut gpui::VisualTestContext| {
-            editor.update(cx, |editor, _| editor.forget_versions());
+            editor.update(cx, |editor, _| editor.fail_versions());
         };
+        // Reading may fail again at once, with an error of its own.
         let read_again = |cx: &mut gpui::VisualTestContext| {
             editor.read_with(cx, |editor, _| {
-                matches!(editor.versions, Loadable::Loading | Loadable::Ready(_))
+                !matches!(&editor.versions, Loadable::Failed(error) if error == "offline")
             })
         };
 
@@ -358,6 +359,10 @@ mod tests {
         cx.simulate_click(clear, Default::default());
         let empty = dir.path().join("mc/modpacks/free/modConfigV2.json");
         wait_for(&mut cx, "the empty modpack", |_| empty.exists());
+
+        offline(&mut cx);
+        editor.update_in(&mut cx, |editor, window, cx| editor.create(window, cx));
+        assert!(read_again(&mut cx), "as a form opens");
     }
 
     #[test]

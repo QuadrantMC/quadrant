@@ -555,7 +555,7 @@ fn enter_runs(open: OpenDialog, keys: &str, cx: &mut gpui::TestAppContext) -> Ve
         page.update(cx, |page, cx| {
             // Loaded, the version is a dropdown that takes the first Enter;
             // whether it loads in time depends on the network.
-            editor(page, cx).update(cx, |editor, _| editor.forget_versions());
+            editor(page, cx).update(cx, |editor, _| editor.fail_versions());
             open(page, window, cx)
         });
     });
