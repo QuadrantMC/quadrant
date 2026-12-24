@@ -80,7 +80,7 @@ This document freezes the backend-facing surface while the Rust backend is extra
 - Minecraft root from `config.json::mcFolder`
 - modpacks directory: `<mcFolder>/modpacks`
 - active mods symlink or directory: `<mcFolder>/mods`
-- modpack manifest: `<mcFolder>/modpacks/<name>/modConfig.json`
+- modpack manifest: `<mcFolder>/modpacks/<name>/modConfigV2.json`, or `modConfig.json` in a pack last saved by an old version
 - sync metadata: `<mcFolder>/modpacks/<name>/quadrantSync.json`
 
 ## Sync Metadata Shape

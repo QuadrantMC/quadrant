@@ -340,7 +340,7 @@ To interoperate with existing Quadrant data, preserve:
 
 - `<mcFolder>/modpacks`
 - `<mcFolder>/mods`
-- `<mcFolder>/modpacks/<name>/modConfig.json`
+- `<mcFolder>/modpacks/<name>/modConfigV2.json`
 - `<mcFolder>/modpacks/<name>/quadrantSync.json`
 
 ## Suggested Implementation Order
@@ -360,7 +360,7 @@ If you want the frontend to interoperate with existing Quadrant installs, verify
 
 - config keys are unchanged
 - keyring secret names are unchanged
-- modpack manifests stay at `<mcFolder>/modpacks/<name>/modConfig.json`
+- modpack manifests stay at `<mcFolder>/modpacks/<name>/modConfigV2.json`
 - sync metadata stays at `<mcFolder>/modpacks/<name>/quadrantSync.json`
 - event names are unchanged if you are reusing frontend logic
 - command or route payloads preserve the same semantics
