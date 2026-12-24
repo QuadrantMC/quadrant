@@ -216,7 +216,6 @@ impl Filters {
     /// The filters `saved` holds, with the settings' source toggles.
     pub fn restore(saved: SavedFilters, curseforge: bool, modrinth: bool) -> Self {
         let named = |name: String| Some(name).filter(|name| !name.is_empty());
-        let defaults = Self::default();
         Self {
             content: match saved.content_type.as_str() {
                 "ResourcePack" => ContentType::ResourcePacks,
@@ -226,8 +225,8 @@ impl Filters {
             sort: SortBy::ALL
                 .into_iter()
                 .find(|sort| sort.value() == saved.sort_by)
-                .unwrap_or(defaults.sort),
-            curseforge: curseforge && defaults.curseforge,
+                .unwrap_or(SortBy::Relevance),
+            curseforge: curseforge && Provider::CurseForge.is_available(),
             modrinth,
             version: named(saved.version).filter(|version| version != "any"),
             loader: named(saved.loader)

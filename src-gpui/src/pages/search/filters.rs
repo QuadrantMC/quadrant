@@ -214,12 +214,8 @@ impl FiltersPanel {
         });
     }
 
-    /// Re-reads the "Install to" locations as the page is shown again, once
-    /// the first load is done.
+    /// Re-reads the "Install to" locations as the page is shown again.
     pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.booted() {
-            return;
-        }
         let mod_type = self.filters.content.mod_type();
         self.install_to
             .update(cx, |picker, cx| picker.revalidate(mod_type, window, cx));

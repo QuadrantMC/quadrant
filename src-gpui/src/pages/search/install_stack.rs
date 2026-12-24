@@ -151,6 +151,8 @@ mod tests {
         left.update(&mut cx, |_, cx| cx.emit(InstallViewEvent::Close));
         let title = stack.read_with(&cx, |stack, cx| stack.title(cx));
         assert_eq!(title, Some("Iris".into()));
-        assert_eq!(stack.read_with(&cx, |stack, _| stack.pages.len()), 1);
+        stack.update(&mut cx, |stack, cx| assert!(stack.back(cx)));
+        let empty = stack.read_with(&cx, |stack, _| stack.is_empty());
+        assert!(empty, "a page without a card to shrink into leaves at once");
     }
 }
