@@ -39,6 +39,7 @@
   "noTargetModpackHint": "Pick a modpack to install mods into it, or leave unset to just browse.",
   "targetModpackChip": "Install into: {{name}}",
   "resultCount": "{{count}} {{type}}",
+  "resultsMissingFrom": "Couldn't search {{sources}}, so some results are missing.",
   "noResultsTitle": "No results match your filters",
   "noResultsHint": "Try removing a category or enabling both sources — some categories only exist on one platform.",
   "noActiveSourceTitle": "No active source",

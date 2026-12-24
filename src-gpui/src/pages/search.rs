@@ -67,10 +67,16 @@ enum More {
     Exhausted,
 }
 
+/// What one provider of a search answered.
+type Answer = (Provider, anyhow::Result<Vec<Project>>);
+
 struct Results {
     /// Each searched provider's answers, in request order, so a further
     /// page lines up with the list it extends.
     lists: Vec<Vec<Project>>,
+    /// The providers that failed when they were last asked. Searching further
+    /// asks them for the same results again.
+    missing: Vec<Provider>,
     /// `lists` merged in the sort order.
     shown: Vec<ModCard>,
     more: More,
@@ -80,15 +86,45 @@ struct Results {
 }
 
 impl Results {
-    fn new(lists: Vec<Vec<Project>>, sort: SortBy) -> Self {
+    /// A search's first answers, or the first error when every provider
+    /// failed.
+    fn new(mut answers: Vec<Answer>, sort: SortBy) -> anyhow::Result<Self> {
+        if answers.iter().all(|(_, answer)| answer.is_err()) {
+            answers
+                .drain(..)
+                .try_for_each(|(_, answer)| answer.map(drop))?;
+        }
         let mut results = Self {
-            lists,
+            lists: vec![Vec::new(); answers.len()],
+            missing: Vec::new(),
             shown: Vec::new(),
             more: More::Available,
             installed: HashSet::new(),
         };
-        results.order(sort);
-        results
+        results.extend(answers, sort);
+        Ok(results)
+    }
+
+    /// Adds what the providers answered when asked further.
+    fn extend(&mut self, answers: Vec<Answer>, sort: SortBy) {
+        let before = self.found();
+        self.missing.clear();
+        for (list, (provider, answer)) in self.lists.iter_mut().zip(answers) {
+            match answer {
+                Ok(more) => list.extend(more),
+                Err(_) => self.missing.push(provider),
+            }
+        }
+        self.more = if self.found() == before && self.missing.is_empty() {
+            More::Exhausted
+        } else {
+            More::Available
+        };
+        self.order(sort);
+    }
+
+    fn found(&self) -> usize {
+        self.lists.iter().map(Vec::len).sum()
     }
 
     fn order(&mut self, sort: SortBy) {
@@ -562,28 +598,21 @@ impl SearchPage {
             .filters
             .requests(&self.submitted, self.categories(), &offsets);
         let sort = self.filters.sort;
-        let task = Backend::global(cx).run(cx, move |_| search_all(requests));
+        let task =
+            Backend::global(cx).run(cx, move |_| async move { Ok(search_all(requests).await) });
         self.searching = cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match (&mut this.results, result) {
-                    (Loadable::Ready(results), Ok(lists)) if further => {
-                        if lists.iter().all(Vec::is_empty) {
-                            results.more = More::Exhausted;
-                        } else {
-                            for (list, more) in results.lists.iter_mut().zip(lists) {
-                                list.extend(more);
-                            }
-                            results.order(sort);
-                            results.more = More::Available;
-                        }
+                    (Loadable::Ready(results), Ok(answers)) if further => {
+                        results.extend(answers, sort)
                     }
                     (Loadable::Ready(results), Err(_)) if further => {
                         results.more = More::Available;
                     }
                     (_, result) => {
-                        this.results =
-                            Loadable::from_result(result.map(|lists| Results::new(lists, sort)));
+                        let found = result.and_then(|answers| Results::new(answers, sort));
+                        this.results = Loadable::from_result(found);
                         this.entrance.restart();
                     }
                 }
@@ -1311,6 +1340,23 @@ impl SearchPage {
             )
         });
 
+        let missing = match &self.results {
+            Loadable::Ready(results) => &results.missing[..],
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
+        };
+        let missing_note = (!missing.is_empty()).then(|| {
+            let sources: Vec<_> = missing.iter().map(|provider| provider.label()).collect();
+            let sources = [("sources", &*sources.join(", "))];
+            div()
+                .debug_selector(|| "missing-sources".into())
+                .flex_none()
+                .mb_3p5()
+                .child(widgets::warning_note(t_with(
+                    "resultsMissingFrom",
+                    &sources,
+                )))
+        });
+
         let any_source = !self.filters.active_providers(self.categories()).is_empty();
         let body = if !any_source {
             empty_state(
@@ -1352,6 +1398,7 @@ impl SearchPage {
             .min_h_0()
             .child(header)
             .children(chip_row)
+            .children(missing_note)
             .child(
                 widgets::panel()
                     .relative()
@@ -1600,32 +1647,16 @@ fn result_columns(panel_width: Pixels) -> usize {
     )
 }
 
-/// Runs the requests side by side, answering in request order. A failed
-/// provider contributes an empty list so a further page still lines up;
-/// only all failing is an error.
-async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> anyhow::Result<Vec<Vec<Project>>> {
-    let answers = futures::future::join_all(
-        requests
-            .into_iter()
-            .map(async |(provider, query)| (provider, provider.search(query).await)),
-    )
-    .await;
-    let mut lists = Vec::with_capacity(answers.len());
-    let mut first_error = None;
-    for (provider, answer) in answers {
-        match answer {
-            Ok(list) => lists.push(list),
-            Err(error) => {
-                log::warn!("{} search failed: {error:#}", provider.label());
-                first_error.get_or_insert(error);
-                lists.push(Vec::new());
-            }
-        }
-    }
-    match first_error {
-        Some(error) if lists.iter().all(Vec::is_empty) => Err(error),
-        _ => Ok(lists),
-    }
+/// Runs the requests side by side and answers in their order.
+async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> Vec<Answer> {
+    futures::future::join_all(requests.into_iter().map(async |(provider, query)| {
+        let answer = provider
+            .search(query)
+            .await
+            .inspect_err(|error| log::warn!("{} search failed: {error:#}", provider.label()));
+        (provider, answer)
+    }))
+    .await
 }
 
 /// Reads the desktop app's `searchFilters` setting and source toggles.
@@ -1903,13 +1934,82 @@ mod tests {
         models::ModSource,
     };
 
+    fn found(lists: Vec<Vec<Project>>) -> Results {
+        let answers = lists
+            .into_iter()
+            .map(|list| (Provider::Modrinth, Ok(list)))
+            .collect();
+        Results::new(answers, SortBy::Downloads).unwrap()
+    }
+
+    #[test]
+    fn a_provider_that_fails_is_missing_until_it_answers() {
+        let failed = || Err(anyhow::anyhow!("offline"));
+        let refused = Err(anyhow::anyhow!("refused"));
+        let mods = |name: &str| Ok(vec![result(name, ModSource::Modrinth, 1, "")]);
+        let (curseforge, modrinth) = (Provider::CurseForge, Provider::Modrinth);
+        let sort = SortBy::Relevance;
+        let all_failed = Results::new(vec![(curseforge, refused), (modrinth, failed())], sort);
+        assert_eq!(all_failed.err().unwrap().to_string(), "refused");
+        assert!(Results::new(Vec::new(), sort).is_ok(), "nobody was asked");
+
+        let answers = vec![(curseforge, failed()), (modrinth, mods("Sodium"))];
+        let mut results = Results::new(answers, sort).unwrap();
+        assert_eq!(
+            (results.found(), &results.missing[..]),
+            (1, &[curseforge][..])
+        );
+
+        results.extend(
+            vec![(curseforge, failed()), (modrinth, Ok(Vec::new()))],
+            sort,
+        );
+        assert_eq!(results.missing, [curseforge]);
+        assert_eq!(results.more, More::Available, "to ask CurseForge again");
+
+        results.extend(vec![(curseforge, mods("Iris")), (modrinth, failed())], sort);
+        assert_eq!(
+            (results.found(), &results.missing[..]),
+            (2, &[modrinth][..])
+        );
+
+        let nothing = || vec![(curseforge, Ok(Vec::new())), (modrinth, Ok(Vec::new()))];
+        results.extend(nothing(), sort);
+        assert_eq!((results.missing.len(), results.more), (0, More::Exhausted));
+    }
+
+    #[gpui::test]
+    fn the_page_says_which_provider_is_missing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let mut shows_note = |failed: bool| {
+            let curseforge = match failed {
+                true => Err(anyhow::anyhow!("offline")),
+                false => Ok(Vec::new()),
+            };
+            let answers = vec![
+                (Provider::CurseForge, curseforge),
+                (Provider::Modrinth, Ok(Vec::new())),
+            ];
+            page.update(&mut cx, |page, cx| {
+                let results = Results::new(answers, SortBy::Relevance).unwrap();
+                page.results = Loadable::Ready(results);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("missing-sources").is_some()
+        };
+        assert!(shows_note(true));
+        assert!(!shows_note(false));
+    }
+
     #[test]
     fn results_show_their_lists_in_order_and_again_after_more() {
         let lists = vec![
             vec![result("Sodium", ModSource::Modrinth, 10, "2026-01-01")],
             vec![result("Iris", ModSource::Modrinth, 30, "2026-01-01")],
         ];
-        let mut results = Results::new(lists, SortBy::Downloads);
+        let mut results = found(lists);
         let names = |results: &Results| -> Vec<String> {
             results
                 .shown
@@ -1993,7 +2093,7 @@ mod tests {
         let search = |page: &mut SearchPage, target: &str| {
             page.filters.target = Some(target.into());
             let lists = vec![vec![shader.clone()]];
-            page.results = Loadable::Ready(Results::new(lists, SortBy::Downloads));
+            page.results = Loadable::Ready(found(lists));
         };
         let offered = |page: &SearchPage, cx: &App| {
             let Loadable::Ready(results) = &page.results else {
@@ -2116,8 +2216,9 @@ mod tests {
         page.update(&mut cx, |page, _| {
             let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
             page.filters.select_target(Some(&alpha));
+            page.searching = Task::ready(());
             let lists = vec![vec![sodium.clone()]];
-            page.results = Loadable::Ready(Results::new(lists, SortBy::Downloads));
+            page.results = Loadable::Ready(found(lists));
         });
         (page, cx, sodium.into())
     }
@@ -2236,14 +2337,16 @@ mod tests {
             ..Filters::default()
         };
         let requests = filters.requests("complementary", &[], &[]);
-        let lists = runtime.block_on(search_all(requests)).unwrap();
-        let results = order_results(&lists, SortBy::Relevance);
+        let answers = runtime.block_on(search_all(requests));
+        let results = Results::new(answers, SortBy::Relevance).unwrap();
+        let names: Vec<_> = results
+            .shown
+            .iter()
+            .map(|card| &card.project.name)
+            .collect();
         assert!(
-            results
-                .iter()
-                .any(|item| item.name.contains("Complementary")),
-            "{:?}",
-            results.iter().map(|item| &item.name).collect::<Vec<_>>()
+            names.iter().any(|name| name.contains("Complementary")),
+            "{names:?}"
         );
     }
 }
