@@ -266,16 +266,19 @@ fn modpacks_with_new_members(news: &[Notification]) -> Vec<&str> {
 mod tests {
     use super::*;
     use crate::testing::{
-        CLOUD_PACK, Fixture, PACK, SYNCED_AT, lists_the_cloud_pack_again, notification,
-        update_notification,
+        ApiBase, CLOUD_PACK, Fixture, Folders, PACK, SYNCED_AT, lists_the_cloud_pack_again,
+        notification, update_notification,
     };
+    use futures::SinkExt as _;
     use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader, settings};
     use serde_json::json;
-    use tokio::sync::broadcast;
+    use std::time::Duration;
+    use tokio::{net::TcpListener, sync::broadcast};
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-    fn notifications(fixture: &Fixture) -> Notifications {
-        let account = Arc::new(fixture.folders.account());
-        let config = fixture.folders.config.clone();
+    fn notifications(folders: &Folders) -> Notifications {
+        let account = Arc::new(folders.account());
+        let config = folders.config.clone();
         let events = Events::new();
         Notifications::new(
             account.clone(),
@@ -307,7 +310,7 @@ mod tests {
     async fn the_history_is_shown_once_and_followed_from_where_it_ended() {
         let fixture = Fixture::new();
         fixture.serve_notification("access", "seen");
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let mut events = notifications.events.subscribe();
 
         notifications.catch_up().await.unwrap();
@@ -323,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn the_socket_brings_everything_since_the_last_one_seen_here() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let connects_from = async |since: &str| {
             let socket = fixture.server.mock(|when, then| {
                 when.path("/account/notifications/ws")
@@ -351,7 +354,7 @@ mod tests {
     #[tokio::test]
     async fn a_notification_from_the_socket_is_shown_until_it_is_forgotten() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let mut events = notifications.events.subscribe();
 
         let live = frame(&notification("live"));
@@ -373,13 +376,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_socket_is_followed_until_it_brings_another_accounts() {
+        let folders = Folders::new();
+        folders.sign_in();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let _api = ApiBase::set(&format!("http://{}", listener.local_addr().unwrap()));
+        let someone_elses = Notification {
+            user_id: "someone else".to_string(),
+            ..notification("theirs")
+        };
+        let live = [notification("1"), notification("2"), someone_elses];
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                // A request for the history is no handshake, so it fails.
+                let Ok(mut socket) = accept_async(stream).await else {
+                    continue;
+                };
+                for notification in &live {
+                    let frame = Message::text(frame(notification));
+                    socket.send(frame).await.unwrap();
+                }
+            }
+        });
+        let notifications = notifications(&folders);
+        let mut events = notifications.events.subscribe();
+
+        let watched = tokio::time::timeout(Duration::from_secs(90), notifications.watch());
+        watched.await.expect("the other account went unnoticed");
+
+        assert_eq!(shown(&mut events), [vec!["1"], vec!["2", "1"]]);
+    }
+
+    #[tokio::test]
     async fn what_the_socket_left_out_comes_from_the_history() {
         let truncated = json!({ "event": "replay_complete", "count": 500, "truncated": true });
         let lagged = json!({ "event": "error", "error": "Receiver lagged behind" });
         for (gap, stays_open) in [(truncated, true), (lagged, false)] {
             let fixture = Fixture::new();
             fixture.serve_notification("access", "missed");
-            let notifications = notifications(&fixture);
+            let notifications = notifications(&fixture.folders);
             let mut events = notifications.events.subscribe();
 
             let taken = notifications.take_in_frame(&gap.to_string()).await;
@@ -392,7 +428,7 @@ mod tests {
     #[tokio::test]
     async fn a_frame_from_a_newer_api_is_ignored() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let frame = json!({ "event": "maintenance", "minutes": 5 }).to_string();
         notifications.take_in_frame(&frame).await.unwrap();
     }
@@ -400,7 +436,7 @@ mod tests {
     #[tokio::test]
     async fn a_modpack_whose_members_changed_is_listed_again_once() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let mut events = notifications.events.subscribe();
         let membership = |id: &str, modpack_id: &str| Notification {
             notification_type: Some("modpack_membership".to_string()),
@@ -461,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn every_push_to_a_modpack_updates_it_here() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         for minutes in [1, 2] {
             let update = frame(&pushed_after(minutes));
             notifications.take_in_frame(&update).await.unwrap();
@@ -472,7 +508,7 @@ mod tests {
     #[tokio::test]
     async fn an_update_left_to_the_user_is_carried_out_after_signing_in_again() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture);
+        let notifications = notifications(&fixture.folders);
         let update = frame(&pushed_after(1));
         fixture.folders.set(&settings::AUTO_QUADRANT_SYNC, false);
         notifications.take_in_frame(&update).await.unwrap();
@@ -511,7 +547,7 @@ mod tests {
             let fixture = Fixture::new();
             *fixture.cloud.lock().unwrap() = None;
             fixture.serve_history("access", &update);
-            let notifications = notifications(&fixture);
+            let notifications = notifications(&fixture.folders);
             let mut events = notifications.events.subscribe();
 
             notifications.catch_up().await.unwrap();
