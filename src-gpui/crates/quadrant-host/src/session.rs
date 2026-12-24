@@ -62,7 +62,8 @@ impl Session {
     }
 
     pub(crate) async fn stop_work(&self) {
-        end(&mut *self.work.lock().await).await;
+        let mut work = self.work.lock().await;
+        end(&mut work).await;
         self.notifications.clear();
     }
 
