@@ -3,16 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
-use quadrant_core::account::quadrant_settings_sync::SettingsPull;
+use quadrant_core::{account::quadrant_settings_sync::SettingsPull, settings};
 use serde_json::Value;
 
 use crate::{Ctx, config, output::Report};
 
-const COLLECT_USER_DATA: &str = "collectUserData";
 /// Settings naming a folder Quadrant reads and writes in.
-const FOLDER_KEYS: &[&str] = &["mcFolder", "prismLauncherFolder"];
+const FOLDER_KEYS: &[&str] = &[settings::MC_FOLDER.key, settings::PRISM_LAUNCHER_FOLDER.key];
 
 #[derive(Debug, Subcommand)]
 pub enum SettingsCommand {
@@ -42,11 +41,7 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     match command {
         SettingsCommand::List => {
-            let options = host.options();
-            let path = options.data_dir.join(&options.config_store_name);
-            let raw = std::fs::read_to_string(&path)
-                .with_context(|| format!("failed to read {}", path.display()))?;
-            let settings: BTreeMap<String, Value> = serde_json::from_str(&raw)?;
+            let settings: BTreeMap<_, _> = host.config_values()?.into_iter().collect();
             Report::new(&settings, |settings| {
                 settings
                     .iter()
@@ -60,24 +55,28 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
             Report::new(&value, display_value)
         }
         SettingsCommand::Set { key, value } => {
-            if key == COLLECT_USER_DATA {
+            let collects = key == settings::COLLECT_USER_DATA.key;
+            if collects {
                 // Checked before the write, so a build that can't send or
                 // withdraw telemetry leaves the setting as it was.
                 ctx.require_api_key()?;
             }
             let value = if FOLDER_KEYS.contains(&key.as_str()) {
-                folder_value(&folder_setting(Path::new(&value))?)
+                folder_setting(Path::new(&value))?.into()
             } else {
                 config::parse_value(&key, &value, host.get_config_value(&key)?.as_ref())
             };
+            if settings::find(&key).is_some_and(|setting| !setting.accepts(&value)) {
+                bail!("{key} can't be {}", display_value(&value));
+            }
             host.set_config_value(&key, value.clone())?;
-            if key == COLLECT_USER_DATA {
+            if collects {
                 // Settings.tsx sends or withdraws telemetry the moment the
                 // toggle flips, not on the next launch.
-                match value {
-                    Value::Bool(true) => host.send_telemetry().await?,
-                    Value::Bool(false) => host.remove_telemetry().await?,
-                    _ => {}
+                if host.setting(&settings::COLLECT_USER_DATA)? {
+                    host.send_telemetry().await?;
+                } else {
+                    host.remove_telemetry().await?;
                 }
             }
             Ok(Report::message(format!(
@@ -93,13 +92,15 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
             let new_folder = if reset {
                 Some(
                     quadrant_core::config::get_mc_folder()?
-                        .ok_or_else(|| anyhow!("no default Minecraft folder on this system"))?,
+                        .ok_or_else(|| anyhow!("no default Minecraft folder on this system"))?
+                        .to_string_lossy()
+                        .into_owned(),
                 )
             } else {
                 path.as_deref().map(folder_setting).transpose()?
             };
             if let Some(folder) = new_folder {
-                host.set_config_value("mcFolder", folder_value(&folder))?;
+                host.change_settings(|values| settings::MC_FOLDER.write(values, folder))?;
             }
             let folder = host.get_minecraft_folder()?;
             Report::new(&folder, |folder| folder.display().to_string())
@@ -127,7 +128,7 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
 
 /// A folder setting has to name a folder that exists. It is stored absolute,
 /// so it means the same whatever folder the app or the CLI runs from.
-fn folder_setting(raw: &Path) -> Result<PathBuf> {
+fn folder_setting(raw: &Path) -> Result<String> {
     if raw.to_string_lossy().trim().is_empty() {
         bail!("the folder path is empty");
     }
@@ -135,11 +136,7 @@ fn folder_setting(raw: &Path) -> Result<PathBuf> {
     if !folder.is_dir() {
         bail!("{} is not an existing folder", folder.display());
     }
-    Ok(folder)
-}
-
-fn folder_value(folder: &Path) -> Value {
-    Value::String(folder.to_string_lossy().into_owned())
+    Ok(folder.to_string_lossy().into_owned())
 }
 
 /// Strings print bare, everything else as compact JSON.
@@ -153,13 +150,16 @@ fn display_value(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
     fn folder_settings_must_name_an_existing_folder() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(folder_setting(dir.path()).unwrap(), dir.path());
-        assert!(folder_setting(Path::new(".")).unwrap().is_absolute());
+        let set = |folder: &Path| PathBuf::from(folder_setting(folder).unwrap());
+        assert_eq!(set(dir.path()), dir.path());
+        assert!(set(Path::new(".")).is_absolute());
 
         let file = dir.path().join("file.txt");
         std::fs::write(&file, "").unwrap();
@@ -173,27 +173,70 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn collect_user_data_stays_unchanged_without_an_api_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let options = quadrant_host::QuadrantHostOptions::new(dir.path().to_path_buf(), "", "", "");
-        let ctx = Ctx {
+    fn ctx(dir: &Path) -> Ctx {
+        let options = quadrant_host::QuadrantHostOptions::new(dir.to_path_buf(), "", "", "");
+        Ctx {
             host: quadrant_host::QuadrantHost::new(options).unwrap(),
             out: crate::output::Output {
                 json: false,
                 quiet: true,
             },
+        }
+    }
+
+    async fn set(ctx: &Ctx, key: &str, value: &str) -> Result<Report> {
+        let command = SettingsCommand::Set {
+            key: key.to_string(),
+            value: value.to_string(),
         };
-        let before = ctx.host.get_config_value(COLLECT_USER_DATA).unwrap();
-        let flipped = before.as_ref().and_then(Value::as_bool) != Some(true);
-        let set = SettingsCommand::Set {
-            key: COLLECT_USER_DATA.to_string(),
-            value: flipped.to_string(),
-        };
-        let error = run(set, &ctx).await.err().unwrap();
+        run(command, ctx).await
+    }
+
+    #[tokio::test]
+    async fn a_value_a_setting_cant_have_is_refused_and_not_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path());
+        let stored = |key| ctx.host.get_config_value(key).unwrap();
+        for (key, value) in [
+            ("uiScale", "10"),
+            ("uiScale", "big"),
+            ("cacheKeepAlive", "0"),
+            ("cacheKeepAlive", "1.5"),
+            ("modrinth", "yes"),
+            ("lastPage", "-1"),
+            ("channel", "nightly"),
+            ("channel", "true"),
+        ] {
+            let before = stored(key);
+            let error = set(&ctx, key, value).await.err();
+            let error = error.unwrap_or_else(|| panic!("{key} took {value}"));
+            assert!(error.to_string().contains(key), "{error}");
+            assert!(error.to_string().contains(value), "{error}");
+            assert_eq!(stored(key), before, "{key} {value}");
+        }
+
+        for (key, value, kept) in [
+            ("uiScale", "110.5", json!(110.5)),
+            ("cacheKeepAlive", "7", json!(7)),
+            ("modrinth", "false", json!(false)),
+            ("channel", "preview", json!("preview")),
+            ("of-another-version", "1", json!(1)),
+        ] {
+            set(&ctx, key, value).await.unwrap();
+            assert_eq!(stored(key), Some(kept), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn collect_user_data_stays_unchanged_without_an_api_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path());
+        let before = ctx.host.setting(&settings::COLLECT_USER_DATA).unwrap();
+        let error = set(&ctx, "collectUserData", &(!before).to_string()).await;
+        let error = error.err().unwrap();
         assert!(error.to_string().contains("QUADRANT_API_KEY"), "{error}");
         assert_eq!(
-            ctx.host.get_config_value(COLLECT_USER_DATA).unwrap(),
+            ctx.host.setting(&settings::COLLECT_USER_DATA).unwrap(),
             before
         );
     }
