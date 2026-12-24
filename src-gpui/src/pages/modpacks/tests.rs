@@ -1,0 +1,626 @@
+//! The page as a user has it: what its buttons, dialogs and keys do.
+
+use gpui_component::WindowExt as _;
+use quadrant_core::{
+    account::{
+        id::AccountInfo,
+        quadrant_sync::{ModpackOwner, SyncedModpack},
+    },
+    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, SyncInfo},
+};
+
+use super::{review::Review, *};
+use crate::session::Session;
+
+pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
+    SyncedModpack {
+        name: name.into(),
+        minecraft_version: "1.20.1".into(),
+        mod_loader: ModLoader::Forge,
+        mods: r#"[{"id":"jei","source":"ModSource.modRinth","downloadUrl":"https://x/jei.jar"}]"#
+            .into(),
+        owners: vec![
+            ModpackOwner {
+                username: "alex".into(),
+                admin: true,
+            },
+            ModpackOwner {
+                username: "sam".into(),
+                admin: false,
+            },
+        ],
+        last_synced,
+        modpack_id: id.into(),
+    }
+}
+
+/// The account that may kick from [`cloud`]'s packs.
+pub fn account() -> AccountInfo {
+    AccountInfo {
+        id: String::new(),
+        name: String::new(),
+        email: String::new(),
+        quadrant_sync_limit: 1,
+        quadrant_share_limit: 1,
+        login: "alex".into(),
+        notifications: Vec::new(),
+        can_upload_mods: false,
+    }
+}
+
+fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
+    Arc::new(LocalModpack {
+        name: name.into(),
+        version: "1.21.1".into(),
+        mod_loader: ModLoader::Fabric,
+        mods: Vec::new(),
+        unknown_mods: false,
+        is_applied: false,
+        last_synced: 0,
+        modpack_id: id.map(Into::into),
+        manifest_error: None,
+    })
+}
+
+/// Presses Download on a pack `name` with `mods`, which is the cloud
+/// pack `sync` or a share, with a local "Pack" that tracks `mine.jar`
+/// and is linked to the cloud pack `linked`.
+fn press_download(
+    name: &str,
+    mods: Vec<InstalledMod>,
+    linked: Option<&str>,
+    sync: Option<&str>,
+    dir: &std::path::Path,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<ModpacksPage>, gpui::VisualTestContext) {
+    let folder = dir.join("mc/modpacks/Pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mine.jar"), b"mine").unwrap();
+    let shared = |name: &str, mods| InstalledModpack {
+        mod_config_version: "2".into(),
+        quadrant_version: String::new(),
+        name: name.into(),
+        version: "1.21.1".into(),
+        mod_loader: ModLoader::Fabric,
+        mods,
+    };
+    let mine = InstalledMod {
+        // An unnamed mod is looked up at its provider.
+        name: "Mine".into(),
+        ..InstalledMod::minimal(
+            "mine".into(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/data/mine/versions/1/mine.jar".into(),
+        )
+    };
+    let manifest = serde_json::to_string(&shared("Pack", vec![mine])).unwrap();
+    std::fs::write(folder.join("modConfigV2.json"), manifest).unwrap();
+    if let Some(id) = linked {
+        let sync = SyncInfo {
+            last_synced: 1,
+            modpack_id: Some(id.into()),
+        };
+        let sync = serde_json::to_string(&sync).unwrap();
+        std::fs::write(folder.join("quadrantSync.json"), sync).unwrap();
+    }
+    let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
+    let modpack = shared(name, mods);
+    let link = sync.map(|id| cloud(name, id, 1).link());
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.installer.update(cx, |installer, cx| {
+                installer.install(Rc::new(modpack), name.into(), link, window, cx)
+            })
+        })
+    });
+    (page, cx)
+}
+
+fn running_in(cx: &mut App) -> Vec<String> {
+    let ops = InFlight::<Op>::global(cx);
+    ops.read(cx).iter().map(|op| format!("{op:?}")).collect()
+}
+
+fn running(cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| running_in(cx))
+}
+
+fn asks(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+#[gpui::test]
+fn a_share_never_replaces_a_local_pack_unasked(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+    let (_, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+    crate::test_app::wait_for(&mut cx, "an answer", |cx| asks(cx) || !mine.exists());
+    assert!(mine.exists(), "the local pack lost its mod unasked");
+    assert!(running(&mut cx).is_empty());
+}
+
+#[gpui::test]
+fn a_pack_with_a_free_name_installs_at_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+    let installed = dir.path().join("mc/modpacks/Other/modConfigV2.json");
+    crate::test_app::wait_for(&mut cx, "the install", |_| installed.exists());
+    assert!(!asks(&mut cx));
+}
+
+#[gpui::test]
+fn the_accounts_own_cloud_copy_installs_at_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = press_download(
+        "Pack",
+        Vec::new(),
+        Some("cloud"),
+        Some("cloud"),
+        dir.path(),
+        cx,
+    );
+    let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+    crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
+    assert!(!asks(&mut cx));
+}
+
+/// An open page that shows the local modpack "Pack", with the cloud pack
+/// `synced` beside it when there is one.
+fn open_list(
+    synced: Option<SyncedModpack>,
+    dir: &std::path::Path,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<ModpacksPage>, gpui::VisualTestContext) {
+    let folder = dir.join("mc/modpacks/Pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("modConfigV2.json"),
+        r#"{"modConfigVersion":"2","name":"Pack","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
+    )
+    .unwrap();
+    let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
+    cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(900.)));
+    crate::test_app::wait_for(&mut cx, "the list", |cx| {
+        cx.debug_bounds("delete-0").is_some()
+    });
+    if let Some(synced) = synced {
+        cx.update(|_, cx| {
+            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account(), cx));
+        });
+        cx.run_until_parked();
+        let id = synced.modpack_id.clone();
+        show_cloud(&page, synced, &mut cx);
+        page.update(&mut cx, |page, cx| {
+            let panels = page.list.read(cx).cards.panels.clone();
+            panels.update(cx, |panels, cx| panels.toggle(&id, cx));
+        });
+        cx.run_until_parked();
+    }
+    (page, cx)
+}
+
+/// Answers the listing of the account's cloud packs with `synced`.
+fn show_cloud(
+    page: &Entity<ModpacksPage>,
+    synced: SyncedModpack,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let list = page.read_with(cx, |page, cx| page.list.read(cx).cloud.clone());
+    list.update(cx, |list, cx| list.preview(vec![synced], cx));
+    cx.run_until_parked();
+}
+
+fn press(button: &'static str, cx: &mut gpui::VisualTestContext) {
+    let at = cx.debug_bounds(button).expect(button).center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_card_opens_the_mods_of_its_modpack(cx: &mut gpui::TestAppContext) {
+    for (button, name) in [("details-0", "Pack"), ("cloud-details-1", "Elsewhere")] {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+        press(button, &mut cx);
+        let title = page.read_with(&cx, |page, cx| page.title(cx));
+        assert_eq!(title, Some(name.into()));
+    }
+}
+
+#[gpui::test]
+fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    page.update_in(&mut cx, |page, window, cx| {
+        window.activate_window();
+        page.focus_search(window, cx);
+    });
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        [
+            "details-0",
+            "cloud-details-1",
+            "list-status",
+            "share-banner",
+        ]
+        .into_iter()
+        .filter(|each| cx.debug_bounds(each).is_some())
+        .collect::<Vec<_>>()
+    };
+    for (typed, found) in [
+        ("pack", vec!["details-0"]),
+        ("forge", vec!["cloud-details-1"]),
+        ("nothing", vec!["list-status"]),
+        ("1234567", vec!["list-status", "share-banner"]),
+        ("", vec!["details-0", "cloud-details-1"]),
+    ] {
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input(typed);
+        cx.run_until_parked();
+        assert_eq!(shown(&mut cx), found, "{typed:?}");
+    }
+}
+
+#[gpui::test]
+fn signing_out_folds_the_sync_panels(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    assert!(cx.debug_bounds("delete-synced").is_some());
+    let session = cx.update(|_, cx| Session::global(cx));
+    // The test account has no token, so a check finds nobody signed in.
+    session.update(&mut cx, |session, cx| session.refresh(cx));
+    crate::test_app::wait_for(&mut cx, "the sign-out", |cx| {
+        cx.debug_bounds("sync-panel").is_none()
+    });
+    session.update(&mut cx, |session, cx| {
+        session.preview_signed_in(account(), cx)
+    });
+    cx.run_until_parked();
+    show_cloud(&page, cloud("Elsewhere", "one", 1), &mut cx);
+    assert!(cx.debug_bounds("sync-panel").is_some());
+    assert!(cx.debug_bounds("delete-synced").is_none());
+}
+
+#[gpui::test]
+fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pack = dir.path().join("mc/modpacks/Pack");
+    let (_, mut cx) = open_list(None, dir.path(), cx);
+    press("delete-0", &mut cx);
+    assert!(asks(&mut cx));
+    assert!(running(&mut cx).is_empty());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!asks(&mut cx));
+    assert!(running(&mut cx).is_empty());
+    assert!(pack.exists());
+
+    press("delete-0", &mut cx);
+    press("confirm", &mut cx);
+    crate::test_app::wait_for(&mut cx, "the deletion", |_| !pack.exists());
+}
+
+#[gpui::test]
+fn deleting_a_synced_pack_and_kicking_a_member_ask_first(cx: &mut gpui::TestAppContext) {
+    for (button, op) in [
+        ("delete-synced", "DeleteSynced(\"one\")"),
+        (
+            "kick-sam",
+            "Kick { modpack_id: \"one\", username: \"sam\" }",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+        press(button, &mut cx);
+        assert!(asks(&mut cx), "{button}");
+        assert!(running(&mut cx).is_empty());
+        // Pressed without parking, so the op is still running.
+        let at = cx.debug_bounds("confirm").unwrap().center();
+        cx.update(|window, cx| {
+            for event in [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: at,
+                    button: gpui::MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: at,
+                    button: gpui::MouseButton::Left,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+            assert_eq!(running_in(cx), [op]);
+        });
+    }
+}
+
+#[gpui::test]
+fn a_cloud_pack_that_cant_be_read_says_so_and_isnt_offered(cx: &mut gpui::TestAppContext) {
+    let unreadable = |name: &str| SyncedModpack {
+        mods: r#"[
+            {"id":"jei","source":"ModSource.modRinth","downloadUrl":"https://x/jei.jar"},
+            {"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}
+        ]"#
+        .into(),
+        ..cloud(name, "one", 1)
+    };
+    for (synced, offered) in [
+        (cloud("Pack", "one", 1), vec!["force-pull"]),
+        (
+            cloud("Elsewhere", "one", 1),
+            vec!["cloud-download", "cloud-share-1"],
+        ),
+        (unreadable("Pack"), vec![]),
+        (unreadable("Elsewhere"), vec![]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let name = synced.name.clone();
+        let (_, mut cx) = open_list(Some(synced), dir.path(), cx);
+        let mut shown = |button| cx.debug_bounds(button).is_some();
+        let buttons = ["force-pull", "cloud-download", "cloud-share-1"];
+        let shown_buttons: Vec<_> = buttons.into_iter().filter(|each| shown(each)).collect();
+        assert_eq!(shown_buttons, offered, "{name}");
+        assert_eq!(shown("cloud-unreadable"), offered.is_empty(), "{name}");
+        // Its members can still delete it.
+        assert!(shown("delete-synced"), "{name}");
+    }
+}
+
+#[gpui::test]
+fn a_failed_listing_keeps_the_cloud_packs_and_says_so(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    assert!(cx.debug_bounds("sync-failed").is_none());
+    // The test account has no token, so the host refuses the listing.
+    let list = page.read_with(&cx, |page, cx| page.list.read(cx).cloud.clone());
+    list.update(&mut cx, |list, cx| list.load(cx));
+    crate::test_app::wait_for(&mut cx, "the notice", |cx| {
+        cx.debug_bounds("sync-failed").is_some()
+    });
+    assert!(cx.debug_bounds("cloud-download").is_some());
+
+    list.update(&mut cx, |list, cx| list.preview(Vec::new(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cloud-download").is_none());
+    assert!(cx.debug_bounds("sync-failed").is_none());
+}
+
+#[gpui::test]
+fn an_account_that_cant_be_read_keeps_its_cloud_packs(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    let session = cx.update(|_, cx| Session::global(cx));
+    session.update(&mut cx, |session, cx| session.preview_failed(cx));
+    crate::test_app::wait_for(&mut cx, "the notice", |cx| {
+        cx.debug_bounds("sync-failed").is_some()
+    });
+    assert!(cx.debug_bounds("cloud-download").is_some());
+    assert!(cx.debug_bounds("delete-synced").is_some(), "its panel");
+
+    // The test account has no token, so a check finds nobody signed in.
+    session.update(&mut cx, |session, cx| session.refresh(cx));
+    crate::test_app::wait_for(&mut cx, "the sign-out", |cx| {
+        cx.debug_bounds("cloud-download").is_none()
+    });
+    assert!(cx.debug_bounds("sync-failed").is_none());
+}
+
+#[gpui::test]
+fn pressing_download_twice_asks_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            let modpack = InstalledModpack {
+                mod_config_version: "2".into(),
+                quadrant_version: String::new(),
+                name: "Pack".into(),
+                version: "1.21.1".into(),
+                mod_loader: ModLoader::Fabric,
+                mods: Vec::new(),
+            };
+            page.installer.update(cx, |installer, cx| {
+                installer.install(Rc::new(modpack), "Pack".into(), None, window, cx)
+            });
+        })
+    });
+    crate::test_app::wait_for(&mut cx, "the question", asks);
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!asks(&mut cx), "a second question was behind the first");
+}
+
+fn press_replace(cx: &mut gpui::VisualTestContext) {
+    crate::test_app::wait_for(cx, "the question", asks);
+    let button = cx.debug_bounds("confirm").unwrap().center();
+    cx.simulate_click(button, Default::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_confirmed_replacement_installs(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+    let (_, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+    press_replace(&mut cx);
+    crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
+    assert!(!asks(&mut cx));
+}
+
+#[gpui::test]
+fn a_confirmed_replacement_still_asks_about_its_mods(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = InstalledMod::minimal(
+        "x".into(),
+        ModSource::Online,
+        "https://example.com/x.jar".into(),
+    );
+    let (_, mut cx) = press_download("Pack", vec![linked], None, None, dir.path(), cx);
+    press_replace(&mut cx);
+    assert!(asks(&mut cx), "the review didn't open");
+    assert!(running(&mut cx).is_empty());
+}
+
+#[gpui::test]
+fn leaving_the_view_drops_the_question(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = press_download("Pack", Vec::new(), None, None, dir.path(), cx);
+    page.update(&mut cx, |page, cx| page.show(View::List, cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!asks(&mut cx));
+}
+
+#[gpui::test]
+fn leaving_the_view_keeps_an_install_without_questions(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+    page.update(&mut cx, |page, cx| page.hidden(cx));
+    let installed = dir.path().join("mc/modpacks/Other/modConfigV2.json");
+    crate::test_app::wait_for(&mut cx, "the install", |_| installed.exists());
+}
+
+#[gpui::test]
+fn pressing_again_during_an_install_asks_nothing(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = press_download("Other", Vec::new(), None, None, dir.path(), cx);
+    // The running install has made its folder already.
+    std::fs::create_dir_all(dir.path().join("mc/modpacks/Other")).unwrap();
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            let modpack = InstalledModpack {
+                mod_config_version: "2".into(),
+                quadrant_version: String::new(),
+                name: "Other".into(),
+                version: "1.21.1".into(),
+                mod_loader: ModLoader::Fabric,
+                mods: Vec::new(),
+            };
+            let op = Op::Install {
+                modpack: Box::new(modpack.clone()),
+                link: None,
+            };
+            InFlight::global(cx).update(cx, |ops, cx| ops.preview([op], cx));
+            page.installer.update(cx, |installer, cx| {
+                installer.install(Rc::new(modpack), "Other".into(), None, window, cx)
+            });
+        })
+    });
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!asks(&mut cx));
+}
+
+fn editor(page: &ModpacksPage, cx: &App) -> Entity<form::Editor> {
+    page.list.read(cx).editor.clone()
+}
+
+type OpenDialog = fn(&mut ModpacksPage, &mut Window, &mut Context<ModpacksPage>);
+
+/// Types `keys` into the dialog `open` shows, presses Enter, and returns
+/// what then runs.
+fn enter_runs(open: OpenDialog, keys: &str, cx: &mut gpui::TestAppContext) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        page.update(cx, |page, cx| {
+            // Loaded, the version is a dropdown that takes the first Enter;
+            // whether it loads in time depends on the network.
+            editor(page, cx).update(cx, |editor, _| editor.forget_versions());
+            open(page, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(asks(&mut cx));
+    for key in keys.split_whitespace() {
+        if key == "tab" {
+            cx.simulate_keystrokes(key);
+        } else {
+            cx.simulate_input(key);
+        }
+        cx.run_until_parked();
+    }
+    // Pressed without parking, so the op is still running.
+    cx.update(|window, cx| {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    let running = running(&mut cx);
+    if running
+        .first()
+        .is_none_or(|op| !op.starts_with("Update {") && !op.starts_with("Create("))
+    {
+        assert!(!asks(&mut cx), "the dialog stayed open");
+    }
+    running
+}
+
+const INSTALL: OpenDialog = |_, window, cx| {
+    let op = Op::Delete("the install".into());
+    install::confirm(op, "Pack", Review::default(), window, cx)
+};
+const SYNC: OpenDialog =
+    |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
+const INVITE: OpenDialog = |_, window, cx| sync_panel::ask_invite("one".into(), window, cx);
+const CREATE: OpenDialog = |page, window, cx| {
+    editor(page, cx).update(cx, |editor, cx| editor.create(window, cx));
+};
+const EDIT: OpenDialog = |page, window, cx| {
+    editor(page, cx).update(cx, |editor, cx| {
+        editor.edit(local("Pack", None), window, cx)
+    });
+};
+
+#[gpui::test]
+fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {
+    assert_eq!(enter_runs(INSTALL, "", cx), ["Delete(\"the install\")"]);
+    let sync = enter_runs(SYNC, "", cx);
+    assert!(sync[0].starts_with("Sync {"), "{sync:?}");
+    assert!(sync[0].ends_with("overwrite: true }"), "{sync:?}");
+    assert_eq!(
+        enter_runs(INVITE, "bob", cx),
+        ["Invite { modpack_id: \"one\", username: \"bob\", admin: false }"]
+    );
+    let edit = enter_runs(EDIT, "", cx);
+    assert!(edit[0].starts_with("Update { from: \"Pack\""), "{edit:?}");
+}
+
+#[gpui::test]
+fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
+    for (name, open, stops) in [
+        ("install", INSTALL, 2),
+        ("sync", SYNC, 2),
+        ("invite", INVITE, 3),
+        ("create", CREATE, 4),
+        ("edit", EDIT, 5),
+    ] {
+        let keys = vec!["tab"; stops].join(" ");
+        let running = enter_runs(open, &keys, cx);
+        assert!(running.is_empty(), "{name}: {running:?}");
+    }
+}

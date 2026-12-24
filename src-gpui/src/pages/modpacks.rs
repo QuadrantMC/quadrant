@@ -1,413 +1,55 @@
-//! The Apply page: local modpacks, after `ApplyPage` in the desktop app.
+//! The Apply page: the list of modpacks, or one modpack's mods, after
+//! `ApplyPage` in the desktop app. Each part is a file with its own state: the
+//! list (`list`) of cards (`cards`, with the menus of `prism` and
+//! `sync_panel`), the account's cloud packs (`cloud`), the dialogs that make
+//! and edit a modpack (`form`), installing one (`install`, `review`), and the
+//! changes they all start (`op`).
 
-use std::{mem::discriminant, path::PathBuf, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
-use quadrant_core::{
-    account::{
-        id::AccountInfo,
-        quadrant_sync::{CloudLink, SyncedModpack, pair_modpacks},
-    },
-    error::is_cloud_sync_conflict,
-    events::HostEvent,
-    links::{parse_share_code, share_link},
-    mc_mod::get_versions,
-    models::InstalledModpack,
-    modpacks::{FREE_MODPACK, clean_name, listing_order, strip_refused_characters},
-};
-
-use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled,
+    Subscription, Task, Window, div,
 };
-use gpui_component::{
-    Disableable as _, IndexPath, WindowExt as _, h_flex,
-    input::{Input, InputEvent, InputState},
-    scroll::ScrollableElement as _,
-    select::{SearchableVec, Select, SelectState},
-    v_flex,
-};
-use quadrant_core::models::{LocalModpack, ModLoader};
-use quadrant_host::QuadrantHost;
+use quadrant_core::{account::quadrant_sync::Modpack, models::LocalModpack};
 
 use crate::{
-    assets::MdIcon,
     backend::Backend,
-    dialog::{self, Ask, Ready},
-    events::HostEvents,
-    i18n::{describe, t, t_with},
-    loadable::{Loadable, Reload},
+    dialog::{self, Ask},
+    i18n::{t, t_with},
     local_packs::{LocalPacks, Watch},
     mod_catalog::ModCatalog,
     motion,
-    ops::{self, Ended, InFlight, op_button, opener},
-    pages::{
-        mod_grid::HintedList,
-        modpack_view::{Back, ModpackView, changeable, unreadable_notice},
-    },
-    prefs::Prefs,
-    session::Session,
-    snackbar::{self, SnackbarKind},
-    taskbar::{self, Job},
-    theme::{self, Tone},
-    widgets::{self, Choice, Round},
+    ops::{Ended, InFlight},
+    pages::modpack_view::{Back, ModpackView},
+    theme,
 };
 
+mod cards;
 mod cloud;
-
 mod details;
-#[cfg(feature = "screenshot")]
+mod form;
+mod install;
+mod list;
+mod op;
+#[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 mod prism;
 mod review;
+mod sync_panel;
+#[cfg(test)]
+mod tests;
 
-/// About one modpack card, for the scrollbar until cards are measured.
-const CARD_HINT: gpui::Pixels = px(260.);
+use cards::OpenMods;
+use cloud::CloudPack;
+use details::SharedPack;
+use install::Installer;
+use list::ModpackList;
+use op::{Op, Outcome};
 
-/// What the create dialog submits.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NewModpack {
-    pub name: String,
-    pub version: String,
-    pub loader: ModLoader,
-}
-
-impl NewModpack {
-    /// The dialog's fields, tidied, or the locale key saying why they can't be
-    /// submitted yet. A new pack requires a loader too; an existing one may
-    /// predate that choice.
-    pub fn parse(
-        name: &str,
-        version: &str,
-        loader: Option<ModLoader>,
-        is_create: bool,
-    ) -> Result<Self, &'static str> {
-        let name = clean_name(name).ok_or("modpackNameRequired")?;
-        let version = version.trim().to_string();
-        if version.is_empty() {
-            return Err("modpackVersionRequired");
-        }
-        let loader = loader.unwrap_or(ModLoader::Unknown);
-        if is_create && loader == ModLoader::Unknown {
-            return Err("modpackLoaderRequired");
-        }
-        Ok(Self {
-            name,
-            version,
-            loader,
-        })
-    }
-
-    /// The desktop app's confirmation of a saved modpack.
-    fn summary(&self) -> SharedString {
-        format!("{} | {} | {}", self.name, self.version, self.loader).into()
-    }
-}
-
-/// A change to the modpacks folder or to Quadrant Sync. Changes run side by
-/// side unless they share a [`Lane`].
-#[derive(Clone, Debug)]
-pub enum Op {
-    Apply(String),
-    Delete(String),
-    Create(NewModpack),
-    /// Replaces the applied modpack with an empty one, like the desktop app's
-    /// "Clear" button. Carries the Minecraft version the empty pack targets.
-    Clear(String),
-    /// Renames a modpack or changes its version or loader.
-    Update {
-        from: String,
-        to: NewModpack,
-    },
-    Export {
-        name: String,
-        to: PathBuf,
-    },
-    /// Shares an installed modpack on Quadrant Share.
-    Share(String),
-    /// Shares a Quadrant Sync pack that isn't installed.
-    ShareRaw(Box<InstalledModpack>),
-    /// Pushes a modpack to Quadrant Sync; `overwrite` replaces a newer cloud copy.
-    Sync {
-        modpack: Arc<LocalModpack>,
-        overwrite: bool,
-    },
-    /// Downloads a pack from Quadrant Sync or Quadrant Share.
-    Install {
-        modpack: Box<InstalledModpack>,
-        link: Option<CloudLink>,
-    },
-    Kick {
-        modpack_id: String,
-        username: String,
-    },
-    Invite {
-        modpack_id: String,
-        username: String,
-        admin: bool,
-    },
-    DeleteSynced(String),
-    /// Looks a Quadrant Share code up.
-    ResolveShare(String),
-}
-
-/// What a finished op hands back to the page.
-#[derive(Debug)]
-pub enum Outcome {
-    Done,
-    /// A Quadrant Share link for the clipboard.
-    Copy(String),
-    /// The modpack a share code stands for.
-    Shared {
-        modpack: Box<InstalledModpack>,
-        code: String,
-    },
-    /// The cloud has a newer copy of the modpack, which only an `overwrite`
-    /// replaces.
-    OlderThanCloud,
-}
-
-impl ops::Op for Op {
-    type Done = Outcome;
-
-    fn waits_for(&self, running: &Self) -> bool {
-        let lanes = running.lanes();
-        self.lanes().iter().any(|lane| lanes.contains(lane))
-    }
-
-    fn same(&self, running: &Self) -> bool {
-        match (self, running) {
-            (
-                Op::Kick { username, .. },
-                Op::Kick {
-                    username: other, ..
-                },
-            ) if username != other => false,
-            _ => {
-                discriminant(self) == discriminant(running)
-                    && self.lanes().first() == running.lanes().first()
-            }
-        }
-    }
-
-    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
-        match self {
-            Op::Apply(name) => host.frontend_apply_modpack(name)?,
-            Op::Delete(name) => host.delete_modpack(name).await?,
-            Op::Create(new) => {
-                host.create_modpack(new.name, new.version, new.loader)
-                    .await?
-            }
-            Op::Clear(version) => host.clear_applied_modpack(version).await?,
-            Op::Update { from, to } => {
-                host.update_modpack(from, Some(to.name), Some(to.version), Some(to.loader))
-                    .await?
-            }
-            Op::Export { name, to } => host.export_modpack_to(name, to).await?,
-            Op::Share(name) => {
-                let shared = host.share_modpack(name).await?;
-                return Ok(Outcome::Copy(share_link(shared.code)));
-            }
-            Op::ShareRaw(modpack) => {
-                let shared = host.share_modpack_raw(*modpack).await?;
-                return Ok(Outcome::Copy(share_link(shared.code)));
-            }
-            Op::Sync { modpack, overwrite } => {
-                match host.sync_modpack((*modpack).clone(), overwrite).await {
-                    Err(error) if !overwrite && is_cloud_sync_conflict(&error) => {
-                        return Ok(Outcome::OlderThanCloud);
-                    }
-                    synced => synced?,
-                }
-            }
-            Op::Install { modpack, link } => match link {
-                Some(link) => host.install_synced_modpack(*modpack, &link).await?,
-                None => host.install_modpack(*modpack).await?,
-            },
-            Op::Kick {
-                modpack_id,
-                username,
-            } => host.account().kick_member(&modpack_id, &username).await?,
-            Op::Invite {
-                modpack_id,
-                username,
-                admin,
-            } => {
-                host.account()
-                    .invite_member(&modpack_id, &username, admin)
-                    .await?
-            }
-            Op::DeleteSynced(modpack_id) => host.delete_synced_modpack(modpack_id).await?,
-            Op::ResolveShare(code) => {
-                let modpack = host.account().get_quadrant_share_modpack(&code).await?;
-                return Ok(Outcome::Shared {
-                    modpack: Box::new(modpack),
-                    code,
-                });
-            }
-        }
-        Ok(Outcome::Done)
-    }
-
-    fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
-        match self {
-            Op::Install { .. } => taskbar::clear(cx, Job::ModpackDownload),
-            Op::Export { .. } => taskbar::clear(cx, Job::Export),
-            _ => {}
-        }
-        match (self, result) {
-            // The Apply page asks what to do.
-            (_, Ok(Outcome::OlderThanCloud)) => {}
-            (_, Ok(outcome)) => {
-                if let Outcome::Copy(link) = outcome {
-                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                }
-                if let Some((kind, text)) = self.done_text() {
-                    snackbar::show(cx, kind, text);
-                }
-            }
-            (Op::ResolveShare(_), Err(error)) => {
-                log::warn!("Quadrant Share lookup failed: {error}");
-                snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload"));
-            }
-            (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
-        }
-        LocalPacks::changed(cx);
-    }
-}
-
-impl Op {
-    /// What the snackbar says once it worked, if anything, as the desktop
-    /// app says it. `events.rs` announces a share and an export, from the
-    /// host's events; clearing says nothing.
-    fn done_text(&self) -> Option<(SnackbarKind, SharedString)> {
-        let success = |text| Some((SnackbarKind::Success, text));
-        match self {
-            Op::Apply(_) => success(t("setModpackSuccess")),
-            Op::Delete(_) => Some((SnackbarKind::Deleted, SharedString::default())),
-            Op::Create(new) | Op::Update { to: new, .. } => {
-                Some((SnackbarKind::Saved, new.summary()))
-            }
-            Op::Sync { .. } => success(t("modpackUpdated")),
-            Op::Install { .. } => success(t("downloadSuccess")),
-            Op::Invite { .. } => success(t("invite")),
-            Op::DeleteSynced(_) => success(t("delete")),
-            Op::Clear(_)
-            | Op::Export { .. }
-            | Op::Share(_)
-            | Op::ShareRaw(_)
-            | Op::Kick { .. }
-            | Op::ResolveShare(_) => None,
-        }
-    }
-
-    /// What this op works on, its own target first. Of two ops that share a
-    /// lane, the second waits for the first.
-    fn lanes(&self) -> Vec<Lane<'_>> {
-        match self {
-            Op::Apply(name) => vec![Lane::Modpack(name), Lane::Applied],
-            Op::Clear(_) => vec![Lane::Modpack(FREE_MODPACK), Lane::Applied],
-            Op::Delete(name) | Op::Export { name, .. } | Op::Share(name) => {
-                vec![Lane::Modpack(name)]
-            }
-            Op::Create(new) => vec![Lane::Modpack(&new.name)],
-            Op::Update { from, to } => vec![Lane::Modpack(from), Lane::Modpack(&to.name)],
-            Op::Sync { modpack, .. } => vec![Lane::Modpack(&modpack.name)],
-            Op::ShareRaw(modpack) => vec![Lane::Modpack(&modpack.name)],
-            // One download at a time: the page and the taskbar show one's progress.
-            Op::Install { modpack, .. } => vec![Lane::Modpack(&modpack.name), Lane::Download],
-            Op::Kick { modpack_id, .. }
-            | Op::Invite { modpack_id, .. }
-            | Op::DeleteSynced(modpack_id) => vec![Lane::Cloud(modpack_id)],
-            Op::ResolveShare(_) => vec![Lane::ShareCode],
-        }
-    }
-
-    /// Whether the create or the edit dialog waits for it.
-    fn saves(&self) -> bool {
-        matches!(self, Op::Create(_) | Op::Update { .. })
-    }
-}
-
-/// What an [`Op`] works on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lane<'a> {
-    /// A local modpack, by name.
-    Modpack(&'a str),
-    /// Which modpack is applied.
-    Applied,
-    /// A Quadrant Sync pack, by id.
-    Cloud(&'a str),
-    Download,
-    ShareCode,
-}
-
-/// `account`, if it may use Quadrant Sync: signed in, with a sync limit.
-fn sync_account(account: Option<&AccountInfo>) -> Option<AccountInfo> {
-    account
-        .filter(|account| account.quadrant_sync_limit != 0)
-        .cloned()
-}
-
-/// "Saturday, 09/19/26, 14:11", on this computer's clock.
-fn sync_date(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local).format("%A, %D, %H:%M").to_string()
-}
-
-/// "1.21.1 | Fabric | 3 Mod(s)", plus the local sync date once there is one.
-pub fn metadata_line(modpack: &LocalModpack) -> String {
-    let mut line = format!(
-        "{} | {} | {}",
-        modpack.version,
-        modpack.mod_loader,
-        t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
-    );
-    if let Some(at) = modpack.synced_at() {
-        line.push_str(" | ");
-        line.push_str(&t_with("localSyncDate", &[("date", &sync_date(at))]));
-    }
-    line
-}
-
-/// The version field: a list when the release list loaded, otherwise free
-/// text so a modpack can still be created offline.
-#[derive(Clone)]
-enum VersionField {
-    Pick(Entity<SelectState<SearchableVec<SharedString>>>),
-    Type(Entity<InputState>),
-}
-
-impl VersionField {
-    fn value(&self, cx: &App) -> String {
-        match self {
-            VersionField::Pick(select) => select
-                .read(cx)
-                .selected_value()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
-            VersionField::Type(input) => input.read(cx).value().to_string(),
-        }
-    }
-}
-
-#[derive(Clone)]
-struct ModpackForm {
-    name: Entity<InputState>,
-    version: VersionField,
-    loader: Entity<SelectState<Vec<Choice<ModLoader>>>>,
-}
-
-impl ModpackForm {
-    fn submit(&self, is_create: bool, cx: &App) -> Result<NewModpack, &'static str> {
-        NewModpack::parse(
-            &self.name.read(cx).value(),
-            &self.version.value(cx),
-            self.loader.read(cx).selected_value().copied(),
-            is_create,
-        )
-    }
-}
+/// A modpack of the list.
+type Pack = Modpack<Arc<LocalModpack>, CloudPack>;
 
 /// What the page shows: the list, or one modpack's mods.
 enum View {
@@ -418,93 +60,31 @@ enum View {
         _events: Subscription,
     },
     /// A Quadrant Share or Quadrant Sync pack, with its download.
-    Shared(Box<details::SharedPack>),
+    Shared(Box<SharedPack>),
 }
 
 pub struct ModpacksPage {
+    list: Entity<ModpackList>,
+    installer: Entity<Installer>,
     view: View,
-    packs: Entity<LocalPacks>,
-    /// The modpacks as the list orders them, made with `rows`.
-    modpacks: Vec<Arc<LocalModpack>>,
-    /// Minecraft release versions, newest first.
-    versions: Loadable<Vec<SharedString>>,
-    ops: Entity<InFlight<Op>>,
-    search: Entity<InputState>,
-    /// Held while the page is shown.
-    watch: Option<Watch>,
-    session: Entity<Session>,
-    /// The signed-in account, when it has Quadrant Sync. Without one, every
-    /// Sync control is hidden rather than disabled.
-    account: Option<AccountInfo>,
-    /// `account`'s Quadrant Sync packs; `Idle` without one.
-    synced: Loadable<cloud::SyncedList>,
-    /// Why the last listing of the Sync packs failed. The packs an earlier one
-    /// found stay in `synced`.
-    sync_failed: Option<SharedString>,
-    /// The modpacks, the Sync packs, the account or the search changed since
-    /// `rows` was made: merging the lists is too slow for every frame.
-    rows_stale: bool,
-    synced_listing: Reload,
-    /// Cards whose Quadrant Sync panel is unfolded, by cloud modpack id.
-    open_panels: Vec<String>,
-    /// How far the running download is, from the host's progress events.
-    install_progress: Option<f64>,
-    /// A sync the cloud refused for being older, waiting for the dialog.
-    sync_conflict: Option<Arc<LocalModpack>>,
-    prism: Entity<prism::PrismMenus>,
-    _search_changed: Subscription,
     /// The view the last change of view left, fading out under the new one
     /// until the crossfade ends, and the crossfade's number.
     leaving: Option<(View, usize)>,
     leaving_done: Task<()>,
+    /// Held while the page is shown.
+    watch: Option<Watch>,
+    /// A sync the cloud refused for being older, waiting for the dialog.
+    sync_conflict: Option<Arc<LocalModpack>>,
     /// The open shared pack's read of the account's own uploads.
     trusting: Task<()>,
-    /// Counts the installs asked for and the views left since, so a question
-    /// whose answer comes too late isn't asked.
-    reviewing: usize,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
     shared_entrance: motion::CardEntrance,
-    shared_frame: Option<(gpui::Pixels, f32)>,
-    _session_changed: Subscription,
-    _packs_changed: Subscription,
-    /// The list view, virtualized: only the cards on screen are drawn.
-    list: HintedList,
-    /// What the list's items are, as of the last frame.
-    rows: Vec<ListRow>,
-}
-
-/// One item of the list view.
-#[derive(Clone, Debug, PartialEq)]
-enum ListRow {
-    Toolbar,
-    /// The search reads as a Quadrant Share code.
-    Banner(String),
-    /// Why the Quadrant Sync packs may be missing or out of date.
-    SyncFailed(SharedString),
-    /// The list's only item while it loads, failed or is empty.
-    Status,
-    /// A card, by its place among the merged rows and its local and cloud
-    /// records' places in `modpacks` and `synced`.
-    Card {
-        index: usize,
-        local: Option<usize>,
-        synced: Option<usize>,
-    },
+    shared_frame: Option<(Pixels, f32)>,
 }
 
 impl ModpacksPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("searchModpacksPlaceholder")));
-        let search_changed = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.rows_stale = true;
-                cx.notify();
-            }
-        });
-        let session = Session::global(cx);
-        let session_changed = cx.observe(&session, |this, _, cx| this.load_synced(cx));
         // A shared pack's cards fill in as their providers answer.
         let catalog = ModCatalog::global(cx);
         cx.observe(&catalog, |this, _, cx| {
@@ -514,216 +94,62 @@ impl ModpacksPage {
             }
         })
         .detach();
-        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| match event {
-            HostEvent::SyncedModpacksChanged { .. } => this.load_synced(cx),
-            HostEvent::ModpackDownloadProgress { modpack, progress } => {
-                // Quadrant Sync may be updating another modpack meanwhile.
-                if this.is_installing(modpack, cx) {
-                    // Only the op's own answer confirms success.
-                    this.install_progress = Some(progress.unfinished().fraction());
-                    cx.notify();
-                }
-            }
-            _ => {}
-        })
-        .detach();
-        // The search field's placeholder follows a language change.
-        cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            this.search.update(cx, |search, cx| {
-                search.set_placeholder(t("searchModpacksPlaceholder"), window, cx)
-            })
-        })
-        .detach();
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, Self::op_ended).detach();
-        let prism = cx.new(prism::PrismMenus::new);
-        let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this, _, cx| {
-            this.rows_stale = true;
-            cx.notify();
-        });
-        let mut page = Self {
+        let installer = cx.new(Installer::new);
+        let list = cx.new(|cx| ModpackList::new(installer.clone(), window, cx));
+        cx.subscribe(&list, |this, _, open: &OpenMods, cx| match open {
+            OpenMods::Local(modpack) => this.open_details(modpack.clone(), cx),
+            OpenMods::Cloud(modpack, link) => {
+                let shared = SharedPack::new((**modpack).clone(), Some(link.clone()));
+                this.show(View::Shared(Box::new(shared)), cx);
+            }
+        })
+        .detach();
+        Self {
+            list,
+            installer,
             view: View::List,
-            packs,
-            modpacks: Vec::new(),
-            versions: Loadable::Idle,
-            ops,
-            search,
-            watch: Some(LocalPacks::watch(cx)),
-            session,
-            account: None,
-            synced: Loadable::Idle,
-            sync_failed: None,
-            rows_stale: true,
-            synced_listing: Reload::default(),
-            open_panels: Vec::new(),
-            install_progress: None,
-            sync_conflict: None,
             leaving: None,
             leaving_done: Task::ready(()),
+            watch: Some(LocalPacks::watch(cx)),
+            sync_conflict: None,
             trusting: Task::ready(()),
-            reviewing: 0,
             shared_entrance: motion::CardEntrance::Rest,
             shared_frame: None,
-            prism,
-            _search_changed: search_changed,
-            _session_changed: session_changed,
-            _packs_changed: packs_changed,
-            list: HintedList::new(CARD_HINT),
-            rows: Vec::new(),
-        };
-        page.load_versions(cx);
-        page.load_synced(cx);
-        page
-    }
-
-    /// Reads the account's Quadrant Sync packs, or forgets them once it is
-    /// signed out.
-    fn load_synced(&mut self, cx: &mut Context<Self>) {
-        let account = match self.session.read(cx).account() {
-            Loadable::Ready(account) => sync_account(account.as_ref()),
-            // The answer to a check comes back here, and until then the
-            // packs stay.
-            Loadable::Idle | Loadable::Loading => return,
-            // Offline, for example, which signs nobody out.
-            Loadable::Failed(_) => self.account.clone(),
-        };
-        self.rows_stale = true;
-        cx.notify();
-        let id = |account: &Option<AccountInfo>| account.as_ref().map(|account| account.id.clone());
-        if id(&account) != id(&self.account) {
-            self.synced = Loadable::Idle;
-            self.sync_failed = None;
-            self.synced_listing = Reload::default();
-            self.open_panels.clear();
-        }
-        self.account = account;
-        if self.account.is_none() {
-            return;
-        }
-        self.synced.reload();
-        let task = Backend::global(cx).run(cx, |host| async move {
-            host.account().get_synced_modpacks(true, None).await
-        });
-        self.synced_listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show_synced(result);
-                if this.synced_listing.landed() {
-                    this.load_synced(cx);
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    fn show_synced(&mut self, result: anyhow::Result<Vec<SyncedModpack>>) {
-        self.rows_stale = true;
-        self.sync_failed = None;
-        match result {
-            Ok(records) => self.synced = Loadable::Ready(cloud::SyncedList::new(records)),
-            Err(error) => {
-                let error = describe(error);
-                self.sync_failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
-                if !matches!(self.synced, Loadable::Ready(_)) {
-                    self.synced = Loadable::Failed(error);
-                }
-            }
         }
     }
 
-    /// Reads the modpacks and their Prism Launcher instances again.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        LocalPacks::changed(cx);
-    }
-
-    /// Lists the Prism Launcher instances and the Sync packs again as the
-    /// page is shown again.
+    /// Reads what no store keeps current again as the page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.watch = Some(LocalPacks::watch(cx));
-        self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        if self.synced_listing.ask() {
-            self.load_synced(cx);
-        }
+        self.list.update(cx, |list, cx| list.revalidate(cx));
     }
 
     /// Once the page is hidden the folders needn't be watched for it, and an
     /// open pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
-        self.reviewing += 1;
+        self.installer
+            .update(cx, |installer, _| installer.drop_questions());
         if let View::Details { view, .. } = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
     }
 
-    fn load_versions(&mut self, cx: &mut Context<Self>) {
-        self.versions = Loadable::Loading;
-        let task = Backend::global(cx).run(cx, |_| async move {
-            let versions = get_versions().await?;
-            Ok(versions
-                .into_iter()
-                .map(|version| SharedString::from(version.version))
-                .collect::<Vec<_>>())
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.versions = Loadable::from_result(result);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn is_installing(&self, name: &str, cx: &App) -> bool {
-        self.ops
-            .read(cx)
-            .any(|op| matches!(op, Op::Install { modpack, .. } if modpack.name == name))
-    }
-
     /// Does what only the page can once an op ended, which has said so itself.
     fn op_ended(&mut self, _: Entity<InFlight<Op>>, ended: &Ended<Op>, cx: &mut Context<Self>) {
-        if matches!(ended.op, Op::Install { .. }) {
-            self.install_progress = None;
-        }
         match (&ended.op, &ended.result) {
             (_, Ok(Outcome::Shared { modpack, code })) => {
-                let shared = details::SharedPack::from_share((**modpack).clone(), code.clone());
+                let shared = SharedPack::from_share((**modpack).clone(), code.clone());
                 self.show(View::Shared(Box::new(shared)), cx);
             }
             (Op::Sync { modpack, .. }, Ok(Outcome::OlderThanCloud)) => {
                 self.sync_conflict = Some(modpack.clone());
+                cx.notify();
             }
             _ => {}
         }
-        self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        self.load_synced(cx);
-        cx.notify();
-    }
-
-    /// Asks before `op`, which can't be undone, as the desktop app does.
-    fn confirm_run(
-        &mut self,
-        op: Op,
-        title: SharedString,
-        message: SharedString,
-        confirm_label: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.ops.read(cx).waits(&op) {
-            return;
-        }
-        Ask::destructive(title, confirm_label).open(
-            dialog::text(message),
-            move |_, cx| {
-                InFlight::start(op, cx);
-            },
-            window,
-            cx,
-        );
     }
 
     /// Looks a share code up and shows its pack, as a Quadrant Share link
@@ -732,212 +158,10 @@ impl ModpacksPage {
         InFlight::start(Op::ResolveShare(code), cx);
     }
 
-    fn clear(&mut self, cx: &mut Context<Self>) {
-        let newest = match &self.versions {
-            Loadable::Ready(versions) => versions.first().cloned(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        };
-        // As in the desktop app, without a version list there is nothing
-        // to clear with, and nothing is said.
-        if let Some(version) = newest {
-            InFlight::start(Op::Clear(version.to_string()), cx);
-        }
-    }
-
-    fn open_folder(&mut self, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move {
-            let folder = host.get_modpacks_folder()?;
-            std::fs::create_dir_all(&folder)?;
-            Ok(folder)
-        });
-        cx.spawn(async move |_, cx| {
-            if let Ok(folder) = task.await {
-                cx.update(|cx| cx.open_with_system(&folder));
-            }
-        })
-        .detach();
-    }
-
-    pub fn open_create_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_form(None, window, cx);
-    }
-
-    /// The desktop app's `ModpackEditDialog` on an existing modpack.
-    pub fn open_update_dialog(
-        &mut self,
-        modpack: Arc<LocalModpack>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_form(Some(modpack), window, cx);
-    }
-
-    /// Creates a modpack, or updates `editing` when there is one.
-    fn open_form(
-        &mut self,
-        editing: Option<Arc<LocalModpack>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let version = match &self.versions {
-            Loadable::Ready(versions) => {
-                let selected = editing
-                    .as_ref()
-                    .and_then(|modpack| versions.iter().position(|each| *each == modpack.version))
-                    .unwrap_or_default();
-                let versions = SearchableVec::new(versions.clone());
-                VersionField::Pick(cx.new(|cx| {
-                    SelectState::new(
-                        versions,
-                        Some(IndexPath::default().row(selected)),
-                        window,
-                        cx,
-                    )
-                    .searchable(true)
-                }))
-            }
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => {
-                let typed = editing.as_ref().map(|modpack| modpack.version.clone());
-                VersionField::Type(cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder("1.21.1")
-                        .default_value(typed.unwrap_or_default())
-                }))
-            }
-        };
-        let loader = editing
-            .as_ref()
-            .and_then(|modpack| {
-                ModLoader::KNOWN
-                    .iter()
-                    .position(|each| *each == modpack.mod_loader)
-            })
-            .map(|row| IndexPath::default().row(row));
-        let name = editing.as_ref().map(|modpack| modpack.name.clone());
-        let name_input =
-            cx.new(|cx| InputState::new(window, cx).default_value(name.unwrap_or_default()));
-        // Strip characters invalid in folder names as the user types.
-        let sanitize_sub = Rc::new(cx.subscribe_in(
-            &name_input,
-            window,
-            |_, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let raw = input.read(cx).value();
-                    let clean = strip_refused_characters(&raw);
-                    if clean != raw.as_str() {
-                        input.update(cx, |state, cx| state.set_value(clean, window, cx));
-                    }
-                }
-            },
-        ));
-        let form = ModpackForm {
-            name: name_input,
-            version,
-            loader: cx.new(|cx| {
-                let loaders =
-                    ModLoader::KNOWN.map(|loader| Choice::new(loader.to_string(), loader));
-                SelectState::new(loaders.to_vec(), loader, window, cx)
-            }),
-        };
-        let original = editing.map(|modpack| modpack.name.clone());
-        let is_create = original.is_none();
-        let (title, name_label) = if is_create {
-            (t("createModpack"), t("name"))
-        } else {
-            (t("update"), t("chooseModpack"))
-        };
-        let body = {
-            let form = form.clone();
-            move |_: &mut Window, cx: &mut App| {
-                let _keep_sanitize = &sanitize_sub;
-                let version_field = match &form.version {
-                    VersionField::Pick(select) => {
-                        pill(Select::new(select).appearance(false)).into_any_element()
-                    }
-                    VersionField::Type(input) => {
-                        pill(Input::new(input).appearance(false)).into_any_element()
-                    }
-                };
-                v_flex()
-                    .gap_4()
-                    .when(!is_create, |this| this.child(t("updateModpackDetails")))
-                    .child(field(t("chooseVersion"), version_field))
-                    .child(field(
-                        t("choosePreferredAPI"),
-                        pill(Select::new(&form.loader).placeholder("-").appearance(false)),
-                    ))
-                    .child(field(
-                        name_label.clone(),
-                        pill(Input::new(&form.name).appearance(false)),
-                    ))
-                    .when_some(form.submit(is_create, cx).err(), |this, key| {
-                        this.child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::palette().text_muted)
-                                .child(t(key)),
-                        )
-                    })
-            }
-        };
-        let ready = {
-            let (form, ops) = (form.clone(), self.ops.clone());
-            move |cx: &App| {
-                if ops.read(cx).any(Op::saves) {
-                    Ready::Working
-                } else if form.submit(is_create, cx).is_err() {
-                    Ready::No
-                } else {
-                    Ready::Yes
-                }
-            }
-        };
-        let save = move |dialog, window: &mut Window, cx: &mut App| {
-            let Ok(new) = form.submit(is_create, cx) else {
-                return;
-            };
-            let op = match &original {
-                Some(from) => Op::Update {
-                    from: from.clone(),
-                    to: new,
-                },
-                None => Op::Create(new),
-            };
-            let handle = window.window_handle();
-            let saved = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-                if result.is_ok() {
-                    let _ =
-                        handle.update(cx, |_, window, cx| window.close_dialog_by_id(dialog, cx));
-                }
-            };
-            InFlight::start_then(op, saved, cx);
-        };
-        Ask::new(title.clone(), title).open_form(body, ready, save, window, cx);
-    }
-
-    /// Asks where to save the export, then exports there.
-    fn export(&mut self, name: String, cx: &mut Context<Self>) {
-        let folder = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
-        let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{name}.quadrantExport.zip")));
-        cx.spawn(
-            async move |_, cx| match super::dialog_choice(chosen.await) {
-                Ok(Some(to)) => {
-                    cx.update(|cx| InFlight::start(Op::Export { name, to }, cx));
-                }
-                Ok(None) => {}
-                Err(error) => cx.update(|cx| {
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
-                }),
-            },
-        )
-        .detach();
-    }
-
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
-        self.reviewing += 1;
+        self.installer
+            .update(cx, |installer, _| installer.drop_questions());
         if let View::Shared(shared) = &mut view {
             let keys = shared.keys().to_vec();
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
@@ -1002,7 +226,9 @@ impl ModpacksPage {
     /// modpack search on the list).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.view {
-            View::List => self.search.update(cx, |input, cx| input.focus(window, cx)),
+            View::List => self
+                .list
+                .update(cx, |list, cx| list.focus_search(window, cx)),
             View::Details { view, .. } => {
                 view.update(cx, |view, cx| view.focus_search(window, cx));
             }
@@ -1022,407 +248,40 @@ impl ModpacksPage {
         );
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .flex_wrap()
-            .mx_8()
-            .my_4()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .flex_basis(gpui::rems(12.))
-                    .min_w_0()
-                    .child(pill(Input::new(&self.search).appearance(false)).px_4()),
-            )
-            .child(
-                widgets::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
-                    .icon(gpui_component::Icon::new(MdIcon::Add).size_5())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_create_dialog(window, cx)),
-                    ),
-            )
-            .child(opener(
-                widgets::round_button("clear", Tone::Control, MdIcon::Clear, Round::Toolbar, cx)
-                    .accessibility_label(t("clear"))
-                    .tooltip(t("clear")),
-                |op| matches!(op, Op::Clear(_)),
-                |this: &mut Self, _, cx| this.clear(cx),
-                cx,
-            ))
-            .child(
-                widgets::round_button(
-                    "open-folder",
-                    Tone::Control,
-                    MdIcon::Folder,
-                    Round::Toolbar,
-                    cx,
-                )
-                .accessibility_label(t("openModpacksFolder"))
-                .tooltip(t("openModpacksFolder"))
-                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
-            )
-            .child(
-                widgets::round_button(
-                    "refresh",
-                    Tone::Control,
-                    MdIcon::Refresh,
-                    Round::Toolbar,
-                    cx,
-                )
-                .accessibility_label(t("reload"))
-                .tooltip(t("reload"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.refresh(cx);
-                    this.load_synced(cx);
-                })),
-            )
-    }
-
-    fn render_card(
-        &self,
-        index: usize,
-        modpack: &Arc<LocalModpack>,
-        synced: Option<(&SyncedModpack, &cloud::CloudManifest)>,
-        account: Option<&AccountInfo>,
+    /// The desktop app's question when the cloud copy is newer than this one.
+    pub fn confirm_sync_anyway(
+        &mut self,
+        modpack: Arc<LocalModpack>,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let name = SharedString::from(modpack.name.clone());
-        let broken = !changeable(modpack);
-        let share = widgets::pill_button(
-            ("share", index),
-            Tone::Primary,
-            t("share"),
-            Some(MdIcon::Share),
+    ) {
+        let text = t_with("cloudSyncNewerQuestionText", &[("name", &modpack.name)]);
+        Ask::new(t("cloudSyncNewerQuestion"), t("syncAnyway")).open(
+            dialog::text(text),
+            move |_, cx| {
+                let op = Op::Sync {
+                    modpack,
+                    overwrite: true,
+                };
+                InFlight::start(op, cx);
+            },
+            window,
             cx,
-        )
-        .disabled(broken);
-        let share = op_button(share, Op::Share(modpack.name.clone()), ops::start, cx);
-        let sync = account.is_some().then(|| {
-            let button = widgets::pill_button(
-                ("sync", index),
-                Tone::Positive,
-                t("sync"),
-                Some(MdIcon::Sync),
-                cx,
-            )
-            .disabled(broken);
-            let op = Op::Sync {
-                modpack: modpack.clone(),
-                overwrite: false,
-            };
-            op_button(button, op, ops::start, cx)
-        });
-        let mut line = metadata_line(modpack);
-        if let Some((synced, _)) = synced {
-            line.push_str(" | ");
-            line.push_str(&t_with(
-                "cloudSyncDate",
-                &[("date", &sync_date(synced.synced_at()))],
-            ));
-        }
-        let panel = synced.zip(account).map(|((synced, pack), account)| {
-            self.render_sync_panel(synced, pack, Some(&modpack.name), account, cx)
-                .into_any_element()
-        });
-        let apply = if modpack.is_applied {
-            widgets::pill_button(
-                ("apply", index),
-                Tone::Done,
-                t("applied"),
-                Some(MdIcon::Check),
-                cx,
-            )
-        } else {
-            let button = widgets::pill_button(
-                ("apply", index),
-                Tone::Positive,
-                t("apply"),
-                Some(MdIcon::Check),
-                cx,
-            );
-            op_button(button, Op::Apply(modpack.name.clone()), ops::start, cx)
-        };
-        let delete = {
-            let button = widgets::pill_button(
-                ("delete", index),
-                Tone::Destructive,
-                t("delete"),
-                Some(MdIcon::Delete),
-                cx,
-            )
-            .debug_selector(move || format!("delete-{index}"));
-            let title = t_with("confirmDeleteModpack", &[("name", &name)]);
-            op_button(
-                button,
-                Op::Delete(modpack.name.clone()),
-                move |this: &mut Self, op, window, cx| {
-                    let text = t("confirmDeleteModpackText");
-                    this.confirm_run(op, title.clone(), text, t("delete"), window, cx)
-                },
-                cx,
-            )
-        };
-        let update = {
-            let button = widgets::pill_button(
-                ("update", index),
-                Tone::Primary,
-                t("update"),
-                Some(MdIcon::Edit),
-                cx,
-            )
-            .disabled(broken);
-            let modpack = modpack.clone();
-            opener(
-                button,
-                |op| matches!(op, Op::Update { from, .. } if name == *from),
-                move |this: &mut Self, window, cx| {
-                    this.open_update_dialog(modpack.clone(), window, cx)
-                },
-                cx,
-            )
-        };
-        let export = {
-            let button = widgets::pill_button(
-                ("export", index),
-                Tone::Neutral,
-                t("export"),
-                Some(MdIcon::Archive),
-                cx,
-            );
-            let modpack = name.clone();
-            opener(
-                button,
-                |op| matches!(op, Op::Export { name: running, .. } if name == *running),
-                move |this: &mut Self, _, cx| this.export(modpack.to_string(), cx),
-                cx,
-            )
-        };
-        let details = {
-            let modpack = modpack.clone();
-            widgets::pill_button(
-                ("details", index),
-                Tone::Neutral,
-                t("details"),
-                Some(MdIcon::Info),
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.open_details(modpack.clone(), cx)))
-        };
-        v_flex()
-            .mx_5()
-            .p_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().page)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_2xl()
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child(name),
-                    )
-                    .child(widgets::badge(
-                        t("badgeLocal"),
-                        Some(MdIcon::Computer),
-                        theme::palette().control,
-                        theme::palette().text_badge,
-                    ))
-                    .when(synced.is_some(), |this| {
-                        this.child(widgets::synced_badge(t("badgeSynced")))
-                    }),
-            )
-            .child(div().text_color(theme::palette().text_muted).child(line))
-            .children(unreadable_notice(modpack).map(|notice| div().my_2().child(notice)))
-            .children(synced.and_then(|(_, pack)| cloud::unreadable_notice(pack)))
-            .children(self.prism.read(cx).applied_line(&modpack.name))
-            .child(
-                h_flex()
-                    .my_2()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(apply)
-                    .when(!broken, |this| {
-                        this.children(prism::PrismMenus::menu(&self.prism, &modpack.name, cx))
-                    })
-                    .child(share)
-                    .children(sync)
-                    .child(update)
-                    .child(export)
-                    .child(delete)
-                    .child(details),
-            )
-            .children(panel)
+        );
     }
 
-    /// The list view's items: the toolbar, the share banner, a failed Sync
-    /// listing, then the cards, or the one status item in their place.
-    fn list_rows(&self, cx: &App) -> Vec<ListRow> {
-        let query = self.search.read(cx).value();
-        let mut rows = vec![ListRow::Toolbar];
-        rows.extend(parse_share_code(&query).map(ListRow::Banner));
-        rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
-        if let Loadable::Ready(_) = self.packs.read(cx).packs() {
-            let synced = self.synced_slice();
-            let locals = self.modpacks.iter().map(Arc::as_ref);
-            let cards = pair_modpacks(locals.clone(), synced)
-                .into_iter()
-                .filter(|row| row.matches(&query))
-                .enumerate()
-                .map(|(index, row)| ListRow::Card {
-                    index,
-                    local: row.local.and_then(|local| place_of(local, locals.clone())),
-                    synced: row.synced.and_then(|cloud| place_of(cloud, synced)),
-                });
-            rows.extend(cards);
-        }
-        if !matches!(rows.last(), Some(ListRow::Card { .. })) {
-            rows.push(ListRow::Status);
-        }
-        rows
-    }
-
-    fn synced_slice(&self) -> &[SyncedModpack] {
-        match &self.synced {
-            Loadable::Ready(synced) => synced.records.as_slice(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
+    fn render_view(&self, view: &View, leaving: bool, cx: &mut Context<Self>) -> AnyElement {
+        match view {
+            View::List => self.list.clone().into_any_element(),
+            View::Details { view, .. } => view.clone().into_any_element(),
+            View::Shared(shared) => self.render_shared(shared, leaving, cx),
         }
     }
-
-    /// Points the list at this frame's items, keeping the scroll position,
-    /// and hints them again when gpui dropped their heights.
-    fn sync_list(&mut self, cx: &App) {
-        if !self.rows_stale && !self.list.stale() {
-            return;
-        }
-        let rows = if std::mem::take(&mut self.rows_stale) {
-            self.modpacks = self.packs.read(cx).listed().cloned().collect();
-            self.modpacks.sort_by(|a, b| listing_order(a, b));
-            self.list_rows(cx)
-        } else {
-            self.rows.clone()
-        };
-        self.list.show(&mut self.rows, rows);
-    }
-
-    fn render_row(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.rows.get(ix).cloned() else {
-            return div().into_any_element();
-        };
-        let first = ix > 0 && !matches!(self.rows[ix - 1], ListRow::Card { .. });
-        let last = ix + 1 == self.rows.len();
-        let panel = |content: AnyElement| {
-            div()
-                .when(first, |this| this.pt_4())
-                .when(last, |this| this.pb_4())
-                .child(
-                    div()
-                        .mx_6()
-                        .bg(theme::palette().surface)
-                        .when(first, |this| this.rounded_t(theme::radius_card()))
-                        .when(last, |this| this.rounded_b(theme::radius_card()))
-                        .child(content),
-                )
-                .into_any_element()
-        };
-        match row {
-            ListRow::Toolbar => div().child(self.render_toolbar(cx)).into_any_element(),
-            ListRow::Banner(code) => div()
-                .child(self.render_share_banner(code, cx))
-                .into_any_element(),
-            ListRow::SyncFailed(error) => div()
-                .mx_8()
-                .debug_selector(|| "sync-failed".into())
-                .child(widgets::warning_box(error))
-                .into_any_element(),
-            ListRow::Status => panel(self.render_status(cx)),
-            ListRow::Card {
-                index,
-                local,
-                synced,
-            } => {
-                let account = self.account.as_ref();
-                let synced = match (&self.synced, synced) {
-                    (Loadable::Ready(list), Some(place)) => Some(list.get(place)),
-                    _ => None,
-                };
-                let card = match (local, synced, account) {
-                    (Some(local), synced, account) => self
-                        .render_card(index, &self.modpacks[local], synced, account, cx)
-                        .into_any_element(),
-                    (None, Some((synced, pack)), Some(account)) => self
-                        .render_cloud_card(index, synced, pack, account, cx)
-                        .into_any_element(),
-                    (None, _, _) => div().into_any_element(),
-                };
-                panel(
-                    div()
-                        .pt_5()
-                        .when(last, |this| this.pb_5())
-                        .child(card)
-                        .into_any_element(),
-                )
-            }
-        }
-    }
-
-    /// The list's one item while it loads, failed or found nothing.
-    fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.packs.read(cx).packs() {
-            Loadable::Idle | Loadable::Loading => {
-                status_row(widgets::circular_progress("progress").into_any_element())
-            }
-            Loadable::Failed(error) => status_row(
-                v_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(error.clone())
-                    .child(
-                        widgets::pill_button(
-                            "retry",
-                            Tone::Neutral,
-                            "Try again",
-                            Some(MdIcon::Refresh),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                    )
-                    .into_any_element(),
-            ),
-            Loadable::Ready(_) => status_row("No modpacks here yet.".into_any_element()),
-        }
-    }
-}
-
-/// Where `item` itself, not one like it, is among `items`.
-fn place_of<'a, T: 'a>(item: &T, items: impl IntoIterator<Item = &'a T>) -> Option<usize> {
-    let mut items = items.into_iter();
-    items.position(|each| std::ptr::eq(each, item))
-}
-
-fn status_row(content: gpui::AnyElement) -> gpui::AnyElement {
-    h_flex()
-        .p_8()
-        .justify_center()
-        .text_color(theme::palette().text_muted)
-        .child(content)
-        .into_any_element()
 }
 
 /// The desktop app's `.input`: an `h-10` slate-700 pill.
-fn pill<E: gpui::Styled>(control: E) -> E {
+fn pill<E: Styled>(control: E) -> E {
     control.h_10().rounded_full().bg(theme::palette().control)
-}
-
-fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
-    v_flex()
-        .gap_2()
-        .child(div().font_weight(FontWeight::BOLD).child(label))
-        .child(control)
 }
 
 impl Render for ModpacksPage {
@@ -1437,7 +296,6 @@ impl Render for ModpacksPage {
                 page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
             });
         }
-        self.sync_list(cx);
         if let View::Shared(shared) = &mut self.view {
             shared.prepare(false, window, cx);
         }
@@ -1473,267 +331,5 @@ impl Render for ModpacksPage {
                     ),
             )
             .into_any_element()
-    }
-}
-
-impl ModpacksPage {
-    fn render_view(&self, view: &View, leaving: bool, cx: &mut Context<Self>) -> AnyElement {
-        match view {
-            View::List => div()
-                .size_full()
-                .relative()
-                .child(
-                    list(
-                        self.list.state.clone(),
-                        cx.processor(|this, ix, window, cx| this.render_row(ix, window, cx)),
-                    )
-                    .size_full(),
-                )
-                .child(self.list.probe(cx.entity_id()))
-                .vertical_scrollbar(&self.list.state)
-                .into_any_element(),
-            View::Details { view, .. } => view.clone().into_any_element(),
-            View::Shared(shared) => self.render_shared(shared, leaving, cx),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ops::Op as _;
-    use quadrant_core::{events::Progress, models::InstalledMod};
-    use quadrant_host::QuadrantHostOptions;
-
-    fn modpack(name: &str, applied: bool, last_synced: i64) -> LocalModpack {
-        LocalModpack {
-            name: name.into(),
-            version: "1.21.1".into(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied: applied,
-            last_synced,
-            modpack_id: None,
-            manifest_error: None,
-        }
-    }
-
-    #[test]
-    fn ops_wait_only_for_ops_on_the_same_thing() {
-        let export = |name: &str| Op::Export {
-            name: name.into(),
-            to: PathBuf::new(),
-        };
-        assert!(!export("Alpha").waits_for(&Op::Delete("Beta".into())));
-        assert!(export("Alpha").waits_for(&Op::Delete("Alpha".into())));
-        // Applying swaps the mods folder, whichever pack it applies.
-        assert!(Op::Apply("Alpha".into()).waits_for(&Op::Apply("Beta".into())));
-        assert!(Op::Clear("1.21.1".into()).waits_for(&Op::Apply("Beta".into())));
-        assert!(!Op::Apply("Alpha".into()).waits_for(&export("Beta")));
-    }
-
-    #[test]
-    fn a_button_shows_only_the_op_it_starts() {
-        let kick = |username: &str| Op::Kick {
-            modpack_id: "one".into(),
-            username: username.into(),
-        };
-        let apply = |name: &str| Op::Apply(name.into());
-        assert!(kick("sam").same(&kick("sam")));
-        assert!(!kick("sam").same(&kick("bob")), "it waits, but isn't it");
-        assert!(kick("sam").waits_for(&kick("bob")));
-        assert!(apply("Alpha").same(&apply("Alpha")));
-        assert!(!apply("Alpha").same(&apply("Beta")));
-        assert!(!Op::Delete("Alpha".into()).same(&apply("Alpha")));
-    }
-
-    #[gpui::test]
-    fn only_the_installed_modpacks_download_moves_its_progress(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);
-        page.update(&mut cx, |page, cx| {
-            let install = Op::Install {
-                modpack: Box::new(modpack("Alpha", false, 0).into()),
-                link: None,
-            };
-            page.ops.update(cx, |ops, cx| ops.preview([install], cx));
-        });
-        let mut shown_after = |modpack: &str, progress| {
-            let modpack = modpack.to_string();
-            let event = HostEvent::ModpackDownloadProgress { modpack, progress };
-            crate::events::report(event, &mut cx);
-            page.read_with(&cx, |page, _| page.install_progress)
-        };
-
-        assert_eq!(shown_after("Alpha", Progress::new(0.25)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::new(0.75)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::DONE), Some(0.25));
-        assert_eq!(shown_after("Alpha", Progress::DONE), Some(0.99));
-    }
-
-    #[test]
-    fn sync_needs_an_account_with_a_sync_limit() {
-        let account = |limit| AccountInfo {
-            id: "id".into(),
-            name: "Alex".into(),
-            email: "alex@example.com".into(),
-            quadrant_sync_limit: limit,
-            quadrant_share_limit: 50,
-            login: "alex".into(),
-            notifications: Vec::new(),
-            can_upload_mods: false,
-        };
-        assert!(sync_account(None).is_none());
-        assert!(sync_account(Some(&account(0))).is_none());
-        assert!(sync_account(Some(&account(10))).is_some());
-    }
-
-    #[test]
-    fn metadata_line_counts_mods_and_hides_unsynced_dates() {
-        let mut pack = modpack("Alpha Pack", false, 0);
-        pack.mods.push(InstalledMod::minimal(
-            "id".into(),
-            quadrant_core::models::ModSource::Modrinth,
-            "https://cdn.modrinth.com/x.jar".into(),
-        ));
-        assert_eq!(metadata_line(&pack), "1.21.1 | Fabric | 1 Mod(s)");
-        pack.last_synced = 1_700_000_000_000;
-        assert!(metadata_line(&pack).contains("| Local version: "));
-    }
-
-    #[test]
-    fn create_form_validates_and_sanitizes_fields() {
-        let pack = NewModpack::parse("  Pack:<> ", " 1.21.1 ", Some(ModLoader::Quilt), true);
-        assert_eq!(
-            pack,
-            Ok(NewModpack {
-                name: "Pack".into(),
-                version: "1.21.1".into(),
-                loader: ModLoader::Quilt,
-            })
-        );
-        assert_eq!(pack.unwrap().summary(), "Pack | 1.21.1 | Quilt");
-        assert_eq!(
-            NewModpack::parse(" ", "1.21.1", Some(ModLoader::Quilt), true),
-            Err("modpackNameRequired")
-        );
-        assert_eq!(
-            NewModpack::parse("Pack", "", Some(ModLoader::Quilt), true),
-            Err("modpackVersionRequired")
-        );
-        assert_eq!(
-            NewModpack::parse("Pack", "1.21.1", None, true),
-            Err("modpackLoaderRequired")
-        );
-        // Existing modpacks may predate a loader choice and stay editable.
-        assert_eq!(
-            NewModpack::parse("Pack", "1.21.1", None, false),
-            Ok(NewModpack {
-                name: "Pack".into(),
-                version: "1.21.1".into(),
-                loader: ModLoader::Unknown,
-            })
-        );
-    }
-
-    #[test]
-    fn snackbars_say_what_the_desktop_app_says() {
-        let pack = NewModpack::parse("Pack", "1.21.1", Some(ModLoader::Fabric), true).unwrap();
-        assert_eq!(
-            Op::Create(pack.clone()).done_text(),
-            Some((SnackbarKind::Saved, "Pack | 1.21.1 | Fabric".into()))
-        );
-        assert_eq!(
-            Op::Delete("Pack".into()).done_text(),
-            Some((SnackbarKind::Deleted, SharedString::default()))
-        );
-        assert_eq!(Op::Clear("1.21.1".into()).done_text(), None);
-    }
-
-    /// Runs each op against a throwaway Minecraft folder through the same host
-    /// calls the page makes, and checks the folder afterwards. Set
-    /// `QUADRANT_GPUI_KEEP_OPS_DIR` to an empty folder to keep the result for
-    /// inspection.
-    #[test]
-    fn ops_change_the_modpacks_folder() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = std::env::var_os("QUADRANT_GPUI_KEEP_OPS_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| temp.path().to_path_buf());
-        let mc = root.join("mc");
-        let mut options = QuadrantHostOptions::new(root.join("data"), "", "", "");
-        options.mc_folder = Some(mc.clone());
-        let host = QuadrantHost::new(options).unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let run = |op: Op| runtime.block_on(op.perform(host.clone()));
-        let names = || -> Vec<String> {
-            let mut names: Vec<_> = runtime
-                .block_on(host.get_modpacks(false))
-                .unwrap()
-                .into_iter()
-                .map(|modpack| {
-                    format!(
-                        "{}{}",
-                        modpack.name,
-                        if modpack.is_applied { "*" } else { "" }
-                    )
-                })
-                .collect();
-            names.sort();
-            names
-        };
-
-        run(Op::Create(NewModpack {
-            name: "Alpha".into(),
-            version: "1.21.1".into(),
-            loader: ModLoader::Fabric,
-        }))
-        .unwrap();
-        let manifest = std::fs::read_to_string(mc.join("modpacks/Alpha/modConfigV2.json")).unwrap();
-        assert!(manifest.contains("\"modLoader\": \"Fabric\""), "{manifest}");
-        assert!(
-            run(Op::Create(NewModpack {
-                name: "Alpha".into(),
-                version: "1.20.1".into(),
-                loader: ModLoader::Forge,
-            }))
-            .is_err()
-        );
-
-        run(Op::Apply("Alpha".into())).unwrap();
-        assert_eq!(names(), ["Alpha*"]);
-        assert_eq!(
-            std::fs::read_link(mc.join("mods")).unwrap(),
-            mc.join("modpacks").join("Alpha")
-        );
-
-        run(Op::Clear("1.21.1".into())).unwrap();
-        assert_eq!(names(), ["Alpha", "free*"]);
-
-        run(Op::Update {
-            from: "Alpha".into(),
-            to: NewModpack {
-                name: "Beta".into(),
-                version: "1.20.1".into(),
-                loader: ModLoader::Forge,
-            },
-        })
-        .unwrap();
-        assert_eq!(names(), ["Beta", "free*"]);
-        let manifest = std::fs::read_to_string(mc.join("modpacks/Beta/modConfigV2.json")).unwrap();
-        assert!(manifest.contains("\"modLoader\": \"Forge\""), "{manifest}");
-
-        let archive = root.join("Beta.quadrantExport.zip");
-        run(Op::Export {
-            name: "Beta".into(),
-            to: archive.clone(),
-        })
-        .unwrap();
-        assert!(std::fs::metadata(&archive).unwrap().len() > 0);
-
-        run(Op::Delete("Beta".into())).unwrap();
-        assert_eq!(names(), ["free*"]);
-        assert!(!mc.join("modpacks/Beta").exists());
     }
 }

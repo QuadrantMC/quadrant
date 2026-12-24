@@ -1,5 +1,7 @@
 //! Synced modpack and collaboration APIs.
 
+use std::{borrow::Borrow, cmp::Reverse};
+
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use reqwest::Method;
@@ -77,6 +79,11 @@ impl SyncedModpack {
         }
     }
 
+    /// Whether a search of the list for `query` finds the pack.
+    pub fn matches(&self, query: &str) -> bool {
+        pack_matches(query, &self.name, &self.minecraft_version, self.mod_loader)
+    }
+
     /// The manifest this record describes, for a pack named `name` on disk.
     ///
     /// Any member can write the mod list, and a newer Quadrant may put entries
@@ -97,27 +104,27 @@ impl SyncedModpack {
     }
 }
 
-/// One row of a list of modpacks: a local one, a cloud one, or both when one
-/// is a copy of the other.
-#[derive(Debug, Clone, Copy)]
-pub struct ModpackRow<'a> {
-    pub local: Option<&'a LocalModpack>,
-    pub synced: Option<&'a SyncedModpack>,
+/// A modpack wherever it is: on this computer, in Quadrant Sync, or in both
+/// when one is a copy of the other. [`pair_modpacks`] tells which. `L` and `C`
+/// are what the caller keeps its local and its cloud modpacks in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Modpack<L, C> {
+    Local(L),
+    Cloud(C),
+    Both(L, C),
 }
 
-impl ModpackRow<'_> {
-    /// Whether a search of the list for `query` finds the row, by its local
-    /// or its cloud name.
+impl<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>> Modpack<L, C> {
+    /// Whether a search of the list for `query` finds the modpack, by its
+    /// local or its cloud name.
     pub fn matches(&self, query: &str) -> bool {
-        self.local.is_some_and(|local| local.matches(query))
-            || self.synced.is_some_and(|synced| {
-                pack_matches(
-                    query,
-                    &synced.name,
-                    &synced.minecraft_version,
-                    synced.mod_loader,
-                )
-            })
+        match self {
+            Self::Local(local) => local.borrow().matches(query),
+            Self::Cloud(cloud) => cloud.borrow().matches(query),
+            Self::Both(local, cloud) => {
+                local.borrow().matches(query) || cloud.borrow().matches(query)
+            }
+        }
     }
 }
 
@@ -125,44 +132,41 @@ impl ModpackRow<'_> {
 /// records, or by name for one that records none, unless another local one is
 /// linked to that cloud copy. The cloud copies without a local one follow,
 /// the most recently synced first.
-pub fn pair_modpacks<'a>(
-    locals: impl IntoIterator<Item = &'a LocalModpack>,
-    synced: &'a [SyncedModpack],
-) -> Vec<ModpackRow<'a>> {
-    let locals: Vec<_> = locals.into_iter().collect();
+pub fn pair_modpacks<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>>(
+    locals: impl IntoIterator<Item = L>,
+    cloud: impl IntoIterator<Item = C>,
+) -> Vec<Modpack<L, C>> {
+    let locals: Vec<L> = locals.into_iter().collect();
+    let mut cloud: Vec<C> = cloud.into_iter().collect();
     let linked: Vec<_> = locals
         .iter()
-        .filter_map(|local| local.modpack_id.as_deref())
+        .filter_map(|local| local.borrow().modpack_id.as_deref())
         .collect();
-    let mut taken: Vec<&str> = Vec::new();
-    let mut rows: Vec<_> = locals
-        .into_iter()
+    let copies: Vec<_> = locals
+        .iter()
         .map(|local| {
-            let copy = synced.iter().find(|synced| {
-                let id = synced.modpack_id.as_str();
-                !taken.contains(&id)
-                    && match &local.modpack_id {
-                        Some(linked) => linked == id,
-                        None => local.name == synced.name && !linked.contains(&id),
-                    }
+            let local = local.borrow();
+            let copy = cloud.iter().position(|cloud| {
+                let cloud = cloud.borrow();
+                let id = cloud.modpack_id.as_str();
+                match &local.modpack_id {
+                    Some(linked) => linked == id,
+                    None => local.name == cloud.name && !linked.contains(&id),
+                }
             });
-            taken.extend(copy.map(|synced| synced.modpack_id.as_str()));
-            ModpackRow {
-                local: Some(local),
-                synced: copy,
-            }
+            copy.map(|copy| cloud.remove(copy))
         })
         .collect();
-    let mut cloud_only: Vec<_> = synced
-        .iter()
-        .filter(|synced| !taken.contains(&synced.modpack_id.as_str()))
-        .collect();
-    cloud_only.sort_by_key(|synced| std::cmp::Reverse(synced.synced_at()));
-    rows.extend(cloud_only.into_iter().map(|synced| ModpackRow {
-        local: None,
-        synced: Some(synced),
-    }));
-    rows
+    cloud.sort_by_key(|cloud| Reverse(cloud.borrow().synced_at()));
+    locals
+        .into_iter()
+        .zip(copies)
+        .map(|(local, copy)| match copy {
+            Some(cloud) => Modpack::Both(local, cloud),
+            None => Modpack::Local(local),
+        })
+        .chain(cloud.into_iter().map(Modpack::Cloud))
+        .collect()
 }
 
 /// What the backend recorded for a submitted modpack.
@@ -667,13 +671,13 @@ mod tests {
         }
     }
 
-    fn describe(rows: &[ModpackRow]) -> Vec<String> {
-        rows.iter()
-            .map(|row| match (row.local, row.synced) {
-                (Some(local), Some(synced)) => format!("{}+{}", local.name, synced.modpack_id),
-                (Some(local), None) => local.name.clone(),
-                (None, Some(synced)) => format!("cloud:{}", synced.modpack_id),
-                (None, None) => unreachable!(),
+    fn paired(locals: &[LocalModpack], synced: &[SyncedModpack]) -> Vec<String> {
+        pair_modpacks(locals, synced)
+            .into_iter()
+            .map(|pack| match pack {
+                Modpack::Local(local) => local.name.clone(),
+                Modpack::Cloud(cloud) => format!("cloud:{}", cloud.modpack_id),
+                Modpack::Both(local, cloud) => format!("{}+{}", local.name, cloud.modpack_id),
             })
             .collect()
     }
@@ -692,7 +696,7 @@ mod tests {
             cloud("New", "new", 1_700_000_050),
         ];
         assert_eq!(
-            describe(&pair_modpacks(&locals, &synced)),
+            paired(&locals, &synced),
             ["Two+two", "Renamed+one", "Lonely", "cloud:new", "cloud:old"]
         );
     }
@@ -701,7 +705,7 @@ mod tests {
     fn a_name_never_pairs_what_an_id_already_pairs() {
         let elsewhere = [local("Pack", Some("id-9"))];
         assert_eq!(
-            describe(&pair_modpacks(&elsewhere, &[cloud("Pack", "id-1", 1)])),
+            paired(&elsewhere, &[cloud("Pack", "id-1", 1)]),
             ["Pack", "cloud:id-1"]
         );
 
@@ -712,20 +716,21 @@ mod tests {
             cloud("Pack", "id-3", 1),
         ];
         assert_eq!(
-            describe(&pair_modpacks(&locals, &synced)),
+            paired(&locals, &synced),
             ["Pack+id-2", "Renamed+id-1", "cloud:id-3"]
         );
     }
 
     #[test]
-    fn a_row_is_found_by_its_local_and_its_cloud_name() {
-        let locals = [local("Renamed", Some("one"))];
-        let synced = [cloud("Original", "one", 10)];
-        let rows = pair_modpacks(&locals, &synced);
+    fn a_modpack_is_found_by_its_local_and_its_cloud_name() {
+        let packs = pair_modpacks(
+            [local("Renamed", Some("one"))],
+            [cloud("Original", "one", 10)],
+        );
         for query in ["renamed", " ORIG ", "fabric", "forge", "1.21", ""] {
-            assert!(rows[0].matches(query), "{query:?}");
+            assert!(packs[0].matches(query), "{query:?}");
         }
-        assert!(!rows[0].matches("nothing"));
+        assert!(!packs[0].matches("nothing"));
     }
 
     #[test]
