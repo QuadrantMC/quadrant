@@ -145,9 +145,7 @@ impl Session {
     /// account that couldn't be read leaves them as they are.
     fn match_workers(&self) {
         if let Loadable::Ready(account) = &self.account {
-            let run = account.is_some();
-            self.workers
-                .send_if_modified(|wanted| std::mem::replace(wanted, run) != run);
+            self.workers.send_replace(account.is_some());
         }
     }
 
