@@ -1,0 +1,369 @@
+//! What the install page shows of the mod: the details panel and the cards of
+//! its dependencies.
+
+use std::rc::Rc;
+
+use gpui::{
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div,
+    prelude::FluentBuilder as _, px, rems,
+};
+use gpui_component::{Icon, h_flex, v_flex};
+use quadrant_core::{mc_mod::Project, models::ModSource};
+
+use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
+use crate::{
+    assets::MdIcon,
+    backend::Backend,
+    i18n::{compact_count, t, t_with},
+    loadable::Loadable,
+    motion,
+    pages::{
+        mod_grid,
+        mod_ui::{
+            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, mod_card, source_label,
+            type_key,
+        },
+    },
+    remote_images, theme, widgets,
+};
+
+/// What the providers say about a mod beside its own record.
+pub(super) struct Details {
+    owners: Vec<String>,
+    deps: Vec<ModCard>,
+}
+
+/// `list`'s answer, or nothing when it fails, so one failed request doesn't
+/// take the other's answer with it.
+async fn or_none<T>(what: &str, list: impl Future<Output = anyhow::Result<Vec<T>>>) -> Vec<T> {
+    list.await.unwrap_or_else(|error| {
+        log::warn!("Couldn't list the mod's {what}: {error:#}");
+        Vec::new()
+    })
+}
+
+impl ModInstallView {
+    pub(super) fn load_details(&mut self, cx: &mut Context<Self>) {
+        let source = self.item.source.clone();
+        let id = self.item.id.clone();
+        let task = Backend::global(cx).run(cx, move |_| async move {
+            let provider = source.provider()?;
+            Ok(futures::join!(
+                or_none("owners", provider.owners(&id)),
+                or_none("dependencies", provider.dependencies(&id)),
+            ))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.details = Loadable::from_result(result.map(|(owners, deps)| {
+                    Details {
+                        owners,
+                        deps: deps
+                            .into_iter()
+                            .map(|dep| ModCard::new(dep, Offer::Install))
+                            .collect(),
+                    }
+                }));
+                this.entrance.restart();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How a dependency's card is drawn.
+    fn dependency_status(&self, dep: &Project, cx: &App) -> CardStatus {
+        let modpack = self.selected_modpack(cx);
+        let modpack = modpack.as_deref();
+        let into = modpack.map(|modpack| modpack.name.as_str());
+        CardStatus {
+            installed: modpack.is_some_and(|modpack| dep.installed_in(&modpack.mods).is_some()),
+            running: self.installs.read(cx).running(&dep.id, into, cx),
+            ..CardStatus::default()
+        }
+    }
+
+    /// The details panel; without its background while `revealed`, when
+    /// the reveal paints it.
+    pub(super) fn render_details(
+        &self,
+        window_width: Pixels,
+        revealed: bool,
+        round_icon: bool,
+        cx: &App,
+    ) -> impl IntoElement {
+        let item = &self.item;
+        let source = source_label(&item.source);
+        let type_key = type_key(&item.mod_type);
+        let owners = match &self.details {
+            Loadable::Ready(details) => details.owners.clone(),
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
+        };
+        widgets::panel()
+            .p_5()
+            .min_w_0()
+            .when(revealed, |this| this.bg(gpui::transparent_black()))
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_4()
+                    .child(mod_ui::mod_icon(
+                        &item.mod_icon_url,
+                        &item.name,
+                        rems(4.),
+                        round_icon,
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BLACK)
+                                    .child(item.name.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme::palette().text_muted)
+                                    .child(mod_ui::source_pill(
+                                        t_with(type_key, &[("source", &source)]),
+                                        &item.source,
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .gap_1()
+                                            .items_center()
+                                            .child(Icon::new(MdIcon::Download).size_3p5())
+                                            .child(compact_count(item.download_count)),
+                                    )
+                                    .when(
+                                        item.source == ModSource::Modrinth
+                                            && !item.license.is_empty(),
+                                        |this| {
+                                            this.child(t_with(
+                                                "licensedUnder",
+                                                &[("license", &item.license)],
+                                            ))
+                                        },
+                                    ),
+                            )
+                            .when(!item.description.trim().is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(theme::palette().text_soft)
+                                        .child(item.description.clone()),
+                                )
+                            })
+                            .when(!owners.is_empty(), |this| {
+                                this.child(h_flex().mt_1().flex_wrap().gap_1p5().children(
+                                    owners.into_iter().enumerate().map(|(index, owner)| {
+                                        let site = item.source.site();
+                                        let url = site
+                                            .map(|site| site.user_url(&owner))
+                                            .unwrap_or_default();
+                                        h_flex()
+                                            .id(("owner", index))
+                                            .h_7()
+                                            .px_2p5()
+                                            .gap_1()
+                                            .items_center()
+                                            .rounded_full()
+                                            .bg(theme::palette().control)
+                                            .hover(|this| this.bg(theme::palette().control_hover))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme::palette().text_badge)
+                                            .child(Icon::new(MdIcon::Person).size_3p5())
+                                            .child(owner)
+                                            .on_click(move |_, _, cx| {
+                                                crate::web::open_external(&url, cx)
+                                            })
+                                    }),
+                                ))
+                            }),
+                    ),
+            )
+            .when(!item.thumbnail_urls.is_empty(), |this| {
+                this.child(
+                    div()
+                        .mt_4()
+                        .grid()
+                        .grid_cols(mod_grid::screenshot_columns(window_width) as u16)
+                        .gap_2()
+                        .children(item.thumbnail_urls.iter().enumerate().map(|(index, url)| {
+                            let open = url.clone();
+                            div()
+                                .id(("thumbnail", index))
+                                .w_full()
+                                .aspect_ratio(16. / 9.)
+                                .overflow_hidden()
+                                .rounded_2xl()
+                                .bg(theme::palette().page)
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| crate::web::open_external(&open, cx))
+                                .children(remote_images::img(url, cx).map(|shot| {
+                                    shot.size_full()
+                                        .rounded_2xl()
+                                        .object_fit(gpui::ObjectFit::Cover)
+                                }))
+                        })),
+                )
+            })
+    }
+
+    pub(super) fn render_deps(
+        &self,
+        window_width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let Loadable::Ready(Details { deps, .. }) = &self.details else {
+            return None;
+        };
+        if deps.is_empty() {
+            return None;
+        }
+        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, origin, _, cx| match press {
+            CardPress::Primary(_) | CardPress::Open => {
+                cx.emit(InstallViewEvent::Open(OpenInstall {
+                    item: card.project.clone(),
+                    target: this.explicit_target.clone(),
+                    location: this.opener_location.clone(),
+                    from: OpenedFrom::Card(origin),
+                }))
+            }
+            CardPress::Delete | CardPress::Select => {}
+        });
+        let cards: Vec<_> = deps
+            .iter()
+            .enumerate()
+            .map(|(index, dep)| {
+                let status = self.dependency_status(&dep.project, cx);
+                motion::card_at(
+                    mod_card(index, dep, status, None, on_press.clone(), cx),
+                    self.card_frame,
+                )
+                .into_any_element()
+            })
+            .collect();
+        Some(
+            widgets::panel()
+                .p_5()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_color(theme::palette().text_muted)
+                        .child(Icon::new(MdIcon::Extension).size_4())
+                        .child(
+                            t("dependencies")
+                                .trim_end()
+                                .trim_end_matches(':')
+                                .to_string(),
+                        )
+                        .child(count_badge(deps.len())),
+                )
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(mod_grid::dependency_columns(window_width) as u16)
+                        .gap_2()
+                        .children(cards),
+                ),
+        )
+    }
+}
+
+fn count_badge(count: usize) -> impl IntoElement {
+    div()
+        .min_w_5()
+        .h_5()
+        .px_1p5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::palette().primary)
+        .text_color(theme::palette().on_accent)
+        .text_size(rems(11. / theme::FONT_SIZE))
+        .child(count.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use quadrant_core::models::{InstalledMod, ModLoader};
+
+    use super::*;
+    use crate::{
+        installs::{InstallRequest, ModOp, Progress, Running},
+        local_packs::LocalPacks,
+        ops::InFlight,
+        pages::{
+            mod_install::tests::opened,
+            search::logic::tests::{modpack, result},
+        },
+        test_app,
+    };
+
+    #[gpui::test]
+    fn a_dependencys_card_follows_its_install(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let iris = result("Iris", ModSource::Online, 0, "");
+        let sodium = result("Sodium", ModSource::Online, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(opened(iris), window, cx)
+        });
+        let host = cx.update(|_, cx| Backend::global(cx).host());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime
+            .block_on(host.create_modpack("Alpha".into(), "1.21.1".into(), ModLoader::Fabric))
+            .unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+        test_app::wait_for(&mut cx, "the pickers", |cx| {
+            view.read_with(cx, |view, cx| view.ready(cx))
+        });
+        let status = |view: &ModInstallView, cx: &App| view.dependency_status(&sodium, cx);
+        view.update(&mut cx, |view, cx| {
+            assert!(!status(view, cx).installed);
+            let install =
+                InstallRequest::into_target(&sodium, &view.selected_modpack(cx).unwrap(), None);
+            InFlight::start(ModOp::Install(install), cx);
+            let shown = status(view, cx).running;
+            assert_eq!(shown, Some(Running::Download(Progress::default())));
+        });
+        let jar = "https://example.com/sodium.jar".to_string();
+        let entry = InstalledMod::minimal(sodium.id.clone(), ModSource::Online, jar);
+        runtime
+            .block_on(host.register_mod(entry, "Alpha".into()))
+            .unwrap();
+        cx.update(|_, cx| LocalPacks::changed(cx));
+        test_app::wait_for(&mut cx, "the dependency's new state", |cx| {
+            view.read_with(cx, |view, cx| status(view, cx).installed)
+        });
+        cx.update(|_, cx| {
+            let beta = modpack("Beta", "1.21.1", ModLoader::Fabric);
+            LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![beta]), cx));
+        });
+        let picked = view.read_with(&cx, |view, cx| {
+            view.modpack.read(cx).selected_value().cloned()
+        });
+        assert_eq!(picked, None, "it was deleted");
+    }
+}
