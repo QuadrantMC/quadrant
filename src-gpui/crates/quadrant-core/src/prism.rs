@@ -8,7 +8,7 @@
 use crate::{
     Result,
     error::ErrorCode,
-    game_dir::{GameDir, content_subfolder},
+    game_dir::{ContentKind, GameDir},
     mc_mod::{ModType, http::Api},
     models::{InstalledModpack, ModLoader, is_single_path_component},
     modpacks::write_file_atomically,
@@ -602,7 +602,7 @@ pub fn install_roots(
     modpack: Option<&str>,
     chosen: Option<GameDir>,
 ) -> Vec<PathBuf> {
-    if content_subfolder(mod_type).is_none() {
+    if ContentKind::of(mod_type).is_none() {
         return vec![mc_folder.to_path_buf()];
     }
     if let Some(game_dir) = chosen {

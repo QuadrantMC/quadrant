@@ -191,14 +191,15 @@ Operational notes:
 - `GameDir::prism(instance_dir)`
 - `GameDir::root()`
 - `GameDir::applied_pack(mc_folder)`
-- `GameDir::content_folder(mod_type)`
+- `GameDir::content_folder(kind)`
+- `ContentKind`, with `ContentKind::ALL` and `ContentKind::of(mod_type)`
 
 Operational notes:
 
 - a `GameDir` is a folder Minecraft runs from, the Minecraft folder or a Prism instance's, and applying a modpack to either makes its `mods` a link to the pack's folder
 - `applied_pack` reads that link and is the only test for what is applied: `is_applied`, `PrismInstance::applied_modpack` and every change to a link ask it, and no binding is persisted
 - the link is only made and removed here. A real `mods` directory is set aside as `mods-backup-<timestamp>` before linking and put back if creating the link fails, which is what Windows does without the symlink privilege, so a failed apply never leaves a game directory with no `mods` folder at all. The backup goes into `<mcFolder>/modpacks`, and for an instance beside its `mods`
-- `content_folder` is `None` for every type but `ResourcePack` and `ShaderPack`, and is the single source of the `resourcepacks`/`shaderpacks` folder names and of what counts as a pack, including for `mc_mod::install_local_file` and `prism::install_roots`
+- `ContentKind` is a resource pack or a shader pack, and the single source of the `resourcepacks`/`shaderpacks` folder names and of what counts as a pack. `of` is `None` for every other `ModType`
 
 ## `modpacks`
 
@@ -327,7 +328,6 @@ Read-only listing of the resource packs and shader packs installed in a game dir
 - `ContentLocation`
 - `ContentLocationKind`
 - `LocationRef`
-- `PACK_TYPES`
 
 ### Listing
 
@@ -351,7 +351,7 @@ Operational notes:
 - a location is addressed by its id, so a frontend never hands the backend a filesystem path to read or open
 - a missing or unreadable folder lists as empty rather than failing, because a game directory only grows these folders once something is installed into it
 - only directories and `.zip` files are listed, which drops the sidecar option files a shader loader writes next to a pack
-- a `ContentLocation` carries one `ContentSection` per `PACK_TYPES` entry, always in that order, each naming its `modType` (`ResourcePack`, `ShaderPack`) and its files, so a caller loops over the sections instead of branching per pack type
+- a `ContentLocation` carries one `ContentSection` per `ContentKind`, always in the order of `ContentKind::ALL`, each naming its `modType` (`ResourcePack`, `ShaderPack`) and its files, so a caller loops over the sections instead of branching per pack type
 - `content_location_header` does not read the pack folders at all and returns every section with an empty file list, for a caller that only needs each location's id, name and path
 - both `copy_content_files` and `delete_content_files` take bare file names from a listing: each must be a single path component (`InvalidRequest` otherwise) and must name a pack the listing would show (`ContentMissing` otherwise), and every name is checked before anything is written or removed
 - copying into the source folder is `InvalidRequest`, and a destination entry that already exists is overwritten, so a repeated copy converges instead of failing

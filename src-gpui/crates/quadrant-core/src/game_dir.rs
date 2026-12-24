@@ -12,6 +12,39 @@ use std::path::{Path, PathBuf};
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
 
+/// What a game folder holds beside `mods`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentKind {
+    ResourcePack,
+    ShaderPack,
+}
+
+impl ContentKind {
+    /// In the order every listing reports them.
+    pub const ALL: [Self; 2] = [Self::ResourcePack, Self::ShaderPack];
+
+    /// `None` for a type game folders have no folder for.
+    pub fn of(mod_type: ModType) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.mod_type() == mod_type)
+    }
+
+    pub fn mod_type(self) -> ModType {
+        match self {
+            Self::ResourcePack => ModType::ResourcePack,
+            Self::ShaderPack => ModType::ShaderPack,
+        }
+    }
+
+    fn folder(self) -> &'static str {
+        match self {
+            Self::ResourcePack => "resourcepacks",
+            Self::ShaderPack => "shaderpacks",
+        }
+    }
+}
+
 /// The Minecraft folder or the game folder of a Prism Launcher instance. A
 /// modpack is applied to one by making its `mods` a link to the pack's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +81,9 @@ impl GameDir {
         &self.root
     }
 
-    /// The folder packs of `mod_type` are installed into, or `None` for a type
-    /// that has no folder of its own.
-    pub fn content_folder(&self, mod_type: ModType) -> Option<PathBuf> {
-        content_subfolder(mod_type).map(|subfolder| self.root.join(subfolder))
+    /// The folder packs of this kind are installed into.
+    pub fn content_folder(&self, kind: ContentKind) -> PathBuf {
+        self.root.join(kind.folder())
     }
 
     /// The modpack of `mc_folder` that is applied here. A link to a pack that
@@ -140,15 +172,6 @@ impl GameDir {
     }
 }
 
-/// The folder of a game folder `mod_type` is installed into, if it has one.
-pub(crate) fn content_subfolder(mod_type: ModType) -> Option<&'static str> {
-    match mod_type {
-        ModType::ResourcePack => Some("resourcepacks"),
-        ModType::ShaderPack => Some("shaderpacks"),
-        _ => None,
-    }
-}
-
 #[cfg(target_os = "windows")]
 fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(target, link)
@@ -200,9 +223,9 @@ fn put_back_on_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::pack_dir::lock_packs;
-    use crate::{content::PACK_TYPES, models::modpack_path};
     use tempfile::{TempDir, tempdir};
 
     fn setup_mc_folder() -> (TempDir, PathBuf) {
@@ -228,21 +251,20 @@ mod tests {
     #[test]
     fn only_resource_packs_and_shaders_have_a_content_folder() {
         let game_dir = GameDir::minecraft(Path::new("minecraft"));
-        let folders = PACK_TYPES.map(|mod_type| game_dir.content_folder(mod_type).unwrap());
-        assert_eq!(
-            folders,
-            [
-                game_dir.root().join("resourcepacks"),
-                game_dir.root().join("shaderpacks")
-            ]
-        );
+        for (mod_type, folder) in [
+            (ModType::ResourcePack, "resourcepacks"),
+            (ModType::ShaderPack, "shaderpacks"),
+        ] {
+            let kind = ContentKind::of(mod_type).unwrap();
+            assert_eq!(game_dir.content_folder(kind), game_dir.root().join(folder));
+        }
         for mod_type in [
             ModType::Mod,
             ModType::Modpack,
             ModType::DataPack,
             ModType::Unknown,
         ] {
-            assert_eq!(game_dir.content_folder(mod_type), None, "{mod_type:?}");
+            assert_eq!(ContentKind::of(mod_type), None, "{mod_type:?}");
         }
     }
 

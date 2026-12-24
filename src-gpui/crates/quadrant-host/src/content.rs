@@ -11,7 +11,7 @@ use quadrant_core::{
         prism_location_id,
     },
     error::ErrorCode,
-    game_dir::GameDir,
+    game_dir::{ContentKind, GameDir},
     mc_mod::ModType,
     prism,
 };
@@ -83,10 +83,8 @@ impl InstalledContent {
     }
 
     pub(crate) fn folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
-        Ok(self
-            .game_dir(location_id)?
-            .content_folder(mod_type)
-            .ok_or(ErrorCode::InvalidRequest)?)
+        let kind = ContentKind::of(mod_type).ok_or(ErrorCode::InvalidRequest)?;
+        Ok(self.game_dir(location_id)?.content_folder(kind))
     }
 
     pub(crate) fn copy(
@@ -137,7 +135,6 @@ impl InstalledContent {
 mod tests {
     use super::*;
     use crate::testing::Folders;
-    use quadrant_core::content::PACK_TYPES;
     use std::fs;
 
     /// What one content type holds in a listed location.
@@ -177,7 +174,7 @@ mod tests {
         assert_eq!(locations[1].name, "Alpha");
         assert_eq!(locations[1].path, game_dir.to_string_lossy());
         for location in &locations {
-            assert_eq!(location.sections.len(), PACK_TYPES.len(), "{}", location.id);
+            assert_eq!(location.sections.len(), 2, "{}", location.id);
             assert!(
                 location
                     .sections

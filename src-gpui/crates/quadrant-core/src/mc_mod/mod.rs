@@ -9,6 +9,7 @@ use crate::{
     Result,
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
+    game_dir::{ContentKind, GameDir},
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
@@ -581,10 +582,8 @@ pub fn install_local_file(
             )?;
         }
         ModType::ResourcePack | ModType::ShaderPack => {
-            let folder = mc_folder.join(
-                crate::game_dir::content_subfolder(mod_type)
-                    .ok_or(ErrorCode::UnsupportedDownload)?,
-            );
+            let kind = ContentKind::of(mod_type).ok_or(ErrorCode::UnsupportedDownload)?;
+            let folder = GameDir::minecraft(mc_folder).content_folder(kind);
             std::fs::create_dir_all(&folder)?;
             copy_into_place(&file, &folder.join(file_name))?;
         }
