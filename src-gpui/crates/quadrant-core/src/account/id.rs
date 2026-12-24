@@ -69,6 +69,15 @@ pub struct Notification {
     pub read: bool,
 }
 
+impl Notification {
+    /// Its id and its time, which tell it from all others. The id alone doesn't:
+    /// the API keeps one notification per modpack, and each push gives it another
+    /// time and message.
+    pub fn version(&self) -> (String, String) {
+        (self.notification_id.clone(), self.created_at.clone())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum NotificationCreatedAt {

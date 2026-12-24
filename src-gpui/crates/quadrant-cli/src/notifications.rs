@@ -4,7 +4,7 @@ use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use quadrant_core::{
     account::{
-        id::Notification,
+        id::{AccountInfo, Notification},
         notice::{Body, Notice, Reader},
     },
     error::is_signed_out,
@@ -119,11 +119,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
     let info = host.account().get_account_info().await?;
     let reader = Reader::from(&info);
     let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
-    let mut seen: HashSet<String> = info
-        .notifications
-        .iter()
-        .map(|notification| notification.notification_id.clone())
-        .collect();
+    let mut seen = Seen::listed_in(&info);
     let mut events = host.subscribe_events();
     host.start_background_workers().await?;
     ctx.out
@@ -135,7 +131,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
             event = events.recv() => match event {
                 Ok(HostEvent::NotificationsChanged(notifications)) => {
                     for notification in notifications {
-                        if !seen.insert(notification.notification_id.clone()) {
+                        if !seen.is_news(&notification) {
                             continue;
                         }
                         let notice = Notice::from(&notification);
@@ -173,6 +169,29 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
     }
     host.stop_background_workers().await?;
     Ok(Report::streamed())
+}
+
+/// The versions of notifications that are no news to whoever watches.
+struct Seen(HashSet<(String, String)>);
+
+impl Seen {
+    fn listed_in(info: &AccountInfo) -> Self {
+        Self(
+            info.notifications
+                .iter()
+                .map(Notification::version)
+                .collect(),
+        )
+    }
+
+    fn is_news(&mut self, notification: &Notification) -> bool {
+        // The account info has the time in seconds.
+        let listed = (
+            notification.notification_id.clone(),
+            notification.created_at_unix.to_string(),
+        );
+        !self.0.contains(&listed) && self.0.insert(notification.version())
+    }
 }
 
 /// What a held-back or unverified automatic modpack update tells the user.
@@ -283,6 +302,52 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn every_push_to_a_modpack_is_news_once() {
+        let info: AccountInfo = serde_json::from_value(json!({
+            "id": "user-1",
+            "name": "Me",
+            "login": "me",
+            "email": "",
+            "quadrant_sync_limit": 3,
+            "quadrant_share_limit": 5,
+            "notifications": [{
+                "notification_id": "invite",
+                "user_id": "user-1",
+                "message": "{}",
+                "created_at": 1_796_083_200,
+                "read": false,
+            }],
+        }))
+        .unwrap();
+        let mut seen = Seen::listed_in(&info);
+        let at = |id: &str, created_at: &str, created_at_unix, read| Notification {
+            notification_id: id.to_string(),
+            user_id: "user-1".to_string(),
+            notification_type: None,
+            resource_id: None,
+            message: "{}".to_string(),
+            created_at: created_at.to_string(),
+            created_at_unix,
+            read,
+        };
+
+        let listed = at("invite", "2026-12-01T00:00:00.123456Z", 1_796_083_200, true);
+        assert!(!seen.is_news(&listed));
+        let again = at(
+            "invite",
+            "2026-12-01T00:01:00.123456Z",
+            1_796_083_260,
+            false,
+        );
+        assert!(seen.is_news(&again));
+
+        for time in ["2026-12-01T00:00:00.1Z", "2026-12-01T00:00:00.9Z"] {
+            assert!(seen.is_news(&at("push", time, 1_796_083_200, false)));
+            assert!(!seen.is_news(&at("push", time, 1_796_083_200, true)));
+        }
     }
 
     #[test]
