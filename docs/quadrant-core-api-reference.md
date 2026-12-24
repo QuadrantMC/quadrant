@@ -135,7 +135,7 @@ Every setting is one `Setting<T>` constant, such as `settings::CURSEFORGE` for `
 - `find(key)` gives the declaration for a key
 - `is_edit(before, after)` says whether a change makes this computer's settings the newest
 
-These are declared but not stored by `initialize`, because being unset means something: `locale`, `lastPageName`, `colorTheme`, `nativeDecorations`, `prismLauncherFolder`, `lastUsedVersion`, `lastUsedAPI` and `lastUsedModpack`. Of those, `lastPageName` and `colorTheme` are synced.
+These are declared but not stored by `initialize`, because being unset means something: `locale`, `lastPageName`, `colorTheme`, `nativeDecorations`, `prismLauncherFolder`, `channel`, `appPaths`, `lastUsedVersion`, `lastUsedAPI`, `lastUsedModpack` and `searchFilters`. Of those, `lastPageName` and `colorTheme` are synced.
 
 Host note:
 
