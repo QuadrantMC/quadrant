@@ -6,7 +6,7 @@ use gpui::SharedString;
 use quadrant_core::{
     mc_mod::{ModType, Provider, SearchQuery, SortBy},
     models::{LocalModpack, ModLoader},
-    search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
+    search::{MergedCategory, ProviderQuery, SavedFilters, locked_to, plan_providers, rules_out},
 };
 
 use crate::{assets::MdIcon, i18n::t};
@@ -212,6 +212,53 @@ impl Default for Filters {
 }
 
 impl Filters {
+    /// The filters `saved` holds, with the settings' source toggles.
+    pub fn restore(saved: SavedFilters, curseforge: bool, modrinth: bool) -> Self {
+        let named = |name: String| Some(name).filter(|name| !name.is_empty());
+        let defaults = Self::default();
+        Self {
+            content: match saved.content_type.as_str() {
+                "ResourcePack" => ContentType::ResourcePacks,
+                "ShaderPack" | "Shader" => ContentType::Shaders,
+                _ => ContentType::Mods,
+            },
+            sort: SortBy::ALL
+                .into_iter()
+                .find(|sort| sort.value() == saved.sort_by)
+                .unwrap_or(defaults.sort),
+            curseforge: curseforge && defaults.curseforge,
+            modrinth,
+            version: named(saved.version).filter(|version| version != "any"),
+            loader: named(saved.loader)
+                .map(ModLoader::from)
+                .filter(|loader| *loader != ModLoader::Unknown),
+            selected: saved.selected,
+            open_source: saved.open_source,
+            target: named(saved.target_modpack),
+        }
+    }
+
+    pub fn to_saved(&self, collapsed: bool) -> SavedFilters {
+        let content = match self.content {
+            ContentType::Mods => "Mod",
+            ContentType::ResourcePacks => "ResourcePack",
+            ContentType::Shaders => "ShaderPack",
+        };
+        SavedFilters {
+            content_type: content.into(),
+            sort_by: self.sort.value().into(),
+            version: self.version.clone().unwrap_or_else(|| "any".into()),
+            loader: self
+                .loader
+                .map(|loader| loader.to_string())
+                .unwrap_or_default(),
+            selected: self.selected.clone(),
+            open_source: self.open_source,
+            target_modpack: self.target.clone().unwrap_or_default(),
+            filters_collapsed: collapsed,
+        }
+    }
+
     fn selected_categories<'a>(
         &'a self,
         categories: &'a [MergedCategory],
@@ -417,7 +464,9 @@ pub mod tests {
         mc_mod::{Project, SearchCategory},
         models::ModSource,
         search::merge_categories,
+        settings,
     };
+    use serde_json::json;
 
     pub fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Project {
         Project {
@@ -611,6 +660,60 @@ pub mod tests {
             filters.toggle_source(Provider::CurseForge);
         }
         assert!(filters.requests("", &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn filters_survive_a_save_and_restore() {
+        let mut filters = Filters {
+            content: ContentType::Shaders,
+            sort: SortBy::Updated,
+            version: Some("1.21.1".into()),
+            open_source: true,
+            target: Some("Alpha".into()),
+            ..Filters::default()
+        };
+        filters.toggle_category("categories:worldgen");
+        let mut values = settings::Values::new();
+        settings::SEARCH_FILTERS.write(&mut values, filters.to_saved(true));
+        assert_eq!(
+            values["searchFilters"],
+            json!({
+                "contentType": "ShaderPack",
+                "sortBy": "updated",
+                "version": "1.21.1",
+                "loader": "",
+                "selected": ["categories:worldgen"],
+                "openSource": true,
+                "targetModpack": "Alpha",
+                "filtersCollapsed": true,
+            })
+        );
+        let saved = settings::SEARCH_FILTERS.read(&values);
+        assert_eq!(Filters::restore(saved, true, true), filters);
+    }
+
+    #[test]
+    fn filters_saved_by_other_versions_restore_what_they_name() {
+        let restored = |saved: serde_json::Value| {
+            let saved = settings::SEARCH_FILTERS.parse(Some(&saved));
+            Filters::restore(saved, true, false)
+        };
+        let defaults = Filters {
+            modrinth: false,
+            ..Filters::default()
+        };
+        assert_eq!(restored(json!({})), defaults);
+        assert_eq!(
+            restored(json!({ "sortBy": "luck", "loader": "?" })),
+            defaults
+        );
+        let saved = json!({ "contentType": "Shader", "version": "any", "loader": "Fabric" });
+        let shaders = Filters {
+            content: ContentType::Shaders,
+            loader: Some(ModLoader::Fabric),
+            ..defaults
+        };
+        assert_eq!(restored(saved), shaders);
     }
 
     #[test]

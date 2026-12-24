@@ -29,7 +29,6 @@ use quadrant_core::{
     search::{MergedCategory, merge_categories, order_results},
     settings,
 };
-use serde_json::{Value, json};
 
 use self::logic::{
     Chip, ContentType, Filters, PAGE_SIZE, Section, loader_options, page_count, sections,
@@ -314,14 +313,14 @@ impl SearchPage {
                 .map(|versions| versions.into_iter().map(|v| v.version).collect())
                 .unwrap_or_default();
             let config = host.config_values()?;
-            let (filters, filters_open) = restore_filters(
-                config.get("searchFilters"),
-                settings::CURSEFORGE.read(&config),
-                settings::MODRINTH.read(&config),
-            );
+            let saved = settings::SEARCH_FILTERS.read(&config);
             Ok(Boot {
-                filters,
-                filters_open,
+                filters_open: !saved.filters_collapsed,
+                filters: Filters::restore(
+                    saved,
+                    settings::CURSEFORGE.read(&config),
+                    settings::MODRINTH.read(&config),
+                ),
                 versions,
             })
         });
@@ -530,9 +529,9 @@ impl SearchPage {
         if !self.booted {
             return;
         }
-        let saved = save_filters(&self.filters, self.filters_open);
+        let saved = self.filters.to_saved(!self.filters_open);
         Backend::global(cx).run_logged(cx, "save the search filters", move |host| async move {
-            host.set_config_value("searchFilters", saved)
+            host.change_settings(|values| settings::SEARCH_FILTERS.write(values, saved))
         });
     }
 
@@ -1659,78 +1658,6 @@ async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> Vec<Answer> {
     .await
 }
 
-/// Reads the desktop app's `searchFilters` setting and source toggles.
-/// Anything missing or malformed keeps its default.
-pub fn restore_filters(saved: Option<&Value>, curseforge: bool, modrinth: bool) -> (Filters, bool) {
-    let mut filters = Filters {
-        curseforge: curseforge && Provider::CurseForge.is_available(),
-        modrinth,
-        ..Filters::default()
-    };
-    let Some(saved) = saved else {
-        return (filters, true);
-    };
-    let text = |key: &str| saved.get(key).and_then(Value::as_str);
-    filters.content = match text("contentType") {
-        Some("ResourcePack") => ContentType::ResourcePacks,
-        Some("ShaderPack" | "Shader") => ContentType::Shaders,
-        _ => ContentType::Mods,
-    };
-    if let Some(sort) = SortBy::ALL
-        .into_iter()
-        .find(|sort| Some(sort.value()) == text("sortBy"))
-    {
-        filters.sort = sort;
-    }
-    filters.version = text("version")
-        .filter(|version| !version.is_empty() && *version != "any")
-        .map(str::to_string);
-    filters.loader = text("loader")
-        .map(|loader| ModLoader::from(loader.to_string()))
-        .filter(|loader| *loader != ModLoader::Unknown);
-    filters.selected = saved
-        .get("selected")
-        .and_then(Value::as_array)
-        .map(|keys| {
-            keys.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    filters.open_source = saved
-        .get("openSource")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    filters.target = text("targetModpack")
-        .filter(|name| !name.is_empty())
-        .map(str::to_string);
-    let collapsed = saved
-        .get("filtersCollapsed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    (filters, !collapsed)
-}
-
-/// The `searchFilters` setting the desktop app reads back.
-pub fn save_filters(filters: &Filters, filters_open: bool) -> Value {
-    let content = match filters.content {
-        ContentType::Mods => "Mod",
-        ContentType::ResourcePacks => "ResourcePack",
-        ContentType::Shaders => "ShaderPack",
-    };
-    json!({
-        "contentType": content,
-        "sortBy": filters.sort.value(),
-        "version": filters.version.as_deref().unwrap_or("any"),
-        "loader": filters.loader.map(|loader| loader.to_string()).unwrap_or_default(),
-        "selected": filters.selected,
-        "openSource": filters.open_source,
-        "targetModpack": filters.target.as_deref().unwrap_or(""),
-        "filtersCollapsed": !filters_open,
-    })
-}
-
 fn placeholder(content: ContentType) -> SharedString {
     let label = t(content.label_key()).to_lowercase();
     t_with("searchPlaceholder", &[("type", &label)])
@@ -2292,39 +2219,6 @@ mod tests {
         assert_eq!(pages.entrances, 1, "enters as a page switch does");
         pages.close();
         assert_eq!(pages.entrances, 1, "the results don't enter again");
-    }
-
-    #[test]
-    fn filters_survive_a_save_and_restore() {
-        let mut filters = Filters {
-            content: ContentType::Shaders,
-            sort: SortBy::Updated,
-            version: Some("1.21.1".into()),
-            open_source: true,
-            target: Some("Alpha".into()),
-            ..Filters::default()
-        };
-        filters.toggle_category("categories:worldgen");
-        let saved = save_filters(&filters, false);
-        assert_eq!(saved["contentType"], "ShaderPack");
-        assert_eq!(saved["loader"], "");
-        let (restored, open) = restore_filters(Some(&saved), true, true);
-        assert_eq!(restored, filters);
-        assert!(!open);
-    }
-
-    #[test]
-    fn restoring_reads_the_desktop_apps_legacy_values() {
-        let saved = json!({ "contentType": "Shader", "version": "any", "loader": "Fabric" });
-        let (filters, open) = restore_filters(Some(&saved), true, false);
-        assert_eq!(filters.content, ContentType::Shaders);
-        assert_eq!(filters.version, None);
-        assert_eq!(filters.loader, Some(ModLoader::Fabric));
-        assert!(!filters.modrinth);
-        assert!(open);
-        let (defaults, open) = restore_filters(None, true, true);
-        assert_eq!(defaults, Filters::default());
-        assert!(open);
     }
 
     /// Searches the real Modrinth API the way the page does.

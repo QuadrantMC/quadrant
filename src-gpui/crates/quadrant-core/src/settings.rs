@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
 use uuid::Uuid;
 
-use crate::{Result, config::get_mc_folder, ports::SettingsStore};
+use crate::{Result, config::get_mc_folder, ports::SettingsStore, search::SavedFilters};
 
 /// The stored values by their keys.
 pub type Values = Map<String, Value>;
@@ -247,6 +247,8 @@ settings! {
     LAST_USED_VERSION: Option<String> = Setting::new("lastUsedVersion", || None);
     LAST_USED_LOADER: Option<String> = Setting::new("lastUsedAPI", || None);
     LAST_USED_MODPACK: Option<String> = Setting::new("lastUsedModpack", || None);
+    SEARCH_FILTERS: SavedFilters =
+        Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
 
 fn is_short(text: &Option<String>) -> bool {

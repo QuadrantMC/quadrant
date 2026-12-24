@@ -2,12 +2,42 @@
 //! list.
 
 use chrono::DateTime;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     mc_mod::{Project, Provider, SearchCategory, SortBy},
     models::ModLoader,
 };
+
+/// The filters Search was left with, as the `searchFilters` setting holds them
+/// for this app and the retired one. A word a reader doesn't know counts as no
+/// choice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SavedFilters {
+    /// `Mod`, `ResourcePack` or `ShaderPack`, which older versions saved as
+    /// `Shader`.
+    pub content_type: String,
+    /// A [`SortBy::value`].
+    pub sort_by: String,
+    /// `any` for every version.
+    pub version: String,
+    /// Empty for every loader.
+    pub loader: String,
+    /// The [`MergedCategory::key`]s of the picked categories.
+    pub selected: Vec<String>,
+    pub open_source: bool,
+    /// The modpack results install into, empty for none.
+    pub target_modpack: String,
+    pub filters_collapsed: bool,
+}
+
+impl From<SavedFilters> for Value {
+    fn from(filters: SavedFilters) -> Self {
+        serde_json::json!(filters)
+    }
+}
 
 /// A category both providers may have under different ids, so one choice
 /// filters each provider by its own id.
