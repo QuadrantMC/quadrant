@@ -6,7 +6,8 @@ use gpui::SharedString;
 use quadrant_core::{
     mc_mod::{ModType, Provider, SearchQuery, SortBy},
     models::{LocalModpack, ModLoader},
-    search::{MergedCategory, ProviderQuery, SavedFilters, locked_to, plan_providers, rules_out},
+    search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
+    settings::SavedFilters,
 };
 
 use crate::{assets::MdIcon, i18n::t};
