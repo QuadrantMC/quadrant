@@ -1,0 +1,291 @@
+//! What the host does with whole modpacks: the ones in the Minecraft folder,
+//! their copies in the cloud and the links that share them.
+
+use std::path::PathBuf;
+
+use quadrant_core::{
+    Result,
+    account::{quadrant_share::QuadrantShareSubmissionResponse, quadrant_sync::CloudLink},
+    error::ErrorCode,
+    events::HostEvent,
+    models::{InstalledModpack, LocalModpack, ModLoader},
+    modpacks::{
+        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
+        delete_modpack, export_modpack_to, get_modpack, get_modpacks, install_modpack,
+        install_synced_modpack, replaced_by_install, set_modpack_sync_date, update_modpack,
+    },
+    ports::EventSink as _,
+};
+
+use crate::{QuadrantHost, config_store::ConfigStore};
+
+impl QuadrantHost {
+    pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
+        get_modpacks(&self.get_minecraft_folder()?, hide_free).await
+    }
+
+    pub async fn create_modpack(
+        &self,
+        name: String,
+        version: String,
+        mod_loader: ModLoader,
+    ) -> Result<()> {
+        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
+    }
+
+    pub async fn update_modpack(
+        &self,
+        modpack_source: String,
+        name: Option<String>,
+        version: Option<String>,
+        mod_loader: Option<ModLoader>,
+    ) -> Result<()> {
+        let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
+        update_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            &modpack_source,
+            PackChange {
+                name,
+                version,
+                mod_loader,
+            },
+        )?;
+        self.inner.pushes.push_change(&modpack).await;
+        Ok(())
+    }
+
+    pub async fn delete_modpack(&self, name: String) -> Result<()> {
+        delete_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            &name,
+        )
+    }
+
+    pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
+        install_modpack(
+            &self.get_minecraft_folder()?,
+            mod_config,
+            &self.inner.config_store,
+            &self.inner.events,
+        )
+        .await
+    }
+
+    /// Installs a cloud pack and links it to its cloud copy, as one change.
+    pub async fn install_synced_modpack(
+        &self,
+        mod_config: InstalledModpack,
+        link: &CloudLink,
+    ) -> Result<()> {
+        install_synced_modpack(
+            &self.get_minecraft_folder()?,
+            mod_config,
+            link,
+            &self.inner.config_store,
+            &self.inner.events,
+        )
+        .await
+    }
+
+    /// See [`replaced_by_install`].
+    pub fn replaced_by_install(&self, name: &str, cloud_id: Option<&str>) -> Result<Replaced> {
+        replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
+    }
+
+    pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
+        apply_modpack(&self.get_minecraft_folder()?, &name)
+    }
+
+    /// Applies an empty pack for Minecraft `version`, so that no mods are.
+    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
+        // Made anew every time, so one that got mods or is for an old version
+        // still clears the mods folder. There is none the first time.
+        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
+            .await?;
+        self.frontend_apply_modpack(FREE_MODPACK.to_string())
+    }
+
+    pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
+        let mc_folder = self.get_minecraft_folder()?;
+        let event_sink = self.inner.events.clone();
+        tokio::task::spawn_blocking(move || {
+            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
+        })
+        .await?
+    }
+
+    /// Records the file hashes older manifests lack. Hosts run it in the
+    /// background at every launch; see [`backfill_mod_hashes`].
+    pub async fn backfill_mod_hashes(&self) -> Result<usize> {
+        backfill_mod_hashes(&self.get_minecraft_folder()?).await
+    }
+
+    pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
+        self.inner.pushes.push(&modpack, overwrite).await
+    }
+
+    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
+        self.inner.pushes.delete(&modpack_id).await
+    }
+
+    pub fn set_modpack_sync_date(
+        &self,
+        time: u64,
+        modpack: String,
+        modpack_id: Option<String>,
+    ) -> Result<()> {
+        set_modpack_sync_date(
+            &self.get_minecraft_folder()?,
+            time,
+            &modpack,
+            modpack_id.as_deref(),
+        )
+    }
+
+    pub async fn share_modpack(
+        &self,
+        modpack_name: String,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        let modpack = require_modpack(&self.inner.config_store, &modpack_name).await?;
+        modpack.ensure_manifest_readable()?;
+        self.share_modpack_raw(modpack.into()).await
+    }
+
+    pub async fn share_modpack_raw(
+        &self,
+        mut mod_config: InstalledModpack,
+    ) -> Result<QuadrantShareSubmissionResponse> {
+        // Renderer-built configs (e.g. the Sync tab) omit the manifest metadata,
+        // which serde otherwise defaults to a V1 config.
+        mod_config.mod_config_version = "2".to_string();
+        mod_config.quadrant_version = quadrant_core::models::quadrant_version();
+        let response = self
+            .account()
+            .share_modpack_raw(&self.inner.config_store, &mod_config)
+            .await?;
+        self.inner
+            .events
+            .publish(HostEvent::ModpackShared(response.clone()));
+        if let Err(error) = self.send_telemetry().await {
+            log::warn!("Share succeeded but follow-up telemetry failed: {error}");
+        }
+        Ok(response)
+    }
+}
+
+/// The named modpack as the listing shows it, or `ModpackMissing`.
+pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<LocalModpack> {
+    Ok(get_modpack(&config.minecraft_folder()?, name)
+        .await?
+        .ok_or(ErrorCode::ModpackMissing)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::Folders;
+    use quadrant_core::models::modpack_path;
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn deleting_a_modpack_gives_its_prism_instances_their_mods_back() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let instance = folders.write_instance("alpha", "Alpha");
+        // "pack" has no manifest, so it reports version "-" and applying it
+        // syncs no components and resolves no loader build.
+        let mods_path = instance.join("minecraft").join("mods");
+        std::fs::create_dir_all(&mods_path).unwrap();
+        std::fs::write(mods_path.join("loose.jar"), "jar").unwrap();
+        folders.use_prism(true);
+        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        // Unlinking is maintenance, so it happens with the feature off too.
+        folders.use_prism(false);
+
+        host.delete_modpack("pack".to_string()).await.unwrap();
+
+        assert!(!mods_path.is_symlink());
+        assert!(mods_path.join("loose.jar").exists());
+        assert!(
+            !instance
+                .join(quadrant_core::prism::PACK_MANIFEST_BACKUP)
+                .exists()
+        );
+        assert!(!modpack_path(&folders.mc_folder, "pack").exists());
+    }
+
+    /// Before Quadrant knew Prism, the way to use both was to choose an
+    /// instance's folder as the Minecraft folder.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn deleting_a_modpack_keeps_the_mods_of_an_instance_that_is_the_minecraft_folder() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let mc_folder = folders.write_instance("alpha", "Alpha").join("minecraft");
+        folders.set(
+            &quadrant_core::settings::MC_FOLDER,
+            mc_folder.to_string_lossy().into_owned(),
+        );
+        std::fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
+        let mods_path = mc_folder.join("mods");
+        std::fs::create_dir_all(&mods_path).unwrap();
+        std::fs::write(mods_path.join("loose.jar"), "jar").unwrap();
+        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        assert!(host.get_modpacks(false).await.unwrap()[0].is_applied);
+
+        host.delete_modpack("pack".to_string()).await.unwrap();
+
+        assert!(mods_path.join("loose.jar").exists());
+        assert!(!modpack_path(&mc_folder, "pack").exists());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn renaming_a_modpack_follows_it_in_every_prism_instance() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let instance = folders.write_instance("alpha", "Alpha");
+        folders.use_prism(true);
+        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        folders.use_prism(false);
+
+        host.update_modpack("pack".to_string(), Some("renamed".to_string()), None, None)
+            .await
+            .unwrap();
+
+        let mods_path = instance.join("minecraft").join("mods");
+        assert_eq!(
+            mods_path.read_link().unwrap(),
+            modpack_path(&folders.mc_folder, "renamed")
+        );
+        folders.use_prism(true);
+        assert_eq!(
+            host.get_prism_instances().unwrap()[0]
+                .applied_modpack
+                .as_deref(),
+            Some("renamed")
+        );
+    }
+
+    #[tokio::test]
+    async fn modpack_lifecycle_link_maintenance_is_a_no_op_without_prism() {
+        let folders = Folders::new();
+        let host = folders.host();
+        std::fs::remove_dir_all(&folders.prism_dir).unwrap();
+
+        host.update_modpack("pack".to_string(), Some("renamed".to_string()), None, None)
+            .await
+            .unwrap();
+        host.delete_modpack("renamed".to_string()).await.unwrap();
+
+        assert!(!modpack_path(&folders.mc_folder, "renamed").exists());
+    }
+}

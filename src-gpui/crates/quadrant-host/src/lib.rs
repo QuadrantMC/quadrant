@@ -1,106 +1,61 @@
 use std::{
-    collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, MutexGuard, Once, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
+    path::PathBuf,
+    sync::{Arc, Once},
 };
 
-#[cfg(test)]
-mod account_tests;
 pub mod app_paths;
+mod config_store;
+mod content;
+mod events;
+mod keyring;
+mod modpacks;
+mod mods;
+mod notifications;
+mod pack_pushes;
+mod pack_updates;
+mod prism;
+mod session;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
+#[cfg(test)]
+mod testing;
 pub mod updates;
 
-use anyhow::{Context, anyhow};
-use chrono::{SecondsFormat, Utc};
-use futures::StreamExt;
-use keyring_core::{Entry, Error as KeyringError, set_default_store};
 use quadrant_core::{
     Result,
     account::{
         KEYRING_SERVICE,
         client::{AccountClient, AppCredentials},
-        id::{Notification, NotificationCursor, NotificationWsFrame},
-        mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-        notice::{Body, Notice},
         quadrant_settings_sync::SettingsPull,
-        quadrant_share::QuadrantShareSubmissionResponse,
-        quadrant_sync::{CloudLink, SyncedModpack},
     },
-    content::{
-        ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID, content_location,
-        content_location_header, copy_content_files, delete_content_files, parse_location_id,
-        prism_location_id,
-    },
-    error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
-    events::{HostEvent, ModpackSyncWarning},
-    game_dir::GameDir,
-    mc_mod::{
-        IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, get_user_agent,
-        identify_modpack, install_mod, install_remote_file,
-    },
-    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource},
-    modpacks::{
-        FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes,
-        check_manifest_readable, create_modpack, delete_mod, delete_modpack, export_modpack_to,
-        get_modpack, get_modpacks, install_modpack, install_synced_modpack, register_mod,
-        replaced_by_install, review_incoming_mods, set_modpack_sync_date, update_modpack,
-    },
-    pack_dir::PackDir,
-    ports::{EventSink, SecretStore, SettingsStore},
-    prism::{self, PrismInstance, PrismSyncPlan},
+    content::ContentLocation,
+    events::HostEvent,
+    mc_mod::{ModType, get_user_agent},
+    ports::SettingsStore as _,
+    prism::{PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
 use serde_json::Value;
-use tokio::{
-    sync::{Mutex as AsyncMutex, broadcast},
-    task::JoinHandle,
-};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{Message, client::IntoClientRequest, handshake::client::Request},
-};
-use url::Url;
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use keyring::KeyringSecretStore;
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
-/// How a game directory is turned into a listing entry, which is either with
-/// its installed files or without reading them.
-type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
+use config_store::ConfigStore;
+use content::InstalledContent;
+use events::Events;
+use keyring::Account;
+use notifications::Notifications;
+use pack_pushes::PackPushes;
+use pack_updates::PackUpdates;
+use prism::PrismLauncher;
+use session::Session;
 
-/// A new value for each sign-in, for the other Quadrant processes that share
-/// this folder. The tokens can't tell them, since a refresh replaces those too.
-const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
-const CURSOR_CREATED_AT: Setting<Option<String>> =
-    Setting::new("notificationCursorCreatedAt", || None);
-const CURSOR_NOTIFICATION_ID: Setting<Option<String>> =
-    Setting::new("notificationCursorNotificationId", || None);
-const SETTINGS_SYNC_INTERVAL_SECS: u64 = 120;
-/// How often the background worker checks whether the access token is there and
-/// due for a proactive refresh. Refresh timing is governed by the stored
-/// deadline, not this interval, so a short poll just bounds how late a refresh
-/// can fire.
-const TOKEN_REFRESH_CHECK_INTERVAL_SECS: u64 = 60;
-const WS_REPLAY_LIMIT: usize = 500;
-const NOTIFICATION_HISTORY_LIMIT: usize = WS_REPLAY_LIMIT;
-const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// The API pings every 30 seconds, so this much silence means the connection
-/// is gone even though no error reached the socket.
-const WS_READ_TIMEOUT: Duration = Duration::from_secs(90);
-const MODPACK_SYNC_NOTIFICATION_TYPE: &str = "modpack_sync";
-const MODPACK_MEMBERSHIP_NOTIFICATION_TYPE: &str = "modpack_membership";
 static LOGGER_INIT: Once = Once::new();
-/// Only success is remembered: the Secret Service can come up after an app
-/// that starts with the session, and a later call should find it.
-static KEYRING_STORE_READY: Mutex<bool> = Mutex::new(false);
 
 #[derive(Debug, Clone)]
 pub struct QuadrantHostOptions {
@@ -147,304 +102,14 @@ pub struct QuadrantHost {
 
 struct QuadrantHostInner {
     options: QuadrantHostOptions,
-    config_store: JsonFileStore,
-    account: AccountClient<KeyringSecretStore>,
+    config_store: ConfigStore,
+    prism: PrismLauncher,
+    content: InstalledContent,
+    pushes: PackPushes,
+    notifications: Arc<Notifications>,
+    account: Arc<Account>,
     events: Events,
-    /// Names this process to the API, which doesn't notify it of its own pushes.
-    connection_id: String,
-    /// Set from [`QuadrantHost::start_background_workers`] until they stop.
-    session: AsyncMutex<Option<Session>>,
-    /// How many times a modpack was changed here since the start.
-    modpack_changes: AtomicU64,
-    /// Up to which of those changes each modpack's last automatic push went.
-    /// Locked for the whole push, so there is only ever one.
-    pushed_changes: AsyncMutex<HashMap<String, u64>>,
-    /// The modpacks whose failed push was reported and that weren't pushed since.
-    reported_unpushed: Mutex<HashSet<String>>,
-}
-
-/// The background work for whoever is signed in and the notifications it has
-/// seen, which end together. Signing in or out replaces it, so nothing of one
-/// account reaches the next.
-struct Session {
-    notifications: Arc<AsyncMutex<NotificationRuntimeState>>,
-    task: JoinHandle<()>,
-}
-
-impl Session {
-    fn start(host: QuadrantHost) -> Self {
-        let notifications = Arc::<AsyncMutex<NotificationRuntimeState>>::default();
-        let seen = Arc::clone(&notifications);
-        Self {
-            notifications,
-            task: tokio::spawn(async move { host.run_session(&seen).await }),
-        }
-    }
-
-    /// Nothing of the session runs anymore once this returns, so nothing can
-    /// store or show something of its account afterwards.
-    async fn end(self) {
-        self.task.abort();
-        let _ = self.task.await;
-    }
-}
-
-#[derive(Clone)]
-struct JsonFileStore {
-    path: PathBuf,
-    cached: Arc<Mutex<CachedValues>>,
-}
-
-/// The values as last read or written, with the file's stamp at that time.
-#[derive(Default)]
-struct CachedValues {
-    values: Values,
-    stamp: Option<FileStamp>,
-}
-
-/// What a file's metadata says about its contents. `None` when the file
-/// does not exist.
-type FileStamp = Option<(std::time::SystemTime, u64)>;
-
-/// A file changed this recently may change again within the timestamp
-/// granularity of some file systems, so its stamp proves nothing yet.
-const STAMP_SETTLE_TIME: Duration = Duration::from_secs(2);
-
-impl JsonFileStore {
-    fn new(path: PathBuf) -> Result<Self> {
-        let store = Self {
-            path,
-            cached: Arc::new(Mutex::new(CachedValues::default())),
-        };
-        let values = store.load_or_set_aside()?;
-        store.lock_cached()?.values = values;
-        Ok(store)
-    }
-
-    fn lock_cached(&self) -> Result<MutexGuard<'_, CachedValues>> {
-        self.cached
-            .lock()
-            .map_err(|_| anyhow::Error::from(quadrant_core::error::ErrorCode::Busy))
-    }
-
-    /// The values on disk. A file that does not parse (a bad hand edit) is
-    /// moved aside to `<name>.corrupt-<unix ms>` and the store starts empty, so
-    /// the host fills in defaults instead of failing to start.
-    fn load_or_set_aside(&self) -> Result<Values> {
-        let error = match Self::read_values_from_disk(&self.path) {
-            Ok(values) => return Ok(values),
-            Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => error,
-            Err(error) => return Err(error),
-        };
-        let _lock = self.lock_file()?;
-        // Another process starting at the same time may have done this already.
-        match Self::read_values_from_disk(&self.path) {
-            Ok(values) => return Ok(values),
-            Err(error) if error.downcast_ref::<serde_json::Error>().is_some() => {}
-            Err(error) => return Err(error),
-        }
-        let file_name = self
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let backup = self.path.with_file_name(format!(
-            "{file_name}.corrupt-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-        ));
-        fs::rename(&self.path, &backup)?;
-        log::error!(
-            "{error:#}. Moved it to {} and started from the defaults",
-            backup.display()
-        );
-        Ok(Values::new())
-    }
-
-    fn read_values_from_disk(path: &Path) -> Result<Values> {
-        let raw = match fs::read_to_string(path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Values::new());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-
-    /// Held around every reload-modify-persist, so a write from another
-    /// process sharing the data folder is never overwritten with an older copy.
-    fn lock_file(&self) -> Result<fs::File> {
-        let mut lock_path = self.path.clone().into_os_string();
-        lock_path.push(".lock");
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        Ok(quadrant_core::modpacks::lock_file(Path::new(&lock_path))?)
-    }
-
-    fn stamp(&self) -> Result<FileStamp> {
-        match fs::metadata(&self.path) {
-            Ok(metadata) => Ok(Some((metadata.modified()?, metadata.len()))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn reload(&self, cached: &mut CachedValues) -> Result<()> {
-        // The stamp is taken first, so a write landing during the read leaves
-        // a stamp that no longer matches and the next read loads it.
-        let stamp = self.stamp()?;
-        // Do not let a failed reload turn the next write into an overwrite of
-        // disk contents using a stale in-memory snapshot.
-        cached.values = Self::read_values_from_disk(&self.path)?;
-        cached.stamp = Some(stamp);
-        Ok(())
-    }
-
-    /// Reloads only when the file changed since it was last read or written,
-    /// so the many settings reads per command don't each parse config.json.
-    fn refresh(&self, cached: &mut CachedValues) -> Result<()> {
-        let stamp = self.stamp()?;
-        let settled = stamp.is_none_or(|(modified, _)| {
-            modified.elapsed().is_ok_and(|age| age >= STAMP_SETTLE_TIME)
-        });
-        if settled && cached.stamp == Some(stamp) {
-            return Ok(());
-        }
-        self.reload(cached)
-    }
-}
-
-impl SettingsStore for JsonFileStore {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        let mut cached = self.lock_cached()?;
-        self.refresh(&mut cached)?;
-        Ok(cached.values.get(key).cloned())
-    }
-
-    fn entries(&self) -> Result<Values> {
-        let mut cached = self.lock_cached()?;
-        self.refresh(&mut cached)?;
-        Ok(cached.values.clone())
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        let mut cached = self.lock_cached()?;
-        let _lock = self.lock_file()?;
-        self.reload(&mut cached)?;
-        let mut values = cached.values.clone();
-        change(&mut values);
-        if values == cached.values {
-            return Ok(());
-        }
-        quadrant_core::modpacks::write_file_atomically(
-            &self.path,
-            serde_json::to_vec_pretty(&values)?,
-        )?;
-        cached.values = values;
-        cached.stamp = Some(self.stamp()?);
-        Ok(())
-    }
-}
-
-/// Keeps an account's tokens in the system's keyring.
-pub struct KeyringSecretStore {
-    service_name: String,
-}
-
-impl SecretStore for KeyringSecretStore {
-    fn get_secret(&self, key: &str) -> Result<Option<String>> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        map_keyring_secret_result(entry.get_password())
-    }
-
-    fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        entry.set_password(value)?;
-        Ok(())
-    }
-
-    fn delete_secret(&self, key: &str) -> Result<()> {
-        ensure_keyring_store()?;
-        let entry = Entry::new(&self.service_name, key)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-fn ensure_keyring_store() -> Result<()> {
-    ensure_initialized(&KEYRING_STORE_READY, init_keyring_store)
-}
-
-fn ensure_initialized<E: std::fmt::Display>(
-    ready: &Mutex<bool>,
-    init: impl FnOnce() -> std::result::Result<(), E>,
-) -> Result<()> {
-    let mut ready = ready.lock().unwrap_or_else(PoisonError::into_inner);
-    if !*ready {
-        init().map_err(|error| anyhow!("failed to initialize keyring store: {error}"))?;
-        *ready = true;
-    }
-    Ok(())
-}
-
-fn init_keyring_store() -> std::result::Result<(), KeyringError> {
-    #[cfg(target_os = "windows")]
-    {
-        set_default_store(windows_native_keyring_store::Store::new()?);
-        return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        set_default_store(apple_native_keyring_store::keychain::Store::new()?);
-        return Ok(());
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        set_default_store(dbus_secret_service_keyring_store::Store::new()?);
-        return Ok(());
-    }
-
-    #[allow(unreachable_code)]
-    Err(KeyringError::NotSupportedByStore(
-        "no production keyring store is configured for this platform".to_string(),
-    ))
-}
-
-fn map_keyring_secret_result(
-    result: std::result::Result<String, KeyringError>,
-) -> Result<Option<String>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(KeyringError::NoEntry) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Hands every event to whoever listens at the moment.
-#[derive(Clone)]
-struct Events(broadcast::Sender<HostEvent>);
-
-impl Events {
-    fn new() -> Self {
-        Self(broadcast::Sender::new(256))
-    }
-}
-
-impl EventSink for Events {
-    fn publish(&self, event: HostEvent) {
-        // It fails only while nobody listens.
-        let _ = self.0.send(event);
-    }
+    session: Arc<Session>,
 }
 
 impl QuadrantHost {
@@ -455,7 +120,7 @@ impl QuadrantHost {
         fs::create_dir_all(&options.data_dir)?;
         quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
-        let config_store = JsonFileStore::new(options.data_dir.join(&options.config_store_name))?;
+        let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
         settings::initialize(&config_store)?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
@@ -467,25 +132,47 @@ impl QuadrantHost {
             )?;
         }
 
+        let account = Arc::new(Account::new(
+            KeyringSecretStore::new(options.keyring_service_name.clone()),
+            AppCredentials {
+                user_agent: options.user_agent.clone(),
+                client_id: options.oauth_client_id.clone(),
+                client_secret: options.oauth_client_secret.clone(),
+                api_key: options.quadrant_api_key.clone(),
+            },
+        ));
+        let events = Events::new();
+        // Names this process to the API, which doesn't notify it of its own pushes.
+        let connection_id = Uuid::now_v7().to_string();
+        let prism = PrismLauncher::new(config_store.clone());
+        let notifications = Arc::new(Notifications::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+            PackUpdates::new(account.clone(), config_store.clone(), events.clone()),
+            options.user_agent.clone(),
+            connection_id.clone(),
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
-                account: AccountClient::new(
-                    KeyringSecretStore {
-                        service_name: options.keyring_service_name.clone(),
-                    },
-                    AppCredentials {
-                        user_agent: options.user_agent.clone(),
-                        client_id: options.oauth_client_id.clone(),
-                        client_secret: options.oauth_client_secret.clone(),
-                        api_key: options.quadrant_api_key.clone(),
-                    },
+                content: InstalledContent::new(config_store.clone(), prism.clone()),
+                prism,
+                pushes: PackPushes::new(
+                    account.clone(),
+                    config_store.clone(),
+                    events.clone(),
+                    connection_id,
                 ),
-                events: Events::new(),
-                connection_id: Uuid::now_v7().to_string(),
-                session: AsyncMutex::default(),
-                modpack_changes: AtomicU64::new(0),
-                pushed_changes: AsyncMutex::default(),
-                reported_unpushed: Mutex::default(),
+                session: Arc::new(Session::new(
+                    account.clone(),
+                    config_store.clone(),
+                    events.clone(),
+                    notifications.clone(),
+                )),
+                notifications,
+                account,
+                events,
                 config_store,
                 options,
             }),
@@ -504,34 +191,19 @@ impl QuadrantHost {
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
-        self.inner.events.0.subscribe()
-    }
-
-    fn publish(&self, event: HostEvent) {
-        self.inner.events.publish(event);
-    }
-
-    /// Tells the frontends to list one cloud modpack again, or all of them.
-    fn synced_modpacks_changed(&self, modpack_id: Option<String>) {
-        self.publish(HostEvent::SyncedModpacksChanged { modpack_id });
+        self.inner.events.subscribe()
     }
 
     /// Starts watching notifications and keeping the settings synced and the
     /// access token fresh, for whoever is signed in until
     /// [`Self::stop_background_workers`].
     pub async fn start_background_workers(&self) -> Result<()> {
-        let mut session = self.inner.session.lock().await;
-        if session.is_none() {
-            *session = Some(Session::start(self.clone()));
-        }
+        self.inner.session.start_work().await;
         Ok(())
     }
 
     pub async fn stop_background_workers(&self) -> Result<()> {
-        let mut session = self.inner.session.lock().await;
-        if let Some(session) = session.take() {
-            session.end().await;
-        }
+        self.inner.session.stop_work().await;
         Ok(())
     }
 
@@ -546,19 +218,10 @@ impl QuadrantHost {
     }
 
     /// Changes the settings for the person using Quadrant, in one write. If
-    /// that edits a synced setting, the settings clock moves too, so settings
-    /// sync takes the local copy as the newest. What Quadrant stores by itself,
-    /// such as defaults or a pulled cloud copy, goes through the store and
-    /// leaves the clock alone.
+    /// that edits a synced setting, settings sync takes the copy here as the
+    /// newest.
     pub fn change_settings(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        self.inner.config_store.edit(|values| {
-            let before = values.clone();
-            change(values);
-            if settings::is_edit(&before, values) {
-                let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-                settings::LAST_SETTINGS_UPDATED.write(values, now);
-            }
-        })
+        self.inner.config_store.change(change)
     }
 
     pub fn get_config_value(&self, key: &str) -> Result<Option<Value>> {
@@ -581,21 +244,11 @@ impl QuadrantHost {
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {
-        Ok(self.setting(&settings::MC_FOLDER)?.into())
+        self.inner.config_store.minecraft_folder()
     }
 
     pub fn get_modpacks_folder(&self) -> Result<PathBuf> {
         Ok(self.get_minecraft_folder()?.join("modpacks"))
-    }
-
-    pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
-        get_modpacks(&self.get_minecraft_folder()?, hide_free).await
-    }
-
-    /// Records the file hashes older manifests lack. Hosts run it in the
-    /// background at every launch; see [`backfill_mod_hashes`].
-    pub async fn backfill_mod_hashes(&self) -> Result<usize> {
-        backfill_mod_hashes(&self.get_minecraft_folder()?).await
     }
 
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
@@ -604,56 +257,10 @@ impl QuadrantHost {
         quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
-    pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
-        apply_modpack(&self.get_minecraft_folder()?, &name)
-    }
-
-    /// Resolves the Prism instances folder whatever the setting says, for
-    /// keeping links Quadrant already made from going stale. A modpack renamed
-    /// or deleted while the feature is off must still not leave an instance
-    /// pointing at a folder that is not there.
-    fn prism_instances_dir_for_maintenance(&self) -> Result<Option<PathBuf>> {
-        let override_dir = self
-            .setting(&settings::PRISM_LAUNCHER_FOLDER)?
-            .filter(|folder| !folder.trim().is_empty())
-            .map(PathBuf::from);
-        Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
-    }
-
-    /// The Prism instances folder for callers that list, or `None` when the
-    /// feature is off or Prism is not installed where Quadrant can see it. The
-    /// single gate every read-only Prism path goes through.
-    fn prism_instances_dir(&self) -> Result<Option<PathBuf>> {
-        if !self.setting(&settings::PRISM_LAUNCHER)? {
-            return Ok(None);
-        }
-        self.prism_instances_dir_for_maintenance()
-    }
-
-    /// The Prism instances folder for callers that act on one instance, which
-    /// have to tell a disabled feature apart from a missing Prism install.
-    fn require_prism_instances_dir(&self) -> Result<PathBuf> {
-        if !self.setting(&settings::PRISM_LAUNCHER)? {
-            return Err(anyhow::Error::from(ErrorCode::Forbidden));
-        }
-        self.prism_instances_dir_for_maintenance()?
-            .ok_or_else(|| anyhow::Error::from(ErrorCode::PrismInstanceMissing))
-    }
-
     /// Lists Prism instances, or nothing when the feature is off or Prism is
     /// not installed.
     pub fn get_prism_instances(&self) -> Result<Vec<PrismInstance>> {
-        let Some(instances_dir) = self.prism_instances_dir()? else {
-            return Ok(Vec::new());
-        };
-        prism::list_instances(&instances_dir, &self.get_minecraft_folder()?)
-    }
-
-    /// The named modpack as the listing shows it, or `ModpackMissing`.
-    async fn require_modpack(&self, name: &str) -> Result<LocalModpack> {
-        get_modpack(&self.get_minecraft_folder()?, name)
-            .await?
-            .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))
+        self.inner.prism.instances()
     }
 
     pub async fn apply_modpack_to_prism_instance(
@@ -661,49 +268,18 @@ impl QuadrantHost {
         name: String,
         instance_id: String,
     ) -> Result<()> {
-        let instances_dir = self.require_prism_instances_dir()?;
-        let pack = PackDir::open(&self.get_minecraft_folder()?, &name)?;
-        let instance_dir = prism::resolve_instance_dir(&instances_dir, &instance_id)?;
-        prism::apply_modpack_to_instance(&pack, &instance_dir).await
+        self.inner.prism.apply(&name, &instance_id).await
     }
 
     /// What applying the named modpack would change about each listed
     /// instance's components, so a frontend can show the move without knowing
     /// the component rules. Nothing while the feature is off, and no network.
     pub async fn get_prism_sync_plans(&self, name: String) -> Result<Vec<PrismSyncPlan>> {
-        let Some(instances_dir) = self.prism_instances_dir()? else {
-            return Ok(Vec::new());
-        };
-        let modpack = self.require_modpack(&name).await?;
-
-        let mut plans = Vec::new();
-        for instance in prism::list_instances(&instances_dir, &self.get_minecraft_folder()?)? {
-            let planned = prism::resolve_instance_dir(&instances_dir, &instance.id)
-                .and_then(|instance_dir| prism::read_pack_manifest(&instance_dir))
-                .and_then(|pack| prism::plan_sync(&pack, &modpack.version, modpack.mod_loader));
-            match planned {
-                Ok(plan) => plans.push(PrismSyncPlan {
-                    instance_id: instance.id,
-                    minecraft_version: plan.minecraft_version,
-                    mod_loader: plan.mod_loader,
-                }),
-                // One unreadable manifest must not cost the user the plans for
-                // the instances Quadrant can read.
-                Err(error) => log::warn!(
-                    "Skipping Prism instance \"{}\" while planning: {error}",
-                    instance.id
-                ),
-            }
-        }
-        Ok(plans)
+        self.inner.prism.sync_plans(&name).await
     }
 
     pub fn detach_prism_instance(&self, instance_id: String) -> Result<()> {
-        let instances_dir = self.require_prism_instances_dir()?;
-        prism::detach_instance(
-            &self.get_minecraft_folder()?,
-            &prism::resolve_instance_dir(&instances_dir, &instance_id)?,
-        )
+        self.inner.prism.detach(&instance_id)
     }
 
     /// Every place installed resource packs and shader packs can live: the
@@ -714,67 +290,15 @@ impl QuadrantHost {
     /// what a caller that only needs the ids and names of the locations pays
     /// for.
     pub fn get_installed_content(&self, include_files: bool) -> Result<Vec<ContentLocation>> {
-        let describe = if include_files {
-            content_location
-        } else {
-            content_location_header
-        };
-        let mut locations = vec![describe(
-            MINECRAFT_LOCATION_ID,
-            ContentLocationKind::Minecraft,
-            "",
-            &GameDir::minecraft(&self.get_minecraft_folder()?),
-        )];
-        // An unreadable Prism folder must not cost the user the Minecraft
-        // listing, which is the one every install has.
-        match self.prism_content_locations(describe) {
-            Ok(prism_locations) => locations.extend(prism_locations),
-            Err(error) => log::warn!("Ignoring Prism instances while listing content: {error}"),
-        }
-        Ok(locations)
-    }
-
-    fn prism_content_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
-        let Some(instances_dir) = self.prism_instances_dir()? else {
-            return Ok(Vec::new());
-        };
-        Ok(
-            prism::list_instances(&instances_dir, &self.get_minecraft_folder()?)?
-                .into_iter()
-                .map(|instance| {
-                    describe(
-                        &prism_location_id(&instance.id),
-                        ContentLocationKind::Prism,
-                        &instance.name,
-                        &GameDir::prism(&instances_dir.join(&instance.id)),
-                    )
-                })
-                .collect(),
-        )
-    }
-
-    /// The game directory a content location id points at.
-    ///
-    /// Takes a location id from [`Self::get_installed_content`] rather than a
-    /// path, so a frontend never names a folder for itself.
-    fn content_game_dir(&self, location_id: &str) -> Result<GameDir> {
-        match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
-            LocationRef::Minecraft => Ok(GameDir::minecraft(&self.get_minecraft_folder()?)),
-            LocationRef::Prism(instance_id) => {
-                let instances_dir = self.require_prism_instances_dir()?;
-                Ok(GameDir::prism(&prism::resolve_instance_dir(
-                    &instances_dir,
-                    instance_id,
-                )?))
-            }
-        }
+        self.inner.content.locations(include_files)
     }
 
     /// The folder `mod_type` is installed into for one content location.
+    ///
+    /// Takes a location id from [`Self::get_installed_content`] rather than a
+    /// path, so a frontend never names a folder for itself.
     pub fn content_folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
-        self.content_game_dir(location_id)?
-            .content_folder(mod_type)
-            .ok_or_else(|| anyhow::Error::from(ErrorCode::InvalidRequest))
+        self.inner.content.folder(location_id, mod_type)
     }
 
     /// Copies installed packs from one content location into another, returning
@@ -786,11 +310,9 @@ impl QuadrantHost {
         mod_type: ModType,
         file_names: Vec<String>,
     ) -> Result<usize> {
-        copy_content_files(
-            &self.content_folder(from_location, mod_type)?,
-            &self.content_folder(to_location, mod_type)?,
-            &file_names,
-        )
+        self.inner
+            .content
+            .copy(from_location, to_location, mod_type, &file_names)
     }
 
     /// Permanently removes installed packs from one content location,
@@ -801,258 +323,14 @@ impl QuadrantHost {
         mod_type: ModType,
         file_names: Vec<String>,
     ) -> Result<usize> {
-        delete_content_files(&self.content_folder(location, mod_type)?, &file_names)
-    }
-
-    /// Where a single install of `mod_type` should land, with the content
-    /// location a caller named resolved to a game directory first.
-    fn install_roots(
-        &self,
-        mod_type: ModType,
-        modpack: Option<&str>,
-        content_location: Option<&str>,
-    ) -> Result<Vec<PathBuf>> {
-        let chosen = content_location
-            .map(|location_id| self.content_game_dir(location_id))
-            .transpose()?;
-        Ok(prism::install_roots(
-            &self.get_minecraft_folder()?,
-            self.prism_instances_dir()?.as_deref(),
-            mod_type,
-            modpack,
-            chosen,
-        ))
-    }
-
-    pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
-        delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
-        self.auto_sync(&modpack_name).await;
-        Ok(())
-    }
-
-    pub async fn update_modpack(
-        &self,
-        modpack_source: String,
-        name: Option<String>,
-        version: Option<String>,
-        mod_loader: Option<ModLoader>,
-    ) -> Result<()> {
-        let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
-        update_modpack(
-            &self.get_minecraft_folder()?,
-            self.prism_instances_dir_for_maintenance()?.as_deref(),
-            &modpack_source,
-            PackChange {
-                name,
-                version,
-                mod_loader,
-            },
-        )?;
-        self.auto_sync(&modpack).await;
-        Ok(())
-    }
-
-    pub async fn create_modpack(
-        &self,
-        name: String,
-        version: String,
-        mod_loader: ModLoader,
-    ) -> Result<()> {
-        create_modpack(&self.get_minecraft_folder()?, &name, &version, mod_loader)
-    }
-
-    pub async fn delete_modpack(&self, name: String) -> Result<()> {
-        delete_modpack(
-            &self.get_minecraft_folder()?,
-            self.prism_instances_dir_for_maintenance()?.as_deref(),
-            &name,
-        )
-    }
-
-    pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
-        register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
-        self.auto_sync(&modpack).await;
-        Ok(())
-    }
-
-    pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
-        install_modpack(
-            &self.get_minecraft_folder()?,
-            mod_config,
-            &self.inner.config_store,
-            &self.inner.events,
-        )
-        .await
-    }
-
-    /// Installs a cloud pack and links it to its cloud copy, as one change.
-    pub async fn install_synced_modpack(
-        &self,
-        mod_config: InstalledModpack,
-        link: &CloudLink,
-    ) -> Result<()> {
-        install_synced_modpack(
-            &self.get_minecraft_folder()?,
-            mod_config,
-            link,
-            &self.inner.config_store,
-            &self.inner.events,
-        )
-        .await
-    }
-
-    /// See [`replaced_by_install`].
-    pub fn replaced_by_install(&self, name: &str, cloud_id: Option<&str>) -> Result<Replaced> {
-        replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
-    }
-
-    /// Applies an empty pack for Minecraft `version`, so that no mods are.
-    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
-        // Made anew every time, so one that got mods or is for an old version
-        // still clears the mods folder. There is none the first time.
-        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
-        self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
-            .await?;
-        self.frontend_apply_modpack(FREE_MODPACK.to_string())
-    }
-
-    pub async fn export_modpack_to(&self, modpack: String, destination: PathBuf) -> Result<()> {
-        let mc_folder = self.get_minecraft_folder()?;
-        let event_sink = self.inner.events.clone();
-        tokio::task::spawn_blocking(move || {
-            export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
-        })
-        .await?
-    }
-
-    pub fn set_modpack_sync_date(
-        &self,
-        time: u64,
-        modpack: String,
-        modpack_id: Option<String>,
-    ) -> Result<()> {
-        set_modpack_sync_date(
-            &self.get_minecraft_folder()?,
-            time,
-            &modpack,
-            modpack_id.as_deref(),
-        )
-    }
-
-    pub async fn check_mod_updates(
-        &self,
-        mod_to_update: Mod,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        modpack_name: String,
-    ) -> Result<Option<Mod>> {
-        let manifest = PackDir::open(&self.get_minecraft_folder()?, &modpack_name)?.manifest()?;
-        let installed = manifest
-            .iter()
-            .flat_map(|manifest| &manifest.mods)
-            .find(|mod_| mod_.id == mod_to_update.id);
-        let show_unupgradeable_mods = self.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
-
-        check_mod_updates(
-            mod_to_update,
-            minecraft_version,
-            mod_loader,
-            installed,
-            show_unupgradeable_mods,
-        )
-        .await
-    }
-
-    pub async fn install_mod(
-        &self,
-        id: String,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        source: ModSource,
-        modpack: Option<String>,
-        mod_type: ModType,
-        file_id: Option<String>,
-        content_location: Option<String>,
-    ) -> Result<()> {
-        let install_roots =
-            self.install_roots(mod_type, modpack.as_deref(), content_location.as_deref())?;
-        install_mod(
-            &install_roots,
-            &self.inner.config_store,
-            &self.inner.events,
-            id,
-            minecraft_version,
-            mod_loader,
-            source,
-            modpack.clone(),
-            mod_type,
-            file_id,
-        )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.auto_sync(&modpack).await;
-        }
-        Ok(())
-    }
-
-    pub async fn install_remote_file(
-        &self,
-        file: UniversalModFile,
-        mod_type: ModType,
-        modpack: Option<String>,
-        source: ModSource,
-        id: String,
-    ) -> Result<()> {
-        let install_roots = self.install_roots(mod_type, modpack.as_deref(), None)?;
-        install_remote_file(
-            &install_roots,
-            &self.inner.events,
-            file,
-            mod_type,
-            modpack.clone(),
-            source,
-            id,
-        )
-        .await?;
-        if let (ModType::Mod, Some(modpack)) = (mod_type, modpack) {
-            self.auto_sync(&modpack).await;
-        }
-        Ok(())
-    }
-
-    pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {
-        identify_modpack(
-            &self.get_minecraft_folder()?,
-            modpack,
-            self.setting(&settings::CURSEFORGE)?,
-            self.setting(&settings::MODRINTH)?,
-        )
-        .await
+        self.inner.content.delete(location, mod_type, &file_names)
     }
 
     /// Signs out: asks the server to end the session, then deletes the local
     /// tokens. A server that can't be reached or refuses doesn't keep the user
     /// signed in here.
     pub async fn clear_account_token(&self) -> Result<()> {
-        let mut session = self.inner.session.lock().await;
-        let was_running = self.end_session(&mut session).await;
-        let signed_out = self.account().sign_out().await;
-        if was_running {
-            *session = Some(Session::start(self.clone()));
-        }
-        signed_out
-    }
-
-    /// Ends the session and forgets what was saved of it. Returns whether one
-    /// was running.
-    async fn end_session(&self, session: &mut Option<Session>) -> bool {
-        let running = session.take();
-        let was_running = running.is_some();
-        if let Some(running) = running {
-            running.end().await;
-        }
-        self.forget_notifications();
-        was_running
+        self.inner.session.sign_out().await
     }
 
     pub async fn oauth2_login(
@@ -1061,73 +339,14 @@ impl QuadrantHost {
         redirect_uri: String,
         code_verifier: Option<String>,
     ) -> Result<()> {
-        self.account()
-            .log_in(&code, &redirect_uri, code_verifier.as_deref())
-            .await?;
-        let login = Uuid::now_v7().to_string();
-        if let Err(error) = self.inner.config_store.set(&LAST_LOGIN, Some(login)) {
-            log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
-        }
-        // This may be another account than the last one.
-        let mut session = self.inner.session.lock().await;
-        if self.end_session(&mut session).await {
-            *session = Some(Session::start(self.clone()));
-        }
-        drop(session);
-        self.publish(HostEvent::AccountChanged);
-        Ok(())
+        self.inner
+            .session
+            .sign_in(&code, &redirect_uri, code_verifier.as_deref())
+            .await
     }
 
     pub async fn read_notification(&self, notification_id: String) -> Result<()> {
-        self.account().read_notification(&notification_id).await?;
-
-        if let Some(notifications) = self
-            .mark_notification_read_and_snapshot(&notification_id)
-            .await
-        {
-            self.publish(HostEvent::NotificationsChanged(notifications));
-        }
-
-        Ok(())
-    }
-
-    pub async fn delete_synced_modpack(&self, modpack_id: String) -> Result<()> {
-        self.account().delete_synced_modpack(&modpack_id).await?;
-        if let Err(error) = self.unlink_synced_modpack(&modpack_id).await {
-            log::error!("Failed to unlink the deleted modpack {modpack_id}: {error:#}");
-        }
-        Ok(())
-    }
-
-    /// Makes the local copy of a deleted cloud modpack an unsynced one. The
-    /// API stores a push for a modpack it doesn't have as a new one, so the
-    /// next automatic push would bring the deleted copy back.
-    async fn unlink_synced_modpack(&self, modpack_id: &str) -> Result<()> {
-        for modpack in self.get_modpacks(false).await? {
-            if modpack.modpack_id.as_deref() == Some(modpack_id) {
-                self.set_modpack_sync_date(0, modpack.name, None)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn sync_modpack(&self, modpack: LocalModpack, overwrite: bool) -> Result<()> {
-        modpack.ensure_manifest_readable()?;
-        check_manifest_readable(&self.get_minecraft_folder()?, &modpack.name)?;
-        let submission = self
-            .account()
-            .sync_modpack(&modpack, overwrite, &self.inner.connection_id)
-            .await?;
-        self.reported_unpushed().remove(&modpack.name);
-
-        self.persist_sync_metadata(
-            &modpack.name,
-            submission.last_synced as u64,
-            submission.modpack_id.as_deref(),
-        )?;
-
-        self.synced_modpacks_changed(submission.modpack_id);
-        Ok(())
+        self.inner.notifications.read(&notification_id).await
     }
 
     pub async fn answer_invite(
@@ -1138,72 +357,6 @@ impl QuadrantHost {
     ) -> Result<()> {
         self.account().answer_invite(&modpack_id, answer).await?;
         self.read_notification(notification_id).await
-    }
-
-    pub async fn share_modpack(
-        &self,
-        modpack_name: String,
-    ) -> Result<QuadrantShareSubmissionResponse> {
-        let modpack = self.require_modpack(&modpack_name).await?;
-        modpack.ensure_manifest_readable()?;
-        self.share_modpack_raw(modpack.into()).await
-    }
-
-    pub async fn share_modpack_raw(
-        &self,
-        mut mod_config: InstalledModpack,
-    ) -> Result<QuadrantShareSubmissionResponse> {
-        // Renderer-built configs (e.g. the Sync tab) omit the manifest metadata,
-        // which serde otherwise defaults to a V1 config.
-        mod_config.mod_config_version = "2".to_string();
-        mod_config.quadrant_version = quadrant_core::models::quadrant_version();
-        let response = self
-            .account()
-            .share_modpack_raw(&self.inner.config_store, &mod_config)
-            .await?;
-        self.publish(HostEvent::ModpackShared(response.clone()));
-        if let Err(error) = self.send_telemetry().await {
-            log::warn!("Share succeeded but follow-up telemetry failed: {error}");
-        }
-        Ok(response)
-    }
-
-    /// The pack's unknown jars, with what blocks their upload and the provider
-    /// projects that publish them.
-    pub async fn list_unknown_mods(&self, modpack: String) -> Result<UnknownModFiles> {
-        list_unknown_mods(
-            &self.get_minecraft_folder()?,
-            &modpack,
-            self.setting(&settings::CURSEFORGE)?,
-            self.setting(&settings::MODRINTH)?,
-        )
-        .await
-    }
-
-    pub async fn upload_unknown_mod(
-        &self,
-        modpack: String,
-        file_name: String,
-        reference_existing: bool,
-    ) -> Result<UploadOutcome> {
-        let outcome = self
-            .account()
-            .upload_unknown_mod(
-                &self.get_minecraft_folder()?,
-                &modpack,
-                &file_name,
-                reference_existing,
-            )
-            .await?;
-        match outcome {
-            UploadOutcome::Uploaded { .. }
-            | UploadOutcome::AlreadyOwned { .. }
-            | UploadOutcome::ReferencedExisting { .. } => self.auto_sync(&modpack).await,
-            UploadOutcome::ExistingCopyAvailable { .. }
-            | UploadOutcome::Refused { .. }
-            | UploadOutcome::AlreadyInPack { .. } => {}
-        }
-        Ok(outcome)
     }
 
     pub async fn get_quadrant_settings(&self) -> Result<SettingsPull> {
@@ -1246,1411 +399,15 @@ impl QuadrantHost {
         )
         .await
     }
-
-    /// Pushes a modpack that was just changed here, if it is a synced one and
-    /// `autoQuadrantSync` is on. The change is on disk by now and stands
-    /// whatever happens to the push, so a failure is an event and not an error.
-    /// Only a push the user asks for may put a modpack in the cloud that isn't
-    /// there.
-    ///
-    /// A push carries the whole modpack. Changes made while one is running
-    /// wait for it, and the next push then takes all of them.
-    async fn auto_sync(&self, modpack_name: &str) {
-        let change = self.inner.modpack_changes.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut pushed = self.inner.pushed_changes.lock().await;
-        if pushed.get(modpack_name).is_some_and(|last| *last >= change) {
-            return;
-        }
-        let up_to = self.inner.modpack_changes.load(Ordering::SeqCst);
-        let result = self.push_synced_modpack(modpack_name).await;
-        pushed.insert(modpack_name.to_string(), up_to);
-        match result {
-            Err(error) if is_signed_out(&error) => {
-                log::debug!("Did not sync \"{modpack_name}\": signed out");
-            }
-            Err(error) if is_modpack_missing(&error) => {
-                log::debug!("Did not sync \"{modpack_name}\": renamed or deleted since");
-            }
-            Err(error) => {
-                log::error!("Failed to sync \"{modpack_name}\": {error:#}");
-                let modpack = modpack_name.to_string();
-                if self.reported_unpushed().insert(modpack.clone()) {
-                    self.publish(HostEvent::ModpackPushFailed { modpack });
-                }
-            }
-            Ok(()) => {
-                self.reported_unpushed().remove(modpack_name);
-            }
-        }
-    }
-
-    fn reported_unpushed(&self) -> MutexGuard<'_, HashSet<String>> {
-        self.inner
-            .reported_unpushed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    async fn push_synced_modpack(&self, modpack_name: &str) -> Result<()> {
-        if !self.setting(&settings::AUTO_QUADRANT_SYNC)? {
-            return Ok(());
-        }
-        let synced = PackDir::open(&self.get_minecraft_folder()?, modpack_name)?
-            .sync_info()
-            .filter(|sync_info| sync_info.last_synced != 0);
-        let Some(synced) = synced else {
-            return Ok(());
-        };
-        let Some(modpack_id) = synced.modpack_id else {
-            log::warn!("Skipped auto sync of {modpack_name}: it isn't linked to a cloud modpack");
-            return Ok(());
-        };
-        // The API stores a push for a modpack this account can't reach as a new
-        // one. The link stays, since it may belong to another account.
-        if self
-            .account()
-            .get_synced_modpacks(false, Some(&modpack_id))
-            .await?
-            .is_empty()
-        {
-            log::warn!("Skipped auto sync of {modpack_name}: this account has no such modpack");
-            return Ok(());
-        }
-        let modpack = self.require_modpack(modpack_name).await?;
-
-        match self.sync_modpack(modpack, false).await {
-            // The refresh lets the user see the newer cloud copy and choose.
-            Err(error) if is_cloud_sync_conflict(&error) => {
-                log::warn!("Skipped auto sync of {modpack_name}: the cloud copy is newer");
-                self.synced_modpacks_changed(Some(modpack_id));
-                Ok(())
-            }
-            result => result,
-        }
-    }
-
-    fn persist_sync_metadata(
-        &self,
-        modpack_name: &str,
-        last_synced: u64,
-        modpack_id: Option<&str>,
-    ) -> Result<()> {
-        let recorded = set_modpack_sync_date(
-            &self.get_minecraft_folder()?,
-            last_synced,
-            modpack_name,
-            modpack_id,
-        );
-        match recorded {
-            // Deleted while it synced.
-            Err(error) if is_modpack_missing(&error) => Ok(()),
-            recorded => recorded,
-        }
-    }
-
-    /// Works for whoever is signed in. That can also change without a call
-    /// here, when the refresh token is refused or another Quadrant process
-    /// signs in or out. One task runs all three loops, so ending it leaves none
-    /// of them behind.
-    async fn run_session(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
-        loop {
-            while !self.account().is_signed_in().unwrap_or(false) {
-                tokio::time::sleep(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS)).await;
-            }
-            tokio::select! {
-                () = self.notification_worker_loop(notifications) => {}
-                () = self.settings_sync_loop() => {}
-                () = self.token_refresh_loop() => {}
-            }
-            log::info!("The session has ended");
-            *notifications.lock().await = NotificationRuntimeState::default();
-            self.forget_notifications();
-            self.publish(HostEvent::AccountChanged);
-        }
-    }
-
-    async fn notification_worker_loop(&self, notifications: &AsyncMutex<NotificationRuntimeState>) {
-        let mut reconnect_attempt = 0;
-        loop {
-            if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::error!("Notification bootstrap failed: {error:#}");
-            }
-
-            let mut connected_for = None;
-            if let Err(error) = self
-                .run_notification_socket(notifications, &mut connected_for)
-                .await
-            {
-                log::warn!("Notification socket cycle ended: {error:#}");
-            }
-
-            if let Err(error) = self.bootstrap_notifications(notifications).await {
-                log::warn!("Notification catch-up failed after socket cycle: {error:#}");
-            }
-
-            reconnect_attempt = next_reconnect_attempt(reconnect_attempt, connected_for);
-            tokio::time::sleep(reconnect_delay(reconnect_attempt)).await;
-        }
-    }
-
-    async fn settings_sync_loop(&self) {
-        let mut interval = tokio::time::interval(Duration::from_secs(SETTINGS_SYNC_INTERVAL_SECS));
-        loop {
-            interval.tick().await;
-            if let Err(error) = self.sync_remote_settings().await {
-                log::warn!("Settings sync worker failed: {error:#}");
-            }
-        }
-    }
-
-    /// Keeps the access token fresh in the background so token-dependent actions
-    /// never fire with an expired token. The first tick fires immediately, so a
-    /// token that expired while the app was closed is refreshed on startup.
-    ///
-    /// Returns once the account is gone or another process signed in. Any
-    /// request can find the refresh token refused, so each round looks for the
-    /// tokens as well.
-    async fn token_refresh_loop(&self) {
-        let mut interval =
-            tokio::time::interval(Duration::from_secs(TOKEN_REFRESH_CHECK_INTERVAL_SECS));
-        let mut failures = 0;
-        let mut ticks_to_skip = 0;
-        let last_login = || self.setting(&LAST_LOGIN).ok();
-        let login = last_login();
-        loop {
-            interval.tick().await;
-            let signed_in_elsewhere = last_login().is_some_and(|last| Some(last) != login);
-            if signed_in_elsewhere || matches!(self.account().is_signed_in(), Ok(false)) {
-                return;
-            }
-            if ticks_to_skip > 0 {
-                ticks_to_skip -= 1;
-                continue;
-            }
-            match self.refresh_account_token_if_due().await {
-                Ok(()) => failures = 0,
-                Err(error) if is_signed_out(&error) => return,
-                Err(error) => {
-                    failures += 1;
-                    ticks_to_skip = token_refresh_ticks_to_skip(failures);
-                    log::warn!("Proactive token refresh worker failed: {error:#}");
-                }
-            }
-        }
-    }
-
-    /// Refreshes the access token when its recorded deadline has passed and
-    /// signals the frontend to re-read account state. A no-op when the user is
-    /// signed out or the token is not yet due.
-    async fn refresh_account_token_if_due(&self) -> Result<()> {
-        if !self.account().needs_refresh()? {
-            return Ok(());
-        }
-        self.account().refresh().await?;
-        self.publish(HostEvent::AccountChanged);
-        Ok(())
-    }
-
-    async fn bootstrap_notifications(
-        &self,
-        seen: &AsyncMutex<NotificationRuntimeState>,
-    ) -> Result<()> {
-        let cursor = self.load_notification_cursor()?;
-        let (notifications, next_cursor) = self
-            .account()
-            .get_notifications_since(cursor.clone())
-            .await?;
-
-        if notifications.is_empty() && next_cursor == cursor {
-            return Ok(());
-        }
-
-        let merge_outcome = {
-            let mut seen = seen.lock().await;
-            let merge_outcome = merge_notifications_and_collect_updates(&mut seen, notifications);
-            if seen.cursor != next_cursor {
-                seen.cursor = next_cursor.clone();
-            }
-            merge_outcome
-        };
-
-        self.persist_notification_cursor(&next_cursor)?;
-
-        if let Some(notifications) = merge_outcome.notifications_for_ui {
-            self.publish(HostEvent::NotificationsChanged(notifications));
-        }
-
-        for modpack_id in merge_outcome.membership_modpack_ids {
-            self.synced_modpacks_changed(Some(modpack_id));
-        }
-
-        for notification in merge_outcome.modpack_sync_notifications {
-            if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
-                log::warn!("Failed to process bootstrapped modpack sync notification: {error}");
-            } else {
-                seen.lock().await.mark_modpack_sync_processed(&notification);
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Runs one socket connection until it fails, recording in `connected_for`
-    /// how long it stayed open once the handshake succeeded.
-    async fn run_notification_socket(
-        &self,
-        seen: &AsyncMutex<NotificationRuntimeState>,
-        connected_for: &mut Option<Duration>,
-    ) -> Result<()> {
-        let token = self.account().access_token()?;
-        let cursor = seen.lock().await.cursor.clone();
-
-        let ws_url = self.build_notification_ws_url(&cursor, &self.inner.connection_id)?;
-        let mut request = ws_url.as_str().into_client_request()?;
-        request
-            .headers_mut()
-            .insert("Authorization", format!("Bearer {token}").parse()?);
-        request
-            .headers_mut()
-            .insert("User-Agent", self.inner.options.user_agent.parse()?);
-
-        let mut socket = open_socket(request).await?;
-        let connected_at = tokio::time::Instant::now();
-        let result = self.read_notification_frames(seen, &mut socket).await;
-        *connected_for = Some(connected_at.elapsed());
-        result
-    }
-
-    async fn read_notification_frames(
-        &self,
-        seen: &AsyncMutex<NotificationRuntimeState>,
-        socket: &mut NotificationSocket,
-    ) -> Result<()> {
-        loop {
-            let frame = match tokio::time::timeout(WS_READ_TIMEOUT, socket.next()).await {
-                Ok(Some(frame)) => frame?,
-                Ok(None) => return Err(anyhow!("notification websocket stream ended")),
-                Err(_) => return Err(anyhow!("notification websocket went silent")),
-            };
-            match frame {
-                Message::Text(payload) => self.handle_notification_ws_frame(seen, &payload).await?,
-                Message::Close(frame) => {
-                    let reason = frame
-                        .map(|frame| frame.reason.to_string())
-                        .unwrap_or_else(|| "closed".to_string());
-                    return Err(anyhow!("notification websocket closed: {reason}"));
-                }
-                Message::Ping(_) | Message::Pong(_) | Message::Binary(_) | Message::Frame(_) => {}
-            }
-        }
-    }
-
-    async fn handle_notification_ws_frame(
-        &self,
-        seen: &AsyncMutex<NotificationRuntimeState>,
-        payload: &str,
-    ) -> Result<()> {
-        match serde_json::from_str::<NotificationWsFrame>(payload)? {
-            NotificationWsFrame::Connected { server_time } => {
-                log::info!("Notification websocket connected at {server_time}");
-            }
-            NotificationWsFrame::Notification {
-                delivery: _,
-                notification,
-            } => {
-                let notifications_to_emit = {
-                    let mut seen = seen.lock().await;
-                    let outcome = seen.upsert(notification.clone());
-                    outcome.changed.then(|| seen.notifications_for_ui())
-                };
-
-                if let Some(notifications) = notifications_to_emit {
-                    self.publish(HostEvent::NotificationsChanged(notifications));
-                }
-
-                if is_modpack_sync_notification(&notification) {
-                    if let Err(error) = self.handle_modpack_sync_notification(&notification).await {
-                        log::warn!("Failed to process modpack sync notification: {error}");
-                    } else {
-                        seen.lock().await.mark_modpack_sync_processed(&notification);
-                    }
-                }
-
-                if is_modpack_membership_notification(&notification)
-                    && let Some(modpack_id) = notification.resource_id
-                {
-                    self.synced_modpacks_changed(Some(modpack_id));
-                }
-            }
-            NotificationWsFrame::ReplayComplete { truncated, .. } => {
-                if truncated {
-                    self.bootstrap_notifications(seen).await?;
-                }
-            }
-            NotificationWsFrame::Error { error } => {
-                if error.to_lowercase().contains("lagged") {
-                    self.bootstrap_notifications(seen).await?;
-                }
-                return Err(anyhow!("notification websocket error frame: {error}"));
-            }
-            NotificationWsFrame::Unknown => {
-                // Newer backends may add event types; ignoring them keeps the
-                // socket alive instead of forcing a reconnect/re-bootstrap loop.
-                log::debug!("Ignoring unknown notification websocket frame: {payload}");
-            }
-        }
-
-        Ok(())
-    }
-
-    fn build_notification_ws_url(
-        &self,
-        cursor: &NotificationCursor,
-        connection_id: &str,
-    ) -> Result<Url> {
-        let base = self
-            .inner
-            .options
-            .api_base_url
-            .clone()
-            .unwrap_or_else(quadrant_core::account::backend_base_url);
-        let mut url = Url::parse(&base)?;
-        match url.scheme() {
-            "https" => url
-                .set_scheme("wss")
-                .map_err(|_| anyhow!("invalid ws scheme"))?,
-            "http" => url
-                .set_scheme("ws")
-                .map_err(|_| anyhow!("invalid ws scheme"))?,
-            "wss" | "ws" => {}
-            _ => return Err(anyhow!("unsupported backend scheme")),
-        }
-        let base_path = url.path().trim_end_matches('/');
-        url.set_path(&format!("{base_path}/account/notifications/ws"));
-        {
-            let mut query = url.query_pairs_mut();
-            if let Some(created_at) = cursor.created_at.as_deref() {
-                query.append_pair("since", created_at);
-            }
-            query.append_pair("replay_limit", &WS_REPLAY_LIMIT.to_string());
-            query.append_pair("modpack_sync", "true");
-            query.append_pair("connection_id", connection_id);
-        }
-        Ok(url)
-    }
-
-    async fn handle_modpack_sync_notification(&self, notification: &Notification) -> Result<()> {
-        let applied = self.apply_synced_update(notification).await;
-        // The cloud copy is newer whatever became of the update here, and the
-        // list of cloud packs is where the user can install it.
-        self.synced_modpacks_changed(notification.resource_id.clone());
-        applied
-    }
-
-    async fn apply_synced_update(&self, notification: &Notification) -> Result<()> {
-        let synced_modpack = self
-            .resolve_synced_modpack_from_notification(notification)
-            .await?;
-        let auto_quadrant_sync = self.setting(&settings::AUTO_QUADRANT_SYNC)?;
-
-        if auto_quadrant_sync
-            && let Some(local_modpack) =
-                self.resolve_local_modpack_for_sync(&synced_modpack).await?
-        {
-            self.maybe_apply_remote_modpack_update(&local_modpack, &synced_modpack)
-                .await?;
-        }
-        Ok(())
-    }
-
-    async fn resolve_synced_modpack_from_notification(
-        &self,
-        notification: &Notification,
-    ) -> Result<SyncedModpack> {
-        if let Body::ModpackUpdate {
-            modpack: Some(modpack),
-            ..
-        } = Notice::from(notification).body
-        {
-            return Ok(*modpack);
-        }
-
-        let resource_id = notification
-            .resource_id
-            .as_deref()
-            .ok_or_else(|| anyhow!("modpack sync notification missing resource_id"))?;
-        self.account()
-            .get_synced_modpacks(false, Some(resource_id))
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow!("modpack sync fallback fetch returned no modpack"))
-    }
-
-    /// Only a local pack recording the synced pack's id takes its updates
-    /// unasked. A pack that merely shares its name may be a different one.
-    async fn resolve_local_modpack_for_sync(
-        &self,
-        synced_modpack: &SyncedModpack,
-    ) -> Result<Option<LocalModpack>> {
-        Ok(get_modpacks(&self.get_minecraft_folder()?, true)
-            .await?
-            .into_iter()
-            .find(|modpack| {
-                modpack.modpack_id.as_deref() == Some(synced_modpack.modpack_id.as_str())
-            }))
-    }
-
-    async fn maybe_apply_remote_modpack_update(
-        &self,
-        local_modpack: &LocalModpack,
-        synced_modpack: &SyncedModpack,
-    ) -> Result<()> {
-        let link = synced_modpack.link();
-        if link.synced_at.timestamp() <= local_modpack.last_synced / 1000 {
-            return Ok(());
-        }
-
-        local_modpack.ensure_manifest_readable()?;
-        let remote = synced_modpack.to_installed(&local_modpack.name)?;
-        // Whoever can push to a pack decides which files its members run, so
-        // a link to an arbitrary host, or a file someone else uploaded, waits
-        // for the user to apply it.
-        let own_uploads = if remote
-            .mods
-            .iter()
-            .any(|mod_| mod_.source == ModSource::Quadrant)
-        {
-            self.account().own_upload_hashes().await
-        } else {
-            Default::default()
-        };
-        let review = review_incoming_mods(&local_modpack.mods, &remote.mods, &own_uploads);
-        let warning = |applied| {
-            let names = |mods: &[InstalledMod]| {
-                mods.iter()
-                    .map(|mod_| mod_.display_name().to_string())
-                    .collect()
-            };
-            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
-                modpack_id: synced_modpack.modpack_id.clone(),
-                name: local_modpack.name.clone(),
-                applied,
-                online_mods: names(&review.online),
-                unverified_mods: names(&review.unverified),
-                uploaded_mods: names(&review.uploaded_by_others),
-            })
-        };
-        if !review.online.is_empty() || !review.uploaded_by_others.is_empty() {
-            log::warn!(
-                "Held back a synced update of \"{}\": it adds or changes Online or uploaded mods",
-                local_modpack.name
-            );
-            self.publish(warning(false));
-            return Ok(());
-        }
-
-        self.install_synced_modpack(remote, &link).await?;
-        if !review.unverified.is_empty() {
-            self.publish(warning(true));
-        }
-        Ok(())
-    }
-
-    async fn sync_remote_settings(&self) -> Result<()> {
-        if !self.setting(&settings::SYNC_SETTINGS)? {
-            return Ok(());
-        }
-
-        match self.get_quadrant_settings().await? {
-            SettingsPull::LocalNewer | SettingsPull::NoRemote => {
-                self.submit_quadrant_settings().await
-            }
-            SettingsPull::UpToDate | SettingsPull::Applied => Ok(()),
-        }
-    }
-
-    async fn mark_notification_read_and_snapshot(
-        &self,
-        notification_id: &str,
-    ) -> Option<Vec<Notification>> {
-        let session = self.inner.session.lock().await;
-        let mut seen = session.as_ref()?.notifications.lock().await;
-        seen.mark_read(notification_id)
-            .then(|| seen.notifications_for_ui())
-    }
-
-    fn load_notification_cursor(&self) -> Result<NotificationCursor> {
-        let values = self.inner.config_store.entries()?;
-        Ok(NotificationCursor {
-            created_at: CURSOR_CREATED_AT.read(&values),
-            notification_id: CURSOR_NOTIFICATION_ID.read(&values),
-        })
-    }
-
-    /// Takes the last account's notifications off the screen and forgets how far
-    /// they were read, so the next one gets all of its own. Signing in does it
-    /// again, so a failure is no reason to fail a sign-out.
-    fn forget_notifications(&self) {
-        if let Err(error) = self.persist_notification_cursor(&NotificationCursor::default()) {
-            log::warn!("Failed to forget the notification cursor: {error:#}");
-        }
-        self.publish(HostEvent::NotificationsChanged(Vec::new()));
-    }
-
-    fn persist_notification_cursor(&self, cursor: &NotificationCursor) -> Result<()> {
-        self.inner.config_store.edit(|values| {
-            CURSOR_CREATED_AT.write(values, cursor.created_at.clone());
-            CURSOR_NOTIFICATION_ID.write(values, cursor.notification_id.clone());
-        })
-    }
-}
-
-#[derive(Default, Clone)]
-struct NotificationRuntimeState {
-    by_key: HashMap<String, Notification>,
-    key_by_notification_id: HashMap<String, String>,
-    processed_modpack_sync_by_key: HashMap<String, String>,
-    cursor: NotificationCursor,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct UpsertOutcome {
-    changed: bool,
-}
-
-struct MergeNotificationsOutcome {
-    notifications_for_ui: Option<Vec<Notification>>,
-    modpack_sync_notifications: Vec<Notification>,
-    membership_modpack_ids: Vec<String>,
-}
-
-impl NotificationRuntimeState {
-    fn upsert(&mut self, notification: Notification) -> UpsertOutcome {
-        self.advance_cursor(&notification);
-        let identity_key = notification_identity_key(&notification);
-        match self.by_key.get(&identity_key) {
-            Some(existing) if existing == &notification => UpsertOutcome { changed: false },
-            Some(_) => {
-                if let Some(previous) = self
-                    .by_key
-                    .insert(identity_key.clone(), notification.clone())
-                {
-                    self.key_by_notification_id
-                        .remove(previous.notification_id.as_str());
-                }
-                self.key_by_notification_id
-                    .insert(notification.notification_id.clone(), identity_key);
-                UpsertOutcome { changed: true }
-            }
-            None => {
-                self.by_key
-                    .insert(identity_key.clone(), notification.clone());
-                self.key_by_notification_id
-                    .insert(notification.notification_id.clone(), identity_key);
-                if self.by_key.len() > NOTIFICATION_HISTORY_LIMIT {
-                    self.forget_oldest();
-                }
-                UpsertOutcome { changed: true }
-            }
-        }
-    }
-
-    /// Keeps a long session from growing the list without bound: the server
-    /// replays no more than this many on a reconnect either.
-    fn forget_oldest(&mut self) {
-        let Some(oldest_key) = self
-            .by_key
-            .iter()
-            .min_by(|(_, left), (_, right)| {
-                left.created_at_unix
-                    .cmp(&right.created_at_unix)
-                    .then_with(|| left.notification_id.cmp(&right.notification_id))
-            })
-            .map(|(key, _)| key.clone())
-        else {
-            return;
-        };
-        if let Some(oldest) = self.by_key.remove(&oldest_key) {
-            self.key_by_notification_id
-                .remove(oldest.notification_id.as_str());
-        }
-    }
-
-    fn mark_read(&mut self, notification_id: &str) -> bool {
-        let Some(identity_key) = self.key_by_notification_id.get(notification_id).cloned() else {
-            return false;
-        };
-        let Some(notification) = self.by_key.get_mut(identity_key.as_str()) else {
-            return false;
-        };
-        if notification.read {
-            return false;
-        }
-        notification.read = true;
-        true
-    }
-
-    fn notifications_for_ui(&self) -> Vec<Notification> {
-        let mut notifications = self.by_key.values().cloned().collect::<Vec<_>>();
-        notifications.sort_by(|a, b| {
-            b.created_at_unix
-                .cmp(&a.created_at_unix)
-                .then_with(|| b.notification_id.cmp(&a.notification_id))
-        });
-        notifications
-    }
-
-    fn advance_cursor(&mut self, notification: &Notification) {
-        let current_created_at = self.cursor.created_at.as_deref();
-        let current_notification_id = self.cursor.notification_id.as_deref();
-        let is_newer = match current_created_at {
-            None => true,
-            Some(created_at) => {
-                notification.created_at.as_str() > created_at
-                    || (notification.created_at.as_str() == created_at
-                        && current_notification_id
-                            .map(|id| notification.notification_id.as_str() > id)
-                            .unwrap_or(true))
-            }
-        };
-
-        if is_newer {
-            self.cursor = NotificationCursor {
-                created_at: Some(notification.created_at.clone()),
-                notification_id: Some(notification.notification_id.clone()),
-            };
-        }
-    }
-
-    fn should_process_modpack_sync_notification(&self, notification: &Notification) -> bool {
-        if !is_modpack_sync_notification(notification) {
-            return false;
-        }
-
-        let identity_key = notification_identity_key(notification);
-        self.processed_modpack_sync_by_key
-            .get(identity_key.as_str())
-            .map(|notification_id| notification_id != &notification.notification_id)
-            .unwrap_or(true)
-    }
-
-    fn mark_modpack_sync_processed(&mut self, notification: &Notification) {
-        if !is_modpack_sync_notification(notification) {
-            return;
-        }
-
-        let identity_key = notification_identity_key(notification);
-        self.processed_modpack_sync_by_key
-            .insert(identity_key, notification.notification_id.clone());
-    }
-}
-
-fn merge_notifications_and_collect_updates(
-    runtime: &mut NotificationRuntimeState,
-    mut notifications: Vec<Notification>,
-) -> MergeNotificationsOutcome {
-    notifications.sort_by(|left, right| {
-        left.created_at_unix
-            .cmp(&right.created_at_unix)
-            .then_with(|| left.notification_id.cmp(&right.notification_id))
-    });
-
-    let mut changed = false;
-    let mut latest_modpack_sync_by_key = HashMap::new();
-    let mut modpack_sync_order = Vec::new();
-    let mut membership_modpack_ids: Vec<String> = Vec::new();
-
-    for notification in notifications {
-        let should_queue_modpack_sync =
-            runtime.should_process_modpack_sync_notification(&notification);
-        let outcome = runtime.upsert(notification.clone());
-        changed |= outcome.changed;
-
-        // Gating on `changed` keeps a re-bootstrap of the same history from
-        // re-emitting refreshes the renderer has already acted on.
-        if outcome.changed
-            && is_modpack_membership_notification(&notification)
-            && let Some(resource_id) = notification.resource_id.as_deref()
-            && !membership_modpack_ids.iter().any(|id| id == resource_id)
-        {
-            membership_modpack_ids.push(resource_id.to_string());
-        }
-
-        if should_queue_modpack_sync {
-            let identity_key = notification_identity_key(&notification);
-            latest_modpack_sync_by_key.insert(identity_key.clone(), notification);
-            if let Some(index) = modpack_sync_order
-                .iter()
-                .position(|existing| existing == &identity_key)
-            {
-                modpack_sync_order.remove(index);
-            }
-            modpack_sync_order.push(identity_key);
-        }
-    }
-
-    MergeNotificationsOutcome {
-        notifications_for_ui: changed.then(|| runtime.notifications_for_ui()),
-        modpack_sync_notifications: modpack_sync_order
-            .into_iter()
-            .filter_map(|identity_key| latest_modpack_sync_by_key.remove(&identity_key))
-            .collect(),
-        membership_modpack_ids,
-    }
-}
-
-/// After `failures` refreshes in a row failed, how many checks to let pass
-/// before the next try: 1, 3, 7, ... up to 31, so an unreachable server is
-/// asked at most every 32 minutes instead of every minute.
-fn token_refresh_ticks_to_skip(failures: u32) -> u32 {
-    (1 << failures.min(5)) - 1
-}
-
-/// A connection that stayed open this long was healthy, so the next drop is
-/// retried quickly again. One the server accepts and then drops at once keeps
-/// backing off instead of being retried every second.
-const WS_STABLE_CONNECTION: Duration = Duration::from_secs(30);
-
-fn next_reconnect_attempt(previous: u32, connected_for: Option<Duration>) -> u32 {
-    if connected_for.is_some_and(|uptime| uptime >= WS_STABLE_CONNECTION) {
-        1
-    } else {
-        previous.saturating_add(1)
-    }
-}
-
-fn reconnect_delay(attempt: u32) -> Duration {
-    let secs = match attempt {
-        0 | 1 => 1,
-        2 => 2,
-        3 => 5,
-        4 => 10,
-        5 => 30,
-        _ => 60,
-    };
-    Duration::from_secs(secs)
-}
-
-fn is_modpack_sync_notification(notification: &Notification) -> bool {
-    notification.notification_type.as_deref() == Some(MODPACK_SYNC_NOTIFICATION_TYPE)
-}
-
-fn is_modpack_membership_notification(notification: &Notification) -> bool {
-    notification.notification_type.as_deref() == Some(MODPACK_MEMBERSHIP_NOTIFICATION_TYPE)
-}
-
-fn notification_identity_key(notification: &Notification) -> String {
-    if is_modpack_sync_notification(notification)
-        && let Some(resource_id) = notification.resource_id.as_deref()
-    {
-        return format!("{MODPACK_SYNC_NOTIFICATION_TYPE}:{resource_id}");
-    }
-    notification.notification_id.clone()
-}
-
-type NotificationSocket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn open_socket(request: Request) -> Result<NotificationSocket> {
-    // The updater plugin builds rustls with a second crypto provider, and the socket
-    // panics on two unless one is the default. An error means one already is.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let (socket, _) = tokio::time::timeout(WS_CONNECT_TIMEOUT, connect_async(request))
-        .await
-        .map_err(|_| anyhow!("notification websocket connect timed out"))??;
-    Ok(socket)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        JsonFileStore, Notification, NotificationCursor, NotificationRuntimeState, QuadrantHost,
-        QuadrantHostOptions, Uuid, is_modpack_membership_notification,
-        merge_notifications_and_collect_updates,
-    };
-    use quadrant_core::{
-        account::KEYRING_SERVICE,
-        account::quadrant_sync::SyncedModpack,
-        content::{ContentLocation, ContentLocationKind, PACK_TYPES},
-        events::{HostEvent, ModpackSyncWarning},
-        mc_mod::ModType,
-        models::{
-            InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
-            modpack_path,
-        },
-        ports::SettingsStore,
-        prism::PrismSyncPlan,
-        settings,
-    };
-    use serde_json::{Value, json};
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-    };
-    use tempfile::tempdir;
-
-    #[test]
-    fn keyring_initialization_is_retried_until_it_succeeds() {
-        let ready = std::sync::Mutex::new(false);
-        let mut calls = 0;
-        let mut init = |succeed: bool| {
-            calls += 1;
-            if succeed {
-                Ok(())
-            } else {
-                Err("no secret service")
-            }
-        };
-
-        assert!(super::ensure_initialized(&ready, || init(false)).is_err());
-        assert!(super::ensure_initialized(&ready, || init(true)).is_ok());
-        assert!(super::ensure_initialized(&ready, || init(false)).is_ok());
-        assert_eq!(calls, 2);
-    }
-
-    #[test]
-    fn failed_token_refreshes_back_off() {
-        let skips: Vec<_> = (1..=7).map(super::token_refresh_ticks_to_skip).collect();
-        assert_eq!(skips, [1, 3, 7, 15, 31, 31, 31]);
-    }
-
-    #[test]
-    fn reconnects_back_off_until_a_connection_stays_up() {
-        use super::{next_reconnect_attempt, reconnect_delay};
-        use std::time::Duration;
-
-        let mut attempt = 0;
-        for _ in 0..6 {
-            attempt = next_reconnect_attempt(attempt, Some(Duration::from_secs(1)));
-        }
-        assert_eq!(reconnect_delay(attempt), Duration::from_secs(60));
-        assert_eq!(next_reconnect_attempt(attempt, None), 7);
-
-        attempt = next_reconnect_attempt(attempt, Some(Duration::from_secs(45)));
-        assert_eq!(reconnect_delay(attempt), Duration::from_secs(1));
-    }
-
-    fn notification(id: &str, unix: i64, read: bool) -> Notification {
-        Notification {
-            notification_id: id.to_string(),
-            user_id: "u1".to_string(),
-            notification_type: Some("invite_to_sync".to_string()),
-            resource_id: None,
-            message: "{\"simple_message\":\"hello\"}".to_string(),
-            created_at: format!("2026-03-20T10:{unix:02}:00Z"),
-            created_at_unix: unix,
-            read,
-        }
-    }
-
-    fn membership_notification(id: &str, unix: i64, resource_id: &str) -> Notification {
-        Notification {
-            notification_type: Some("modpack_membership".to_string()),
-            resource_id: Some(resource_id.to_string()),
-            message: "{\"notification_type\":\"modpack_membership\"}".to_string(),
-            ..notification(id, unix, false)
-        }
-    }
-
-    /// A host whose Minecraft folder is a temp dir holding one modpack. Its
-    /// keyring service name is unique per run, so a test that unintentionally
-    /// reaches a signed-in code path fails on the missing token instead of
-    /// talking to the developer's real account.
-    fn sync_host(temp_dir: &Path) -> (QuadrantHost, PathBuf) {
-        let mc_folder = temp_dir.join(".minecraft");
-        fs::create_dir_all(mc_folder.join("modpacks").join("pack")).unwrap();
-
-        let mut options =
-            QuadrantHostOptions::new(temp_dir.join("data"), "client", "secret", "api-key");
-        options.keyring_service_name = format!("quadrant-test-{}", Uuid::now_v7());
-
-        let host = QuadrantHost::new(options).unwrap();
-        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
-        (host, mc_folder)
-    }
-
-    fn local_modpack(last_synced: i64) -> LocalModpack {
-        LocalModpack {
-            name: "pack".to_string(),
-            version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: Vec::new(),
-            unknown_mods: false,
-            is_applied: false,
-            last_synced,
-            modpack_id: Some("modpack-7".to_string()),
-            manifest_error: None,
-        }
-    }
-
-    #[test]
-    fn json_store_persists_updates() {
-        let temp_dir = tempdir().unwrap();
-        let store = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        store.set(&settings::MODRINTH, false).unwrap();
-        let reloaded = JsonFileStore::new(temp_dir.path().join("config.json")).unwrap();
-        assert!(!reloaded.get(&settings::MODRINTH).unwrap());
-    }
-
-    #[test]
-    fn json_store_sets_unreadable_documents_aside_and_starts_empty() {
-        for document in ["[]", "null", "true", "42", "\"settings\"", "{\"mcFolder\":"] {
-            let temp_dir = tempdir().unwrap();
-            let path = temp_dir.path().join("config.json");
-            fs::write(&path, document).unwrap();
-
-            let store = JsonFileStore::new(path.clone()).unwrap();
-
-            assert!(store.entries().unwrap().is_empty(), "kept {document}");
-            assert!(!path.exists());
-            let backups: Vec<_> = fs::read_dir(temp_dir.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| {
-                    path.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("config.json.corrupt-")
-                })
-                .collect();
-            assert_eq!(backups.len(), 1);
-            assert_eq!(fs::read_to_string(&backups[0]).unwrap(), document);
-
-            store.set(&settings::MODRINTH, false).unwrap();
-            let reloaded = JsonFileStore::new(path).unwrap();
-            assert!(!reloaded.get(&settings::MODRINTH).unwrap());
-        }
-    }
-
-    #[test]
-    fn json_stores_sharing_a_file_keep_each_others_writes() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        // Separate stores have separate in-process locks, like two processes.
-        let stores = [
-            JsonFileStore::new(path.clone()).unwrap(),
-            JsonFileStore::new(path.clone()).unwrap(),
-        ];
-        std::thread::scope(|scope| {
-            for (index, store) in stores.iter().enumerate() {
-                scope.spawn(move || {
-                    for key in 0..40 {
-                        store
-                            .edit(|values| {
-                                values.insert(format!("key-{index}-{key}"), json!(key));
-                            })
-                            .unwrap();
-                    }
-                });
-            }
-        });
-        assert_eq!(
-            JsonFileStore::new(path).unwrap().entries().unwrap().len(),
-            80
-        );
-    }
-
-    #[test]
-    fn json_store_reads_the_file_again_only_when_it_changed() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        let write_aged = |contents: &str, modified: std::time::SystemTime| {
-            fs::write(&path, contents).unwrap();
-            fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(modified)
-                .unwrap();
-        };
-        write_aged(r#"{"mcFolder":"/a"}"#, an_hour_ago);
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
-
-        // Same size and time: the cached copy answers without a parse.
-        write_aged(r#"{"mcFolder":"/b"}"#, an_hour_ago);
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/a");
-
-        // Another process's write moves the stamp.
-        write_aged(
-            r#"{"mcFolder":"/b"}"#,
-            an_hour_ago + std::time::Duration::from_secs(60),
-        );
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/b");
-
-        let other = JsonFileStore::new(path.clone()).unwrap();
-        other.set(&settings::MC_FOLDER, "/c".to_string()).unwrap();
-        assert_eq!(store.get(&settings::MC_FOLDER).unwrap(), "/c");
-        fs::remove_file(&path).unwrap();
-        assert_eq!(store.get_value("mcFolder").unwrap(), None);
-    }
-
-    #[test]
-    fn json_store_preserves_invalid_disk_contents_on_mutation() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set(&settings::MODRINTH, true).unwrap();
-
-        for document in ["{\"mcFolder\":", "[]"] {
-            fs::write(&path, document).unwrap();
-            assert!(store.set(&settings::CURSEFORGE, false).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), document);
-        }
-
-        fs::write(&path, r#"{"mcFolder":"/repaired/minecraft"}"#).unwrap();
-        store.set(&settings::CURSEFORGE, false).unwrap();
-        let repaired = JsonFileStore::new(path).unwrap();
-        assert_eq!(
-            Value::Object(repaired.entries().unwrap()),
-            json!({ "mcFolder": "/repaired/minecraft", "curseforge": false })
-        );
-    }
-
-    #[test]
-    fn notification_merge_deduplicates_and_orders() {
-        let mut state = NotificationRuntimeState::default();
-        assert!(
-            merge_notifications_and_collect_updates(
-                &mut state,
-                vec![notification("n1", 1, false), notification("n2", 2, false)]
-            )
-            .notifications_for_ui
-            .is_some()
-        );
-        assert!(
-            merge_notifications_and_collect_updates(&mut state, vec![notification("n1", 1, false)])
-                .notifications_for_ui
-                .is_none()
-        );
-
-        let notifications = state.notifications_for_ui();
-        assert_eq!(notifications[0].notification_id, "n2");
-        assert_eq!(
-            state.cursor,
-            NotificationCursor {
-                created_at: Some("2026-03-20T10:02:00Z".to_string()),
-                notification_id: Some("n2".to_string()),
-            }
-        );
-    }
-
-    #[test]
-    fn notification_state_keeps_only_the_newest_history() {
-        let mut state = NotificationRuntimeState::default();
-        let total = super::NOTIFICATION_HISTORY_LIMIT + 5;
-        merge_notifications_and_collect_updates(
-            &mut state,
-            (0..total)
-                .rev()
-                .map(|index| notification(&format!("n{index:04}"), index as i64, false))
-                .collect(),
-        );
-
-        let notifications = state.notifications_for_ui();
-        assert_eq!(notifications.len(), super::NOTIFICATION_HISTORY_LIMIT);
-        assert_eq!(
-            notifications[0].notification_id,
-            format!("n{:04}", total - 1)
-        );
-        assert_eq!(notifications.last().unwrap().notification_id, "n0005");
-        assert!(!state.mark_read("n0004"));
-        assert!(state.mark_read("n0005"));
-    }
-
-    #[test]
-    fn membership_notifications_are_told_apart_by_type() {
-        assert!(is_modpack_membership_notification(
-            &membership_notification("m1", 1, "pack-1")
-        ));
-        assert!(!is_modpack_membership_notification(&notification(
-            "n1", 1, false
-        )));
-    }
-
-    #[test]
-    fn notification_merge_collects_each_membership_modpack_once() {
-        let mut state = NotificationRuntimeState::default();
-        let outcome = merge_notifications_and_collect_updates(
-            &mut state,
-            vec![
-                membership_notification("m1", 1, "pack-1"),
-                membership_notification("m2", 2, "pack-1"),
-                membership_notification("m3", 3, "pack-2"),
-            ],
-        );
-        assert_eq!(outcome.membership_modpack_ids, ["pack-1", "pack-2"]);
-
-        let replayed = merge_notifications_and_collect_updates(
-            &mut state,
-            vec![membership_notification("m1", 1, "pack-1")],
-        );
-        assert!(replayed.membership_modpack_ids.is_empty());
-    }
-
-    #[test]
-    fn persist_sync_metadata_records_what_the_server_returned() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-
-        host.persist_sync_metadata("pack", 1_762_000_000, Some("modpack-7"))
-            .unwrap();
-
-        let sync_info: SyncInfo = serde_json::from_str(
-            &fs::read_to_string(modpack_path(&mc_folder, "pack").join("quadrantSync.json"))
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(sync_info.last_synced, 1_762_000_000);
-        assert_eq!(sync_info.modpack_id.as_deref(), Some("modpack-7"));
-
-        // A pack deleted while it was pushed leaves nothing to record.
-        fs::remove_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        host.persist_sync_metadata("pack", 1_762_000_060, Some("modpack-7"))
-            .unwrap();
-        assert!(!modpack_path(&mc_folder, "pack").exists());
-    }
-
-    /// The listing the renderer sends can predate the damage, so the push
-    /// checks the file itself, before it needs an account.
-    #[tokio::test]
-    async fn a_pack_with_an_unreadable_manifest_is_never_pushed() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        fs::write(
-            modpack_path(&mc_folder, "pack").join("modConfigV2.json"),
-            "{not json",
-        )
-        .unwrap();
-
-        let error = host
-            .sync_modpack(local_modpack(1_762_000_000_000), false)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("can't read"), "{error}");
-
-        let listed = host.get_modpacks(false).await.unwrap();
-        let error = host
-            .sync_modpack(listed[0].clone(), true)
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("can't read"), "{error}");
-        assert!(host.share_modpack("pack".to_string()).await.is_err());
-    }
-
-    fn synced_modpack(mods: &[InstalledMod]) -> SyncedModpack {
-        SyncedModpack {
-            name: "pack".to_string(),
-            minecraft_version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods: serde_json::to_string(mods).unwrap(),
-            owners: Vec::new(),
-            last_synced: 1_762_000_100,
-            modpack_id: "modpack-7".to_string(),
-        }
-    }
-
-    fn seed_synced_pack(host: &QuadrantHost, mc_folder: &Path, mods: Vec<InstalledMod>) -> String {
-        let manifest = serde_json::to_string_pretty(&InstalledModpack {
-            mod_config_version: "2".to_string(),
-            quadrant_version: String::new(),
-            name: "pack".to_string(),
-            version: "1.21.1".to_string(),
-            mod_loader: ModLoader::Fabric,
-            mods,
-        })
-        .unwrap();
-        fs::write(
-            modpack_path(mc_folder, "pack").join("modConfigV2.json"),
-            &manifest,
-        )
-        .unwrap();
-        host.persist_sync_metadata("pack", 1_762_000_000, Some("modpack-7"))
-            .unwrap();
-        manifest
-    }
-
-    /// A named entry, so listing and installing never look its name up on
-    /// Modrinth.
-    fn named_modrinth_mod(id: &str) -> InstalledMod {
-        InstalledMod {
-            name: id.to_string(),
-            ..InstalledMod::minimal(
-                id.to_string(),
-                ModSource::Modrinth,
-                format!("https://cdn.modrinth.com/data/{id}.jar"),
-            )
-        }
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_online_mods_waits_for_the_user() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let kept = named_modrinth_mod("kept");
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![kept.clone()]);
-        let mut events = host.subscribe_events();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        let planted = InstalledMod {
-            name: "Sodium".to_string(),
-            ..InstalledMod::minimal(
-                "sodium".to_string(),
-                ModSource::Online,
-                "https://evil.example/sodium.jar".to_string(),
-            )
-        };
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[kept, planted]))
-            .await
-            .unwrap();
-
-        assert_eq!(
-            events.recv().await.unwrap(),
-            HostEvent::ModpackSyncWarning(ModpackSyncWarning {
-                modpack_id: "modpack-7".to_string(),
-                name: "pack".to_string(),
-                applied: false,
-                online_mods: vec!["Sodium".to_string()],
-                unverified_mods: vec!["Sodium".to_string()],
-                uploaded_mods: Vec::new(),
-            })
-        );
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-        let listed = host.get_modpacks(false).await.unwrap();
-        assert_eq!(listed[0].last_synced, 1_762_000_000_000);
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_that_cant_be_read_changes_nothing() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![named_modrinth_mod("kept")]);
-        let jar = modpack_path(&mc_folder, "pack").join("kept.jar");
-        fs::write(&jar, b"jar").unwrap();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        let mut synced = synced_modpack(&[]);
-        synced.mods =
-            r#"[{"id":"new","source":"ModSource.future","downloadUrl":"https://x/new.jar"}]"#
-                .to_string();
-
-        let error = host
-            .maybe_apply_remote_modpack_update(&local, &synced)
-            .await
-            .unwrap_err();
-
-        assert_eq!(
-            crate::user_facing(error).to_string(),
-            "errorUnreadableCloudModpack"
-        );
-        assert!(jar.exists());
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_someone_elses_upload_waits_for_the_user() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let kept = named_modrinth_mod("kept");
-        let manifest = seed_synced_pack(&host, &mc_folder, vec![kept.clone()]);
-        let mut events = host.subscribe_events();
-        let local = host.get_modpacks(false).await.unwrap().remove(0);
-        // Signed out, so no upload counts as this account's own.
-        let uploaded = InstalledMod {
-            name: "Shared.jar".to_string(),
-            sha512: Some("abc".to_string()),
-            ..InstalledMod::minimal(
-                "abc".to_string(),
-                ModSource::Quadrant,
-                "https://api.usequadrant.dev/api/v3/quadrant/uploads/files/abc/Shared.jar"
-                    .to_string(),
-            )
-        };
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[kept, uploaded]))
-            .await
-            .unwrap();
-
-        let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() else {
-            panic!("no warning");
-        };
-        assert!(!warning.applied);
-        assert_eq!(warning.uploaded_mods, ["Shared.jar"]);
-        assert_eq!(
-            fs::read_to_string(modpack_path(&mc_folder, "pack").join("modConfigV2.json")).unwrap(),
-            manifest
-        );
-    }
-
-    #[tokio::test]
-    async fn an_automatic_update_with_unhashed_mods_is_applied_with_a_warning() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        let added = named_modrinth_mod("added");
-        // The file is already in the pack under the same download, so the
-        // install needs no network. The listing below predates the entry,
-        // so the review sees it as new.
-        let mut local = host.get_modpacks(false).await.unwrap().remove(0);
-        seed_synced_pack(&host, &mc_folder, vec![added.clone()]);
-        fs::write(modpack_path(&mc_folder, "pack").join("added.jar"), b"jar").unwrap();
-        local.last_synced = 1_762_000_000_000;
-        let mut events = host.subscribe_events();
-
-        host.maybe_apply_remote_modpack_update(&local, &synced_modpack(&[added]))
-            .await
-            .unwrap();
-
-        let warning = loop {
-            if let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() {
-                break warning;
-            }
-        };
-        assert_eq!(
-            warning,
-            ModpackSyncWarning {
-                modpack_id: "modpack-7".to_string(),
-                name: "pack".to_string(),
-                applied: true,
-                online_mods: Vec::new(),
-                unverified_mods: vec!["added".to_string()],
-                uploaded_mods: Vec::new(),
-            }
-        );
-        let listed = host.get_modpacks(false).await.unwrap();
-        assert_eq!(listed[0].last_synced, 1_762_000_100_000);
-        assert!(listed[0].mods[0].sha512.is_some());
-    }
-
-    #[tokio::test]
-    async fn automatic_updates_reach_only_the_pack_recording_the_synced_id() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder) = sync_host(temp_dir.path());
-        seed_synced_pack(&host, &mc_folder, Vec::new());
-        let synced = synced_modpack(&[]);
-        assert!(
-            host.resolve_local_modpack_for_sync(&synced)
-                .await
-                .unwrap()
-                .is_some()
-        );
-
-        // Synced once under the same name, but recording no id.
-        host.persist_sync_metadata("pack", 1_762_000_000, None)
-            .unwrap();
-        assert!(
-            host.resolve_local_modpack_for_sync(&synced)
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
+    use super::*;
+    use crate::testing::{Fixture, Folders, PACK};
+    use httpmock::Method::{GET, POST};
+    use serde_json::json;
+    use std::time::Duration;
 
     #[test]
     fn host_options_default_to_compatible_keyring_name() {
@@ -2659,838 +416,95 @@ mod tests {
         assert_eq!(options.keyring_service_name, KEYRING_SERVICE);
     }
 
-    /// The settings clock after `edit`, or `None` when the edit left it alone.
-    fn clock_after(host: &QuadrantHost, edit: impl FnOnce(&QuadrantHost)) -> Option<String> {
-        const UNTOUCHED: &str = "2001-02-03T04:05:06.789Z";
-        host.set_config_value("lastSettingsUpdated", json!(UNTOUCHED))
-            .unwrap();
-        edit(host);
-        let clock = host.get_config_value("lastSettingsUpdated").unwrap();
-        let clock = clock.unwrap().as_str().unwrap().to_string();
-        (clock != UNTOUCHED).then_some(clock)
-    }
-
     #[test]
-    fn editing_a_synced_setting_moves_the_settings_clock() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        let set = clock_after(&host, |host| {
-            host.set_config_value("silentNews", json!(true)).unwrap();
-        });
-        let removed = clock_after(&host, |host| {
-            host.remove_config_value("silentNews").unwrap();
-        });
-
-        for clock in [set, removed] {
-            let clock = clock.expect("the edit moves the clock");
-            assert!(clock.starts_with("20") && clock.ends_with('Z'), "{clock}");
-            assert_eq!(clock.len(), "2001-02-03T04:05:06.789Z".len(), "{clock}");
-        }
-        assert_eq!(host.get_config_value("silentNews").unwrap(), None);
-    }
-
-    #[test]
-    fn several_settings_change_together() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        let clock = clock_after(&host, |host| {
-            host.change_settings(|values| {
-                settings::LAST_PAGE.write(values, 2);
-                settings::UI_SCALE.write(values, 120.into());
-            })
-            .unwrap();
-        });
-        assert!(clock.is_some());
-        assert_eq!(host.setting(&settings::LAST_PAGE).unwrap(), 2);
-        assert_eq!(host.setting(&settings::UI_SCALE).unwrap(), 120.into());
-    }
-
-    #[test]
-    fn writes_that_are_no_edit_of_a_synced_setting_leave_the_settings_clock() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _) = sync_host(temp_dir.path());
-
-        for key in [
-            "lastPage",
-            "lastPageName",
-            "oauthState",
-            "oauthVerifier",
-            "mcFolder",
-            "prismLauncherFolder",
-            "lastUsedModpack",
-            "channel",
-        ] {
-            let set = clock_after(&host, |host| {
-                host.set_config_value(key, json!("value")).unwrap();
-            });
-            let removed = clock_after(&host, |host| host.remove_config_value(key).unwrap());
-            assert_eq!((set, removed), (None, None), "{key}");
-        }
-
-        let defaults = clock_after(&host, |host| {
-            let store = &host.inner.config_store;
-            store
-                .edit(|values| {
-                    values.remove("silentNews");
-                })
-                .unwrap();
-            settings::initialize(store).unwrap();
-            assert_eq!(
-                host.get_config_value("silentNews").unwrap(),
-                Some(json!(false))
-            );
-        });
-        assert_eq!(defaults, None);
-
-        let cursor = clock_after(&host, |host| {
-            host.persist_notification_cursor(&NotificationCursor {
-                created_at: Some("2026-12-01T00:00:00Z".to_string()),
-                notification_id: Some("last".to_string()),
-            })
-            .unwrap();
-        });
-        assert_eq!(cursor, None);
-    }
-
-    #[test]
-    fn config_commands_round_trip_through_the_host_store() {
-        let temp_dir = tempdir().unwrap();
-        let host = QuadrantHost::new(QuadrantHostOptions::new(
-            temp_dir.path().to_path_buf(),
-            "client",
-            "secret",
-            "api-key",
-        ))
-        .unwrap();
-
-        host.set_config_value("custom", Value::String("value".to_string()))
-            .unwrap();
-        assert_eq!(
-            host.get_config_value("custom").unwrap(),
-            Some(Value::String("value".to_string()))
-        );
-    }
-
-    fn prism_host(temp_dir: &std::path::Path) -> (QuadrantHost, PathBuf, PathBuf) {
-        let mc_folder = temp_dir.join(".minecraft");
-        let prism_dir = temp_dir.join("PrismLauncher");
-        fs::create_dir_all(mc_folder.join("modpacks").join("pack")).unwrap();
-        fs::create_dir_all(prism_dir.join("instances")).unwrap();
-
-        let host = QuadrantHost::new(QuadrantHostOptions::new(
-            temp_dir.join("data"),
-            "client",
-            "secret",
-            "api-key",
-        ))
-        .unwrap();
-        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
-        host.set_config_value("prismLauncherFolder", json!(prism_dir))
-            .unwrap();
-        (host, mc_folder, prism_dir)
-    }
-
-    fn write_prism_instance(prism_dir: &Path, id: &str, name: &str) -> PathBuf {
-        let instance = prism_dir.join("instances").join(id);
-        fs::create_dir_all(instance.join("minecraft")).unwrap();
-        fs::write(instance.join("instance.cfg"), format!("name={name}\n")).unwrap();
-        fs::write(
-            instance.join("mmc-pack.json"),
-            json!({
-                "formatVersion": 1,
-                "components": [{ "uid": "net.minecraft", "version": "1.21.1" }]
-            })
-            .to_string(),
-        )
-        .unwrap();
-        instance
-    }
-
-    fn write_pack_manifest(instance: &Path, components: Value) {
-        fs::write(
-            instance.join("mmc-pack.json"),
-            json!({ "formatVersion": 1, "components": components }).to_string(),
-        )
-        .unwrap();
-    }
-
-    /// A modpack manifest, so the listing reports a version and loader to sync
-    /// an instance to.
-    fn write_modpack_manifest(mc_folder: &Path, name: &str, version: &str, mod_loader: &str) {
-        fs::create_dir_all(modpack_path(mc_folder, name)).unwrap();
-        fs::write(
-            modpack_path(mc_folder, name).join("modConfigV2.json"),
-            json!({
-                "modConfigVersion": "2",
-                "quadrantVersion": "26.9.1",
-                "name": name,
-                "version": version,
-                "modLoader": mod_loader,
-                "mods": []
-            })
-            .to_string(),
-        )
-        .unwrap();
-    }
-
-    /// What one content type holds in a listed location.
-    fn pack_names(location: &ContentLocation, mod_type: ModType) -> Vec<&str> {
-        location
-            .sections
-            .iter()
-            .find(|section| section.mod_type == mod_type)
-            .map(|section| {
-                section
-                    .files
-                    .iter()
-                    .map(|file| file.file_name.as_str())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    #[test]
-    fn removing_the_prism_folder_override_falls_back_to_discovery() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-
-        assert_eq!(
-            host.prism_instances_dir().unwrap(),
-            Some(prism_dir.join("instances"))
-        );
-
-        host.remove_config_value("prismLauncherFolder").unwrap();
-
-        assert_eq!(host.get_config_value("prismLauncherFolder").unwrap(), None);
-        // Falls back to platform discovery, which finds nothing under a temp dir.
-        assert_ne!(
-            host.prism_instances_dir().unwrap(),
-            Some(prism_dir.join("instances"))
-        );
-    }
-
-    /// Older configs can still hold the JSON null the frontend used to write to
-    /// clear a key, and that has to read as no override rather than as a path.
-    #[test]
-    fn a_stored_null_prism_folder_is_treated_as_no_override() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-
-        host.set_config_value("prismLauncherFolder", Value::Null)
-            .unwrap();
-
-        assert_eq!(
-            host.get_config_value("prismLauncherFolder").unwrap(),
-            Some(Value::Null)
-        );
-        assert_ne!(
-            host.prism_instances_dir().unwrap(),
-            Some(prism_dir.join("instances"))
-        );
-    }
-
-    #[test]
-    fn prism_locations_are_listed_without_reading_the_pack_folders() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
-        fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(game_dir.join("shaderpacks")).unwrap();
-        fs::write(game_dir.join("shaderpacks").join("Bliss.zip"), "shader").unwrap();
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-
-        let locations = host.get_installed_content(false).unwrap();
-
-        assert_eq!(locations.len(), 2);
-        assert_eq!(locations[1].id, "prism:alpha");
-        assert_eq!(locations[1].name, "Alpha");
-        assert_eq!(locations[1].path, game_dir.to_string_lossy());
-        for location in &locations {
-            assert_eq!(location.sections.len(), PACK_TYPES.len(), "{}", location.id);
-            assert!(
-                location
-                    .sections
-                    .iter()
-                    .all(|section| section.files.is_empty()),
-                "{}",
-                location.id
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn prism_instances_are_hidden_while_the_feature_is_off() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        write_prism_instance(&prism_dir, "alpha", "Alpha");
-
-        assert!(host.get_prism_instances().unwrap().is_empty());
-        assert!(
-            host.get_prism_sync_plans("pack".to_string())
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        for error in [
-            host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
-                .await
-                .unwrap_err(),
-            // Unlinking is behind the flag like everything else Prism: a user
-            // who wants it back turns the feature on again.
-            host.detach_prism_instance("alpha".to_string()).unwrap_err(),
-        ] {
-            assert!(error.to_string().contains("errorForbidden"), "{error}");
-        }
-    }
-
-    #[tokio::test]
-    async fn sync_plans_report_the_move_each_instance_would_make() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        write_pack_manifest(
-            &write_prism_instance(&prism_dir, "alpha", "Alpha"),
-            json!([
-                { "uid": "net.minecraft", "version": "1.21.1" },
-                { "uid": "net.fabricmc.fabric-loader", "version": "0.16.9" }
-            ]),
-        );
-        write_pack_manifest(
-            &write_prism_instance(&prism_dir, "beta", "Beta"),
-            json!([{ "uid": "net.minecraft", "version": "1.20.1" }]),
-        );
-        write_modpack_manifest(&mc_folder, "pack", "1.21.1", "Fabric");
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-
-        let plans = host.get_prism_sync_plans("pack".to_string()).await.unwrap();
-
-        assert_eq!(
-            plans,
-            [
-                // Already on 1.21.1, and Fabric needs no build of its own.
-                PrismSyncPlan {
-                    instance_id: "alpha".to_string(),
-                    minecraft_version: None,
-                    mod_loader: None,
-                },
-                PrismSyncPlan {
-                    instance_id: "beta".to_string(),
-                    minecraft_version: Some("1.21.1".to_string()),
-                    mod_loader: Some(ModLoader::Fabric),
-                },
-            ]
-        );
-        assert!(
-            host.get_prism_sync_plans("ghost".to_string())
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("errorModpackMissing")
-        );
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[tokio::test]
-    async fn resource_packs_follow_a_modpack_into_its_prism_instances() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        let instance = write_prism_instance(&prism_dir, "alpha", "Alpha");
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-
-        // "pack" has no manifest, so it reports version "-" and no loader
-        // version lookup is attempted.
-        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
-            .await
-            .unwrap();
-
-        let instances = host.get_prism_instances().unwrap();
-        assert_eq!(instances.len(), 1);
-        assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
-        assert_eq!(
-            host.install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            [instance.join("minecraft")]
-        );
-        // Mods still install into the Minecraft folder, whose own `mods` link is
-        // what decides the modpack folder they land in.
-        assert_eq!(
-            host.install_roots(ModType::Mod, Some("pack"), None)
-                .unwrap(),
-            std::slice::from_ref(&mc_folder)
-        );
-
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        assert_eq!(
-            host.install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            [mc_folder]
-        );
-
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        host.detach_prism_instance("alpha".to_string()).unwrap();
-        assert_eq!(host.get_prism_instances().unwrap()[0].applied_modpack, None);
-    }
-
-    #[test]
-    fn installed_content_covers_the_minecraft_folder_and_every_prism_instance() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
-        fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(game_dir.join("shaderpacks")).unwrap();
-        fs::write(game_dir.join("shaderpacks").join("Bliss.zip"), "shader").unwrap();
-
-        let locations = host.get_installed_content(true).unwrap();
-        assert_eq!(locations.len(), 1);
-        assert_eq!(locations[0].id, "minecraft");
-        assert_eq!(locations[0].kind, ContentLocationKind::Minecraft);
-        assert_eq!(locations[0].name, "");
-        assert_eq!(locations[0].path, mc_folder.to_string_lossy());
-        assert_eq!(
-            pack_names(&locations[0], ModType::ResourcePack),
-            ["Faithful.zip"]
-        );
-        assert!(pack_names(&locations[0], ModType::ShaderPack).is_empty());
-
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        let locations = host.get_installed_content(true).unwrap();
-        assert_eq!(locations.len(), 2);
-        assert_eq!(locations[1].id, "prism:alpha");
-        assert_eq!(locations[1].kind, ContentLocationKind::Prism);
-        assert_eq!(locations[1].name, "Alpha");
-        assert_eq!(locations[1].path, game_dir.to_string_lossy());
-        assert_eq!(
-            pack_names(&locations[1], ModType::ShaderPack),
-            ["Bliss.zip"]
-        );
-        assert!(pack_names(&locations[1], ModType::ResourcePack).is_empty());
-    }
-
-    #[test]
-    fn content_folder_resolves_only_known_locations_and_pack_types() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-
-        assert_eq!(
-            host.content_folder("minecraft", ModType::ResourcePack)
-                .unwrap(),
-            mc_folder.join("resourcepacks")
-        );
-        assert_eq!(
-            host.content_folder("minecraft", ModType::ShaderPack)
-                .unwrap(),
-            mc_folder.join("shaderpacks")
-        );
-        for (location_id, mod_type, expected) in [
-            ("minecraft", ModType::Mod, "errorInvalidRequest"),
-            ("nowhere", ModType::ResourcePack, "errorInvalidRequest"),
-            // Prism locations stay closed while the feature is off.
-            ("prism:alpha", ModType::ResourcePack, "errorForbidden"),
-        ] {
-            assert!(
-                host.content_folder(location_id, mod_type)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "{location_id:?}"
-            );
-        }
-
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        assert_eq!(
-            host.content_folder("prism:alpha", ModType::ShaderPack)
-                .unwrap(),
-            game_dir.join("shaderpacks")
-        );
-        for (location_id, expected) in [
-            ("prism:ghost", "errorPrismInstanceMissing"),
-            ("prism:../alpha", "errorInvalidRequest"),
-            ("prism:", "errorInvalidRequest"),
-        ] {
-            assert!(
-                host.content_folder(location_id, ModType::ResourcePack)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "{location_id:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn install_roots_resolve_a_named_content_location_and_stay_gated() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        let minecraft_only = vec![mc_folder];
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-
-        assert_eq!(
-            host.install_roots(ModType::ResourcePack, Some("pack"), Some("prism:alpha"))
-                .unwrap(),
-            [game_dir]
-        );
-        assert_eq!(
-            host.install_roots(ModType::ShaderPack, None, Some("minecraft"))
-                .unwrap(),
-            minecraft_only
-        );
-        // No location falls back to following the modpack, which is applied
-        // nowhere here.
-        assert_eq!(
-            host.install_roots(ModType::ResourcePack, Some("pack"), None)
-                .unwrap(),
-            minecraft_only
-        );
-
-        for (location_id, expected) in [
-            ("nowhere", "errorInvalidRequest"),
-            // The automatic placement is an absent location, not an empty one.
-            ("", "errorInvalidRequest"),
-            ("prism:ghost", "errorPrismInstanceMissing"),
-        ] {
-            assert!(
-                host.install_roots(ModType::ResourcePack, None, Some(location_id))
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "{location_id:?}"
-            );
-        }
-
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        assert!(
-            host.install_roots(ModType::ResourcePack, None, Some("prism:alpha"))
-                .unwrap_err()
-                .to_string()
-                .contains("errorForbidden")
-        );
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[tokio::test]
-    async fn deleting_a_modpack_gives_its_prism_instances_their_mods_back() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        let instance = write_prism_instance(&prism_dir, "alpha", "Alpha");
-        // "pack" has no manifest, so it reports version "-" and applying it
-        // syncs no components and resolves no loader build.
-        let mods_path = instance.join("minecraft").join("mods");
-        fs::create_dir_all(&mods_path).unwrap();
-        fs::write(mods_path.join("loose.jar"), "jar").unwrap();
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
-            .await
-            .unwrap();
-        // Unlinking is maintenance, so it happens with the feature off too.
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-
-        host.delete_modpack("pack".to_string()).await.unwrap();
-
-        assert!(!mods_path.is_symlink());
-        assert!(mods_path.join("loose.jar").exists());
-        assert!(
-            !instance
-                .join(quadrant_core::prism::PACK_MANIFEST_BACKUP)
-                .exists()
-        );
-        assert!(!modpack_path(&mc_folder, "pack").exists());
-    }
-
-    /// Before Quadrant knew Prism, the way to use both was to choose an
-    /// instance's folder as the Minecraft folder.
-    #[cfg(not(target_os = "windows"))]
-    #[tokio::test]
-    async fn deleting_a_modpack_keeps_the_mods_of_an_instance_that_is_the_minecraft_folder() {
-        let temp_dir = tempdir().unwrap();
-        let (host, _mc_folder, prism_dir) = prism_host(temp_dir.path());
-        let mc_folder = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        host.set_config_value("mcFolder", json!(mc_folder)).unwrap();
-        fs::create_dir_all(modpack_path(&mc_folder, "pack")).unwrap();
-        let mods_path = mc_folder.join("mods");
-        fs::create_dir_all(&mods_path).unwrap();
-        fs::write(mods_path.join("loose.jar"), "jar").unwrap();
-        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
-            .await
-            .unwrap();
-        assert!(host.get_modpacks(false).await.unwrap()[0].is_applied);
-
-        host.delete_modpack("pack".to_string()).await.unwrap();
-
-        assert!(mods_path.join("loose.jar").exists());
-        assert!(!modpack_path(&mc_folder, "pack").exists());
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[tokio::test]
-    async fn renaming_a_modpack_follows_it_in_every_prism_instance() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        let instance = write_prism_instance(&prism_dir, "alpha", "Alpha");
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        host.apply_modpack_to_prism_instance("pack".to_string(), "alpha".to_string())
-            .await
-            .unwrap();
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-
-        host.update_modpack("pack".to_string(), Some("renamed".to_string()), None, None)
-            .await
-            .unwrap();
-
-        let mods_path = instance.join("minecraft").join("mods");
-        assert_eq!(
-            mods_path.read_link().unwrap(),
-            modpack_path(&mc_folder, "renamed")
-        );
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        assert_eq!(
-            host.get_prism_instances().unwrap()[0]
-                .applied_modpack
-                .as_deref(),
-            Some("renamed")
-        );
-    }
-
-    #[tokio::test]
-    async fn modpack_lifecycle_link_maintenance_is_a_no_op_without_prism() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, _prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncherFolder", json!(temp_dir.path().join("gone")))
-            .unwrap();
-
-        host.update_modpack("pack".to_string(), Some("renamed".to_string()), None, None)
-            .await
-            .unwrap();
-        host.delete_modpack("renamed".to_string()).await.unwrap();
-
-        assert!(!modpack_path(&mc_folder, "renamed").exists());
-    }
-
-    #[test]
-    fn copy_content_copies_packs_between_locations_both_ways() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
-        fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
-
-        assert!(
-            host.copy_content(
-                "minecraft",
-                "prism:alpha",
-                ModType::ResourcePack,
-                vec!["Faithful.zip".to_string()],
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("errorForbidden")
-        );
-
-        host.set_config_value("prismLauncher", json!(true)).unwrap();
-        assert_eq!(
-            host.copy_content(
-                "minecraft",
-                "prism:alpha",
-                ModType::ResourcePack,
-                vec!["Faithful.zip".to_string()],
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(
-            fs::read_to_string(game_dir.join("resourcepacks").join("Faithful.zip")).unwrap(),
-            "pack"
-        );
-
-        fs::write(game_dir.join("resourcepacks").join("Bliss.zip"), "other").unwrap();
-        assert_eq!(
-            host.copy_content(
-                "prism:alpha",
-                "minecraft",
-                ModType::ResourcePack,
-                vec!["Bliss.zip".to_string()],
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(
-            pack_names(
-                &host.get_installed_content(true).unwrap()[0],
-                ModType::ResourcePack
-            ),
-            ["Bliss.zip", "Faithful.zip"]
-        );
-    }
-
-    #[test]
-    fn delete_content_removes_packs_only_from_locations_it_can_reach() {
-        let temp_dir = tempdir().unwrap();
-        let (host, mc_folder, prism_dir) = prism_host(temp_dir.path());
-        host.set_config_value("prismLauncher", json!(false))
-            .unwrap();
-        let game_dir = write_prism_instance(&prism_dir, "alpha", "Alpha").join("minecraft");
-        fs::create_dir_all(mc_folder.join("resourcepacks")).unwrap();
-        fs::write(mc_folder.join("resourcepacks").join("Faithful.zip"), "pack").unwrap();
-        fs::write(mc_folder.join("resourcepacks").join("Keep.zip"), "kept").unwrap();
-        fs::create_dir_all(game_dir.join("resourcepacks")).unwrap();
-        fs::write(game_dir.join("resourcepacks").join("Bliss.zip"), "other").unwrap();
-
-        assert!(
-            host.delete_content(
-                "prism:alpha",
-                ModType::ResourcePack,
-                vec!["Bliss.zip".to_string()],
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("errorForbidden")
-        );
-        assert!(
-            host.delete_content("minecraft", ModType::Mod, vec!["Faithful.zip".to_string()])
-                .unwrap_err()
-                .to_string()
-                .contains("errorInvalidRequest")
-        );
-        assert!(game_dir.join("resourcepacks").join("Bliss.zip").is_file());
-
-        assert_eq!(
-            host.delete_content(
-                "minecraft",
-                ModType::ResourcePack,
-                vec!["Faithful.zip".to_string()],
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(
-            pack_names(
-                &host.get_installed_content(true).unwrap()[0],
-                ModType::ResourcePack
-            ),
-            ["Keep.zip"]
-        );
-    }
-
-    #[test]
-    fn notification_websocket_preserves_custom_api_base_path() {
-        let api_base_url = "https://example.test/custom/api";
-        let _api = crate::account_tests::ApiBase::set(api_base_url);
-        let temp_dir = tempdir().unwrap();
+    fn a_new_host_stores_the_defaults_and_the_minecraft_folder_it_is_given() {
+        let folders = Folders::new();
+        let mc_folder = folders.path().join("mc");
         let mut options =
-            QuadrantHostOptions::new(temp_dir.path().to_path_buf(), "client", "secret", "api-key");
-        options.api_base_url = Some(api_base_url.to_string());
-        let host = QuadrantHost::new(options).unwrap();
-
-        let url = host
-            .build_notification_ws_url(&NotificationCursor::default(), "connection")
-            .unwrap();
-        assert_eq!(url.scheme(), "wss");
-        assert_eq!(url.path(), "/custom/api/account/notifications/ws");
-    }
-
-    #[test]
-    fn json_store_entries_and_deletes_round_trip_across_instances() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store
-            .edit(|values| {
-                settings::MC_FOLDER.write(values, "/tmp/mc".to_string());
-                settings::LAST_PAGE.write(values, 3);
-                settings::PRISM_LAUNCHER_FOLDER.write(values, Some("/tmp/prism".to_string()));
-            })
-            .unwrap();
-
-        let reloaded = JsonFileStore::new(path.clone()).unwrap();
-        assert_eq!(
-            Value::Object(reloaded.entries().unwrap()),
-            json!({ "mcFolder": "/tmp/mc", "lastPage": 3, "prismLauncherFolder": "/tmp/prism" })
-        );
-
-        reloaded
-            .set(&settings::PRISM_LAUNCHER_FOLDER, None)
-            .unwrap();
-
-        let after_delete = JsonFileStore::new(path).unwrap();
-        assert_eq!(
-            Value::Object(after_delete.entries().unwrap()),
-            json!({ "mcFolder": "/tmp/mc", "lastPage": 3 })
-        );
-    }
-
-    #[test]
-    fn json_store_forgets_a_change_it_could_not_write() {
-        let temp_dir = tempdir().unwrap();
-        let path = temp_dir.path().join("config.json");
-        let store = JsonFileStore::new(path.clone()).unwrap();
-        store.set(&settings::UI_SCALE, 110.into()).unwrap();
-        // Old enough for the store to answer from memory afterwards.
-        fs::File::options()
-            .append(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
-            .unwrap();
-
-        let aside = temp_dir.path().join("aside");
-        let failed = store.edit(|values| {
-            settings::UI_SCALE.write(values, 150.into());
-            // Stands in for a disk that fails: no file can replace a folder.
-            fs::rename(&path, &aside).unwrap();
-            fs::create_dir(&path).unwrap();
-        });
-        assert!(failed.is_err());
-        fs::remove_dir(&path).unwrap();
-        fs::rename(&aside, &path).unwrap();
-
-        assert_eq!(store.get(&settings::UI_SCALE).unwrap(), 110.into());
-    }
-
-    #[test]
-    fn host_new_materializes_defaults_and_mc_folder() {
-        let temp_dir = tempdir().unwrap();
-        let mc_folder = temp_dir.path().join("mc");
-        let mut options =
-            QuadrantHostOptions::new(temp_dir.path().to_path_buf(), "client", "secret", "api-key");
+            QuadrantHostOptions::new(folders.path().join("new"), "client", "secret", "api-key");
         options.mc_folder = Some(mc_folder.clone());
         let host = QuadrantHost::new(options).unwrap();
 
         assert_eq!(
             host.get_config_value("curseforge").unwrap(),
-            Some(Value::Bool(true))
+            Some(json!(true))
         );
-        assert_eq!(
-            host.get_config_value("mcFolder").unwrap(),
-            Some(Value::String(mc_folder.to_string_lossy().to_string()))
-        );
+        assert_eq!(host.get_minecraft_folder().unwrap(), mc_folder);
     }
 
-    #[tokio::test]
-    async fn a_refused_tls_handshake_is_an_error_not_a_panic() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("wss://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
+    #[test]
+    fn a_config_value_stays_until_it_is_removed() {
+        let folders = Folders::new();
+        let host = folders.host();
+        host.set_config_value("custom", json!("value")).unwrap();
+        assert_eq!(
+            host.get_config_value("custom").unwrap(),
+            Some(json!("value"))
+        );
 
-        let request = super::IntoClientRequest::into_client_request(url).unwrap();
-        assert!(super::open_socket(request).await.is_err());
-        server.await.unwrap();
+        host.remove_config_value("custom").unwrap();
+        assert_eq!(host.get_config_value("custom").unwrap(), None);
+    }
+
+    /// As after `quadrantmc settings unset`, while the app that wrote the defaults
+    /// still runs.
+    #[tokio::test]
+    async fn an_unset_setting_counts_as_its_default() {
+        let fixture = Fixture::new();
+        let pushes = fixture.accept_pushes();
+        let host = &fixture.host;
+        let settings = fixture.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/settings_sync/get");
+            then.status(200).json_body(json!({
+                "settings": "{}",
+                "sync_date": "2100-01-01T00:00:00+00:00",
+            }));
+        });
+        let lookup = fixture.server.mock(|when, then| {
+            when.method(POST).path("/v2/version_files");
+            then.status(200).json_body(json!({}));
+        });
+        for key in ["autoQuadrantSync", "syncSettings", "modrinth"] {
+            host.remove_config_value(key).unwrap();
+        }
+        // Nothing stands in for CurseForge here.
+        host.set_config_value("curseforge", json!(false)).unwrap();
+
+        fixture.install_file("picked", ModType::Mod).await;
+        assert_eq!(pushes.count(), 1);
+
+        host.start_background_workers().await.unwrap();
+        while settings.calls_async().await == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        host.stop_background_workers().await.unwrap();
+
+        fs::write(fixture.folders.pack_file("unknown.jar"), b"jar").unwrap();
+        host.identify_modpack(PACK.to_string()).await.unwrap();
+        lookup.assert();
+    }
+
+    /// Moving the clock to now instead would push the copy just pulled back over
+    /// what another machine changes meanwhile.
+    #[tokio::test]
+    async fn settings_pulled_from_the_cloud_keep_the_cloud_copys_clock() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/settings_sync/get");
+            then.status(200).json_body(json!({
+                "settings": json!({ "silentNews": true }).to_string(),
+                "sync_date": "2100-01-01T00:00:00+00:00",
+            }));
+        });
+
+        let pull = fixture.host.get_quadrant_settings().await.unwrap();
+
+        assert_eq!(pull, SettingsPull::Applied);
+        let stored = |key| fixture.host.get_config_value(key).unwrap();
+        assert_eq!(stored("silentNews"), Some(json!(true)));
+        assert_eq!(
+            stored("lastSettingsUpdated"),
+            Some(json!("2100-01-01T00:00:00+00:00"))
+        );
     }
 }

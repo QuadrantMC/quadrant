@@ -1,0 +1,489 @@
+//! Signing in and out, and the background work for whoever is signed in.
+
+use std::{sync::Arc, time::Duration};
+
+use quadrant_core::{
+    Result,
+    account::quadrant_settings_sync::SettingsPull,
+    error::is_signed_out,
+    events::HostEvent,
+    ports::{EventSink as _, SettingsStore as _},
+    settings::{self, Setting},
+};
+use tokio::{sync::Mutex, task::JoinHandle, time::interval};
+use uuid::Uuid;
+
+use crate::{
+    config_store::ConfigStore, events::Events, keyring::Account, notifications::Notifications,
+};
+
+/// A new value for each sign-in, for the other Quadrant processes that share
+/// this folder. The tokens can't tell them, since a refresh replaces those too.
+const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
+const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
+/// How often the background work checks whether the access token is there and
+/// due for a proactive refresh. Refresh timing is governed by the stored
+/// deadline, not this interval, so a short poll just bounds how late a refresh
+/// can fire.
+const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Whoever is signed in on this computer.
+pub(crate) struct Session {
+    account: Arc<Account>,
+    config: ConfigStore,
+    events: Events,
+    notifications: Arc<Notifications>,
+    /// The background work while it runs. Signing in or out replaces it, so
+    /// nothing of one account reaches the next.
+    work: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Session {
+    pub(crate) fn new(
+        account: Arc<Account>,
+        config: ConfigStore,
+        events: Events,
+        notifications: Arc<Notifications>,
+    ) -> Self {
+        Self {
+            account,
+            config,
+            events,
+            notifications,
+            work: Mutex::default(),
+        }
+    }
+
+    pub(crate) async fn start_work(self: &Arc<Self>) {
+        let mut work = self.work.lock().await;
+        if work.is_none() {
+            *work = Some(self.spawn_work());
+        }
+    }
+
+    pub(crate) async fn stop_work(&self) {
+        end(&mut *self.work.lock().await).await;
+        self.notifications.clear();
+    }
+
+    /// Asks the server to end the session, then deletes the local tokens. A
+    /// server that can't be reached or refuses doesn't keep the user signed in
+    /// here.
+    pub(crate) async fn sign_out(self: &Arc<Self>) -> Result<()> {
+        let mut work = self.work.lock().await;
+        let was_working = end(&mut work).await;
+        self.notifications.forget();
+        let signed_out = self.account.sign_out().await;
+        if was_working {
+            *work = Some(self.spawn_work());
+        }
+        signed_out
+    }
+
+    /// Finishes a sign-in with the code the browser came back with.
+    pub(crate) async fn sign_in(
+        self: &Arc<Self>,
+        code: &str,
+        redirect_uri: &str,
+        code_verifier: Option<&str>,
+    ) -> Result<()> {
+        self.account
+            .log_in(code, redirect_uri, code_verifier)
+            .await?;
+        let login = Uuid::now_v7().to_string();
+        if let Err(error) = self.config.set(&LAST_LOGIN, Some(login)) {
+            log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
+        }
+        // This may be another account than the last one.
+        let mut work = self.work.lock().await;
+        let was_working = end(&mut work).await;
+        self.notifications.forget();
+        if was_working {
+            *work = Some(self.spawn_work());
+        }
+        drop(work);
+        self.events.publish(HostEvent::AccountChanged);
+        Ok(())
+    }
+
+    fn spawn_work(self: &Arc<Self>) -> JoinHandle<()> {
+        let session = Arc::clone(self);
+        tokio::spawn(async move { session.work().await })
+    }
+
+    /// Works for whoever is signed in. That can also change without a call
+    /// here, when the refresh token is refused or another Quadrant process
+    /// signs in or out. Whichever loop notices first ends all three. One task
+    /// runs them, so ending it leaves none of them behind.
+    async fn work(&self) {
+        loop {
+            while !self.account.is_signed_in().unwrap_or(false) {
+                tokio::time::sleep(TOKEN_CHECK_INTERVAL).await;
+            }
+            tokio::select! {
+                () = self.notifications.watch() => {}
+                () = self.keep_settings_synced() => {}
+                () = self.keep_token_fresh() => {}
+            }
+            log::info!("The session has ended");
+            self.notifications.forget();
+            self.events.publish(HostEvent::AccountChanged);
+        }
+    }
+
+    async fn keep_settings_synced(&self) {
+        let mut interval = interval(SETTINGS_SYNC_INTERVAL);
+        loop {
+            interval.tick().await;
+            if let Err(error) = self.sync_settings().await {
+                log::warn!("Settings sync worker failed: {error:#}");
+            }
+        }
+    }
+
+    async fn sync_settings(&self) -> Result<()> {
+        if !self.config.get(&settings::SYNC_SETTINGS)? {
+            return Ok(());
+        }
+        let pull = self
+            .account
+            .get_quadrant_settings(&self.config, &self.events)
+            .await?;
+        match pull {
+            SettingsPull::LocalNewer | SettingsPull::NoRemote => {
+                self.account.submit_quadrant_settings(&self.config).await
+            }
+            SettingsPull::UpToDate | SettingsPull::Applied => Ok(()),
+        }
+    }
+
+    /// Keeps the access token fresh in the background so token-dependent actions
+    /// never fire with an expired token. The first tick fires immediately, so a
+    /// token that expired while the app was closed is refreshed on startup.
+    ///
+    /// Returns once the account is gone or another process signed in. Any
+    /// request can find the refresh token refused, so each round looks for the
+    /// tokens as well.
+    async fn keep_token_fresh(&self) {
+        let mut interval = interval(TOKEN_CHECK_INTERVAL);
+        let mut failures = 0;
+        let mut ticks_to_skip = 0;
+        let last_login = || self.config.get(&LAST_LOGIN).ok();
+        let login = last_login();
+        loop {
+            interval.tick().await;
+            let signed_in_elsewhere = last_login().is_some_and(|last| Some(last) != login);
+            if signed_in_elsewhere || matches!(self.account.is_signed_in(), Ok(false)) {
+                return;
+            }
+            if ticks_to_skip > 0 {
+                ticks_to_skip -= 1;
+                continue;
+            }
+            match self.refresh_token_if_due().await {
+                Ok(()) => failures = 0,
+                Err(error) if is_signed_out(&error) => return,
+                Err(error) => {
+                    failures += 1;
+                    ticks_to_skip = ticks_to_skip_after(failures);
+                    log::warn!("Proactive token refresh worker failed: {error:#}");
+                }
+            }
+        }
+    }
+
+    /// Refreshes the access token when its recorded deadline has passed and
+    /// signals the frontend to re-read account state. A no-op when the user is
+    /// signed out or the token is not yet due.
+    async fn refresh_token_if_due(&self) -> Result<()> {
+        if self.account.needs_refresh()? {
+            self.account.refresh().await?;
+            self.events.publish(HostEvent::AccountChanged);
+        }
+        Ok(())
+    }
+}
+
+/// Ends the background work and returns whether it ran. Nothing of it runs
+/// anymore then, so nothing can store or show something of its account
+/// afterwards.
+async fn end(work: &mut Option<JoinHandle<()>>) -> bool {
+    let Some(work) = work.take() else {
+        return false;
+    };
+    work.abort();
+    let _ = work.await;
+    true
+}
+
+/// After `failures` refreshes in a row failed, how many checks to let pass
+/// before the next try: 1, 3, 7, ... up to 31, so an unreachable server is
+/// asked at most every 32 minutes instead of every minute.
+fn ticks_to_skip_after(failures: u32) -> u32 {
+    (1 << failures.min(5)) - 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{
+        CLOUD_PACK, Fixture, PACK, SYNCED_AT, jar, next_event, update_notification,
+    };
+    use httpmock::Method::{GET, POST};
+    use quadrant_core::{
+        account::quadrant_sync::SyncedModpack,
+        mc_mod::cache,
+        models::{InstalledMod, ModLoader, ModSource},
+        ports::SecretStore as _,
+    };
+    use serde_json::{Value, json};
+    use tokio::sync::broadcast;
+
+    async fn account_changed(events: &mut broadcast::Receiver<HostEvent>) {
+        next_event(events, |event| *event == HostEvent::AccountChanged).await;
+    }
+
+    /// The ids of the notifications the frontend is told to show next.
+    async fn next_shown(events: &mut broadcast::Receiver<HostEvent>) -> Vec<String> {
+        let shown = |event: &HostEvent| matches!(event, HostEvent::NotificationsChanged(_));
+        let HostEvent::NotificationsChanged(shown) = next_event(events, shown).await else {
+            unreachable!();
+        };
+        shown
+            .into_iter()
+            .map(|notification| notification.notification_id)
+            .collect()
+    }
+
+    /// How far the notifications were fetched, for the next start of Quadrant.
+    fn place_in_the_history(fixture: &Fixture) -> Option<Value> {
+        let stored = fixture
+            .host
+            .get_config_value("notificationCursorNotificationId");
+        stored.unwrap()
+    }
+
+    #[test]
+    fn failed_token_refreshes_back_off() {
+        let skipped: Vec<_> = (1..=7).map(ticks_to_skip_after).collect();
+        assert_eq!(skipped, [1, 3, 7, 15, 31, 31, 31]);
+    }
+
+    #[tokio::test]
+    async fn the_next_account_starts_without_anything_of_the_last_one() {
+        for signs_out_first in [true, false] {
+            let fixture = Fixture::new();
+            let host = &fixture.host;
+            fixture.serve_notification("access", "first account's");
+            fixture.serve_notification("second-access", "second account's");
+            fixture.accept_sign_in("second-access");
+            fixture.server.mock(|when, then| {
+                when.method(POST).path("/oauth2/revoke");
+                then.status(200);
+            });
+
+            let mut events = host.subscribe_events();
+            host.start_background_workers().await.unwrap();
+            assert_eq!(next_shown(&mut events).await, ["first account's"]);
+
+            if signs_out_first {
+                host.clear_account_token().await.unwrap();
+                assert!(next_shown(&mut events).await.is_empty());
+                assert_eq!(place_in_the_history(&fixture), None);
+            }
+            host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+                .await
+                .unwrap();
+
+            // An account without notifications would show nothing itself.
+            assert!(next_shown(&mut events).await.is_empty());
+            assert_eq!(next_shown(&mut events).await, ["second account's"]);
+            host.stop_background_workers().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn stopping_the_workers_keeps_the_place_in_the_notifications() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "seen");
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        next_shown(&mut events).await;
+
+        fixture.host.stop_background_workers().await.unwrap();
+
+        assert_eq!(place_in_the_history(&fixture), Some(json!("seen")));
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_refresh_ends_the_session() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "seen");
+        fixture.server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(400)
+                .json_body(json!({ "error": "invalid_grant" }));
+        });
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        next_shown(&mut events).await;
+        fixture.host.stop_background_workers().await.unwrap();
+
+        fixture
+            .folders
+            .secrets()
+            .set_secret("accountTokenRefreshAt", "0")
+            .unwrap();
+        fixture.host.start_background_workers().await.unwrap();
+        account_changed(&mut events).await;
+
+        assert_eq!(place_in_the_history(&fixture), None);
+    }
+
+    /// `quadrantmc` shares the keyring and tells a running app nothing.
+    #[tokio::test]
+    async fn the_workers_follow_another_process_that_signs_out_and_in() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "first account's");
+        fixture.serve_notification("second-access", "second account's");
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        next_shown(&mut events).await;
+
+        fixture.folders.delete_tokens();
+        // The clock now runs as fast as the workers can wait.
+        tokio::time::pause();
+        account_changed(&mut events).await;
+        assert_eq!(place_in_the_history(&fixture), None);
+
+        fixture.folders.store_tokens("second-access");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        assert_eq!(next_shown(&mut events).await, ["second account's"]);
+    }
+
+    /// The workers never find the keyring empty then.
+    #[tokio::test]
+    async fn the_workers_follow_another_process_that_only_signs_in() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "first account's");
+        fixture.serve_notification("second-access", "second account's");
+        fixture.accept_sign_in("second-access");
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        assert_eq!(next_shown(&mut events).await, ["first account's"]);
+
+        let other_process = fixture.folders.host();
+        other_process
+            .oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+            .await
+            .unwrap();
+        // The clock now runs as fast as the workers can wait.
+        tokio::time::pause();
+        assert!(next_shown(&mut events).await.is_empty());
+        account_changed(&mut events).await;
+        tokio::time::resume();
+
+        assert_eq!(next_shown(&mut events).await, ["second account's"]);
+    }
+
+    /// The workers notice another process's sign-in only within a minute. Their
+    /// connection drops here every time, so they ask for notifications before that.
+    #[tokio::test]
+    async fn notifications_of_two_accounts_are_never_shown_together() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "first account's");
+        fixture.serve_notification("second-access", "second account's");
+        fixture.accept_sign_in("second-access");
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        assert_eq!(next_shown(&mut events).await, ["first account's"]);
+
+        let other_process = fixture.folders.host();
+        other_process
+            .oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+            .await
+            .unwrap();
+
+        assert!(next_shown(&mut events).await.is_empty());
+        account_changed(&mut events).await;
+        assert_eq!(next_shown(&mut events).await, ["second account's"]);
+    }
+
+    #[tokio::test]
+    async fn an_update_signing_out_interrupts_is_made_after_the_next_sign_in() {
+        let fixture = Fixture::new();
+        let host = &fixture.host;
+        let jar = jar();
+        let sha512 = cache::sha512_hex(&jar);
+        let route = format!("/quadrant/uploads/files/{sha512}/mine.jar");
+        let download_url = fixture.server.url(&route);
+        fixture.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/uploads");
+            then.status(200).json_body(json!({
+                "can_upload": true,
+                "limits": { "max_file_size": 1000, "max_file_count": 5, "max_total_size": 1000 },
+                "usage": { "file_count": 1, "total_size": jar.len() },
+                "files": [{
+                    "id": "upload-1",
+                    "sha512": sha512,
+                    "size": jar.len(),
+                    "file_name": "mine.jar",
+                    "created_at": "2026-12-18T00:00:00Z",
+                    "download_url": download_url,
+                }],
+            }));
+        });
+        let uploaded = InstalledMod {
+            name: "mine.jar".to_string(),
+            sha512: Some(sha512.clone()),
+            ..InstalledMod::minimal(sha512.clone(), ModSource::Quadrant, download_url)
+        };
+        let update = update_notification(
+            "update",
+            &SyncedModpack {
+                name: PACK.to_string(),
+                minecraft_version: "1.21.1".to_string(),
+                mod_loader: ModLoader::Fabric,
+                mods: serde_json::to_string(&[uploaded]).unwrap(),
+                owners: Vec::new(),
+                last_synced: SYNCED_AT + 100,
+                modpack_id: CLOUD_PACK.to_string(),
+            },
+        );
+        for token in ["access", "second-access"] {
+            fixture.serve_history(token, &update);
+        }
+        fixture.accept_sign_in("second-access");
+        let serve_jar = |delay| {
+            fixture.server.mock(|when, then| {
+                when.method(GET).path(&route);
+                then.status(200).delay(delay).body(&jar);
+            })
+        };
+
+        let mut stalled = serve_jar(Duration::from_secs(5));
+        host.start_background_workers().await.unwrap();
+        while stalled.calls_async().await == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        host.clear_account_token().await.unwrap();
+        stalled.delete();
+        serve_jar(Duration::ZERO);
+        let interrupted = fixture.folders.pack(PACK).await;
+        assert_eq!(interrupted.last_synced, SYNCED_AT * 1000);
+        assert_eq!(interrupted.mods[0].id, "kept");
+
+        let mut events = host.subscribe_events();
+        host.oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+            .await
+            .unwrap();
+        next_event(&mut events, |event| {
+            matches!(event, HostEvent::SyncedModpacksChanged { .. })
+        })
+        .await;
+        let updated = fixture.folders.pack(PACK).await;
+        assert_eq!(updated.last_synced, (SYNCED_AT + 100) * 1000);
+        assert_eq!(updated.mods[0].id, sha512);
+    }
+}
