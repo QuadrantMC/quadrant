@@ -423,7 +423,7 @@ async fn measure(
                 let results = page.answer().unwrap_or_default();
                 results
                     .iter()
-                    .map(|item| item.mod_icon_url.clone().into())
+                    .map(|item| item.project.mod_icon_url.clone().into())
                     .collect()
             })?;
         }
