@@ -1,18 +1,18 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
-    download::download_file_name,
     error::ErrorCode,
-    fs::{Hashes, hash_file},
+    fs::Hashes,
     http,
-    jar::{has_jar_extension, is_jar},
+    jar::is_jar,
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    modpacks::{jar_names, unlisted},
 };
 
 pub(crate) mod curseforge;
@@ -193,31 +193,6 @@ pub async fn check_update(
     })
 }
 
-/// Fills in an entry that has only its basic fields from its provider's record,
-/// whose id also replaces a slug the entry was asked for by.
-pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
-    if !mod_.name.is_empty() {
-        return Ok(mod_);
-    }
-    let Ok(provider) = mod_.source.provider() else {
-        return Ok(mod_);
-    };
-    let details = provider.project(&mod_.id).await?;
-    Ok(InstalledMod {
-        id: details.id,
-        name: details.name,
-        download_count: details.download_count,
-        version: details.version,
-        mod_type: details.mod_type,
-        slug: details.slug,
-        thumbnail_urls: details.thumbnail_urls,
-        description: details.description,
-        license: details.license,
-        mod_icon_url: details.mod_icon_url,
-        ..mod_
-    })
-}
-
 /// Attempts to identify local mod files in a modpack using enabled providers.
 pub async fn identify_modpack(
     mc_folder: &Path,
@@ -235,64 +210,6 @@ pub async fn identify_modpack(
     }
     log::info!("Identified {} mod(s)", found.mods.len());
     Ok(found.mods)
-}
-
-/// The names of the `.jar` files in a pack's folder.
-pub(crate) fn jar_names(folder: &Path) -> std::io::Result<Vec<String>> {
-    Ok(std::fs::read_dir(folder)?
-        .flatten()
-        .filter(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| has_jar_extension(name))
-        .collect())
-}
-
-/// The `jars` in `folder` none of `mods` put there: a pack's unknown mods,
-/// which a listing announces and identification looks up. An uploaded entry is
-/// named by its file's hash, so a jar rebuilt over an uploaded one is unknown
-/// again: the entry would install the old build.
-pub(crate) fn unlisted(folder: &Path, mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<String> {
-    let listed: std::collections::HashMap<String, &InstalledMod> = mods
-        .iter()
-        .filter_map(|mod_| Some((download_file_name(&mod_.download_url)?, mod_)))
-        .collect();
-    jars.retain(|jar| {
-        listed
-            .get(jar)
-            .is_none_or(|entry| is_changed_upload(entry, &folder.join(jar)))
-    });
-    jars
-}
-
-/// Whether `file`, the jar of `entry`, is another build than the one uploaded.
-fn is_changed_upload(entry: &InstalledMod, file: &Path) -> bool {
-    entry.source == ModSource::Quadrant
-        && cached_sha512(file).is_ok_and(|sha512| sha512 != entry.id)
-}
-
-/// A file's SHA-512, remembered until the file's size or modification
-/// time changes: every listing of a pack asks for its uploaded jars.
-fn cached_sha512(file: &Path) -> std::io::Result<String> {
-    type Hashed = (u64, std::time::SystemTime, String);
-    static HASHES: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, Hashed>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let hashes = || {
-        HASHES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
-
-    let metadata = std::fs::metadata(file)?;
-    let (size, modified) = (metadata.len(), metadata.modified()?);
-    if let Some((known_size, known_modified, sha512)) = hashes().get(file)
-        && (*known_size, *known_modified) == (size, modified)
-    {
-        return Ok(sha512.clone());
-    }
-    let sha512 = hash_file(file)?.sha512;
-    hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
-    Ok(sha512)
 }
 
 /// What the providers know about a set of jars.

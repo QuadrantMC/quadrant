@@ -7,8 +7,9 @@ use crate::{
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{copy_hashing, write_atomically},
     game_dir::{ContentKind, GameDir},
-    mc_mod::{Provider, enrich_installed_mod},
+    mc_mod::Provider,
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    modpacks::enrich::enrich_installed_mod,
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
     settings::{self, Setting},
@@ -278,7 +279,8 @@ mod tests {
     }
 
     fn seed_modpack(mc_folder: &Path, name: &str, mods: Vec<InstalledMod>) {
-        crate::modpacks::create_modpack(mc_folder, name, "1.20.1", ModLoader::Fabric).unwrap();
+        crate::modpacks::edit::create_modpack(mc_folder, name, "1.20.1", ModLoader::Fabric)
+            .unwrap();
         PackDir::open(mc_folder, name)
             .unwrap()
             .edit(|manifest| {

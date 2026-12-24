@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
         "export" => {
             let name = args.get(3).expect("modpack name required for export");
             let target = mc_folder.join(format!("{name}.quadrantExport.zip"));
-            modpacks::export_modpack_to(&mc_folder, name, &target, &events)?;
+            modpacks::export::export_modpack_to(&mc_folder, name, &target, &events)?;
             println!("{}", target.display());
         }
         other => {

@@ -31,7 +31,7 @@ function reviewed(mod: LocalMod): ReviewedMod {
  * Sorts out the mods of a pack that deserve a warning before it is installed.
  * An Online mod without a hash is in both lists. `ownUploads` holds the
  * SHA-512s of the signed-in account's uploads, which need no warning. The
- * same rule as `quadrant_core::modpacks::review_incoming_mods` with nothing
+ * same rule as `quadrant_core::modpacks::review::review_incoming_mods` with nothing
  * installed yet.
  */
 export function reviewMods(

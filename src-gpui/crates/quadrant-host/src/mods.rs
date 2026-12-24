@@ -7,7 +7,7 @@ use quadrant_core::{
     install::{FileChoice, ProjectRef, install},
     mc_mod::{IdentifiedMod, identify_modpack},
     models::{InstalledMod, ModType},
-    modpacks::{delete_mod, register_mod},
+    modpacks::edit::{delete_mod, register_mod},
     settings,
 };
 

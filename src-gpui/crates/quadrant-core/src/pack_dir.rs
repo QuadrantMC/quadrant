@@ -4,7 +4,10 @@
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{is_single_path_component, lock_file, write_file_atomically},
+    fs::{
+        is_portable_file_name, is_refused_in_names, is_single_path_component, lock_file,
+        write_file_atomically,
+    },
     models::{
         InstalledModpack, ModLoader, SyncInfo, UnreadableManifest, modpack_path, quadrant_version,
     },
@@ -15,8 +18,10 @@ use std::{
 };
 
 const MANIFEST: &str = "modConfigV2.json";
+
 /// The manifest of packs last saved before `modConfigV2.json`.
 const LEGACY_MANIFEST: &str = "modConfig.json";
+
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 
 /// Held for every change to a pack, so that no change starts from a state
@@ -46,6 +51,26 @@ pub(crate) fn validate_modpack_name(name: &str) -> Result<()> {
         return Err(anyhow::Error::from(ErrorCode::InvalidModpackName));
     }
     Ok(())
+}
+
+/// The stricter check for a name that is about to become a folder, so a new
+/// or incoming pack can never alias an existing one.
+pub(crate) fn validate_new_modpack_name(name: &str) -> Result<()> {
+    if !is_portable_file_name(name) {
+        return Err(anyhow::Error::from(ErrorCode::InvalidModpackName));
+    }
+    Ok(())
+}
+
+/// `typed` without the characters a pack's name can't have.
+pub fn strip_refused_characters(typed: &str) -> String {
+    typed.replace(is_refused_in_names, "")
+}
+
+/// The pack name someone typed, or nothing when none of it can be used.
+pub fn clean_name(typed: &str) -> Option<String> {
+    let name = strip_refused_characters(typed).trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 /// The folder of one modpack. It holds no contents: every method reads what is
@@ -330,5 +355,39 @@ mod tests {
         assert_eq!(written.version, "1.21");
         assert_eq!(written.mod_loader, ModLoader::Fabric);
         assert_eq!(written.mod_config_version, "2");
+    }
+
+    #[test]
+    fn validate_modpack_name_accepts_single_normal_components() {
+        for name in ["alpha", "My Pack 2", "пак", "パック", "pack.v2"] {
+            assert!(validate_modpack_name(name).is_ok(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn validate_modpack_name_rejects_traversal_and_multi_component_paths() {
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "/etc",
+            "../escape",
+            "a/..",
+            "a/./b",
+            "modpacks/../../x",
+        ] {
+            assert!(validate_modpack_name(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_typed_name_loses_what_no_folder_can_have() {
+        assert_eq!(
+            clean_name("  My<Pack>: \"1/2\" \\ | ? *\n").unwrap(),
+            "MyPack 12"
+        );
+        assert_eq!(clean_name("<> "), None);
+        assert_eq!(strip_refused_characters("My: "), "My ");
     }
 }

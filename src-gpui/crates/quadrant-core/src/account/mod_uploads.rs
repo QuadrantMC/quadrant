@@ -17,7 +17,7 @@ use crate::{
     jar::{has_jar_extension, is_jar},
     mc_mod::{IdentifiedMod, identify_jars, unknown_jars},
     models::{InstalledMod, ModSource, ModType},
-    modpacks::register_mod,
+    modpacks::edit::register_mod,
     pack_dir::PackDir,
     ports::SecretStore,
 };
@@ -551,7 +551,7 @@ mod tests {
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledModpack, ModLoader, modpack_path},
-        modpacks::{create_modpack, get_modpack},
+        modpacks::{edit::create_modpack, get_modpack},
     };
     use httpmock::{
         Method::{DELETE, GET, POST, PUT},

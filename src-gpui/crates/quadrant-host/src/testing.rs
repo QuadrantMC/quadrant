@@ -14,7 +14,7 @@ use quadrant_core::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, Notification,
         modpack_path,
     },
-    modpacks::set_modpack_sync_date,
+    modpacks::edit::set_modpack_sync_date,
     ports::{SecretStore as _, SettingsStore as _},
     settings::{self, Setting, SettingValue},
 };

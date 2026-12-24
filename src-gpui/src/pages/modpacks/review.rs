@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::v_flex;
 use quadrant_core::{
     models::{InstalledMod, ModSource},
-    modpacks::review_incoming_mods,
+    modpacks::review::review_incoming_mods,
 };
 
 use crate::{i18n::t, theme};

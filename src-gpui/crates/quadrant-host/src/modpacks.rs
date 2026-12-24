@@ -12,9 +12,13 @@ use quadrant_core::{
         CloudLink, InstalledModpack, LocalModpack, ModLoader, QuadrantShareSubmissionResponse,
     },
     modpacks::{
-        FREE_MODPACK, PackChange, apply_modpack, backfill_mod_hashes, create_modpack,
-        delete_modpack, export_modpack_to, get_modpack, get_modpacks, set_modpack_sync_date,
-        update_modpack,
+        FREE_MODPACK, apply_modpack,
+        edit::{
+            PackChange, backfill_mod_hashes, create_modpack, delete_modpack, set_modpack_sync_date,
+            update_modpack,
+        },
+        export::export_modpack_to,
+        get_modpack, get_modpacks,
     },
     ports::EventSink as _,
 };

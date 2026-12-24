@@ -16,7 +16,7 @@ use quadrant_core::{
     events::{HostEvent, ModpackSyncWarning},
     install::modpack::install_synced_modpack,
     models::{InstalledMod, LocalModpack, ModSource, Notification},
-    modpacks::{get_modpacks, review_incoming_mods},
+    modpacks::{get_modpacks, review::review_incoming_mods},
     ports::{EventSink as _, SettingsStore as _},
     settings,
 };

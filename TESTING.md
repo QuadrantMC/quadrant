@@ -61,7 +61,7 @@ their secrets, with the server they talk to, in `account/client.rs` (`testing`).
 
 - **Pure logic** (model conversions, serde round-trips, fingerprinting, name/path
   validation, RSS parsing): tested directly with fixed inputs.
-- **Filesystem** (`modpacks.rs`, `cache.rs`): tested with `tempfile::tempdir()`.
+- **Filesystem** (`modpacks/`, `cache.rs`): tested with `tempfile::tempdir()`.
   Functions take `mc_folder: &Path`, so tests point them at a temp dir. `cache.rs`
   reads a global cache dir; a test-only `QUADRANT_TEST_CACHE_DIR` override
   seam redirects it (guarded by a test mutex).

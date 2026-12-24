@@ -13,7 +13,7 @@ use quadrant_core::{
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::HostEvent,
     models::LocalModpack,
-    modpacks::{check_manifest_readable, get_modpacks, set_modpack_sync_date},
+    modpacks::{check_manifest_readable, edit::set_modpack_sync_date, get_modpacks},
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
     settings,

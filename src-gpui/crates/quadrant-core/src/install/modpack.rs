@@ -10,8 +10,8 @@ use crate::{
     install::count_installed,
     mc_mod::Provider,
     models::{CloudLink, InstalledMod, InstalledModpack, ModSource, SyncInfo},
-    modpacks::{enrich_unnamed_mods, validate_new_modpack_name},
-    pack_dir::{PackDir, validate_modpack_name},
+    modpacks::enrich::enrich_unnamed_mods,
+    pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
     ports::{EventSink, SettingsStore},
 };
 use anyhow::{Context as _, anyhow};
@@ -398,7 +398,10 @@ mod tests {
     use crate::{
         fs::sha512_hex,
         models::{LocalModpack, ModLoader, ModType, modpack_path},
-        modpacks::{create_modpack, get_modpack, get_modpacks, set_modpack_sync_date},
+        modpacks::{
+            edit::{create_modpack, set_modpack_sync_date},
+            get_modpack, get_modpacks,
+        },
         pack_dir::SYNC_INFO,
         settings,
         test_support::{

@@ -18,7 +18,7 @@
 //! - [`settings`]: every setting's key, type, default and place in settings sync
 //! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
-//! - [`modpacks`]: local modpack filesystem flows
+//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`prism`]: Prism Launcher instance discovery and modpack application

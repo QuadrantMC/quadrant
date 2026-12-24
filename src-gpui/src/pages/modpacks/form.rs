@@ -16,7 +16,7 @@ use gpui_component::{
 use quadrant_core::{
     mc_mod::get_versions,
     models::{LocalModpack, ModLoader},
-    modpacks::{clean_name, strip_refused_characters},
+    pack_dir::{clean_name, strip_refused_characters},
 };
 
 use super::{
