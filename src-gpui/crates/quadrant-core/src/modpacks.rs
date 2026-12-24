@@ -828,6 +828,21 @@ pub async fn install_synced_modpack(
 
 async fn install(
     mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: Option<&CloudLink>,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<()> {
+    let modpack = mod_config.name.clone();
+    let installed = install_files(mc_folder, mod_config, link, settings, event_sink).await;
+    if installed.is_err() {
+        event_sink.publish(HostEvent::ModpackDownloadFailed { modpack });
+    }
+    installed
+}
+
+async fn install_files(
+    mc_folder: &Path,
     mut mod_config: InstalledModpack,
     link: Option<&CloudLink>,
     settings: &impl SettingsStore,
@@ -2768,6 +2783,48 @@ mod tests {
         assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(progress.iter().filter(|value| value.is_done()).count(), 1);
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
+    }
+
+    #[tokio::test]
+    async fn an_install_that_fails_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/here.jar");
+            then.status(200).body("jar");
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/gone.jar");
+            then.status(404)
+                .delay(std::time::Duration::from_millis(300));
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = InstalledModpack {
+            mod_config_version: "2".to_string(),
+            quadrant_version: String::new(),
+            name: "alpha".to_string(),
+            version: "1.20.1".to_string(),
+            mod_loader: ModLoader::Fabric,
+            mods: ["here", "gone"]
+                .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
+                .to_vec(),
+        };
+        let events = CollectingEvents::default();
+
+        install_modpack(&mc_folder, pack, &MemorySettings::default(), &events)
+            .await
+            .unwrap_err();
+
+        let modpack = || "alpha".to_string();
+        assert_eq!(
+            *events.events.borrow(),
+            [
+                HostEvent::ModpackDownloadProgress {
+                    modpack: modpack(),
+                    progress: Progress::of(1, 3),
+                },
+                HostEvent::ModpackDownloadFailed { modpack: modpack() },
+            ]
+        );
     }
 
     async fn install_cloud_copy(

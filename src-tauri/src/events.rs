@@ -31,7 +31,9 @@ pub fn wire(event: HostEvent) -> Option<(&'static str, Value)> {
             "refreshSyncedModpacks",
             json!(modpack_id.unwrap_or_default()),
         ),
-        HostEvent::ModpackPushFailed { .. } => return None,
+        HostEvent::ModpackPushFailed { .. } | HostEvent::ModpackDownloadFailed { .. } => {
+            return None;
+        }
     };
     Some(message)
 }
@@ -195,8 +197,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_push_is_not_sent() {
-        let modpack = "Alpha".to_string();
-        assert_eq!(wire(HostEvent::ModpackPushFailed { modpack }), None);
+    fn what_failed_is_not_sent() {
+        let modpack = || "Alpha".to_string();
+        let push = HostEvent::ModpackPushFailed { modpack: modpack() };
+        assert_eq!(wire(push), None);
+        let download = HostEvent::ModpackDownloadFailed { modpack: modpack() };
+        assert_eq!(wire(download), None);
     }
 }

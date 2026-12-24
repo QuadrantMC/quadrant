@@ -87,6 +87,11 @@ pub enum HostEvent {
         modpack: String,
         progress: Progress,
     },
+    /// The install of a modpack ended without its files, however far their
+    /// download had come.
+    ModpackDownloadFailed {
+        modpack: String,
+    },
     /// How far the export of a modpack has come.
     ExportProgress(Progress),
     /// Settings sync stored the cloud's value for the setting with this key.

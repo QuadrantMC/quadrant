@@ -84,6 +84,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         HostEvent::ModpackDownloadProgress { progress, .. } => {
             taskbar::progress(cx, Job::ModpackDownload, *progress)
         }
+        HostEvent::ModpackDownloadFailed { .. } => taskbar::clear(cx, Job::ModpackDownload),
         HostEvent::ModpackSyncWarning(warning) => {
             snackbar::present(cx, sync_warning_snack(warning))
         }
