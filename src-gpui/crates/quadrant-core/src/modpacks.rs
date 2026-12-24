@@ -604,7 +604,10 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
     }
 
     pack.edit_or_create(|manifest| {
-        if manifest.mods.iter().any(|existing| existing.id == mod_.id) {
+        let registered = |existing: &InstalledMod| {
+            existing.id == mod_.id || existing.source == mod_.source && existing.is_same_mod(&mod_)
+        };
+        if manifest.mods.iter().any(registered) {
             return Err(anyhow::Error::from(ErrorCode::ModAlreadyRegistered));
         }
         // An uploaded entry is named by its file's hash. One whose file has been
@@ -2207,6 +2210,34 @@ mod tests {
             Some(crate::mc_mod::cache::sha512_hex(b"found"))
         );
         assert_eq!(mods[1].sha512.as_deref(), Some("sent along"));
+    }
+
+    #[tokio::test]
+    async fn register_mod_refuses_a_mod_the_pack_has_under_its_slug() {
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/v2/project/registered-slug");
+            then.status(200).json_body(serde_json::json!({
+                "id": "AANobbMI", "slug": "registered-slug", "title": "Sodium", "project_type": "mod"
+            }));
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let by_slug = InstalledMod::minimal(
+            "registered-slug".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/sodium.jar".to_string(),
+        );
+        seed_pack(&mc_folder, vec![by_slug.clone()], &[]);
+
+        let error = register_mod(&mc_folder, "alpha", by_slug)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorModAlreadyRegistered"
+        );
+        assert_eq!(read_manifest(&mc_folder, "alpha").mods.len(), 1);
     }
 
     #[tokio::test]
