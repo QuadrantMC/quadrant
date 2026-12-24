@@ -32,16 +32,15 @@ mod pictures {
     use gpui::{Context, Window};
     use quadrant_core::account::quadrant_sync::SyncedModpack;
 
-    use super::super::{ModpacksPage, Op, View, details::SharedPack, review::Review};
-    use crate::{loadable::Reload, mod_catalog::ModCatalog};
+    use super::super::{ModpacksPage, Op, View, details::SharedPack, install, review::Review};
+    use crate::{mod_catalog::ModCatalog, ops::InFlight};
 
     impl ModpacksPage {
         /// Shows `records` as the account's Quadrant Sync packs. The answer to a
         /// request already made is dropped.
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
-            self.synced_listing = Reload::default();
-            self.show_synced(Ok(records));
-            cx.notify();
+            self.cloud
+                .update(cx, |cloud, cx| cloud.preview(records, cx));
         }
 
         pub fn preview_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -80,7 +79,7 @@ mod pictures {
                 modpack: Box::new(modpack),
                 link: Some(synced.link()),
             };
-            self.confirm_install(op, &synced.name, review, window, cx);
+            install::confirm(op, &synced.name, review, window, cx);
         }
 
         /// Shows `name` as exporting, or nothing running with `None`. Nothing is
@@ -90,7 +89,7 @@ mod pictures {
                 name: name.to_string(),
                 to: PathBuf::new(),
             });
-            self.ops.update(cx, |ops, cx| ops.preview(op, cx));
+            InFlight::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
         }
 
         /// Opens `modpack`'s Prism Launcher menu, as a click on its button does,

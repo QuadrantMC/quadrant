@@ -3,11 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use quadrant_core::{
-    account::{
-        id::AccountInfo,
-        quadrant_sync::{Modpack, SyncedModpack, pair_modpacks},
-    },
-    events::HostEvent,
+    account::quadrant_sync::{Modpack, pair_modpacks},
     links::parse_share_code,
     models::LocalModpack,
     modpacks::listing_order,
@@ -29,9 +25,8 @@ use gpui_component::{
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    events::HostEvents,
     i18n::{describe, t, t_with},
-    loadable::{Loadable, Reload},
+    loadable::Loadable,
     local_packs::{LocalPacks, Watch},
     mod_catalog::ModCatalog,
     motion,
@@ -41,7 +36,6 @@ use crate::{
         modpack_view::{Back, ModpackView, changeable, unreadable_notice},
     },
     prefs::Prefs,
-    session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Round},
@@ -50,25 +44,20 @@ use crate::{
 mod cloud;
 mod details;
 mod form;
+mod install;
 mod op;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 mod prism;
 mod review;
 
-use cloud::CloudPack;
+use cloud::{CloudList, CloudPack};
 use form::Editor;
+use install::Installer;
 use op::{Op, Outcome};
 
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
-
-/// `account`, if it may use Quadrant Sync: signed in, with a sync limit.
-fn sync_account(account: Option<&AccountInfo>) -> Option<AccountInfo> {
-    account
-        .filter(|account| account.quadrant_sync_limit != 0)
-        .cloned()
-}
 
 /// "Saturday, 09/19/26, 14:11", on this computer's clock.
 fn sync_date(at: DateTime<Utc>) -> String {
@@ -108,27 +97,16 @@ pub struct ModpacksPage {
     /// Every modpack as the list orders them, made with `rows`.
     packs: Vec<Modpack<Arc<LocalModpack>, CloudPack>>,
     editor: Entity<Editor>,
-    ops: Entity<InFlight<Op>>,
+    cloud: Entity<CloudList>,
+    installer: Entity<Installer>,
     search: Entity<InputState>,
     /// Held while the page is shown.
     watch: Option<Watch>,
-    session: Entity<Session>,
-    /// The signed-in account, when it has Quadrant Sync. Without one, every
-    /// Sync control is hidden rather than disabled.
-    account: Option<AccountInfo>,
-    /// `account`'s Quadrant Sync packs; `Idle` without one.
-    synced: Loadable<Vec<CloudPack>>,
-    /// Why the last listing of the Sync packs failed. The packs an earlier one
-    /// found stay in `synced`.
-    sync_failed: Option<SharedString>,
-    /// The modpacks, the Sync packs, the account or the search changed since
-    /// `rows` was made: merging the lists is too slow for every frame.
+    /// The modpacks, the Sync packs or the search changed since `rows` was
+    /// made: merging the lists is too slow for every frame.
     rows_stale: bool,
-    synced_listing: Reload,
     /// Cards whose Quadrant Sync panel is unfolded, by cloud modpack id.
     open_panels: Vec<String>,
-    /// How far the running download is, from the host's progress events.
-    install_progress: Option<f64>,
     /// A sync the cloud refused for being older, waiting for the dialog.
     sync_conflict: Option<Arc<LocalModpack>>,
     prism: Entity<prism::PrismMenus>,
@@ -139,15 +117,12 @@ pub struct ModpacksPage {
     leaving_done: Task<()>,
     /// The open shared pack's read of the account's own uploads.
     trusting: Task<()>,
-    /// Counts the installs asked for and the views left since, so a question
-    /// whose answer comes too late isn't asked.
-    reviewing: usize,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
     shared_entrance: motion::CardEntrance,
     shared_frame: Option<(gpui::Pixels, f32)>,
-    _session_changed: Subscription,
     _packs_changed: Subscription,
+    _cloud_changed: Subscription,
     /// The list view, virtualized: only the cards on screen are drawn.
     list: HintedList,
     /// What the list's items are, as of the last frame.
@@ -180,8 +155,6 @@ impl ModpacksPage {
                 cx.notify();
             }
         });
-        let session = Session::global(cx);
-        let session_changed = cx.observe(&session, |this, _, cx| this.load_synced(cx));
         // A shared pack's cards fill in as their providers answer.
         let catalog = ModCatalog::global(cx);
         cx.observe(&catalog, |this, _, cx| {
@@ -189,19 +162,6 @@ impl ModpacksPage {
                 shared.retally(cx);
                 cx.notify();
             }
-        })
-        .detach();
-        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| match event {
-            HostEvent::SyncedModpacksChanged { .. } => this.load_synced(cx),
-            HostEvent::ModpackDownloadProgress { modpack, progress } => {
-                // Quadrant Sync may be updating another modpack meanwhile.
-                if this.is_installing(modpack, cx) {
-                    // Only the op's own answer confirms success.
-                    this.install_progress = Some(progress.unfinished().fraction());
-                    cx.notify();
-                }
-            }
-            _ => {}
         })
         .detach();
         // The search field's placeholder follows a language change.
@@ -219,94 +179,34 @@ impl ModpacksPage {
             this.rows_stale = true;
             cx.notify();
         });
-        let mut page = Self {
+        let cloud = cx.new(CloudList::new);
+        let cloud_changed = cx.observe(&cloud, |this, _, cx| {
+            this.rows_stale = true;
+            cx.notify();
+        });
+        Self {
             view: View::List,
             local,
             packs: Vec::new(),
             editor: cx.new(Editor::new),
-            ops,
+            cloud,
+            installer: cx.new(Installer::new),
             search,
             watch: Some(LocalPacks::watch(cx)),
-            session,
-            account: None,
-            synced: Loadable::Idle,
-            sync_failed: None,
             rows_stale: true,
-            synced_listing: Reload::default(),
             open_panels: Vec::new(),
-            install_progress: None,
             sync_conflict: None,
             leaving: None,
             leaving_done: Task::ready(()),
             trusting: Task::ready(()),
-            reviewing: 0,
             shared_entrance: motion::CardEntrance::Rest,
             shared_frame: None,
             prism,
             _search_changed: search_changed,
-            _session_changed: session_changed,
             _packs_changed: packs_changed,
+            _cloud_changed: cloud_changed,
             list: HintedList::new(CARD_HINT),
             rows: Vec::new(),
-        };
-        page.load_synced(cx);
-        page
-    }
-
-    /// Reads the account's Quadrant Sync packs, or forgets them once it is
-    /// signed out.
-    fn load_synced(&mut self, cx: &mut Context<Self>) {
-        let account = match self.session.read(cx).account() {
-            Loadable::Ready(account) => sync_account(account.as_ref()),
-            // The answer to a check comes back here, and until then the
-            // packs stay.
-            Loadable::Idle | Loadable::Loading => return,
-            // Offline, for example, which signs nobody out.
-            Loadable::Failed(_) => self.account.clone(),
-        };
-        self.rows_stale = true;
-        cx.notify();
-        let id = |account: &Option<AccountInfo>| account.as_ref().map(|account| account.id.clone());
-        if id(&account) != id(&self.account) {
-            self.synced = Loadable::Idle;
-            self.sync_failed = None;
-            self.synced_listing = Reload::default();
-            self.open_panels.clear();
-        }
-        self.account = account;
-        if self.account.is_none() {
-            return;
-        }
-        self.synced.reload();
-        let task = Backend::global(cx).run(cx, |host| async move {
-            host.account().get_synced_modpacks(true, None).await
-        });
-        self.synced_listing.start(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.show_synced(result);
-                if this.synced_listing.landed() {
-                    this.load_synced(cx);
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    fn show_synced(&mut self, result: anyhow::Result<Vec<SyncedModpack>>) {
-        self.rows_stale = true;
-        self.sync_failed = None;
-        match result {
-            Ok(records) => {
-                self.synced = Loadable::Ready(records.into_iter().map(CloudPack::from).collect())
-            }
-            Err(error) => {
-                let error = describe(error);
-                self.sync_failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
-                if !matches!(self.synced, Loadable::Ready(_)) {
-                    self.synced = Loadable::Failed(error);
-                }
-            }
         }
     }
 
@@ -321,32 +221,22 @@ impl ModpacksPage {
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.watch = Some(LocalPacks::watch(cx));
         self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        if self.synced_listing.ask() {
-            self.load_synced(cx);
-        }
+        self.cloud.update(cx, |cloud, cx| cloud.revalidate(cx));
     }
 
     /// Once the page is hidden the folders needn't be watched for it, and an
     /// open pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
-        self.reviewing += 1;
+        self.installer
+            .update(cx, |installer, _| installer.drop_questions());
         if let View::Details { view, .. } = &self.view {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
     }
 
-    fn is_installing(&self, name: &str, cx: &App) -> bool {
-        self.ops
-            .read(cx)
-            .any(|op| matches!(op, Op::Install { modpack, .. } if modpack.name == name))
-    }
-
     /// Does what only the page can once an op ended, which has said so itself.
     fn op_ended(&mut self, _: Entity<InFlight<Op>>, ended: &Ended<Op>, cx: &mut Context<Self>) {
-        if matches!(ended.op, Op::Install { .. }) {
-            self.install_progress = None;
-        }
         match (&ended.op, &ended.result) {
             (_, Ok(Outcome::Shared { modpack, code })) => {
                 let shared = details::SharedPack::from_share((**modpack).clone(), code.clone());
@@ -358,7 +248,6 @@ impl ModpacksPage {
             _ => {}
         }
         self.prism.update(cx, |prism, cx| prism.refresh(cx));
-        self.load_synced(cx);
         cx.notify();
     }
 
@@ -404,7 +293,8 @@ impl ModpacksPage {
 
     fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
         self.trusting = Task::ready(());
-        self.reviewing += 1;
+        self.installer
+            .update(cx, |installer, _| installer.drop_questions());
         if let View::Shared(shared) = &mut view {
             let keys = shared.keys().to_vec();
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
@@ -542,7 +432,7 @@ impl ModpacksPage {
                 .tooltip(t("reload"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.refresh(cx);
-                    this.load_synced(cx);
+                    this.cloud.update(cx, |cloud, cx| cloud.load(cx));
                 })),
             )
     }
@@ -565,7 +455,7 @@ impl ModpacksPage {
         )
         .disabled(broken);
         let share = op_button(share, Op::Share(modpack.name.clone()), start, cx);
-        let sync = self.account.is_some().then(|| {
+        let sync = self.cloud.read(cx).account().is_some().then(|| {
             let button = widgets::pill_button(
                 ("sync", index),
                 Tone::Positive,
@@ -588,7 +478,7 @@ impl ModpacksPage {
                 &[("date", &sync_date(cloud.record.synced_at()))],
             ));
         }
-        let panel = cloud.and_then(|cloud| self.render_sync_panel(cloud, Some(&modpack.name), cx));
+        let panel = cloud.map(|cloud| self.render_sync_panel(cloud, Some(&modpack.name), cx));
         let apply = if modpack.is_applied {
             widgets::pill_button(
                 ("apply", index),
@@ -734,11 +624,7 @@ impl ModpacksPage {
         }
         let mut locals: Vec<_> = local.listed().cloned().collect();
         locals.sort_by(|a, b| listing_order(a, b));
-        let cloud: &[CloudPack] = match &self.synced {
-            Loadable::Ready(synced) => synced,
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
-        };
-        pair_modpacks(locals, cloud.iter().cloned())
+        pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
     }
 
     /// The list view's items: the toolbar, the share banner, a failed Sync
@@ -747,7 +633,13 @@ impl ModpacksPage {
         let query = self.search.read(cx).value();
         let mut rows = vec![ListRow::Toolbar];
         rows.extend(parse_share_code(&query).map(ListRow::Banner));
-        rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
+        rows.extend(
+            self.cloud
+                .read(cx)
+                .failed()
+                .cloned()
+                .map(ListRow::SyncFailed),
+        );
         let packs = self.packs.iter().enumerate();
         rows.extend(
             packs
@@ -947,10 +839,7 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quadrant_core::{
-        events::Progress,
-        models::{InstalledMod, ModLoader},
-    };
+    use quadrant_core::models::{InstalledMod, ModLoader};
 
     fn modpack(name: &str, applied: bool, last_synced: i64) -> LocalModpack {
         LocalModpack {
@@ -964,47 +853,6 @@ mod tests {
             modpack_id: None,
             manifest_error: None,
         }
-    }
-
-    #[gpui::test]
-    fn only_the_installed_modpacks_download_moves_its_progress(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);
-        page.update(&mut cx, |page, cx| {
-            let install = Op::Install {
-                modpack: Box::new(modpack("Alpha", false, 0).into()),
-                link: None,
-            };
-            page.ops.update(cx, |ops, cx| ops.preview([install], cx));
-        });
-        let mut shown_after = |modpack: &str, progress| {
-            let modpack = modpack.to_string();
-            let event = HostEvent::ModpackDownloadProgress { modpack, progress };
-            crate::events::report(event, &mut cx);
-            page.read_with(&cx, |page, _| page.install_progress)
-        };
-
-        assert_eq!(shown_after("Alpha", Progress::new(0.25)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::new(0.75)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::DONE), Some(0.25));
-        assert_eq!(shown_after("Alpha", Progress::DONE), Some(0.99));
-    }
-
-    #[test]
-    fn sync_needs_an_account_with_a_sync_limit() {
-        let account = |limit| AccountInfo {
-            id: "id".into(),
-            name: "Alex".into(),
-            email: "alex@example.com".into(),
-            quadrant_sync_limit: limit,
-            quadrant_share_limit: 50,
-            login: "alex".into(),
-            notifications: Vec::new(),
-            can_upload_mods: false,
-        };
-        assert!(sync_account(None).is_none());
-        assert!(sync_account(Some(&account(0))).is_none());
-        assert!(sync_account(Some(&account(10))).is_some());
     }
 
     #[test]

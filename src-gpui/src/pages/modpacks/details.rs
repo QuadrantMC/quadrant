@@ -22,6 +22,7 @@ use quadrant_core::{account::quadrant_sync::CloudLink, mc_mod::Mod, models::Inst
 
 use super::{
     ModpacksPage, View,
+    install::Installer,
     review::{self, Review},
 };
 use crate::{
@@ -329,16 +330,16 @@ impl ModpacksPage {
             t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
         )
         .into();
-        let download = self
-            .download_button(
-                "shared-download",
-                t("download"),
-                modpack.clone(),
-                &modpack.name,
-                shared.link.clone(),
-                cx,
-            )
-            .debug_selector(|| "shared-download".into());
+        let download = Installer::button(
+            &self.installer,
+            "shared-download",
+            t("download"),
+            modpack.clone(),
+            &modpack.name,
+            shared.link.clone(),
+            cx,
+        )
+        .debug_selector(|| "shared-download".into());
         let draft = report_link(
             modpack,
             PackOrigin {

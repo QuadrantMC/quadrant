@@ -2,7 +2,7 @@
 //! `SyncedModpack`, `CloudMembersPanel` and the share code banner. All of it
 //! needs a signed-in Quadrant ID.
 
-use std::{collections::HashSet, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
@@ -10,32 +10,26 @@ use gpui::{
     Window, div,
 };
 use gpui_component::{
-    button::Button,
     h_flex,
     input::{Input, InputState},
     v_flex,
 };
 use quadrant_core::{
-    account::{
-        id::AccountInfo,
-        quadrant_sync::{CloudLink, SyncedModpack},
-    },
+    account::{id::AccountInfo, quadrant_sync::SyncedModpack},
+    events::HostEvent,
     models::{InstalledModpack, LocalModpack},
-    modpacks::Replaced,
 };
 
-use super::{
-    ModpacksPage, Op, View, pill,
-    review::{self, Review},
-    sync_date,
-};
+use super::{ModpacksPage, Op, View, install::Installer, pill, sync_date};
 use crate::{
     assets::MdIcon,
     backend::Backend,
     dialog::{self, Ask},
+    events::HostEvents,
     i18n::{describe, t, t_with},
-    ops::{InFlight, op_button, opener},
-    snackbar::{self, SnackbarKind},
+    loadable::{Loadable, Reload},
+    ops::{Ended, InFlight, op_button, opener},
+    session::Session,
     theme::{self, Tone},
     widgets,
 };
@@ -67,6 +61,144 @@ impl std::borrow::Borrow<SyncedModpack> for CloudPack {
     }
 }
 
+/// The Quadrant Sync packs of the signed-in account. Without an account that
+/// has Quadrant Sync there are none, and every Sync control is hidden rather
+/// than disabled.
+pub struct CloudList {
+    session: Entity<Session>,
+    synced: Option<Synced>,
+}
+
+/// What an account keeps in Quadrant Sync.
+struct Synced {
+    account: AccountInfo,
+    packs: Vec<CloudPack>,
+    /// Why the last listing failed. The packs an earlier one found stay.
+    failed: Option<SharedString>,
+    listing: Reload,
+}
+
+impl CloudList {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let session = Session::global(cx);
+        cx.observe(&session, |this, _, cx| this.load(cx)).detach();
+        cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
+            if matches!(event, HostEvent::SyncedModpacksChanged { .. }) {
+                this.load(cx);
+            }
+        })
+        .detach();
+        let ops = InFlight::global(cx);
+        cx.subscribe(&ops, |this, _, _: &Ended<Op>, cx| this.load(cx))
+            .detach();
+        let mut list = Self {
+            session,
+            synced: None,
+        };
+        list.load(cx);
+        list
+    }
+
+    pub fn account(&self) -> Option<&AccountInfo> {
+        self.synced.as_ref().map(|synced| &synced.account)
+    }
+
+    pub fn packs(&self) -> &[CloudPack] {
+        self.synced.as_ref().map_or(&[], |synced| &synced.packs)
+    }
+
+    /// Why packs may be missing or out of date.
+    pub fn failed(&self) -> Option<&SharedString> {
+        self.synced.as_ref()?.failed.as_ref()
+    }
+
+    /// Reads the account's packs, or forgets them once it is signed out.
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        let account = match self.session.read(cx).account() {
+            Loadable::Ready(account) => account
+                .as_ref()
+                .filter(|account| has_sync(account))
+                .cloned(),
+            // The answer to a check comes back here, and until then the
+            // packs stay.
+            Loadable::Idle | Loadable::Loading => return,
+            // Offline, for example, which signs nobody out.
+            Loadable::Failed(_) => self.account().cloned(),
+        };
+        cx.notify();
+        let Some(account) = account else {
+            self.synced = None;
+            return;
+        };
+        let known = self.synced.take();
+        let known = known.filter(|synced| synced.account.id == account.id);
+        let synced = self.synced.insert(match known {
+            Some(synced) => Synced { account, ..synced },
+            None => Synced {
+                account,
+                packs: Vec::new(),
+                failed: None,
+                listing: Reload::default(),
+            },
+        });
+        let task = Backend::global(cx).run(cx, |host| async move {
+            host.account().get_synced_modpacks(true, None).await
+        });
+        synced.listing.start(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.show(result, cx);
+                if let Some(synced) = &mut this.synced
+                    && synced.listing.landed()
+                {
+                    this.load(cx);
+                }
+            });
+        }));
+    }
+
+    /// Reads the packs again as the page is shown again.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        if self
+            .synced
+            .as_mut()
+            .is_none_or(|synced| synced.listing.ask())
+        {
+            self.load(cx);
+        }
+    }
+
+    fn show(&mut self, found: anyhow::Result<Vec<SyncedModpack>>, cx: &mut Context<Self>) {
+        let Some(synced) = &mut self.synced else {
+            return;
+        };
+        synced.failed = None;
+        match found {
+            Ok(records) => synced.packs = records.into_iter().map(CloudPack::from).collect(),
+            Err(error) => {
+                let error = describe(error);
+                synced.failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows `records` as the account's packs. The answer to a request
+    /// already made is dropped.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn preview(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
+        if let Some(synced) = &mut self.synced {
+            synced.listing = Reload::default();
+        }
+        self.show(Ok(records), cx);
+    }
+}
+
+/// Whether `account` may use Quadrant Sync.
+fn has_sync(account: &AccountInfo) -> bool {
+    account.quadrant_sync_limit != 0
+}
+
 /// Why a cloud pack can't be installed or shared, when its mod list can't be
 /// read.
 pub(super) fn unreadable_notice(pack: &CloudPack) -> Option<impl IntoElement + use<>> {
@@ -90,143 +222,6 @@ pub fn can_kick(synced: &SyncedModpack, account: &AccountInfo, username: &str) -
 }
 
 impl ModpacksPage {
-    /// The download button of a cloud pack, which installs it as `name`,
-    /// showing the install's progress while it runs.
-    pub(super) fn download_button(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        label: SharedString,
-        modpack: Rc<InstalledModpack>,
-        name: &str,
-        link: Option<CloudLink>,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let installing = self.is_installing(name, cx);
-        let name = name.to_string();
-        let (tone, label) = match (installing, self.install_progress) {
-            (true, Some(progress)) => (Tone::Neutral, format!("{:.2}%", progress * 100.).into()),
-            (true, None) => (Tone::Neutral, "0.00%".into()),
-            (false, _) => (Tone::Positive, label),
-        };
-        widgets::pill_button(id, tone, label, Some(MdIcon::Download), cx).on_click(cx.listener(
-            move |this, _, window, cx| {
-                let op = Op::Install {
-                    modpack: Box::new(InstalledModpack {
-                        name: name.clone(),
-                        ..(*modpack).clone()
-                    }),
-                    link: link.clone(),
-                };
-                this.review_then_install(op, name.clone(), modpack.clone(), window, cx);
-            },
-        ))
-    }
-
-    /// Installs `modpack` as `op`, after `useReviewedModpackInstall`'s
-    /// questions: first before it replaces a local pack that isn't the
-    /// account's own copy of it, then about the files it brings. A second press
-    /// or leaving the view drops the questions, but not an install that has
-    /// none.
-    fn review_then_install(
-        &mut self,
-        op: Op,
-        name: String,
-        modpack: Rc<InstalledModpack>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.ops.read(cx).waits(&op) {
-            return;
-        }
-        self.reviewing += 1;
-        let asked = self.reviewing;
-        let uploaded = review::has_uploaded_mods(&modpack.mods);
-        let cloud_id = match &op {
-            Op::Install { link, .. } => link.as_ref().map(|link| link.modpack_id.clone()),
-            _ => None,
-        };
-        let folder = name.clone();
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            let replaced = host.replaced_by_install(&folder, cloud_id.as_deref())?;
-            let own_uploads = match uploaded {
-                true => host.account().own_upload_hashes().await,
-                false => HashSet::new(),
-            };
-            Ok((replaced == Replaced::AnotherPack, own_uploads))
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // An install that started meanwhile made the pack's folder.
-                if this.ops.read(cx).waits(&op) {
-                    return;
-                }
-                let (replaces, own_uploads) = match result {
-                    Ok(found) => found,
-                    Err(error) => {
-                        return snackbar::show(cx, SnackbarKind::Error, describe(error));
-                    }
-                };
-                let review = Review::of(&modpack.mods, &own_uploads);
-                if (replaces || !review.is_empty()) && this.reviewing != asked {
-                    return;
-                }
-                if !replaces {
-                    return this.decide_install(op, &name, review, window, cx);
-                }
-                let page = cx.entity();
-                let title = t_with("replaceModpackQuestion", &[("name", &name)]);
-                Ask::destructive(title, t("replace")).open(
-                    dialog::text(t_with("replaceModpackText", &[("name", &name)])),
-                    move |window, cx| {
-                        page.update(cx, |page, cx| {
-                            page.decide_install(op, &name, review, window, cx)
-                        })
-                    },
-                    window,
-                    cx,
-                );
-            });
-        })
-        .detach();
-    }
-
-    fn decide_install(
-        &mut self,
-        op: Op,
-        name: &str,
-        review: Review,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if review.is_empty() {
-            InFlight::start(op, cx);
-        } else {
-            self.confirm_install(op, name, review, window, cx)
-        }
-    }
-
-    /// `useReviewedModpackInstall`'s question before installing a pack with
-    /// files Quadrant can't verify or mods from links.
-    pub(super) fn confirm_install(
-        &mut self,
-        op: Op,
-        name: &str,
-        review: Review,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = t_with("reviewInstallTitle", &[("name", name)]);
-        Ask::new(title, t("reviewInstallAnyway")).open(
-            move |_, _| review::warnings("install-review", &review),
-            move |_, cx| {
-                InFlight::start(op, cx);
-            },
-            window,
-            cx,
-        );
-    }
-
     /// A Quadrant Sync pack that isn't installed here.
     pub(super) fn render_cloud_card(
         &self,
@@ -281,7 +276,7 @@ impl ModpacksPage {
             )
             .children(unreadable_notice(pack))
             .children(actions)
-            .children(self.render_sync_panel(pack, None, cx))
+            .child(self.render_sync_panel(pack, None, cx))
     }
 
     /// What can be done with a cloud pack whose mods could be read.
@@ -293,16 +288,16 @@ impl ModpacksPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let link = synced.link();
-        let download = self
-            .download_button(
-                ("cloud-download", index),
-                t("download"),
-                modpack.clone(),
-                &synced.name,
-                Some(link.clone()),
-                cx,
-            )
-            .debug_selector(|| "cloud-download".into());
+        let download = Installer::button(
+            &self.installer,
+            ("cloud-download", index),
+            t("download"),
+            modpack.clone(),
+            &synced.name,
+            Some(link.clone()),
+            cx,
+        )
+        .debug_selector(|| "cloud-download".into());
         let share = {
             let button = widgets::pill_button(
                 ("cloud-share", index),
@@ -369,8 +364,8 @@ impl ModpacksPage {
         pack: &CloudPack,
         local_name: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let account = self.account.as_ref()?;
+    ) -> AnyElement {
+        let account = self.cloud.read(cx).account().cloned();
         let synced = &pack.record;
         let id = synced.modpack_id.clone();
         let open = self.open_panels.contains(&id);
@@ -401,23 +396,28 @@ impl ModpacksPage {
                 } else {
                     owner.username.clone().into()
                 };
-                let kick = can_kick(synced, account, &owner.username).then(|| {
-                    let button = widgets::pill_button(
-                        element_id(&format!("kick-{}", owner.username)),
-                        Tone::Kick,
-                        t("kick"),
-                        None,
-                        cx,
-                    )
-                    .mr_4()
-                    .debug_selector(|| format!("kick-{}", owner.username));
-                    let op = Op::Kick {
-                        modpack_id: id.clone(),
-                        username: owner.username.clone(),
-                    };
-                    let (username, name) = (owner.username.clone(), synced.name.clone());
-                    let ask =
-                        move |_: &mut Self, op: Op, window: &mut Window, cx: &mut Context<_>| {
+                let kick = account
+                    .as_ref()
+                    .is_some_and(|account| can_kick(synced, account, &owner.username))
+                    .then(|| {
+                        let button = widgets::pill_button(
+                            element_id(&format!("kick-{}", owner.username)),
+                            Tone::Kick,
+                            t("kick"),
+                            None,
+                            cx,
+                        )
+                        .mr_4()
+                        .debug_selector(|| format!("kick-{}", owner.username));
+                        let op = Op::Kick {
+                            modpack_id: id.clone(),
+                            username: owner.username.clone(),
+                        };
+                        let (username, name) = (owner.username.clone(), synced.name.clone());
+                        let ask = move |_: &mut Self,
+                                        op: Op,
+                                        window: &mut Window,
+                                        cx: &mut Context<_>| {
                             op.confirm(
                                 t_with("confirmKickMember", &[("username", &username)]),
                                 t_with(
@@ -429,8 +429,8 @@ impl ModpacksPage {
                                 cx,
                             )
                         };
-                    op_button(button, op, ask, cx)
-                });
+                        op_button(button, op, ask, cx)
+                    });
                 h_flex()
                     .my_3()
                     .min_h(gpui::rems(3.5))
@@ -447,7 +447,8 @@ impl ModpacksPage {
             let force_pull = local_name
                 .zip(pack.manifest.as_ref().ok())
                 .map(|(name, modpack)| {
-                    self.download_button(
+                    Installer::button(
+                        &self.installer,
                         element_id("force-pull"),
                         t("forcePull"),
                         modpack.clone(),
@@ -504,13 +505,13 @@ impl ModpacksPage {
                     .child(invite),
             )
         });
-        let panel = v_flex()
+        v_flex()
             .w_full()
             .rounded(theme::radius_card())
             .bg(theme::palette().control)
             .child(header)
-            .children(body);
-        Some(panel.into_any_element())
+            .children(body)
+            .into_any_element()
     }
 
     /// Asks who to invite to a Quadrant Sync pack, and whether as an admin.
@@ -591,8 +592,7 @@ impl ModpacksPage {
         code: String,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let resolving = self
-            .ops
+        let resolving = InFlight::global(cx)
             .read(cx)
             .any(|op| matches!(op, Op::ResolveShare(_)));
         let label = if resolving {
@@ -628,6 +628,7 @@ impl ModpacksPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::modpacks::{install, review::Review};
     use gpui_component::WindowExt as _;
     use quadrant_core::{
         account::quadrant_sync::ModpackOwner,
@@ -740,13 +741,12 @@ mod tests {
         }
         let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
         let modpack = shared(name, mods);
-        let op = Op::Install {
-            modpack: Box::new(modpack.clone()),
-            link: sync.map(|id| cloud(name, id, 1).link()),
-        };
+        let link = sync.map(|id| cloud(name, id, 1).link());
         cx.update(|window, cx| {
             page.update(cx, |page, cx| {
-                page.review_then_install(op, name.into(), Rc::new(modpack), window, cx)
+                page.installer.update(cx, |installer, cx| {
+                    installer.install(Rc::new(modpack), name.into(), link, window, cx)
+                })
             })
         });
         (page, cx)
@@ -820,7 +820,7 @@ mod tests {
             cx.debug_bounds("delete-0").is_some()
         });
         if let Some(synced) = synced {
-            page.update(&mut cx, |page, cx| {
+            cx.update(|_, cx| {
                 let account = AccountInfo {
                     id: String::new(),
                     name: String::new(),
@@ -831,15 +831,14 @@ mod tests {
                     notifications: Vec::new(),
                     can_upload_mods: false,
                 };
-                page.session
+                Session::global(cx)
                     .update(cx, |session, cx| session.preview_signed_in(account, cx));
             });
             cx.run_until_parked();
             page.update(&mut cx, |page, cx| {
-                page.synced_listing = Default::default();
-                page.open_panels.push(synced.modpack_id.clone());
-                page.show_synced(Ok(vec![synced]));
-                cx.notify();
+                page.toggle_panel(&synced.modpack_id, cx);
+                page.cloud
+                    .update(cx, |cloud, cx| cloud.preview(vec![synced], cx));
             });
             cx.run_until_parked();
         }
@@ -948,16 +947,14 @@ mod tests {
         let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
         assert!(cx.debug_bounds("sync-failed").is_none());
         // The test account has no token, so the host refuses the listing.
-        page.update(&mut cx, |page, cx| page.load_synced(cx));
+        let list = page.read_with(&cx, |page, _| page.cloud.clone());
+        list.update(&mut cx, |list, cx| list.load(cx));
         crate::test_app::wait_for(&mut cx, "the notice", |cx| {
             cx.debug_bounds("sync-failed").is_some()
         });
         assert!(cx.debug_bounds("cloud-download").is_some());
 
-        page.update(&mut cx, |page, cx| {
-            page.show_synced(Ok(Vec::new()));
-            cx.notify();
-        });
+        list.update(&mut cx, |list, cx| list.preview(Vec::new(), cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("cloud-download").is_none());
         assert!(cx.debug_bounds("sync-failed").is_none());
@@ -966,8 +963,8 @@ mod tests {
     #[gpui::test]
     fn an_account_that_cant_be_read_keeps_its_cloud_packs(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
-        let session = page.read_with(&cx, |page, _| page.session.clone());
+        let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+        let session = cx.update(|_, cx| Session::global(cx));
         session.update(&mut cx, |session, cx| session.preview_failed(cx));
         crate::test_app::wait_for(&mut cx, "the notice", |cx| {
             cx.debug_bounds("sync-failed").is_some()
@@ -997,11 +994,9 @@ mod tests {
                     mod_loader: ModLoader::Fabric,
                     mods: Vec::new(),
                 };
-                let op = Op::Install {
-                    modpack: Box::new(modpack.clone()),
-                    link: None,
-                };
-                page.review_then_install(op, "Pack".into(), Rc::new(modpack), window, cx);
+                page.installer.update(cx, |installer, cx| {
+                    installer.install(Rc::new(modpack), "Pack".into(), None, window, cx)
+                });
             })
         });
         crate::test_app::wait_for(&mut cx, "the question", asks);
@@ -1086,8 +1081,10 @@ mod tests {
                     modpack: Box::new(modpack.clone()),
                     link: None,
                 };
-                page.ops.update(cx, |ops, cx| ops.preview([op.clone()], cx));
-                page.review_then_install(op, "Other".into(), Rc::new(modpack), window, cx);
+                InFlight::global(cx).update(cx, |ops, cx| ops.preview([op], cx));
+                page.installer.update(cx, |installer, cx| {
+                    installer.install(Rc::new(modpack), "Other".into(), None, window, cx)
+                });
             })
         });
         for _ in 0..20 {
@@ -1150,9 +1147,9 @@ mod tests {
         running
     }
 
-    const INSTALL: OpenDialog = |page, window, cx| {
+    const INSTALL: OpenDialog = |_, window, cx| {
         let op = Op::Delete("the install".into());
-        page.confirm_install(op, "Pack", Review::default(), window, cx)
+        install::confirm(op, "Pack", Review::default(), window, cx)
     };
     const SYNC: OpenDialog =
         |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
