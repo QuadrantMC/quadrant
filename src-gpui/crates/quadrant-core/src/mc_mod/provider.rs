@@ -156,24 +156,32 @@ impl Provider {
         }
     }
 
-    /// The newest file for this version and loader, or the one `file_id`
-    /// names. `None` when the provider doesn't know the loader. A file whose
-    /// author bars other apps from downloading it has no URL.
+    /// The project's newest file for this version and, for a mod, this loader.
+    /// `None` when the provider doesn't know the loader. A file whose author
+    /// bars other apps from downloading it has no URL.
     pub async fn latest_file(
         self,
         id: &str,
         minecraft_version: String,
         mod_loader: ModLoader,
         mod_type: ModType,
-        file_id: Option<&str>,
     ) -> Result<Option<UniversalModFile>> {
         match self {
             Self::CurseForge => {
-                curseforge::latest_file(id, minecraft_version, mod_loader, mod_type, file_id).await
+                curseforge::latest_file(id, minecraft_version, mod_loader, mod_type).await
             }
             Self::Modrinth => {
                 modrinth::latest_file(id, minecraft_version, mod_loader, mod_type).await
             }
+        }
+    }
+
+    /// The project's file with this id, which Modrinth calls a version. A file
+    /// of another project is not found.
+    pub(super) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
+        match self {
+            Self::CurseForge => curseforge::file(id, file_id).await,
+            Self::Modrinth => modrinth::file(id, file_id).await,
         }
     }
 

@@ -308,7 +308,6 @@ pub async fn check_update(
             minecraft_version,
             mod_loader,
             installed.content_type(),
-            None,
         )
         .await?
         .ok_or(ErrorCode::NoVersion)?;
@@ -372,16 +371,13 @@ pub async fn install_mod(
         "Installing mod {id} from {source:?} for {minecraft_version} (type={mod_type:?}, loader={mod_loader:?}, file_id={file_id:?})"
     );
     let provider = source.provider()?;
-    let file = provider
-        .latest_file(
-            &id,
-            minecraft_version,
-            mod_loader,
-            mod_type,
-            file_id.as_deref(),
-        )
-        .await?
-        .ok_or(ErrorCode::NoVersion)?;
+    let file = match file_id {
+        Some(file_id) => provider.file(&id, &file_id).await?,
+        None => provider
+            .latest_file(&id, minecraft_version, mod_loader, mod_type)
+            .await?
+            .ok_or(ErrorCode::NoVersion)?,
+    };
     ensure_downloadable(&file)?;
     let download_path = get_file(file, id.clone(), event_sink).await?;
 
@@ -865,6 +861,8 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
     use crate::models::InstalledModpack;
 
@@ -1341,32 +1339,30 @@ mod tests {
         assert!(error.to_string().contains("unsupportedDownload"));
     }
 
-    /// Modrinth's newest file of `sodium` is `name`, with these bytes.
-    fn offer_sodium(server: &httpmock::MockServer, name: &str, bytes: &[u8]) {
-        let url = server.url(format!("/{name}"));
-        let version = serde_json::json!({
-            "id": "version",
+    /// A Modrinth version of Sodium whose file is `name`, with these bytes.
+    fn sodium_version(server: &httpmock::MockServer, name: &str, bytes: &[u8]) -> Value {
+        json!({
             "project_id": "AANobbMI",
             "date_published": "2026-01-01T00:00:00Z",
             "files": [{
                 "hashes": { "sha1": file_hash(bytes), "sha512": cache::sha512_hex(bytes) },
-                "url": url,
+                "url": server.url(format!("/{name}")),
                 "filename": name,
                 "primary": true,
                 "size": bytes.len()
             }]
-        });
-        server.mock(|when, then| {
-            when.path("/v2/project/sodium/version");
-            then.status(200).json_body(serde_json::json!([version]));
-        });
+        })
     }
 
     #[tokio::test]
     async fn a_mod_counts_as_usage_once_it_is_installed() {
         let _guard = cache::tests::set_cache_dir();
         let server = http::ProviderServer::start().await;
-        offer_sodium(&server, "sodium.jar", b"mod bytes");
+        let version = sodium_version(&server, "sodium.jar", b"mod bytes");
+        server.mock(|when, then| {
+            when.path("/v2/project/sodium/version");
+            then.status(200).json_body(json!([version]));
+        });
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(dir.path(), "alpha", Vec::new());
         let settings = crate::settings::MemorySettings::default();
@@ -1398,6 +1394,66 @@ mod tests {
         install().await.unwrap();
         assert_eq!(counted(), 1);
         assert_eq!(settings.writes(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_named_version_of_a_modrinth_mod_is_the_one_installed() {
+        let _guard = cache::tests::set_cache_dir();
+        let server = http::ProviderServer::start().await;
+        let newest = sodium_version(&server, "new.jar", b"new");
+        let named = sodium_version(&server, "old.jar", b"old");
+        server.mock(|when, then| {
+            when.path_matches("/v2/project/(sodium|lithium)/version");
+            then.status(200).json_body(json!([newest]));
+        });
+        server.mock(|when, then| {
+            when.path("/v2/version/named");
+            then.status(200).json_body(named);
+        });
+        for (path, body) in [("/new.jar", "new"), ("/old.jar", "old")] {
+            server.mock(|when, then| {
+                when.path(path);
+                then.status(200).body(body);
+            });
+        }
+        for (slug, id) in [("sodium", "AANobbMI"), ("lithium", "gvQqBUqZ")] {
+            server.mock(|when, then| {
+                when.path(format!("/v2/project/{slug}"));
+                then.status(200).json_body(json!({
+                    "id": id, "slug": slug, "title": slug, "project_type": "mod"
+                }));
+            });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        seed_modpack(dir.path(), "alpha", Vec::new());
+        let settings = crate::settings::MemorySettings::default();
+        let install = async |id: &str| {
+            install_mod(
+                &[dir.path().to_path_buf()],
+                &settings,
+                &CollectingEvents::default(),
+                id.to_string(),
+                "1.20.1".to_string(),
+                ModLoader::Fabric,
+                ModSource::Modrinth,
+                Some("alpha".to_string()),
+                ModType::Mod,
+                Some("named".to_string()),
+            )
+            .await
+        };
+
+        install("sodium").await.unwrap();
+        assert!(dir.path().join("modpacks/alpha/old.jar").is_file());
+        assert!(!dir.path().join("modpacks/alpha/new.jar").exists());
+
+        // The version is Sodium's.
+        let error = install("lithium").await.unwrap_err();
+        assert_eq!(
+            crate::error::user_facing(error).to_string(),
+            "errorNotFound"
+        );
+        assert_eq!(manifest(dir.path(), "alpha").mods.len(), 1);
     }
 
     #[tokio::test]

@@ -307,15 +307,7 @@ pub(super) async fn latest_file(
     minecraft_version: String,
     mod_loader: ModLoader,
     mod_type: ModType,
-    file_id: Option<&str>,
 ) -> Result<Option<UniversalModFile>> {
-    let files = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
-    if let Some(file_id) = file_id {
-        let path = format!("{files}/{}", check_provider_id(file_id, true)?);
-        let file: Answer<ModFile> = API.get(&path, &[]).await?;
-        return Ok(Some(file.data.into()));
-    }
-
     let mut query = vec![("gameVersion", minecraft_version)];
     if mod_type == ModType::Mod && mod_loader != ModLoader::Unknown {
         let Some(curseforge_id) = mod_loader.curseforge_id() else {
@@ -323,7 +315,8 @@ pub(super) async fn latest_file(
         };
         query.push(("modLoaderType", curseforge_id.to_string()));
     }
-    let files: Answer<List<ModFile>> = API.get(&files, &query).await?;
+    let path = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
+    let files: Answer<List<ModFile>> = API.get(&path, &query).await?;
     let mut files = files.data.0;
     files.sort_by_key(|file| std::cmp::Reverse(file.file_date));
     // An author can bar third-party downloads per file, so take the
@@ -334,6 +327,17 @@ pub(super) async fn latest_file(
         .find(|file| file.url().is_some())
         .or(files.first());
     Ok(Some(newest.ok_or(ErrorCode::NoVersion)?.clone().into()))
+}
+
+pub(super) async fn file(id: &str, file_id: &str) -> Result<UniversalModFile> {
+    let (id, file_id) = (
+        check_provider_id(id, true)?,
+        check_provider_id(file_id, true)?,
+    );
+    let file: Answer<ModFile> = API
+        .get(&format!("/v1/mods/{id}/files/{file_id}"), &[])
+        .await?;
+    Ok(file.data.into())
 }
 
 /// The files with these fingerprints that a public project holds. CurseForge
@@ -498,23 +502,15 @@ mod tests {
 
     /// What each request about project 42 and a search are shown as.
     async fn every_failure() -> Vec<String> {
-        let latest = |file_id| {
-            latest_file(
-                "42",
-                "1.20.1".to_string(),
-                ModLoader::Forge,
-                ModType::Mod,
-                file_id,
-            )
-        };
+        let latest = latest_file("42", "1.20.1".to_string(), ModLoader::Forge, ModType::Mod);
         vec![
             shown(project("42").await),
             shown(owners("42").await),
             shown(dependencies("42").await),
             shown(search(search_for("jei")).await),
             shown(categories(ModType::Mod).await),
-            shown(latest(None).await),
-            shown(latest(Some("1")).await),
+            shown(latest.await),
+            shown(file("42", "1").await),
         ]
     }
 
@@ -568,11 +564,7 @@ mod tests {
             ]}));
         });
 
-        let mods = search(SearchQuery {
-            ..search_for("odd")
-        })
-        .await
-        .unwrap();
+        let mods = search(search_for("odd")).await.unwrap();
         let ids: Vec<_> = mods.iter().map(|found| found.id.as_str()).collect();
         assert_eq!(ids, ["6", "7"]);
         assert_eq!(mods[0].url, "https://curseforge.com/minecraft/mc-mods/bare");
@@ -917,16 +909,10 @@ mod tests {
             }));
         });
 
-        let file = latest_file(
-            "77",
-            "1.20.1".to_string(),
-            ModLoader::Forge,
-            ModType::Mod,
-            None,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let file = latest_file("77", "1.20.1".to_string(), ModLoader::Forge, ModType::Mod)
+            .await
+            .unwrap()
+            .unwrap();
 
         files.assert();
         assert_eq!(file.id.as_deref(), Some("2"));
@@ -966,15 +952,7 @@ mod tests {
             }));
         });
 
-        let latest = |id| {
-            latest_file(
-                id,
-                "1.20.1".to_string(),
-                ModLoader::Forge,
-                ModType::Mod,
-                None,
-            )
-        };
+        let latest = |id| latest_file(id, "1.20.1".to_string(), ModLoader::Forge, ModType::Mod);
         let file = latest("78").await.unwrap().unwrap();
         assert_eq!(file.id.as_deref(), Some("1"));
         assert!(!file.is_barred());
@@ -1013,7 +991,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_latest_mod_version_curseforge_uses_explicit_file_id() {
+    async fn a_file_is_found_by_its_id() {
         let server = ProviderServer::start().await;
 
         let file_lookup = server.mock(|when, then| {
@@ -1035,16 +1013,7 @@ mod tests {
             }));
         });
 
-        let file = latest_file(
-            "77",
-            "1.20.1".to_string(),
-            ModLoader::Forge,
-            ModType::Mod,
-            Some("999"),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let file = file("77", "999").await.unwrap();
 
         file_lookup.assert();
         assert_eq!(file.id.as_deref(), Some("999"));

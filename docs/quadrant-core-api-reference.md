@@ -402,7 +402,7 @@ Modrinth or CurseForge. `ModSource::provider()` gives the one to ask about an en
 - `project(id)`
 - `owners(id)`
 - `dependencies(id)`
-- `latest_file(id, minecraft_version, mod_loader, mod_type, file_id)`
+- `latest_file(id, minecraft_version, mod_loader, mod_type)`
 - `mod_url(slug, mod_type)`
 - `user_url(username)`
 

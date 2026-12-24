@@ -104,7 +104,8 @@ pub struct InstallArgs {
     /// Mod loader [default: the modpack's, or the last used]
     #[arg(long, value_parser = args::loader)]
     pub loader: Option<ModLoader>,
-    /// A specific CurseForge file id.
+    /// A file to install instead of the newest: a CurseForge file id or a
+    /// Modrinth version id
     #[arg(long)]
     pub file_id: Option<String>,
     /// Where a resource or shader pack goes, as `content list` names it

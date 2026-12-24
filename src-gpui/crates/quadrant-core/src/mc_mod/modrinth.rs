@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use anyhow::anyhow;
 use chrono::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -242,6 +243,14 @@ struct Version {
     files: List<File>,
 }
 
+impl Version {
+    fn main_file(self) -> Option<UniversalModFile> {
+        let files = self.files.0;
+        let primary = files.iter().find(|file| file.primary);
+        primary.or(files.first()).cloned().map(Into::into)
+    }
+}
+
 #[derive(Deserialize, Clone)]
 struct Hashes {
     sha512: String,
@@ -322,9 +331,18 @@ pub(super) async fn latest_file(
         .into_iter()
         .min_by_key(|version| std::cmp::Reverse(version.date_published))
         .ok_or(ErrorCode::NoVersion)?;
-    let files = newest.files.0;
-    let primary = files.iter().find(|file| file.primary);
-    Ok(primary.or(files.first()).cloned().map(Into::into))
+    Ok(newest.main_file())
+}
+
+pub(super) async fn file(id: &str, version_id: &str) -> Result<UniversalModFile> {
+    let version_id = check_provider_id(version_id, false)?;
+    let version: Version = API.get(&format!("/v2/version/{version_id}"), &[]).await?;
+    // The project may have been asked for by its slug.
+    if version.project_id != id && version.project_id != project(id).await?.id {
+        return Err(anyhow!("Modrinth's version {version_id} isn't one of {id}")
+            .context(ErrorCode::NotFound));
+    }
+    Ok(version.main_file().ok_or(ErrorCode::NoVersion)?)
 }
 
 /// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
@@ -432,6 +450,7 @@ mod tests {
         assert_eq!(shown(project("gone").await), "errorNotFound");
         assert_eq!(shown(owners("gone").await), "errorNotFound");
         assert_eq!(shown(dependencies("gone").await), "errorNotFound");
+        assert_eq!(shown(file("gone", "version").await), "errorNotFound");
     }
 
     // Its errors are JSON, which once passed for an answer with nothing in it.

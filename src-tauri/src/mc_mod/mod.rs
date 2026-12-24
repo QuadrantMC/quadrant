@@ -87,7 +87,6 @@ async fn updated(
                     minecraft_version,
                     mod_loader,
                     project.mod_type,
-                    None,
                 )
                 .await?
         }
