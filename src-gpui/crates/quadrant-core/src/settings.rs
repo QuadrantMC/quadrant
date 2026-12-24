@@ -560,6 +560,7 @@ mod tests {
             "syncSettings",
             "channel",
             "appPaths",
+            "searchFilters",
             "oauthState",
         ] {
             assert!(!synced(key), "{key}");
@@ -582,6 +583,7 @@ mod tests {
             ("collectUserData", json!(false)),
             ("mcFolder", json!("/elsewhere")),
             ("channel", json!("preview")),
+            ("searchFilters", json!({ "openSource": true })),
         ] {
             assert!(accepts(key, &value), "{key} {value}");
         }
@@ -602,6 +604,7 @@ mod tests {
             ("hardwareId", json!(7)),
             ("mcFolder", json!(null)),
             ("channel", json!("nightly")),
+            ("searchFilters", json!({ "openSource": "yes" })),
             ("unheardOf", json!(true)),
         ] {
             assert!(!accepts(key, &value), "{key} {value}");
