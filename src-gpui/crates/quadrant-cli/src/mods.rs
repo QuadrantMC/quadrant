@@ -3,7 +3,7 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
-    install_target::{InstallChoices, InstallTarget, install_target},
+    install_defaults::{InstallChoices, InstallDefaults, install_defaults},
     mc_mod::{self, ModType, Project, Provider, SearchQuery, SortBy, UpdateCheck},
     models::{LocalModpack, ModLoader, ModSource},
     search::{self, MergedCategory},
@@ -356,11 +356,11 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         version: request.version.clone(),
         loader: request.loader,
     };
-    let InstallTarget {
+    let InstallDefaults {
         modpack,
         version,
         loader,
-    } = install_target(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
+    } = install_defaults(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
     if request.modpack.is_some() && modpack != request.modpack {
         bail!(ErrorCode::ModpackMissing);
     }

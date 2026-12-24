@@ -16,7 +16,7 @@ Public modules:
 - `config`
 - `content`
 - `events`
-- `install_target`
+- `install_defaults`
 - `links`
 - `mc_mod`
 - `models`
@@ -312,9 +312,9 @@ What a search asks of each provider and how their answers become one list. Pure 
 - `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
 - `order_results(lists, sort)` merges one list per provider by `SortBy`
 
-## `install_target`
+## `install_defaults`
 
-- `install_target(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
+- `install_defaults(mod_type, modpacks, versions, asked, last_used)` fills in the modpack, the version and the loader that `asked` leaves open. The modpack decides the other two before the last used ones do, so a file never lands in a modpack it can't run in
 
 ## `content`
 

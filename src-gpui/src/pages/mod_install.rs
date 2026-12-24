@@ -16,7 +16,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     content::ContentLocation,
-    install_target::{InstallChoices, install_target},
+    install_defaults::{InstallChoices, install_defaults},
     mc_mod::{MinecraftVersion, ModType, Project, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
     settings::{self, Setting, Values},
@@ -447,7 +447,7 @@ impl ModInstallView {
             modpack: self.explicit_target.clone(),
             ..InstallChoices::default()
         };
-        let targets = install_target(
+        let targets = install_defaults(
             self.item.mod_type,
             modpacks.iter().map(Arc::as_ref),
             versions,

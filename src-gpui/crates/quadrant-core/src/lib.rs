@@ -21,7 +21,7 @@
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
 //! - [`search`]: which providers a search asks and how their results are ordered
-//! - [`install_target`]: the modpack, game version and loader a mod is installed for
+//! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`account`]: account, sync, share, and settings-sync logic
 //! - [`rss`]: Quadrant news feed fetching
 //! - [`telemetry`]: telemetry payload construction and submission
@@ -98,7 +98,7 @@ pub mod content;
 pub mod error;
 pub mod events;
 pub mod game_dir;
-pub mod install_target;
+pub mod install_defaults;
 pub mod links;
 pub mod mc_mod;
 pub mod models;

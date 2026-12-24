@@ -15,7 +15,7 @@ pub struct InstallChoices {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct InstallTarget {
+pub struct InstallDefaults {
     pub modpack: Option<String>,
     /// Empty when there is no version to choose from.
     pub version: String,
@@ -29,13 +29,13 @@ pub struct InstallTarget {
 /// gone are ignored. The modpack then decides the version and the loader
 /// before the last used ones do, so that a file never lands in a modpack it
 /// can't run in. `versions` is newest first.
-pub fn install_target<'a>(
+pub fn install_defaults<'a>(
     mod_type: ModType,
     modpacks: impl IntoIterator<Item = &'a LocalModpack>,
     versions: &[String],
     asked: &InstallChoices,
     last_used: &InstallChoices,
-) -> InstallTarget {
+) -> InstallDefaults {
     let modpacks: Vec<_> = modpacks.into_iter().collect();
     let named = |name: &Option<String>| {
         let name = name.as_deref()?;
@@ -70,7 +70,7 @@ pub fn install_target<'a>(
         .loader
         .or_else(|| modpack.map(|modpack| modpack.mod_loader).filter(known))
         .or_else(|| last_used.loader.filter(known));
-    InstallTarget {
+    InstallDefaults {
         modpack: modpack.map(|modpack| modpack.name.clone()),
         version: version.cloned().unwrap_or_default(),
         loader: loader.unwrap_or(ModLoader::Unknown),
@@ -107,8 +107,8 @@ mod tests {
         }
     }
 
-    fn target(modpack: Option<&str>, version: &str, loader: ModLoader) -> InstallTarget {
-        InstallTarget {
+    fn target(modpack: Option<&str>, version: &str, loader: ModLoader) -> InstallDefaults {
+        InstallDefaults {
             modpack: modpack.map(str::to_string),
             version: version.to_string(),
             loader,
@@ -123,8 +123,8 @@ mod tests {
         packs: &[LocalModpack],
         asked: &InstallChoices,
         last_used: &InstallChoices,
-    ) -> InstallTarget {
-        install_target(ModType::Mod, packs, &versions(), asked, last_used)
+    ) -> InstallDefaults {
+        install_defaults(ModType::Mod, packs, &versions(), asked, last_used)
     }
 
     #[test]
@@ -190,7 +190,7 @@ mod tests {
         packs[0].is_applied = true;
         let of_a_pack = |last_used: &InstallChoices| {
             let nothing = InstallChoices::default();
-            install_target(
+            install_defaults(
                 ModType::ShaderPack,
                 &packs,
                 &versions(),
@@ -216,7 +216,7 @@ mod tests {
     fn without_modpacks_and_versions_nothing_is_proposed() {
         let nothing = InstallChoices::default();
         assert_eq!(
-            install_target(ModType::Mod, &[], &[], &nothing, &nothing),
+            install_defaults(ModType::Mod, &[], &[], &nothing, &nothing),
             target(None, "", ModLoader::Unknown)
         );
     }
