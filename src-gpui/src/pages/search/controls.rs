@@ -169,3 +169,20 @@ pub fn page_icon_button(id: &'static str, icon: MdIcon, cx: &App) -> Button {
 pub fn page_button(id: &'static str, label: SharedString, disabled: bool) -> Stateful<Div> {
     option_chip(id, label, None, false, disabled).h_9().px_4()
 }
+
+/// How many filters are on, in a small blue badge.
+pub fn count_badge(count: usize) -> impl IntoElement {
+    div()
+        .min_w(rems(1.375))
+        .h(rems(1.375))
+        .px(rems(0.4375))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::palette().primary)
+        .text_color(theme::palette().on_accent)
+        .text_xs()
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .child(count.to_string())
+}

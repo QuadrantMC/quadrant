@@ -419,8 +419,8 @@ async fn measure(
         }
         Scenario::Snackbar => stage.timer(snackbar::TIMEOUT).await,
         Scenario::Search => {
-            *search_icons = stage.search(|page, _, _| {
-                let results = page.answer().unwrap_or_default();
+            *search_icons = stage.search(|page, _, cx| {
+                let results = page.answer(cx).unwrap_or_default();
                 results
                     .iter()
                     .map(|item| item.project.mod_icon_url.clone().into())

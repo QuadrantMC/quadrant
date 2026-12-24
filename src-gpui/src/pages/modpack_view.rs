@@ -40,7 +40,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
-    motion::{self, CardEntrance},
+    motion::{self, Clock},
     ops::InFlight,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
@@ -485,7 +485,7 @@ pub struct ModpackView {
     /// catalog or the cards change rather than for every card drawn.
     merged: Option<(Mode, Vec<ModCard>)>,
     /// The cards' `Mod.tsx` entrance, and where it puts them this frame.
-    entrance: CardEntrance,
+    entrance: Clock,
     card_frame: Option<(Pixels, f32)>,
     /// Filter input for searching mods in this pack; created on first render
     /// since `InputState` needs a `Window`.
@@ -551,7 +551,7 @@ impl ModpackView {
             row_heights: RowHeights::default(),
             shown: Vec::new(),
             merged: None,
-            entrance: CardEntrance::Pending,
+            entrance: Clock::Pending,
             card_frame: None,
             search: None,
             _search_changed: None,
@@ -1164,7 +1164,7 @@ impl Render for ModpackView {
         self.deal_cards(cx);
         let width = window.viewport_size().width;
         self.row_heights.next_frame(width);
-        self.card_frame = self.entrance.frame(window);
+        self.card_frame = self.entrance.cards(window);
         self.merge(cx);
         let query = self.query(cx);
         let (rows, shown, trailers) = match self.grid_cards() {
@@ -1296,7 +1296,7 @@ mod tests {
             view.update(&mut cx, |view, cx| {
                 toggle(view, cx);
                 toggle(view, cx);
-                view.entrance = CardEntrance::Rest;
+                view.entrance = Clock::Rest;
             });
             for _ in 0..20 {
                 cx.run_until_parked();
@@ -1305,7 +1305,7 @@ mod tests {
             assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
             view.read_with(&cx, |view, _| {
                 assert!(
-                    matches!(view.entrance, CardEntrance::Rest),
+                    matches!(view.entrance, Clock::Rest),
                     "the mods came in again"
                 );
             });

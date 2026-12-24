@@ -39,6 +39,7 @@
   "noTargetModpackHint": "Modları yüklemek için bir modpack seçin veya sadece göz atmak için boş bırakın.",
   "targetModpackChip": "Şuraya yükle: {{name}}",
   "resultCount": "{{count}} {{type}}",
+  "resultsMissingFrom": "{{sources}} üzerinde arama yapılamadı, bu yüzden bazı sonuçlar eksik.",
   "noResultsTitle": "Filtrelerinize uygun sonuç yok",
   "noResultsHint": "Bir kategoriyi kaldırmayı veya her iki kaynağı da etkinleştirmeyi deneyin — bazı kategoriler yalnızca tek platformda bulunur.",
   "noActiveSourceTitle": "Etkin kaynak yok",

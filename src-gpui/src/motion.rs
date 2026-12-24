@@ -2,10 +2,10 @@
 //! animation but a spinner's plays once per change and then stops asking for
 //! frames.
 //!
-//! - A page, and an install page opened by a link, comes in through
-//!   [`entering`]: `initial {y: 24, opacity: 0}` to `animate {y: 0,
-//!   opacity: 1}` under Motion's defaults, a spring for `y` and a 0.3 s ease
-//!   for `opacity`. The content container first mounts the same way over
+//! - A page, and an install page opened by a link, comes in as [`enter`]
+//!   says: `initial {y: 24, opacity: 0}` to `animate {y: 0, opacity: 1}`
+//!   under Motion's defaults, a spring for `y` and a 0.3 s ease for
+//!   `opacity`. The content container first mounts the same way over
 //!   0.1 s keyframes.
 //! - An install page opened from a mod card grows out of it: its details
 //!   through [`reveal`] while the other panels rise and fade in
@@ -14,7 +14,7 @@
 //!   it was left, without an entrance.
 //! - Opening and leaving a pack's mods is a browser view transition, a
 //!   0.25 s [`CROSSFADE`].
-//! - Mod cards come in together, a [`CardEntrance`] per grid.
+//! - Mod cards come in together, a [`Clock`] per grid.
 //! - Search's filters fold away and out as [`sidebar`] says.
 
 use std::time::{Duration, Instant};
@@ -105,6 +105,8 @@ pub const HERO_SPRING: Spring = Spring {
 pub const HERO_EXPAND: Duration = Duration::from_millis(550);
 pub const HERO_REST_DELAY: Duration = Duration::from_millis(120);
 pub const HERO_REST_OFFSET: Pixels = px(16.);
+/// Until the panels that started last are at rest too.
+pub const HERO_OPEN: Duration = HERO_REST_DELAY.saturating_add(HERO_EXPAND);
 /// Closing: the panel shrinks back into the card over 0.22s `easeInOut`
 /// while the other panels fade out over 0.15s; then the page leaves.
 pub const HERO_COLLAPSE: Duration = Duration::from_millis(220);
@@ -118,18 +120,15 @@ pub const SIDEBAR_EASE: CubicBezier = CubicBezier(0.4, 0., 0.2, 1.);
 pub const SIDEBAR_FADE: Duration = Duration::from_millis(150);
 
 /// The sidebar's share of its full width and its panel's opacity `elapsed`
-/// into `opening` or closing it; `None` once it is done.
-pub fn sidebar(elapsed: Duration, opening: bool) -> Option<(f32, f32)> {
-    if elapsed >= SIDEBAR {
-        return None;
-    }
+/// into `opening` or closing it.
+pub fn sidebar(elapsed: Duration, opening: bool) -> (f32, f32) {
     let width = SIDEBAR_EASE.at(elapsed, SIDEBAR);
     let fade = EASE_OUT.at(elapsed, SIDEBAR_FADE);
-    Some(if opening {
+    if opening {
         (width, fade)
     } else {
         (1. - width, 1. - fade)
-    })
+    }
 }
 
 /// Where a hero transition is: the card-shaped window of the details panel,
@@ -142,11 +141,8 @@ pub struct HeroFrame {
     pub rest_opacity: f32,
 }
 
-/// `elapsed` into opening, or `None` once everything is at rest.
-pub fn hero_open(elapsed: Duration) -> Option<HeroFrame> {
-    if elapsed >= HERO_REST_DELAY + HERO_EXPAND {
-        return None;
-    }
+/// `elapsed` into opening, which takes [`HERO_OPEN`].
+pub fn hero_open(elapsed: Duration) -> HeroFrame {
     let remaining = if elapsed >= HERO_EXPAND {
         0.
     } else {
@@ -159,11 +155,11 @@ pub fn hero_open(elapsed: Duration) -> Option<HeroFrame> {
             (HERO_REST_OFFSET * left, (1. - left).clamp(0., 1.))
         }
     };
-    Some(HeroFrame {
+    HeroFrame {
         remaining,
         rest_offset,
         rest_opacity,
-    })
+    }
 }
 
 /// `elapsed` into closing; at the card from [`HERO_COLLAPSE`] on.
@@ -368,13 +364,11 @@ pub fn card_enter(elapsed: Duration) -> (Pixels, f32) {
     (ENTER_OFFSET * remaining, (1. - remaining).clamp(0., 1.))
 }
 
-/// The entrance of a list's mod cards: all of them together from the frame
-/// the list appeared or got new results. A card drawn later, scrolled into
-/// view, joins at the same point rather than starting over, as every card
-/// of the desktop app's unvirtualized grids is mounted at once.
+/// The clock of a transition a view plays. It starts at the first frame that
+/// draws the transition, however long after the change that is.
 #[derive(Clone, Copy, Debug, Default)]
-pub enum CardEntrance {
-    /// At rest.
+pub enum Clock {
+    /// Nothing moves.
     #[default]
     Rest,
     /// Starts at the next frame.
@@ -382,33 +376,43 @@ pub enum CardEntrance {
     Since(Instant),
 }
 
-impl CardEntrance {
-    /// Plays the entrance again from the next frame.
+impl Clock {
+    /// Plays the transition from its start at the next frame.
     pub fn restart(&mut self) {
-        *self = CardEntrance::Pending;
+        *self = Self::Pending;
     }
 
-    /// The cards' offset and opacity this frame, `None` at rest. Asks for
-    /// another frame of the current view while they move.
-    pub fn frame(&mut self, window: &mut Window) -> Option<(Pixels, f32)> {
+    /// How far this frame is into a transition that `lasts` so long, `None`
+    /// at rest and once it is over. Asks for another frame of the current view
+    /// until then.
+    pub fn elapsed(&mut self, lasts: Duration, window: &mut Window) -> Option<Duration> {
         let elapsed = match *self {
-            CardEntrance::Rest => return None,
-            CardEntrance::Pending => {
-                *self = CardEntrance::Since(Instant::now());
+            Self::Rest => return None,
+            Self::Pending => {
+                *self = Self::Since(Instant::now());
                 Duration::ZERO
             }
-            CardEntrance::Since(started) => started.elapsed(),
+            Self::Since(started) => started.elapsed(),
         };
-        if elapsed >= CARD_ENTER {
-            *self = CardEntrance::Rest;
+        if elapsed >= lasts {
+            *self = Self::Rest;
             return None;
         }
         window.request_animation_frame();
-        Some(card_enter(elapsed))
+        Some(elapsed)
+    }
+
+    /// Where the entrance of a list's mod cards puts them this frame, all of
+    /// them together from the one the list appeared or got new results. A card
+    /// drawn later, scrolled into view, joins at the same point rather than
+    /// starting over, as every card of the desktop app's unvirtualized grids
+    /// is mounted at once.
+    pub fn cards(&mut self, window: &mut Window) -> Option<(Pixels, f32)> {
+        self.elapsed(CARD_ENTER, window).map(card_enter)
     }
 }
 
-/// `card` where an entrance's [`CardEntrance::frame`] puts it.
+/// `card` where an entrance's [`Clock::cards`] puts it.
 pub fn card_at<E: Styled>(card: E, frame: Option<(Pixels, f32)>) -> E {
     match frame {
         Some((offset, opacity)) => card.relative().top(offset).opacity(opacity),
@@ -456,6 +460,45 @@ pub fn popover(elapsed: Duration, entering: bool) -> (Pixels, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what a clock says each time it is drawn.
+    struct Moving {
+        clock: Clock,
+        seen: Vec<Option<Duration>>,
+    }
+
+    const LASTS: Duration = Duration::from_millis(40);
+
+    impl gpui::Render for Moving {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            self.seen.push(self.clock.elapsed(LASTS, window));
+            gpui::Empty
+        }
+    }
+
+    #[gpui::test]
+    fn a_clock_starts_as_it_is_drawn_and_asks_for_frames_until_it_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let clock = Clock::Rest;
+        let seen = Vec::new();
+        let (view, cx) = cx.add_window_view(|_, _| Moving { clock, seen });
+        let mut frame = |change: fn(&mut Clock)| {
+            view.update(cx, |view, cx| {
+                change(&mut view.clock);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let seen = view.update(cx, |view, _| view.seen.pop().unwrap());
+            let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
+            (seen, asked)
+        };
+        assert_eq!(frame(|_| {}), (None, false), "at rest");
+        assert_eq!(frame(Clock::restart), (Some(Duration::ZERO), true));
+        std::thread::sleep(LASTS);
+        assert_eq!(frame(|_| {}).0, None, "over");
+        assert_eq!(frame(|_| {}), (None, false), "nothing asks for frames");
+    }
 
     #[test]
     fn eases_start_at_zero_and_end_at_one() {
@@ -507,21 +550,23 @@ mod tests {
     fn the_hero_opens_from_the_card_and_closes_into_it() {
         let card = Bounds::new(point(px(400.), px(300.)), size(px(380.), px(167.)));
         let panel = Bounds::new(point(px(120.), px(110.)), size(px(900.), px(420.)));
-        let first = hero_open(Duration::ZERO).unwrap();
+        let first = hero_open(Duration::ZERO);
         assert_eq!(reveal_window(panel, card, first.remaining), card);
         assert_eq!(
             (first.rest_offset, first.rest_opacity),
             (HERO_REST_OFFSET, 0.)
         );
         // The other panels wait, then rise as they fade in.
-        assert_eq!(hero_open(HERO_REST_DELAY).unwrap().rest_opacity, 0.);
-        let later = hero_open(HERO_REST_DELAY + Duration::from_millis(150)).unwrap();
+        assert_eq!(hero_open(HERO_REST_DELAY).rest_opacity, 0.);
+        let later = hero_open(HERO_REST_DELAY + Duration::from_millis(150));
         assert!(later.rest_opacity > 0.5 && later.rest_offset < px(8.));
         // Within half a pixel over the longest way the panel moves.
-        let near = hero_open(HERO_EXPAND - Duration::from_millis(1)).unwrap();
+        let near = hero_open(HERO_EXPAND - Duration::from_millis(1));
         let window = reveal_window(panel, card, near.remaining);
         assert!((window.size.width - panel.size.width).abs() < px(0.5));
-        assert_eq!(hero_open(HERO_REST_DELAY + HERO_EXPAND), None);
+        let last = hero_open(HERO_OPEN);
+        assert_eq!(last.remaining, 0.);
+        assert!(last.rest_opacity > 0.995 && last.rest_offset < px(0.1));
 
         let start = hero_close(Duration::ZERO);
         assert!(start.remaining.abs() < 1e-3 && start.rest_opacity > 0.999);
@@ -533,13 +578,14 @@ mod tests {
 
     #[test]
     fn the_sidebar_folds_its_width_while_its_panel_fades_sooner() {
-        let (width, opacity) = sidebar(Duration::ZERO, true).unwrap();
+        let (width, opacity) = sidebar(Duration::ZERO, true);
         assert!(width.abs() < 1e-3 && opacity.abs() < 1e-3);
-        let (width, opacity) = sidebar(Duration::ZERO, false).unwrap();
+        let (width, opacity) = sidebar(Duration::ZERO, false);
         assert!(width > 0.999 && opacity > 0.999);
-        let (width, opacity) = sidebar(SIDEBAR_FADE, false).unwrap();
+        let (width, opacity) = sidebar(SIDEBAR_FADE, false);
         assert!(width > 0.1 && opacity.abs() < 1e-3, "{width} {opacity}");
-        assert_eq!(sidebar(SIDEBAR, true), None);
+        let (width, opacity) = sidebar(SIDEBAR, true);
+        assert!(width > 0.999 && opacity > 0.999);
     }
 
     #[test]
