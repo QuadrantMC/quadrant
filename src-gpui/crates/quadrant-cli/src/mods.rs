@@ -7,7 +7,7 @@ use quadrant_core::{
     mc_mod::{
         self, FileChoice, ModType, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck,
     },
-    models::{LocalModpack, ModLoader, ModSource},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     search::{self, MergedCategory},
     settings,
 };
@@ -32,9 +32,17 @@ pub enum ModCommand {
     /// Install a mod, resource pack or shader pack.
     Install(InstallArgs),
     /// Remove a mod from a modpack.
-    Remove { modpack: String, id: String },
+    Remove {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+    },
     /// Update one mod of a modpack to its newest compatible file.
-    Update { modpack: String, id: String },
+    Update {
+        modpack: String,
+        /// Project id (or Modrinth slug).
+        id: String,
+    },
     /// List the categories `mod search --category` accepts.
     Categories {
         /// Only this provider's categories [default: every enabled provider]
@@ -159,7 +167,9 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModCommand::Install(install_args) => install(ctx, install_args).await,
         ModCommand::Remove { modpack, id } => {
-            host.delete_mod(modpack.clone(), id.clone()).await?;
+            let pack = find_modpack(host, &modpack).await?;
+            let mod_id = find_mod(&pack, &id).map_or(&id, |mod_| &mod_.id);
+            host.delete_mod(modpack.clone(), mod_id.clone()).await?;
             Ok(Report::message(format!("Removed {id} from {modpack}.")))
         }
         ModCommand::Update { modpack, id } => update(ctx, &modpack, &id).await,
@@ -521,14 +531,18 @@ fn warn_if_installed(ctx: &Ctx, mod_: &Project, modpack: &LocalModpack) {
     }
 }
 
+/// The mod of `modpack` with this project id or, as `mod install` takes one too,
+/// this Modrinth slug.
+fn find_mod<'a>(modpack: &'a LocalModpack, id: &str) -> Option<&'a InstalledMod> {
+    let wanted = InstalledMod::minimal(id.to_string(), ModSource::Modrinth, String::new());
+    modpack.mods.iter().find(|mod_| mod_.is_same_mod(&wanted))
+}
+
 async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
     let host = &ctx.host;
     let modpack = find_modpack(host, modpack_name).await?;
-    let installed = modpack
-        .mods
-        .iter()
-        .find(|mod_| mod_.id == id)
-        .ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
+    let installed =
+        find_mod(&modpack, id).ok_or_else(|| anyhow!("{modpack_name} has no mod with id {id}"))?;
     let check =
         mc_mod::check_update(installed, modpack.version.clone(), modpack.mod_loader).await?;
     let file = match check {
@@ -588,4 +602,44 @@ fn describe_mod(mod_: &Project) -> String {
     ];
     rows.retain(|[_, value]| !value.is_empty());
     format!("{}\n\n{}", table(&rows), mod_.description)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remove_takes_the_slug_a_mod_was_installed_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let host = &ctx.host;
+        host.create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        for (id, source) in [
+            ("394468", ModSource::CurseForge),
+            ("AANobbMI", ModSource::Modrinth),
+        ] {
+            let entry = InstalledMod {
+                name: "Sodium".to_string(),
+                slug: "sodium".to_string(),
+                ..InstalledMod::minimal(
+                    id.to_string(),
+                    source,
+                    "https://cdn.modrinth.com/sodium.jar".to_string(),
+                )
+            };
+            host.register_mod(entry, "Pack".to_string()).await.unwrap();
+        }
+
+        let remove = ModCommand::Remove {
+            modpack: "Pack".to_string(),
+            id: "sodium".to_string(),
+        };
+        run(remove, &ctx).await.unwrap();
+
+        let left = find_modpack(host, "Pack").await.unwrap().mods;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "394468");
+    }
 }
