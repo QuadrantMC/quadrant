@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Result, cache,
+    download::fetch,
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
     fs::{Hashes, copy_hashing, hash_file, write_atomically},
@@ -18,12 +19,10 @@ use crate::{
     ports::{EventSink, SettingsStore},
 };
 
-use download::fetch;
 pub(crate) use provider::count_installed;
 
 pub(crate) mod curseforge;
 mod curseforge_fingerprint;
-pub(crate) mod download;
 mod modrinth;
 mod provider;
 

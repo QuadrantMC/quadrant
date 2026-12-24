@@ -2,11 +2,12 @@
 
 use crate::{
     Result,
+    download::fetch,
     error::{ErrorCode, is_not_found},
     events::{HostEvent, Progress},
     fs::{hash_file, is_portable_file_name, is_refused_in_names},
     game_dir::GameDir,
-    mc_mod::{Provider, count_installed, download::fetch, enrich_installed_mod},
+    mc_mod::{Provider, count_installed, enrich_installed_mod},
     models::{
         CloudLink, InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
         UnreadableManifest, modpack_path,
