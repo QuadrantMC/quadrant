@@ -86,27 +86,43 @@ impl ModOp {
         }
     }
 
+    /// The modpack whose mod it changes. A resource or shader pack goes into
+    /// game folders, whichever modpack it was picked for.
     fn modpack(&self) -> Option<&str> {
         match self {
+            Self::Install(request) if is_pack(request.mod_type) => None,
             Self::Install(request) => request.modpack.as_deref(),
             Self::Delete { modpack, .. } | Self::Register { modpack, .. } => Some(modpack),
         }
     }
 
-    pub fn downloads(&self) -> bool {
-        matches!(self, Self::Install(_))
+    /// Whether it changes the item `id` in `modpack`, or in any without one.
+    fn changes(&self, id: &str, modpack: Option<&str>) -> bool {
+        self.id() == id
+            && (modpack.is_none() || self.modpack().is_none() || self.modpack() == modpack)
+    }
+
+    /// Whether it downloads the item `id` into `modpack`, or into any without
+    /// one.
+    pub fn downloads(&self, id: &str, modpack: Option<&str>) -> bool {
+        matches!(self, Self::Install(_)) && self.changes(id, modpack)
+    }
+
+    fn place(&self) -> Place {
+        (self.id().to_string(), self.modpack().map(str::to_string))
     }
 }
+
+/// The id of an item and the modpack it is changed in, as
+/// [`ModOp::modpack`] says.
+type Place = (String, Option<String>);
 
 impl Op for ModOp {
     type Done = ();
 
-    /// Changes to one mod of one modpack wait for each other. So do two
-    /// downloads of a mod into different modpacks: the host's progress events
-    /// name only the mod, so nobody could tell how far each is.
+    /// Changes to one mod of one modpack wait for each other.
     fn waits_for(&self, running: &Self) -> bool {
-        self.id() == running.id()
-            && (self.modpack() == running.modpack() || (self.downloads() && running.downloads()))
+        (self.id(), self.modpack()) == (running.id(), running.modpack())
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
@@ -181,8 +197,8 @@ pub enum Running {
 /// when one starts, gets further or ends.
 pub struct Installs {
     ops: Entity<InFlight<ModOp>>,
-    /// Of the running downloads that reported any, by mod id.
-    progress: HashMap<String, Progress>,
+    /// Of the running downloads that reported any.
+    progress: HashMap<Place, Progress>,
 }
 
 struct GlobalInstalls(Entity<Installs>);
@@ -197,9 +213,7 @@ impl Installs {
         let installs = cx.new(|cx| {
             let ops = InFlight::follow(cx);
             cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<ModOp>, _| {
-                if ended.op.downloads() {
-                    this.progress.remove(ended.op.id());
-                }
+                this.progress.remove(&ended.op.place());
             })
             .detach();
             cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
@@ -223,29 +237,31 @@ impl Installs {
     pub fn preview(&mut self, running: Option<(&Project, i32)>, cx: &mut Context<Self>) {
         self.progress.clear();
         let op = running.map(|(item, download)| {
-            let progress = Progress {
-                download,
-                ..Progress::default()
-            };
-            self.progress.insert(item.id.clone(), progress);
-            ModOp::Install(InstallRequest {
+            let op = ModOp::Install(InstallRequest {
                 id: item.id.clone(),
                 source: item.source.clone(),
                 mod_type: item.mod_type,
                 file: FileChoice::Exact(String::new()),
                 modpack: None,
                 content_location: None,
-            })
+            });
+            let progress = Progress {
+                download,
+                ..Progress::default()
+            };
+            self.progress.insert(op.place(), progress);
+            op
         });
         self.ops.update(cx, |ops, cx| ops.preview(op, cx));
     }
 
     fn record(&mut self, event: &ModProgress, cx: &mut Context<Self>) {
-        let downloading = |op: &ModOp| op.downloads() && op.id() == event.mod_id;
-        if !self.ops.read(cx).any(downloading) {
+        let place = (event.mod_id.clone(), event.modpack.clone());
+        let ops = self.ops.read(cx);
+        if !ops.any(|op| matches!(op, ModOp::Install(_)) && op.place() == place) {
             return;
         }
-        let progress = self.progress.entry(event.mod_id.clone()).or_default();
+        let progress = self.progress.entry(place).or_default();
         let half = match event.stage {
             ModStage::Download => &mut progress.download,
             ModStage::Install => &mut progress.install,
@@ -256,30 +272,27 @@ impl Installs {
         }
     }
 
-    /// How far the mod `id` is downloaded, while it is, whatever for.
-    pub fn download(&self, id: &str, cx: &App) -> Option<Progress> {
-        let running = self.ops.read(cx);
-        running
-            .any(|op| op.downloads() && op.id() == id)
-            .then(|| self.progress.get(id).copied().unwrap_or_default())
+    /// How far the item `id` is downloaded into `modpack`, or into any
+    /// without one, while it is.
+    pub fn download(&self, id: &str, modpack: Option<&str>, cx: &App) -> Option<Progress> {
+        let mut ops = self.ops.read(cx).iter();
+        let op = ops.find(|op| op.downloads(id, modpack))?;
+        let progress = self.progress.get(&op.place());
+        Some(progress.copied().unwrap_or_default())
     }
 
-    /// What runs on the mod `id` that a change to it in `modpack` would have
-    /// to wait for.
+    /// What runs on the item `id` in `modpack`, or any download of it without
+    /// one.
     pub fn running(&self, id: &str, modpack: Option<&str>, cx: &App) -> Option<Running> {
-        if let Some(progress) = self.download(id, cx) {
+        if let Some(progress) = self.download(id, modpack, cx) {
             return Some(Running::Download(progress));
         }
-        let op = self
-            .ops
-            .read(cx)
-            .iter()
-            .find(|op| op.id() == id && modpack.is_some() && op.modpack() == modpack)?;
-        Some(match op {
-            ModOp::Install(_) => return None,
-            ModOp::Delete { .. } => Running::Delete,
-            ModOp::Register { .. } => Running::Register,
-        })
+        let mut ops = self.ops.read(cx).iter();
+        match ops.find(|op| modpack.is_some() && op.changes(id, modpack))? {
+            ModOp::Install(_) => None,
+            ModOp::Delete { .. } => Some(Running::Delete),
+            ModOp::Register { .. } => Some(Running::Register),
+        }
     }
 }
 
@@ -306,17 +319,35 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_is_changed_once_at_a_time_and_downloaded_once_anywhere() {
+    fn a_mod_of_a_modpack_is_changed_once_at_a_time() {
         let delete = |id: &str, modpack: &str| ModOp::Delete {
             modpack: modpack.into(),
             id: id.into(),
         };
         let running = install("sodium", "Alpha");
         assert!(install("sodium", "Alpha").waits_for(&running));
-        assert!(install("sodium", "Beta").waits_for(&running));
+        assert!(!install("sodium", "Beta").waits_for(&running));
         assert!(!install("lithium", "Alpha").waits_for(&running));
         assert!(delete("sodium", "Alpha").waits_for(&running));
         assert!(!delete("sodium", "Beta").waits_for(&running));
+    }
+
+    #[test]
+    fn a_shader_is_downloaded_once_at_a_time_whatever_for() {
+        let shader = |modpack: Option<&str>, location: Option<&str>| {
+            ModOp::Install(InstallRequest {
+                id: "bliss".into(),
+                source: ModSource::Modrinth,
+                mod_type: ModType::ShaderPack,
+                file: FileChoice::Exact("1".into()),
+                modpack: modpack.map(str::to_string),
+                content_location: location.map(str::to_string),
+            })
+        };
+        let running = shader(Some("Alpha"), None);
+        assert!(shader(Some("Beta"), None).waits_for(&running));
+        assert!(shader(None, Some("prism:survival")).waits_for(&running));
+        assert!(running.downloads("bliss", Some("Beta")));
     }
 
     #[gpui::test]
@@ -324,39 +355,49 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| Empty);
         let installs = cx.update(|_, cx| Installs::global(cx));
-        let report = |mod_id: &str, cx: &mut App| {
+        let report = |mod_id: &str, modpack: &str, progress: f64, cx: &mut App| {
             let event = HostEvent::ModProgress(ModProgress {
                 mod_id: mod_id.into(),
+                modpack: Some(modpack.into()),
                 stage: ModStage::Download,
-                progress: events::Progress::new(0.4),
+                progress: events::Progress::new(progress),
             });
             HostEvents::global(cx).update(cx, |_, cx| cx.emit(event));
         };
         cx.update(|_, cx| {
             assert!(InFlight::start(install("sodium", "Alpha"), cx));
-            report("sodium", cx);
-            report("lithium", cx);
+            assert!(InFlight::start(install("sodium", "Beta"), cx));
+            report("sodium", "Beta", 0.7, cx);
+            report("sodium", "Alpha", 0.4, cx);
+            report("sodium", "Gamma", 0.9, cx);
+            report("lithium", "Alpha", 0.4, cx);
         });
         cx.update(|_, cx| {
             let installs = installs.read(cx);
-            let far = Progress {
-                download: 40,
-                install: 0,
+            let running = |id: &str, modpack| installs.running(id, modpack, cx);
+            let far = |download| {
+                Some(Running::Download(Progress {
+                    download,
+                    install: 0,
+                }))
             };
-            let shown = Some(Running::Download(far));
-            assert_eq!(installs.download("sodium", cx), Some(far));
-            assert_eq!(installs.running("sodium", Some("Alpha"), cx), shown);
-            assert_eq!(installs.running("sodium", None, cx), shown);
-            assert_eq!(installs.download("lithium", cx), None, "nobody asked");
+            assert_eq!(running("sodium", Some("Alpha")), far(40));
+            assert_eq!(running("sodium", Some("Beta")), far(70));
+            assert_eq!(running("sodium", None), far(40), "the first of them");
+            assert_eq!(running("sodium", Some("Gamma")), None, "nobody asked");
+            assert_eq!(running("lithium", Some("Alpha")), None, "nobody asked");
         });
         test_app::wait_for(&mut cx, "the failure", |cx| {
             cx.update(|_, cx| snackbar::text(cx)).is_some()
         });
+        test_app::wait_for(&mut cx, "both to end", |cx| {
+            cx.update(|_, cx| installs.read(cx).download("sodium", None, cx).is_none())
+        });
         cx.update(|_, cx| {
-            assert_eq!(installs.read(cx).download("sodium", cx), None);
             assert!(InFlight::start(install("sodium", "Alpha"), cx));
             let fresh = Some(Progress::default());
-            assert_eq!(installs.read(cx).download("sodium", cx), fresh);
+            let shown = installs.read(cx).download("sodium", Some("Alpha"), cx);
+            assert_eq!(shown, fresh);
         });
     }
 }

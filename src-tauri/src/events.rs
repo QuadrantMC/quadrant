@@ -59,6 +59,7 @@ mod tests {
         let install = |stage, progress| {
             HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".to_string(),
+                modpack: Some("Alpha".to_string()),
                 stage,
                 progress,
             })

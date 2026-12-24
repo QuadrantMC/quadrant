@@ -58,6 +58,8 @@ pub enum ModStage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModProgress {
     pub mod_id: String,
+    /// The modpack a mod goes into. A resource or shader pack goes into none.
+    pub modpack: Option<String>,
     pub stage: ModStage,
     pub progress: Progress,
 }

@@ -4,9 +4,7 @@
 use quadrant_core::{
     Result,
     account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-    mc_mod::{
-        FileChoice, IdentifiedMod, InstallTarget, ModType, ProjectRef, identify_modpack, install,
-    },
+    mc_mod::{FileChoice, IdentifiedMod, ModType, ProjectRef, identify_modpack, install},
     models::InstalledMod,
     modpacks::{delete_mod, register_mod},
     settings,
@@ -30,10 +28,7 @@ impl QuadrantHost {
         let target = inner
             .content
             .install_target(mod_type, modpack, content_location)?;
-        let changed = match &target {
-            InstallTarget::Pack(pack) => Some(pack.name().to_string()),
-            InstallTarget::GameDirs { .. } => None,
-        };
+        let changed = target.modpack().map(str::to_string);
         install(project, file, target, &inner.config_store, &inner.events).await?;
         if let Some(modpack) = changed {
             inner.pushes.push_change(&modpack).await;

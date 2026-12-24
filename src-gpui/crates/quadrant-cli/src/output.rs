@@ -176,6 +176,7 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
             mod_id,
             stage,
             progress,
+            ..
         }) => {
             let verb = match stage {
                 ModStage::Download => "Downloading",
@@ -266,6 +267,7 @@ mod tests {
         let of_mod = |stage, progress| {
             progress_line(&HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".to_string(),
+                modpack: Some("Alpha".to_string()),
                 stage,
                 progress,
             }))

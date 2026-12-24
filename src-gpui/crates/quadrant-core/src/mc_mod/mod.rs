@@ -380,6 +380,16 @@ pub enum InstallTarget {
     },
 }
 
+impl InstallTarget {
+    /// The modpack whose mods it adds to.
+    pub fn modpack(&self) -> Option<&str> {
+        match self {
+            Self::Pack(pack) => Some(pack.name()),
+            Self::GameDirs { .. } => None,
+        }
+    }
+}
+
 /// Downloads one of a project's files, if there is somewhere to put it, and
 /// puts it there. [`HostEvent::ModProgress`] tells how far it is. A file the
 /// user asked for counts as usage once it is installed, and an update doesn't.
@@ -422,9 +432,11 @@ pub async fn install(
     let file_name = crate::modpacks::safe_download_file_name(&file.download_url, &source)?;
     let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
 
+    let modpack = target.modpack().map(str::to_string);
     let report = |stage, progress| {
         events.publish(HostEvent::ModProgress(ModProgress {
             mod_id: id.clone(),
+            modpack: modpack.clone(),
             stage,
             progress,
         }))
@@ -1330,6 +1342,7 @@ mod tests {
         let at = |stage, progress| {
             HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".to_string(),
+                modpack: Some("alpha".to_string()),
                 stage,
                 progress,
             })

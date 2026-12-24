@@ -232,6 +232,7 @@ mod tests {
         for event in [
             HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".into(),
+                modpack: Some("Alpha".into()),
                 stage: ModStage::Download,
                 progress: Progress::DONE,
             }),

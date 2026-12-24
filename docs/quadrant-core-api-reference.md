@@ -102,6 +102,7 @@ Nothing in the crate uses this trait. Only the Tauri app implements it, and it g
 ### `ModProgress`
 
 - `mod_id: String`
+- `modpack: Option<String>`, the modpack a mod goes into. A resource or shader pack goes into none
 - `stage: ModStage`, which is `Download` or `Install`
 - `progress: Progress`
 
