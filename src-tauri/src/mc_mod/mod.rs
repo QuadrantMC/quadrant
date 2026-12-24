@@ -119,12 +119,7 @@ async fn updated(
     let newest = match project.source.provider() {
         Ok(provider) => {
             provider
-                .latest_file(
-                    &project.id,
-                    minecraft_version,
-                    mod_loader,
-                    project.mod_type,
-                )
+                .latest_file(&project.id, minecraft_version, mod_loader, project.mod_type)
                 .await?
         }
         Err(ErrorCode::CurseforgeDisabled) => return Ok(None),
