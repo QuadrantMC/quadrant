@@ -422,7 +422,7 @@ async fn check_entry(
 async fn identify(host: QuadrantHost, modpack: String) -> anyhow::Result<Vec<Unknown>> {
     let found = host.identify_modpack(modpack).await?;
     let lookups: Vec<_> = stream::iter(found)
-        .map(async |found| {
+        .map(|found| async move {
             let installed = found.installed_mod;
             let project = installed
                 .source
