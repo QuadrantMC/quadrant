@@ -8,8 +8,11 @@ use quadrant_core::models::{InstalledMod, ModSource};
 
 use super::{Camera, NETWORK_SETTLE, Stage, samples::ALPHA_PACK};
 use crate::{
-    backend::Backend, harness::stage::BETA_PACK, local_packs::LocalPacks,
-    pages::search::logic::ContentType, route::Route,
+    backend::Backend,
+    harness::stage::BETA_PACK,
+    local_packs::LocalPacks,
+    pages::{OpenedFrom, search::logic::ContentType},
+    route::Route,
 };
 
 /// Shows what Search finds for `query` among the `content` that suits the
@@ -38,7 +41,7 @@ pub fn open_first_result(stage: &Stage) -> Result<()> {
     stage.search(|page, window, cx| {
         let first = page.answer().and_then(|results| results.first());
         let first = first.context("the search found nothing")?.project.clone();
-        page.open_details(first, None, None, window, cx);
+        page.open_details(first, OpenedFrom::Link { file_id: None }, window, cx);
         Ok(())
     })?
 }

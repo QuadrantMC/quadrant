@@ -2,6 +2,7 @@
 //! filters sidebar, and a paged grid of results from every enabled provider.
 
 mod controls;
+mod install_stack;
 pub mod logic;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
@@ -30,9 +31,12 @@ use quadrant_core::{
     settings,
 };
 
-use self::logic::{
-    Chip, ContentType, Filters, PAGE_SIZE, Section, loader_options, page_count, sections,
-    sort_label_key,
+use self::{
+    install_stack::InstallStack,
+    logic::{
+        Chip, ContentType, Filters, PAGE_SIZE, Section, loader_options, page_count, sections,
+        sort_label_key,
+    },
 };
 use crate::{
     assets::MdIcon,
@@ -46,7 +50,7 @@ use crate::{
     pages::{
         install_location::LocationPicker,
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
-        mod_install::{InstallViewEvent, LastUsed, ModInstallView, remember},
+        mod_install::{LastUsed, OpenInstall, OpenedFrom, remember},
         mod_ui::{
             self, CardPress, CardStatus, ModCard, Offer, OnCardPress, Primary, card_key, mod_card,
             pack_label,
@@ -162,8 +166,7 @@ pub struct SearchPage {
     page: usize,
     /// What each card's mod is doing, whichever page started it.
     installs: Entity<Installs>,
-    /// Install pages opened from a result, the newest on top.
-    details: InstallPages<(Entity<ModInstallView>, Subscription)>,
+    install_pages: Entity<InstallStack>,
     target_picker: Picker<Option<String>>,
     version_picker: Picker<Option<String>>,
     sort_picker: Picker<SortBy>,
@@ -279,7 +282,7 @@ impl SearchPage {
             results: Loadable::Loading,
             page: 0,
             installs,
-            details: InstallPages::new(),
+            install_pages: cx.new(|_| InstallStack::default()),
             target_picker,
             version_picker,
             sort_picker,
@@ -403,7 +406,7 @@ impl SearchPage {
         }
         // The desktop app mounts the page, and its cards, again. Under an
         // install page they wait: coming back from it plays nothing.
-        if self.details.is_empty() {
+        if self.install_pages.read(cx).is_empty() {
             self.entrance.restart();
         }
         let mod_type = self.filters.content.mod_type();
@@ -640,7 +643,7 @@ impl SearchPage {
             }
             CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => {
                 if project.distributable {
-                    self.open_details(project.clone(), Some(origin), None, window, cx);
+                    self.open_details(project.clone(), OpenedFrom::Card(origin), window, cx);
                 }
             }
             CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
@@ -672,40 +675,22 @@ impl SearchPage {
         }
     }
 
-    /// Opens `item`'s install page. With the `origin` of the card pressed,
-    /// the page's details grow out of the card, as the desktop app's
-    /// `expanded` page does, rather than the page entering from below.
+    /// Opens `item`'s install page, for the picked modpack and location.
     pub fn open_details(
         &mut self,
         item: Arc<Project>,
-        origin: Option<Bounds<Pixels>>,
-        file_id: Option<String>,
+        from: OpenedFrom,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.filters.target.clone();
-        let location = self.install_to.read(cx).selected(cx);
-        let view =
-            cx.new(|cx| ModInstallView::new(item, target, location, origin, file_id, window, cx));
-        let subscription = cx.subscribe_in(&view, window, Self::on_install_event);
-        self.details.open((view, subscription), origin.is_some());
-        cx.notify();
-    }
-
-    fn on_install_event(
-        &mut self,
-        view: &Entity<ModInstallView>,
-        event: &InstallViewEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InstallViewEvent::Close => self.details.close(|(page, _)| page == view),
-            InstallViewEvent::Open(item, origin) => {
-                self.open_details(item.clone(), Some(*origin), None, window, cx)
-            }
-        }
-        cx.notify();
+        let what = OpenInstall {
+            item,
+            target: self.filters.target.clone(),
+            location: self.install_to.read(cx).selected(cx),
+            from,
+        };
+        self.install_pages
+            .update(cx, |pages, cx| pages.open(what, window, cx));
     }
 
     /// Opens the install page of the mod a link names, as the desktop app's
@@ -741,7 +726,7 @@ impl SearchPage {
         match found {
             Ok(item) if item.mod_type != ModType::Unknown => {
                 log::info!("Opening the install page of {}", item.name);
-                self.open_details(item.into(), None, file_id, window, cx);
+                self.open_details(item.into(), OpenedFrom::Link { file_id }, window, cx);
             }
             Ok(_) => snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload")),
             Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
@@ -751,23 +736,12 @@ impl SearchPage {
     /// The open install page's mod, which the title bar names as the desktop
     /// app does.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
-        self.details()
-            .map(|view| view.read(cx).item().name.clone().into())
+        self.install_pages.read(cx).title(cx)
     }
 
-    /// Closes the install page on top, which may first shrink back into
-    /// its card; false when none is open.
+    /// See [`InstallStack::back`].
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(view) = self.details() else {
-            return false;
-        };
-        view.clone().update(cx, |view, cx| view.close(cx));
-        true
-    }
-
-    /// The install page on top, if one is open.
-    fn details(&self) -> Option<&Entity<ModInstallView>> {
-        self.details.top().map(|(view, _)| view)
+        self.install_pages.update(cx, |pages, cx| pages.back(cx))
     }
 
     pub fn set_filters_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -1582,51 +1556,6 @@ impl SearchPage {
     }
 }
 
-/// The install pages opened over the results, the newest on top.
-///
-/// One opened without a card to grow out of enters as a page switch does;
-/// `entrances` counts those. Closing one changes nothing beneath it: the
-/// results, or the install page it was opened from, come back as they were,
-/// scrolled where they were and without an entrance.
-struct InstallPages<V> {
-    pages: Vec<V>,
-    entrances: usize,
-}
-
-impl<V> InstallPages<V> {
-    fn new() -> Self {
-        Self {
-            pages: Vec::new(),
-            entrances: 0,
-        }
-    }
-
-    fn open(&mut self, page: V, from_card: bool) {
-        if !from_card {
-            self.entrances += 1;
-        }
-        self.pages.push(page);
-    }
-
-    fn close(&mut self, closed: impl Fn(&V) -> bool) {
-        self.pages.retain(|page| !closed(page));
-    }
-
-    fn is_empty(&self) -> bool {
-        self.pages.is_empty()
-    }
-
-    fn top(&self) -> Option<&V> {
-        self.pages.last()
-    }
-
-    /// The install page the top one was opened from.
-    fn under(&self) -> Option<&V> {
-        let below = self.pages.len().checked_sub(2)?;
-        self.pages.get(below)
-    }
-}
-
 /// `w-79`: the filters panel, and its sidebar when open.
 const FILTERS_WIDTH: Rems = rems(19.75);
 
@@ -1749,53 +1678,25 @@ fn empty_state(
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.row_heights.next_frame(window.viewport_size().width);
-        self.card_frame = match self.details() {
-            Some(_) => None,
-            None => self.entrance.cards(window),
-        };
+        let uncovered = self.install_pages.read(cx).uncovers(cx);
+        if uncovered {
+            self.card_frame = self.entrance.cards(window);
+        }
         let elapsed = self.sidebar.elapsed(motion::SIDEBAR, window);
         let frame = elapsed.map(|elapsed| motion::sidebar(elapsed, self.filters_open));
         if frame.is_none() && self.sidebar_frame.is_some() {
             self.sidebar_epoch += 1;
         }
         self.sidebar_frame = frame;
-        let content = self.render_content(cx);
-        if self.details.entrances == 0 {
-            return content;
-        }
-        // An install page opened without a card enters with
-        // ModInstallPage's `initial {y: 24, opacity: 0}`.
-        motion::entering(
-            div().size_full().relative().child(content),
-            ("search-entrance", self.details.entrances),
-            false,
-        )
-        .into_any_element()
+        div()
+            .size_full()
+            .relative()
+            .children(uncovered.then(|| self.render_results_page(cx)))
+            .child(self.install_pages.clone())
     }
 }
 
 impl SearchPage {
-    fn render_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(view) = self.details().cloned() else {
-            return self.render_results_page(cx);
-        };
-        if !view.read(cx).closing() {
-            return div().size_full().child(view).into_any_element();
-        }
-        // Shrinking back into its card, over what it returns to: the
-        // results, or the install page it was opened from, as they were.
-        let under = match self.details.under() {
-            Some((under, _)) => div().size_full().child(under.clone()).into_any_element(),
-            None => self.render_results_page(cx),
-        };
-        div()
-            .size_full()
-            .relative()
-            .child(under)
-            .child(div().absolute().top_0().left_0().size_full().child(view))
-            .into_any_element()
-    }
-
     fn render_results_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let chips = self.filters.chips(self.categories());
         // The `aside` grows or shrinks around the panel, which keeps its full
@@ -1841,6 +1742,7 @@ mod tests {
     use super::*;
     use crate::installs::Running;
     use crate::{
+        pages::mod_install::ModInstallView,
         pages::search::logic::tests::{modpack, result},
         test_app,
     };
@@ -1968,7 +1870,7 @@ mod tests {
             };
             let view = page.update_in(&mut cx, |page, window, cx| {
                 page.show_linked(Ok(linked), None, window, cx);
-                page.details().expect("the install page opens").clone()
+                details(page, cx).expect("the install page opens")
             });
             test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
                 view.read_with(cx, |view, _| view.offers())
@@ -1991,7 +1893,7 @@ mod tests {
             let download = CardPress::Primary(Primary::Download);
             page.press(download, &sodium, Bounds::default(), window, cx);
             assert!(!card_downloads(page, cx));
-            assert!(page.details().is_some());
+            assert!(details(page, cx).is_some());
         });
     }
 
@@ -2153,7 +2055,7 @@ mod tests {
         let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
         let view = page.update_in(&mut cx, |page, window, cx| {
             page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
-            page.details().expect("the install page opens").clone()
+            details(page, cx).expect("the install page opens")
         });
         test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
             view.read_with(cx, |view, cx| view.ready(cx))
@@ -2166,7 +2068,7 @@ mod tests {
             page.back(cx);
         });
         page.update(&mut cx, |page, cx| {
-            assert!(page.details().is_none(), "back on the results");
+            assert!(details(page, cx).is_none(), "back on the results");
             assert!(card_downloads(page, cx));
         });
         drop(view);
@@ -2178,24 +2080,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_page_that_closes_leaves_the_one_opened_meanwhile(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
-        let left = page.update_in(&mut cx, |page, window, cx| {
-            page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
-            let left = page.details().unwrap().clone();
-            let linked = result("Iris", ModSource::Online, 10, "2026-01-01");
-            page.show_linked(Ok(linked), None, window, cx);
-            left
-        });
-        left.update(&mut cx, |_, cx| cx.emit(InstallViewEvent::Close));
-        let title = page.read_with(&cx, |page, cx| page.title(cx));
-        assert_eq!(title, Some("Iris".into()));
-        page.update(&mut cx, |page, cx| assert!(page.back(cx)));
-        assert!(page.read_with(&cx, |page, _| page.details().is_none()));
-    }
-
-    #[gpui::test]
     fn a_download_from_a_card_shows_on_the_mods_install_page(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
@@ -2204,27 +2088,35 @@ mod tests {
             page.press(download, &sodium, Bounds::default(), window, cx);
             assert!(card_downloads(page, cx));
             page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
-            let view = page.details().expect("the install page opens").read(cx);
-            assert!(view.installing(cx), "a second install can't be started");
+            let view = details(page, cx).expect("the install page opens");
+            assert!(
+                view.read(cx).installing(cx),
+                "a second install can't be started"
+            );
         });
     }
 
-    #[test]
-    fn coming_back_from_an_install_page_plays_no_entrance() {
-        let mut pages = InstallPages::new();
-        pages.open("card", true);
-        pages.open("dependency", true);
-        assert_eq!(pages.under(), Some(&"card"));
-        pages.close(|page| *page == "dependency");
-        assert_eq!((pages.top(), pages.under()), (Some(&"card"), None));
-        pages.close(|page| *page == "card");
-        assert!(pages.is_empty());
-        assert_eq!(pages.entrances, 0, "grown out of cards");
+    #[gpui::test]
+    fn coming_back_from_an_install_page_plays_no_entrance(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.entrance = Clock::Rest;
+            page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
+            page.revalidate(window, cx);
+            page.back(cx);
+        });
+        page.update_in(&mut cx, |page, window, cx| {
+            assert_eq!(page.title(cx), None, "back on the results");
+            assert!(matches!(page.entrance, Clock::Rest));
+            page.revalidate(window, cx);
+            assert!(!matches!(page.entrance, Clock::Rest));
+        });
+    }
 
-        pages.open("deep link", false);
-        assert_eq!(pages.entrances, 1, "enters as a page switch does");
-        pages.close(|page| *page == "deep link");
-        assert_eq!(pages.entrances, 1, "the results don't enter again");
+    /// The install page on top.
+    fn details(page: &SearchPage, cx: &App) -> Option<Entity<ModInstallView>> {
+        page.install_pages.read(cx).top().cloned()
     }
 
     /// Searches the real Modrinth API the way the page does.

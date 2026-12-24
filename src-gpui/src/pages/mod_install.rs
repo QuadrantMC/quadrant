@@ -1,6 +1,8 @@
 //! The install page for one mod, after `ModInstallPage` in the desktop app:
 //! its details and dependencies, and where to install it.
 
+mod transition;
+
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
@@ -23,6 +25,7 @@ use quadrant_core::{
 };
 use quadrant_host::QuadrantHost;
 
+use self::transition::{Frame, Transition};
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -30,7 +33,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::{self, Clock, HeroFrame},
+    motion::{self, Clock},
     ops::{Ended, InFlight, opener},
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
@@ -100,11 +103,31 @@ pub fn remember(cx: &App, used: LastUsed) {
     );
 }
 
+/// What an install page is opened for, and from where.
+#[derive(Clone)]
+pub struct OpenInstall {
+    pub item: Arc<Project>,
+    /// The modpack to install into, unless another one is picked there.
+    pub target: Option<String>,
+    /// The content location the opener picked for a pack.
+    pub location: Option<String>,
+    pub from: OpenedFrom,
+}
+
+#[derive(Clone)]
+pub enum OpenedFrom {
+    /// The mod's card, which was there in the window.
+    Card(Bounds<Pixels>),
+    /// A link, which may name the file to install. The page then doesn't ask
+    /// for a version or loader, as `ModInstallPage` doesn't for a `fileId`.
+    Link { file_id: Option<String> },
+}
+
 /// What the install page asks of the page that shows it.
 pub enum InstallViewEvent {
     Close,
-    /// Open the install page of a dependency, from its card's bounds.
-    Open(Arc<Project>, Bounds<Pixels>),
+    /// Open the install page of a dependency.
+    Open(OpenInstall),
 }
 
 /// What the pickers offer beside the modpacks.
@@ -169,8 +192,7 @@ type PickLoader = SelectState<SearchableVec<Choice<ModLoader>>>;
 pub struct ModInstallView {
     item: Arc<Project>,
     explicit_target: Option<String>,
-    /// The file a link named. The page then installs it and doesn't ask for
-    /// a version or loader, as `ModInstallPage`'s `fileId` does.
+    /// The file a link named, which the page then installs.
     file_id: Option<String>,
     packs: Entity<LocalPacks>,
     /// What the pickers offer, once read, while the modpacks aren't yet.
@@ -189,8 +211,7 @@ pub struct ModInstallView {
     progress: Progress,
     /// Its own, so each install page starts at the top.
     scroll: ScrollHandle,
-    /// The page growing out of the card that opened it, or shrinking back.
-    hero: Option<Hero>,
+    transition: Transition,
     /// The dependencies' `Mod.tsx` entrance, and where it puts them this
     /// frame.
     entrance: Clock,
@@ -200,37 +221,9 @@ pub struct ModInstallView {
 
 impl EventEmitter<InstallViewEvent> for ModInstallView {}
 
-/// `ModInstallPage`'s `expanded` page: its details grow out of the card it
-/// was opened from and shrink back into it as it closes.
-struct Hero {
-    origin: Bounds<Pixels>,
-    closing: bool,
-    clock: Clock,
-}
-
-impl Hero {
-    /// Where the transition is this frame, `None` at rest.
-    fn frame(&mut self, window: &mut Window) -> Option<HeroFrame> {
-        if !self.closing {
-            let elapsed = self.clock.elapsed(motion::HERO_OPEN, window)?;
-            return Some(motion::hero_open(elapsed));
-        }
-        // Held at the card until the opener takes the page away.
-        let elapsed = self.clock.elapsed(motion::HERO_COLLAPSE, window);
-        Some(motion::hero_close(elapsed.unwrap_or(motion::HERO_COLLAPSE)))
-    }
-}
-
 impl ModInstallView {
-    pub fn new(
-        item: Arc<Project>,
-        explicit_target: Option<String>,
-        opener_location: Option<String>,
-        origin: Option<Bounds<Pixels>>,
-        file_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(what: OpenInstall, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let transition = Transition::new(&what.from);
         let empty = || SearchableVec::new(Vec::new());
         let version: Entity<PickVersion> =
             cx.new(|cx| SelectState::new(empty(), None, window, cx).searchable(true));
@@ -273,9 +266,12 @@ impl ModInstallView {
             }),
         ];
         let mut view = Self {
-            item,
-            explicit_target,
-            file_id,
+            item: what.item,
+            explicit_target: what.target,
+            file_id: match what.from {
+                OpenedFrom::Link { file_id } => file_id,
+                OpenedFrom::Card(_) => None,
+            },
             packs,
             choices: None,
             pickers: Loadable::Loading,
@@ -283,16 +279,12 @@ impl ModInstallView {
             version,
             loader,
             modpack,
-            opener_location,
+            opener_location: what.location,
             install_to,
             installs,
             progress: Progress::default(),
             scroll: ScrollHandle::new(),
-            hero: origin.map(|origin| Hero {
-                origin,
-                closing: false,
-                clock: Clock::Pending,
-            }),
+            transition,
             entrance: Clock::Rest,
             card_frame: None,
             _subscriptions: subscriptions,
@@ -310,27 +302,32 @@ impl ModInstallView {
     /// Whether the page is shrinking back into the card it grew out of,
     /// over what it returns to.
     pub fn closing(&self) -> bool {
-        self.hero.as_ref().is_some_and(|hero| hero.closing)
+        self.transition.closing()
     }
 
     /// Leaves the page: a page at rest that grew out of a card first
     /// shrinks back into it, as `ModInstallPage`'s `close` does; one still
     /// growing, or opened otherwise, leaves at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        match &mut self.hero {
-            Some(hero) if hero.closing => {}
-            Some(hero) if matches!(hero.clock, Clock::Rest) => {
-                hero.closing = true;
-                hero.clock.restart();
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(motion::HERO_COLLAPSE).await;
-                    let _ = this.update(cx, |_, cx| cx.emit(InstallViewEvent::Close));
-                })
-                .detach();
-                cx.notify();
-            }
-            _ => cx.emit(InstallViewEvent::Close),
+        if self.transition.closing() {
+            return;
         }
+        if !self.transition.shrink() {
+            cx.emit(InstallViewEvent::Close);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::HERO_COLLAPSE).await;
+            let _ = this.update(cx, |_, cx| cx.emit(InstallViewEvent::Close));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// See [`Transition::finish`].
+    #[cfg(test)]
+    pub fn finish_entrance(&mut self) {
+        self.transition.finish();
     }
 
     fn follow_install(&mut self, cx: &App) {
@@ -762,9 +759,14 @@ impl ModInstallView {
         if deps.is_empty() {
             return None;
         }
-        let on_press: OnCardPress<Self> = Rc::new(|_, press, card, origin, _, cx| match press {
+        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, origin, _, cx| match press {
             CardPress::Primary(_) | CardPress::Open => {
-                cx.emit(InstallViewEvent::Open(card.project.clone(), origin))
+                cx.emit(InstallViewEvent::Open(OpenInstall {
+                    item: card.project.clone(),
+                    target: this.explicit_target.clone(),
+                    location: this.opener_location.clone(),
+                    from: OpenedFrom::Card(origin),
+                }))
             }
             CardPress::Delete | CardPress::Select => {}
         });
@@ -973,10 +975,11 @@ impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
         self.card_frame = self.entrance.cards(window);
-        let hero = self
-            .hero
-            .as_mut()
-            .and_then(|hero| Some((hero.origin, hero.frame(window)?)));
+        let (entering, hero) = match self.transition.frame(window) {
+            Some(Frame::Entering(offset, opacity)) => (Some((offset, opacity)), None),
+            Some(Frame::Hero(card, frame)) => (None, Some((card, frame))),
+            None => (None, None),
+        };
         let details = self.render_details(
             window_width,
             hero.is_some(),
@@ -984,9 +987,9 @@ impl Render for ModInstallView {
             cx,
         );
         let details = match hero {
-            Some((origin, frame)) => motion::reveal(
+            Some((card, frame)) => motion::reveal(
                 details,
-                origin,
+                card,
                 frame.remaining,
                 theme::palette().surface,
                 theme::PANEL_RADIUS,
@@ -1011,6 +1014,9 @@ impl Render for ModInstallView {
         v_flex()
             .id("mod-install")
             .size_full()
+            .when_some(entering, |this, (offset, opacity)| {
+                this.relative().top(offset).opacity(opacity)
+            })
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .gap_3()
@@ -1057,6 +1063,16 @@ mod tests {
         test_app,
     };
     use quadrant_core::{models::InstalledMod, modpacks::FREE_MODPACK};
+
+    /// `item`'s page opened by a link that names nothing else.
+    fn opened(item: Project) -> OpenInstall {
+        OpenInstall {
+            item: item.into(),
+            target: None,
+            location: None,
+            from: OpenedFrom::Link { file_id: None },
+        }
+    }
 
     /// [`modpack`]s as the store hands them out.
     fn packs<const N: usize>(modpacks: [LocalModpack; N]) -> Vec<Arc<LocalModpack>> {
@@ -1123,7 +1139,7 @@ mod tests {
             let mut item = result("Sodium", ModSource::Online, 0, "");
             item.mod_type = mod_type;
             let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
-                ModInstallView::new(item.into(), None, None, None, None, window, cx)
+                ModInstallView::new(opened(item), window, cx)
             });
             let offline = async { Err(anyhow::anyhow!("offline")) };
             let choices = runtime.block_on(Choices::read(&host, mod_type, offline));
@@ -1158,7 +1174,7 @@ mod tests {
             let mut scratch = modpack(FREE_MODPACK, "1.21.1", ModLoader::Unknown);
             scratch.is_applied = true;
             LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![scratch]), cx));
-            ModInstallView::new(sodium.into(), None, None, None, None, window, cx)
+            ModInstallView::new(opened(sodium), window, cx)
         });
         test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
             view.read_with(cx, |view, _| view.offers())
@@ -1178,7 +1194,7 @@ mod tests {
         let iris = result("Iris", ModSource::Online, 0, "");
         let sodium = result("Sodium", ModSource::Online, 0, "");
         let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
-            ModInstallView::new(iris.into(), None, None, None, None, window, cx)
+            ModInstallView::new(opened(iris), window, cx)
         });
         let host = cx.update(|_, cx| Backend::global(cx).host());
         let runtime = tokio::runtime::Runtime::new().unwrap();
