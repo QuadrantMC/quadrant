@@ -4,7 +4,7 @@ use gpui::{App, Context, Window};
 
 use crate::{
     loadable::Loadable,
-    pages::{SearchPage, mod_ui::ModCard, search::logic::ContentType},
+    pages::{SearchPage, mod_ui::ModCard},
 };
 
 impl SearchPage {
@@ -33,7 +33,7 @@ impl SearchPage {
 impl SearchPage {
     pub fn select_content(
         &mut self,
-        content: ContentType,
+        content: crate::pages::search::logic::ContentType,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
