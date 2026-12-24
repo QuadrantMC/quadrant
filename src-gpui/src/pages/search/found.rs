@@ -159,6 +159,17 @@ pub mod tests {
     }
 
     #[test]
+    fn each_provider_is_asked_once_for_what_follows_its_results() {
+        let mods = |name: &str| result(name, ModSource::Modrinth, 1, "");
+        let mut results = found(vec![vec![mods("Sodium"), mods("Iris")], Vec::new()]);
+        assert_eq!(results.ask_further(), Some(vec![2, 0]));
+        assert_eq!(results.ask_further(), None, "nobody answered yet");
+        let nothing = || (Provider::Modrinth, Ok(Vec::new()));
+        results.extend(vec![nothing(), nothing()], SortBy::Relevance);
+        assert_eq!(results.ask_further(), None, "there is no more");
+    }
+
+    #[test]
     fn results_show_their_lists_in_order_and_again_after_more() {
         let lists = vec![
             vec![result("Sodium", ModSource::Modrinth, 10, "2026-01-01")],

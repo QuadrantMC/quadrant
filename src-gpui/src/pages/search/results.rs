@@ -629,6 +629,25 @@ pub mod tests {
     }
 
     #[gpui::test]
+    fn a_changed_filter_is_searched_with(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        for sort in [SortBy::Downloads, SortBy::Updated] {
+            page.update_in(&mut cx, |page, window, cx| {
+                show(page, found(Vec::new()), cx);
+                page.filters.update(cx, |filters, cx| {
+                    filters.change(window, cx, |filters| filters.sort = sort)
+                });
+            });
+            page.read_with(&cx, |page, cx| {
+                let results = page.results.read(cx);
+                assert!(matches!(results.found, Loadable::Loading));
+                assert_eq!(results.sort_picker.read(cx).selected_value(), Some(&sort));
+            });
+        }
+    }
+
+    #[gpui::test]
     fn a_result_that_does_not_suit_the_target_opens_its_install_page(
         cx: &mut gpui::TestAppContext,
     ) {
