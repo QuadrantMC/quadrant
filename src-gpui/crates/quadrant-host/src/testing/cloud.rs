@@ -2,6 +2,7 @@
 //! mod cache is in a temp dir.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -157,30 +158,31 @@ impl Fixture {
         self.serve_history(token, &notification);
     }
 
+    /// Serves it to whoever's cursor is before it, by its time and then its id.
     pub(crate) fn serve_history(&self, token: &str, notification: &Notification) {
-        let page = |notifications: Value| {
-            json!({
-                "notifications": notifications,
-                "has_more": false,
-                "next_since": null,
-                "next_after_id": null,
-            })
-        };
-        let history = "/account/notifications/get";
-        let bearer = format!("Bearer {token}");
+        let notification = notification.clone();
         self.server.mock(|when, then| {
             when.method(GET)
-                .path(history)
-                .header("authorization", &bearer)
-                .query_param_missing("after_id");
-            then.status(200).json_body(page(json!([notification])));
-        });
-        self.server.mock(|when, then| {
-            when.method(GET)
-                .path(history)
-                .header("authorization", &bearer)
-                .query_param_exists("after_id");
-            then.status(200).json_body(page(json!([])));
+                .path("/account/notifications/get")
+                .header("authorization", format!("Bearer {token}"));
+            then.respond_with(move |request| {
+                let asked: HashMap<_, _> = request.query_params().into_iter().collect();
+                let seen = (asked.get("since"), asked.get("after_id"));
+                let here = (
+                    Some(&notification.created_at),
+                    Some(&notification.notification_id),
+                );
+                let page = json!({
+                    "notifications": if here > seen { vec![&notification] } else { Vec::new() },
+                    "has_more": false,
+                    "next_since": null,
+                    "next_after_id": null,
+                });
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(page.to_string())
+                    .build()
+            });
         });
     }
 

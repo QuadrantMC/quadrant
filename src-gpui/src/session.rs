@@ -9,11 +9,12 @@ use quadrant_core::{
     error::{is_signed_out, is_temporary},
     events::HostEvent,
 };
+use quadrant_host::QuadrantHost;
+use tokio::sync::watch;
 
 use crate::{
     backend::Backend,
     events::HostEvents,
-    i18n::describe,
     loadable::{Loadable, Reload},
 };
 
@@ -28,9 +29,9 @@ pub type Account = Loadable<Option<AccountInfo>>;
 pub struct Session {
     account: Account,
     /// Whether the host's notification, settings sync and token refresh
-    /// workers run. The desktop app starts them at launch whenever it is
+    /// workers should run. The desktop app starts them at launch whenever it is
     /// built with Quadrant ID; here they follow the sign-in.
-    workers: bool,
+    workers: watch::Sender<bool>,
     /// The newest account check; replacing it drops a stale one's answer.
     checking: Reload,
     /// Waits to ask again about an account that couldn't be reached.
@@ -60,9 +61,14 @@ impl Session {
             }
         })
         .detach();
+        let (workers, wanted) = watch::channel(false);
+        Backend::global(cx).run_logged(cx, "run the Quadrant ID workers", |host| async move {
+            follow(wanted, |run| switch_workers(host.clone(), run)).await;
+            Ok(())
+        });
         let mut session = Self {
             account: Loadable::Idle,
-            workers: false,
+            workers,
             checking: Reload::default(),
             retry: Task::ready(()),
         };
@@ -131,34 +137,16 @@ impl Session {
             return;
         }
         self.account = found;
-        self.match_workers(cx);
+        self.match_workers();
         cx.notify();
     }
 
     /// Starts the workers once signed in and stops them once signed out. An
     /// account that couldn't be read leaves them as they are.
-    fn match_workers(&mut self, cx: &mut Context<Self>) {
-        let wanted = match &self.account {
-            Loadable::Ready(account) => account.is_some(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => return,
-        };
-        if wanted == self.workers {
-            return;
+    fn match_workers(&self) {
+        if let Loadable::Ready(account) = &self.account {
+            self.workers.send_replace(account.is_some());
         }
-        self.workers = wanted;
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            if wanted {
-                host.start_background_workers().await
-            } else {
-                host.stop_background_workers().await
-            }
-        });
-        cx.spawn(async move |_, _| {
-            if let Err(error) = task.await {
-                log::warn!("Quadrant ID workers: {}", describe(error));
-            }
-        })
-        .detach();
     }
 
     /// Shows `info` as signed in without asking the host or starting the
@@ -186,6 +174,28 @@ impl Session {
     }
 }
 
+async fn switch_workers(host: QuadrantHost, run: bool) -> anyhow::Result<()> {
+    if run {
+        host.start_background_workers().await
+    } else {
+        host.stop_background_workers().await
+    }
+}
+
+/// Switches to what is `wanted` whenever that changes, one switch after the
+/// other: a stop that came late would undo the start after it.
+async fn follow<F: Future<Output = anyhow::Result<()>>>(
+    mut wanted: watch::Receiver<bool>,
+    switch: impl Fn(bool) -> F,
+) {
+    while wanted.changed().await.is_ok() {
+        let run = *wanted.borrow_and_update();
+        if let Err(error) = switch(run).await {
+            log::warn!("Quadrant ID workers: {error:#}");
+        }
+    }
+}
+
 /// Who an account check found, with nobody signed in as `None`.
 fn signed_in(checked: anyhow::Result<AccountInfo>) -> anyhow::Result<Option<AccountInfo>> {
     match checked {
@@ -197,9 +207,11 @@ fn signed_in(checked: anyhow::Result<AccountInfo>) -> anyhow::Result<Option<Acco
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use super::*;
     use gpui::{Render, Window, div};
-    use quadrant_host::{ErrorCode, QuadrantHost, QuadrantHostOptions};
+    use quadrant_host::{ErrorCode, QuadrantHostOptions};
 
     struct Blank;
 
@@ -221,7 +233,7 @@ mod tests {
             Loadable::Failed(_)
         )));
 
-        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let told = Rc::new(Cell::new(0));
         let _counting = cx.update(|_, cx| {
             let told = told.clone();
             cx.observe(&session, move |_, _| told.set(told.get() + 1))
@@ -242,6 +254,52 @@ mod tests {
         cx.executor().advance_clock(RETRY_AFTER * 3);
         cx.run_until_parked();
         assert_eq!(told.get(), 1, "a signed-out account was polled");
+    }
+
+    #[gpui::test]
+    fn the_workers_are_wanted_while_someone_is_signed_in(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| Blank);
+        let session = cx.update(|_, cx| Session::global(cx));
+        let info = AccountInfo {
+            id: "1".into(),
+            name: "Alex".into(),
+            email: String::new(),
+            quadrant_sync_limit: 1,
+            quadrant_share_limit: 1,
+            login: "alex".into(),
+            notifications: Vec::new(),
+            can_upload_mods: false,
+        };
+        let offline = Err(ErrorCode::Network.into());
+        for (found, wanted) in [(Ok(Some(info)), true), (offline, true), (Ok(None), false)] {
+            session.update(&mut cx, |session, cx| session.show(found, cx));
+            session.read_with(&cx, |session, _| {
+                assert_eq!(*session.workers.borrow(), wanted)
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_after_a_slower_stop_is_what_stays() {
+        let (workers, wanted) = watch::channel(false);
+        let running = Cell::new(false);
+        let running = &running;
+        let following = follow(wanted, |run| async move {
+            if !run {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            running.set(run);
+            Ok(())
+        });
+        let asking = async move {
+            for run in [true, false, true] {
+                workers.send_replace(run);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::join!(following, asking);
+        assert!(running.get());
     }
 
     #[test]

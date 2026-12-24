@@ -2,7 +2,7 @@
 //! notifications about it arrive.
 
 use std::{
-    collections::HashMap,
+    collections::HashSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -28,10 +28,9 @@ pub(crate) struct PackUpdates {
     account: Arc<Account>,
     config: ConfigStore,
     events: Events,
-    /// The time of the last notification carried out for each modpack, since
-    /// the history can bring one again. Its id says nothing: the API keeps one
-    /// notification per modpack and only moves its time with each push.
-    done: Mutex<HashMap<String, String>>,
+    /// The versions of the notifications carried out, since the history can
+    /// bring one again.
+    done: Mutex<HashSet<(String, String)>>,
 }
 
 impl PackUpdates {
@@ -50,8 +49,8 @@ impl PackUpdates {
         let done = self.done();
         let mut pending: Vec<&Notification> = Vec::new();
         for notification in history.iter().filter(|it| is_update(it)) {
-            let modpack = modpack_key(notification);
-            if done.get(modpack) != Some(&notification.created_at) {
+            if !done.contains(&notification.version()) {
+                let modpack = modpack_key(notification);
                 pending.retain(|earlier| modpack_key(earlier) != modpack);
                 pending.push(notification);
             }
@@ -69,10 +68,7 @@ impl PackUpdates {
             .synced_modpacks_changed(notification.resource_id.clone());
         match applied {
             Ok(()) => {
-                self.done().insert(
-                    modpack_key(notification).to_string(),
-                    notification.created_at.clone(),
-                );
+                self.done().insert(notification.version());
             }
             Err(error) => log::warn!("Failed to process a modpack sync notification: {error:#}"),
         }
@@ -83,7 +79,7 @@ impl PackUpdates {
         self.done().clear();
     }
 
-    fn done(&self) -> MutexGuard<'_, HashMap<String, String>> {
+    fn done(&self) -> MutexGuard<'_, HashSet<(String, String)>> {
         self.done.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

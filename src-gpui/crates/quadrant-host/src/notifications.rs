@@ -25,7 +25,7 @@ mod socket;
 use inbox::{AnotherAccount, Inbox, by_age};
 use socket::{Backoff, Connection, Socket};
 
-/// How far the history was fetched, so that the next start gets only what came
+/// How far the history was fetched, so that the next session gets only what came
 /// since.
 const CURSOR_CREATED_AT: Setting<Option<String>> =
     Setting::new("notificationCursorCreatedAt", || None);
@@ -111,7 +111,7 @@ impl Notifications {
         }
     }
 
-    /// Forgets what was seen, but not how far the history was fetched.
+    /// Forgets what was seen, but not the saved cursor.
     pub(crate) fn clear(&self) {
         *self.inbox() = Inbox::default();
         self.updates.reset();
@@ -139,21 +139,20 @@ impl Notifications {
 
     /// Takes in what the history has since the last time.
     async fn catch_up(&self) -> Result<()> {
-        let since = self.saved_cursor()?;
+        let since = self.cursor()?;
         let (mut history, next) = self.account.get_notifications_since(since.clone()).await?;
         if history.is_empty() && next == since {
             return Ok(());
         }
         history.sort_by(by_age);
-        self.save_cursor(next)?;
+        self.save_cursor(next.clone())?;
+        self.inbox().cursor = Some(next);
         self.take_in(history).await
     }
 
     async fn connect(&self) -> Result<Socket> {
         let token = self.account.access_token()?;
-        // Another Quadrant process moves the saved cursor too, past what only it saw.
-        let last_seen = self.inbox().last_time();
-        let since = last_seen.or(self.saved_cursor()?.created_at);
+        let since = self.cursor()?.created_at;
         let connection = Connection {
             token: &token,
             user_agent: &self.user_agent,
@@ -218,6 +217,19 @@ impl Notifications {
             self.updates.carry_out(&update).await;
         }
         Ok(())
+    }
+
+    /// How far the history was fetched here. A session starts at the saved
+    /// cursor, but from then on another Quadrant process can move that past
+    /// what only it has shown.
+    fn cursor(&self) -> Result<NotificationCursor> {
+        let mut inbox = self.inbox();
+        if let Some(cursor) = &inbox.cursor {
+            return Ok(cursor.clone());
+        }
+        let saved = self.saved_cursor()?;
+        inbox.cursor = Some(saved.clone());
+        Ok(saved)
     }
 
     fn saved_cursor(&self) -> Result<NotificationCursor> {
@@ -321,34 +333,43 @@ mod tests {
         assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
     }
 
-    /// `quadrantmc notifications watch` moves the saved place too, past what only
-    /// it has shown.
+    /// `quadrantmc notifications watch` can run beside the app, which may just have
+    /// no connection.
     #[tokio::test]
-    async fn the_socket_brings_everything_since_the_last_one_seen_here() {
+    async fn what_another_process_has_shown_is_shown_here_too() {
         let fixture = Fixture::new();
-        let notifications = notifications(&fixture.folders);
-        let connects_from = async |since: &str| {
-            let socket = fixture.server.mock(|when, then| {
-                when.path("/account/notifications/ws")
-                    .header("authorization", "Bearer access")
-                    .query_param("since", since);
-                then.status(503);
-            });
-            assert!(notifications.connect().await.is_err());
-            socket.assert();
-        };
+        let [here, there] = [(); 2].map(|()| notifications(&fixture.folders));
+        let mut events = here.events.subscribe();
+        assert!(here.catch_up().await.is_err());
 
-        let saved = "2026-12-02T00:00:00Z";
-        let cursor = NotificationCursor {
-            created_at: Some(saved.to_string()),
-            notification_id: Some("seen there".to_string()),
-        };
-        notifications.save_cursor(cursor).unwrap();
-        connects_from(saved).await;
+        fixture.serve_notification("access", "missed");
+        there.catch_up().await.unwrap();
+        here.catch_up().await.unwrap();
 
-        let seen = notification("seen here");
-        notifications.take_in(vec![seen.clone()]).await.unwrap();
-        connects_from(&seen.created_at).await;
+        assert_eq!(shown(&mut events), [["missed"]]);
+    }
+
+    #[tokio::test]
+    async fn the_socket_brings_everything_since_the_history_was_fetched_here() {
+        let fixture = Fixture::new();
+        let [here, there] = [(); 2].map(|()| notifications(&fixture.folders));
+        let fetched = |created_at: &str| NotificationCursor {
+            created_at: Some(created_at.to_string()),
+            notification_id: Some("seen".to_string()),
+        };
+        here.save_cursor(fetched("2026-12-01T00:00:00Z")).unwrap();
+        let socket = fixture.server.mock(|when, then| {
+            when.path("/account/notifications/ws")
+                .header("authorization", "Bearer access")
+                .query_param("since", "2026-12-01T00:00:00Z");
+            then.status(503);
+        });
+
+        assert!(here.connect().await.is_err());
+        there.save_cursor(fetched("2026-12-02T00:00:00Z")).unwrap();
+        assert!(here.connect().await.is_err());
+
+        socket.assert_calls(2);
     }
 
     #[tokio::test]
