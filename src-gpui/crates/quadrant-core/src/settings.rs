@@ -119,7 +119,8 @@ pub trait AnySetting: Sync {
     /// Whether settings sync may store `value`. A cloud copy that was tampered
     /// with, or written by a client with other ideas, can't break a reader.
     fn accepts(&self, value: &Value) -> bool;
-    /// What [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize) adds to `values`.
+    /// What [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize)
+    /// adds to `values`.
     fn missing_from(&self, values: &Values) -> Option<Value>;
 }
 

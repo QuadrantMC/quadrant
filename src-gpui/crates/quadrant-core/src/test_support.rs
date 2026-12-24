@@ -89,8 +89,8 @@ const TEST_BASES: [&str; 3] = [
     "QUADRANT_TEST_PRISM_META_BASE",
 ];
 
-/// A mock server that every request through an [`http::Api`] goes to instead of the
-/// real one, for one test at a time and with nothing cached.
+/// A mock server that every request through an [`http::Api`] goes to instead of
+/// the real one, for one test at a time and with nothing cached.
 pub(crate) struct ProviderServer {
     server: MockServer,
     _turn: tokio::sync::MutexGuard<'static, ()>,

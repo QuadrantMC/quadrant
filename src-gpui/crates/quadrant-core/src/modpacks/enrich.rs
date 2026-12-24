@@ -36,7 +36,6 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
 /// How long an entry whose details could not be fetched is left alone, so an
 /// offline listing does not wait on the same failing requests every time.
 const ENRICH_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 const ENRICH_CONCURRENCY: usize = 8;
 
 type EnrichKey = (String, String);

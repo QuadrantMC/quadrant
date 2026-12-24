@@ -16,7 +16,6 @@ use std::{env, net::IpAddr, sync::RwLock, time::Duration};
 /// hanging the command (and any per-pack update guard) forever, while a slow
 /// but moving download still finishes.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Builder for the process-wide `reqwest` clients.

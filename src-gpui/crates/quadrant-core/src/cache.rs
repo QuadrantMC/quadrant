@@ -34,7 +34,6 @@ pub struct CacheIndex {
 }
 
 const INDEX_FILE: &str = "cacheIndex.json";
-
 const INDEX_LOCK_FILE: &str = "cacheIndex.json.lock";
 
 /// The index as it is on disk. A missing or unreadable one reads as empty:

@@ -16,8 +16,8 @@ pub struct Notification {
     /// Stable resource identifier when available.
     #[serde(default)]
     pub resource_id: Option<String>,
-    /// What it says, as text or JSON: [`Notice`](crate::account::notice::Notice) reads
-    /// it.
+    /// What it says, as text or JSON, which
+    /// [`Notice`](crate::account::notice::Notice) reads.
     pub message: String,
     /// RFC3339 creation timestamp for new APIs, or a normalized string from legacy payloads.
     #[serde(deserialize_with = "deserialize_notification_created_at")]

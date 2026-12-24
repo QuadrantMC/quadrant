@@ -8,7 +8,6 @@ use serde_json::json;
 
 /// The most notifications the API puts on one page.
 const NOTIFICATION_PAGE_SIZE: &str = "500";
-
 const NOTIFICATIONS_FROM_THE_START: &str = "1970-01-01T00:00:00Z";
 
 /// Account profile returned by the Quadrant backend.

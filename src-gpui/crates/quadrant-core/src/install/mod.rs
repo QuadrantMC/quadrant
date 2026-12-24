@@ -64,8 +64,9 @@ impl InstallTarget {
 }
 
 /// Downloads one of a project's files, if there is somewhere to put it, and
-/// puts it there, once however many folders it goes to. [`HostEvent::ModProgress`] tells how far it is. A file the
-/// user asked for counts as usage once it is installed, and an update doesn't.
+/// puts it there. It is downloaded once, however many folders it goes to, and
+/// [`HostEvent::ModProgress`] tells how far it is. A file the user asked for
+/// counts as usage once it is installed, and an update doesn't.
 pub async fn install(
     project: &ProjectRef,
     file: FileChoice,

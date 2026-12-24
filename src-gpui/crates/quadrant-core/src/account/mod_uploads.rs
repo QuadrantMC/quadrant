@@ -444,7 +444,6 @@ mod tests {
     use std::{io::Read, path::PathBuf};
 
     const FILE_NAME: &str = "My Mod ç.jar";
-
     const ENCODED_NAME: &str = "My%20Mod%20%C3%A7.jar";
 
     fn jar_sha512() -> String {

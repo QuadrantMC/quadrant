@@ -18,10 +18,8 @@ use std::{
 };
 
 const MANIFEST: &str = "modConfigV2.json";
-
 /// The manifest of packs last saved before `modConfigV2.json`.
 const LEGACY_MANIFEST: &str = "modConfig.json";
-
 pub(crate) const SYNC_INFO: &str = "quadrantSync.json";
 
 /// Held for every change to a pack, so that no change starts from a state
