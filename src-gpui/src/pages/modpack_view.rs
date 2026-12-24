@@ -658,6 +658,24 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn a_check_that_finds_nothing_says_so_and_shows_the_mods(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut modpack = alpha(&["sodium"]);
+        // An uploaded file is never checked.
+        modpack.mods[0].source = ModSource::Quadrant;
+        let (view, mut cx) = open(dir.path(), modpack, cx);
+        view.update(&mut cx, |view, cx| view.toggle_updates(cx));
+        crate::test_app::wait_for(&mut cx, "the check", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)).is_some()
+        });
+        assert_eq!(
+            cx.update(|_, cx| snackbar::text(cx)),
+            Some(t("allModsUpToDate"))
+        );
+        assert_eq!(drawn(&mut cx), ["mod-sodium"]);
+    }
+
     /// The pack "Alpha" of mods from links, which no provider is asked about.
     fn alpha(mods: &[&str]) -> LocalModpack {
         let mut modpack =
@@ -677,9 +695,16 @@ mod tests {
         mods: &[&str],
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
-        let modpack = Arc::new(alpha(mods));
+        open(dir, alpha(mods), cx)
+    }
+
+    fn open(
+        dir: &std::path::Path,
+        modpack: LocalModpack,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
         let (view, cx) = crate::test_app::open(dir, cx, |window, cx| {
-            ModpackView::new(modpack, false, window, cx)
+            ModpackView::new(Arc::new(modpack), false, window, cx)
         });
         cx.simulate_resize(gpui::size(px(1082.), px(900.)));
         cx.run_until_parked();
@@ -703,7 +728,7 @@ mod tests {
             view.focus_search(window, cx);
         });
         for (typed, found) in [("iri", "mod-iris"), ("create", "no-matching-mods")] {
-            cx.simulate_keystrokes("ctrl-a backspace");
+            cx.simulate_keystrokes("secondary-a backspace");
             cx.simulate_input(typed);
             cx.run_until_parked();
             assert_eq!(drawn(&mut cx), [found], "{typed}");

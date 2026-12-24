@@ -485,7 +485,7 @@ fn a_shared_packs_search_box_picks_the_cards(cx: &mut gpui::TestAppContext) {
     let (_, mut cx) = open_shared(vec![online("sodium"), online("iris")], dir.path(), cx);
     assert_eq!(drawn(&PARTS, &mut cx), ["mod-sodium", "mod-iris"]);
     for (typed, found) in [("iri", "mod-iris"), ("create", "no-matching-mods")] {
-        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_keystrokes("secondary-a backspace");
         cx.simulate_input(typed);
         cx.run_until_parked();
         assert_eq!(drawn(&PARTS, &mut cx), [found], "{typed}");
