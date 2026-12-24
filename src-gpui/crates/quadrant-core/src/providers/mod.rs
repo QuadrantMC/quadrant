@@ -275,7 +275,7 @@ pub(crate) async fn identify_jars(
 pub(crate) struct UnknownJar {
     pub file_name: String,
     pub size: u64,
-    /// Whether the file is a jar by [`is_jar`].
+    /// Whether the file is a jar by [`crate::jar::is_jar`].
     pub is_jar: bool,
     pub sha1: String,
     pub sha512: String,

@@ -1,3 +1,6 @@
+//! The clients that requests go out through, how a response is read, and where
+//! the Quadrant API is.
+
 use crate::{Result, error::ErrorCode};
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions, MokaManager};
 use moka::future::Cache as MokaCache;

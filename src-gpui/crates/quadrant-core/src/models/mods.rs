@@ -361,14 +361,14 @@ impl UniversalModFile {
         self.download_url.trim().is_empty()
     }
 
-    /// Whether `bytes` are this file. Every provider file names at least one
-    /// hash, so a file without any is refused rather than trusted.
     #[cfg(test)]
     fn matches(&self, bytes: &[u8]) -> bool {
         self.matches_hashes(&Hashes::of(bytes))
     }
 
-    /// [`Self::matches`] for a file whose hashes are known.
+    /// Whether the bytes with these hashes are this file. Every provider file
+    /// names at least one hash, so a file without any is refused rather than
+    /// trusted.
     pub(crate) fn matches_hashes(&self, hashes: &Hashes) -> bool {
         let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
         let sha512_matches = self

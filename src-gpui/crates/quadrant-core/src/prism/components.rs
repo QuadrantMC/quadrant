@@ -104,7 +104,7 @@ fn is_fabric_family_mapping(component: &Value) -> bool {
             .is_some_and(|uid| FABRIC_FAMILY_MAPPINGS.contains(&uid))
 }
 
-/// Works out what [`sync_components`] would do to `pack`, without touching it.
+/// Works out what applying a modpack would do to `pack`, without touching it.
 ///
 /// The single reading of the sync rules: `sync_components` applies this plan
 /// rather than deciding again.

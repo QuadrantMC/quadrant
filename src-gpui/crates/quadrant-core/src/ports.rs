@@ -1,3 +1,5 @@
+//! What a host has to provide.
+
 use crate::{
     Result,
     events::HostEvent,
