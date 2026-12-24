@@ -42,7 +42,7 @@ pub enum NotificationsCommand {
     /// over the local ones or push the local ones, modpacks with a remote
     /// update are updated when autoQuadrantSync is on, and the notification
     /// cursor the desktop app shares moves forward, so an app started later
-    /// doesn't show what was printed here.
+    /// may not show what was printed here.
     Watch,
 }
 

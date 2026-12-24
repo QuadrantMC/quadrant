@@ -111,7 +111,7 @@ impl Notifications {
         }
     }
 
-    /// Forgets what was seen, but not how far the history was fetched.
+    /// Forgets what was seen, but not the saved cursor.
     pub(crate) fn clear(&self) {
         *self.inbox() = Inbox::default();
         self.updates.reset();
