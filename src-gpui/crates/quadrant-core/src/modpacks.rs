@@ -5,15 +5,12 @@ use crate::{
     account::quadrant_sync::CloudLink,
     error::{ErrorCode, is_not_found},
     events::{HostEvent, Progress},
+    fs::{hash_file, is_portable_file_name, is_refused_in_names},
     game_dir::GameDir,
-    mc_mod::{
-        Provider, count_installed,
-        download::{fetch, hash_file},
-        enrich_installed_mod,
-    },
+    mc_mod::{Provider, count_installed, download::fetch, enrich_installed_mod},
     models::{
         InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
-        UnreadableManifest, is_portable_file_name, is_refused_in_names, modpack_path,
+        UnreadableManifest, modpack_path,
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
@@ -25,73 +22,9 @@ use futures::StreamExt;
 use std::{
     cmp::Ordering,
     collections::HashSet,
-    io::Write,
     path::{Path, PathBuf},
 };
 use zip::write::{ExtendedFileOptions, FileOptions};
-
-/// Opens `path`, creating it, and holds an exclusive advisory lock on it until
-/// the returned file is dropped. Quadrant, Quadrant-Native and the CLI share
-/// the data folder, the game folder and the mod cache, and this keeps their
-/// read-modify-write cycles of one file from interleaving. Take it after any
-/// in-process lock for the same file, never while holding it across an await.
-pub fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path)?;
-    file.lock()?;
-    Ok(file)
-}
-
-/// Writes `contents` through a sibling temp file and an atomic rename, so a
-/// crash mid-write never leaves a truncated manifest or metadata file behind.
-pub fn write_file_atomically(
-    path: impl AsRef<Path>,
-    contents: impl AsRef<[u8]>,
-) -> std::io::Result<()> {
-    write_atomically(path.as_ref(), |file| file.write_all(contents.as_ref()))
-}
-
-/// Fills a sibling temp file with `write` and renames it over `path`, so the
-/// destination is either the old file or the whole new one. Streaming callers
-/// use this instead of [`write_file_atomically`] to avoid holding the contents
-/// in memory.
-pub(crate) fn write_atomically(
-    path: &Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
-    let parent = parent.ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
-    })?;
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file".to_string());
-    let temp_path = parent.join(format!(
-        ".{file_name}.{}.{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let fill = || -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&temp_path)?;
-        write(&mut file)?;
-        file.sync_all()?;
-        std::fs::rename(&temp_path, path)
-    };
-    let result = fill();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    result
-}
 
 /// The empty pack that is applied so that no mods are.
 pub const FREE_MODPACK: &str = "free";
@@ -341,6 +274,7 @@ async fn has_unknown_mods(folder: &Path, jars: Vec<String>, mods: &[InstalledMod
 /// How long an entry whose details could not be fetched is left alone, so an
 /// offline listing does not wait on the same failing requests every time.
 const ENRICH_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 const ENRICH_CONCURRENCY: usize = 8;
 
 type EnrichKey = (String, String);
@@ -1224,6 +1158,7 @@ impl Drop for StagingDir {
 mod tests {
     use super::*;
     use crate::{
+        fs::{lock_file, sha512_hex},
         mc_mod::{ModType, http::ProviderServer},
         settings::{self, MemorySettings},
     };
@@ -1593,10 +1528,7 @@ mod tests {
         )
         .unwrap();
         // An entry shared without a hash gets the one of the bytes written.
-        assert_eq!(
-            installed.mods[0].sha512,
-            Some(crate::mc_mod::cache::sha512_hex(b"mod-bytes"))
-        );
+        assert_eq!(installed.mods[0].sha512, Some(sha512_hex(b"mod-bytes")));
         assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 1);
         assert!(
             events
@@ -1644,7 +1576,7 @@ mod tests {
                 version: "1.20.1".to_string(),
                 mod_loader: ModLoader::Fabric,
                 mods: vec![InstalledMod {
-                    sha512: Some(crate::mc_mod::cache::sha512_hex(&jar)),
+                    sha512: Some(sha512_hex(&jar)),
                     ..InstalledMod::minimal(
                         "abc".to_string(),
                         ModSource::Quadrant,
@@ -1963,7 +1895,7 @@ mod tests {
 
     fn hashed(mod_: InstalledMod, contents: &[u8]) -> InstalledMod {
         InstalledMod {
-            sha512: Some(crate::mc_mod::cache::sha512_hex(contents)),
+            sha512: Some(sha512_hex(contents)),
             ..mod_
         }
     }
@@ -2161,8 +2093,7 @@ mod tests {
             .collect();
         assert_eq!(
             hashes,
-            [b"reused bytes".as_slice(), b"kept bytes", b"fresh bytes"]
-                .map(crate::mc_mod::cache::sha512_hex)
+            [b"reused bytes".as_slice(), b"kept bytes", b"fresh bytes"].map(sha512_hex)
         );
         assert_eq!(
             std::fs::read(modpack_path(&mc_folder, "alpha").join("kept.jar")).unwrap(),
@@ -2210,10 +2141,7 @@ mod tests {
         }
 
         let mods = read_manifest(&mc_folder, "alpha").mods;
-        assert_eq!(
-            mods[0].sha512,
-            Some(crate::mc_mod::cache::sha512_hex(b"found"))
-        );
+        assert_eq!(mods[0].sha512, Some(sha512_hex(b"found")));
         assert_eq!(mods[1].sha512.as_deref(), Some("sent along"));
     }
 
@@ -2268,10 +2196,7 @@ mod tests {
         assert_eq!(backfill_mod_hashes(&mc_folder).await.unwrap(), 1);
 
         let mods = read_manifest(&mc_folder, "alpha").mods;
-        assert_eq!(
-            mods[0].sha512,
-            Some(crate::mc_mod::cache::sha512_hex(b"present"))
-        );
+        assert_eq!(mods[0].sha512, Some(sha512_hex(b"present")));
         assert_eq!(mods[1].sha512, None);
         assert_eq!(mods[2].sha512.as_deref(), Some("already recorded"));
         assert_eq!(
@@ -3415,18 +3340,6 @@ mod tests {
         assert!(read_manifest(&mc_folder, "alpha").mods.is_empty());
         // The file stays because its name could not be validated.
         assert!(folder.join("legacy.jar").exists());
-    }
-
-    #[test]
-    fn write_file_atomically_replaces_contents_and_cleans_temp_files() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("modConfigV2.json");
-        write_file_atomically(&path, b"first").unwrap();
-        write_file_atomically(&path, b"second").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"second");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        assert!(write_file_atomically(dir.path().join("missing").join("x.json"), b"x").is_err());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

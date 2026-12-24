@@ -9,6 +9,7 @@ use crate::{
     Result,
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
+    fs::{Hashes, copy_hashing, hash_file, write_atomically},
     game_dir::{ContentKind, GameDir},
     models::{InstalledMod, ModLoader, ModSource},
     pack_dir::PackDir,
@@ -18,7 +19,7 @@ use crate::{
 #[cfg(test)]
 use cache::file_hash;
 use cache::get_cache_index;
-use download::{Hashes, copy_hashing, fetch, hash_file};
+use download::fetch;
 pub(crate) use provider::count_installed;
 
 pub mod cache;
@@ -614,7 +615,7 @@ fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     }
     let mut source_file = std::fs::File::open(file)?;
     let mut sha512 = String::new();
-    crate::modpacks::write_atomically(target, |target| {
+    write_atomically(target, |target| {
         sha512 = copy_hashing(&mut source_file, target)?.sha512;
         Ok(())
     })?;
@@ -793,6 +794,7 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
+    use crate::fs::sha512_hex;
     use serde_json::{Value, json};
 
     use super::*;
@@ -831,7 +833,7 @@ mod tests {
         );
 
         assert_eq!(saved.mods.len(), 1);
-        assert_eq!(saved.mods[0].sha512, Some(cache::sha512_hex(b"new bytes")));
+        assert_eq!(saved.mods[0].sha512, Some(sha512_hex(b"new bytes")));
         let folder = dir.path().join("modpacks/alpha");
         assert_eq!(
             std::fs::read_to_string(folder.join("mod.jar")).unwrap(),
@@ -872,11 +874,11 @@ mod tests {
             size: 3,
         };
         let sha1 = file_hash(b"jar");
-        let sha512 = Some(cache::sha512_hex(b"jar"));
+        let sha512 = Some(sha512_hex(b"jar"));
         assert!(file(&sha1, None).matches(b"jar"));
         assert!(file("", sha512.clone()).matches(b"jar"));
         assert!(file(&sha1, sha512.clone()).matches(b"jar"));
-        assert!(!file(&sha1, Some(cache::sha512_hex(b"other"))).matches(b"jar"));
+        assert!(!file(&sha1, Some(sha512_hex(b"other"))).matches(b"jar"));
         assert!(!file(&file_hash(b"other"), sha512).matches(b"jar"));
         assert!(!file("", None).matches(b"jar"));
     }
@@ -1219,7 +1221,7 @@ mod tests {
             "project_id": "AANobbMI",
             "date_published": "2026-01-01T00:00:00Z",
             "files": [{
-                "hashes": { "sha1": file_hash(bytes), "sha512": cache::sha512_hex(bytes) },
+                "hashes": { "sha1": file_hash(bytes), "sha512": sha512_hex(bytes) },
                 "url": server.url(format!("/{name}")),
                 "filename": name,
                 "primary": true,
@@ -1593,10 +1595,7 @@ mod tests {
         download.assert_calls(0);
 
         let error = get_file(
-            file(
-                &file_hash(b"tampered"),
-                Some(cache::sha512_hex(b"original")),
-            ),
+            file(&file_hash(b"tampered"), Some(sha512_hex(b"original"))),
             |_| {},
         )
         .await

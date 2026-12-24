@@ -11,6 +11,7 @@
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
+//! - [`fs`]: locking, writing, hashing and naming files
 //! - [`events`]: typed backend event payloads
 //! - [`settings`]: every setting's key, type, default and place in settings sync
 //! - [`links`]: what the links Quadrant answers ask for
@@ -96,6 +97,7 @@ pub mod config;
 pub mod content;
 pub mod error;
 pub mod events;
+pub mod fs;
 pub mod game_dir;
 pub mod install_defaults;
 pub mod links;

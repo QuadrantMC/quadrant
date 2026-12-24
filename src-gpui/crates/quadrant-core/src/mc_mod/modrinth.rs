@@ -632,7 +632,7 @@ mod tests {
         assert_eq!(identified[0].installed_mod.id, "demo-project");
         assert_eq!(
             identified[0].installed_mod.sha512.as_deref(),
-            Some(super::super::cache::sha512_hex(b"modrinth-jar").as_str())
+            Some(crate::fs::sha512_hex(b"modrinth-jar").as_str())
         );
     }
 

@@ -8,10 +8,10 @@
 use crate::{
     Result,
     error::ErrorCode,
+    fs::{is_single_path_component, write_file_atomically},
     game_dir::GameDir,
     mc_mod::http::Api,
-    models::{InstalledModpack, ModLoader, is_single_path_component},
-    modpacks::write_file_atomically,
+    models::{InstalledModpack, ModLoader},
     pack_dir::{PackDir, PacksLock, lock_packs},
 };
 use chrono::{DateTime, FixedOffset};

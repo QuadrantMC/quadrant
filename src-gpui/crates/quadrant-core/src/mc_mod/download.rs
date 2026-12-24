@@ -1,21 +1,14 @@
 //! Getting a file onto the disk, with the hashes of the bytes written.
 
-use std::{
-    io::{Read, Write},
-    path::Path,
-    time::Duration,
-};
-
-use futures::StreamExt;
-use sha1::{Digest, Sha1};
-use sha2::Sha512;
-use tokio::io::AsyncWriteExt;
-
 use super::http::{check_status, provider_http_client};
 use crate::{
     Result,
     error::{ErrorCode, is_temporary},
+    fs::{Hasher, Hashes},
 };
+use futures::StreamExt;
+use std::{path::Path, time::Duration};
+use tokio::io::AsyncWriteExt;
 
 /// The waits before the further attempts at a download.
 const RETRY_DELAYS: [Duration; 2] = if cfg!(any(test, feature = "test-support")) {
@@ -23,66 +16,6 @@ const RETRY_DELAYS: [Duration; 2] = if cfg!(any(test, feature = "test-support"))
 } else {
     [Duration::from_secs(1), Duration::from_secs(4)]
 };
-
-/// The lowercase hex digests a file is checked against: CurseForge publishes
-/// the SHA-1, a modpack entry records the SHA-512, and Modrinth has both.
-pub(crate) struct Hashes {
-    pub sha1: String,
-    pub sha512: String,
-}
-
-impl Hashes {
-    pub fn of(bytes: &[u8]) -> Self {
-        let mut hasher = Hasher::default();
-        hasher.update(bytes);
-        hasher.finish()
-    }
-}
-
-#[derive(Default)]
-struct Hasher {
-    sha1: Sha1,
-    sha512: Sha512,
-}
-
-impl Hasher {
-    fn update(&mut self, bytes: &[u8]) {
-        self.sha1.update(bytes);
-        self.sha512.update(bytes);
-    }
-
-    fn finish(self) -> Hashes {
-        Hashes {
-            sha1: hex::encode(self.sha1.finalize()),
-            sha512: hex::encode(self.sha512.finalize()),
-        }
-    }
-}
-
-/// Copies `reader` into `writer` and hashes the bytes copied.
-pub(crate) fn copy_hashing(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-) -> std::io::Result<Hashes> {
-    let mut hasher = Hasher::default();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let read = match reader.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        hasher.update(&buffer[..read]);
-        writer.write_all(&buffer[..read])?;
-    }
-    Ok(hasher.finish())
-}
-
-/// Hashes a file on disk, read in chunks.
-pub(crate) fn hash_file(path: &Path) -> std::io::Result<Hashes> {
-    copy_hashing(&mut std::fs::File::open(path)?, &mut std::io::sink())
-}
 
 /// Streams `url` into the file `to` and calls `on_bytes` with how much has
 /// arrived. What may go away by itself is tried again from the start, so
@@ -133,6 +66,7 @@ mod tests {
     use super::*;
     use crate::error::user_facing;
     use httpmock::prelude::*;
+    use std::io::{Read as _, Write as _};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     async fn fetch_into(dir: &tempfile::TempDir, url: String) -> (Result<Hashes>, Vec<u64>) {

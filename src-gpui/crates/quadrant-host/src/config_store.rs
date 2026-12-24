@@ -13,7 +13,7 @@ use chrono::{SecondsFormat, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
-    modpacks::{lock_file, write_file_atomically},
+    fs::{lock_file, write_file_atomically},
     ports::SettingsStore,
     settings::{self, Values},
 };

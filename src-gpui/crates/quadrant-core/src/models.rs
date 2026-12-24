@@ -4,7 +4,7 @@ use crate::mc_mod::ModType;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::Value;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
@@ -466,44 +466,6 @@ pub fn modpack_path(mc_folder: &Path, modpack_name: &str) -> PathBuf {
     mc_folder.join("modpacks").join(modpack_name)
 }
 
-/// Whether `name` is a single normal path component, which is what a
-/// caller-supplied name must be before it is joined onto a Quadrant-owned
-/// folder. Each caller turns `false` into the error code its surface reports.
-pub(crate) fn is_single_path_component(name: &str) -> bool {
-    let mut components = Path::new(name).components();
-    !name.is_empty()
-        && matches!(components.next(), Some(Component::Normal(_)))
-        && components.next().is_none()
-}
-
-/// Whether some platform can't have `c` in a file or folder name.
-pub(crate) fn is_refused_in_names(c: char) -> bool {
-    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-}
-
-/// Whether `name` can be created as a file or folder on every platform without
-/// aliasing another one. Windows strips a trailing dot or space (`Survival.`
-/// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
-/// reads `x.jar:s` as an alternate data stream.
-pub(crate) fn is_portable_file_name(name: &str) -> bool {
-    if !is_single_path_component(name) || name.len() > 255 {
-        return false;
-    }
-    if name.ends_with(['.', ' ']) || name.contains(is_refused_in_names) {
-        return false;
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    let numbered_device = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.as_bytes()[3].is_ascii_digit();
-    !numbered_device && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,39 +852,6 @@ mod tests {
         assert_eq!(installed.version, "1.20.1");
         assert_eq!(installed.mod_loader, ModLoader::Quilt);
         assert_eq!(installed.mods.len(), 1);
-    }
-
-    #[test]
-    fn portable_file_names_reject_names_windows_would_alias() {
-        for name in [
-            "Survival",
-            "my mod v1.2.jar",
-            "пак",
-            "pack.v2",
-            "COM",
-            "console.jar",
-        ] {
-            assert!(is_portable_file_name(name), "{name:?}");
-        }
-        for name in [
-            "",
-            "..",
-            "a/b",
-            "a\\b",
-            "Survival.",
-            "Survival ",
-            "x.jar:s",
-            "what?",
-            "tab\there",
-            "NUL",
-            "nul.jar",
-            "Con .txt",
-            "COM1",
-            "lpt9.zip",
-            &"a".repeat(256),
-        ] {
-            assert!(!is_portable_file_name(name), "{name:?}");
-        }
     }
 
     #[test]

@@ -233,7 +233,7 @@ mod tests {
     use httpmock::Method::{GET, POST};
     use quadrant_core::{
         account::quadrant_sync::SyncedModpack,
-        mc_mod::cache,
+        fs::sha512_hex,
         models::{InstalledMod, ModLoader, ModSource},
         ports::SecretStore as _,
     };
@@ -484,7 +484,7 @@ mod tests {
         let fixture = Fixture::new();
         let host = &fixture.host;
         let jar = jar();
-        let sha512 = cache::sha512_hex(&jar);
+        let sha512 = sha512_hex(&jar);
         let route = format!("/quadrant/uploads/files/{sha512}/mine.jar");
         let download_url = fixture.server.url(&route);
         fixture.server.mock(|when, then| {

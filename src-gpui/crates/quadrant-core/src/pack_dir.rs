@@ -4,11 +4,10 @@
 use crate::{
     Result,
     error::ErrorCode,
+    fs::{is_single_path_component, lock_file, write_file_atomically},
     models::{
-        InstalledModpack, ModLoader, SyncInfo, UnreadableManifest, is_single_path_component,
-        modpack_path, quadrant_version,
+        InstalledModpack, ModLoader, SyncInfo, UnreadableManifest, modpack_path, quadrant_version,
     },
-    modpacks::{lock_file, write_file_atomically},
 };
 use std::{
     io::ErrorKind,

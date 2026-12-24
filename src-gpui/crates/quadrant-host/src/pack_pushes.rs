@@ -205,7 +205,8 @@ mod tests {
     use httpmock::Method::{DELETE, GET, POST, PUT};
     use quadrant_core::{
         account::mod_uploads::UploadOutcome,
-        mc_mod::{FileChoice, ModType, ProjectRef, Provider, cache},
+        fs::sha512_hex,
+        mc_mod::{FileChoice, ModType, ProjectRef, Provider},
         models::ModLoader,
     };
     use serde_json::json;
@@ -229,7 +230,7 @@ mod tests {
                 "files": [{
                     "hashes": {
                         "sha1": file.sha1,
-                        "sha512": cache::sha512_hex(b"jar of latest"),
+                        "sha512": sha512_hex(b"jar of latest"),
                     },
                     "url": file.download_url,
                     "filename": file.file_name,
@@ -293,7 +294,7 @@ mod tests {
         let fixture = Fixture::new();
         let pushes = fixture.accept_pushes();
         let jar = jar();
-        let sha512 = cache::sha512_hex(&jar);
+        let sha512 = sha512_hex(&jar);
         let download_url = fixture
             .server
             .url(format!("/quadrant/uploads/files/{sha512}/mine.jar"));

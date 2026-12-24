@@ -12,10 +12,11 @@ use super::client::{AccountClient, json, preview, refusal};
 use crate::{
     Result,
     error::ErrorCode,
+    fs::{is_portable_file_name, sha512_hex},
     mc_mod::{
         IdentifiedMod, ModType, download_file_name, has_jar_extension, identify_jars, unknown_jars,
     },
-    models::{InstalledMod, ModSource, is_portable_file_name},
+    models::{InstalledMod, ModSource},
     modpacks::{register_mod, safe_download_file_name},
     pack_dir::PackDir,
     ports::SecretStore,
@@ -311,7 +312,7 @@ async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar
         }
         let contents = std::fs::read(&path)?;
         Ok(ReadJar {
-            sha512: crate::mc_mod::cache::sha512_hex(&contents),
+            sha512: sha512_hex(&contents),
             size: contents.len() as u64,
             contents,
         })
@@ -579,7 +580,7 @@ mod tests {
     }
 
     fn jar_sha512() -> String {
-        crate::mc_mod::cache::sha512_hex(&jar_bytes())
+        sha512_hex(&jar_bytes())
     }
 
     struct Pack {
@@ -1050,7 +1051,7 @@ mod tests {
         first.delete();
 
         let rebuilt = zip_with(&["fabric.mod.json", "com/example/NewMod.class"]);
-        let rebuilt_sha512 = crate::mc_mod::cache::sha512_hex(&rebuilt);
+        let rebuilt_sha512 = sha512_hex(&rebuilt);
         std::fs::write(
             modpack_path(&pack.mc_folder, "alpha").join(FILE_NAME),
             &rebuilt,
