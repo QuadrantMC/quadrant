@@ -60,6 +60,8 @@ This document freezes the backend-facing surface while the Rust backend is extra
 - `modpackDownloadProgress`
 - `quadrantExportProgress`
 - `quadrantShareSubmission`
+- `modpackSyncWarning`
+- `configChanged`
 - `refreshNotifications`
 - `refreshSyncedModpacks`
 - `recheckAccountToken`
