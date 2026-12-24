@@ -311,7 +311,6 @@ What a search asks of each provider and how their answers become one list. Pure 
 
 - `merge_categories(curseforge, modrinth)` pairs the providers' categories into `MergedCategory` rows, `find_category(merged, wanted)` finds one by name, key or id
 - `plan_providers(enabled, selected, open_source, loader)` gives a `ProviderQuery` per provider to ask; `locked_to` and `rules_out` say why one is left out
-- `fits(target, mod_type, version, loader)` says whether what is found installs into a modpack as it is
 - `order_results(lists, sort)` merges one list per provider by `SortBy`
 
 ## `install_defaults`
