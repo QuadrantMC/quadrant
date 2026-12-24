@@ -1,6 +1,6 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{Project, SearchCategory, curseforge, modrinth};
+use super::{Project, SearchCategory, SearchQuery, curseforge, modrinth};
 use crate::{
     Result,
     error::ErrorCode,
@@ -13,45 +13,6 @@ use crate::{
 pub enum Provider {
     CurseForge,
     Modrinth,
-}
-
-/// What to look for.
-#[derive(Clone, Debug)]
-pub struct SearchQuery {
-    pub text: String,
-    pub mod_type: ModType,
-    pub minecraft_version: Option<String>,
-    pub mod_loader: Option<ModLoader>,
-    /// Ids of the provider's own categories. A result is in at least one.
-    pub categories: Vec<String>,
-    /// Only open-source projects. CurseForge can't tell and ignores it.
-    pub open_source: bool,
-    pub sort: SortBy,
-    /// How many results to skip.
-    pub offset: u32,
-}
-
-/// The order results are asked for and shown in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortBy {
-    Relevance,
-    Downloads,
-    Name,
-    Updated,
-}
-
-impl SortBy {
-    pub const ALL: [Self; 4] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated];
-
-    /// What the saved filters and the command line call it.
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Relevance => "relevance",
-            Self::Downloads => "downloads",
-            Self::Name => "name",
-            Self::Updated => "updated",
-        }
-    }
 }
 
 impl From<Provider> for ModSource {
@@ -188,18 +149,8 @@ impl Provider {
     /// The project's page.
     pub fn mod_url(self, slug: &str, mod_type: ModType) -> String {
         match self {
-            Self::CurseForge => {
-                let section = match mod_type {
-                    ModType::Mod => "mc-mods",
-                    ModType::ResourcePack => "texture-packs",
-                    ModType::ShaderPack => "shaders",
-                    ModType::Modpack => "modpacks",
-                    ModType::DataPack => "data-packs",
-                    ModType::Unknown => "",
-                };
-                format!("https://curseforge.com/minecraft/{section}/{slug}")
-            }
-            Self::Modrinth => format!("https://modrinth.com/{}/{slug}", mod_type.modrinth_name()),
+            Self::CurseForge => curseforge::mod_url(slug, mod_type),
+            Self::Modrinth => modrinth::mod_url(slug, mod_type),
         }
     }
 

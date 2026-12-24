@@ -21,7 +21,7 @@ use crate::{
     http,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, modpack_path},
     ports::{EventSink, SettingsStore},
-    providers::curseforge,
+    providers::curseforge_fingerprint,
     settings::Values,
 };
 
@@ -100,7 +100,7 @@ impl ProviderServer {
     pub(crate) async fn start() -> Self {
         let turn = PROVIDER_HTTP_TEST_MUTEX.lock().await;
         http::clear_provider_http_cache().await;
-        curseforge::clear_curseforge_fingerprint_cache().await;
+        curseforge_fingerprint::clear_curseforge_fingerprint_cache().await;
         let server = MockServer::start();
         Self::answer_from(&server.base_url());
         Self {

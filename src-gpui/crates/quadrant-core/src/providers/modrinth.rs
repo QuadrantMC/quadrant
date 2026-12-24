@@ -13,8 +13,7 @@ use crate::{
 };
 
 use super::{
-    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UnknownJar,
-    check_provider_id,
+    IdentifiedMod, Project, SearchCategory, SearchQuery, SortBy, UnknownJar, check_provider_id,
 };
 
 pub(super) const API: Api = Api {
@@ -75,7 +74,7 @@ impl Record {
             date_modified: self.updated.unwrap_or_default(),
             mod_type,
             source: ModSource::Modrinth,
-            url: Provider::Modrinth.mod_url(&slug, mod_type),
+            url: mod_url(&slug, mod_type),
             slug,
             thumbnail_urls: self
                 .gallery
@@ -103,6 +102,11 @@ impl Record {
         };
         Ok(self.into_project(mod_type))
     }
+}
+
+/// The page of the project called `slug`.
+pub(super) fn mod_url(slug: &str, mod_type: ModType) -> String {
+    format!("https://modrinth.com/{}/{slug}", mod_type.modrinth_name())
 }
 
 pub(super) async fn search(query: SearchQuery) -> Result<Vec<Project>> {

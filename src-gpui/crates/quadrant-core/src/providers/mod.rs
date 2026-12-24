@@ -15,7 +15,7 @@ pub(crate) mod curseforge_fingerprint;
 mod modrinth;
 mod provider;
 
-pub use provider::{Provider, SearchQuery, SortBy};
+pub use provider::Provider;
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
 /// record, or what the manifest says of an installed one.
@@ -93,6 +93,45 @@ pub struct MinecraftVersion {
     pub version: String,
     /// Version type, such as `release`.
     pub version_type: String,
+}
+
+/// What to look for.
+#[derive(Clone, Debug)]
+pub struct SearchQuery {
+    pub text: String,
+    pub mod_type: ModType,
+    pub minecraft_version: Option<String>,
+    pub mod_loader: Option<ModLoader>,
+    /// Ids of the provider's own categories. A result is in at least one.
+    pub categories: Vec<String>,
+    /// Only open-source projects. CurseForge can't tell and ignores it.
+    pub open_source: bool,
+    pub sort: SortBy,
+    /// How many results to skip.
+    pub offset: u32,
+}
+
+/// The order results are asked for and shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortBy {
+    Relevance,
+    Downloads,
+    Name,
+    Updated,
+}
+
+impl SortBy {
+    pub const ALL: [Self; 4] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated];
+
+    /// What the saved filters and the command line call it.
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Downloads => "downloads",
+            Self::Name => "name",
+            Self::Updated => "updated",
+        }
+    }
 }
 
 /// A selectable search facet exposed by a provider (category, resolution,
@@ -211,7 +250,7 @@ pub(crate) async fn identify_jars(
         return found;
     }
     if curseforge_enabled && Provider::CurseForge.is_available() {
-        match curseforge::identify(jars).await {
+        match curseforge_fingerprint::identify(jars).await {
             Ok((mods, barred)) => {
                 found.mods = mods;
                 found.barred_on_curseforge = barred;

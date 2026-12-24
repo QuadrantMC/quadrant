@@ -1,9 +1,6 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use chrono::prelude::*;
-use moka::future::Cache as MokaCache;
-use once_cell::sync::Lazy;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -11,15 +8,12 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found},
     http::{Api, List},
-    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    models::{ModLoader, ModSource, ModType, UniversalModFile},
 };
 
-use super::{
-    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UnknownJar,
-    check_provider_id,
-};
+use super::{Project, SearchCategory, SearchQuery, SortBy, check_provider_id};
 
-const API: Api = Api {
+pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",
     test_base: "QUADRANT_TEST_CURSEFORGE_API_BASE",
     #[cfg(feature = "curseforge")]
@@ -27,20 +21,13 @@ const API: Api = Api {
     #[cfg(not(feature = "curseforge"))]
     key: None,
 };
-const MINECRAFT_ID: u32 = 432;
 
-/// The files [`public_files`] found for a set of fingerprints.
-static CURSEFORGE_FINGERPRINT_CACHE: Lazy<MokaCache<String, Vec<ModFile>>> = Lazy::new(|| {
-    MokaCache::builder()
-        .max_capacity(128)
-        .time_to_live(Duration::from_secs(600))
-        .build()
-});
+pub(super) const MINECRAFT_ID: u32 = 432;
 
 /// Every CurseForge answer is wrapped in one of these.
 #[derive(Deserialize)]
-struct Answer<T> {
-    data: T,
+pub(super) struct Answer<T> {
+    pub data: T,
 }
 
 /// A project, the same in a search and by its id.
@@ -112,7 +99,7 @@ impl From<Record> for Project {
             date_modified,
             mod_type,
             source: ModSource::CurseForge,
-            url: page.unwrap_or_else(|| Provider::CurseForge.mod_url(&record.slug, mod_type)),
+            url: page.unwrap_or_else(|| mod_url(&record.slug, mod_type)),
             slug: record.slug,
             thumbnail_urls: record
                 .screenshots
@@ -129,10 +116,10 @@ impl From<Record> for Project {
 
 #[derive(Clone, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ModFile {
+pub(super) struct ModFile {
     id: u64,
-    mod_id: u64,
-    is_available: bool,
+    pub mod_id: u64,
+    pub is_available: bool,
     file_name: String,
     hashes: Vec<Hash>,
     file_date: DateTime<Utc>,
@@ -143,13 +130,13 @@ struct ModFile {
 impl ModFile {
     /// CurseForge returns a null `downloadUrl` when the author opted out of
     /// third-party distribution.
-    fn url(&self) -> Option<&str> {
+    pub fn url(&self) -> Option<&str> {
         self.download_url
             .as_deref()
             .filter(|url| !url.trim().is_empty())
     }
 
-    fn sha1(&self) -> Option<&str> {
+    pub fn sha1(&self) -> Option<&str> {
         let sha1 = self.hashes.iter().find(|hash| hash.algo == 1)?;
         Some(&sha1.value)
     }
@@ -174,15 +161,17 @@ struct Hash {
     algo: u8,
 }
 
-fn fingerprint_cache_key(fingerprints: &[u32]) -> String {
-    let mut fingerprints = fingerprints.to_vec();
-    fingerprints.sort_unstable();
-    let fingerprints = fingerprints
-        .into_iter()
-        .map(|fingerprint| fingerprint.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("{MINECRAFT_ID}:{fingerprints}")
+/// The page of the project called `slug`.
+pub(super) fn mod_url(slug: &str, mod_type: ModType) -> String {
+    let section = match mod_type {
+        ModType::Mod => "mc-mods",
+        ModType::ResourcePack => "texture-packs",
+        ModType::ShaderPack => "shaders",
+        ModType::Modpack => "modpacks",
+        ModType::DataPack => "data-packs",
+        ModType::Unknown => "",
+    };
+    format!("https://curseforge.com/minecraft/{section}/{slug}")
 }
 
 async fn lookup(id: &str) -> Result<Record> {
@@ -340,55 +329,8 @@ pub(super) async fn file(id: &str, file_id: &str) -> Result<UniversalModFile> {
     Ok(file.data.into())
 }
 
-/// The files with these fingerprints that a public project holds. CurseForge
-/// still finds the files of a project it removed, such as a mod uploaded
-/// without its author's permission, and calls them available, so the projects
-/// are looked up too.
-async fn public_files(fingerprints: &[u32]) -> Result<Vec<ModFile>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Matches {
-        exact_matches: List<Match>,
-    }
-    #[derive(Deserialize)]
-    struct Match {
-        file: ModFile,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ProjectState {
-        id: u64,
-        is_available: bool,
-    }
-
-    let found: Answer<Matches> = API
-        .post(
-            &format!("/v1/fingerprints/{MINECRAFT_ID}"),
-            &json!({ "fingerprints": fingerprints }),
-        )
-        .await?;
-    let mut files: Vec<ModFile> = found
-        .data
-        .exact_matches
-        .into_iter()
-        .map(|found| found.file)
-        .filter(|file| file.is_available)
-        .collect();
-    let mut project_ids: Vec<u64> = files.iter().map(|file| file.mod_id).collect();
-    project_ids.sort_unstable();
-    project_ids.dedup();
-    let public: HashSet<u64> = projects::<ProjectState>(&project_ids)
-        .await?
-        .into_iter()
-        .filter(|project| project.is_available)
-        .map(|project| project.id)
-        .collect();
-    files.retain(|file| public.contains(&file.mod_id));
-    Ok(files)
-}
-
 /// Those of the projects that CurseForge knows, in one request.
-async fn projects<T: DeserializeOwned>(ids: &[u64]) -> Result<Vec<T>> {
+pub(super) async fn projects<T: DeserializeOwned>(ids: &[u64]) -> Result<Vec<T>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -401,69 +343,13 @@ async fn projects<T: DeserializeOwned>(ids: &[u64]) -> Result<Vec<T>> {
     }
 }
 
-/// Looks every jar up in one fingerprint request, and ignores the files of
-/// projects that are no longer public. The second list names the
-/// jars that are published, but whose author bars other apps from downloading
-/// them.
-pub(super) async fn identify(jars: &[UnknownJar]) -> Result<(Vec<IdentifiedMod>, Vec<String>)> {
-    log::info!("Identifying {} file(s) on CurseForge", jars.len());
-    let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
-    let cache_key = fingerprint_cache_key(&fingerprints);
-
-    let files = match CURSEFORGE_FINGERPRINT_CACHE.get(&cache_key).await {
-        Some(files) => files,
-        None => {
-            let files = public_files(&fingerprints).await?;
-            CURSEFORGE_FINGERPRINT_CACHE
-                .insert(cache_key, files.clone())
-                .await;
-            files
-        }
-    };
-
-    let mut mods = Vec::new();
-    let mut barred = Vec::new();
-    for file in files {
-        let Some(sha1) = file.sha1() else {
-            continue;
-        };
-        // Copies of one file under several names share a single match.
-        for jar in jars.iter().filter(|jar| jar.sha1 == sha1) {
-            let Some(download_url) = file.url() else {
-                barred.push(jar.file_name.clone());
-                continue;
-            };
-            mods.push(IdentifiedMod {
-                installed_mod: InstalledMod {
-                    sha512: Some(jar.sha512.clone()),
-                    ..InstalledMod::minimal(
-                        file.mod_id.to_string(),
-                        ModSource::CurseForge,
-                        download_url.to_string(),
-                    )
-                },
-                file_name: jar.file_name.clone(),
-            });
-        }
-    }
-    Ok((mods, barred))
-}
-
-#[cfg(test)]
-pub(crate) async fn clear_curseforge_fingerprint_cache() {
-    CURSEFORGE_FINGERPRINT_CACHE.invalidate_all();
-    CURSEFORGE_FINGERPRINT_CACHE.run_pending_tasks().await;
-}
-
 #[cfg(all(test, feature = "curseforge"))]
 mod tests {
     use super::*;
-    use sha1::Digest;
 
-    use crate::models::{InstalledModpack, ModLoader};
+    use crate::models::InstalledMod;
     use crate::test_support::ProviderServer;
     use httpmock::prelude::*;
-    use tempfile::tempdir;
 
     fn search_for(text: &str) -> SearchQuery {
         SearchQuery {
@@ -476,24 +362,6 @@ mod tests {
             sort: SortBy::Relevance,
             offset: 0,
         }
-    }
-
-    fn setup_modpack(mc_folder: &std::path::Path, name: &str) {
-        let modpack_dir = mc_folder.join("modpacks").join(name);
-        std::fs::create_dir_all(&modpack_dir).unwrap();
-        std::fs::write(
-            modpack_dir.join("modConfigV2.json"),
-            serde_json::to_vec(&InstalledModpack {
-                mod_config_version: String::new(),
-                quadrant_version: String::new(),
-                name: name.to_string(),
-                version: "1.20.1".to_string(),
-                mod_loader: ModLoader::Forge,
-                mods: Vec::new(),
-            })
-            .unwrap(),
-        )
-        .unwrap();
     }
 
     fn shown<T: std::fmt::Debug>(result: Result<T>) -> String {
@@ -657,147 +525,6 @@ mod tests {
             .map(|each| (each.id.as_str(), each.distributable))
             .collect();
         assert_eq!(shown, [("8", false), ("7", true)]);
-    }
-
-    #[tokio::test]
-    async fn identify_modpack_curseforge_uses_manual_fingerprint_cache() {
-        let server = ProviderServer::start().await;
-
-        let temp_dir = tempdir().unwrap();
-        let mc_folder = temp_dir.path().join(".minecraft");
-        let modpack_dir = mc_folder.join("modpacks").join("alpha");
-        setup_modpack(&mc_folder, "alpha");
-
-        let file_bytes = b"curseforge-jar";
-        std::fs::write(modpack_dir.join("unknown.jar"), file_bytes).unwrap();
-        let sha1 = hex::encode(sha1::Sha1::digest(file_bytes));
-
-        let fingerprint = server.mock(|when, then| {
-            when.method(POST)
-                .path("/v1/fingerprints/432")
-                .header("x-api-key", API.key.unwrap());
-            then.status(200).json_body(json!({
-                "data": {
-                    "exactMatches": [{
-                        "file": {
-                            "id": 1,
-                            "gameId": 432,
-                            "modId": 123,
-                            "isAvailable": true,
-                            "fileName": "unknown.jar",
-                            "hashes": [{
-                                "value": sha1,
-                                "algo": 1
-                            }],
-                            "fileDate": "2024-01-01T00:00:00+00:00",
-                            "fileLength": 15,
-                            "downloadUrl": "https://example.invalid/mod.jar"
-                        }
-                    }]
-                }
-            }));
-        });
-
-        let project = mock_projects(&server, json!([{ "id": 123, "isAvailable": true }]));
-
-        let jars = crate::unknown_mods::unknown_jars(&mc_folder, "alpha")
-            .await
-            .unwrap();
-        let first = identify(&jars).await.unwrap();
-        let second = identify(&jars).await.unwrap();
-
-        assert_eq!(first.0.len(), 1);
-        assert_eq!(second.0.len(), 1);
-        fingerprint.assert_calls(1);
-        project.assert_calls(1);
-    }
-
-    fn mock_projects(server: &MockServer, projects: serde_json::Value) -> httpmock::Mock<'_> {
-        server.mock(|when, then| {
-            when.method(POST)
-                .path("/v1/mods")
-                .header("x-api-key", API.key.unwrap());
-            then.status(200).json_body(json!({ "data": projects }));
-        })
-    }
-
-    #[tokio::test]
-    async fn every_file_curseforge_publishes_is_reported_as_published() {
-        let server = ProviderServer::start().await;
-        let temp_dir = tempdir().unwrap();
-        let mc_folder = temp_dir.path().join(".minecraft");
-        let modpack_dir = mc_folder.join("modpacks").join("alpha");
-        setup_modpack(&mc_folder, "alpha");
-        for (name, bytes) in [
-            ("twice.jar", "published"),
-            ("twice (1).jar", "published"),
-            ("barred.jar", "author says no"),
-            ("removed.jar", "project removed"),
-            ("forgotten.jar", "project forgotten"),
-            ("mine.jar", "my own"),
-        ] {
-            std::fs::write(modpack_dir.join(name), bytes).unwrap();
-        }
-        let published = |bytes: &str, mod_id: i64, download_url: Option<&str>| {
-            json!({ "file": {
-                "id": 1,
-                "gameId": 432,
-                "modId": mod_id,
-                "isAvailable": true,
-                "fileName": "published.jar",
-                "hashes": [{ "value": hex::encode(sha1::Sha1::digest(bytes)), "algo": 1 }],
-                "fileDate": "2024-01-01T00:00:00+00:00",
-                "fileLength": 9,
-                "downloadUrl": download_url,
-            }})
-        };
-        server.mock(|when, then| {
-            when.method(POST).path("/v1/fingerprints/432");
-            then.status(200)
-                .json_body(json!({ "data": { "exactMatches": [
-                    published("published", 1, Some("https://example.invalid/published.jar")),
-                    published("author says no", 2, None),
-                    published("project removed", 3, Some("https://example.invalid/removed.jar")),
-                    published("project forgotten", 4, None),
-                ]}}));
-        });
-        mock_projects(
-            &server,
-            json!([
-                { "id": 1, "isAvailable": true },
-                { "id": 2, "isAvailable": true },
-                { "id": 3, "isAvailable": false },
-            ]),
-        );
-        server.mock(|when, then| {
-            when.method(POST).path("/v2/version_files");
-            then.status(503);
-        });
-
-        let listed = crate::unknown_mods::list_unknown_mods(&mc_folder, "alpha", true, true)
-            .await
-            .unwrap();
-
-        // Modrinth being down doesn't hide what CurseForge answered.
-        assert!(listed.provider_check_failed);
-        let file = |name: &str| {
-            let file = listed.files.iter().find(|file| file.file_name == name);
-            let file = file.unwrap();
-            let matches: Vec<_> = file.matches.iter().map(|mod_| mod_.id.as_str()).collect();
-            (matches, file.barred_on.clone())
-        };
-        assert_eq!(file("twice.jar"), (vec!["1"], vec![]));
-        assert_eq!(file("twice (1).jar"), (vec!["1"], vec![]));
-        assert_eq!(file("barred.jar"), (vec![], vec![ModSource::CurseForge]));
-        // Removed projects count as if CurseForge never had the file.
-        assert_eq!(file("removed.jar"), (vec![], vec![]));
-        assert_eq!(file("forgotten.jar"), (vec![], vec![]));
-        assert_eq!(file("mine.jar"), (vec![], vec![]));
-        // Identifying can't offer less than both providers were asked for.
-        let identified =
-            crate::unknown_mods::identify_modpack(&mc_folder, "alpha".to_string(), true, true)
-                .await;
-        assert!(identified.is_err());
     }
 
     #[tokio::test]
