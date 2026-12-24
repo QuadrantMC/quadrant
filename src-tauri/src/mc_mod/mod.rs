@@ -239,15 +239,12 @@ mod tests {
 
     #[test]
     fn the_search_pages_words_become_a_query() {
-        let query = |args| -> SearchQuery {
-            serde_json::from_value::<GlobalSearchModsArgs>(args)
-                .unwrap()
-                .into()
-        };
-        let full = query(serde_json::json!({
+        let args = |args| serde_json::from_value::<GlobalSearchModsArgs>(args).unwrap();
+        let full = args(serde_json::json!({
             "source": "ModSource.curseForge",
             "query": "jei",
             "modType": "Shader",
+            "filterOn": true,
             "gameVersion": "1.20.1",
             "modLoader": "NeoForge",
             "categories": ["423"],
@@ -255,6 +252,8 @@ mod tests {
             "sortBy": "updated",
             "offset": 50,
         }));
+        assert!(full.filter_on);
+        let full = SearchQuery::from(full);
         assert_eq!(full.text, "jei");
         assert_eq!(full.mod_type, ModType::ShaderPack);
         assert_eq!(full.minecraft_version.as_deref(), Some("1.20.1"));
@@ -264,13 +263,13 @@ mod tests {
         assert_eq!((full.sort, full.offset), (SortBy::Updated, 50));
 
         for unset in ["", "any"] {
-            let bare = query(serde_json::json!({
+            let bare = SearchQuery::from(args(serde_json::json!({
                 "source": "ModSource.modRinth",
                 "query": "",
                 "modType": "Mod",
                 "gameVersion": unset,
                 "modLoader": "",
-            }));
+            })));
             assert_eq!((bare.minecraft_version, bare.mod_loader), (None, None));
             assert_eq!(bare.sort, SortBy::Relevance);
         }
