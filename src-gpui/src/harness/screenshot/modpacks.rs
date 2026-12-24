@@ -3,6 +3,7 @@ use anyhow::Result;
 use super::{Camera, Stage, WINDOW, samples::ALPHA_PACK};
 use crate::{backend::Backend, harness::stage::BETA_PACK, route::Route};
 use gpui::{px, size};
+use quadrant_core::settings;
 
 /// The list with its menus and dialogs, and a pack's Details. Nothing is
 /// applied.
@@ -92,7 +93,7 @@ pub async fn revalidate(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.show(Route::Settings)?;
         let saved = stage.update(|_, cx| {
             Backend::global(cx).run(cx, move |host| async move {
-                host.set_config_value("prismLauncher", on.into())
+                host.change_settings(|values| settings::PRISM_LAUNCHER.write(values, on))
             })
         })?;
         saved.await?;

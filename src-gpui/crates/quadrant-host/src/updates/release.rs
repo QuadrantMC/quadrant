@@ -6,10 +6,11 @@ use std::{ffi::OsString, time::Duration};
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use minisign_verify::{PublicKey, Signature};
+use quadrant_core::settings::Channel;
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-use super::{Bundle, Channel, Platform, arch, install, target};
+use super::{Bundle, Platform, arch, install, target};
 
 /// The minisign public key releases are signed with, base64 as
 /// in Quadrant's `tauri.conf.json`. A build can swap it
@@ -95,7 +96,8 @@ pub struct Update {
 impl Updater {
     /// The URLs to ask for `channel`'s release.
     pub fn urls(&self, channel: Channel) -> Vec<String> {
-        channel.urls(
+        super::urls(
+            channel,
             &self.server,
             &Platform {
                 target: target(),

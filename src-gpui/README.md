@@ -92,7 +92,7 @@ An update download, an export and a modpack download show their progress on the 
 
 ## Updates
 
-With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, and quadrant-host's `updates` reads it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
+With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, as quadrant-core's `settings` declares it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
 
 At launch, and whenever the channel changes in Settings, it asks
 

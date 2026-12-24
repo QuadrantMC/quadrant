@@ -3,14 +3,10 @@
 use quadrant_core::settings;
 use serde_json::Value;
 
-/// What the app stores as text without declaring it a setting.
-const TEXT_KEYS: &[&str] = &["channel", "oauthState", "oauthVerifier"];
-
 /// Whether `key` is stored as text even when the text looks like JSON, such as
 /// a `1.21` version.
 fn is_text(key: &str, current: Option<&Value>) -> bool {
-    TEXT_KEYS.contains(&key)
-        || settings::find(key).is_some_and(|setting| setting.holds(&"text".into()))
+    settings::find(key).is_some_and(|setting| setting.holds(&"text".into()))
         || matches!(current, Some(Value::String(_)))
 }
 
@@ -48,7 +44,7 @@ mod tests {
             parse_value("custom", "1.21", Some(&json!("1.20.1"))),
             json!("1.21")
         );
-        assert_eq!(parse_value("channel", "true", None), json!("true"));
+        assert_eq!(parse_value("channel", "preview", None), json!("preview"));
         assert_eq!(
             parse_value("custom", r#""quoted""#, Some(&json!("x"))),
             json!("quoted")

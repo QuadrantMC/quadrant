@@ -73,7 +73,7 @@ impl<T: SettingValue> Setting<T> {
         self
     }
 
-    /// Takes only the cloud values that `accepts` says a reader can handle.
+    /// Takes only the values that `accepts` says a reader can handle.
     const fn accepting(mut self, accepts: fn(&T) -> bool) -> Self {
         self.accepts = accepts;
         self
@@ -116,8 +116,8 @@ pub trait AnySetting: Sync {
     fn is_synced(&self) -> bool;
     /// Whether changing it makes this computer's settings the newest.
     fn moves_clock(&self) -> bool;
-    /// Whether settings sync may store `value`. A cloud copy that was tampered
-    /// with, or written by a client with other ideas, can't break a reader.
+    /// Whether a reader can handle `value`. One typed by hand, or from a cloud
+    /// copy that another client wrote, is stored only then.
     fn accepts(&self, value: &Value) -> bool;
     /// What [`initialize`] adds to `values`.
     fn missing_from(&self, values: &Values) -> Option<Value>;
@@ -141,7 +141,7 @@ impl<T: SettingValue> AnySetting for Setting<T> {
     }
 
     fn accepts(&self, value: &Value) -> bool {
-        self.is_synced() && T::deserialize(value).is_ok_and(|value| (self.accepts)(&value))
+        T::deserialize(value).is_ok_and(|value| (self.accepts)(&value))
     }
 
     fn missing_from(&self, values: &Values) -> Option<Value> {
@@ -150,6 +150,43 @@ impl<T: SettingValue> AnySetting for Setting<T> {
         }
         let initial = self.initial?().into();
         (!initial.is_null()).then_some(initial)
+    }
+}
+
+/// Which releases the app updates itself to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    #[default]
+    Stable,
+    /// Stored under two other names by Quadrant-Native, which became Quadrant.
+    #[serde(alias = "gpui-preview", alias = "gpui-experimental")]
+    Preview,
+}
+
+impl Channel {
+    /// In the order the app lists them.
+    pub const ALL: [Self; 2] = [Self::Stable, Self::Preview];
+
+    /// The stored value, which is also the channel's name on the update server
+    /// and its locale key.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+impl std::fmt::Display for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<Channel> for Value {
+    fn from(channel: Channel) -> Self {
+        channel.as_str().into()
     }
 }
 
@@ -237,6 +274,11 @@ settings! {
             .and_then(|path| path.into_os_string().into_string().ok())
             .unwrap_or_else(|| ".minecraft".to_string())
     });
+    /// Left unset at first, because an old Quadrant kept it in a file of its
+    /// own, which the app reads while this is unset.
+    CHANNEL: Channel = Setting::new("channel", Channel::default).left_unset();
+    /// Where Quadrant is installed on this computer, under `quadrant`.
+    APP_PATHS: Values = Setting::new("appPaths", Values::new).left_unset();
     /// Whether usage may be reported and modpacks shared. Off unless something
     /// says otherwise, because nobody agreed to it then.
     COLLECT_USER_DATA: bool = Setting::new("collectUserData", || false)
@@ -457,6 +499,23 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_is_read_by_its_old_names_and_any_other_text_is_stable() {
+        for channel in Channel::ALL {
+            assert_eq!(CHANNEL.parse(Some(&channel.into())), channel);
+        }
+        for (stored, channel) in [
+            (Some(json!("gpui-preview")), Channel::Preview),
+            (Some(json!("gpui-experimental")), Channel::Preview),
+            (Some(json!("alpha")), Channel::Stable),
+            (Some(json!("Preview")), Channel::Stable),
+            (Some(json!(null)), Channel::Stable),
+            (None, Channel::Stable),
+        ] {
+            assert_eq!(CHANNEL.parse(stored.as_ref()), channel, "{stored:?}");
+        }
+    }
+
+    #[test]
     fn only_preferences_are_synced() {
         let synced = |key| find(key).is_some_and(|setting| setting.is_synced());
         for key in ["colorTheme", "uiScale", "collectUserData", "lastPageName"] {
@@ -470,6 +529,8 @@ mod tests {
             "prismLauncherFolder",
             "lastSettingsUpdated",
             "syncSettings",
+            "channel",
+            "appPaths",
             "oauthState",
         ] {
             assert!(!synced(key), "{key}");
@@ -477,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn cloud_values_must_fit_what_the_readers_expect() {
+    fn a_value_must_fit_what_the_readers_expect() {
         let accepts =
             |key: &str, value: &Value| find(key).is_some_and(|setting| setting.accepts(value));
         for (key, value) in [
@@ -490,6 +551,8 @@ mod tests {
             ("lastPageName", json!("search")),
             ("colorTheme", json!("custom:mine")),
             ("collectUserData", json!(false)),
+            ("mcFolder", json!("/elsewhere")),
+            ("channel", json!("preview")),
         ] {
             assert!(accepts(key, &value), "{key} {value}");
         }
@@ -507,8 +570,9 @@ mod tests {
             ("lastPageName", json!("x".repeat(257))),
             ("colorTheme", json!(null)),
             ("collectUserData", json!("true")),
-            ("hardwareId", json!("x")),
-            ("mcFolder", json!("/elsewhere")),
+            ("hardwareId", json!(7)),
+            ("mcFolder", json!(null)),
+            ("channel", json!("nightly")),
             ("unheardOf", json!(true)),
         ] {
             assert!(!accepts(key, &value), "{key} {value}");

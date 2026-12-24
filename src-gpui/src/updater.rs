@@ -17,10 +17,13 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
 };
 use gpui_component::button::Button;
-use quadrant_core::events::Progress;
+use quadrant_core::{
+    events::Progress,
+    settings::{CHANNEL, Channel},
+};
 use quadrant_host::{
     app_paths,
-    updates::{self, Channel, Update},
+    updates::{self, Update},
 };
 use tokio::sync::watch;
 
@@ -187,7 +190,7 @@ impl Updater {
         let (progress, mut progress_seen) = watch::channel(None::<f32>);
         let check = self.check.clone();
         let job = Backend::global(cx).run(cx, move |host| async move {
-            let channel = Channel::read(&host);
+            let channel = host.setting(&CHANNEL)?;
             check
                 .check(channel, |done| {
                     progress.send_replace(Some(done));
@@ -242,7 +245,7 @@ impl Updater {
     }
 
     fn load_channel(&mut self, cx: &mut Context<Self>) {
-        let task = Backend::global(cx).run(cx, |host| async move { Ok(Channel::read(&host)) });
+        let task = Backend::global(cx).run(cx, |host| async move { host.setting(&CHANNEL) });
         cx.spawn(async move |this, cx| {
             if let Ok(channel) = task.await {
                 let _ = this.update(cx, |this, cx| {
@@ -267,7 +270,7 @@ impl Updater {
             cx.notify();
         }
         let task = Backend::global(cx).run(cx, move |host| async move {
-            host.set_config_value(updates::CHANNEL_KEY, channel.as_str().into())
+            host.change_settings(|values| CHANNEL.write(values, channel))
         });
         cx.spawn(async move |this, cx| match task.await {
             Ok(()) if restarts => {

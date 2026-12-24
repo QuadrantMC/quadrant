@@ -1,8 +1,9 @@
+use quadrant_core::settings::{CHANNEL, Channel};
 use quadrant_host::{
     QuadrantHost, QuadrantHostOptions,
     app_paths::{self, Launch},
     single_instance::{self, Claim, Serving},
-    updates::Channel,
+    updates,
 };
 use std::{
     path::PathBuf,
@@ -335,7 +336,7 @@ pub async fn run(launch: Launch) {
                 }
             }
 
-            if let Err(e) = Channel::migrate_retired(&host) {
+            if let Err(e) = updates::rename_retired_channel(&host) {
                 log::warn!("Failed to move the update channel to preview: {e}");
             }
 
@@ -677,6 +678,11 @@ impl Drop for UpdateWork {
 /// download.
 static UNFINISHED_DOWNLOADS: AtomicU32 = AtomicU32::new(0);
 
+fn selected_channel(app: &tauri::AppHandle) -> Channel {
+    let host = app.state::<QuadrantHost>();
+    host.setting(&CHANNEL).unwrap_or_default()
+}
+
 /// One look for a release on the channel selected when it started. A later
 /// check takes over, whatever this one is still downloading.
 #[derive(Clone, Copy)]
@@ -735,7 +741,7 @@ async fn recheck_on_a_timer(app: tauri::AppHandle) {
 /// an update", instead of leaving a stalled bar behind.
 async fn check_update(app: tauri::AppHandle) -> Result<(), anyhow::Error> {
     let _working = UpdateWork::start();
-    let check = UpdateCheck::start(Channel::read(&app.state::<QuadrantHost>()));
+    let check = UpdateCheck::start(selected_channel(&app));
     let emitter = app.clone();
     reset_progress_on_failure(download_update(app, check), move || {
         // A later check shows its own progress.
@@ -768,7 +774,7 @@ async fn reset_progress_on_failure<T>(
 async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<(), anyhow::Error> {
     #[cfg(feature = "updater")]
     {
-        use quadrant_host::updates::{API_BASE, Platform};
+        use quadrant_host::updates::{API_BASE, Platform, urls};
 
         let (app, check) = (_app, _check);
         let ms_store_build = app
@@ -781,7 +787,6 @@ async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<
             return Ok(());
         }
 
-        let channel = check.channel;
         {
             let state = app.state::<Mutex<AppState>>();
             let mut state = state.lock().await;
@@ -790,19 +795,19 @@ async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<
         }
         app.emit("updateDownloadProgress", 0)?;
 
-        let update_urls = channel
-            .urls(
-                API_BASE,
-                &Platform {
-                    target: "{{target}}",
-                    arch: "{{arch}}",
-                    version: "{{current_version}}",
-                    variant: "{{bundle_type}}",
-                },
-            )
-            .iter()
-            .map(|url| Url::parse(url))
-            .collect::<Result<Vec<_>, _>>()?;
+        let update_urls = urls(
+            check.channel,
+            API_BASE,
+            &Platform {
+                target: "{{target}}",
+                arch: "{{arch}}",
+                version: "{{current_version}}",
+                variant: "{{bundle_type}}",
+            },
+        )
+        .iter()
+        .map(|url| Url::parse(url))
+        .collect::<Result<Vec<_>, _>>()?;
         log::debug!(
             "Update URLs: {:?}",
             update_urls
@@ -867,7 +872,7 @@ async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<
 /// changed since, and then the title bar has nothing left to show.
 #[cfg(feature = "updater")]
 fn may_still_offer(app: &tauri::AppHandle, check: UpdateCheck) -> Result<bool, tauri::Error> {
-    let offer = check.may_offer(Channel::read(&app.state::<QuadrantHost>()));
+    let offer = check.may_offer(selected_channel(&app));
     if !offer {
         log::info!("Dropped a release downloaded for {}", check.channel);
         if check.is_latest() {
