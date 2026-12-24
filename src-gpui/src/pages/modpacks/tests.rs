@@ -1,5 +1,7 @@
 //! The page as a user has it: what its buttons, dialogs and keys do.
 
+use std::rc::Rc;
+
 use gpui_component::WindowExt as _;
 use quadrant_core::{
     account::{
@@ -10,7 +12,7 @@ use quadrant_core::{
 };
 
 use super::{review::Review, *};
-use crate::session::Session;
+use crate::{mod_catalog::ModCatalog, session::Session};
 
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
     SyncedModpack {
@@ -456,13 +458,8 @@ fn open_shared(
         mods,
     };
     page.update_in(&mut cx, |page, window, cx| {
-        let keys = modpack.mods.iter();
-        let keys: Vec<_> = keys
-            .filter_map(|each| crate::mod_catalog::ModKey::new(&each.source, &each.id))
-            .collect();
-        ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
-        let shared = SharedPack::from_share(modpack, "1234567".into());
-        page.show(View::Shared(Box::new(shared)), cx);
+        ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(&modpack));
+        page.open_shared(modpack, Origin::Share("1234567".into()), window, cx);
         window.activate_window();
         page.focus_search(window, cx);
     });

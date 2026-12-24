@@ -147,12 +147,14 @@ impl ModCatalog {
         self.pump(cx);
     }
 
-    /// Marks `mods` as asked about without asking, so a screenshot or a test
-    /// shows them loading for as long as it likes.
+    /// Marks the mods of `modpack` as asked about without asking, so a
+    /// screenshot or a test shows them loading for as long as it likes.
     #[cfg(any(test, feature = "screenshot"))]
-    pub fn preview_pending(&mut self, mods: impl IntoIterator<Item = ModKey>) {
-        for key in mods {
-            self.known.insert(key, Answer::Pending);
+    pub fn preview_pending(&mut self, modpack: &quadrant_core::models::InstalledModpack) {
+        for each in &modpack.mods {
+            if let Some(key) = ModKey::new(&each.source, &each.id) {
+                self.known.insert(key, Answer::Pending);
+            }
         }
     }
 

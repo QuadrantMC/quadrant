@@ -5,21 +5,22 @@
 //! and edit a modpack (`form`), installing one (`install`, `review`), and the
 //! changes they all start (`op`).
 
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled,
     Subscription, Task, Window, div,
 };
-use quadrant_core::{account::quadrant_sync::Modpack, models::LocalModpack};
+use quadrant_core::{
+    account::quadrant_sync::Modpack,
+    models::{InstalledModpack, LocalModpack},
+};
 
 use crate::{
-    backend::Backend,
     dialog::{self, Ask},
     i18n::{t, t_with},
     local_packs::{LocalPacks, Watch},
-    mod_catalog::ModCatalog,
     motion,
     ops::{Ended, InFlight},
     pages::modpack_view::{Back, ModpackView},
@@ -43,7 +44,7 @@ mod tests;
 
 use cards::OpenMods;
 use cloud::CloudPack;
-use details::SharedPack;
+use details::{Origin, SharedPack};
 use install::Installer;
 use list::ModpackList;
 use op::{Op, Outcome};
@@ -60,7 +61,20 @@ enum View {
         _events: Subscription,
     },
     /// A Quadrant Share or Quadrant Sync pack, with its download.
-    Shared(Box<SharedPack>),
+    Shared {
+        view: Entity<SharedPack>,
+        _events: Subscription,
+    },
+}
+
+impl View {
+    fn element(&self, list: &Entity<ModpackList>) -> AnyElement {
+        match self {
+            View::List => list.clone().into_any_element(),
+            View::Details { view, .. } => view.clone().into_any_element(),
+            View::Shared { view, .. } => view.clone().into_any_element(),
+        }
+    }
 }
 
 pub struct ModpacksPage {
@@ -75,36 +89,25 @@ pub struct ModpacksPage {
     watch: Option<Watch>,
     /// A sync the cloud refused for being older, waiting for the dialog.
     sync_conflict: Option<Arc<LocalModpack>>,
-    /// The open shared pack's read of the account's own uploads.
-    trusting: Task<()>,
-    /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
-    /// this frame.
-    shared_entrance: motion::CardEntrance,
-    shared_frame: Option<(Pixels, f32)>,
 }
 
 impl ModpacksPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // A shared pack's cards fill in as their providers answer.
-        let catalog = ModCatalog::global(cx);
-        cx.observe(&catalog, |this, _, cx| {
-            if let View::Shared(shared) = &mut this.view {
-                shared.retally(cx);
-                cx.notify();
-            }
-        })
-        .detach();
         let ops = InFlight::follow(cx);
-        cx.subscribe(&ops, Self::op_ended).detach();
+        cx.subscribe_in(&ops, window, Self::op_ended).detach();
         let installer = cx.new(Installer::new);
         let list = cx.new(|cx| ModpackList::new(installer.clone(), window, cx));
-        cx.subscribe(&list, |this, _, open: &OpenMods, cx| match open {
-            OpenMods::Local(modpack) => this.open_details(modpack.clone(), cx),
-            OpenMods::Cloud(modpack, link) => {
-                let shared = SharedPack::new((**modpack).clone(), Some(link.clone()));
-                this.show(View::Shared(Box::new(shared)), cx);
-            }
-        })
+        cx.subscribe_in(
+            &list,
+            window,
+            |this, _, open: &OpenMods, window, cx| match open {
+                OpenMods::Local(modpack) => this.open_details(modpack.clone(), cx),
+                OpenMods::Cloud(modpack, link) => {
+                    let origin = Origin::Cloud(link.clone());
+                    this.open_shared((**modpack).clone(), origin, window, cx);
+                }
+            },
+        )
         .detach();
         Self {
             list,
@@ -114,9 +117,6 @@ impl ModpacksPage {
             leaving_done: Task::ready(()),
             watch: Some(LocalPacks::watch(cx)),
             sync_conflict: None,
-            trusting: Task::ready(()),
-            shared_entrance: motion::CardEntrance::Rest,
-            shared_frame: None,
         }
     }
 
@@ -138,11 +138,17 @@ impl ModpacksPage {
     }
 
     /// Does what only the page can once an op ended, which has said so itself.
-    fn op_ended(&mut self, _: Entity<InFlight<Op>>, ended: &Ended<Op>, cx: &mut Context<Self>) {
+    fn op_ended(
+        &mut self,
+        _: &Entity<InFlight<Op>>,
+        ended: &Ended<Op>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match (&ended.op, &ended.result) {
             (_, Ok(Outcome::Shared { modpack, code })) => {
-                let shared = SharedPack::from_share((**modpack).clone(), code.clone());
-                self.show(View::Shared(Box::new(shared)), cx);
+                let origin = Origin::Share(code.clone());
+                self.open_shared((**modpack).clone(), origin, window, cx);
             }
             (Op::Sync { modpack, .. }, Ok(Outcome::OlderThanCloud)) => {
                 self.sync_conflict = Some(modpack.clone());
@@ -158,33 +164,9 @@ impl ModpacksPage {
         InFlight::start(Op::ResolveShare(code), cx);
     }
 
-    fn show(&mut self, mut view: View, cx: &mut Context<Self>) {
-        self.trusting = Task::ready(());
+    fn show(&mut self, view: View, cx: &mut Context<Self>) {
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
-        if let View::Shared(shared) = &mut view {
-            let keys = shared.keys().to_vec();
-            ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(keys, cx));
-            shared.retally(cx);
-            self.shared_entrance.restart();
-            if review::has_uploaded_mods(&shared.modpack.mods) {
-                let modpack = shared.modpack.clone();
-                let task = Backend::global(cx).run(cx, |host| async move {
-                    Ok(host.account().own_upload_hashes().await)
-                });
-                self.trusting = cx.spawn(async move |this, cx| {
-                    let own_uploads = task.await.unwrap_or_default();
-                    let _ = this.update(cx, |this, cx| {
-                        if let View::Shared(shared) = &mut this.view
-                            && Rc::ptr_eq(&shared.modpack, &modpack)
-                        {
-                            shared.trust_uploads(&own_uploads);
-                            cx.notify();
-                        }
-                    });
-                });
-            }
-        }
         let left = std::mem::replace(&mut self.view, view);
         if let View::Details { view, .. } = &left {
             view.update(cx, |view, cx| view.close_uploads(cx));
@@ -209,7 +191,7 @@ impl ModpacksPage {
         match &self.view {
             View::List => None,
             View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
-            View::Shared(shared) => Some(shared.modpack.name.clone().into()),
+            View::Shared { view, .. } => Some(view.read(cx).name()),
         }
     }
 
@@ -232,7 +214,9 @@ impl ModpacksPage {
             View::Details { view, .. } => {
                 view.update(cx, |view, cx| view.focus_search(window, cx));
             }
-            View::Shared(shared) => shared.focus_search(window, cx),
+            View::Shared { view, .. } => {
+                view.update(cx, |view, cx| view.focus_search(window, cx));
+            }
         }
     }
 
@@ -241,6 +225,25 @@ impl ModpacksPage {
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Details {
+                view,
+                _events: events,
+            },
+            cx,
+        );
+    }
+
+    fn open_shared(
+        &mut self,
+        modpack: InstalledModpack,
+        origin: Origin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let installer = self.installer.clone();
+        let view = cx.new(|cx| SharedPack::new(modpack, origin, installer, window, cx));
+        let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
+        self.show(
+            View::Shared {
                 view,
                 _events: events,
             },
@@ -269,14 +272,6 @@ impl ModpacksPage {
             cx,
         );
     }
-
-    fn render_view(&self, view: &View, leaving: bool, cx: &mut Context<Self>) -> AnyElement {
-        match view {
-            View::List => self.list.clone().into_any_element(),
-            View::Details { view, .. } => view.clone().into_any_element(),
-            View::Shared(shared) => self.render_shared(shared, leaving, cx),
-        }
-    }
 }
 
 /// The desktop app's `.input`: an `h-10` slate-700 pill.
@@ -286,23 +281,13 @@ fn pill<E: Styled>(control: E) -> E {
 
 impl Render for ModpacksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.shared_frame = match self.view {
-            View::Shared { .. } => self.shared_entrance.frame(window),
-            View::List | View::Details { .. } => None,
-        };
         if let Some(modpack) = self.sync_conflict.take() {
             let page = cx.entity();
             window.defer(cx, move |window, cx| {
                 page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
             });
         }
-        if let View::Shared(shared) = &mut self.view {
-            shared.prepare(false, window, cx);
-        }
-        if let Some((View::Shared(shared), _)) = &mut self.leaving {
-            shared.prepare(true, window, cx);
-        }
-        let current = self.render_view(&self.view, false, cx);
+        let current = self.view.element(&self.list);
         let Some((leaving, crossfade)) = &self.leaving else {
             return current;
         };
@@ -315,7 +300,7 @@ impl Render for ModpacksPage {
                 div()
                     .absolute()
                     .inset_0()
-                    .child(self.render_view(leaving, true, cx)),
+                    .child(leaving.element(&self.list)),
             )
             .child(
                 div()

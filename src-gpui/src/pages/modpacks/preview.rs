@@ -32,7 +32,7 @@ mod pictures {
     use gpui::{Context, Window};
     use quadrant_core::account::quadrant_sync::SyncedModpack;
 
-    use super::super::{ModpacksPage, Op, View, details::SharedPack, install, review::Review};
+    use super::super::{ModpacksPage, Op, details::Origin, install, review::Review};
     use crate::{mod_catalog::ModCatalog, ops::InFlight};
 
     impl ModpacksPage {
@@ -60,14 +60,17 @@ mod pictures {
 
         /// Opens `synced` as a Quadrant Sync download whose mods are still being
         /// asked about. Nothing is asked of the providers.
-        pub fn preview_shared(&mut self, synced: &SyncedModpack, cx: &mut Context<Self>) {
+        pub fn preview_shared(
+            &mut self,
+            synced: &SyncedModpack,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
             let Ok(modpack) = synced.to_installed(&synced.name) else {
                 return;
             };
-            let shared = SharedPack::new(modpack, Some(synced.link()));
-            let keys = shared.keys().to_vec();
-            ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(keys));
-            self.show(View::Shared(Box::new(shared)), cx);
+            ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(&modpack));
+            self.open_shared(modpack, Origin::Cloud(synced.link()), window, cx);
         }
 
         /// Asks about installing `synced` as its download button would. Nothing

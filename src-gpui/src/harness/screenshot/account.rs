@@ -39,7 +39,7 @@ pub async fn cloud(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "share-code.png").await?;
 
     let shared = samples::risky_synced();
-    stage.modpacks(|page, _, cx| page.preview_shared(&shared, cx))?;
+    stage.modpacks(|page, window, cx| page.preview_shared(&shared, window, cx))?;
     camera.take(stage, "shared-loading.png").await?;
     stage.modpacks(|page, window, cx| page.preview_install_review(&shared, window, cx))?;
     camera.take(stage, "install-review.png").await?;
