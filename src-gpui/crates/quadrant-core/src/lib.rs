@@ -26,7 +26,8 @@
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`search`]: which providers a search asks and how their results are ordered
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
-//! - [`account`]: account, sync, share, and settings-sync logic
+//! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
+//! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - [`rss`]: Quadrant news feed fetching
 //! - [`telemetry`]: telemetry payload construction and submission
 //!
@@ -121,5 +122,6 @@ pub mod settings;
 pub mod telemetry;
 #[cfg(test)]
 mod test_support;
+pub mod unknown_mods;
 
 pub use anyhow::{Error, Result};

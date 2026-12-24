@@ -618,7 +618,7 @@ mod tests {
             }));
         });
 
-        let jars = super::super::unknown_jars(&mc_folder, "alpha")
+        let jars = crate::unknown_mods::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
         assert_eq!(jars.len(), 4);

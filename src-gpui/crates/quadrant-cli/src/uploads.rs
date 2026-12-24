@@ -4,8 +4,9 @@
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use quadrant_core::{
-    account::mod_uploads::{LimitReason, ModUploads, UnknownModFile, UploadBlocker, UploadOutcome},
+    account::mod_uploads::{LimitReason, ModUploads, UploadOutcome},
     models::ModSource,
+    unknown_mods::{UnknownModFile, UploadBlocker},
 };
 
 use crate::{

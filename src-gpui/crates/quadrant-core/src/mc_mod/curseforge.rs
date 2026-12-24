@@ -700,7 +700,7 @@ mod tests {
 
         let project = mock_projects(&server, json!([{ "id": 123, "isAvailable": true }]));
 
-        let jars = super::super::unknown_jars(&mc_folder, "alpha")
+        let jars = crate::unknown_mods::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
         let first = identify(&jars).await.unwrap();
@@ -774,10 +774,9 @@ mod tests {
             then.status(503);
         });
 
-        let listed =
-            crate::account::mod_uploads::list_unknown_mods(&mc_folder, "alpha", true, true)
-                .await
-                .unwrap();
+        let listed = crate::unknown_mods::list_unknown_mods(&mc_folder, "alpha", true, true)
+            .await
+            .unwrap();
 
         // Modrinth being down doesn't hide what CurseForge answered.
         assert!(listed.provider_check_failed);
@@ -796,7 +795,8 @@ mod tests {
         assert_eq!(file("mine.jar"), (vec![], vec![]));
         // Identifying can't offer less than both providers were asked for.
         let identified =
-            crate::mc_mod::identify_modpack(&mc_folder, "alpha".to_string(), true, true).await;
+            crate::unknown_mods::identify_modpack(&mc_folder, "alpha".to_string(), true, true)
+                .await;
         assert!(identified.is_err());
     }
 

@@ -266,17 +266,8 @@ pub(crate) fn has_jar_extension(file_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Write};
-
-    fn zip_with(names: &[&str]) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default();
-        for name in names {
-            zip.start_file(*name, options).unwrap();
-            zip.write_all(b"content").unwrap();
-        }
-        zip.finish().unwrap().into_inner()
-    }
+    use crate::test_support::zip_with;
+    use std::io::Cursor;
 
     fn is_jar_bytes(bytes: &[u8]) -> bool {
         reads_as_jar(Cursor::new(bytes), bytes.len() as u64).unwrap()

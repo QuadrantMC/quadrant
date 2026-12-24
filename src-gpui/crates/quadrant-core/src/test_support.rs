@@ -1,6 +1,7 @@
 //! What the tests of several modules share.
 
 use std::{
+    io::{Cursor, Write as _},
     path::{Path, PathBuf},
     sync::{
         Mutex, MutexGuard,
@@ -269,4 +270,22 @@ pub(crate) fn write_manifest(mc_folder: &Path, manifest: &InstalledModpack) {
         serde_json::to_string_pretty(manifest).unwrap(),
     )
     .unwrap();
+}
+
+/// A zip archive with one stored entry per name.
+pub(crate) fn zip_with(names: &[&str]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .last_modified_time(zip::DateTime::default());
+    for name in names {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(&[b'q'; 2048]).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// A jar of a Fabric mod.
+pub(crate) fn jar_bytes() -> Vec<u8> {
+    zip_with(&["fabric.mod.json", "com/example/Mod.class"])
 }

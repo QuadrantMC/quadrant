@@ -1,22 +1,17 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
-use std::path::Path;
-
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
     error::ErrorCode,
-    fs::Hashes,
     http,
-    jar::is_jar,
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
-    modpacks::{jar_names, unlisted},
 };
 
 pub(crate) mod curseforge;
-mod curseforge_fingerprint;
+pub(crate) mod curseforge_fingerprint;
 mod modrinth;
 mod provider;
 
@@ -193,25 +188,6 @@ pub async fn check_update(
     })
 }
 
-/// Attempts to identify local mod files in a modpack using enabled providers.
-pub async fn identify_modpack(
-    mc_folder: &Path,
-    modpack: String,
-    curseforge_enabled: bool,
-    modrinth_enabled: bool,
-) -> Result<Vec<IdentifiedMod>> {
-    log::info!(
-        "Identifying mods in modpack \"{modpack}\" (curseforge={curseforge_enabled}, modrinth={modrinth_enabled})"
-    );
-    let jars = unknown_jars(mc_folder, &modpack).await?;
-    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
-    if let Some(error) = found.modrinth_error {
-        return Err(error);
-    }
-    log::info!("Identified {} mod(s)", found.mods.len());
-    Ok(found.mods)
-}
-
 /// What the providers know about a set of jars.
 #[derive(Default)]
 pub(crate) struct IdentifiedJars {
@@ -265,38 +241,6 @@ pub(crate) struct UnknownJar {
     pub sha1: String,
     pub sha512: String,
     pub fingerprint: u32,
-}
-
-/// Reads and hashes the pack's unknown jars once, on a blocking thread, for
-/// every provider to look up.
-pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<UnknownJar>> {
-    let listed = crate::modpacks::get_modpack(mc_folder, modpack)
-        .await?
-        .ok_or_else(|| anyhow::Error::from(ErrorCode::ModpackMissing))?;
-    let modpack_folder = crate::models::modpack_path(mc_folder, modpack);
-    tokio::task::spawn_blocking(move || {
-        let mut jars = Vec::new();
-        for file_name in unlisted(&modpack_folder, jar_names(&modpack_folder)?, &listed.mods) {
-            let contents = match std::fs::read(modpack_folder.join(&file_name)) {
-                Ok(contents) => contents,
-                Err(error) => {
-                    log::warn!("Skipping unreadable file {file_name}: {error}");
-                    continue;
-                }
-            };
-            let Hashes { sha1, sha512 } = Hashes::of(&contents);
-            jars.push(UnknownJar {
-                size: contents.len() as u64,
-                is_jar: is_jar(&modpack_folder.join(&file_name)),
-                sha1,
-                sha512,
-                fingerprint: curseforge_fingerprint::compute_hash(&contents),
-                file_name,
-            });
-        }
-        Ok(jars)
-    })
-    .await?
 }
 
 #[cfg(test)]
