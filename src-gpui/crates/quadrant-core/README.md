@@ -46,18 +46,7 @@ Right now it is a Rust library with explicit host integration points. If your fr
 
 ## Module Map
 
-- `config`: where Minecraft's folder is by default
-- `settings`: every setting's key, type, default and place in settings sync
-- `models`: shared data models used across services
-- `events`: typed backend events for progress and frontend refreshes
-- `ports`: host-provided abstractions such as settings, secrets, and events
-- `modpacks`: local modpack filesystem logic
-- `providers`: mod provider integration and mod identification
-- `install`: installing a mod, a resource or shader pack, or a whole modpack
-- `unknown_mods`: the jars in a modpack that its manifest doesn't name
-- `account`: account, sync, share, mod uploads, and settings-sync logic
-- `rss`: Quadrant news feed fetching
-- `telemetry`: telemetry payload and submission logic
+`src/lib.rs` lists the modules from the bottom up. A module uses only those listed before it, and `tests/layers.rs` keeps two of them from depending on each other.
 
 ## Host Responsibilities
 

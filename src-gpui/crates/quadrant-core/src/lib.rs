@@ -7,28 +7,42 @@
 //!
 //! # Module Overview
 //!
-//! - [`cache`]: the downloads kept for the next install of the same file
+//! From the bottom up: a module uses only modules that come before it here.
+//! `tests/layers.rs` fails when two come to depend on each other.
+//!
+//! The computer and the network, whatever they are used for:
+//!
 //! - [`config`]: where Minecraft's folder is by default
-//! - [`content`]: installed resource packs and shader packs per game directory
-//! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`fs`]: locking, writing, hashing and naming files
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
+//! - [`cache`]: the downloads kept for the next install of the same file
+//!
+//! What the rest and its hosts talk to each other with:
+//!
+//! - [`models`]: shared serialization-friendly types
 //! - [`events`]: typed backend event payloads
 //! - [`settings`]: every setting's key, type, default and place in settings sync
-//! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
-//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
-//! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
+//! - [`links`]: what the links Quadrant answers ask for
+//!
+//! What is on disk, and what is on the web:
+//!
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
+//! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
+//! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`providers`]: what Modrinth and CurseForge know about mods and jars
-//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`search`]: which providers a search asks and how their results are ordered
+//! - [`rss`]: Quadrant news feed fetching
+//!
+//! What a user does with them:
+//!
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
+//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
-//! - [`rss`]: Quadrant news feed fetching
 //! - [`telemetry`]: telemetry payload construction and submission
 //!
 //! # Host Responsibilities

@@ -30,102 +30,14 @@ The intended layering is:
 
 ## Core Modules
 
-### `config`
+The modules form layers of their own, from the bottom up. Each uses only the ones before it:
 
-Resolves the config and Minecraft directories: `get_config_dir`, `get_mc_folder`.
+1. Files, HTTP, the download cache and error codes, whatever they are used for.
+2. The shared types, the events, the settings and the ports a host implements.
+3. What is on disk (a modpack's folder, a game directory, Prism's instances, installed packs) and what the mod providers know.
+4. What a user does with them: modpacks, installing, unknown mods, the account.
 
-### `settings`
-
-Declares every setting in `config.json`: its key, type, default, first stored value, part in settings sync and the cloud values it takes. Everything about a setting follows from its declaration, so a new one is one line there.
-
-Important entrypoints:
-
-- `initialize`, which stores the settings that have no value yet
-- `find`, for a host that has a key and not the declaration
-
-### `models`
-
-Shared serialization-friendly types for the rest of the crate.
-
-Examples:
-
-- `ModSource`
-- `InstalledMod`
-- `ModLoader`
-- `InstalledModpack`
-- `LocalModpack`
-- `Article`
-
-### `events`
-
-Defines typed progress and refresh events emitted by backend operations.
-
-The host maps these to whatever frontend event system it uses.
-
-### `ports`
-
-Defines host-supplied interfaces:
-
-- `SettingsStore`
-- `SecretStore`
-- `EventSink`
-- `Shell`
-
-No service in the crate uses `Shell`. It is there for the Tauri app, and goes with it.
-
-### `modpacks`
-
-Owns local modpack filesystem behavior:
-
-- listing modpacks
-- applying modpacks
-- creating/updating/deleting modpacks
-- registering/removing mods from a modpack
-- syncing local sync metadata
-- exporting modpacks to zip
-
-### `providers`
-
-Owns what is asked of the mod providers:
-
-- Minecraft version fetch
-- search across providers
-- one `Provider` type for everything asked of Modrinth or CurseForge
-- update checks
-- mod identification
-
-### `install`
-
-Puts files where Minecraft finds them:
-
-- a mod into a modpack, or a resource or shader pack into game folders
-- `install::modpack`: a whole modpack, all of it or nothing
-
-### `account`
-
-Owns account and cloud features:
-
-- the client every account request goes through: tokens, the app's credentials, refresh and retry, and what a refusal is shown as
-- account info and notification state fetch
-- synced modpack APIs
-- share APIs
-- settings sync APIs
-
-Submodules:
-
-- `client`
-- `id`
-- `quadrant_sync`
-- `quadrant_share`
-- `quadrant_settings_sync`
-
-### `rss`
-
-Fetches the Quadrant news feed and returns typed `Article` values.
-
-### `telemetry`
-
-Builds telemetry payloads and sends or removes telemetry records.
+The top of `src-gpui/crates/quadrant-core/src/lib.rs` lists every module in this order, and each module's own documentation says what is in it. `tests/layers.rs` in the crate fails when two modules come to depend on each other, or when a file grows past 450 lines without its tests.
 
 ## Host Boundary
 
