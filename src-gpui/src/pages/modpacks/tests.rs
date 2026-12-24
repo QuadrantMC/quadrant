@@ -240,6 +240,7 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
             "details-0",
             "cloud-details-1",
             "list-status",
+            "no-match",
             "share-banner",
         ]
         .into_iter()
@@ -249,8 +250,8 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
     for (typed, found) in [
         ("pack", vec!["details-0"]),
         ("forge", vec!["cloud-details-1"]),
-        ("nothing", vec!["list-status"]),
-        ("1234567", vec!["list-status", "share-banner"]),
+        ("nothing", vec!["list-status", "no-match"]),
+        ("1234567", vec!["list-status", "no-match", "share-banner"]),
         ("", vec!["details-0", "cloud-details-1"]),
     ] {
         cx.simulate_keystrokes("secondary-a backspace");
@@ -258,6 +259,21 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
         cx.run_until_parked();
         assert_eq!(shown(&mut cx), found, "{typed:?}");
     }
+}
+
+#[gpui::test]
+fn a_search_finds_no_match_only_among_modpacks(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);
+    page.update_in(&mut cx, |page, window, cx| {
+        window.activate_window();
+        page.focus_search(window, cx);
+    });
+    cx.simulate_input("nothing");
+    crate::test_app::wait_for(&mut cx, "the list", |cx| {
+        cx.debug_bounds("no-modpacks").is_some()
+    });
+    assert!(cx.debug_bounds("no-match").is_none());
 }
 
 #[gpui::test]

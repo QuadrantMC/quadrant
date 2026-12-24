@@ -131,6 +131,7 @@
   "syncRefreshFailed": "Couldn't refresh your Quadrant Sync modpacks, so some may be missing or out of date. {{error}}",
   "tryAgain": "Try again",
   "noModpacks": "No modpacks here yet.",
+  "noMatchingModpacks": "No modpacks match \"{{query}}\"",
   "shareCodeDetected": "{{code}} looks like a Quadrant Share code.",
   "sync": "Sync",
   "modpackUpdated": "Modpack updated successfully",

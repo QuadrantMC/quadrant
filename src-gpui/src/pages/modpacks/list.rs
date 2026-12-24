@@ -290,7 +290,17 @@ impl ModpackList {
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                 )
                 .into_any_element(),
-            Loadable::Ready(_) => t("noModpacks").into_any_element(),
+            Loadable::Ready(_) if self.packs.is_empty() => div()
+                .debug_selector(|| "no-modpacks".into())
+                .child(t("noModpacks"))
+                .into_any_element(),
+            Loadable::Ready(_) => {
+                let query = self.search.read(cx).value();
+                div()
+                    .debug_selector(|| "no-match".into())
+                    .child(t_with("noMatchingModpacks", &[("query", query.trim())]))
+                    .into_any_element()
+            }
         };
         h_flex()
             .debug_selector(|| "list-status".into())
