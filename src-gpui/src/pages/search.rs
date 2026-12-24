@@ -695,15 +695,13 @@ impl SearchPage {
 
     fn on_install_event(
         &mut self,
-        _: &Entity<ModInstallView>,
+        view: &Entity<ModInstallView>,
         event: &InstallViewEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            InstallViewEvent::Close => {
-                self.details.close();
-            }
+            InstallViewEvent::Close => self.details.close(|(page, _)| page == view),
             InstallViewEvent::Open(item, origin) => {
                 self.open_details(item.clone(), Some(*origin), None, window, cx)
             }
@@ -1611,8 +1609,8 @@ impl<V> InstallPages<V> {
         self.pages.push(page);
     }
 
-    fn close(&mut self) -> Option<V> {
-        self.pages.pop()
+    fn close(&mut self, closed: impl Fn(&V) -> bool) {
+        self.pages.retain(|page| !closed(page));
     }
 
     fn is_empty(&self) -> bool {
@@ -2190,6 +2188,24 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_page_that_closes_leaves_the_one_opened_meanwhile(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        let left = page.update_in(&mut cx, |page, window, cx| {
+            page.press(CardPress::Open, &sodium, Bounds::default(), window, cx);
+            let left = page.details().unwrap().clone();
+            let linked = result("Iris", ModSource::Online, 10, "2026-01-01");
+            page.show_linked(Ok(linked), None, window, cx);
+            left
+        });
+        left.update(&mut cx, |_, cx| cx.emit(InstallViewEvent::Close));
+        let title = page.read_with(&cx, |page, cx| page.title(cx));
+        assert_eq!(title, Some("Iris".into()));
+        page.update(&mut cx, |page, cx| assert!(page.back(cx)));
+        assert!(page.read_with(&cx, |page, _| page.details().is_none()));
+    }
+
+    #[gpui::test]
     fn a_download_from_a_card_shows_on_the_mods_install_page(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
@@ -2209,15 +2225,15 @@ mod tests {
         pages.open("card", true);
         pages.open("dependency", true);
         assert_eq!(pages.under(), Some(&"card"));
-        pages.close();
+        pages.close(|page| *page == "dependency");
         assert_eq!((pages.top(), pages.under()), (Some(&"card"), None));
-        pages.close();
+        pages.close(|page| *page == "card");
         assert!(pages.is_empty());
         assert_eq!(pages.entrances, 0, "grown out of cards");
 
         pages.open("deep link", false);
         assert_eq!(pages.entrances, 1, "enters as a page switch does");
-        pages.close();
+        pages.close(|page| *page == "deep link");
         assert_eq!(pages.entrances, 1, "the results don't enter again");
     }
 
