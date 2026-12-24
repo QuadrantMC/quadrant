@@ -104,7 +104,7 @@ impl Mod {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::{mc_mod::ModType, models::ModSource};
+    use quadrant_core::models::{ModSource, ModType};
     use serde_json::{Value, json};
 
     use super::*;

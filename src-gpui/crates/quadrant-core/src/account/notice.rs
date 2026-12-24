@@ -3,10 +3,8 @@
 
 use serde_json::Value;
 
-use super::{
-    id::{AccountInfo, Notification},
-    quadrant_sync::SyncedModpack,
-};
+use super::{id::AccountInfo, quadrant_sync::SyncedModpack};
+use crate::models::Notification;
 
 const MODPACK_SYNC: &str = "modpack_sync";
 const INVITE_TO_SYNC: &str = "invite_to_sync";

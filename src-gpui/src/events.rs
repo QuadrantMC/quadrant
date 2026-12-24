@@ -166,8 +166,8 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use quadrant_core::{
-        account::quadrant_share::QuadrantShareSubmissionResponse,
         events::{ModProgress, ModStage},
+        models::QuadrantShareSubmissionResponse,
     };
 
     use super::*;

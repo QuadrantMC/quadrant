@@ -10,12 +10,11 @@ use anyhow::anyhow;
 use quadrant_core::{
     Result,
     account::{
-        id::Notification,
         notice::{Body, Notice},
         quadrant_sync::SyncedModpack,
     },
     events::{HostEvent, ModpackSyncWarning},
-    models::{InstalledMod, LocalModpack, ModSource},
+    models::{InstalledMod, LocalModpack, ModSource, Notification},
     modpacks::{get_modpacks, install_synced_modpack, review_incoming_mods},
     ports::{EventSink as _, SettingsStore as _},
     settings,

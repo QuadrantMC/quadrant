@@ -3,12 +3,10 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use quadrant_core::{
-    account::{
-        id::Notification,
-        notice::{Body, Notice, Reader},
-    },
+    account::notice::{Body, Notice, Reader},
     error::is_signed_out,
     events::{HostEvent, ModpackSyncWarning},
+    models::Notification,
     settings,
 };
 use serde::Serialize;

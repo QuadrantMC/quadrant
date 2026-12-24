@@ -12,9 +12,7 @@ use tauri::Manager;
 use crate::command_error;
 
 pub use card::{GetModArgs, Mod};
-pub use quadrant_core::mc_mod::{
-    IdentifiedMod, MinecraftVersion, ModType, SearchCategory, UniversalModFile,
-};
+pub use quadrant_core::{mc_mod::{IdentifiedMod, MinecraftVersion, SearchCategory, UniversalModFile}, models::ModType};
 pub use quadrant_core::models::{InstalledMod, ModSource};
 
 mod card;

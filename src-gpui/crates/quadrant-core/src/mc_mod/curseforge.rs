@@ -10,12 +10,12 @@ use serde_json::json;
 use crate::{
     Result,
     error::{ErrorCode, is_not_found},
-    models::{InstalledMod, ModLoader, ModSource},
+    models::{InstalledMod, ModLoader, ModSource, ModType},
 };
 
 use super::{
-    IdentifiedMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
-    UniversalModFile, UnknownJar, check_provider_id,
+    IdentifiedMod, Project, Provider, SearchCategory, SearchQuery, SortBy, UniversalModFile,
+    UnknownJar, check_provider_id,
 };
 use crate::http::{Api, List};
 

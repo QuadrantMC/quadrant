@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, collections::HashMap, fmt};
 
-use quadrant_core::account::id::Notification;
+use quadrant_core::models::Notification;
 
 use super::socket::REPLAY_LIMIT;
 use crate::pack_updates::is_update;

@@ -1,4 +1,4 @@
-use quadrant_core::{content::ContentLocation, mc_mod::ModType, ports::Shell};
+use quadrant_core::{content::ContentLocation, models::ModType, ports::Shell};
 use quadrant_host::QuadrantHost;
 use tauri::{AppHandle, Manager};
 

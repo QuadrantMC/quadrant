@@ -1,10 +1,7 @@
 //! What a mod or pack is installed for when nobody said, or only said a part
 //! of it.
 
-use crate::{
-    mc_mod::ModType,
-    models::{LocalModpack, ModLoader},
-};
+use crate::models::{LocalModpack, ModLoader, ModType};
 
 /// What someone asked for, or used last. `None` where they made no choice.
 #[derive(Clone, Debug, Default, PartialEq)]

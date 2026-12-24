@@ -9,8 +9,9 @@ use std::{
 use anyhow::anyhow;
 use quadrant_core::{
     Result,
-    account::id::{Notification, NotificationCursor, NotificationWsFrame},
+    account::id::{NotificationCursor, NotificationWsFrame},
     events::HostEvent,
+    models::Notification,
     ports::{EventSink as _, SettingsStore as _},
     settings::Setting,
 };

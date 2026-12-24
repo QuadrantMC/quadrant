@@ -116,10 +116,7 @@ mod tests {
         },
         snackbar, test_app,
     };
-    use quadrant_core::{
-        mc_mod::ModType,
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
-    };
+    use quadrant_core::models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType};
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
     use std::{cell::Cell, rc::Rc};
 

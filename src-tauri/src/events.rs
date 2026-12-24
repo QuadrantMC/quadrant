@@ -40,10 +40,7 @@ pub fn wire(event: HostEvent) -> Option<(&'static str, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::{
-        account::{id::Notification, quadrant_share::QuadrantShareSubmissionResponse},
-        events::{ModProgress, ModpackSyncWarning, Progress},
-    };
+    use quadrant_core::{events::{ModProgress, ModpackSyncWarning, Progress}, models::{Notification, QuadrantShareSubmissionResponse}};
 
     use super::*;
 

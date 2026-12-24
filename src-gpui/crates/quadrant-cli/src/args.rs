@@ -3,8 +3,8 @@
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use quadrant_core::{
-    mc_mod::{ModType, SortBy},
-    models::{ModLoader, ModSource},
+    mc_mod::SortBy,
+    models::{ModLoader, ModSource, ModType},
 };
 
 pub const SOURCE_HELP: &str = "curseforge (cf) or modrinth (mr)";

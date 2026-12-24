@@ -1,22 +1,21 @@
 //! Synced modpack and collaboration APIs.
 
-use std::{borrow::Borrow, cmp::Reverse};
-
-use anyhow::Context as _;
-use chrono::{DateTime, Utc};
-use reqwest::Method;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-
 use super::client::{AccountClient, json, refusal};
 use crate::{
     Result,
     error::ErrorCode,
     models::{
-        InstalledMod, InstalledModpack, LocalModpack, ModLoader, pack_matches, quadrant_version,
+        CloudLink, InstalledMod, InstalledModpack, LocalModpack, ModLoader, pack_matches,
+        quadrant_version,
     },
     ports::SecretStore,
 };
+use anyhow::Context as _;
+use chrono::{DateTime, Utc};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{borrow::Borrow, cmp::Reverse};
 
 /// Body the backend answers a sync conflict with when the submitted modpack is
 /// older than the stored one.
@@ -48,13 +47,6 @@ pub struct SyncedModpack {
     pub last_synced: i64,
     /// Stable cloud modpack identifier.
     pub modpack_id: String,
-}
-
-/// Which cloud modpack a local one is a copy of, and as of when.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloudLink {
-    pub modpack_id: String,
-    pub synced_at: DateTime<Utc>,
 }
 
 /// Sync times up to this are in seconds, and later ones in milliseconds.

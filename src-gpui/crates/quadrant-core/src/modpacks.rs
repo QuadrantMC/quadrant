@@ -2,14 +2,13 @@
 
 use crate::{
     Result,
-    account::quadrant_sync::CloudLink,
     error::{ErrorCode, is_not_found},
     events::{HostEvent, Progress},
     fs::{hash_file, is_portable_file_name, is_refused_in_names},
     game_dir::GameDir,
     mc_mod::{Provider, count_installed, download::fetch, enrich_installed_mod},
     models::{
-        InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
+        CloudLink, InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo,
         UnreadableManifest, modpack_path,
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
@@ -1159,7 +1158,7 @@ mod tests {
     use super::*;
     use crate::{
         fs::{lock_file, sha512_hex},
-        mc_mod::ModType,
+        models::ModType,
         settings,
         test_support::{ACCOUNT_ENV_TEST_MUTEX, CollectingEvents, MemorySettings, ProviderServer},
     };

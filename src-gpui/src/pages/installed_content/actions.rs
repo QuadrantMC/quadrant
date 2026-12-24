@@ -178,7 +178,7 @@ mod tests {
     use super::*;
     use crate::{pages::installed_content::model::SectionFiles, test_app};
     use gpui::{TestAppContext, VisualTestContext};
-    use quadrant_core::mc_mod::ModType;
+    use quadrant_core::models::ModType;
 
     /// The page with the resource pack `a.zip` of the Minecraft folder ticked,
     /// and beside that folder the Prism Launcher instance `survival`.

@@ -10,7 +10,7 @@ use crate::{
     error::ErrorCode,
     fs::{is_single_path_component, write_atomically},
     game_dir::{ContentKind, GameDir, remove_link},
-    mc_mod::ModType,
+    models::ModType,
 };
 use serde::{Deserialize, Serialize};
 use std::{

@@ -16,8 +16,8 @@ use gpui::{
 };
 use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
-    mc_mod::{ModType, Project, UniversalModFile},
-    models::{LocalModpack, ModSource},
+    mc_mod::{Project, UniversalModFile},
+    models::{LocalModpack, ModSource, ModType},
 };
 
 use crate::{

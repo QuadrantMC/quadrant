@@ -17,8 +17,8 @@ use gpui_component::{
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    mc_mod::{FileChoice, MinecraftVersion, ModType, Project, get_versions},
-    models::{LocalModpack, ModLoader, ModSource},
+    mc_mod::{FileChoice, MinecraftVersion, Project, get_versions},
+    models::{LocalModpack, ModLoader, ModSource, ModType},
     settings::{self, Setting, Values},
 };
 use quadrant_host::QuadrantHost;

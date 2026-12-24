@@ -7,7 +7,8 @@ use std::{collections::HashSet, rc::Rc};
 use gpui::{App, Context, ElementId, Entity, SharedString, Window};
 use gpui_component::button::Button;
 use quadrant_core::{
-    account::quadrant_sync::CloudLink, events::HostEvent, models::InstalledModpack,
+    events::HostEvent,
+    models::{CloudLink, InstalledModpack},
     modpacks::Replaced,
 };
 

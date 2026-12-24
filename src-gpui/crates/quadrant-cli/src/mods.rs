@@ -4,10 +4,8 @@ use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    mc_mod::{
-        self, FileChoice, ModType, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck,
-    },
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    mc_mod::{self, FileChoice, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
     search::{self, MergedCategory},
     settings,
 };

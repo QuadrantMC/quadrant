@@ -24,8 +24,8 @@ use gpui_component::{
 };
 use quadrant_core::{
     links::ModLink,
-    mc_mod::{ModType, Project, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
-    models::{LocalModpack, ModLoader},
+    mc_mod::{Project, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
+    models::{LocalModpack, ModLoader, ModType},
     search::{MergedCategory, merge_categories, order_results},
     settings,
 };

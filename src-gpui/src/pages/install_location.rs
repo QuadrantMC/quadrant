@@ -9,7 +9,7 @@ use gpui_component::select::{SearchableVec, Select, SelectState};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind},
     game_dir::ContentKind,
-    mc_mod::ModType,
+    models::ModType,
 };
 use quadrant_host::QuadrantHost;
 

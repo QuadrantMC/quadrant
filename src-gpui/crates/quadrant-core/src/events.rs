@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::account::{id::Notification, quadrant_share::QuadrantShareSubmissionResponse};
+use crate::models::{Notification, QuadrantShareSubmissionResponse};
 
 /// How much of some work is done.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]

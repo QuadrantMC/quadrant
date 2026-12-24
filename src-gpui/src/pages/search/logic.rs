@@ -4,8 +4,8 @@
 
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{ModType, Provider, SearchQuery, SortBy},
-    models::{LocalModpack, ModLoader},
+    mc_mod::{Provider, SearchQuery, SortBy},
+    models::{LocalModpack, ModLoader, ModType},
     search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
 };
 

@@ -33,7 +33,7 @@ use quadrant_core::{
     content::ContentLocation,
     events::HostEvent,
     http::get_user_agent,
-    mc_mod::ModType,
+    models::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},

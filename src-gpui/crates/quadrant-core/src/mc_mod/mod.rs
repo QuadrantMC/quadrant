@@ -13,7 +13,7 @@ use crate::{
     game_dir::{ContentKind, GameDir},
     http,
     jar::{has_jar_extension, is_jar},
-    models::{InstalledMod, ModLoader, ModSource},
+    models::{InstalledMod, ModLoader, ModSource, ModType},
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
 };
@@ -28,72 +28,6 @@ mod modrinth;
 mod provider;
 
 pub use provider::{Provider, SearchQuery, SortBy};
-
-/// Broad category of downloadable Minecraft content.
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy, Default)]
-pub enum ModType {
-    Mod,
-    ResourcePack,
-    /// Older frontends send `Shader`, so both labels have
-    /// to arrive as a shader pack.
-    #[serde(alias = "Shader")]
-    ShaderPack,
-    Modpack,
-    DataPack,
-    #[default]
-    Unknown,
-}
-
-impl From<String> for ModType {
-    fn from(value: String) -> Self {
-        match value.to_lowercase().as_str() {
-            "shader" | "shaderpack" => Self::ShaderPack,
-            "mod" => Self::Mod,
-            "resourcepack" => Self::ResourcePack,
-            "modpack" => Self::Modpack,
-            "datapack" => Self::DataPack,
-            _ => Self::Unknown,
-        }
-    }
-}
-
-impl ModType {
-    /// Returns the CurseForge class identifier for this content type.
-    pub fn curseforge_id(&self) -> i32 {
-        match *self {
-            Self::Mod => 6,
-            Self::ResourcePack => 12,
-            Self::ShaderPack => 6552,
-            Self::Modpack => 4471,
-            Self::DataPack => 6945,
-            Self::Unknown => 999,
-        }
-    }
-
-    /// Modrinth's word for this content type, in its searches and page links.
-    pub fn modrinth_name(self) -> &'static str {
-        match self {
-            Self::Mod => "mod",
-            Self::ResourcePack => "resourcepack",
-            Self::ShaderPack => "shader",
-            Self::Modpack => "modpack",
-            Self::DataPack => "datapack",
-            Self::Unknown => "unknown",
-        }
-    }
-
-    /// Maps a CurseForge class identifier into a `ModType`.
-    pub fn from_curseforge_class(class_id: i64) -> Self {
-        match class_id {
-            6 => Self::Mod,
-            12 => Self::ResourcePack,
-            6552 => Self::ShaderPack,
-            4471 => Self::Modpack,
-            6945 => Self::DataPack,
-            _ => Self::Unknown,
-        }
-    }
-}
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
 /// record, or what the manifest says of an installed one.
@@ -788,28 +722,6 @@ mod tests {
     };
 
     #[test]
-    fn mod_type_reads_every_label_a_frontend_sends() {
-        for (label, expected) in [
-            ("\"Mod\"", ModType::Mod),
-            ("\"ResourcePack\"", ModType::ResourcePack),
-            ("\"ShaderPack\"", ModType::ShaderPack),
-            ("\"Shader\"", ModType::ShaderPack),
-            ("\"DataPack\"", ModType::DataPack),
-            ("\"Unknown\"", ModType::Unknown),
-        ] {
-            assert_eq!(
-                serde_json::from_str::<ModType>(label).unwrap(),
-                expected,
-                "{label}"
-            );
-        }
-        assert_eq!(
-            serde_json::to_string(&ModType::ShaderPack).unwrap(),
-            "\"ShaderPack\""
-        );
-    }
-
-    #[test]
     fn a_mods_file_goes_into_the_pack_and_its_entry_into_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
         seed_modpack(dir.path(), "alpha", Vec::new());
@@ -1101,53 +1013,6 @@ mod tests {
         assert_eq!(updated.mods.len(), 3);
         assert!(lithium_jar.is_file());
         assert!(jei_jar.is_file());
-    }
-
-    #[test]
-    fn mod_type_from_string_covers_aliases_and_fallback() {
-        let cases = [
-            ("mod", ModType::Mod),
-            ("Mod", ModType::Mod),
-            ("shader", ModType::ShaderPack),
-            ("shaderpack", ModType::ShaderPack),
-            ("ShaderPack", ModType::ShaderPack),
-            ("resourcepack", ModType::ResourcePack),
-            ("modpack", ModType::Modpack),
-            ("datapack", ModType::DataPack),
-            ("", ModType::Unknown),
-            ("plugin", ModType::Unknown),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(ModType::from(input.to_string()), expected, "{input:?}");
-        }
-    }
-
-    #[test]
-    fn mod_type_curseforge_class_ids_round_trip() {
-        let cases = [
-            (ModType::Mod, 6),
-            (ModType::ResourcePack, 12),
-            (ModType::ShaderPack, 6552),
-            (ModType::Modpack, 4471),
-            (ModType::DataPack, 6945),
-        ];
-        for (mod_type, class_id) in cases {
-            assert_eq!(mod_type.curseforge_id(), class_id as i32);
-            assert_eq!(ModType::from_curseforge_class(class_id), mod_type);
-        }
-        assert_eq!(ModType::Unknown.curseforge_id(), 999);
-        assert_eq!(ModType::from_curseforge_class(0), ModType::Unknown);
-        assert_eq!(ModType::from_curseforge_class(999), ModType::Unknown);
-    }
-
-    #[test]
-    fn modrinth_has_a_word_for_every_content_type() {
-        assert_eq!(ModType::Mod.modrinth_name(), "mod");
-        assert_eq!(ModType::ResourcePack.modrinth_name(), "resourcepack");
-        assert_eq!(ModType::ShaderPack.modrinth_name(), "shader");
-        assert_eq!(ModType::Modpack.modrinth_name(), "modpack");
-        assert_eq!(ModType::DataPack.modrinth_name(), "datapack");
-        assert_eq!(ModType::Unknown.modrinth_name(), "unknown");
     }
 
     fn mod_on_modrinth(id: &str) -> ProjectRef {

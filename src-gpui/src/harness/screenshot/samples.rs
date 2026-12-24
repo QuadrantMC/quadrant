@@ -3,10 +3,11 @@
 
 use quadrant_core::{
     account::{
-        id::{AccountInfo, Notification},
+        id::AccountInfo,
         quadrant_sync::{ModpackOwner, SyncedModpack},
     },
-    models::{Article, ModLoader},
+    models::{ModLoader, Notification},
+    rss::Article,
 };
 
 use crate::snackbar::SnackbarKind;
