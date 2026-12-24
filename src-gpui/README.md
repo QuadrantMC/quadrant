@@ -164,7 +164,7 @@ Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the rep
 ## Assets
 
 - `assets/fonts/Inter.ttf` is the desktop app's Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
-- `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them from a quadrant checkout with its dependencies installed.
+- `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them, once `bun install` ran in the repository.
 - `locales/en.json` is the desktop app's English strings, from `../src/locales/en.json`.
 - `packaging/icons` holds Quadrant's app icons.
 
