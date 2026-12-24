@@ -364,23 +364,24 @@ Operational notes:
 ### Shared types
 
 - `ModType`
-- `Mod`
+- `Project`
 - `MinecraftVersion`
 - `UniversalModFile`
 - `SearchQuery`, `SortBy`
-- `GetModArgs`
+- `UpdateCheck`
 - `IdentifiedMod`
 
 Type note:
 
 - `ModType` serializes as its variant name and also accepts `Shader` for `ShaderPack`, the label older frontends send
 - `InstalledMod::mod_type` also loads an empty or unknown word, as `Unknown`, because old manifests have them
+- `Project` is what a provider knows of a mod or pack, or what a manifest records of an installed one (`Project::from(&InstalledMod)`). What a page offers to do with it is the frontend's own state
 - `ModType::modrinth_name()` is the word Modrinth uses in its searches and links
 
 ### General operations
 
 - `get_versions()`
-- `check_mod_updates(mod_to_update, minecraft_version, mod_loader, installed, show_unupgradeable_mods)`
+- `check_update(installed, minecraft_version, mod_loader)` says whether the entry is up to date, has another file to install, or has one its author bars other apps from downloading
 - `install_mod(install_roots, settings, event_sink, ...)`
 - `install_remote_file(install_roots, event_sink, ...)`
 - `identify_modpack(mc_folder, modpack, curseforge_enabled, modrinth_enabled)`
@@ -398,9 +399,10 @@ Modrinth or CurseForge. `ModSource::provider()` gives the one to ask about an en
 - `available()`, `is_available()`, `label()`, `supports(loader)`
 - `search(query)`
 - `categories(mod_type)`
-- `project(args)`
+- `project(id)`
 - `owners(id)`
 - `dependencies(id)`
+- `latest_file(id, minecraft_version, mod_loader, mod_type, file_id)`
 - `mod_url(slug, mod_type)`
 - `user_url(username)`
 

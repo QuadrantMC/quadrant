@@ -7,8 +7,9 @@ use crate::{
 
 #[tauri::command]
 pub async fn get_mod_curseforge(args: GetModArgs) -> Result<Mod, tauri::Error> {
-    let found = Provider::CurseForge.project(args).await;
-    found.map_err(command_error)
+    let found = Provider::CurseForge.project(&args.id).await;
+    let project = found.map_err(command_error)?;
+    Ok(Mod::looked_up(project, args))
 }
 
 #[tauri::command]
@@ -20,5 +21,6 @@ pub async fn get_mod_owners_curseforge(id: String) -> Result<Vec<String>, tauri:
 #[tauri::command]
 pub async fn get_mod_deps_curseforge(id: String) -> Result<Vec<Mod>, tauri::Error> {
     let dependencies = Provider::CurseForge.dependencies(&id).await;
-    dependencies.map_err(command_error)
+    let dependencies = dependencies.map_err(command_error)?;
+    Ok(dependencies.into_iter().map(Mod::dependency).collect())
 }

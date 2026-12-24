@@ -14,8 +14,8 @@ use crate::{
 };
 
 use super::{
-    IdentifiedMod, Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, UniversalModFile,
-    UnknownJar, check_provider_id,
+    IdentifiedMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
+    UniversalModFile, UnknownJar, check_provider_id,
 };
 use crate::mc_mod::http::{Api, List};
 
@@ -46,7 +46,7 @@ struct Answer<T> {
 /// A project, the same in a search and by its id.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Project {
+struct Record {
     id: u64,
     name: String,
     slug: String,
@@ -98,38 +98,31 @@ impl Dependency {
     const REQUIRED: u8 = 3;
 }
 
-impl From<Project> for Mod {
-    fn from(project: Project) -> Self {
-        let mod_type = ModType::from_curseforge_class(project.class_id.unwrap_or_default());
-        let date_modified = project.date_modified.unwrap_or_default();
-        let page = project.links.and_then(|links| links.website_url);
+impl From<Record> for Project {
+    fn from(record: Record) -> Self {
+        let mod_type = ModType::from_curseforge_class(record.class_id.unwrap_or_default());
+        let date_modified = record.date_modified.unwrap_or_default();
+        let page = record.links.and_then(|links| links.website_url);
         Self {
-            id: project.id.to_string(),
-            name: project.name,
-            description: project.summary.unwrap_or_default(),
-            download_count: project.download_count.unwrap_or_default(),
+            id: record.id.to_string(),
+            name: record.name,
+            description: record.summary.unwrap_or_default(),
+            download_count: record.download_count.unwrap_or_default(),
             version: date_modified.clone(),
             date_modified,
             mod_type,
             source: ModSource::CurseForge,
-            url: page.unwrap_or_else(|| Provider::CurseForge.mod_url(&project.slug, mod_type)),
-            slug: project.slug,
-            thumbnail_urls: project
+            url: page.unwrap_or_else(|| Provider::CurseForge.mod_url(&record.slug, mod_type)),
+            slug: record.slug,
+            thumbnail_urls: record
                 .screenshots
                 .into_iter()
                 .flatten()
                 .filter_map(|screenshot| screenshot.thumbnail_url)
                 .collect(),
             license: "Unknown".to_string(),
-            mod_icon_url: project.logo.and_then(|logo| logo.url).unwrap_or_default(),
-            downloadable: project.allow_mod_distribution.unwrap_or(true),
-            show_previous_version: false,
-            new_version: None,
-            deleteable: false,
-            autoinstallable: false,
-            selectable: false,
-            select_url: None,
-            modpack: None,
+            mod_icon_url: record.logo.and_then(|logo| logo.url).unwrap_or_default(),
+            distributable: record.allow_mod_distribution.unwrap_or(true),
         }
     }
 }
@@ -192,13 +185,13 @@ fn fingerprint_cache_key(fingerprints: &[u32]) -> String {
     format!("{MINECRAFT_ID}:{fingerprints}")
 }
 
-async fn lookup(id: &str) -> Result<Project> {
+async fn lookup(id: &str) -> Result<Record> {
     let id = check_provider_id(id, true)?;
-    let answer: Answer<Project> = API.get(&format!("/v1/mods/{id}"), &[]).await?;
+    let answer: Answer<Record> = API.get(&format!("/v1/mods/{id}"), &[]).await?;
     Ok(answer.data)
 }
 
-pub(super) async fn project(id: &str) -> Result<Mod> {
+pub(super) async fn project(id: &str) -> Result<Project> {
     Ok(lookup(id).await?.into())
 }
 
@@ -211,7 +204,7 @@ pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
+pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
     // Every file names its own dependencies, so most come up once per file.
     let mut seen = HashSet::new();
     let ids: Vec<u64> = lookup(id)
@@ -225,13 +218,13 @@ pub(super) async fn dependencies(id: &str) -> Result<Vec<Mod>> {
         .filter(|id| seen.insert(*id))
         .collect();
 
-    let mut mods: Vec<Project> = projects(&ids).await?;
+    let mut records: Vec<Record> = projects(&ids).await?;
     // CurseForge answers in an order of its own.
-    mods.sort_by_key(|found| ids.iter().position(|id| *id == found.id));
-    Ok(mods.into_iter().map(Mod::from).collect())
+    records.sort_by_key(|record| ids.iter().position(|id| *id == record.id));
+    Ok(records.into_iter().map(Project::from).collect())
 }
 
-pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
+pub(super) async fn search(query: SearchQuery) -> Result<Vec<Project>> {
     let mod_type = query.mod_type;
     let (sort_field, sort_order) = match query.sort {
         SortBy::Downloads => ("6", "desc"), // TotalDownloads
@@ -272,13 +265,8 @@ pub(super) async fn search(query: SearchQuery) -> Result<Vec<Mod>> {
         params.push(("categoryIds", format!("[{}]", query.categories.join(","))));
     }
 
-    let found: Answer<List<Project>> = API.get("/v1/mods/search", &params).await?;
-    let mods = found.data.into_iter().map(|project| {
-        let mut found = Mod::from(project);
-        found.autoinstallable = query.installable && found.downloadable;
-        found
-    });
-    Ok(mods.collect())
+    let found: Answer<List<Record>> = API.get("/v1/mods/search", &params).await?;
+    Ok(found.data.into_iter().map(Project::from).collect())
 }
 
 /// Fetches the CurseForge category list for a content type and maps it into
@@ -483,7 +471,6 @@ mod tests {
             open_source: false,
             sort: SortBy::Relevance,
             offset: 0,
-            installable: false,
         }
     }
 
@@ -582,7 +569,6 @@ mod tests {
         });
 
         let mods = search(SearchQuery {
-            installable: true,
             ..search_for("odd")
         })
         .await
@@ -591,10 +577,10 @@ mod tests {
         assert_eq!(ids, ["6", "7"]);
         assert_eq!(mods[0].url, "https://curseforge.com/minecraft/mc-mods/bare");
         assert!(mods[0].thumbnail_urls.is_empty());
-        assert!(mods[0].downloadable && mods[0].autoinstallable);
+        assert!(mods[0].distributable);
         assert_eq!(mods[1].url, "https://example.invalid/barred");
         // Its author doesn't let other apps download it.
-        assert!(!mods[1].downloadable && !mods[1].autoinstallable);
+        assert!(!mods[1].distributable);
     }
 
     #[tokio::test]
@@ -676,7 +662,7 @@ mod tests {
         batch.assert_calls(1);
         let shown: Vec<_> = dependencies
             .iter()
-            .map(|each| (each.id.as_str(), each.downloadable))
+            .map(|each| (each.id.as_str(), each.distributable))
             .collect();
         assert_eq!(shown, [("8", false), ("7", true)]);
     }
@@ -1002,12 +988,6 @@ mod tests {
     async fn an_update_other_apps_may_not_download_is_not_offered() {
         let server = ProviderServer::start().await;
         server.mock(|when, then| {
-            when.method(GET).path("/v1/mods/79");
-            then.status(200).json_body(json!({ "data": {
-                "id": 79, "name": "Barred", "slug": "barred", "classId": 6
-            }}));
-        });
-        server.mock(|when, then| {
             when.method(GET).path("/v1/mods/79/files");
             then.status(200).json_body(json!({ "data": [{
                 "id": 3,
@@ -1020,19 +1000,16 @@ mod tests {
                 "downloadUrl": null
             }]}));
         });
-        let installed = project("79").await.unwrap();
-        let check = |show_unupgradeable_mods| {
-            crate::mc_mod::check_mod_updates(
-                installed.clone(),
-                "1.20.1".to_string(),
-                ModLoader::Forge,
-                None,
-                show_unupgradeable_mods,
-            )
-        };
+        let installed = InstalledMod::minimal(
+            "79".to_string(),
+            ModSource::CurseForge,
+            "https://edge.forgecdn.net/files/1/2/2.jar".to_string(),
+        );
 
-        assert!(check(false).await.unwrap().is_none());
-        assert!(check(true).await.unwrap().unwrap().new_version.is_none());
+        let found =
+            crate::mc_mod::check_update(&installed, "1.20.1".to_string(), ModLoader::Forge).await;
+
+        assert!(matches!(found, Ok(crate::mc_mod::UpdateCheck::Barred)));
     }
 
     #[tokio::test]

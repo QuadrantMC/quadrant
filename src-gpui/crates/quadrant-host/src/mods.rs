@@ -1,16 +1,15 @@
-//! What the host does with single mods: installing them, looking for updates and
-//! uploading those no provider has.
+//! What the host does with single mods: installing them and uploading those no
+//! provider has.
 
 use quadrant_core::{
     Result,
     account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
     mc_mod::{
-        IdentifiedMod, Mod, ModType, UniversalModFile, check_mod_updates, identify_modpack,
-        install_mod, install_remote_file,
+        IdentifiedMod, ModType, UniversalModFile, identify_modpack, install_mod,
+        install_remote_file,
     },
     models::{InstalledMod, ModLoader, ModSource},
     modpacks::{delete_mod, register_mod},
-    pack_dir::PackDir,
     settings,
 };
 
@@ -90,30 +89,6 @@ impl QuadrantHost {
         delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
         self.inner.pushes.push_change(&modpack_name).await;
         Ok(())
-    }
-
-    pub async fn check_mod_updates(
-        &self,
-        mod_to_update: Mod,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        modpack_name: String,
-    ) -> Result<Option<Mod>> {
-        let manifest = PackDir::open(&self.get_minecraft_folder()?, &modpack_name)?.manifest()?;
-        let installed = manifest
-            .iter()
-            .flat_map(|manifest| &manifest.mods)
-            .find(|mod_| mod_.id == mod_to_update.id);
-        let show_unupgradeable_mods = self.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
-
-        check_mod_updates(
-            mod_to_update,
-            minecraft_version,
-            mod_loader,
-            installed,
-            show_unupgradeable_mods,
-        )
-        .await
     }
 
     pub async fn identify_modpack(&self, modpack: String) -> Result<Vec<IdentifiedMod>> {

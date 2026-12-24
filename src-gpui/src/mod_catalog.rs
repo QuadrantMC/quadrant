@@ -7,14 +7,15 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use quadrant_core::{
-    mc_mod::{GetModArgs, Mod, Provider},
-    models::{ModLoader, ModSource},
+    mc_mod::{Project, Provider},
+    models::ModSource,
 };
 use quadrant_host::ErrorCode;
 
@@ -47,7 +48,7 @@ impl ModKey {
 /// Where the catalog stands on one mod it was asked about.
 enum Answer {
     Pending,
-    Found(Box<Mod>),
+    Found(Arc<Project>),
     /// The provider has no record of it.
     Missing,
     /// The provider couldn't be asked (offline, rate limited, refused, a
@@ -64,7 +65,7 @@ impl Answer {
 
 /// What one lookup came to.
 enum Reply {
-    Found(Box<Mod>),
+    Found(Arc<Project>),
     Missing,
     Unreachable,
 }
@@ -111,9 +112,9 @@ impl ModCatalog {
     }
 
     /// The provider's record of a mod, once it has answered.
-    pub fn get(&self, source: &ModSource, id: &str) -> Option<&Mod> {
+    pub fn get(&self, source: &ModSource, id: &str) -> Option<&Arc<Project>> {
         match self.known.get(&ModKey::new(source, id)?)? {
-            Answer::Found(found) => Some(found.as_ref()),
+            Answer::Found(found) => Some(found),
             Answer::Pending | Answer::Missing | Answer::Unreachable(_) => None,
         }
     }
@@ -199,9 +200,14 @@ impl ModCatalog {
     }
 }
 
+/// Asks `key`'s provider. The record keeps the id the mod was asked about by,
+/// which is a slug where a manifest names the mod by one.
 async fn fetch(key: ModKey) -> (ModKey, Reply) {
-    match provider_record(key.provider, key.id.clone()).await {
-        Ok(found) => (key, Reply::Found(Box::new(found))),
+    match key.provider.project(&key.id).await {
+        Ok(found) => {
+            let id = key.id.clone();
+            (key, Reply::Found(Arc::new(Project { id, ..found })))
+        }
         Err(error) => {
             log::debug!("no provider record for {}: {error:#}", key.id);
             let reply = if unreachable(error) {
@@ -212,23 +218,6 @@ async fn fetch(key: ModKey) -> (ModKey, Reply) {
             (key, reply)
         }
     }
-}
-
-/// What the mod's provider says about it, as the desktop app's `getMod`, with
-/// the flags `GetModArgs` sets left neutral; each view sets its own.
-pub async fn provider_record(provider: Provider, id: String) -> anyhow::Result<Mod> {
-    let args = GetModArgs {
-        id,
-        downloadable: false,
-        show_previous_version: false,
-        deletable: false,
-        version_target: String::new(),
-        mod_loader: ModLoader::Unknown,
-        modpack: String::new(),
-        selectable: false,
-        select_url: None,
-    };
-    provider.project(args).await
 }
 
 #[cfg(test)]

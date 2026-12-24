@@ -1,28 +1,29 @@
 use quadrant_core::{
+    error::ErrorCode,
     mc_mod::{SearchQuery, SortBy},
     models::ModLoader,
+    pack_dir::PackDir,
+    settings,
 };
+use quadrant_host::QuadrantHost;
 use serde::Deserialize;
+use tauri::Manager;
 
 use crate::command_error;
 
+pub use card::{GetModArgs, Mod};
 pub use quadrant_core::mc_mod::{
-    GetModArgs, IdentifiedMod, MinecraftVersion, Mod, ModType, SearchCategory, UniversalModFile,
+    IdentifiedMod, MinecraftVersion, ModType, SearchCategory, UniversalModFile,
 };
 pub use quadrant_core::models::{InstalledMod, ModSource};
 
+mod card;
 pub mod content;
 #[cfg(feature = "curseforge")]
 pub mod curseforge;
 pub mod modrinth;
 
 host_commands! {
-    check_mod_updates(
-        mod_to_update: Mod,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        modpack_name: String,
-    ) -> Option<Mod>;
     install_mod(
         id: String,
         minecraft_version: String,
@@ -41,6 +42,59 @@ host_commands! {
         id: String,
     ) -> ();
     identify_modpack(modpack: String) -> Vec<IdentifiedMod>;
+}
+
+#[tauri::command]
+pub async fn check_mod_updates(
+    mod_to_update: Mod,
+    minecraft_version: String,
+    mod_loader: ModLoader,
+    modpack_name: String,
+    app: tauri::AppHandle,
+) -> Result<Option<Mod>, tauri::Error> {
+    let host = app.state::<QuadrantHost>().inner().clone();
+    updated(
+        &host,
+        mod_to_update,
+        minecraft_version,
+        mod_loader,
+        modpack_name,
+    )
+    .await
+    .map_err(command_error)
+}
+
+async fn updated(
+    host: &QuadrantHost,
+    card: Mod,
+    minecraft_version: String,
+    mod_loader: ModLoader,
+    modpack_name: String,
+) -> quadrant_core::Result<Option<Mod>> {
+    let manifest = PackDir::open(&host.get_minecraft_folder()?, &modpack_name)?.manifest()?;
+    let installed = manifest
+        .iter()
+        .flat_map(|manifest| &manifest.mods)
+        .find(|entry| entry.id == card.project.id)
+        .map(|entry| entry.download_url.as_str());
+    let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
+    let project = &card.project;
+    let newest = match project.source.provider() {
+        Ok(provider) => {
+            provider
+                .latest_file(
+                    &project.id,
+                    minecraft_version,
+                    mod_loader,
+                    project.mod_type,
+                    None,
+                )
+                .await?
+        }
+        Err(ErrorCode::CurseforgeDisabled) => return Ok(None),
+        Err(_) => None,
+    };
+    Ok(card.updated(newest, installed, show_unupgradeable))
 }
 
 #[tauri::command]
@@ -112,17 +166,21 @@ impl From<GlobalSearchModsArgs> for SearchQuery {
                 _ => SortBy::Relevance,
             },
             offset: args.offset,
-            installable: args.filter_on,
         }
     }
 }
 
 #[tauri::command]
 pub async fn search_mods(args: GlobalSearchModsArgs) -> Result<Vec<Mod>, tauri::Error> {
-    match args.source.provider() {
-        Ok(provider) => provider.search(args.into()).await.map_err(command_error),
-        Err(_) => Ok(Vec::new()),
-    }
+    let Ok(provider) = args.source.provider() else {
+        return Ok(Vec::new());
+    };
+    let suits = args.filter_on;
+    let found = provider.search(args.into()).await.map_err(command_error)?;
+    Ok(found
+        .into_iter()
+        .map(|project| Mod::found(project, suits))
+        .collect())
 }
 
 #[tauri::command]
@@ -154,7 +212,6 @@ mod tests {
             "source": "ModSource.curseForge",
             "query": "jei",
             "modType": "Shader",
-            "filterOn": true,
             "gameVersion": "1.20.1",
             "modLoader": "NeoForge",
             "categories": ["423"],
@@ -167,7 +224,7 @@ mod tests {
         assert_eq!(full.minecraft_version.as_deref(), Some("1.20.1"));
         assert_eq!(full.mod_loader, Some(ModLoader::NeoForge));
         assert_eq!(full.categories, ["423"]);
-        assert!(full.open_source && full.installable);
+        assert!(full.open_source);
         assert_eq!((full.sort, full.offset), (SortBy::Updated, 50));
 
         for unset in ["", "any"] {

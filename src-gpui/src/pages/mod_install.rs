@@ -17,7 +17,7 @@ use gpui_component::{
 use quadrant_core::{
     content::ContentLocation,
     install_target::{InstallChoices, install_target},
-    mc_mod::{MinecraftVersion, Mod, ModType, get_versions},
+    mc_mod::{MinecraftVersion, ModType, Project, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
     settings::{self, Setting, Values},
 };
@@ -36,9 +36,10 @@ use crate::{
         install_location::{self, LocationPicker, initial_location, is_pack},
         mod_grid,
         mod_ui::{
-            self, CardPress, CardStatus, OnCardPress, mod_card, pack_label, source_label, type_key,
+            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, mod_card, pack_label,
+            source_label, type_key,
         },
-        search::logic::{installed_in, loader_options},
+        search::logic::loader_options,
     },
     prefs::Prefs,
     remote_images,
@@ -103,7 +104,7 @@ pub fn remember(cx: &App, used: LastUsed) {
 pub enum InstallViewEvent {
     Close,
     /// Open the install page of a dependency, from its card's bounds.
-    Open(Box<Mod>, Bounds<Pixels>),
+    Open(Arc<Project>, Bounds<Pixels>),
 }
 
 /// What the pickers offer beside the modpacks.
@@ -150,7 +151,7 @@ fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec
 /// What the providers say about a mod beside its own record.
 struct Details {
     owners: Vec<String>,
-    deps: Vec<Rc<Mod>>,
+    deps: Vec<ModCard>,
 }
 
 /// `list`'s answer, or nothing when it fails, so one failed request doesn't
@@ -166,7 +167,7 @@ type PickVersion = SelectState<SearchableVec<Choice<String>>>;
 type PickLoader = SelectState<SearchableVec<Choice<ModLoader>>>;
 
 pub struct ModInstallView {
-    item: Mod,
+    item: Arc<Project>,
     explicit_target: Option<String>,
     /// The file a link named. The page then installs it and doesn't ask for
     /// a version or loader, as `ModInstallPage`'s `fileId` does.
@@ -241,7 +242,7 @@ impl Hero {
 
 impl ModInstallView {
     pub fn new(
-        item: Mod,
+        item: Arc<Project>,
         explicit_target: Option<String>,
         opener_location: Option<String>,
         origin: Option<Bounds<Pixels>>,
@@ -320,7 +321,7 @@ impl ModInstallView {
         view
     }
 
-    pub fn item(&self) -> &Mod {
+    pub fn item(&self) -> &Project {
         &self.item
     }
 
@@ -549,9 +550,14 @@ impl ModInstallView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.details = Loadable::from_result(result.map(|(owners, deps)| Details {
-                    owners,
-                    deps: deps.into_iter().map(Rc::new).collect(),
+                this.details = Loadable::from_result(result.map(|(owners, deps)| {
+                    Details {
+                        owners,
+                        deps: deps
+                            .into_iter()
+                            .map(|dep| ModCard::new(dep, Offer::Install))
+                            .collect(),
+                    }
                 }));
                 this.entrance.restart();
                 cx.notify();
@@ -566,22 +572,22 @@ impl ModInstallView {
     }
 
     /// How a dependency's card is drawn.
-    fn dependency_status(&self, dep: &Mod, cx: &App) -> CardStatus {
+    fn dependency_status(&self, dep: &Project, cx: &App) -> CardStatus {
         let modpack = self.selected_modpack(cx);
         let modpack = modpack.as_deref();
         let into = modpack.map(|modpack| modpack.name.as_str());
         CardStatus {
-            installed: installed_in(dep, modpack).is_some(),
+            installed: modpack.is_some_and(|modpack| dep.installed_in(&modpack.mods).is_some()),
             running: self.installs.read(cx).running(&dep.id, into, cx),
             ..CardStatus::default()
         }
     }
 
-    /// The install the form describes, or `None` while it can't be made:
-    /// still loading, no version where one is picked, or a mod without a
-    /// modpack.
+    /// The install the form describes, or `None` while it can't be made: its
+    /// author bars other apps from it, the form is still loading, no version
+    /// where one is picked, or a mod without a modpack.
     fn request(&self, cx: &App) -> Option<InstallRequest> {
-        if !matches!(self.pickers, Loadable::Ready(())) {
+        if !self.item.distributable || !matches!(self.pickers, Loadable::Ready(())) {
             return None;
         }
         let version = self
@@ -617,6 +623,12 @@ impl ModInstallView {
                 .filter(|_| is_pack(self.item.mod_type)),
             file_id: self.file_id.clone(),
         })
+    }
+
+    /// Whether the pickers are filled.
+    #[cfg(test)]
+    pub fn offers(&self) -> bool {
+        matches!(self.pickers, Loadable::Ready(()))
     }
 
     /// Whether the install can be pressed.
@@ -780,9 +792,9 @@ impl ModInstallView {
         if deps.is_empty() {
             return None;
         }
-        let on_press: OnCardPress<Self> = Rc::new(|_, press, item, origin, _, cx| match press {
+        let on_press: OnCardPress<Self> = Rc::new(|_, press, card, origin, _, cx| match press {
             CardPress::Primary(_) | CardPress::Open => {
-                cx.emit(InstallViewEvent::Open(Box::new(item.clone()), origin))
+                cx.emit(InstallViewEvent::Open(card.project.clone(), origin))
             }
             CardPress::Delete | CardPress::Select => {}
         });
@@ -790,7 +802,7 @@ impl ModInstallView {
             .iter()
             .enumerate()
             .map(|(index, dep)| {
-                let status = self.dependency_status(dep, cx);
+                let status = self.dependency_status(&dep.project, cx);
                 motion::card_at(
                     mod_card(index, dep, status, None, on_press.clone(), cx),
                     self.card_frame,
@@ -836,7 +848,10 @@ impl ModInstallView {
         let is_mod = item.mod_type == ModType::Mod;
         let picks_targets = self.file_id.is_none();
         let selected = self.selected_modpack(cx);
-        let installed = installed_in(item, selected.as_deref());
+        let installed = selected
+            .as_deref()
+            .and_then(|modpack| item.installed_in(&modpack.mods))
+            .map(|entry| entry.source.clone());
         let reinstall = installed.is_some();
         let modpack_name = selected.map(|modpack| modpack.name.clone());
         let installing = self.installing(cx);
@@ -908,6 +923,9 @@ impl ModInstallView {
             .flex_col()
             .gap_3()
             .child(body)
+            .when(!item.distributable, |this| {
+                this.child(widgets::warning_note(t("thirdPartyDownloadDisabled")))
+            })
             .when_some(note, |this, note| this.child(widgets::warning_note(note)))
             .when(showing_progress, |this| {
                 this.child(
@@ -1135,7 +1153,7 @@ mod tests {
             let mut item = result("Sodium", ModSource::Online, 0, "");
             item.mod_type = mod_type;
             let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
-                ModInstallView::new(item, None, None, None, None, window, cx)
+                ModInstallView::new(item.into(), None, None, None, None, window, cx)
             });
             let offline = async { Err(anyhow::anyhow!("offline")) };
             let choices = runtime.block_on(Choices::read(&host, mod_type, offline));
@@ -1168,7 +1186,7 @@ mod tests {
         let iris = result("Iris", ModSource::Online, 0, "");
         let sodium = result("Sodium", ModSource::Online, 0, "");
         let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
-            ModInstallView::new(iris, None, None, None, None, window, cx)
+            ModInstallView::new(iris.into(), None, None, None, None, window, cx)
         });
         let host = cx.update(|_, cx| Backend::global(cx).host());
         let runtime = tokio::runtime::Runtime::new().unwrap();

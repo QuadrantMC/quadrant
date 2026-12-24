@@ -5,8 +5,8 @@ use chrono::DateTime;
 use serde::Serialize;
 
 use crate::{
-    mc_mod::{Mod, ModType, Provider, SearchCategory, SortBy},
-    models::{LocalModpack, ModLoader},
+    mc_mod::{Project, Provider, SearchCategory, SortBy},
+    models::ModLoader,
 };
 
 /// A category both providers may have under different ids, so one choice
@@ -165,21 +165,9 @@ pub fn plan_providers(
         .collect()
 }
 
-/// Whether what a search for `version` and `loader` finds goes straight into
-/// `target`. Only mods depend on the loader.
-pub fn fits(
-    target: &LocalModpack,
-    mod_type: ModType,
-    version: Option<&str>,
-    loader: Option<ModLoader>,
-) -> bool {
-    version == Some(target.version.as_str())
-        && (mod_type != ModType::Mod || loader == Some(target.mod_loader))
-}
-
 /// One list of results per provider, merged in `sort` order. Relevance keeps
 /// each provider's own ranking by interleaving the lists.
-pub fn order_results(lists: &[Vec<Mod>], sort: SortBy) -> Vec<Mod> {
+pub fn order_results(lists: &[Vec<Project>], sort: SortBy) -> Vec<Project> {
     if sort == SortBy::Relevance {
         let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
         return (0..longest)
@@ -187,7 +175,7 @@ pub fn order_results(lists: &[Vec<Mod>], sort: SortBy) -> Vec<Mod> {
             .cloned()
             .collect();
     }
-    let mut flat: Vec<Mod> = lists.iter().flatten().cloned().collect();
+    let mut flat: Vec<Project> = lists.iter().flatten().cloned().collect();
     match sort {
         SortBy::Name => {
             flat.sort_by_cached_key(|item| (item.name.to_lowercase(), item.name.clone()))
@@ -210,12 +198,12 @@ fn date_value(value: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ModSource;
+    use crate::{mc_mod::ModType, models::ModSource};
 
     const BOTH: [Provider; 2] = [Provider::CurseForge, Provider::Modrinth];
 
-    fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Mod {
-        Mod {
+    fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Project {
+        Project {
             name: name.into(),
             id: name.to_lowercase(),
             download_count: downloads,
@@ -229,14 +217,7 @@ mod tests {
             description: String::new(),
             license: String::new(),
             mod_icon_url: String::new(),
-            downloadable: true,
-            show_previous_version: false,
-            new_version: None,
-            deleteable: false,
-            autoinstallable: false,
-            selectable: false,
-            modpack: None,
-            select_url: None,
+            distributable: true,
         }
     }
 

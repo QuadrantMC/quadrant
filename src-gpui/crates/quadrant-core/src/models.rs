@@ -100,6 +100,7 @@ impl InstalledMod {
         self.is_mod(&other.id, &other.source, &other.slug)
     }
 
+    /// Whether this is the entry of the mod with these.
     pub(crate) fn is_mod(&self, id: &str, source: &ModSource, slug: &str) -> bool {
         let is = |a: &str, b: &str| {
             let a = a.trim();
@@ -131,8 +132,17 @@ impl InstalledMod {
         }
     }
 
-    /// The name a warning shows for this entry, which may never have been
-    /// enriched with one.
+    /// What the entry installs. One that was never enriched doesn't say, and
+    /// a modpack holds mods.
+    pub fn content_type(&self) -> ModType {
+        match self.mod_type {
+            ModType::Unknown => ModType::Mod,
+            mod_type => mod_type,
+        }
+    }
+
+    /// The name shown for this entry, which may never have been enriched with
+    /// one.
     pub fn display_name(&self) -> &str {
         if self.name.is_empty() {
             &self.id

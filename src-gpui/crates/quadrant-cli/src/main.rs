@@ -137,6 +137,25 @@ impl Ctx {
     }
 }
 
+#[cfg(test)]
+impl Ctx {
+    /// A build without credentials and with no provider to ask, so no test
+    /// reaches an account or a site.
+    pub fn in_dir(dir: &std::path::Path) -> Self {
+        let mut options = QuadrantHostOptions::new(dir.join("data"), "", "", "");
+        options.mc_folder = Some(dir.join("mc"));
+        let host = QuadrantHost::new(options).unwrap();
+        for provider in ["modrinth", "curseforge"] {
+            host.set_config_value(provider, false.into()).unwrap();
+        }
+        let out = Output {
+            json: false,
+            quiet: true,
+        };
+        Self { host, out }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     quiet_backend_logs(cli.global.verbose);

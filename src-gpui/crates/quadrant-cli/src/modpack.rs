@@ -6,9 +6,10 @@ use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
     links::{parse_share_code, share_link},
-    mc_mod::{GetModArgs, Mod, get_versions},
+    mc_mod::{Project, UniversalModFile, UpdateCheck, check_update, get_versions},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     modpacks::{Replaced, clean_name, listing_order, review_incoming_mods},
+    settings,
 };
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
@@ -157,7 +158,9 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                     describe_modpack(modpack, &installed_rows(&modpack.mods))
                 });
             }
-            let (mut mods, _) = lookup_mods(ctx, &modpack).await;
+            let lookups = join_all(modpack.mods.iter().map(project_of)).await;
+            let (found, _) = answered(ctx, &modpack, "look up", lookups);
+            let mut mods: Vec<Project> = found.into_iter().map(|(_, project)| project).collect();
             mods.sort_by_key(|mod_| std::cmp::Reverse(mod_.download_count));
             let shown = ModpackWithMods { modpack, mods };
             Report::new(&shown, |shown| {
@@ -288,7 +291,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
 #[serde(rename_all = "camelCase")]
 struct ModpackWithMods {
     modpack: LocalModpack,
-    mods: Vec<Mod>,
+    mods: Vec<Project>,
 }
 
 #[derive(Serialize)]
@@ -341,90 +344,106 @@ fn explain_apply(ctx: &Ctx, result: Result<()>) -> Result<()> {
     result
 }
 
-/// A mod looked up as an entry of a modpack, as `ModpackView` does.
-pub fn modpack_entry(id: &str, modpack: &LocalModpack) -> GetModArgs {
-    GetModArgs {
-        id: id.to_string(),
-        downloadable: false,
-        show_previous_version: false,
-        deletable: true,
-        version_target: String::new(),
-        mod_loader: modpack.mod_loader,
-        modpack: modpack.name.clone(),
-        selectable: false,
-        select_url: None,
+/// An entry of a modpack as its provider knows it, under the id the modpack has
+/// it by. Nobody knows more about a link or an upload than the entry itself.
+pub async fn project_of(entry: &InstalledMod) -> Result<Project> {
+    if entry.source.site().is_none() {
+        return Ok(entry.into());
     }
+    let project = entry.source.provider()?.project(&entry.id).await?;
+    Ok(Project {
+        id: entry.id.clone(),
+        ..project
+    })
 }
 
-/// Looks every mod of the modpack up on its provider, dropping the ones that
-/// can't be found, as `ModpackView` does, but naming them on stderr. Returns
-/// the mods found and the ones that weren't.
-async fn lookup_mods(ctx: &Ctx, modpack: &LocalModpack) -> (Vec<Mod>, Vec<String>) {
-    let lookups = modpack.mods.iter().map(async |mod_| {
-        let provider = mod_.source.provider()?;
-        provider.project(modpack_entry(&mod_.id, modpack)).await
-    });
-    let mut mods = Vec::new();
+/// What was learned about each mod of the modpack, in its order. Names the mods
+/// whose lookup failed on stderr, and returns their labels too.
+fn answered<'a, T>(
+    ctx: &Ctx,
+    modpack: &'a LocalModpack,
+    couldnt: &str,
+    answers: Vec<Result<T>>,
+) -> (Vec<(&'a InstalledMod, T)>, Vec<String>) {
+    let mut found = Vec::new();
     let mut failed = Vec::new();
-    for (installed, result) in modpack.mods.iter().zip(join_all(lookups).await) {
-        match result {
-            Ok(mod_) => mods.push(mod_),
+    for (entry, answer) in modpack.mods.iter().zip(answers) {
+        match answer {
+            Ok(answer) => found.push((entry, answer)),
             Err(error) => {
-                let label = format!("{} ({})", installed.name, installed.id);
+                let label = format!("{} ({})", entry.name, entry.id);
                 ctx.out.warn(format!(
-                    "Couldn't look up {label}: {}",
+                    "Couldn't {couldnt} {label}: {}",
                     crate::i18n::describe(error)
                 ));
                 failed.push(label);
             }
         }
     }
-    (mods, failed)
+    (found, failed)
+}
+
+/// A mod and the file it can be updated to.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Update {
+    #[serde(flatten)]
+    pub project: Project,
+    pub new_version: Option<UniversalModFile>,
 }
 
 async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
     let host = &ctx.host;
     let modpack = find_modpack(host, name).await?;
-    let (mods, mut failed) = lookup_mods(ctx, &modpack).await;
-    let labels: Vec<String> = mods
-        .iter()
-        .map(|mod_| format!("{} ({})", mod_.name, mod_.id))
-        .collect();
-    let checks = mods.into_iter().map(|mod_| {
-        host.check_mod_updates(
-            mod_,
-            modpack.version.clone(),
-            modpack.mod_loader,
-            modpack.name.clone(),
-        )
-    });
-    let mut updates = Vec::new();
-    for (label, result) in labels.into_iter().zip(join_all(checks).await) {
-        match result {
-            Ok(Some(update)) => updates.push(update),
-            Ok(None) => {}
-            Err(error) => {
-                ctx.out.warn(format!(
-                    "Couldn't check {label} for updates: {}",
-                    crate::i18n::describe(error)
-                ));
-                failed.push(label);
+    let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
+    let checks = modpack.mods.iter().map(async |entry| {
+        let check = match entry.source.site() {
+            Some(_) => {
+                Some(check_update(entry, modpack.version.clone(), modpack.mod_loader).await?)
             }
-        }
+            None => None,
+        };
+        Ok((project_of(entry).await?, check))
+    });
+    let (checked, failed) = answered(ctx, &modpack, "check for updates", join_all(checks).await);
+
+    let mut updates = Vec::new();
+    let mut rows = Vec::new();
+    for (entry, (project, check)) in checked {
+        let (new_version, says) = match check {
+            Some(UpdateCheck::Available(file)) => {
+                let says = if apply {
+                    format!("updated to {}", file.file_name)
+                } else {
+                    format!("-> {}", file.file_name)
+                };
+                (Some(file), says)
+            }
+            Some(_) if !show_unupgradeable => continue,
+            Some(UpdateCheck::UpToDate) => (None, "up to date".to_string()),
+            Some(UpdateCheck::Barred) => (None, "its author bars other apps".to_string()),
+            None if entry.source == ModSource::Quadrant => (None, "an uploaded file".to_string()),
+            None => (None, "a link".to_string()),
+        };
+        rows.push([project.name.clone(), file_name(&entry.download_url), says]);
+        updates.push(Update {
+            project,
+            new_version,
+        });
     }
 
     if apply {
         let _progress = ctx.out.track_progress(host);
         for update in &updates {
-            let (true, Some(file)) = (update.downloadable, update.new_version.clone()) else {
+            let Some(file) = update.new_version.clone() else {
                 continue;
             };
             host.install_remote_file(
                 file,
-                update.mod_type,
+                update.project.mod_type,
                 Some(modpack.name.clone()),
-                update.source.clone(),
-                update.id.clone(),
+                update.project.source.clone(),
+                update.project.id.clone(),
             )
             .await?;
         }
@@ -438,22 +457,7 @@ async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
         )
     });
     let some_failed = failure.is_some();
-    Ok(Report::new(&updates, |updates| {
-        let rows: Vec<[String; 3]> = updates
-            .iter()
-            .map(|update| {
-                let new_file = match (&update.new_version, update.downloadable) {
-                    (Some(file), true) if apply => format!("updated to {}", file.file_name),
-                    (Some(file), true) => format!("-> {}", file.file_name),
-                    _ => "up to date".to_string(),
-                };
-                [
-                    update.name.clone(),
-                    installed_file(&modpack, &update.id),
-                    new_file,
-                ]
-            })
-            .collect();
+    Ok(Report::new(&updates, |_| {
         if !rows.is_empty() {
             table(&rows)
         } else if some_failed {
@@ -467,7 +471,7 @@ async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
 
 async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
     let host = &ctx.host;
-    let modpack = find_modpack(host, name).await?;
+    find_modpack(host, name).await?;
     let mut by_file: BTreeMap<String, Vec<InstalledMod>> = BTreeMap::new();
     for identified in host.identify_modpack(name.to_string()).await? {
         by_file
@@ -478,15 +482,9 @@ async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {
 
     let mut files = Vec::new();
     for (file_name, installed) in by_file {
-        let lookups = installed.iter().map(async |candidate| {
-            let provider = candidate.source.provider()?;
-            provider
-                .project(modpack_entry(&candidate.id, &modpack))
-                .await
-        });
         let candidates = installed
             .iter()
-            .zip(join_all(lookups).await)
+            .zip(join_all(installed.iter().map(project_of)).await)
             .map(|(candidate, details)| Candidate {
                 id: candidate.id.clone(),
                 source: candidate.source.clone(),
@@ -729,6 +727,64 @@ pub fn valid_name(name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Neither can be looked up anywhere, which is no failure.
+    #[tokio::test]
+    async fn links_and_uploads_are_listed_as_what_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let host = &ctx.host;
+        host.create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        for (name, source) in [("Link", ModSource::Online), ("Mine", ModSource::Quadrant)] {
+            let entry = InstalledMod {
+                name: name.to_string(),
+                ..InstalledMod::minimal(
+                    name.to_lowercase(),
+                    source,
+                    format!("https://files.example.com/{name}.jar"),
+                )
+            };
+            host.register_mod(entry, "Pack".to_string()).await.unwrap();
+        }
+        let text = |report: Report| {
+            let text = report.rendered(false).unwrap().unwrap();
+            ctx.out.print(report).unwrap();
+            text
+        };
+
+        let updates = updates(&ctx, "Pack", true).await.unwrap();
+        assert_eq!(
+            text(updates),
+            "Link  Link.jar  a link\nMine  Mine.jar  an uploaded file"
+        );
+        let show = ModpackCommand::Show {
+            name: "Pack".to_string(),
+            no_details: false,
+        };
+        assert_eq!(
+            text(run(show, &ctx).await.unwrap()),
+            "Pack  1.21.1  Fabric\n2 mods\n\n\
+             Link  link  online    Link.jar\nMine  mine  quadrant  Mine.jar"
+        );
+    }
+
+    #[test]
+    fn an_update_is_the_project_and_its_new_file() {
+        let link = InstalledMod::minimal(
+            "sodium".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/sodium.jar".to_string(),
+        );
+        let update = serde_json::to_value(Update {
+            project: Project::from(&link),
+            new_version: None,
+        })
+        .unwrap();
+        assert_eq!(update["id"], "sodium");
+        assert_eq!(update["newVersion"], serde_json::Value::Null);
+    }
 
     #[test]
     fn installs_name_the_files_quadrant_cant_verify() {

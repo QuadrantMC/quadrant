@@ -5,7 +5,7 @@
 //! card shows what the manifest records until Modrinth or CurseForge answers
 //! for it through the [`ModCatalog`].
 
-use std::{rc::Rc, sync::Arc};
+use std::{cmp::Reverse, rc::Rc, sync::Arc};
 
 use chrono::Local;
 use futures::{StreamExt as _, stream};
@@ -26,8 +26,9 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::id::AccountInfo,
-    mc_mod::{GetModArgs, Mod, ModType},
+    mc_mod::{Project, UpdateCheck, check_update},
     models::{InstalledMod, LocalModpack, ModSource},
+    settings,
 };
 use quadrant_host::QuadrantHost;
 
@@ -43,7 +44,7 @@ use crate::{
     ops::InFlight,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
-        mod_ui::{CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, waiting},
+        mod_ui::{CardPress, CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card, waiting},
         mod_uploads::UnknownModUploads,
     },
     prefs::Prefs,
@@ -70,47 +71,7 @@ enum Mode {
 #[derive(Clone, Debug)]
 pub struct Unknown {
     pub file_name: String,
-    pub proposals: Vec<Mod>,
-}
-
-/// An installed mod as a card, from what its manifest entry records: what
-/// the card shows until its provider answers.
-pub fn installed_card(installed: &InstalledMod, modpack: &str) -> Mod {
-    let mod_type = match installed.mod_type {
-        ModType::Unknown => ModType::Mod,
-        mod_type => mod_type,
-    };
-    let url = match installed.source.site() {
-        Some(site) if !installed.slug.is_empty() => site.mod_url(&installed.slug, mod_type),
-        _ => String::new(),
-    };
-    Mod {
-        name: if installed.name.is_empty() {
-            installed.id.clone()
-        } else {
-            installed.name.clone()
-        },
-        id: installed.id.clone(),
-        download_count: installed.download_count,
-        version: installed.version.clone(),
-        date_modified: String::new(),
-        mod_type,
-        source: installed.source.clone(),
-        slug: installed.slug.clone(),
-        thumbnail_urls: installed.thumbnail_urls.clone(),
-        url,
-        description: installed.description.clone(),
-        license: installed.license.clone(),
-        mod_icon_url: installed.mod_icon_url.clone(),
-        downloadable: false,
-        show_previous_version: false,
-        new_version: None,
-        deleteable: true,
-        autoinstallable: false,
-        selectable: false,
-        modpack: Some(modpack.to_string()),
-        select_url: None,
-    }
+    pub proposals: Vec<ModCard>,
 }
 
 /// Whether the header offers to upload `modpack`'s unknown jars: to an
@@ -142,14 +103,15 @@ pub fn tokenize_mod_query(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
 }
 
-/// Whether every search token matches at least one searchable field of `item`
+/// Whether every search token matches at least one searchable field of `card`
 /// (name, slug, description, or id). Deliberately skips `source` so queries
 /// like "mod" or "forge" don't match every Modrinth or CurseForge mod.
 /// An uploaded mod's id is its file's hash, which no one searches for.
-pub fn matches_mod_search(item: &Mod, tokens: &[String]) -> bool {
+fn matches_mod_search(card: &ModCard, tokens: &[String]) -> bool {
     if tokens.is_empty() {
         return true;
     }
+    let item = &card.project;
     let id = if item.source == ModSource::Quadrant {
         String::new()
     } else {
@@ -183,7 +145,7 @@ pub fn matches_unknown_search(unknown: &Unknown, tokens: &[String]) -> bool {
 }
 
 /// The indices into `cards` matching `query`, in their original order.
-pub fn filtered_indices(cards: &[Rc<Mod>], query: &str) -> Vec<usize> {
+pub fn filtered_indices(cards: &[ModCard], query: &str) -> Vec<usize> {
     let tokens = tokenize_mod_query(query);
     if tokens.is_empty() {
         return (0..cards.len()).collect();
@@ -314,42 +276,38 @@ pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &Ap
         .into_any_element()
 }
 
+/// A mod as its manifest entry records it, which the card shows until its
+/// provider answers.
+pub fn installed_card(installed: &InstalledMod, offer: Offer) -> ModCard {
+    ModCard::new(Project::from(installed), offer)
+}
+
 /// The modpack's mods as cards, most downloaded first.
-pub fn installed_cards(modpack: &LocalModpack) -> Vec<Mod> {
-    let mut cards: Vec<Mod> = modpack
+pub fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
+    let mut cards: Vec<ModCard> = modpack
         .mods
         .iter()
-        .map(|installed| installed_card(installed, &modpack.name))
+        .map(|installed| installed_card(installed, Offer::Delete))
         .collect();
-    cards.sort_by_key(|card| std::cmp::Reverse(card.download_count));
+    cards.sort_by_key(|card| Reverse(card.project.download_count));
     cards
 }
 
-/// `card` with its provider's record, when there is one: the provider's
-/// title, icon, downloads and description, and the card's own actions.
-pub fn with_record(card: &Mod, record: Option<&Mod>) -> Mod {
-    match record {
-        Some(record) => Mod {
-            id: card.id.clone(),
-            downloadable: card.downloadable,
-            show_previous_version: card.show_previous_version,
-            new_version: card.new_version.clone(),
-            deleteable: card.deleteable,
-            autoinstallable: card.autoinstallable,
-            selectable: card.selectable,
-            modpack: card.modpack.clone(),
-            select_url: card.select_url.clone(),
-            ..record.clone()
-        },
-        None => card.clone(),
+/// `card` with its provider's record, when `catalog` has one.
+pub fn with_record(card: &ModCard, catalog: &ModCatalog) -> ModCard {
+    let project = &card.project;
+    let record = catalog.get(&project.source, &project.id);
+    ModCard {
+        project: record.unwrap_or(project).clone(),
+        offer: card.offer.clone(),
     }
 }
 
 /// The keys the catalog knows `cards` by.
-pub fn catalog_keys(cards: &[Mod]) -> Vec<ModKey> {
+pub fn catalog_keys(cards: &[ModCard]) -> Vec<ModKey> {
     cards
         .iter()
-        .filter_map(|card| ModKey::new(&card.source, &card.id))
+        .filter_map(|card| ModKey::new(&card.project.source, &card.project.id))
         .collect()
 }
 
@@ -415,71 +373,73 @@ pub fn header_row(
         )
 }
 
-/// Asks about [`CONCURRENCY`] mods at a time, in the cards' order.
+/// The updates of `modpack`, and the mods it can't have one for if the user
+/// wants those listed. Asks about [`CONCURRENCY`] mods at a time.
 async fn check_updates(
     host: QuadrantHost,
     modpack: Arc<LocalModpack>,
-    cards: Vec<Mod>,
-) -> anyhow::Result<Vec<Mod>> {
-    let checks: Vec<_> = stream::iter(cards)
-        .map(|card| {
-            host.check_mod_updates(
-                card,
-                modpack.version.clone(),
-                modpack.mod_loader,
-                modpack.name.clone(),
-            )
-        })
+) -> anyhow::Result<Vec<ModCard>> {
+    let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
+    // An uploaded file has no newer versions to look for.
+    let mut entries = modpack.mods.clone();
+    entries.retain(|entry| entry.source != ModSource::Quadrant);
+    let checks: Vec<_> = stream::iter(entries)
+        .map(|entry| check_entry(entry, &modpack, show_unupgradeable))
         .buffered(CONCURRENCY)
         .collect()
         .await;
-    let mut updates = Vec::new();
+    let mut listed = Vec::new();
     for check in checks {
         match check {
-            Ok(Some(update)) => updates.push(update),
-            Ok(None) => {}
+            Ok(card) => listed.extend(card),
             Err(error) => log::warn!("update check failed: {error:#}"),
         }
     }
-    updates.sort_by_key(|update| std::cmp::Reverse(update.download_count));
-    Ok(updates)
+    Ok(listed)
+}
+
+/// The card of an entry of `modpack` in its update list, if it gets one.
+async fn check_entry(
+    entry: InstalledMod,
+    modpack: &LocalModpack,
+    show_unupgradeable: bool,
+) -> anyhow::Result<Option<ModCard>> {
+    let offer = if entry.source.site().is_none() {
+        // Only the user can look whether a link has a newer file.
+        Offer::Nothing
+    } else {
+        match check_update(&entry, modpack.version.clone(), modpack.mod_loader).await? {
+            UpdateCheck::Available(file) => Offer::Update(file),
+            UpdateCheck::UpToDate | UpdateCheck::Barred if show_unupgradeable => Offer::Nothing,
+            UpdateCheck::UpToDate | UpdateCheck::Barred => return Ok(None),
+        }
+    };
+    Ok(Some(installed_card(&entry, offer)))
 }
 
 /// Looks each found file up, [`CONCURRENCY`] at a time, and groups the
 /// proposals by file in the order they were found.
-async fn identify(host: QuadrantHost, modpack: Arc<LocalModpack>) -> anyhow::Result<Vec<Unknown>> {
-    let found = host.identify_modpack(modpack.name.clone()).await?;
+async fn identify(host: QuadrantHost, modpack: String) -> anyhow::Result<Vec<Unknown>> {
+    let found = host.identify_modpack(modpack).await?;
     let lookups: Vec<_> = stream::iter(found)
-        .map(|found| {
-            let modpack = &modpack;
-            async move {
-                let installed = &found.installed_mod;
-                let args = GetModArgs {
-                    id: installed.id.clone(),
-                    downloadable: false,
-                    show_previous_version: false,
-                    deletable: false,
-                    version_target: String::new(),
-                    mod_loader: modpack.mod_loader,
-                    modpack: modpack.name.clone(),
-                    selectable: true,
-                    select_url: Some(installed.download_url.clone()),
-                };
-                let proposal = match installed.source.provider() {
-                    Ok(provider) => provider.project(args).await.ok(),
-                    Err(_) => None,
-                };
-                (found.file_name, proposal)
-            }
+        .map(async |found| {
+            let installed = found.installed_mod;
+            let project = installed
+                .source
+                .provider()
+                .ok()?
+                .project(&installed.id)
+                .await;
+            let select = Offer::Select {
+                download_url: installed.download_url,
+            };
+            Some((found.file_name, ModCard::new(project.ok()?, select)))
         })
         .buffered(CONCURRENCY)
         .collect()
         .await;
     let mut unknowns: Vec<Unknown> = Vec::new();
-    for (file_name, proposal) in lookups {
-        let Some(proposal) = proposal else {
-            continue;
-        };
+    for (file_name, proposal) in lookups.into_iter().flatten() {
         match unknowns
             .iter_mut()
             .find(|unknown| unknown.file_name == file_name)
@@ -502,12 +462,12 @@ pub struct ModpackView {
     /// Shows a way back, for a Details view.
     back: bool,
     /// The manifest's mods as cards, most downloaded first.
-    cards: Vec<Mod>,
+    cards: Vec<ModCard>,
     /// The manifest changed since `cards` were made. The next frame makes
     /// them again, so a view that isn't shown costs nothing.
     cards_stale: bool,
     mode: Mode,
-    updates: Loadable<Vec<Mod>>,
+    updates: Loadable<Vec<ModCard>>,
     unknowns: Loadable<Vec<Unknown>>,
     installs: Entity<Installs>,
     /// Updates installed since they were found, whose cards go away.
@@ -523,7 +483,7 @@ pub struct ModpackView {
     shown: Vec<usize>,
     /// The mode's cards as their providers know them, made again once the
     /// catalog or the cards change rather than for every card drawn.
-    merged: Option<(Mode, Vec<Rc<Mod>>)>,
+    merged: Option<(Mode, Vec<ModCard>)>,
     /// The cards' `Mod.tsx` entrance, and where it puts them this frame.
     entrance: CardEntrance,
     card_frame: Option<(Pixels, f32)>,
@@ -695,19 +655,17 @@ impl ModpackView {
         self.mode = Mode::Updates;
         self.updates = Loadable::Loading;
         self.finished.clear();
-        let catalog = self.catalog.read(cx);
-        // An uploaded file has no newer versions to look for.
-        let cards: Vec<Mod> = self
-            .cards
-            .iter()
-            .filter(|card| card.source != ModSource::Quadrant)
-            .map(|card| with_record(card, catalog.get(&card.source, &card.id)))
-            .collect();
         let modpack = self.modpack.clone();
-        let task = Backend::global(cx).run(cx, move |host| check_updates(host, modpack, cards));
+        let task = Backend::global(cx).run(cx, move |host| check_updates(host, modpack));
         self.checking = cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let mut result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok(updates) = &mut result {
+                    let catalog = this.catalog.read(cx);
+                    updates.sort_by_key(|card| {
+                        Reverse(with_record(card, catalog).project.download_count)
+                    });
+                }
                 if matches!(&result, Ok(updates) if updates.is_empty()) {
                     this.mode = Mode::Mods;
                     snackbar::show(cx, SnackbarKind::Neutral, t("allModsUpToDate"));
@@ -729,7 +687,7 @@ impl ModpackView {
         }
         self.mode = Mode::Identify;
         self.unknowns = Loadable::Loading;
-        let modpack = self.modpack.clone();
+        let modpack = self.modpack.name.clone();
         let task = Backend::global(cx).run(cx, move |host| identify(host, modpack));
         self.checking = cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -787,7 +745,10 @@ impl ModpackView {
             ModOp::Register { modpack, id, .. } if *modpack == self.modpack.name => {
                 if let Loadable::Ready(unknowns) = &mut self.unknowns {
                     unknowns.retain(|unknown| {
-                        !unknown.proposals.iter().any(|proposal| &proposal.id == id)
+                        !unknown
+                            .proposals
+                            .iter()
+                            .any(|proposal| &proposal.project.id == id)
                     });
                     if unknowns.is_empty() && self.mode == Mode::Identify {
                         self.mode = Mode::Mods;
@@ -798,41 +759,38 @@ impl ModpackView {
         }
     }
 
-    fn press(&mut self, press: CardPress, item: &Mod, cx: &mut Context<Self>) {
+    fn press(&mut self, press: CardPress, card: &ModCard, cx: &mut Context<Self>) {
         let modpack = self.modpack.name.clone();
-        let op = match press {
-            CardPress::Delete => Some(ModOp::Delete {
+        let project = &card.project;
+        let id = project.id.clone();
+        let source = project.source.clone();
+        let op = match (press, card.offer.clone()) {
+            (CardPress::Delete, _) => ModOp::Delete { modpack, id },
+            (CardPress::Primary(_), Offer::Update(file)) => ModOp::Update {
                 modpack,
-                id: item.id.clone(),
-            }),
-            CardPress::Primary(Primary::Update) => ModOp::update(&modpack, item),
-            CardPress::Select => Some(ModOp::Register {
+                id,
+                source,
+                mod_type: project.mod_type,
+                file,
+            },
+            (CardPress::Select, Offer::Select { download_url }) => ModOp::Register {
                 modpack,
-                id: item.id.clone(),
-                source: item.source.clone(),
-                download_url: item.select_url.clone().unwrap_or_default(),
-            }),
-            CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => None,
+                id,
+                source,
+                download_url,
+            },
+            _ => return,
         };
-        if let Some(op) = op {
-            InFlight::start(op, cx);
-        }
+        InFlight::start(op, cx);
     }
 
     /// The cards of the current mode the grid lays out.
-    fn grid_cards(&self) -> Option<&[Mod]> {
+    fn grid_cards(&self) -> Option<&[ModCard]> {
         match (self.mode, &self.updates) {
             (Mode::Mods, _) if !self.cards.is_empty() => Some(&self.cards),
             (Mode::Updates, Loadable::Ready(updates)) => Some(updates),
             _ => None,
         }
-    }
-
-    /// `item` as its provider knows it, and how its card is drawn.
-    fn shown(&self, item: &Mod, cx: &App) -> (Rc<Mod>, CardStatus) {
-        let item = with_record(item, self.catalog.read(cx).get(&item.source, &item.id));
-        let status = self.status(&item.id, cx);
-        (Rc::new(item), status)
     }
 
     pub fn status(&self, id: &str, cx: &App) -> CardStatus {
@@ -857,7 +815,7 @@ impl ModpackView {
             .grid_cards()
             .unwrap_or_default()
             .iter()
-            .map(|card| Rc::new(with_record(card, catalog.get(&card.source, &card.id))))
+            .map(|card| with_record(card, catalog))
             .collect();
         self.merged = Some((self.mode, merged));
     }
@@ -865,14 +823,15 @@ impl ModpackView {
     fn card(
         &self,
         index: usize,
-        (item, status): &(Rc<Mod>, CardStatus),
+        card: &ModCard,
         slot: Option<CardSlot>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on_press: OnCardPress<Self> =
-            Rc::new(|this, press, item, _, _, cx| this.press(press, item, cx));
+            Rc::new(|this, press, card, _, _, cx| this.press(press, card, cx));
+        let status = self.status(&card.project.id, cx);
         motion::card_at(
-            mod_card(index, item, *status, slot, on_press, cx),
+            mod_card(index, card, status, slot, on_press, cx),
             self.card_frame,
         )
         .into_any_element()
@@ -880,9 +839,10 @@ impl ModpackView {
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = match (self.mode, &self.updates) {
-            (Mode::Updates, Loadable::Ready(updates)) => {
-                updates.iter().filter(|update| update.downloadable).count()
-            }
+            (Mode::Updates, Loadable::Ready(updates)) => updates
+                .iter()
+                .filter(|card| matches!(card.offer, Offer::Update(_)))
+                .count(),
             _ => self.modpack.mods.len(),
         };
         let readable = changeable(&self.modpack);
@@ -1038,9 +998,7 @@ impl ModpackView {
                                 .proposals
                                 .iter()
                                 .enumerate()
-                                .map(|(index, item)| {
-                                    self.card(offset + index, &self.shown(item, cx), None, cx)
-                                })
+                                .map(|(index, card)| self.card(offset + index, card, None, cx))
                                 .collect();
                             offset += unknown.proposals.len();
                             v_flex()
@@ -1104,14 +1062,15 @@ impl ModpackView {
                     rems(1.)
                 };
                 let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
-                let shown: Vec<(Rc<Mod>, CardStatus)> = self.shown[cards.clone()]
+                let shown: Vec<ModCard> = self.shown[cards.clone()]
                     .iter()
-                    .filter_map(|&card| merged.get(card))
-                    .map(|card| (card.clone(), self.status(&card.id, cx)))
+                    .filter_map(|&card| merged.get(card).cloned())
                     .collect();
                 let key = self.row_heights.key(
                     shape.rows.columns,
-                    shown.iter().map(|(item, status)| card_key(item, *status)),
+                    shown
+                        .iter()
+                        .map(|card| card_key(card, self.status(&card.project.id, cx))),
                     u64::from(self.mode == Mode::Updates),
                 );
                 let elements: Vec<AnyElement> = shown
@@ -1146,12 +1105,12 @@ impl ModpackView {
 
 /// The indices of the merged cards to draw: skipping updates already installed
 /// and mods that don't match `query`.
-fn shown_cards(cards: &[Rc<Mod>], mode: Mode, finished: &[String], query: &str) -> Vec<usize> {
+fn shown_cards(cards: &[ModCard], mode: Mode, finished: &[String], query: &str) -> Vec<usize> {
     let tokens = tokenize_mod_query(query);
     cards
         .iter()
         .enumerate()
-        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.id))
+        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.project.id))
         .filter(|(_, card)| matches_mod_search(card, &tokens))
         .map(|(index, _)| index)
         .collect()
@@ -1159,11 +1118,11 @@ fn shown_cards(cards: &[Rc<Mod>], mode: Mode, finished: &[String], query: &str) 
 
 /// The indices of the cards to draw. Updated mods leave the update list,
 /// which is a stale check result; in the installed list they stay.
-fn unfinished(cards: &[Mod], mode: Mode, finished: &[String]) -> Vec<usize> {
+fn unfinished(cards: &[ModCard], mode: Mode, finished: &[String]) -> Vec<usize> {
     cards
         .iter()
         .enumerate()
-        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.id))
+        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.project.id))
         .map(|(index, _)| index)
         .collect()
 }
@@ -1246,13 +1205,17 @@ impl Render for ModpackView {
 mod tests {
     use super::*;
 
-    fn card(id: &str) -> Mod {
+    fn project(id: &str) -> Project {
         let installed = InstalledMod::minimal(
             id.into(),
             ModSource::Modrinth,
             format!("https://cdn.modrinth.com/data/{id}/{id}.jar"),
         );
-        installed_card(&installed, "pack")
+        Project::from(&installed)
+    }
+
+    fn card(project: Project) -> ModCard {
+        ModCard::new(project, Offer::Delete)
     }
 
     #[test]
@@ -1293,12 +1256,12 @@ mod tests {
         );
         installed.name = "Mine.jar".into();
         installed.slug = "mine".into();
-        let uploaded = installed_card(&installed, "pack");
+        let card = installed_card(&installed, Offer::Delete);
+        let uploaded = &card.project;
 
         assert_eq!(uploaded.name, "Mine.jar");
         assert_eq!(uploaded.url, "");
-        assert!(uploaded.deleteable);
-        assert!(catalog_keys(std::slice::from_ref(&uploaded)).is_empty());
+        assert!(catalog_keys(std::slice::from_ref(&card)).is_empty());
         crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
             assert_eq!(
                 crate::pages::mod_ui::source_label(&uploaded.source),
@@ -1309,7 +1272,7 @@ mod tests {
 
     #[test]
     fn an_updated_mod_leaves_the_update_list_but_stays_installed() {
-        let cards = [card("sodium"), card("lithium")];
+        let cards = ["sodium", "lithium"].map(|id| card(project(id)));
         let finished = ["sodium".to_string()];
         assert_eq!(unfinished(&cards, Mode::Updates, &finished), [1]);
         assert_eq!(unfinished(&cards, Mode::Mods, &finished), [0, 1]);
@@ -1362,23 +1325,23 @@ mod tests {
 
     #[test]
     fn mod_search_matches_name_slug_description_and_id_across_tokens() {
-        let mut sodium = card("AANobbMI");
+        let mut sodium = project("AANobbMI");
         sodium.name = "Sodium".into();
         sodium.slug = "sodium".into();
         sodium.description = "Modern rendering engine for Minecraft".into();
 
-        let mut iris = card("YL57xq9U");
+        let mut iris = project("YL57xq9U");
         iris.name = "Iris Shaders".into();
         iris.slug = "iris".into();
         iris.description = "Modern shaders mod compatible with Sodium".into();
 
-        let mut jei = card("238222");
+        let mut jei = project("238222");
         jei.name = "Just Enough Items".into();
         jei.slug = "jei".into();
         jei.description = "View Items and Recipes".into();
         jei.source = ModSource::CurseForge;
 
-        let merged: Vec<Rc<Mod>> = [sodium, iris, jei].into_iter().map(Rc::new).collect();
+        let merged = [sodium, iris, jei].map(card);
 
         assert_eq!(filtered_indices(&merged, ""), [0, 1, 2]);
         assert_eq!(filtered_indices(&merged, "   "), [0, 1, 2]);
@@ -1396,22 +1359,23 @@ mod tests {
 
     #[test]
     fn an_uploaded_mod_is_not_found_by_its_hash() {
-        let mut uploaded = card(&"ab12".repeat(32));
+        let mut uploaded = project(&"ab12".repeat(32));
         uploaded.name = "Custom.jar".into();
         uploaded.source = ModSource::Quadrant;
 
+        let uploaded = card(uploaded);
         assert!(!matches_mod_search(&uploaded, &tokenize_mod_query("ab12")));
         assert!(matches_mod_search(&uploaded, &tokenize_mod_query("custom")));
     }
 
     #[test]
     fn shown_cards_combines_update_completion_and_search() {
-        let mut sodium = card("sodium");
+        let mut sodium = project("sodium");
         sodium.name = "Sodium".into();
-        let mut iris = card("iris");
+        let mut iris = project("iris");
         iris.name = "Iris Shaders".into();
         iris.description = "Compatible with Sodium".into();
-        let merged: Vec<Rc<Mod>> = [sodium, iris].into_iter().map(Rc::new).collect();
+        let merged = [sodium, iris].map(card);
         let finished = ["sodium".to_string()];
 
         assert_eq!(
@@ -1426,14 +1390,14 @@ mod tests {
 
     #[test]
     fn unknown_mod_search_matches_file_name_and_proposals() {
-        let mut lithium = card("gvQqBUqZ");
+        let mut lithium = project("gvQqBUqZ");
         lithium.name = "Lithium".into();
         lithium.slug = "lithium".into();
         lithium.description = "General-purpose optimization mod".into();
 
         let unknown = Unknown {
             file_name: "lithium-fabric-0.12.7.jar".into(),
-            proposals: vec![lithium],
+            proposals: vec![card(lithium)],
         };
 
         assert!(matches_unknown_search(

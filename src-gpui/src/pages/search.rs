@@ -24,7 +24,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     links::ModLink,
-    mc_mod::{Mod, ModType, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
+    mc_mod::{ModType, Project, Provider, SearchCategory, SearchQuery, SortBy, get_versions},
     models::{LocalModpack, ModLoader},
     search::{MergedCategory, merge_categories, order_results},
     settings,
@@ -32,8 +32,8 @@ use quadrant_core::{
 use serde_json::{Value, json};
 
 use self::logic::{
-    Chip, ContentType, Filters, PAGE_SIZE, Section, installed_in, loader_options, page_count,
-    sections, sort_label_key,
+    Chip, ContentType, Filters, PAGE_SIZE, Section, loader_options, page_count, sections,
+    sort_label_key,
 };
 use crate::{
     assets::MdIcon,
@@ -42,7 +42,6 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
-    mod_catalog::provider_record,
     motion::{self, CardEntrance},
     ops::{Ended, InFlight},
     pages::{
@@ -50,7 +49,8 @@ use crate::{
         mod_grid::{self, CardSlot, RowHeights, WidthProbe},
         mod_install::{InstallViewEvent, LastUsed, ModInstallView, remember},
         mod_ui::{
-            self, CardPress, CardStatus, OnCardPress, Primary, card_key, mod_card, pack_label,
+            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, Primary, card_key, mod_card,
+            pack_label,
         },
     },
     prefs::Prefs,
@@ -70,10 +70,9 @@ enum More {
 struct Results {
     /// Each searched provider's answers, in request order, so a further
     /// page lines up with the list it extends.
-    lists: Vec<Vec<Mod>>,
-    /// `lists` merged in the sort order, shared with the cards that show
-    /// them so a frame doesn't copy each mod.
-    shown: Vec<Rc<Mod>>,
+    lists: Vec<Vec<Project>>,
+    /// `lists` merged in the sort order.
+    shown: Vec<ModCard>,
     more: More,
     /// Installed since they were found, by mod id and the location picked for
     /// it: their download button retires.
@@ -81,7 +80,7 @@ struct Results {
 }
 
 impl Results {
-    fn new(lists: Vec<Vec<Mod>>, sort: SortBy) -> Self {
+    fn new(lists: Vec<Vec<Project>>, sort: SortBy) -> Self {
         let mut results = Self {
             lists,
             shown: Vec::new(),
@@ -95,7 +94,7 @@ impl Results {
     fn order(&mut self, sort: SortBy) {
         self.shown = order_results(&self.lists, sort)
             .into_iter()
-            .map(Rc::new)
+            .map(|project| ModCard::new(project, Offer::Install))
             .collect();
     }
 }
@@ -559,12 +558,9 @@ impl SearchPage {
             self.page = 0;
             self.results_scroll.set_offset(point(px(0.), px(0.)));
         }
-        let requests = self.filters.requests(
-            &self.submitted,
-            self.categories(),
-            self.target_modpack(cx).as_deref(),
-            &offsets,
-        );
+        let requests = self
+            .filters
+            .requests(&self.submitted, self.categories(), &offsets);
         let sort = self.filters.sort;
         let task = Backend::global(cx).run(cx, move |_| search_all(requests));
         self.searching = cx.spawn(async move |this, cx| {
@@ -600,24 +596,24 @@ impl SearchPage {
     fn press(
         &mut self,
         press: CardPress,
-        item: &Mod,
+        project: &Arc<Project>,
         origin: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match press {
-            CardPress::Primary(Primary::Download) if item.autoinstallable => {
-                if let Some(target) = self.target_modpack(cx) {
-                    let location = self.install_to.read(cx).selected(cx);
-                    let request = InstallRequest::into_target(item, &target, location);
-                    InFlight::start(ModOp::Install(request), cx);
-                } else {
-                    self.open_details(item.clone(), Some(origin), None, window, cx);
-                }
+            CardPress::Primary(Primary::Download)
+                if let Some(target) = self
+                    .target_modpack(cx)
+                    .filter(|target| self.filters.suit(target)) =>
+            {
+                let location = self.install_to.read(cx).selected(cx);
+                let request = InstallRequest::into_target(project, &target, location);
+                InFlight::start(ModOp::Install(request), cx);
             }
             CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => {
-                if item.downloadable {
-                    self.open_details(item.clone(), Some(origin), None, window, cx);
+                if project.distributable {
+                    self.open_details(project.clone(), Some(origin), None, window, cx);
                 }
             }
             CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
@@ -635,10 +631,12 @@ impl SearchPage {
         }
     }
 
-    fn card_status(&self, item: &Mod, results: &Results, cx: &App) -> CardStatus {
+    fn card_status(&self, item: &Project, results: &Results, cx: &App) -> CardStatus {
         let location = self.install_to.read(cx).selected(cx);
         CardStatus {
-            installed: installed_in(item, self.target_modpack(cx).as_deref()).is_some(),
+            installed: self
+                .target_modpack(cx)
+                .is_some_and(|target| item.installed_in(&target.mods).is_some()),
             finished: results.installed.contains(&(item.id.clone(), location)),
             running: self
                 .installs
@@ -652,7 +650,7 @@ impl SearchPage {
     /// `expanded` page does, rather than the page entering from below.
     pub fn open_details(
         &mut self,
-        item: Mod,
+        item: Arc<Project>,
         origin: Option<Bounds<Pixels>>,
         file_id: Option<String>,
         window: &mut Window,
@@ -679,7 +677,7 @@ impl SearchPage {
                 self.details.close();
             }
             InstallViewEvent::Open(item, origin) => {
-                self.open_details((**item).clone(), Some(*origin), None, window, cx)
+                self.open_details(item.clone(), Some(*origin), None, window, cx)
             }
         }
         cx.notify();
@@ -690,25 +688,39 @@ impl SearchPage {
     /// out of. A link to a file installs that file.
     pub fn open_link(&mut self, link: ModLink, window: &mut Window, cx: &mut Context<Self>) {
         let (source, id) = (link.source.clone(), link.id.clone());
-        let task = Backend::global(cx).run(cx, move |_| async move {
-            provider_record(source.provider()?, id).await
-        });
+        let task =
+            Backend::global(cx).run(
+                cx,
+                move |_| async move { source.provider()?.project(&id).await },
+            );
         cx.spawn_in(window, async move |this, cx| {
             let found = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok(mut item) if item.mod_type != ModType::Unknown => {
-                    log::info!("Opening the install page of {}", item.name);
-                    item.downloadable = true;
-                    this.open_details(item, None, link.file_id, window, cx);
-                }
-                Ok(_) => snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload")),
-                Err(error) => {
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = &found {
                     log::warn!("No mod {} at {:?}: {error:#}", link.id, link.source);
-                    snackbar::show(cx, SnackbarKind::Error, describe(error));
                 }
+                this.show_linked(found, link.file_id, window, cx);
             });
         })
         .detach();
+    }
+
+    /// Opens the install page of what a link turned out to name.
+    fn show_linked(
+        &mut self,
+        found: anyhow::Result<Project>,
+        file_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match found {
+            Ok(item) if item.mod_type != ModType::Unknown => {
+                log::info!("Opening the install page of {}", item.name);
+                self.open_details(item.into(), None, file_id, window, cx);
+            }
+            Ok(_) => snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload")),
+            Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
+        }
     }
 
     /// The open install page's mod, which the title bar names as the desktop
@@ -1362,16 +1374,16 @@ impl SearchPage {
     fn render_grid(&self, results: &Results, cx: &mut Context<Self>) -> AnyElement {
         let pages = page_count(results.shown.len());
         let page = self.page.min(pages - 1);
-        let on_press: OnCardPress<Self> = Rc::new(|this, press, item, origin, window, cx| {
-            this.press(press, item, origin, window, cx)
+        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, origin, window, cx| {
+            this.press(press, &card.project, origin, window, cx)
         });
         let columns = result_columns(self.results_width.width());
-        let shown: Vec<(&Rc<Mod>, CardStatus)> = results
+        let shown: Vec<(&ModCard, CardStatus)> = results
             .shown
             .iter()
             .skip(page * PAGE_SIZE)
             .take(PAGE_SIZE)
-            .map(|item| (item, self.card_status(item, results, cx)))
+            .map(|card| (card, self.card_status(&card.project, results, cx)))
             .collect();
         let further = page + 1 >= pages && results.more != More::Exhausted;
         let row_keys: Vec<u64> = shown
@@ -1379,7 +1391,7 @@ impl SearchPage {
             .enumerate()
             .map(|(row, cards)| {
                 let last = (row + 1) * columns >= shown.len();
-                let keys = cards.iter().map(|(item, status)| card_key(item, *status));
+                let keys = cards.iter().map(|(card, status)| card_key(card, *status));
                 self.row_heights.key(
                     columns,
                     keys,
@@ -1390,7 +1402,7 @@ impl SearchPage {
         let mut cells: Vec<AnyElement> = shown
             .iter()
             .enumerate()
-            .map(|(index, (item, status))| {
+            .map(|(index, (card, status))| {
                 let slot = CardSlot {
                     heights: &self.row_heights,
                     row: row_keys[index / columns],
@@ -1399,7 +1411,7 @@ impl SearchPage {
                 motion::card_at(
                     mod_card(
                         page * PAGE_SIZE + index,
-                        item,
+                        card,
                         *status,
                         Some(slot),
                         on_press.clone(),
@@ -1591,7 +1603,7 @@ fn result_columns(panel_width: Pixels) -> usize {
 /// Runs the requests side by side, answering in request order. A failed
 /// provider contributes an empty list so a further page still lines up;
 /// only all failing is an error.
-async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> anyhow::Result<Vec<Vec<Mod>>> {
+async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> anyhow::Result<Vec<Vec<Project>>> {
     let answers = futures::future::join_all(
         requests
             .into_iter()
@@ -1899,7 +1911,11 @@ mod tests {
         ];
         let mut results = Results::new(lists, SortBy::Downloads);
         let names = |results: &Results| -> Vec<String> {
-            results.shown.iter().map(|item| item.name.clone()).collect()
+            results
+                .shown
+                .iter()
+                .map(|card| card.project.name.clone())
+                .collect()
         };
         assert_eq!(names(&results), ["Iris", "Sodium"]);
 
@@ -1927,6 +1943,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_link_does_not_offer_what_its_author_bars_other_apps_from(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        for distributable in [true, false] {
+            let linked = Project {
+                distributable,
+                ..result("Iris", ModSource::Online, 10, "2026-01-01")
+            };
+            let view = page.update_in(&mut cx, |page, window, cx| {
+                page.show_linked(Ok(linked), None, window, cx);
+                page.details().expect("the install page opens").clone()
+            });
+            test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
+                view.read_with(cx, |view, _| view.offers())
+            });
+            assert_eq!(
+                view.read_with(&cx, |view, cx| view.ready(cx)),
+                distributable
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_result_that_does_not_suit_the_target_opens_its_install_page(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.filters.loader = Some(ModLoader::Forge);
+            let download = CardPress::Primary(Primary::Download);
+            page.press(download, &sodium, Bounds::default(), window, cx);
+            assert!(!card_downloads(page, cx));
+            assert!(page.details().is_some());
+        });
+    }
+
+    #[gpui::test]
     fn an_installed_shader_is_offered_again_elsewhere(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = test_app::open(dir.path(), cx, SearchPage::new);
@@ -1945,7 +1999,9 @@ mod tests {
             let Loadable::Ready(results) = &page.results else {
                 unreachable!()
             };
-            !page.card_status(&results.shown[0], results, cx).finished
+            !page
+                .card_status(&results.shown[0].project, results, cx)
+                .finished
         };
         page.update_in(&mut cx, |page, window, cx| {
             search(page, "Alpha");
@@ -2042,7 +2098,7 @@ mod tests {
     fn with_sodium(
         dir: &std::path::Path,
         cx: &mut gpui::TestAppContext,
-    ) -> (Entity<SearchPage>, gpui::VisualTestContext, Mod) {
+    ) -> (Entity<SearchPage>, gpui::VisualTestContext, Arc<Project>) {
         let alpha = dir.join("mc/modpacks/Alpha");
         std::fs::create_dir_all(&alpha).unwrap();
         std::fs::write(
@@ -2053,18 +2109,17 @@ mod tests {
         let (page, mut cx) = test_app::open(dir, cx, SearchPage::new);
         // No provider has an Online mod, so nothing is asked and installing it
         // fails.
-        let mut sodium = result("Sodium", ModSource::Online, 10, "2026-01-01");
-        sodium.autoinstallable = true;
-        sodium.downloadable = true;
+        let sodium = result("Sodium", ModSource::Online, 10, "2026-01-01");
         test_app::wait_for(&mut cx, "the filters", |cx| {
             page.read_with(cx, |page, _| page.booted)
         });
         page.update(&mut cx, |page, _| {
-            page.filters.target = Some("Alpha".into());
+            let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+            page.filters.select_target(Some(&alpha));
             let lists = vec![vec![sodium.clone()]];
             page.results = Loadable::Ready(Results::new(lists, SortBy::Downloads));
         });
-        (page, cx, sodium)
+        (page, cx, sodium.into())
     }
 
     /// Whether the card of the only result says its mod is downloading.
@@ -2072,7 +2127,7 @@ mod tests {
         let Loadable::Ready(results) = &page.results else {
             unreachable!()
         };
-        let status = page.card_status(&results.shown[0], results, cx);
+        let status = page.card_status(&results.shown[0].project, results, cx);
         matches!(status.running, Some(Running::Download(_)))
     }
 
@@ -2180,7 +2235,7 @@ mod tests {
             content: ContentType::Shaders,
             ..Filters::default()
         };
-        let requests = filters.requests("complementary", &[], None, &[]);
+        let requests = filters.requests("complementary", &[], &[]);
         let lists = runtime.block_on(search_all(requests)).unwrap();
         let results = order_results(&lists, SortBy::Relevance);
         assert!(

@@ -4,9 +4,9 @@
 
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{Mod, ModType, Provider, SearchQuery, SortBy},
-    models::{LocalModpack, ModLoader, ModSource},
-    search::{MergedCategory, ProviderQuery, fits, locked_to, plan_providers, rules_out},
+    mc_mod::{ModType, Provider, SearchQuery, SortBy},
+    models::{LocalModpack, ModLoader},
+    search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
 };
 
 use crate::{assets::MdIcon, i18n::t};
@@ -363,23 +363,23 @@ impl Filters {
         chips
     }
 
+    /// Whether what the search finds suits `target`, so a result can go into it
+    /// without the install page.
+    pub fn suit(&self, target: &LocalModpack) -> bool {
+        self.version.as_ref() == Some(&target.version)
+            && (!self.content.has_loader() || self.loader == Some(target.mod_loader))
+    }
+
     /// One request per searched provider, in provider order. `offsets[i]`
     /// is how many results provider `i` already returned, for "search
     /// further"; missing entries start at zero.
-    ///
-    /// Results are one-click installable only with a concrete target: a
-    /// chosen modpack whose version and loader the filters still match.
     pub fn requests(
         &self,
         query: &str,
         categories: &[MergedCategory],
-        target: Option<&LocalModpack>,
         offsets: &[usize],
     ) -> Vec<(Provider, SearchQuery)> {
         let loader = self.loader.filter(|_| self.content.has_loader());
-        let version = self.version.as_deref();
-        let installable =
-            target.is_some_and(|target| fits(target, self.content.mod_type(), version, loader));
         self.plan(categories, loader)
             .into_iter()
             .enumerate()
@@ -398,7 +398,6 @@ impl Filters {
                         .unwrap_or(0)
                         .try_into()
                         .unwrap_or(u32::MAX),
-                    installable,
                 };
                 (asked.provider, query)
             })
@@ -411,32 +410,17 @@ pub fn page_count(count: usize) -> usize {
     count.div_ceil(PAGE_SIZE).max(1)
 }
 
-/// Whether `modpack` already has `item`, matched by id or, across
-/// providers, by slug. Keep in step with `InstalledMod::is_same_mod`.
-pub fn installed_in(item: &Mod, modpack: Option<&LocalModpack>) -> Option<ModSource> {
-    if item.mod_type != ModType::Mod {
-        return None;
-    }
-    let slug = item.slug.trim().to_lowercase();
-    modpack?
-        .mods
-        .iter()
-        .find(|installed| {
-            installed.id == item.id
-                || (installed.source != item.source
-                    && !slug.is_empty()
-                    && installed.slug.trim().to_lowercase() == slug)
-        })
-        .map(|installed| installed.source.clone())
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use quadrant_core::{mc_mod::SearchCategory, models::InstalledMod, search::merge_categories};
+    use quadrant_core::{
+        mc_mod::{Project, SearchCategory},
+        models::ModSource,
+        search::merge_categories,
+    };
 
-    pub fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Mod {
-        Mod {
+    pub fn result(name: &str, source: ModSource, downloads: i64, updated: &str) -> Project {
+        Project {
             name: name.into(),
             id: format!("{name}-id"),
             download_count: downloads,
@@ -450,14 +434,7 @@ pub mod tests {
             description: format!("{name} does things."),
             license: String::new(),
             mod_icon_url: String::new(),
-            downloadable: true,
-            show_previous_version: false,
-            new_version: None,
-            deleteable: false,
-            autoinstallable: false,
-            selectable: false,
-            modpack: None,
-            select_url: None,
+            distributable: true,
         }
     }
 
@@ -571,7 +548,7 @@ pub mod tests {
         filters.toggle_category("categories:worldgen");
         filters.set_version(Some("1.21.1".into()), None);
         filters.set_loader(Some(ModLoader::Fabric), None);
-        let requests = filters.requests("  Sodium ", &categories, None, &[30]);
+        let requests = filters.requests("  Sodium ", &categories, &[30]);
         let modrinth = &requests.last().unwrap().1;
         assert_eq!(requests.last().unwrap().0, Provider::Modrinth);
         assert_eq!(modrinth.text, "sodium");
@@ -580,7 +557,6 @@ pub mod tests {
         assert_eq!(modrinth.mod_loader, Some(ModLoader::Fabric));
         assert_eq!(modrinth.categories, ["worldgen"]);
         assert_eq!(modrinth.sort, SortBy::Downloads);
-        assert!(!modrinth.installable);
         assert_eq!(requests[0].1.offset, 30);
     }
 
@@ -593,27 +569,26 @@ pub mod tests {
         filters.select_content(ContentType::Shaders);
         assert_eq!(filters.loader, None);
         filters.loader = Some(ModLoader::Rift);
-        let requests = filters.requests("", &[], None, &[]);
+        let requests = filters.requests("", &[], &[]);
         assert_eq!(requests[0].1.mod_type, ModType::ShaderPack);
         assert_eq!(requests[0].1.mod_loader, None);
         assert!(filters.chips(&[]).is_empty());
     }
 
     #[test]
-    fn a_matching_target_makes_results_installable() {
+    fn results_suit_a_target_while_the_filters_match_it() {
         let pack = modpack("Alpha", "1.21.1", ModLoader::Fabric);
         let mut filters = Filters::default();
         filters.select_target(Some(&pack));
         assert_eq!(filters.version.as_deref(), Some("1.21.1"));
         assert_eq!(filters.loader, Some(ModLoader::Fabric));
-        let requests = filters.requests("", &[], Some(&pack), &[]);
-        assert!(requests[0].1.installable);
+        assert!(filters.suit(&pack));
 
         filters.set_loader(Some(ModLoader::Fabric), Some(&pack));
         assert_eq!(filters.target.as_deref(), Some("Alpha"));
         filters.set_version(Some("1.20.1".into()), Some(&pack));
         assert_eq!(filters.target, None);
-        assert!(!filters.requests("", &[], Some(&pack), &[])[0].1.installable);
+        assert!(!filters.suit(&pack));
     }
 
     #[test]
@@ -621,9 +596,9 @@ pub mod tests {
         let pack = modpack("Old", "1.2.5", ModLoader::Unknown);
         let mut filters = Filters::default();
         filters.select_target(Some(&pack));
-        let requests = filters.requests("", &[], Some(&pack), &[]);
+        let requests = filters.requests("", &[], &[]);
         assert_eq!(requests.len(), Provider::available().len());
-        assert!(requests[0].1.installable);
+        assert!(filters.suit(&pack));
     }
 
     #[test]
@@ -635,7 +610,7 @@ pub mod tests {
         if filters.curseforge {
             filters.toggle_source(Provider::CurseForge);
         }
-        assert!(filters.requests("", &[], None, &[]).is_empty());
+        assert!(filters.requests("", &[], &[]).is_empty());
     }
 
     #[test]
@@ -649,25 +624,5 @@ pub mod tests {
         assert_eq!(loader_options(&[Provider::CurseForge]).len(), 5);
         assert_eq!(loader_options(&[Provider::Modrinth]).len(), 13);
         assert_eq!(loader_options(&[]).len(), 13);
-    }
-
-    #[test]
-    fn installed_matches_by_id_or_cross_provider_slug() {
-        let mut pack = modpack("Alpha", "1.21.1", ModLoader::Fabric);
-        let mut jei = InstalledMod::minimal(
-            "238222".into(),
-            ModSource::CurseForge,
-            "https://edge.forgecdn.net/jei.jar".into(),
-        );
-        jei.slug = "jei".into();
-        pack.mods.push(jei);
-        let modrinth_jei = result("JEI", ModSource::Modrinth, 0, "");
-        assert_eq!(
-            installed_in(&modrinth_jei, Some(&pack)),
-            Some(ModSource::CurseForge)
-        );
-        assert_eq!(installed_in(&modrinth_jei, None), None);
-        let other = result("Sodium", ModSource::Modrinth, 0, "");
-        assert_eq!(installed_in(&other, Some(&pack)), None);
     }
 }

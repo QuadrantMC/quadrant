@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
-    mc_mod::{Mod, ModType, UniversalModFile},
+    mc_mod::{ModType, Project, UniversalModFile},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
 };
 use quadrant_host::QuadrantHost;
@@ -43,9 +43,9 @@ pub struct InstallRequest {
 
 impl InstallRequest {
     /// A one-click install from a search result into `target`, as the
-    /// desktop app's card does when the result is auto-installable. A pack
-    /// goes to `location` when the user picked one.
-    pub fn into_target(item: &Mod, target: &LocalModpack, location: Option<String>) -> Self {
+    /// desktop app's card does when the search is for that target. A pack goes
+    /// to `location` when the user picked one.
+    pub fn into_target(item: &Project, target: &LocalModpack, location: Option<String>) -> Self {
         Self {
             id: item.id.clone(),
             source: item.source.clone(),
@@ -85,17 +85,6 @@ pub enum ModOp {
 }
 
 impl ModOp {
-    /// The update an update check's result offers, if it has a file.
-    pub fn update(modpack: &str, item: &Mod) -> Option<Self> {
-        Some(Self::Update {
-            modpack: modpack.to_string(),
-            id: item.id.clone(),
-            source: item.source.clone(),
-            mod_type: item.mod_type,
-            file: item.new_version.clone()?,
-        })
-    }
-
     pub fn id(&self) -> &str {
         match self {
             Self::Install(InstallRequest { id, .. })
@@ -250,7 +239,7 @@ impl Installs {
     /// Shows an item as downloaded to so many percent, or nothing running
     /// with `None`. Nothing is installed.
     #[cfg(feature = "screenshot")]
-    pub fn preview(&mut self, running: Option<(&Mod, i32)>, cx: &mut Context<Self>) {
+    pub fn preview(&mut self, running: Option<(&Project, i32)>, cx: &mut Context<Self>) {
         self.progress.clear();
         let op = running.map(|(item, download)| {
             let progress = Progress {

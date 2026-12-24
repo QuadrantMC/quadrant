@@ -97,10 +97,11 @@ impl ModType {
     }
 }
 
-/// Search or detail result for a mod, resource pack, or shader pack.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What is known of a mod, a resource pack or a shader pack: its provider's
+/// record, or what the manifest says of an installed one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Mod {
+pub struct Project {
     /// Display name.
     pub name: String,
     /// Provider-specific identifier.
@@ -119,7 +120,7 @@ pub struct Mod {
     pub slug: String,
     /// Preview images exposed by the provider.
     pub thumbnail_urls: Vec<String>,
-    /// Canonical provider page URL.
+    /// The project's page, empty when it has none.
     pub url: String,
     /// Human-readable description.
     pub description: String,
@@ -127,22 +128,42 @@ pub struct Mod {
     pub license: String,
     /// Primary icon URL.
     pub mod_icon_url: String,
-    /// Whether the item can currently be downloaded by Quadrant.
-    pub downloadable: bool,
-    /// Whether old-version information should still be shown in the UI.
-    pub show_previous_version: bool,
-    /// Newer file candidate when checking for updates.
-    pub new_version: Option<UniversalModFile>,
-    /// Whether the item may be deleted from a local modpack.
-    pub deleteable: bool,
-    /// Whether the current host can auto-install this item.
-    pub autoinstallable: bool,
-    /// Whether the item is user-selectable in the current flow.
-    pub selectable: bool,
-    /// Optional target modpack name.
-    pub modpack: Option<String>,
-    /// Optional selection URL used by some frontend flows.
-    pub select_url: Option<String>,
+    /// False when the author bars other apps from downloading its files.
+    #[serde(rename = "downloadable")]
+    pub distributable: bool,
+}
+
+impl Project {
+    /// The entry of a modpack's `mods` that installs this mod, from whichever
+    /// provider. Resource and shader packs aren't in modpacks.
+    pub fn installed_in<'a>(&self, mods: &'a [InstalledMod]) -> Option<&'a InstalledMod> {
+        mods.iter()
+            .filter(|_| self.mod_type == ModType::Mod)
+            .find(|entry| entry.is_mod(&self.id, &self.source, &self.slug))
+    }
+}
+
+impl From<&InstalledMod> for Project {
+    fn from(entry: &InstalledMod) -> Self {
+        let mod_type = entry.content_type();
+        let site = entry.source.site().filter(|_| !entry.slug.is_empty());
+        Self {
+            name: entry.display_name().to_string(),
+            id: entry.id.clone(),
+            download_count: entry.download_count,
+            version: entry.version.clone(),
+            date_modified: String::new(),
+            mod_type,
+            source: entry.source.clone(),
+            slug: entry.slug.clone(),
+            thumbnail_urls: entry.thumbnail_urls.clone(),
+            url: site.map_or_else(String::new, |site| site.mod_url(&entry.slug, mod_type)),
+            description: entry.description.clone(),
+            license: entry.license.clone(),
+            mod_icon_url: entry.mod_icon_url.clone(),
+            distributable: true,
+        }
+    }
 }
 
 /// Minecraft version entry returned by the provider.
@@ -213,30 +234,6 @@ pub struct SearchCategory {
     pub source: ModSource,
 }
 
-/// Mod detail and install input exposed to hosts.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetModArgs {
-    /// Provider-specific mod identifier.
-    pub id: String,
-    /// Whether the item should be presented as downloadable.
-    pub downloadable: bool,
-    /// Whether previous-version info should be displayed.
-    pub show_previous_version: bool,
-    /// Whether the item may be deleted locally.
-    pub deletable: bool,
-    /// Target Minecraft version.
-    pub version_target: String,
-    /// Target mod loader.
-    pub mod_loader: ModLoader,
-    /// Target modpack name.
-    pub modpack: String,
-    /// Whether the item is user-selectable.
-    pub selectable: bool,
-    /// Optional selection URL used by frontend flows.
-    pub select_url: Option<String>,
-}
-
 /// Result of identifying a local file as a known upstream mod.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct IdentifiedMod {
@@ -285,58 +282,41 @@ pub async fn get_versions() -> Result<Vec<MinecraftVersion>> {
         .collect())
 }
 
-/// Checks whether a mod has an upgrade available for the given target
-/// environment. `installed` is its entry in the pack it would be upgraded in.
-pub async fn check_mod_updates(
-    mod_to_update: Mod,
+/// What an update check found.
+#[derive(Debug, Clone)]
+pub enum UpdateCheck {
+    UpToDate,
+    Available(UniversalModFile),
+    /// The newest file is one the author bars other apps from downloading.
+    Barred,
+}
+
+/// Whether the provider of `installed`, a modpack's entry, has another file
+/// for this version and loader than the one installed.
+pub async fn check_update(
+    installed: &InstalledMod,
     minecraft_version: String,
     mod_loader: ModLoader,
-    installed: Option<&InstalledMod>,
-    show_unupgradeable_mods: bool,
-) -> Result<Option<Mod>> {
-    let provider = match mod_to_update.source.provider() {
-        Ok(provider) => Some(provider),
-        Err(ErrorCode::CurseforgeDisabled) => return Ok(None),
-        Err(_) => None,
-    };
-    let mut new_mod = Mod {
-        show_previous_version: true,
-        deleteable: false,
-        // Online and uploaded mods cannot be re-downloaded through a provider,
-        // so never offer one-click install for them.
-        autoinstallable: provider.is_some(),
-        ..mod_to_update
-    };
-
-    if let Some(provider) = provider {
-        let latest = provider
-            .latest_file(
-                &new_mod.id,
-                minecraft_version,
-                mod_loader,
-                new_mod.mod_type,
-                None,
-            )
-            .await?;
-        match latest {
-            // Not an update the user can install.
-            Some(file) if file.is_barred() && !show_unupgradeable_mods => return Ok(None),
-            Some(file) if file.is_barred() => {}
-            Some(file) => new_mod.new_version = Some(file),
-            None => {}
-        }
-    }
-
-    if let (Some(installed), Some(new_file)) = (installed, new_mod.new_version.clone()) {
-        if installed.download_url != new_file.download_url {
-            new_mod.downloadable = true;
-        }
-        if installed.download_url == new_file.download_url && !show_unupgradeable_mods {
-            return Ok(None);
-        }
-    }
-
-    Ok(Some(new_mod))
+) -> Result<UpdateCheck> {
+    let newest = installed
+        .source
+        .provider()?
+        .latest_file(
+            &installed.id,
+            minecraft_version,
+            mod_loader,
+            installed.content_type(),
+            None,
+        )
+        .await?
+        .ok_or(ErrorCode::NoVersion)?;
+    Ok(if newest.is_barred() {
+        UpdateCheck::Barred
+    } else if newest.download_url == installed.download_url {
+        UpdateCheck::UpToDate
+    } else {
+        UpdateCheck::Available(newest)
+    })
 }
 
 /// Fetches full mod metadata from the upstream provider to enrich an `InstalledMod`
@@ -348,19 +328,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     let Ok(provider) = mod_.source.provider() else {
         return Ok(mod_);
     };
-    let details = provider
-        .project(GetModArgs {
-            id: mod_.id.clone(),
-            downloadable: false,
-            show_previous_version: false,
-            deletable: false,
-            version_target: String::new(),
-            mod_loader: ModLoader::Unknown,
-            modpack: String::new(),
-            selectable: false,
-            select_url: None,
-        })
-        .await?;
+    let details = provider.project(&mod_.id).await?;
     Ok(InstalledMod {
         name: details.name,
         download_count: details.download_count,
@@ -1473,36 +1441,56 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_mod_updates_never_marks_online_mods_autoinstallable() {
-        let online = Mod {
-            name: "mod".to_string(),
-            id: "mod".to_string(),
-            download_count: 0,
-            version: String::new(),
-            date_modified: String::new(),
-            mod_type: ModType::Mod,
-            source: ModSource::Online,
-            slug: String::new(),
-            thumbnail_urls: Vec::new(),
-            url: String::new(),
-            description: String::new(),
-            license: String::new(),
-            mod_icon_url: String::new(),
-            downloadable: false,
-            show_previous_version: false,
-            new_version: None,
-            deleteable: false,
-            autoinstallable: true,
-            selectable: false,
-            modpack: None,
-            select_url: None,
+    async fn an_update_is_another_file_than_the_one_installed() {
+        let server = http::ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/v2/project/AANobbMI/version")
+                .query_param("game_versions", "[\"1.20.1\"]")
+                .query_param("loaders", "[\"fabric\"]");
+            then.status(200).json_body(serde_json::json!([{
+                "project_id": "AANobbMI",
+                "date_published": "2026-01-01T00:00:00Z",
+                "files": [{
+                    "hashes": { "sha1": "1", "sha512": "2" },
+                    "url": "https://cdn.modrinth.com/new.jar",
+                    "filename": "new.jar",
+                    "primary": true,
+                    "size": 1
+                }]
+            }]));
+        });
+        let check = |source, url: &str| {
+            let installed = InstalledMod::minimal("AANobbMI".into(), source, url.into());
+            async move { check_update(&installed, "1.20.1".into(), ModLoader::Fabric).await }
         };
-        let checked =
-            check_mod_updates(online, "1.20.1".to_string(), ModLoader::Fabric, None, true)
-                .await
-                .unwrap()
-                .unwrap();
-        assert!(!checked.autoinstallable);
+
+        let old = check(ModSource::Modrinth, "https://cdn.modrinth.com/old.jar").await;
+        let Ok(UpdateCheck::Available(file)) = old else {
+            panic!("{old:?}");
+        };
+        assert_eq!(file.file_name, "new.jar");
+        let new = check(ModSource::Modrinth, "https://cdn.modrinth.com/new.jar").await;
+        assert!(matches!(new, Ok(UpdateCheck::UpToDate)), "{new:?}");
+        let link = check(ModSource::Online, "https://cdn.modrinth.com/old.jar").await;
+        assert_eq!(link.unwrap_err().to_string(), "unsupportedDownload");
+    }
+
+    #[test]
+    fn an_installed_mod_is_found_by_its_id_or_by_its_slug_on_the_other_site() {
+        let entry = |id: &str, source, slug: &str| InstalledMod {
+            slug: slug.into(),
+            ..InstalledMod::minimal(id.into(), source, String::new())
+        };
+        let mods = [entry("238222", ModSource::CurseForge, "jei")];
+        let jei = Project::from(&entry("u6dRKJwZ", ModSource::Modrinth, "jei"));
+        let sodium = Project::from(&entry("AANobbMI", ModSource::Modrinth, "sodium"));
+        assert_eq!(jei.installed_in(&mods), Some(&mods[0]));
+        assert_eq!(sodium.installed_in(&mods), None);
+        let pack = Project {
+            mod_type: ModType::ResourcePack,
+            ..jei
+        };
+        assert_eq!(pack.installed_in(&mods), None);
     }
 
     #[tokio::test]
