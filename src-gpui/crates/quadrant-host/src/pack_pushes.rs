@@ -2,17 +2,20 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fs,
+    path::Path,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    time::SystemTime,
 };
 
 use quadrant_core::{
     Result,
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::HostEvent,
-    models::LocalModpack,
+    models::{LocalModpack, modpack_path},
     modpacks::{check_manifest_readable, get_modpacks, set_modpack_sync_date},
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
@@ -61,36 +64,37 @@ impl PackPushes {
     /// Pushes a modpack, which puts one in the cloud that isn't there yet.
     pub(crate) async fn push(&self, modpack: &LocalModpack, overwrite: bool) -> Result<()> {
         modpack.ensure_manifest_readable()?;
-        check_manifest_readable(&self.config.minecraft_folder()?, &modpack.name)?;
+        let mc_folder = self.config.minecraft_folder()?;
+        check_manifest_readable(&mc_folder, &modpack.name)?;
+        let made = made_at(&modpack_path(&mc_folder, &modpack.name));
         let submission = self
             .account
             .sync_modpack(modpack, overwrite, &self.connection_id)
             .await?;
         self.reported().remove(&modpack.name);
 
-        self.link(
-            &modpack.name,
-            submission.last_synced as u64,
-            submission.modpack_id.as_deref(),
-        )?;
+        let link = |name: &str| {
+            set_modpack_sync_date(
+                &mc_folder,
+                submission.last_synced as u64,
+                name,
+                submission.modpack_id.as_deref(),
+            )
+        };
+        let mut linked = link(&modpack.name);
+        if linked.as_ref().is_err_and(is_modpack_missing)
+            && let Some(renamed) = made.and_then(|made| only_pack_made_at(&mc_folder, made))
+        {
+            linked = link(renamed.name());
+        }
+        match linked {
+            // Deleted while it synced.
+            Err(error) if is_modpack_missing(&error) => {}
+            linked => linked?,
+        }
 
         self.events.synced_modpacks_changed(submission.modpack_id);
         Ok(())
-    }
-
-    /// Records which cloud modpack a modpack is and when it was pushed.
-    fn link(&self, modpack_name: &str, last_synced: u64, modpack_id: Option<&str>) -> Result<()> {
-        let recorded = set_modpack_sync_date(
-            &self.config.minecraft_folder()?,
-            last_synced,
-            modpack_name,
-            modpack_id,
-        );
-        match recorded {
-            // Deleted while it synced.
-            Err(error) if is_modpack_missing(&error) => Ok(()),
-            recorded => recorded,
-        }
     }
 
     /// Pushes a modpack that was just changed here, if it is a synced one and
@@ -196,6 +200,22 @@ impl PackPushes {
     }
 }
 
+/// When a folder was made. A rename doesn't change it, and nothing else tells
+/// which modpack was pushed while none is linked to the cloud pack it became.
+fn made_at(folder: &Path) -> Option<SystemTime> {
+    fs::metadata(folder).ok()?.created().ok()
+}
+
+fn only_pack_made_at(mc_folder: &Path, made: SystemTime) -> Option<PackDir> {
+    let mut packs = PackDir::all(mc_folder).ok()?;
+    packs.retain(|pack| made_at(&pack.path()) == Some(made));
+    // On a file system that gives every folder one time it tells nothing.
+    if packs.len() > 1 {
+        return None;
+    }
+    packs.pop()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,7 +229,7 @@ mod tests {
         models::ModLoader,
     };
     use serde_json::json;
-    use std::{fs, time::Duration};
+    use std::time::Duration;
     use tokio::sync::broadcast;
 
     #[tokio::test]
@@ -568,6 +588,41 @@ mod tests {
         assert_eq!(pushes.last()["name"], "renamed");
         let pack = fixture.folders.pack("renamed").await;
         assert_eq!(pack.last_synced, (SYNCED_AT + 120) * 1000);
+    }
+
+    /// Without the link the next push by hand would make a second cloud pack.
+    #[tokio::test]
+    async fn a_pack_renamed_during_its_first_push_is_linked_to_its_cloud_pack() {
+        let fixture = Fixture::new();
+        let pushes = fixture.accept_pushes();
+        fixture.folders.link(None);
+        // Some file systems' clocks move on only every few milliseconds.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fs::create_dir(fixture.folders.pack_file("../another")).unwrap();
+        let pack = fixture.folders.pack(PACK).await;
+        let rename_once_pushed = async {
+            while pushes.count() == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let renamed = Some("renamed".to_string());
+            fixture
+                .host
+                .update_modpack(PACK.to_string(), renamed, None, None)
+                .await
+        };
+
+        let (pushed, renamed) =
+            tokio::join!(fixture.host.sync_modpack(pack, false), rename_once_pushed);
+
+        pushed.unwrap();
+        renamed.unwrap();
+        let link = async |name: &str| {
+            let pack = fixture.folders.pack(name).await;
+            (pack.last_synced, pack.modpack_id)
+        };
+        let created = Some("created".to_string());
+        assert_eq!(link("renamed").await, ((SYNCED_AT + 60) * 1000, created));
+        assert_eq!(link("another").await, (0, None));
     }
 
     /// The modpacks whose failed push was reported so far.

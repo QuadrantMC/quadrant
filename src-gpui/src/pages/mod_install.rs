@@ -139,6 +139,8 @@ impl Choices {
 fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
     let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
+    // As in `install_defaults`: a pack without a version says "-".
+    let packs = packs.filter(|version| !matches!(version.as_str(), "" | "-"));
     let mut versions = Vec::new();
     for version in saved.version.iter().chain(packs) {
         if !versions.contains(version) {
@@ -1122,6 +1124,18 @@ mod tests {
         assert_eq!(
             known_versions(&packs, &saved),
             ["1.19.4", "1.20.1", "1.21.1"]
+        );
+    }
+
+    #[test]
+    fn a_modpack_without_a_version_offers_none() {
+        let packs = packs([
+            modpack("free", "-", ModLoader::Unknown),
+            modpack("Alpha", "1.21.1", ModLoader::Fabric),
+        ]);
+        assert_eq!(
+            known_versions(&packs, &InstallChoices::default()),
+            ["1.21.1"]
         );
     }
 

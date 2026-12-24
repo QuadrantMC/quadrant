@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
 use gpui::App;
+use quadrant_core::settings::{CHANNEL, Values};
 use quadrant_host::{QuadrantHost, QuadrantHostOptions, single_instance, updates};
-use serde_json::Value;
 
 use crate::{
     APP_IDENTIFIER, app,
@@ -54,7 +54,7 @@ impl Services {
         if let Err(error) = migrate_legacy_channel(&host) {
             log::warn!("Couldn't move the old update channel setting: {error:#}");
         }
-        if let Err(error) = updates::Channel::migrate_retired(&host) {
+        if let Err(error) = updates::rename_retired_channel(&host) {
             log::warn!("Couldn't move the update channel to preview: {error}");
         }
         Ok(Self {
@@ -217,20 +217,17 @@ pub fn build_host(
 /// desktop app folds it into the config on startup; an install that goes
 /// from an old Quadrant straight to this app needs the same.
 fn migrate_legacy_channel(host: &QuadrantHost) -> Result<()> {
-    if host.get_config_value("channel")?.is_some() {
+    if host.config_values()?.contains_key(CHANNEL.key) {
         return Ok(());
     }
     let legacy = host.options().data_dir.join("updateConfig.json");
     let Ok(contents) = std::fs::read_to_string(&legacy) else {
         return Ok(());
     };
-    let channel = serde_json::from_str::<Value>(&contents)
-        .ok()
-        .and_then(|json| json.get("channel").cloned());
-    match channel {
-        Some(channel) => host.set_config_value("channel", channel),
-        None => Ok(()),
-    }
+    let Ok(legacy) = serde_json::from_str::<Values>(&contents) else {
+        return Ok(());
+    };
+    host.change_settings(|values| CHANNEL.write(values, CHANNEL.read(&legacy)))
 }
 
 #[cfg(test)]
@@ -300,7 +297,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let host = host(temp.path());
         let channel = || host.get_config_value("channel").unwrap();
-        host.remove_config_value("channel").unwrap();
 
         migrate_legacy_channel(&host).unwrap();
         assert_eq!(channel(), None, "no legacy file, nothing to move");

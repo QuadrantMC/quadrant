@@ -1,13 +1,14 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
     account::{quadrant_share::QuadrantShareSubmissionResponse, quadrant_sync::CloudLink},
     error::ErrorCode,
     events::HostEvent,
+    mc_mod::get_versions,
     models::{InstalledModpack, LocalModpack, ModLoader},
     modpacks::{
         FREE_MODPACK, PackChange, Replaced, apply_modpack, backfill_mod_hashes, create_modpack,
@@ -16,6 +17,7 @@ use quadrant_core::{
     },
     ports::EventSink as _,
 };
+use tokio::time::timeout;
 
 use crate::{QuadrantHost, config_store::ConfigStore};
 
@@ -98,8 +100,19 @@ impl QuadrantHost {
         apply_modpack(&self.get_minecraft_folder()?, &name)
     }
 
-    /// Applies an empty pack for Minecraft `version`, so that no mods are.
-    pub async fn clear_applied_modpack(&self, version: String) -> Result<()> {
+    /// Applies an empty pack for the newest Minecraft version, so that no mods
+    /// are. The version is only a label, so the pack has none when the
+    /// connection is down or slow.
+    pub async fn clear_applied_modpack(&self) -> Result<()> {
+        let versions = timeout(Duration::from_secs(3), get_versions())
+            .await
+            .unwrap_or_else(|late| Err(late.into()))
+            .inspect_err(|error| {
+                log::warn!("Couldn't ask for the newest Minecraft version: {error:#}")
+            })
+            .unwrap_or_default();
+        let newest = versions.into_iter().next();
+        let version = newest.map_or_else(|| "-".to_string(), |newest| newest.version);
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
         let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
@@ -185,8 +198,60 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::Folders;
-    use quadrant_core::models::modpack_path;
+    use crate::testing::{Fixture, Folders, PACK};
+    use httpmock::Method::GET;
+    use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn no_mods_are_applied_after_clearing_with_or_without_a_connection() {
+        let fixture = Fixture::new();
+        let host = &fixture.host;
+        host.frontend_apply_modpack(PACK.to_string()).unwrap();
+        let versions = "/v2/tag/game_version";
+        let mut offline = fixture.server.mock(|when, then| {
+            when.method(GET).path(versions);
+            then.status(503);
+        });
+
+        host.clear_applied_modpack().await.unwrap();
+        let empty = fixture.folders.pack(FREE_MODPACK).await;
+        assert!(empty.is_applied);
+        assert_eq!(empty.version, "-");
+
+        offline.delete();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path(versions);
+            then.status(200).json_body(json!([
+                { "version": "26.1-snapshot-1", "version_type": "snapshot" },
+                { "version": "1.21.11", "version_type": "release" },
+                { "version": "1.21.10", "version_type": "release" },
+            ]));
+        });
+        host.clear_applied_modpack().await.unwrap();
+        let empty = fixture.folders.pack(FREE_MODPACK).await;
+        assert!(empty.is_applied);
+        assert_eq!(empty.version, "1.21.11");
+        assert!(empty.mods.is_empty());
+    }
+
+    #[tokio::test]
+    async fn clearing_does_not_wait_for_a_stalled_connection() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path("/v2/tag/game_version");
+            then.status(200)
+                .delay(Duration::from_secs(20))
+                .json_body(json!([]));
+        });
+
+        let started = Instant::now();
+        fixture.host.clear_applied_modpack().await.unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(fixture.folders.pack(FREE_MODPACK).await.is_applied);
+    }
 
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]

@@ -1,13 +1,13 @@
 // Writes the Material Design icons the desktop app uses (react-icons/md) as
 // SVG files under assets/icons, so the GPUI app draws the same glyphs.
-//   node scripts/extract-icons.mjs [path-to-quadrant-checkout]
-// Needs `bun install` to have run in the quadrant checkout.
+//   node scripts/extract-icons.mjs [folder whose node_modules has react-icons]
+// By default that is this repository, once `bun install` ran in it.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const quadrant = resolve(process.argv[2] ?? join(here, "..", "..", "quadrant"));
+const root = resolve(process.argv[2] ?? join(here, "..", ".."));
 const out = join(here, "..", "assets", "icons");
 
 // Asset file name -> react-icons export. Keep in sync with `MdIcon` in src/assets.rs.
@@ -67,7 +67,7 @@ const icons = {
   "install-desktop": "MdInstallDesktop",
 };
 
-const source = readFileSync(join(quadrant, "node_modules", "react-icons", "md", "index.mjs"), "utf8");
+const source = readFileSync(join(root, "node_modules", "react-icons", "md", "index.mjs"), "utf8");
 
 const toSvg = ({ tag, attr, child }) => {
   const attrs = Object.entries(attr)

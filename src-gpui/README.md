@@ -92,7 +92,7 @@ An update download, an export and a modpack download show their progress on the 
 
 ## Updates
 
-With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, and quadrant-host's `updates` reads it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
+With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, as quadrant-core's `settings` declares it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
 
 At launch, and whenever the channel changes in Settings, it asks
 
@@ -100,7 +100,7 @@ At launch, and whenever the channel changes in Settings, it asks
 https://api.usequadrant.dev/api/any/quadrant/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
 ```
 
-with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A different version counts as an update. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
+with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
 
 Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 
@@ -164,7 +164,7 @@ Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the rep
 ## Assets
 
 - `assets/fonts/Inter.ttf` is the desktop app's Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
-- `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them from a quadrant checkout with its dependencies installed.
+- `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them, once `bun install` ran in the repository.
 - `locales/en.json` is the desktop app's English strings, from `../src/locales/en.json`.
 - `packaging/icons` holds Quadrant's app icons.
 

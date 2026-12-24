@@ -78,7 +78,7 @@ impl PackDir {
     }
 
     /// Every pack folder in the Minecraft folder.
-    pub(crate) fn all(mc_folder: &Path) -> std::io::Result<Vec<Self>> {
+    pub fn all(mc_folder: &Path) -> std::io::Result<Vec<Self>> {
         let entries = match std::fs::read_dir(mc_folder.join("modpacks")) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),

@@ -11,11 +11,10 @@ use std::{
     process::Command,
 };
 
-use serde_json::{Map, Value};
+use quadrant_core::settings::APP_PATHS;
 
 use crate::{QuadrantHost, Result};
 
-pub const KEY: &str = "appPaths";
 /// Tells a launch which app started it, and why: [`Launch`].
 const LAUNCH: &str = "QUADRANT_LAUNCH";
 
@@ -52,7 +51,7 @@ impl Launch {
         }
     }
 
-    /// Marks  as started by this kind of launch.
+    /// Marks `command` as started by this kind of launch.
     pub fn mark(self, command: &mut Command) -> &mut Command {
         match self.value() {
             Some(value) => command.env(LAUNCH, value),
@@ -70,20 +69,12 @@ pub fn current_executable() -> Option<PathBuf> {
 }
 
 /// Remembers `path` as Quadrant's. An install records itself at startup.
-///
-/// The path belongs to this machine, so, like `hardwareId`, it isn't synced
-/// and doesn't bump `lastSettingsUpdated`. Writes only on a change.
 pub fn record(host: &QuadrantHost, path: &Path) -> Result<()> {
-    let mut paths = match host.get_config_value(KEY)? {
-        Some(Value::Object(paths)) => paths,
-        _ => Map::new(),
-    };
-    let path = Value::from(path.to_string_lossy());
-    if paths.get("quadrant") == Some(&path) {
-        return Ok(());
-    }
-    paths.insert("quadrant".to_string(), path);
-    host.set_config_value(KEY, Value::Object(paths))
+    host.change_settings(|values| {
+        let mut paths = APP_PATHS.read(values);
+        paths.insert("quadrant".to_string(), path.to_string_lossy().into());
+        APP_PATHS.write(values, paths);
+    })
 }
 
 #[cfg(test)]
@@ -105,7 +96,7 @@ mod tests {
         record(&host, Path::new("/opt/quadrant")).unwrap();
         record(&host, Path::new("/opt/quadrant2")).unwrap();
         assert_eq!(
-            host.get_config_value(KEY).unwrap(),
+            host.get_config_value("appPaths").unwrap(),
             Some(json!({"quadrant": "/opt/quadrant2"}))
         );
         assert_eq!(host.get_config_value("lastSettingsUpdated").unwrap(), stamp);

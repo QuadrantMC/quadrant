@@ -112,7 +112,7 @@ impl ModpackForm {
     }
 }
 
-/// Makes and changes modpacks, for the Minecraft versions it reads once.
+/// Makes and changes modpacks.
 pub struct Editor {
     /// Minecraft release versions, newest first.
     versions: Loadable<Vec<SharedString>>,
@@ -120,6 +120,19 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut editor = Self {
+            versions: Loadable::Idle,
+        };
+        editor.read_versions(cx);
+        editor
+    }
+
+    /// Reads the Minecraft versions, unless they are here or on their way.
+    pub fn read_versions(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.versions, Loadable::Loading | Loadable::Ready(_)) {
+            return;
+        }
+        self.versions = Loadable::Loading;
         let task = Backend::global(cx).run(cx, |_| async move {
             let versions = get_versions().await?;
             Ok(versions
@@ -135,28 +148,12 @@ impl Editor {
             });
         })
         .detach();
-        Self {
-            versions: Loadable::Loading,
-        }
     }
 
-    /// As if the versions weren't read yet.
+    /// As if the versions couldn't be read.
     #[cfg(test)]
-    pub fn forget_versions(&mut self) {
-        self.versions = Loadable::Idle;
-    }
-
-    /// Replaces the applied modpack with an empty one for the newest version.
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        let newest = match &self.versions {
-            Loadable::Ready(versions) => versions.first().cloned(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => None,
-        };
-        // As in the desktop app, without a version list there is nothing
-        // to clear with, and nothing is said.
-        if let Some(version) = newest {
-            InFlight::start(Op::Clear(version.to_string()), cx);
-        }
+    pub fn fail_versions(&mut self) {
+        self.versions = Loadable::Failed("offline".into());
     }
 
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,6 +176,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.read_versions(cx);
         let version = match &self.versions {
             Loadable::Ready(versions) => {
                 let selected = editing
@@ -326,6 +324,46 @@ fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        pages::modpacks::ModpacksPage,
+        test_app::{open, wait_for},
+    };
+
+    #[gpui::test]
+    fn a_start_without_a_connection_is_made_up_for(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx, ModpacksPage::new);
+        cx.run_until_parked();
+        let editor = page.read_with(&cx, |page, cx| page.list.read(cx).editor.clone());
+        let offline = |cx: &mut gpui::VisualTestContext| {
+            editor.update(cx, |editor, _| editor.fail_versions());
+        };
+        // Reading may fail again at once, with an error of its own.
+        let read_again = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                !matches!(&editor.versions, Loadable::Failed(error) if error == "offline")
+            })
+        };
+
+        offline(&mut cx);
+        page.update(&mut cx, |page, cx| page.revalidate(cx));
+        assert!(read_again(&mut cx), "as the page is shown again");
+
+        offline(&mut cx);
+        let reload = cx.debug_bounds("refresh").unwrap().center();
+        cx.simulate_click(reload, Default::default());
+        assert!(read_again(&mut cx), "by the reload button");
+
+        offline(&mut cx);
+        let clear = cx.debug_bounds("clear").unwrap().center();
+        cx.simulate_click(clear, Default::default());
+        let empty = dir.path().join("mc/modpacks/free/modConfigV2.json");
+        wait_for(&mut cx, "the empty modpack", |_| empty.exists());
+
+        offline(&mut cx);
+        editor.update_in(&mut cx, |editor, window, cx| editor.create(window, cx));
+        assert!(read_again(&mut cx), "as a form opens");
+    }
 
     #[test]
     fn create_form_validates_and_sanitizes_fields() {

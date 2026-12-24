@@ -212,7 +212,7 @@ Operational notes:
 - `listing_order(a, b)`
 - `FREE_MODPACK`
 
-`FREE_MODPACK` is the empty pack that is applied so that no mods are. `QuadrantHost::clear_applied_modpack(version)` makes it anew and applies it.
+`FREE_MODPACK` is the empty pack that is applied so that no mods are. `QuadrantHost::clear_applied_modpack` makes it anew and applies it.
 
 ### Names
 

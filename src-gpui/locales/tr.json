@@ -131,6 +131,7 @@
   "syncRefreshFailed": "Quadrant Sync'teki modpack'leriniz yenilenemedi, bazıları eksik ya da eski olabilir. {{error}}",
   "tryAgain": "Tekrar dene",
   "noModpacks": "Burada henüz modpack yok.",
+  "noMatchingModpacks": "\"{{query}}\" ile eşleşen modpack yok",
   "shareCodeDetected": "{{code}} bir Quadrant Share kodu gibi görünüyor.",
   "sync": "Senkronize et",
   "modpackUpdated": "Mod paketi başarıyla güncellendi",

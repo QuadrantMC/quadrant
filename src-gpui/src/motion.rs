@@ -1,9 +1,21 @@
-//! The desktop app's motion, as tokens and the curves that play them. Its
-//! pages mount with `initial {y: 24, opacity: 0}` and `animate {y: 0,
-//! opacity: 1}` under Motion's defaults (a spring for `y`, a 0.3 s ease for
-//! `opacity`); the content container first mounts the same way over 0.1 s
-//! keyframes; and opening or leaving a pack's mods is a browser view
-//! transition, a 0.25 s crossfade.
+//! The desktop app's motion, as tokens and the curves that play them. Every
+//! animation but a spinner's plays once per change and then stops asking for
+//! frames.
+//!
+//! - A page, and an install page opened by a link, comes in through
+//!   [`entering`]: `initial {y: 24, opacity: 0}` to `animate {y: 0,
+//!   opacity: 1}` under Motion's defaults, a spring for `y` and a 0.3 s ease
+//!   for `opacity`. The content container first mounts the same way over
+//!   0.1 s keyframes.
+//! - An install page opened from a mod card grows out of it: its details
+//!   through [`reveal`] while the other panels rise and fade in
+//!   ([`hero_open`]). Closing it shrinks it back into the card
+//!   ([`hero_close`]) over the page it was opened from, which comes back as
+//!   it was left, without an entrance.
+//! - Opening and leaving a pack's mods is a browser view transition, a
+//!   0.25 s [`CROSSFADE`].
+//! - Mod cards come in together, a [`CardEntrance`] per grid.
+//! - Search's filters fold away and out as [`sidebar`] says.
 
 use std::time::{Duration, Instant};
 
