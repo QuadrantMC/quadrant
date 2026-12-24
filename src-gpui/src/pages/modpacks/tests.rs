@@ -253,7 +253,7 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
         ("1234567", vec!["list-status", "share-banner"]),
         ("", vec!["details-0", "cloud-details-1"]),
     ] {
-        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_keystrokes("secondary-a backspace");
         cx.simulate_input(typed);
         cx.run_until_parked();
         assert_eq!(shown(&mut cx), found, "{typed:?}");
