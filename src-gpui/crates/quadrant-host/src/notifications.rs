@@ -267,7 +267,7 @@ mod tests {
         CLOUD_PACK, Fixture, PACK, SYNCED_AT, lists_the_cloud_pack_again, notification,
         update_notification,
     };
-    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader};
+    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader, settings};
     use serde_json::json;
     use tokio::sync::broadcast;
 
@@ -314,6 +314,15 @@ mod tests {
         assert_eq!(shown(&mut events), [["seen"]]);
         let cursor = notifications.saved_cursor().unwrap();
         assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
+
+        let socket = fixture.server.mock(|when, then| {
+            when.path("/account/notifications/ws")
+                .header("authorization", "Bearer access")
+                .query_param("since", notification("seen").created_at);
+            then.status(503);
+        });
+        assert!(notifications.connect().await.is_err());
+        socket.assert();
     }
 
     #[tokio::test]
@@ -401,35 +410,56 @@ mod tests {
         assert!(listed_again().is_empty());
     }
 
-    /// The API has one notification per modpack. Each push gives it another time
-    /// and message but leaves its id.
+    /// The synced modpack was pushed elsewhere, minutes after it was last synced
+    /// here. The API has one notification per modpack: each push gives it another
+    /// time and message but leaves its id.
+    fn pushed_after(minutes: i64) -> Notification {
+        Notification {
+            created_at: format!("2026-12-01T00:{minutes:02}:00Z"),
+            ..update_notification(
+                "update",
+                &SyncedModpack {
+                    name: PACK.to_string(),
+                    minecraft_version: "1.21.1".to_string(),
+                    mod_loader: ModLoader::Fabric,
+                    mods: "[]".to_string(),
+                    owners: Vec::new(),
+                    last_synced: SYNCED_AT + minutes * 60,
+                    modpack_id: CLOUD_PACK.to_string(),
+                },
+            )
+        }
+    }
+
+    async fn minutes_synced(fixture: &Fixture) -> i64 {
+        (fixture.folders.pack(PACK).await.last_synced / 1000 - SYNCED_AT) / 60
+    }
+
     #[tokio::test]
     async fn every_push_to_a_modpack_updates_it_here() {
         let fixture = Fixture::new();
         let notifications = notifications(&fixture);
-        for pushed_after in [60, 120] {
-            let last_synced = SYNCED_AT + pushed_after;
-            let update = Notification {
-                created_at: format!("2026-12-01T00:{:02}:00Z", pushed_after / 60),
-                ..update_notification(
-                    "update",
-                    &SyncedModpack {
-                        name: PACK.to_string(),
-                        minecraft_version: "1.21.1".to_string(),
-                        mod_loader: ModLoader::Fabric,
-                        mods: "[]".to_string(),
-                        owners: Vec::new(),
-                        last_synced,
-                        modpack_id: CLOUD_PACK.to_string(),
-                    },
-                )
-            };
-
-            notifications.take_in_frame(&frame(&update)).await.unwrap();
-
-            let pack = fixture.folders.pack(PACK).await;
-            assert_eq!(pack.last_synced, last_synced * 1000);
+        for minutes in [1, 2] {
+            let update = frame(&pushed_after(minutes));
+            notifications.take_in_frame(&update).await.unwrap();
+            assert_eq!(minutes_synced(&fixture).await, minutes);
         }
+    }
+
+    #[tokio::test]
+    async fn an_update_left_to_the_user_is_carried_out_after_signing_in_again() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let update = frame(&pushed_after(1));
+        fixture.folders.set(&settings::AUTO_QUADRANT_SYNC, false);
+        notifications.take_in_frame(&update).await.unwrap();
+        fixture.folders.set(&settings::AUTO_QUADRANT_SYNC, true);
+        notifications.take_in_frame(&update).await.unwrap();
+        assert_eq!(minutes_synced(&fixture).await, 0);
+
+        notifications.forget();
+        notifications.take_in_frame(&update).await.unwrap();
+        assert_eq!(minutes_synced(&fixture).await, 1);
     }
 
     /// The user can then install it from the list of cloud packs, so that has to

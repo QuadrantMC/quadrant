@@ -326,6 +326,19 @@ mod tests {
         assert_eq!(updates.pending(std::slice::from_ref(&update)), [update]);
     }
 
+    /// The history can still bring one from before the last push made here.
+    #[tokio::test]
+    async fn an_update_older_than_the_pack_here_is_ignored() {
+        let folders = synced_folders(&[named_mod("kept")]);
+        let mut older = pushed_elsewhere(&[]);
+        older.last_synced = SYNCED_AT - 100;
+
+        let update = update_notification("update", &older);
+        updates(&folders).carry_out(&update).await;
+
+        assert_unchanged(&folders).await;
+    }
+
     async fn assert_unchanged(folders: &Folders) {
         let pack = folders.pack(PACK).await;
         assert_eq!(pack.last_synced, SYNCED_AT * 1000);
