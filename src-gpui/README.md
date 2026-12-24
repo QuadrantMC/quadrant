@@ -100,7 +100,7 @@ At launch, and whenever the channel changes in Settings, it asks
 https://api.usequadrant.dev/api/any/quadrant/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
 ```
 
-with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A different version counts as an update. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
+with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
 
 Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 
