@@ -3,6 +3,13 @@
 //! (quadrant-host's `updates`), checks it against its minisign signature in
 //! the background, and the title bar then offers to install it, which starts
 //! the installed app and quits this one.
+//!
+//! The app can sit in the tray for days, so an idle updater asks again every
+//! [`updates::RECHECK_EVERY`], and after downloads that failed only once
+//! [`updates::recheck_after`] is over. Choosing another channel drops what was
+//! found and starts over. The install lets go of the single instance socket
+//! before it starts the installed app, which claims it; when that start
+//! fails, [`SingleInstance::reclaim`] takes it back.
 
 use std::{
     ffi::OsString,
