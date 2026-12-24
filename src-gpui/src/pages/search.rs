@@ -6,7 +6,7 @@ pub mod logic;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 
-use std::{collections::HashSet, rc::Rc, sync::Arc, time::Instant};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Bounds, Context, Entity,
@@ -41,7 +41,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
-    motion::{self, CardEntrance},
+    motion::{self, Clock},
     ops::{Ended, InFlight},
     pages::{
         install_location::LocationPicker,
@@ -175,10 +175,9 @@ pub struct SearchPage {
     results_width: WidthProbe,
     /// The result grid's row heights, so an unchanged grid lays out once.
     row_heights: RowHeights,
-    /// The filters sidebar folding away or out, its clock starting at the
-    /// first frame that draws it, and its width share and panel opacity this
-    /// frame.
-    sidebar: Option<Option<Instant>>,
+    /// The filters sidebar folding away or out, and its width share and panel
+    /// opacity this frame.
+    sidebar: Clock,
     sidebar_frame: Option<(f32, f32)>,
     /// Changes as the sidebar starts and stops moving. Part of the result
     /// rows' height keys, so the cards are measured again for the width the
@@ -186,7 +185,7 @@ pub struct SearchPage {
     sidebar_epoch: u64,
     /// The result cards' `Mod.tsx` entrance, and where it puts them this
     /// frame.
-    entrance: CardEntrance,
+    entrance: Clock,
     card_frame: Option<(Pixels, f32)>,
     filters_scroll: ScrollHandle,
     /// The newest search; replacing it drops a stale one's answer.
@@ -288,10 +287,10 @@ impl SearchPage {
             results_scroll: ScrollHandle::new(),
             results_width: WidthProbe::default(),
             row_heights: RowHeights::default(),
-            sidebar: None,
+            sidebar: Clock::Rest,
             sidebar_frame: None,
             sidebar_epoch: 0,
-            entrance: CardEntrance::Rest,
+            entrance: Clock::Rest,
             card_frame: None,
             filters_scroll: ScrollHandle::new(),
             searching: Task::ready(()),
@@ -773,7 +772,7 @@ impl SearchPage {
 
     pub fn set_filters_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if open != self.filters_open {
-            self.sidebar = Some(None);
+            self.sidebar.restart();
             self.sidebar_epoch += 1;
         }
         self.filters_open = open;
@@ -1752,23 +1751,14 @@ impl Render for SearchPage {
         self.row_heights.next_frame(window.viewport_size().width);
         self.card_frame = match self.details() {
             Some(_) => None,
-            None => self.entrance.frame(window),
+            None => self.entrance.cards(window),
         };
-        self.sidebar_frame = match &mut self.sidebar {
-            Some(start) => {
-                let elapsed = start.get_or_insert_with(Instant::now).elapsed();
-                let frame = motion::sidebar(elapsed, self.filters_open);
-                match frame {
-                    Some(_) => window.request_animation_frame(),
-                    None => {
-                        self.sidebar = None;
-                        self.sidebar_epoch += 1;
-                    }
-                }
-                frame
-            }
-            None => None,
-        };
+        let elapsed = self.sidebar.elapsed(motion::SIDEBAR, window);
+        let frame = elapsed.map(|elapsed| motion::sidebar(elapsed, self.filters_open));
+        if frame.is_none() && self.sidebar_frame.is_some() {
+            self.sidebar_epoch += 1;
+        }
+        self.sidebar_frame = frame;
         let content = self.render_content(cx);
         if self.details.entrances == 0 {
             return content;

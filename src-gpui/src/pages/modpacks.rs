@@ -79,7 +79,7 @@ pub struct ModpacksPage {
     trusting: Task<()>,
     /// A shared pack's cards' `Mod.tsx` entrance, and where it puts them
     /// this frame.
-    shared_entrance: motion::CardEntrance,
+    shared_entrance: motion::Clock,
     shared_frame: Option<(Pixels, f32)>,
 }
 
@@ -115,7 +115,7 @@ impl ModpacksPage {
             watch: Some(LocalPacks::watch(cx)),
             sync_conflict: None,
             trusting: Task::ready(()),
-            shared_entrance: motion::CardEntrance::Rest,
+            shared_entrance: motion::Clock::Rest,
             shared_frame: None,
         }
     }
@@ -287,7 +287,7 @@ fn pill<E: Styled>(control: E) -> E {
 impl Render for ModpacksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.shared_frame = match self.view {
-            View::Shared { .. } => self.shared_entrance.frame(window),
+            View::Shared { .. } => self.shared_entrance.cards(window),
             View::List | View::Details { .. } => None,
         };
         if let Some(modpack) = self.sync_conflict.take() {

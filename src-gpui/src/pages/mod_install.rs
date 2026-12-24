@@ -1,7 +1,7 @@
 //! The install page for one mod, after `ModInstallPage` in the desktop app:
 //! its details and dependencies, and where to install it.
 
-use std::{rc::Rc, sync::Arc, time::Instant};
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FontWeight,
@@ -30,7 +30,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::{self, CardEntrance, HeroFrame},
+    motion::{self, Clock, HeroFrame},
     ops::{Ended, InFlight, opener},
     pages::{
         install_location::{self, LocationPicker, initial_location, is_pack},
@@ -193,7 +193,7 @@ pub struct ModInstallView {
     hero: Option<Hero>,
     /// The dependencies' `Mod.tsx` entrance, and where it puts them this
     /// frame.
-    entrance: CardEntrance,
+    entrance: Clock,
     card_frame: Option<(Pixels, f32)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -204,39 +204,20 @@ impl EventEmitter<InstallViewEvent> for ModInstallView {}
 /// was opened from and shrink back into it as it closes.
 struct Hero {
     origin: Bounds<Pixels>,
-    phase: HeroPhase,
-}
-
-/// Each phase's clock starts at the first frame that draws it.
-enum HeroPhase {
-    Opening(Option<Instant>),
-    Rest,
-    Closing(Option<Instant>),
+    closing: bool,
+    clock: Clock,
 }
 
 impl Hero {
-    /// Where the transition is this frame, `None` at rest. Asks for the
-    /// next frame while it moves.
+    /// Where the transition is this frame, `None` at rest.
     fn frame(&mut self, window: &mut Window) -> Option<HeroFrame> {
-        let (start, opening) = match &mut self.phase {
-            HeroPhase::Rest => return None,
-            HeroPhase::Opening(start) => (start, true),
-            HeroPhase::Closing(start) => (start, false),
-        };
-        let elapsed = start.get_or_insert_with(Instant::now).elapsed();
-        if opening {
-            let Some(frame) = motion::hero_open(elapsed) else {
-                self.phase = HeroPhase::Rest;
-                return None;
-            };
-            window.request_animation_frame();
-            return Some(frame);
+        if !self.closing {
+            let elapsed = self.clock.elapsed(motion::HERO_OPEN, window)?;
+            return Some(motion::hero_open(elapsed));
         }
         // Held at the card until the opener takes the page away.
-        if elapsed < motion::HERO_COLLAPSE {
-            window.request_animation_frame();
-        }
-        Some(motion::hero_close(elapsed))
+        let elapsed = self.clock.elapsed(motion::HERO_COLLAPSE, window);
+        Some(motion::hero_close(elapsed.unwrap_or(motion::HERO_COLLAPSE)))
     }
 }
 
@@ -309,9 +290,10 @@ impl ModInstallView {
             scroll: ScrollHandle::new(),
             hero: origin.map(|origin| Hero {
                 origin,
-                phase: HeroPhase::Opening(None),
+                closing: false,
+                clock: Clock::Pending,
             }),
-            entrance: CardEntrance::Rest,
+            entrance: Clock::Rest,
             card_frame: None,
             _subscriptions: subscriptions,
         };
@@ -328,13 +310,7 @@ impl ModInstallView {
     /// Whether the page is shrinking back into the card it grew out of,
     /// over what it returns to.
     pub fn closing(&self) -> bool {
-        matches!(
-            self.hero,
-            Some(Hero {
-                phase: HeroPhase::Closing(_),
-                ..
-            })
-        )
+        self.hero.as_ref().is_some_and(|hero| hero.closing)
     }
 
     /// Leaves the page: a page at rest that grew out of a card first
@@ -342,17 +318,10 @@ impl ModInstallView {
     /// growing, or opened otherwise, leaves at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         match &mut self.hero {
-            Some(Hero {
-                phase: HeroPhase::Closing(_),
-                ..
-            }) => {}
-            Some(
-                hero @ Hero {
-                    phase: HeroPhase::Rest,
-                    ..
-                },
-            ) => {
-                hero.phase = HeroPhase::Closing(None);
+            Some(hero) if hero.closing => {}
+            Some(hero) if matches!(hero.clock, Clock::Rest) => {
+                hero.closing = true;
+                hero.clock.restart();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(motion::HERO_COLLAPSE).await;
                     let _ = this.update(cx, |_, cx| cx.emit(InstallViewEvent::Close));
@@ -1003,7 +972,7 @@ fn count_badge(count: usize) -> impl IntoElement {
 impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
-        self.card_frame = self.entrance.frame(window);
+        self.card_frame = self.entrance.cards(window);
         let hero = self
             .hero
             .as_mut()
