@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Anchor, App, Context, ElementId, Entity, IntoElement, SharedString, Task, Window,
-    prelude::FluentBuilder as _,
+    Anchor, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, SharedString,
+    Task, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     Disableable as _, Icon,
@@ -161,63 +161,93 @@ impl Actions {
 }
 
 fn labelled(id: ElementId, tone: Tone, labels: Labels, icon: MdIcon, cx: &App) -> Button {
+    let selector = id.clone();
     match labels.text {
         Some(text) => widgets::small_pill_button(id, tone, text, Some(icon), cx),
         None => widgets::round_button(id, tone, icon, Round::Toolbar, cx),
     }
     .tooltip(labels.title.clone())
     .accessibility_label(labels.title)
+    .debug_selector(move || selector.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
-    use crate::{loadable::Loadable, pages::installed_content::model::SectionFiles, test_app};
-    use gpui::TestAppContext;
+    use crate::{pages::installed_content::model::SectionFiles, test_app};
+    use gpui::{TestAppContext, VisualTestContext};
     use quadrant_core::mc_mod::ModType;
+
+    /// The page with the resource pack `a.zip` of the Minecraft folder ticked,
+    /// and beside that folder the Prism Launcher instance `survival`.
+    fn open_ticked(
+        dir: &Path,
+        cx: &mut TestAppContext,
+    ) -> (Entity<InstalledContentPage>, VisualTestContext) {
+        let packs = dir.join("mc/resourcepacks");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(packs.join("a.zip"), "a").unwrap();
+        let prism = dir.join("prism");
+        let minecraft = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
+        test_app::write_instance(&prism, "survival", minecraft);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let config = serde_json::json!({ "prismLauncherFolder": prism });
+        std::fs::write(dir.join("data/config.json"), config.to_string()).unwrap();
+
+        let (page, mut cx) = test_app::open(dir, cx, |_, cx| InstalledContentPage::new(cx));
+        test_app::wait_for(&mut cx, "the listing", |cx| {
+            page.read_with(cx, |page, _| page.content.listed().len() == 2)
+        });
+        let section = SectionFiles::of("minecraft", ModType::ResourcePack, &[]).section;
+        page.update(&mut cx, |page, cx| {
+            page.content.select_all(&section);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (page, cx)
+    }
+
+    fn press(button: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+    }
 
     #[gpui::test]
     fn a_delete_waits_for_a_second_click_in_time(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let packs = dir.path().join("mc/resourcepacks");
-        std::fs::create_dir_all(&packs).unwrap();
-        let pack = packs.join("a.zip");
-        std::fs::write(&pack, "a").unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| InstalledContentPage::new(cx));
-        test_app::wait_for(&mut cx, "the listing", |cx| {
-            page.read_with(cx, |page, _| {
-                matches!(page.content.locations, Loadable::Ready(_))
-            })
-        });
-        let section = SectionFiles::of("minecraft", ModType::ResourcePack, &[]).section;
-        page.update(&mut cx, |page, _| page.content.select_all(&section));
-        let actions = page.read_with(&cx, |page, _| page.actions.clone());
-        let click = |cx: &mut gpui::VisualTestContext| {
-            let delete = Op::Delete {
-                control: Control::Selection,
-                groups: page.read_with(cx, |page, _| page.content.files_of(&Control::Selection)),
-            };
-            actions.update_in(cx, |actions, window, cx| {
-                actions.ask_delete(delete, window, cx)
-            });
-            cx.run_until_parked();
-        };
-        let armed = |cx: &gpui::VisualTestContext| {
-            actions.read_with(cx, |actions, _| actions.armed.is_some())
+        let (page, mut cx) = open_ticked(dir.path(), cx);
+        let pack = dir.path().join("mc/resourcepacks/a.zip");
+        let armed = |cx: &VisualTestContext| {
+            page.read_with(cx, |page, cx| page.actions.read(cx).armed.is_some())
         };
 
-        click(&mut cx);
+        press("delete:#selection", &mut cx);
         assert!(armed(&cx));
         cx.executor().advance_clock(ARM_TIMEOUT);
         cx.run_until_parked();
         assert!(!armed(&cx), "it was left alone for too long");
 
-        click(&mut cx);
+        press("delete:#selection", &mut cx);
         assert!(pack.exists(), "the first click only arms it");
-        click(&mut cx);
+        press("delete:#selection", &mut cx);
         assert!(!armed(&cx));
         test_app::wait_for(&mut cx, "the delete and the new listing", |cx| {
             !pack.exists() && page.read_with(cx, |page, _| page.content.selection.is_empty())
         });
+    }
+
+    #[gpui::test]
+    fn a_copy_goes_where_its_menu_says(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open_ticked(dir.path(), cx);
+        press("copy:#selection", &mut cx);
+        cx.simulate_keystrokes("down enter");
+        let instance = dir.path().join("prism/instances/survival");
+        let copy = instance.join("minecraft/resourcepacks/a.zip");
+        test_app::wait_for(&mut cx, "the copy", |_| copy.exists());
+        assert!(dir.path().join("mc/resourcepacks/a.zip").exists());
     }
 }

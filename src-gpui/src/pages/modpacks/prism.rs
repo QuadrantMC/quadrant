@@ -379,7 +379,7 @@ fn muted(text: impl Into<SharedString>) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::Op as _;
+    use crate::{ops::Op as _, test_app};
     use quadrant_core::models::ModLoader;
 
     fn instance(id: &str, version: Option<&str>, applied: Option<&str>) -> PrismInstance {
@@ -480,15 +480,6 @@ mod tests {
         );
     }
 
-    fn write_instance(prism: &std::path::Path, id: &str, components: &str) -> std::path::PathBuf {
-        let dir = prism.join("instances").join(id);
-        std::fs::create_dir_all(dir.join("minecraft")).unwrap();
-        std::fs::write(dir.join("instance.cfg"), format!("name={id}\n")).unwrap();
-        let pack = format!(r#"{{"formatVersion":1,"components":[{components}]}}"#);
-        std::fs::write(dir.join("mmc-pack.json"), pack).unwrap();
-        dir
-    }
-
     /// Applies a modpack to a throwaway Prism Launcher instance and unlinks
     /// it again through the host calls the menu makes. The instance already
     /// runs the modpack's loader, so applying never asks Prism's metadata
@@ -500,10 +491,10 @@ mod tests {
         // Never the real Prism Launcher folder.
         let prism = temp.path().join("prism");
         let fabric = r#"{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}"#;
-        let survival = write_instance(&prism, "survival", fabric);
+        let survival = test_app::write_instance(&prism, "survival", fabric);
         std::fs::create_dir_all(survival.join("minecraft/mods")).unwrap();
         std::fs::write(survival.join("minecraft/mods/own.jar"), "own").unwrap();
-        write_instance(
+        test_app::write_instance(
             &prism,
             "old",
             r#"{"uid":"net.minecraft","version":"1.20.1"}"#,
