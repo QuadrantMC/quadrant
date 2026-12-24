@@ -7,6 +7,7 @@ use crate::{
     events::{HostEvent, Progress},
     game_dir::GameDir,
     mc_mod::{
+        Provider, count_installed,
         download::{fetch, hash_file},
         enrich_installed_mod,
     },
@@ -16,7 +17,7 @@ use crate::{
     },
     pack_dir::{PackDir, SYNC_INFO, lock_packs, validate_modpack_name},
     ports::{EventSink, SettingsStore},
-    prism, settings,
+    prism,
 };
 use anyhow::{Context as _, anyhow};
 use chrono::Utc;
@@ -881,13 +882,12 @@ async fn install_files(
     ));
     std::fs::create_dir(&staging)?;
     let staging = StagingDir(staging);
-    download_missing_files(
+    let downloaded = download_missing_files(
         &mut mod_config,
         &expected_file_names,
         &modpack_folder,
         &staging.0,
         old_mod_config.as_ref(),
-        settings,
         event_sink,
     )
     .await?;
@@ -935,6 +935,7 @@ async fn install_files(
         modpack: pack.name().to_string(),
         progress: Progress::DONE,
     });
+    count_installed(settings, &downloaded);
     log::info!("Modpack installation complete");
     if let Some(link) = link {
         let info = SyncInfo {
@@ -1046,16 +1047,16 @@ const DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// Fills `staging` with every entry's file that the pack folder does not
 /// already hold, and records each entry's `sha512` in `mod_config`. An entry
-/// that carries one must match it, or nothing is installed.
+/// that carries one must match it, or nothing is installed. Returns where each
+/// file it downloaded from a provider came from.
 async fn download_missing_files(
     mod_config: &mut InstalledModpack,
     file_names: &[String],
     modpack_folder: &Path,
     staging: &Path,
     old_mod_config: Option<&InstalledModpack>,
-    settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<()> {
+) -> Result<Vec<Provider>> {
     let mods = &mut mod_config.mods;
     let total_mods = mods.len() as u64;
     let mut downloads = Vec::new();
@@ -1090,14 +1091,10 @@ async fn download_missing_files(
     // Dropping the stream on the first error cancels the downloads in flight.
     let mut downloads = futures::stream::iter(downloads).buffer_unordered(DOWNLOAD_CONCURRENCY);
     let mut downloaded = 0;
-    let (mut modrinth, mut curseforge) = (0_i64, 0_i64);
+    let mut providers = Vec::new();
     while let Some(result) = downloads.next().await {
         let (index, hash) = result?;
-        match mods[index].source {
-            ModSource::Modrinth => modrinth += 1,
-            ModSource::CurseForge => curseforge += 1,
-            ModSource::Online | ModSource::Quadrant => {}
-        }
+        providers.extend(mods[index].source.site());
         mods[index].sha512 = Some(hash);
         downloaded += 1;
         // install_modpack sends 1.0 once the files are moved into the pack.
@@ -1107,13 +1104,7 @@ async fn download_missing_files(
         });
     }
 
-    if modrinth + curseforge > 0 {
-        settings.edit(|values| {
-            settings::MODRINTH_USAGE.add(values, modrinth);
-            settings::CURSEFORGE_USAGE.add(values, curseforge);
-        })?;
-    }
-    Ok(())
+    Ok(providers)
 }
 
 /// Streams one entry's file to `file` and returns its SHA-512, failing with
@@ -1199,7 +1190,10 @@ impl Drop for StagingDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mc_mod::ModType, settings::MemorySettings};
+    use crate::{
+        mc_mod::ModType,
+        settings::{self, MemorySettings},
+    };
     use httpmock::prelude::*;
     use std::{cell::RefCell, io::Read};
     use tempfile::tempdir;
@@ -2719,6 +2713,37 @@ mod tests {
         );
 
         assert!(!modpack_path(&mc_folder, "alpha").exists());
+    }
+
+    #[tokio::test]
+    async fn files_that_never_reach_the_modpack_do_not_count_as_usage() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/mod.jar");
+            then.status(200).body("jar");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        // Nothing can be moved over a folder that isn't empty.
+        let in_the_way = modpack_path(&mc_folder, "alpha").join("mod.jar/kept");
+        std::fs::create_dir_all(in_the_way).unwrap();
+        let mod_ = InstalledMod {
+            name: "Mod".to_string(),
+            source: ModSource::Modrinth,
+            ..online_mod("mod", server.url("/mod.jar"))
+        };
+        let store = MemorySettings::default();
+
+        let installed = install_modpack(
+            &mc_folder,
+            incoming(vec![mod_]),
+            &store,
+            &CollectingEvents::default(),
+        )
+        .await;
+
+        installed.unwrap_err();
+        assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 0);
     }
 
     #[tokio::test]

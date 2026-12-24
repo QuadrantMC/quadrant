@@ -19,6 +19,7 @@ use crate::{
 use cache::file_hash;
 use cache::get_cache_index;
 use download::{Hashes, copy_hashing, fetch, hash_file};
+pub(crate) use provider::count_installed;
 
 pub mod cache;
 mod curseforge;
@@ -382,7 +383,6 @@ pub async fn install_mod(
         .await?
         .ok_or(ErrorCode::NoVersion)?;
     ensure_downloadable(&file)?;
-    settings.edit(|values| provider.usage_setting().add(values, 1))?;
     let download_path = get_file(file, id.clone(), event_sink).await?;
 
     let installing = |progress| {
@@ -415,6 +415,7 @@ pub async fn install_mod(
     .await?;
 
     installing(Progress::DONE);
+    count_installed(settings, &[provider]);
 
     Ok(())
 }
@@ -1338,6 +1339,65 @@ mod tests {
         .await
         .unwrap_err();
         assert!(error.to_string().contains("unsupportedDownload"));
+    }
+
+    /// Modrinth's newest file of `sodium` is `name`, with these bytes.
+    fn offer_sodium(server: &httpmock::MockServer, name: &str, bytes: &[u8]) {
+        let url = server.url(format!("/{name}"));
+        let version = serde_json::json!({
+            "id": "version",
+            "project_id": "AANobbMI",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{
+                "hashes": { "sha1": file_hash(bytes), "sha512": cache::sha512_hex(bytes) },
+                "url": url,
+                "filename": name,
+                "primary": true,
+                "size": bytes.len()
+            }]
+        });
+        server.mock(|when, then| {
+            when.path("/v2/project/sodium/version");
+            then.status(200).json_body(serde_json::json!([version]));
+        });
+    }
+
+    #[tokio::test]
+    async fn a_mod_counts_as_usage_once_it_is_installed() {
+        let _guard = cache::tests::set_cache_dir();
+        let server = http::ProviderServer::start().await;
+        offer_sodium(&server, "sodium.jar", b"mod bytes");
+        let dir = tempfile::tempdir().unwrap();
+        seed_modpack(dir.path(), "alpha", Vec::new());
+        let settings = crate::settings::MemorySettings::default();
+        let install = async || {
+            install_mod(
+                &[dir.path().to_path_buf()],
+                &settings,
+                &CollectingEvents::default(),
+                "sodium".to_string(),
+                "1.20.1".to_string(),
+                ModLoader::Fabric,
+                ModSource::Modrinth,
+                Some("alpha".to_string()),
+                ModType::Mod,
+                None,
+            )
+            .await
+        };
+        let counted = || settings.get(&crate::settings::MODRINTH_USAGE).unwrap();
+
+        // The download answers 404.
+        install().await.unwrap_err();
+        assert_eq!(counted(), 0);
+
+        server.mock(|when, then| {
+            when.path("/sodium.jar");
+            then.status(200).body("mod bytes");
+        });
+        install().await.unwrap();
+        assert_eq!(counted(), 1);
+        assert_eq!(settings.writes(), 1);
     }
 
     #[tokio::test]
