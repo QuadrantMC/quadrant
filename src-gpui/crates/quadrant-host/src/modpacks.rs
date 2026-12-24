@@ -1,7 +1,7 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
@@ -17,6 +17,7 @@ use quadrant_core::{
     },
     ports::EventSink as _,
 };
+use tokio::time::timeout;
 
 use crate::{QuadrantHost, config_store::ConfigStore};
 
@@ -100,20 +101,21 @@ impl QuadrantHost {
     }
 
     /// Applies an empty pack for the newest Minecraft version, so that no mods
-    /// are. The version is only a label, so without a connection the pack has
-    /// none.
+    /// are. The version is only a label, so the pack has none when the
+    /// connection is down or slow.
     pub async fn clear_applied_modpack(&self) -> Result<()> {
-        let newest = match get_versions().await {
-            Ok(versions) => versions.into_iter().next().map(|newest| newest.version),
-            Err(error) => {
-                log::warn!("Couldn't ask for the newest Minecraft version: {error:#}");
-                None
-            }
-        };
+        let versions = timeout(Duration::from_secs(3), get_versions())
+            .await
+            .unwrap_or_else(|late| Err(late.into()))
+            .inspect_err(|error| {
+                log::warn!("Couldn't ask for the newest Minecraft version: {error:#}")
+            })
+            .unwrap_or_default();
+        let newest = versions.into_iter().next();
+        let version = newest.map_or_else(|| "-".to_string(), |newest| newest.version);
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
         let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
-        let version = newest.unwrap_or_else(|| "-".to_string());
         self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
             .await?;
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
@@ -200,6 +202,7 @@ mod tests {
     use httpmock::Method::GET;
     use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
     use serde_json::json;
+    use std::time::{Duration, Instant};
 
     #[tokio::test]
     async fn no_mods_are_applied_after_clearing_with_or_without_a_connection() {
@@ -231,6 +234,23 @@ mod tests {
         assert!(empty.is_applied);
         assert_eq!(empty.version, "1.21.11");
         assert!(empty.mods.is_empty());
+    }
+
+    #[tokio::test]
+    async fn clearing_does_not_wait_for_a_stalled_connection() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path("/v2/tag/game_version");
+            then.status(200)
+                .delay(Duration::from_secs(20))
+                .json_body(json!([]));
+        });
+
+        let started = Instant::now();
+        fixture.host.clear_applied_modpack().await.unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(fixture.folders.pack(FREE_MODPACK).await.is_applied);
     }
 
     #[cfg(not(target_os = "windows"))]
