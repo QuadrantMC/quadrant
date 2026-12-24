@@ -31,7 +31,8 @@ pub struct Found {
     pub shown: Vec<ModCard>,
     pub more: More,
     /// Installed since they were found, by mod id and the location picked for
-    /// it: their download button retires.
+    /// it: their download button retires. A mod is here only until its modpack
+    /// is read again.
     pub installed: HashSet<(String, Option<String>)>,
 }
 

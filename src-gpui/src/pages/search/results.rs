@@ -35,6 +35,7 @@ use crate::{
     i18n::{t, t_with},
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
+    local_packs::LocalPacks,
     motion::Clock,
     ops::{Ended, InFlight},
     pages::{
@@ -87,8 +88,18 @@ impl SearchResults {
             cx.new(|cx| SelectState::new(SearchableVec::new(sorts.to_vec()), None, window, cx));
         let installs = Installs::global(cx);
         let ops = InFlight::global(cx);
+        let packs = LocalPacks::global(cx);
         let subscriptions = vec![
             cx.observe(&installs, |_, _, cx| cx.notify()),
+            // From here on the modpack itself says whether it has a mod. It
+            // knows nothing of resource and shader packs.
+            cx.observe(&packs, |this, _, cx| {
+                if this.filters.read(cx).filters().content == ContentType::Mods
+                    && let Loadable::Ready(found) = &mut this.found
+                {
+                    found.installed.clear();
+                }
+            }),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
                 if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result) {
                     this.retire(request, cx);
@@ -588,7 +599,7 @@ fn empty_state(
 pub mod tests {
     use quadrant_core::{
         mc_mod::{ModType, Provider},
-        models::{ModLoader, ModSource},
+        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     };
 
     use super::*;
@@ -715,6 +726,35 @@ pub mod tests {
             retire(page, request("Alpha", None), cx);
             assert!(offered(page, cx));
         });
+    }
+
+    #[gpui::test]
+    fn an_installed_mod_is_offered_again_once_it_is_deleted(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        let modpack_has = |mods: Vec<InstalledMod>, cx: &mut gpui::VisualTestContext| {
+            let alpha = LocalModpack {
+                mods,
+                ..alpha.clone()
+            };
+            cx.update(|_, cx| {
+                LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![alpha]), cx))
+            });
+        };
+        page.update(&mut cx, |page, cx| {
+            let done = InstallRequest::into_target(&sodium, &alpha, None);
+            page.results
+                .update(cx, |results, cx| results.retire(&done, cx));
+            assert!(first_card(page, cx).finished, "before the modpack is read");
+        });
+        let jar = "https://example.com/sodium.jar".to_string();
+        let entry = InstalledMod::minimal(sodium.id.clone(), ModSource::Online, jar);
+        modpack_has(vec![entry], &mut cx);
+        assert!(page.read_with(&cx, first_card).installed);
+        modpack_has(Vec::new(), &mut cx);
+        let card = page.read_with(&cx, first_card);
+        assert!(!card.installed && !card.finished);
     }
 
     #[gpui::test]
