@@ -2,7 +2,7 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
-use chrono::{Days, Utc};
+use chrono::{DateTime, Days, Utc};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
 use uuid::Uuid;
@@ -266,7 +266,8 @@ settings! {
     /// When a person last changed a synced setting here, as RFC 3339. A new
     /// installation has nothing to push, so an account's cloud copy is newer.
     LAST_SETTINGS_UPDATED: String =
-        Setting::new("lastSettingsUpdated", || "1970-01-01T00:00:00+00:00".to_string());
+        Setting::new("lastSettingsUpdated", || "1970-01-01T00:00:00+00:00".to_string())
+            .accepting(|date| DateTime::parse_from_rfc3339(date).is_ok());
     MC_FOLDER: String = Setting::new("mcFolder", || {
         get_mc_folder()
             .ok()

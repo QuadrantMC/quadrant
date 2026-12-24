@@ -206,6 +206,7 @@ mod tests {
             ("lastPage", "-1"),
             ("channel", "nightly"),
             ("channel", "true"),
+            ("lastSettingsUpdated", "yesterday"),
         ] {
             let before = stored(key);
             let error = set(&ctx, key, value).await.err();
@@ -215,7 +216,11 @@ mod tests {
             assert_eq!(stored(key), before, "{key} {value}");
         }
 
+        // A value of another type, as an older version took it, can be put right.
+        let wrong = "nativeDecorations";
+        ctx.host.set_config_value(wrong, json!("yes")).unwrap();
         for (key, value, kept) in [
+            (wrong, "true", json!(true)),
             ("uiScale", "110.5", json!(110.5)),
             ("cacheKeepAlive", "7", json!(7)),
             ("modrinth", "false", json!(false)),

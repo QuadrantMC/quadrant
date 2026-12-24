@@ -6,8 +6,10 @@ use serde_json::Value;
 /// Whether `key` is stored as text even when the text looks like JSON, such as
 /// a `1.21` version.
 fn is_text(key: &str, current: Option<&Value>) -> bool {
-    settings::find(key).is_some_and(|setting| setting.holds(&"text".into()))
-        || matches!(current, Some(Value::String(_)))
+    match settings::find(key) {
+        Some(setting) => setting.holds(&"text".into()),
+        None => matches!(current, Some(Value::String(_))),
+    }
 }
 
 /// Turns a typed value into what gets stored. JSON literals (`true`, `3`,
