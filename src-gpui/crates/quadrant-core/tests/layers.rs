@@ -80,7 +80,9 @@ fn source_files() -> Vec<PathBuf> {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 collect(&path, files);
-            } else if !path.ends_with("test_support.rs") {
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && !path.ends_with("test_support.rs")
+            {
                 files.push(path);
             }
         }
