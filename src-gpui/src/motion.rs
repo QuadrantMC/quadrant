@@ -1,5 +1,6 @@
-//! The desktop app's motion, as tokens and the curves that play them. Each
-//! animation plays once per change and then stops asking for frames.
+//! The desktop app's motion, as tokens and the curves that play them. Every
+//! animation but a spinner's plays once per change and then stops asking for
+//! frames.
 //!
 //! - A page, and an install page opened by a link, comes in through
 //!   [`entering`]: `initial {y: 24, opacity: 0}` to `animate {y: 0,
