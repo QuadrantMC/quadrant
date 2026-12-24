@@ -89,8 +89,8 @@ pub enum HostEvent {
         modpack: String,
         progress: Progress,
     },
-    /// The install of a modpack ended without its files, however far their
-    /// download had come.
+    /// The install of a modpack failed or was given up, so no more progress of
+    /// its download comes.
     ModpackDownloadFailed {
         modpack: String,
     },

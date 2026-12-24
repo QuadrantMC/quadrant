@@ -839,12 +839,32 @@ async fn install(
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
-    let modpack = mod_config.name.clone();
-    let installed = install_files(mc_folder, mod_config, link, settings, event_sink).await;
-    if installed.is_err() {
-        event_sink.publish(HostEvent::ModpackDownloadFailed { modpack });
+    let mut announced = AnnouncedInstall {
+        modpack: mod_config.name.clone(),
+        event_sink,
+        finished: false,
+    };
+    install_files(mc_folder, mod_config, link, settings, event_sink).await?;
+    announced.finished = true;
+    Ok(())
+}
+
+/// Says that no more progress comes of an install that doesn't finish, also
+/// when its future is dropped: signing out ends an automatic update that way.
+struct AnnouncedInstall<'a, E: EventSink> {
+    modpack: String,
+    event_sink: &'a E,
+    finished: bool,
+}
+
+impl<E: EventSink> Drop for AnnouncedInstall<'_, E> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let modpack = std::mem::take(&mut self.modpack);
+            self.event_sink
+                .publish(HostEvent::ModpackDownloadFailed { modpack });
+        }
     }
-    installed
 }
 
 async fn install_files(
@@ -2844,20 +2864,18 @@ mod tests {
         assert!(!has_staging_folder(&modpack_path(&mc_folder, "many")));
     }
 
-    #[tokio::test]
-    async fn an_install_that_fails_halfway_says_that_no_more_progress_comes() {
-        let server = MockServer::start();
+    /// A pack of two files, the second of which turns out to be gone after
+    /// `delay`.
+    fn half_served_pack(server: &MockServer, delay: std::time::Duration) -> InstalledModpack {
         server.mock(|when, then| {
             when.method(GET).path("/here.jar");
             then.status(200).body("jar");
         });
         server.mock(|when, then| {
             when.method(GET).path("/gone.jar");
-            then.status(404)
-                .delay(std::time::Duration::from_millis(300));
+            then.status(404).delay(delay);
         });
-        let (_dir, mc_folder) = setup_mc_folder();
-        let pack = InstalledModpack {
+        InstalledModpack {
             mod_config_version: "2".to_string(),
             quadrant_version: String::new(),
             name: "alpha".to_string(),
@@ -2866,24 +2884,55 @@ mod tests {
             mods: ["here", "gone"]
                 .map(|id| online_mod(id, server.url(format!("/{id}.jar"))))
                 .to_vec(),
-        };
+        }
+    }
+
+    fn one_file_and_no_more() -> [HostEvent; 2] {
+        let modpack = || "alpha".to_string();
+        [
+            HostEvent::ModpackDownloadProgress {
+                modpack: modpack(),
+                progress: Progress::of(1, 3),
+            },
+            HostEvent::ModpackDownloadFailed { modpack: modpack() },
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_install_that_fails_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_millis(300));
         let events = CollectingEvents::default();
 
         install_modpack(&mc_folder, pack, &MemorySettings::default(), &events)
             .await
             .unwrap_err();
 
-        let modpack = || "alpha".to_string();
-        assert_eq!(
-            *events.events.borrow(),
-            [
-                HostEvent::ModpackDownloadProgress {
-                    modpack: modpack(),
-                    progress: Progress::of(1, 3),
-                },
-                HostEvent::ModpackDownloadFailed { modpack: modpack() },
-            ]
-        );
+        assert_eq!(*events.events.borrow(), one_file_and_no_more());
+    }
+
+    #[tokio::test]
+    async fn an_install_given_up_halfway_says_that_no_more_progress_comes() {
+        let server = MockServer::start();
+        let (_dir, mc_folder) = setup_mc_folder();
+        let pack = half_served_pack(&server, std::time::Duration::from_secs(60));
+        let events = CollectingEvents::default();
+        let settings = MemorySettings::default();
+        let first_progress = async {
+            while events.events.borrow().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+
+        tokio::select! {
+            installed = install_modpack(&mc_folder, pack, &settings, &events) => {
+                panic!("nothing gave it up: {installed:?}")
+            }
+            () = first_progress => {}
+        }
+
+        assert_eq!(*events.events.borrow(), one_file_and_no_more());
     }
 
     async fn install_cloud_copy(
