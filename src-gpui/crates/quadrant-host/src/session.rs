@@ -62,7 +62,8 @@ impl Session {
     }
 
     pub(crate) async fn stop_work(&self) {
-        end(&mut *self.work.lock().await).await;
+        let mut work = self.work.lock().await;
+        end(&mut work).await;
         self.notifications.clear();
     }
 
@@ -297,6 +298,7 @@ mod tests {
 
             // An account without notifications would show nothing itself.
             assert!(next_shown(&mut events).await.is_empty());
+            account_changed(&mut events).await;
             assert_eq!(next_shown(&mut events).await, ["second account's"]);
             host.stop_background_workers().await.unwrap();
         }
@@ -313,6 +315,73 @@ mod tests {
         fixture.host.stop_background_workers().await.unwrap();
 
         assert_eq!(place_in_the_history(&fixture), Some(json!("seen")));
+    }
+
+    /// The app stops the workers once it finds nobody signed in, which can be
+    /// before they do.
+    #[tokio::test]
+    async fn workers_started_again_show_nothing_from_before() {
+        let fixture = Fixture::new();
+        fixture.serve_notification("access", "first account's");
+        fixture.serve_notification("second-access", "second account's");
+        fixture.accept_sign_in("second-access");
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        next_shown(&mut events).await;
+        fixture.host.stop_background_workers().await.unwrap();
+
+        let other_process = fixture.folders.host();
+        other_process
+            .oauth2_login("code".into(), "http://127.0.0.1:4000".into(), None)
+            .await
+            .unwrap();
+        fixture.host.start_background_workers().await.unwrap();
+
+        assert_eq!(next_shown(&mut events).await, ["second account's"]);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_is_due_is_refreshed_without_a_request_needing_it() {
+        let fixture = Fixture::new();
+        fixture.accept_sign_in_with("refresh_token=refresh", "new-access");
+        let secrets = fixture.folders.secrets();
+        secrets.set_secret("accountTokenRefreshAt", "0").unwrap();
+
+        let mut events = fixture.host.subscribe_events();
+        fixture.host.start_background_workers().await.unwrap();
+        account_changed(&mut events).await;
+
+        let token = secrets.get_secret("accountToken").unwrap();
+        assert_eq!(token.as_deref(), Some("new-access"));
+    }
+
+    #[tokio::test]
+    async fn settings_changed_here_are_pushed_to_the_cloud() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(GET).path("/quadrant/settings_sync/get");
+            then.status(200).json_body(json!({
+                "settings": "{}",
+                "sync_date": "2020-01-01T00:00:00+00:00",
+            }));
+        });
+        let push = fixture.server.mock(|when, then| {
+            when.method(POST).path("/quadrant/settings_sync/submit");
+            then.status(200);
+        });
+        fixture
+            .host
+            .set_config_value("silentNews", json!(true))
+            .unwrap();
+
+        fixture.host.start_background_workers().await.unwrap();
+        let pushed = async {
+            while push.calls_async().await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let pushed = tokio::time::timeout(Duration::from_secs(90), pushed);
+        pushed.await.expect("no push");
     }
 
     #[tokio::test]

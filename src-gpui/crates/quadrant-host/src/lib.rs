@@ -446,6 +446,21 @@ mod tests {
         assert_eq!(host.get_config_value("custom").unwrap(), None);
     }
 
+    #[test]
+    fn a_synced_setting_changed_here_is_newer_than_the_cloud_copy() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let clock = || host.setting(&settings::LAST_SETTINGS_UPDATED).unwrap();
+        let before = clock();
+
+        host.set_config_value("silentNews", json!(true)).unwrap();
+        assert_ne!(clock(), before);
+
+        folders.set(&settings::LAST_SETTINGS_UPDATED, before.clone());
+        host.remove_config_value("silentNews").unwrap();
+        assert_ne!(clock(), before);
+    }
+
     /// As after `quadrantmc settings unset`, while the app that wrote the defaults
     /// still runs.
     #[tokio::test]

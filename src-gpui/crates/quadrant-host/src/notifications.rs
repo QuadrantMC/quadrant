@@ -151,12 +151,14 @@ impl Notifications {
 
     async fn connect(&self) -> Result<Socket> {
         let token = self.account.access_token()?;
-        let seen = self.saved_cursor()?;
+        // Another Quadrant process moves the saved cursor too, past what only it saw.
+        let last_seen = self.inbox().last_time();
+        let since = last_seen.or(self.saved_cursor()?.created_at);
         let connection = Connection {
             token: &token,
             user_agent: &self.user_agent,
             connection_id: &self.connection_id,
-            since: seen.created_at.as_deref(),
+            since: since.as_deref(),
         };
         connection.open().await
     }
@@ -197,7 +199,7 @@ impl Notifications {
     }
 
     /// Shows notifications, which run from old to new, and does what they ask
-    /// for. Both can bring one again, and then nothing happens.
+    /// for. The history and the socket can bring one again, which does nothing.
     async fn take_in(&self, notifications: Vec<Notification>) -> Result<()> {
         let updates = self.updates.pending(&notifications);
         let news = {
@@ -267,7 +269,7 @@ mod tests {
         CLOUD_PACK, Fixture, PACK, SYNCED_AT, lists_the_cloud_pack_again, notification,
         update_notification,
     };
-    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader};
+    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader, settings};
     use serde_json::json;
     use tokio::sync::broadcast;
 
@@ -314,6 +316,36 @@ mod tests {
         assert_eq!(shown(&mut events), [["seen"]]);
         let cursor = notifications.saved_cursor().unwrap();
         assert_eq!(cursor.notification_id.as_deref(), Some("seen"));
+    }
+
+    /// `quadrantmc notifications watch` moves the saved place too, past what only
+    /// it has shown.
+    #[tokio::test]
+    async fn the_socket_brings_everything_since_the_last_one_seen_here() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let connects_from = async |since: &str| {
+            let socket = fixture.server.mock(|when, then| {
+                when.path("/account/notifications/ws")
+                    .header("authorization", "Bearer access")
+                    .query_param("since", since);
+                then.status(503);
+            });
+            assert!(notifications.connect().await.is_err());
+            socket.assert();
+        };
+
+        let saved = "2026-12-02T00:00:00Z";
+        let cursor = NotificationCursor {
+            created_at: Some(saved.to_string()),
+            notification_id: Some("seen there".to_string()),
+        };
+        notifications.save_cursor(cursor).unwrap();
+        connects_from(saved).await;
+
+        let seen = notification("seen here");
+        notifications.take_in(vec![seen.clone()]).await.unwrap();
+        connects_from(&seen.created_at).await;
     }
 
     #[tokio::test]
@@ -388,7 +420,10 @@ mod tests {
             membership("m1", "pack-1"),
             membership("m2", "pack-1"),
             membership("m3", "pack-2"),
-            notification("n1"),
+            Notification {
+                notification_type: Some("invite_to_sync".to_string()),
+                ..membership("i1", "pack-3")
+            },
         ];
         notifications.take_in(history).await.unwrap();
         assert_eq!(listed_again(), ["pack-1", "pack-2"]);
@@ -396,6 +431,58 @@ mod tests {
         let seen = vec![membership("m1", "pack-1")];
         notifications.take_in(seen).await.unwrap();
         assert!(listed_again().is_empty());
+    }
+
+    /// The synced modpack was pushed elsewhere, minutes after it was last synced
+    /// here. The API has one notification per modpack: each push gives it another
+    /// time and message but leaves its id.
+    fn pushed_after(minutes: i64) -> Notification {
+        Notification {
+            created_at: format!("2026-12-01T00:{minutes:02}:00Z"),
+            ..update_notification(
+                "update",
+                &SyncedModpack {
+                    name: PACK.to_string(),
+                    minecraft_version: "1.21.1".to_string(),
+                    mod_loader: ModLoader::Fabric,
+                    mods: "[]".to_string(),
+                    owners: Vec::new(),
+                    last_synced: SYNCED_AT + minutes * 60,
+                    modpack_id: CLOUD_PACK.to_string(),
+                },
+            )
+        }
+    }
+
+    async fn minutes_synced(fixture: &Fixture) -> i64 {
+        (fixture.folders.pack(PACK).await.last_synced / 1000 - SYNCED_AT) / 60
+    }
+
+    #[tokio::test]
+    async fn every_push_to_a_modpack_updates_it_here() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        for minutes in [1, 2] {
+            let update = frame(&pushed_after(minutes));
+            notifications.take_in_frame(&update).await.unwrap();
+            assert_eq!(minutes_synced(&fixture).await, minutes);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_left_to_the_user_is_carried_out_after_signing_in_again() {
+        let fixture = Fixture::new();
+        let notifications = notifications(&fixture);
+        let update = frame(&pushed_after(1));
+        fixture.folders.set(&settings::AUTO_QUADRANT_SYNC, false);
+        notifications.take_in_frame(&update).await.unwrap();
+        fixture.folders.set(&settings::AUTO_QUADRANT_SYNC, true);
+        notifications.take_in_frame(&update).await.unwrap();
+        assert_eq!(minutes_synced(&fixture).await, 0);
+
+        notifications.forget();
+        notifications.take_in_frame(&update).await.unwrap();
+        assert_eq!(minutes_synced(&fixture).await, 1);
     }
 
     /// The user can then install it from the list of cloud packs, so that has to
