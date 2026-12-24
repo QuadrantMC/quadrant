@@ -361,17 +361,19 @@ pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &st
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        components::tests::{component, pack_with, uids},
-        *,
-    };
+    use super::{components::tests::pack_with, *};
     use crate::models::modpack_path;
-    #[cfg(not(target_os = "windows"))]
-    use crate::modpacks::edit::{PackChange, create_modpack, delete_modpack, update_modpack};
-    use crate::test_support::ProviderServer;
-    use httpmock::Method::GET;
     use serde_json::json;
     use tempfile::{TempDir, tempdir};
+    #[cfg(not(target_os = "windows"))]
+    use {
+        super::components::tests::{component, uids},
+        crate::{
+            modpacks::edit::{PackChange, create_modpack, delete_modpack, update_modpack},
+            test_support::ProviderServer,
+        },
+        httpmock::Method::GET,
+    };
 
     fn write_instance(instances_dir: &Path, id: &str, name: &str, pack: &Value) -> PathBuf {
         let dir = instances_dir.join(id);
