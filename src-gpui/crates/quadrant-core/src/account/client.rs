@@ -387,7 +387,7 @@ pub(super) mod testing {
     use httpmock::MockServer;
 
     use super::*;
-    use crate::account::ACCOUNT_ENV_TEST_MUTEX;
+    use crate::test_support::ACCOUNT_ENV_TEST_MUTEX;
 
     /// Clones share their secrets, so a test can keep one and give the client
     /// the other.

@@ -1159,23 +1159,13 @@ mod tests {
     use super::*;
     use crate::{
         fs::{lock_file, sha512_hex},
-        mc_mod::{ModType, http::ProviderServer},
-        settings::{self, MemorySettings},
+        mc_mod::ModType,
+        settings,
+        test_support::{ACCOUNT_ENV_TEST_MUTEX, CollectingEvents, MemorySettings, ProviderServer},
     };
     use httpmock::prelude::*;
-    use std::{cell::RefCell, io::Read};
+    use std::io::Read;
     use tempfile::tempdir;
-
-    #[derive(Default)]
-    struct CollectingEvents {
-        events: RefCell<Vec<HostEvent>>,
-    }
-
-    impl EventSink for CollectingEvents {
-        fn publish(&self, event: HostEvent) {
-            self.events.borrow_mut().push(event);
-        }
-    }
 
     fn setup_mc_folder() -> (tempfile::TempDir, PathBuf) {
         let dir = tempdir().unwrap();
@@ -1467,11 +1457,10 @@ mod tests {
         assert_eq!(contents, "jar");
 
         let progress: Vec<Progress> = events
-            .events
-            .borrow()
-            .iter()
+            .all()
+            .into_iter()
             .filter_map(|event| match event {
-                HostEvent::ExportProgress(value) => Some(*value),
+                HostEvent::ExportProgress(value) => Some(value),
                 _ => None,
             })
             .collect();
@@ -1530,15 +1519,10 @@ mod tests {
         // An entry shared without a hash gets the one of the bytes written.
         assert_eq!(installed.mods[0].sha512, Some(sha512_hex(b"mod-bytes")));
         assert_eq!(store.get(&settings::MODRINTH_USAGE).unwrap(), 1);
-        assert!(
-            events
-                .events
-                .borrow()
-                .contains(&HostEvent::ModpackDownloadProgress {
-                    modpack: "alpha".to_string(),
-                    progress: Progress::DONE,
-                })
-        );
+        assert!(events.all().contains(&HostEvent::ModpackDownloadProgress {
+            modpack: "alpha".to_string(),
+            progress: Progress::DONE,
+        }));
     }
 
     #[tokio::test]
@@ -2304,7 +2288,7 @@ mod tests {
 
     impl ApiBase {
         fn set(base: &str) -> Self {
-            let guard = crate::account::ACCOUNT_ENV_TEST_MUTEX
+            let guard = ACCOUNT_ENV_TEST_MUTEX
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             crate::account::set_backend_base_url_override(Some(base)).unwrap();
@@ -2808,13 +2792,12 @@ mod tests {
             5 + total as i64
         );
         let progress: Vec<Progress> = events
-            .events
-            .borrow()
-            .iter()
+            .all()
+            .into_iter()
             .filter_map(|event| match event {
                 HostEvent::ModpackDownloadProgress { modpack, progress } => {
                     assert_eq!(modpack, "many");
-                    Some(*progress)
+                    Some(progress)
                 }
                 _ => None,
             })
@@ -2870,7 +2853,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(*events.events.borrow(), one_file_and_no_more());
+        assert_eq!(events.all(), one_file_and_no_more());
     }
 
     #[tokio::test]
@@ -2881,7 +2864,7 @@ mod tests {
         let events = CollectingEvents::default();
         let settings = MemorySettings::default();
         let first_progress = async {
-            while events.events.borrow().is_empty() {
+            while events.all().is_empty() {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         };
@@ -2893,7 +2876,7 @@ mod tests {
             () = first_progress => {}
         }
 
-        assert_eq!(*events.events.borrow(), one_file_and_no_more());
+        assert_eq!(events.all(), one_file_and_no_more());
     }
 
     async fn install_cloud_copy(

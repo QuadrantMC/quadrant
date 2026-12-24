@@ -460,8 +460,8 @@ mod tests {
     use super::*;
     use sha1::Digest;
 
-    use crate::mc_mod::http::ProviderServer;
     use crate::models::{InstalledModpack, ModLoader};
+    use crate::test_support::ProviderServer;
     use httpmock::prelude::*;
     use tempfile::tempdir;
 

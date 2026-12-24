@@ -399,8 +399,8 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> 
 mod tests {
     use super::*;
     use crate::{
-        mc_mod::http::ProviderServer,
         models::{InstalledModpack, ModLoader},
+        test_support::ProviderServer,
     };
     use httpmock::prelude::*;
     use tempfile::tempdir;

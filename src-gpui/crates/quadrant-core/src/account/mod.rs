@@ -15,9 +15,6 @@ pub mod quadrant_settings_sync;
 pub mod quadrant_share;
 pub mod quadrant_sync;
 
-#[cfg(test)]
-pub(crate) static ACCOUNT_ENV_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Returns the default backend base URL.
 /// The compile-time default can be overridden by setting the `QUADRANT_API_BASE_URL`
 /// environment variable at build time. Runtime overrides (via env var or CLI) take
@@ -103,6 +100,7 @@ pub fn backend_base_url() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::ACCOUNT_ENV_TEST_MUTEX;
 
     #[test]
     fn tokens_only_go_over_https_or_to_this_machine() {

@@ -1,5 +1,5 @@
-use std::time::Duration;
-
+use super::get_user_agent;
+use crate::{Result, error::ErrorCode};
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions, MokaManager};
 use moka::future::Cache as MokaCache;
 use once_cell::sync::Lazy;
@@ -7,15 +7,14 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
-
-use super::get_user_agent;
-use crate::{Result, error::ErrorCode};
+use std::time::Duration;
 
 /// How long a connection may take to open, and how long an open one may go
 /// without sending a byte. A stalled server fails the request instead of
 /// hanging the command (and any per-pack update guard) forever, while a slow
 /// but moving download still finishes.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Builder for the process-wide `reqwest` clients.
@@ -168,72 +167,9 @@ impl<T> IntoIterator for List<T> {
 }
 
 #[cfg(test)]
-static PROVIDER_HTTP_TEST_MUTEX: Lazy<tokio::sync::Mutex<()>> =
-    Lazy::new(|| tokio::sync::Mutex::new(()));
-
-#[cfg(test)]
-async fn clear_provider_http_cache() {
+pub(crate) async fn clear_provider_http_cache() {
     PROVIDER_HTTP_CACHE_MANAGER
         .clear()
         .await
         .expect("failed to clear provider HTTP cache");
-}
-
-/// A mock server that every request through an [`Api`] goes to instead of the
-/// real one, for one test at a time and with nothing cached.
-#[cfg(test)]
-pub(crate) struct ProviderServer {
-    server: httpmock::MockServer,
-    _turn: tokio::sync::MutexGuard<'static, ()>,
-}
-
-#[cfg(test)]
-const TEST_BASES: [&str; 3] = [
-    "QUADRANT_TEST_MODRINTH_API_BASE",
-    "QUADRANT_TEST_CURSEFORGE_API_BASE",
-    "QUADRANT_TEST_PRISM_META_BASE",
-];
-
-#[cfg(test)]
-impl ProviderServer {
-    pub(crate) async fn start() -> Self {
-        let turn = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-        super::curseforge::clear_curseforge_fingerprint_cache().await;
-        let server = httpmock::MockServer::start();
-        Self::answer_from(&server.base_url());
-        Self {
-            server,
-            _turn: turn,
-        }
-    }
-
-    /// Sends the requests that follow to `address`.
-    pub(crate) fn answer_from(address: &str) {
-        unsafe {
-            for base in TEST_BASES {
-                std::env::set_var(base, address);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Deref for ProviderServer {
-    type Target = httpmock::MockServer;
-
-    fn deref(&self) -> &Self::Target {
-        &self.server
-    }
-}
-
-#[cfg(test)]
-impl Drop for ProviderServer {
-    fn drop(&mut self) {
-        unsafe {
-            for base in TEST_BASES {
-                std::env::remove_var(base);
-            }
-        }
-    }
 }

@@ -107,7 +107,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::settings::MemorySettings;
+    use crate::test_support::MemorySettings;
 
     #[tokio::test]
     async fn snapshot_leaves_the_country_for_the_server() {

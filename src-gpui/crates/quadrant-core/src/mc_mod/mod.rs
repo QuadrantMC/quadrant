@@ -23,7 +23,7 @@ use download::fetch;
 pub(crate) use provider::count_installed;
 
 pub mod cache;
-mod curseforge;
+pub(crate) mod curseforge;
 mod curseforge_fingerprint;
 pub(crate) mod download;
 pub(crate) mod http;
@@ -798,7 +798,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{models::InstalledModpack, settings::MemorySettings};
+    use crate::{
+        models::InstalledModpack,
+        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
+    };
 
     #[test]
     fn mod_type_reads_every_label_a_frontend_sends() {
@@ -1170,17 +1173,6 @@ mod tests {
         assert!(agent.contains(env!("CARGO_PKG_VERSION")));
     }
 
-    #[derive(Default)]
-    struct CollectingEvents {
-        events: std::sync::Mutex<Vec<HostEvent>>,
-    }
-
-    impl EventSink for CollectingEvents {
-        fn publish(&self, event: HostEvent) {
-            self.events.lock().unwrap().push(event);
-        }
-    }
-
     fn mod_on_modrinth(id: &str) -> ProjectRef {
         ProjectRef {
             provider: Provider::Modrinth,
@@ -1232,8 +1224,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_mod_counts_as_usage_once_it_is_installed() {
-        let _guard = cache::tests::set_cache_dir();
-        let server = http::ProviderServer::start().await;
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
         let version = sodium_version(&server, "sodium.jar", b"mod bytes");
         server.mock(|when, then| {
             when.path("/v2/project/sodium/version");
@@ -1267,8 +1259,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_named_version_of_a_modrinth_mod_is_the_one_installed() {
-        let _guard = cache::tests::set_cache_dir();
-        let server = http::ProviderServer::start().await;
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
         let newest = sodium_version(&server, "new.jar", b"new");
         let named = sodium_version(&server, "old.jar", b"old");
         server.mock(|when, then| {
@@ -1322,8 +1314,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_update_says_how_far_it_is_like_any_install() {
-        let _guard = cache::tests::set_cache_dir();
-        let server = http::ProviderServer::start().await;
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
         server.mock(|when, then| {
             when.path("/sodium.jar");
             then.status(200).body("mod bytes");
@@ -1341,7 +1333,7 @@ mod tests {
         .await
         .unwrap();
 
-        let events = events.events.into_inner().unwrap();
+        let events = events.all();
         let at = |stage, progress| {
             HostEvent::ModProgress(ModProgress {
                 mod_id: "sodium".to_string(),
@@ -1362,8 +1354,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_pack_is_downloaded_once_for_every_game_folder_it_goes_to() {
-        let _guard = cache::tests::set_cache_dir();
-        let server = http::ProviderServer::start().await;
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
         let download = server.mock(|when, then| {
             when.path("/Faithful.zip");
             then.status(200).body("pack bytes");
@@ -1393,7 +1385,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_nothing_can_go_to_is_refused_before_the_download() {
-        let server = http::ProviderServer::start().await;
+        let server = ProviderServer::start().await;
         let any = server.mock(|_, then| {
             then.status(200);
         });
@@ -1439,7 +1431,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(events.events.lock().unwrap().is_empty(), "{url}");
+            assert!(events.all().is_empty(), "{url}");
             error.to_string()
         };
         for (provider, url) in [
@@ -1458,7 +1450,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_update_is_another_file_than_the_one_installed() {
-        let server = http::ProviderServer::start().await;
+        let server = ProviderServer::start().await;
         server.mock(|when, then| {
             when.path("/v2/project/AANobbMI/version")
                 .query_param("game_versions", "[\"1.20.1\"]")
@@ -1511,7 +1503,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_file_redownloads_when_cached_file_is_missing() {
-        let _guard = crate::mc_mod::cache::tests::set_cache_dir();
+        let _guard = set_cache_dir();
         let server = httpmock::MockServer::start();
         let download = server.mock(|when, then| {
             when.method(httpmock::Method::GET).path("/mod.jar");
@@ -1546,7 +1538,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_file_reports_a_refused_download_without_blaming_sign_in() {
-        let _guard = crate::mc_mod::cache::tests::set_cache_dir();
+        let _guard = set_cache_dir();
         let server = httpmock::MockServer::start();
         server.mock(|when, then| {
             when.method(httpmock::Method::GET).path("/refused.jar");
@@ -1575,7 +1567,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_file_refuses_a_file_with_no_hash_and_a_wrong_sha512() {
-        let _guard = crate::mc_mod::cache::tests::set_cache_dir();
+        let _guard = set_cache_dir();
         let server = httpmock::MockServer::start();
         let download = server.mock(|when, then| {
             when.method(httpmock::Method::GET).path("/mod.jar");
@@ -1643,7 +1635,7 @@ mod tests {
 
     #[tokio::test]
     async fn modrinth_dependencies_refuse_an_id_that_leaves_the_project_path() {
-        let server = http::ProviderServer::start().await;
+        let server = ProviderServer::start().await;
         let any = server.mock(|_, then| {
             then.status(200).json_body(serde_json::json!({}));
         });

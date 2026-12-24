@@ -252,38 +252,10 @@ async fn add_cache_entry(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::{CacheIndex, add_cache_index, file_hash, get_cache_index, init_cache};
+    use crate::test_support::set_cache_dir;
     use chrono::{Days, Utc};
-
-    static CACHE_ENV_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    pub(crate) struct CacheDirGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        _dir: tempfile::TempDir,
-    }
-
-    impl Drop for CacheDirGuard {
-        fn drop(&mut self) {
-            unsafe {
-                std::env::remove_var("QUADRANT_TEST_CACHE_DIR");
-            }
-        }
-    }
-
-    pub(crate) fn set_cache_dir() -> CacheDirGuard {
-        let lock = CACHE_ENV_TEST_MUTEX
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_CACHE_DIR", dir.path());
-        }
-        CacheDirGuard {
-            _lock: lock,
-            _dir: dir,
-        }
-    }
 
     #[test]
     fn file_hash_computes_sha1() {

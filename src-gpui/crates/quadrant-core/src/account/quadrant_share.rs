@@ -93,7 +93,7 @@ mod tests {
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledMod, ModLoader, ModSource},
-        settings::MemorySettings,
+        test_support::MemorySettings,
     };
     use httpmock::Method::{GET, POST};
     use serde_json::json;

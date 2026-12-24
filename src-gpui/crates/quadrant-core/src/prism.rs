@@ -660,7 +660,7 @@ mod tests {
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::modpacks::{PackChange, create_modpack, delete_modpack, update_modpack};
-    use crate::{error::user_facing, mc_mod::http::ProviderServer};
+    use crate::{error::user_facing, test_support::ProviderServer};
     use httpmock::Method::GET;
     use tempfile::{TempDir, tempdir};
 

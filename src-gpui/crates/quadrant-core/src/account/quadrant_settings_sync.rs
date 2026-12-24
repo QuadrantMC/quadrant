@@ -121,7 +121,7 @@ mod tests {
     use super::*;
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
-        settings::MemorySettings,
+        test_support::MemorySettings,
     };
     use httpmock::{
         Method::{GET, POST},

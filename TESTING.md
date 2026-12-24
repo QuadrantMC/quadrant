@@ -55,9 +55,9 @@ code as `*.test.ts` / `*.test.tsx`.
 `quadrant-core` takes its host services as `&impl Trait` parameters
 (`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
 `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
-there is **no mocking framework** and we don't add one. Examples of the fakes are
-inline in `config.rs` and `modpacks.rs`. The account tests share theirs, with the server
-they talk to, in `account/client.rs` (`testing`).
+there is **no mocking framework** and we don't add one. The
+settings and events most tests take are in `test_support.rs`. The account tests share
+their secrets, with the server they talk to, in `account/client.rs` (`testing`).
 
 - **Pure logic** (model conversions, serde round-trips, fingerprinting, name/path
   validation, RSS parsing): tested directly with fixed inputs.
@@ -66,11 +66,11 @@ they talk to, in `account/client.rs` (`testing`).
   reads a global cache dir; a test-only `QUADRANT_TEST_CACHE_DIR` override
   seam redirects it (guarded by a test mutex).
 - **HTTP** (`mc_mod/*`, `account/*`): tested with `httpmock`. Provider tests start a
-  `mc_mod::http::ProviderServer`: it sends both providers' requests to one mock server
+  `test_support::ProviderServer`: it sends both providers' requests to one mock server
   through a test-only env seam (`QUADRANT_TEST_MODRINTH_API_BASE`,
   `QUADRANT_TEST_CURSEFORGE_API_BASE`), empties the process-wide HTTP cache and keeps
   other provider tests waiting. The account backend honors `QUADRANT_API_BASE_URL` at
-  runtime, and its tests must lock `ACCOUNT_ENV_TEST_MUTEX`.
+  runtime, and its tests must lock `test_support::ACCOUNT_ENV_TEST_MUTEX`.
 
 `quadrant-host` tests (`src-gpui/crates/quadrant-host/src`) sit in the module that owns
 the state they are about, such as `config_store.rs` or `notifications.rs`. `testing.rs`

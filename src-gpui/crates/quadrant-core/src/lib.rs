@@ -111,5 +111,7 @@ pub mod rss;
 pub mod search;
 pub mod settings;
 pub mod telemetry;
+#[cfg(test)]
+mod test_support;
 
 pub use anyhow::{Error, Result};

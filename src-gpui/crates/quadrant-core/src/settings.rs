@@ -2,12 +2,11 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
+use crate::{Result, config::get_mc_folder, ports::SettingsStore};
 use chrono::{Days, Utc};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
 use uuid::Uuid;
-
-use crate::{Result, config::get_mc_folder, ports::SettingsStore};
 
 /// The stored values by their keys.
 pub type Values = Map<String, Value>;
@@ -285,54 +284,11 @@ pub fn initialize(store: &impl SettingsStore) -> Result<()> {
     })
 }
 
-/// Settings in memory, for tests.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct MemorySettings {
-    values: std::sync::Mutex<Values>,
-    writes: std::sync::atomic::AtomicUsize,
-}
-
-#[cfg(test)]
-impl MemorySettings {
-    pub(crate) fn with(values: Value) -> Self {
-        let Value::Object(values) = values else {
-            panic!("settings are an object");
-        };
-        Self {
-            values: values.into(),
-            writes: Default::default(),
-        }
-    }
-
-    pub(crate) fn writes(&self) -> usize {
-        self.writes.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-#[cfg(test)]
-impl SettingsStore for MemorySettings {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        Ok(self.values.lock().unwrap().get(key).cloned())
-    }
-
-    fn entries(&self) -> Result<Values> {
-        Ok(self.values.lock().unwrap().clone())
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        change(&mut self.values.lock().unwrap());
-        self.writes
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::test_support::MemorySettings;
+    use serde_json::json;
 
     #[test]
     fn every_key_is_declared_once() {
