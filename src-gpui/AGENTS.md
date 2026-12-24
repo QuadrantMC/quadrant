@@ -66,11 +66,10 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - The language, UI scale, color theme, icon shape and native decorations are `prefs::Prefs`, a global read before the window opens. The UI scale is the theme's font size, so lengths the desktop app gives in rem are `rems(..)` (or `theme::rem()` when computed), and `px` stays for its `[..px]` classes.
 - Remote images (mod icons, screenshots) are `remote_images::img(url, cx)`, never a bare `img(url)`: gpui's own cache keeps every decoded image and every failure for good, while `RemoteImages` keeps them within a byte budget, least recently drawn out first, and retries a failure after 30 s. gpui fetches them through `Backend::http_client`, which `main` installs, which runs on the backend's runtime and which caps their time and size. Only https addresses on the providers' CDNs load (`remote_images::is_trusted`, the desktop app's `imageHosts.ts`); `img` returns `None` for any other and the caller draws a placeholder, since the URLs come from provider data and shared packs. Addresses opened in the browser go through `web::open_external`, never `cx.open_url`.
 
-## gpui-component 0.9.0 gotchas
+## gpui-component gotchas, checked with 1.1.0
 
 - A `ButtonCustomVariant` paints its resting color at 20% strength. `widgets::filled` sets the background explicitly; build buttons through `widgets`.
 - `Button::icon` resizes the icon to the button's size. For a large icon in a round button, add the `Icon` as a child.
-- Opening or closing a dialog reads the window's `Root`. Inside `WindowHandle::update` the root is already borrowed, so defer with `window.defer`.
 - A `Button` sets its label's text size from its `Size`, overriding a text size on the button itself. Set the size on the child you pass in, as `widgets` does.
 - `Input` and `Select` draw their own border and background unless `.appearance(false)`.
 - `Window::render_to_image` exists only with gpui's `test-support` feature, which the `screenshot` feature turns on. On Linux gpui doesn't implement it, so `--screenshot` fails there, except in the private KWin sessions of `scripts/screenshots-linux.sh` and `scripts/store-screenshots.sh`, where Spectacle takes the window.
