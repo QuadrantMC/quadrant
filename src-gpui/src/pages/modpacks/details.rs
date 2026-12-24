@@ -406,6 +406,7 @@ impl ModpacksPage {
 /// asked, as `SharedModpackView` shows it.
 fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
     h_flex()
+        .debug_selector(|| "loading-mods".into())
         .mt_4()
         .justify_center()
         .items_center()

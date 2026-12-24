@@ -235,6 +235,7 @@ pub fn mod_search_bar(
 pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &App) -> AnyElement {
     let trimmed = query.trim();
     v_flex()
+        .debug_selector(|| "no-matching-mods".into())
         .w_full()
         .items_center()
         .justify_center()
@@ -264,6 +265,7 @@ pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &Ap
                     None,
                     cx,
                 )
+                .debug_selector(|| "clear-mod-search".into())
                 .mt_4()
                 .on_click(move |_, window, cx| {
                     search.update(cx, |input, cx| {
@@ -1307,6 +1309,77 @@ mod tests {
                 );
             });
         }
+    }
+
+    /// The pack "Alpha" of mods from links, which no provider is asked about.
+    fn alpha(mods: &[&str]) -> LocalModpack {
+        let mut modpack = crate::pages::search::logic::tests::modpack(
+            "Alpha",
+            "1.21.1",
+            quadrant_core::models::ModLoader::Fabric,
+        );
+        modpack.mods = mods
+            .iter()
+            .map(|id| {
+                let link = format!("https://example.com/{id}.jar");
+                InstalledMod::minimal(id.to_string(), ModSource::Online, link)
+            })
+            .collect();
+        modpack
+    }
+
+    fn open_alpha(
+        dir: &std::path::Path,
+        mods: &[&str],
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
+        let modpack = Arc::new(alpha(mods));
+        let (view, cx) =
+            crate::test_app::open(dir, cx, |_, cx| ModpackView::new(modpack, false, cx));
+        cx.simulate_resize(gpui::size(px(1082.), px(900.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn drawn(cx: &mut gpui::VisualTestContext) -> Vec<&'static str> {
+        ["mod-sodium", "mod-iris", "mod-jei", "no-matching-mods"]
+            .into_iter()
+            .filter(|each| cx.debug_bounds(each).is_some())
+            .collect()
+    }
+
+    #[gpui::test]
+    fn the_search_box_picks_the_cards(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris"], cx);
+        assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris"]);
+        view.update_in(&mut cx, |view, window, cx| {
+            window.activate_window();
+            view.focus_search(window, cx);
+        });
+        for (typed, found) in [("iri", "mod-iris"), ("create", "no-matching-mods")] {
+            cx.simulate_keystrokes("ctrl-a backspace");
+            cx.simulate_input(typed);
+            cx.run_until_parked();
+            assert_eq!(drawn(&mut cx), [found], "{typed}");
+        }
+        let clear = cx.debug_bounds("clear-mod-search").unwrap().center();
+        cx.simulate_click(clear, Default::default());
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris"]);
+    }
+
+    #[gpui::test]
+    fn the_cards_follow_the_packs_manifest(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open_alpha(dir.path(), &["sodium", "iris"], cx);
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| {
+                packs.found(Ok(vec![alpha(&["iris", "jei"])]), cx)
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);
     }
 
     #[test]

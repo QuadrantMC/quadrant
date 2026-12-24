@@ -147,12 +147,21 @@ impl ModCatalog {
         self.pump(cx);
     }
 
-    /// Marks `mods` as asked about without asking, so a screenshot shows them
-    /// loading for as long as it likes.
-    #[cfg(feature = "screenshot")]
+    /// Marks `mods` as asked about without asking, so a screenshot or a test
+    /// shows them loading for as long as it likes.
+    #[cfg(any(test, feature = "screenshot"))]
     pub fn preview_pending(&mut self, mods: impl IntoIterator<Item = ModKey>) {
         for key in mods {
             self.known.insert(key, Answer::Pending);
+        }
+    }
+
+    /// Takes `record` for its provider's answer.
+    #[cfg(test)]
+    pub fn answer(&mut self, record: Project, cx: &mut Context<Self>) {
+        if let Some(key) = ModKey::new(&record.source, &record.id) {
+            self.known.insert(key, Answer::Found(Arc::new(record)));
+            cx.notify();
         }
     }
 

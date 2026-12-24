@@ -276,6 +276,7 @@ pub fn mod_card<P: 'static>(
     };
     let card = v_flex()
         .id(("mod-card", index))
+        .debug_selector(|| format!("mod-{}", item.id))
         .size_full()
         .gap_2p5()
         .p_4()
