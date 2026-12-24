@@ -5,8 +5,9 @@
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div,
 };
 use gpui_component::{
     button::Button,
@@ -39,43 +40,37 @@ use crate::{
     widgets,
 };
 
-/// The manifest a Quadrant Sync record describes, or why it can't be read.
-pub type CloudManifest = Result<Rc<InstalledModpack>, SharedString>;
-
-/// The account's Quadrant Sync records, each with the manifest it describes
-/// read once per listing: the cards draw from it every frame, and a pack's
-/// mods JSON is too large to parse that often.
-#[derive(Default)]
-pub struct SyncedList {
-    pub records: Vec<SyncedModpack>,
-    packs: Vec<CloudManifest>,
+/// One of the account's Quadrant Sync packs. Its manifest is read once per
+/// listing: the cards draw from it every frame, and a pack's mods JSON is too
+/// large to parse that often.
+#[derive(Clone)]
+pub struct CloudPack {
+    pub record: Rc<SyncedModpack>,
+    /// The manifest the record describes, under its cloud name, or why it
+    /// can't be read.
+    pub manifest: Result<Rc<InstalledModpack>, SharedString>,
 }
 
-impl SyncedList {
-    pub fn new(records: Vec<SyncedModpack>) -> Self {
-        let packs = records
-            .iter()
-            .map(|synced| {
-                synced
-                    .to_installed(&synced.name)
-                    .map(Rc::new)
-                    .map_err(describe)
-            })
-            .collect();
-        Self { records, packs }
+impl From<SyncedModpack> for CloudPack {
+    fn from(record: SyncedModpack) -> Self {
+        let manifest = record.to_installed(&record.name);
+        Self {
+            record: Rc::new(record),
+            manifest: manifest.map(Rc::new).map_err(describe),
+        }
     }
+}
 
-    /// The record at `place` in `records` and its manifest, under its cloud
-    /// name.
-    pub fn get(&self, place: usize) -> (&SyncedModpack, &CloudManifest) {
-        (&self.records[place], &self.packs[place])
+impl std::borrow::Borrow<SyncedModpack> for CloudPack {
+    fn borrow(&self) -> &SyncedModpack {
+        &self.record
     }
 }
 
 /// Why a cloud pack can't be installed or shared, when its mod list can't be
 /// read.
-pub(super) fn unreadable_notice(modpack: &CloudManifest) -> Option<impl IntoElement + use<>> {
-    let error = modpack.as_ref().err()?.clone();
+pub(super) fn unreadable_notice(pack: &CloudPack) -> Option<impl IntoElement + use<>> {
+    let error = pack.manifest.as_ref().err()?.clone();
     Some(
         div()
             .my_2()
@@ -236,22 +231,22 @@ impl ModpacksPage {
     pub(super) fn render_cloud_card(
         &self,
         index: usize,
-        synced: &SyncedModpack,
-        modpack: &CloudManifest,
-        account: &AccountInfo,
+        pack: &CloudPack,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let synced = &pack.record;
         let mut facts = vec![
             synced.minecraft_version.clone(),
             synced.mod_loader.to_string(),
         ];
-        if let Ok(modpack) = modpack {
+        if let Ok(modpack) = &pack.manifest {
             let count = modpack.mods.len().to_string();
             facts.push(t_with("modCount", &[("amount", &count)]).to_string());
         }
         let date = sync_date(synced.synced_at());
         facts.push(t_with("cloudSyncDate", &[("date", &date)]).to_string());
-        let actions = modpack
+        let actions = pack
+            .manifest
             .as_ref()
             .ok()
             .map(|modpack| self.render_cloud_actions(index, synced, modpack, cx));
@@ -284,9 +279,9 @@ impl ModpacksPage {
                     .text_color(theme::palette().text_muted)
                     .child(facts.join(" | ")),
             )
-            .children(unreadable_notice(modpack))
+            .children(unreadable_notice(pack))
             .children(actions)
-            .child(self.render_sync_panel(synced, modpack, None, account, cx))
+            .children(self.render_sync_panel(pack, None, cx))
     }
 
     /// What can be done with a cloud pack whose mods could be read.
@@ -371,12 +366,12 @@ impl ModpacksPage {
     /// deleting the cloud copy, and for an installed pack a force pull.
     pub(super) fn render_sync_panel(
         &self,
-        synced: &SyncedModpack,
-        modpack: &CloudManifest,
+        pack: &CloudPack,
         local_name: Option<&str>,
-        account: &AccountInfo,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<AnyElement> {
+        let account = self.account.as_ref()?;
+        let synced = &pack.record;
         let id = synced.modpack_id.clone();
         let open = self.open_panels.contains(&id);
         let element_id = |what: &str| gpui::ElementId::Name(format!("{what}:{id}").into());
@@ -451,7 +446,7 @@ impl ModpacksPage {
             });
             let members: Vec<_> = members.collect();
             let force_pull = local_name
-                .zip(modpack.as_ref().ok())
+                .zip(pack.manifest.as_ref().ok())
                 .map(|(name, modpack)| {
                     self.download_button(
                         element_id("force-pull"),
@@ -510,12 +505,13 @@ impl ModpacksPage {
                     .child(invite),
             )
         });
-        v_flex()
+        let panel = v_flex()
             .w_full()
             .rounded(theme::radius_card())
             .bg(theme::palette().control)
             .child(header)
-            .children(body)
+            .children(body);
+        Some(panel.into_any_element())
     }
 
     /// Asks who to invite to a Quadrant Sync pack, and whether as an admin.
@@ -677,14 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn the_listing_reads_each_pack_once_under_its_cloud_name() {
-        let list = SyncedList::new(vec![cloud("One", "one", 1), cloud("Two", "two", 2)]);
-        let (record, pack) = list.get(1);
-        let pack = pack.as_ref().unwrap();
-        assert_eq!(record.modpack_id, "two");
-        assert_eq!(pack.name, "Two");
-        assert_eq!(pack.mods.len(), 1);
-        assert!(Rc::ptr_eq(pack, list.get(1).1.as_ref().unwrap()));
+    fn a_cloud_packs_manifest_has_its_cloud_name() {
+        let pack = CloudPack::from(cloud("Two", "two", 2));
+        let manifest = pack.manifest.unwrap();
+        assert_eq!(manifest.name, "Two");
+        assert_eq!(manifest.mods.len(), 1);
     }
 
     #[test]

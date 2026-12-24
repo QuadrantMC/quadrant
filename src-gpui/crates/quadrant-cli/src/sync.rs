@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    account::quadrant_sync::{SyncedModpack, pair_modpacks},
+    account::quadrant_sync::{Modpack, SyncedModpack, pair_modpacks},
     error::is_cloud_sync_conflict,
     links::share_link,
     modpacks::listing_order,
@@ -78,13 +78,18 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             let mut locals = host.get_modpacks(true).await?;
             locals.sort_by(listing_order);
             let synced = host.account().get_synced_modpacks(true, None).await?;
-            let listed: Vec<Listed> = pair_modpacks(&locals, &synced)
+            let listed: Vec<Listed> = pair_modpacks(locals, synced)
                 .into_iter()
-                .filter_map(|row| {
-                    Some(Listed {
-                        synced: row.synced?.clone(),
-                        local_name: row.local.map(|local| local.name.clone()),
-                    })
+                .filter_map(|pack| match pack {
+                    Modpack::Local(_) => None,
+                    Modpack::Cloud(synced) => Some(Listed {
+                        synced,
+                        local_name: None,
+                    }),
+                    Modpack::Both(local, synced) => Some(Listed {
+                        synced,
+                        local_name: Some(local.name),
+                    }),
                 })
                 .collect();
             Report::new(&listed, |listed| {
@@ -129,10 +134,13 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                 Some(name) => valid_name(&name)?,
                 None => {
                     let locals = host.get_modpacks(true).await?;
-                    pair_modpacks(&locals, std::slice::from_ref(&synced))
+                    pair_modpacks(locals, [&synced])
                         .into_iter()
-                        .find_map(|row| row.synced.and(row.local))
-                        .map_or_else(|| synced.name.clone(), |local| local.name.clone())
+                        .find_map(|pack| match pack {
+                            Modpack::Both(local, _) => Some(local.name),
+                            Modpack::Local(_) | Modpack::Cloud(_) => None,
+                        })
+                        .unwrap_or_else(|| synced.name.clone())
                 }
             };
             let modpack = synced.to_installed(&name)?;

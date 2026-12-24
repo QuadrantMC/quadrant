@@ -5,7 +5,7 @@ use std::{mem::discriminant, path::PathBuf, rc::Rc, sync::Arc};
 use quadrant_core::{
     account::{
         id::AccountInfo,
-        quadrant_sync::{CloudLink, SyncedModpack, pair_modpacks},
+        quadrant_sync::{CloudLink, Modpack, SyncedModpack, pair_modpacks},
     },
     error::is_cloud_sync_conflict,
     events::HostEvent,
@@ -55,12 +55,13 @@ use crate::{
 };
 
 mod cloud;
-
 mod details;
 #[cfg(feature = "screenshot")]
 mod preview;
 mod prism;
 mod review;
+
+use cloud::CloudPack;
 
 /// About one modpack card, for the scrollbar until cards are measured.
 const CARD_HINT: gpui::Pixels = px(260.);
@@ -423,9 +424,9 @@ enum View {
 
 pub struct ModpacksPage {
     view: View,
-    packs: Entity<LocalPacks>,
-    /// The modpacks as the list orders them, made with `rows`.
-    modpacks: Vec<Arc<LocalModpack>>,
+    local: Entity<LocalPacks>,
+    /// Every modpack as the list orders them, made with `rows`.
+    packs: Vec<Modpack<Arc<LocalModpack>, CloudPack>>,
     /// Minecraft release versions, newest first.
     versions: Loadable<Vec<SharedString>>,
     ops: Entity<InFlight<Op>>,
@@ -437,7 +438,7 @@ pub struct ModpacksPage {
     /// Sync control is hidden rather than disabled.
     account: Option<AccountInfo>,
     /// `account`'s Quadrant Sync packs; `Idle` without one.
-    synced: Loadable<cloud::SyncedList>,
+    synced: Loadable<Vec<CloudPack>>,
     /// Why the last listing of the Sync packs failed. The packs an earlier one
     /// found stay in `synced`.
     sync_failed: Option<SharedString>,
@@ -484,13 +485,10 @@ enum ListRow {
     SyncFailed(SharedString),
     /// The list's only item while it loads, failed or is empty.
     Status,
-    /// A card, by its place among the merged rows and its local and cloud
-    /// records' places in `modpacks` and `synced`.
-    Card {
-        index: usize,
-        local: Option<usize>,
-        synced: Option<usize>,
-    },
+    /// The card of the modpack at this place in `packs`. A card keeps its
+    /// place in the list, and so the list its scroll position, when another
+    /// modpack takes the place.
+    Card(usize),
 }
 
 impl ModpacksPage {
@@ -537,15 +535,15 @@ impl ModpacksPage {
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, Self::op_ended).detach();
         let prism = cx.new(prism::PrismMenus::new);
-        let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this, _, cx| {
+        let local = LocalPacks::global(cx);
+        let packs_changed = cx.observe(&local, |this, _, cx| {
             this.rows_stale = true;
             cx.notify();
         });
         let mut page = Self {
             view: View::List,
-            packs,
-            modpacks: Vec::new(),
+            local,
+            packs: Vec::new(),
             versions: Loadable::Idle,
             ops,
             search,
@@ -621,7 +619,9 @@ impl ModpacksPage {
         self.rows_stale = true;
         self.sync_failed = None;
         match result {
-            Ok(records) => self.synced = Loadable::Ready(cloud::SyncedList::new(records)),
+            Ok(records) => {
+                self.synced = Loadable::Ready(records.into_iter().map(CloudPack::from).collect())
+            }
             Err(error) => {
                 let error = describe(error);
                 self.sync_failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
@@ -1083,8 +1083,7 @@ impl ModpacksPage {
         &self,
         index: usize,
         modpack: &Arc<LocalModpack>,
-        synced: Option<(&SyncedModpack, &cloud::CloudManifest)>,
-        account: Option<&AccountInfo>,
+        cloud: Option<&CloudPack>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let name = SharedString::from(modpack.name.clone());
@@ -1098,7 +1097,7 @@ impl ModpacksPage {
         )
         .disabled(broken);
         let share = op_button(share, Op::Share(modpack.name.clone()), ops::start, cx);
-        let sync = account.is_some().then(|| {
+        let sync = self.account.is_some().then(|| {
             let button = widgets::pill_button(
                 ("sync", index),
                 Tone::Positive,
@@ -1114,17 +1113,14 @@ impl ModpacksPage {
             op_button(button, op, ops::start, cx)
         });
         let mut line = metadata_line(modpack);
-        if let Some((synced, _)) = synced {
+        if let Some(cloud) = cloud {
             line.push_str(" | ");
             line.push_str(&t_with(
                 "cloudSyncDate",
-                &[("date", &sync_date(synced.synced_at()))],
+                &[("date", &sync_date(cloud.record.synced_at()))],
             ));
         }
-        let panel = synced.zip(account).map(|((synced, pack), account)| {
-            self.render_sync_panel(synced, pack, Some(&modpack.name), account, cx)
-                .into_any_element()
-        });
+        let panel = cloud.and_then(|cloud| self.render_sync_panel(cloud, Some(&modpack.name), cx));
         let apply = if modpack.is_applied {
             widgets::pill_button(
                 ("apply", index),
@@ -1232,13 +1228,13 @@ impl ModpacksPage {
                         theme::palette().control,
                         theme::palette().text_badge,
                     ))
-                    .when(synced.is_some(), |this| {
+                    .when(cloud.is_some(), |this| {
                         this.child(widgets::synced_badge(t("badgeSynced")))
                     }),
             )
             .child(div().text_color(theme::palette().text_muted).child(line))
             .children(unreadable_notice(modpack).map(|notice| div().my_2().child(notice)))
-            .children(synced.and_then(|(_, pack)| cloud::unreadable_notice(pack)))
+            .children(cloud.and_then(cloud::unreadable_notice))
             .children(self.prism.read(cx).applied_line(&modpack.name))
             .child(
                 h_flex()
@@ -1259,6 +1255,22 @@ impl ModpacksPage {
             .children(panel)
     }
 
+    /// Every modpack, each beside its cloud copy, in the list's order. None
+    /// before the local ones are read.
+    fn all_packs(&self, cx: &App) -> Vec<Modpack<Arc<LocalModpack>, CloudPack>> {
+        let local = self.local.read(cx);
+        if !matches!(local.packs(), Loadable::Ready(_)) {
+            return Vec::new();
+        }
+        let mut locals: Vec<_> = local.listed().cloned().collect();
+        locals.sort_by(|a, b| listing_order(a, b));
+        let cloud: &[CloudPack] = match &self.synced {
+            Loadable::Ready(synced) => synced,
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
+        };
+        pair_modpacks(locals, cloud.iter().cloned())
+    }
+
     /// The list view's items: the toolbar, the share banner, a failed Sync
     /// listing, then the cards, or the one status item in their place.
     fn list_rows(&self, cx: &App) -> Vec<ListRow> {
@@ -1266,31 +1278,16 @@ impl ModpacksPage {
         let mut rows = vec![ListRow::Toolbar];
         rows.extend(parse_share_code(&query).map(ListRow::Banner));
         rows.extend(self.sync_failed.clone().map(ListRow::SyncFailed));
-        if let Loadable::Ready(_) = self.packs.read(cx).packs() {
-            let synced = self.synced_slice();
-            let locals = self.modpacks.iter().map(Arc::as_ref);
-            let cards = pair_modpacks(locals.clone(), synced)
-                .into_iter()
-                .filter(|row| row.matches(&query))
-                .enumerate()
-                .map(|(index, row)| ListRow::Card {
-                    index,
-                    local: row.local.and_then(|local| place_of(local, locals.clone())),
-                    synced: row.synced.and_then(|cloud| place_of(cloud, synced)),
-                });
-            rows.extend(cards);
-        }
-        if !matches!(rows.last(), Some(ListRow::Card { .. })) {
+        let packs = self.packs.iter().enumerate();
+        rows.extend(
+            packs
+                .filter(|(_, pack)| pack.matches(&query))
+                .map(|(place, _)| ListRow::Card(place)),
+        );
+        if !matches!(rows.last(), Some(ListRow::Card(_))) {
             rows.push(ListRow::Status);
         }
         rows
-    }
-
-    fn synced_slice(&self) -> &[SyncedModpack] {
-        match &self.synced {
-            Loadable::Ready(synced) => synced.records.as_slice(),
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
-        }
     }
 
     /// Points the list at this frame's items, keeping the scroll position,
@@ -1300,8 +1297,7 @@ impl ModpacksPage {
             return;
         }
         let rows = if std::mem::take(&mut self.rows_stale) {
-            self.modpacks = self.packs.read(cx).listed().cloned().collect();
-            self.modpacks.sort_by(|a, b| listing_order(a, b));
+            self.packs = self.all_packs(cx);
             self.list_rows(cx)
         } else {
             self.rows.clone()
@@ -1313,7 +1309,7 @@ impl ModpacksPage {
         let Some(row) = self.rows.get(ix).cloned() else {
             return div().into_any_element();
         };
-        let first = ix > 0 && !matches!(self.rows[ix - 1], ListRow::Card { .. });
+        let first = ix > 0 && !matches!(self.rows[ix - 1], ListRow::Card(_));
         let last = ix + 1 == self.rows.len();
         let panel = |content: AnyElement| {
             div()
@@ -1340,24 +1336,17 @@ impl ModpacksPage {
                 .child(widgets::warning_box(error))
                 .into_any_element(),
             ListRow::Status => panel(self.render_status(cx)),
-            ListRow::Card {
-                index,
-                local,
-                synced,
-            } => {
-                let account = self.account.as_ref();
-                let synced = match (&self.synced, synced) {
-                    (Loadable::Ready(list), Some(place)) => Some(list.get(place)),
-                    _ => None,
-                };
-                let card = match (local, synced, account) {
-                    (Some(local), synced, account) => self
-                        .render_card(index, &self.modpacks[local], synced, account, cx)
+            ListRow::Card(place) => {
+                let card = match self.packs[place].clone() {
+                    Modpack::Local(local) => {
+                        self.render_card(place, &local, None, cx).into_any_element()
+                    }
+                    Modpack::Both(local, cloud) => self
+                        .render_card(place, &local, Some(&cloud), cx)
                         .into_any_element(),
-                    (None, Some((synced, pack)), Some(account)) => self
-                        .render_cloud_card(index, synced, pack, account, cx)
-                        .into_any_element(),
-                    (None, _, _) => div().into_any_element(),
+                    Modpack::Cloud(cloud) => {
+                        self.render_cloud_card(place, &cloud, cx).into_any_element()
+                    }
                 };
                 panel(
                     div()
@@ -1372,7 +1361,7 @@ impl ModpacksPage {
 
     /// The list's one item while it loads, failed or found nothing.
     fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.packs.read(cx).packs() {
+        match self.local.read(cx).packs() {
             Loadable::Idle | Loadable::Loading => {
                 status_row(widgets::circular_progress("progress").into_any_element())
             }
@@ -1396,12 +1385,6 @@ impl ModpacksPage {
             Loadable::Ready(_) => status_row(t("noModpacks").into_any_element()),
         }
     }
-}
-
-/// Where `item` itself, not one like it, is among `items`.
-fn place_of<'a, T: 'a>(item: &T, items: impl IntoIterator<Item = &'a T>) -> Option<usize> {
-    let mut items = items.into_iter();
-    items.position(|each| std::ptr::eq(each, item))
 }
 
 fn status_row(content: gpui::AnyElement) -> gpui::AnyElement {
