@@ -1,7 +1,10 @@
 //! A test window over a host on throwaway folders, for tests that press the
 //! real pages. Nobody is signed in and no credentials are set.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window};
 use gpui_component::Root;
@@ -56,6 +59,17 @@ pub fn at_every_size(check: impl Fn(crate::i18n::Locale, gpui::Pixels)) {
             crate::i18n::tests::in_locale(locale, || check(locale, gpui::px(width)));
         }
     }
+}
+
+/// Makes the instance `id` in the Prism Launcher folder `prism`, with these
+/// `components` of an `mmc-pack.json`, and returns its folder.
+pub fn write_instance(prism: &Path, id: &str, components: &str) -> PathBuf {
+    let dir = prism.join("instances").join(id);
+    std::fs::create_dir_all(dir.join("minecraft")).unwrap();
+    std::fs::write(dir.join("instance.cfg"), format!("name={id}\n")).unwrap();
+    let pack = format!(r#"{{"formatVersion":1,"components":[{components}]}}"#);
+    std::fs::write(dir.join("mmc-pack.json"), pack).unwrap();
+    dir
 }
 
 /// Waits for `done`, giving the host's threads time to answer.
