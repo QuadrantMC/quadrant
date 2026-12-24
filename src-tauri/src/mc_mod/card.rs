@@ -82,9 +82,7 @@ impl Mod {
         installed: Option<&str>,
         show_unupgradeable: bool,
     ) -> Option<Self> {
-        let barred = newest
-            .as_ref()
-            .is_some_and(|file| file.download_url.trim().is_empty());
+        let barred = newest.as_ref().is_some_and(UniversalModFile::is_barred);
         let newest = newest.filter(|_| !barred);
         let another = installed
             .zip(newest.as_ref())

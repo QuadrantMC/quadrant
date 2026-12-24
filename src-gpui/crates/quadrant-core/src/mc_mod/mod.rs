@@ -197,7 +197,8 @@ pub struct UniversalModFile {
 }
 
 impl UniversalModFile {
-    fn is_barred(&self) -> bool {
+    /// Whether its author bars other apps from downloading it.
+    pub fn is_barred(&self) -> bool {
         self.download_url.trim().is_empty()
     }
 
