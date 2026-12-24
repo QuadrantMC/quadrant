@@ -85,7 +85,7 @@ impl PackPushes {
         if linked.as_ref().is_err_and(is_modpack_missing)
             && let Some(renamed) = made.and_then(|made| only_pack_made_at(&mc_folder, made))
         {
-            linked = link(&renamed);
+            linked = link(renamed.name());
         }
         match linked {
             // Deleted while it synced.
@@ -206,17 +206,14 @@ fn made_at(folder: &Path) -> Option<SystemTime> {
     fs::metadata(folder).ok()?.created().ok()
 }
 
-fn only_pack_made_at(mc_folder: &Path, made: SystemTime) -> Option<String> {
-    let packs = fs::read_dir(mc_folder.join("modpacks")).ok()?;
-    let mut same = packs
-        .flatten()
-        .filter(|pack| made_at(&pack.path()) == Some(made));
-    let pack = same.next()?;
+fn only_pack_made_at(mc_folder: &Path, made: SystemTime) -> Option<PackDir> {
+    let mut packs = PackDir::all(mc_folder).ok()?;
+    packs.retain(|pack| made_at(&pack.path()) == Some(made));
     // On a file system that gives every folder one time it tells nothing.
-    if same.next().is_some() {
+    if packs.len() > 1 {
         return None;
     }
-    pack.file_name().into_string().ok()
+    packs.pop()
 }
 
 #[cfg(test)]
