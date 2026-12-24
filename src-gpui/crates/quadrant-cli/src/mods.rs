@@ -4,7 +4,9 @@ use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    mc_mod::{self, ModType, Project, Provider, SearchQuery, SortBy, UpdateCheck},
+    mc_mod::{
+        self, FileChoice, ModType, Project, ProjectRef, Provider, SearchQuery, SortBy, UpdateCheck,
+    },
     models::{LocalModpack, ModLoader, ModSource},
     search::{self, MergedCategory},
     settings,
@@ -13,7 +15,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args, i18n,
-    modpack::{Update, find_modpack, project_of},
+    modpack::{Update, find_modpack, install_update, project_of},
     output::{Report, table},
 };
 
@@ -388,17 +390,23 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         (None, _) => format!("Installing for Minecraft {version}."),
     });
     let _progress = ctx.out.track_progress(host);
-    host.install_mod(
-        mod_.id.clone(),
-        version.clone(),
+    let newest = FileChoice::Newest {
+        minecraft: version.clone(),
         loader,
-        mod_.source.clone(),
-        modpack.clone(),
-        mod_.mod_type,
-        request.file_id.clone(),
-        request.location.clone(),
-    )
-    .await?;
+    };
+    let install = async |project: &Project, file: FileChoice| {
+        let id = project.id.clone();
+        host.install(
+            &ProjectRef { provider, id },
+            file,
+            project.mod_type,
+            modpack.as_deref(),
+            request.location.as_deref(),
+        )
+        .await
+    };
+    let file = request.file_id.clone().map(FileChoice::Exact);
+    install(&mod_, file.unwrap_or(newest.clone())).await?;
 
     let mut dependencies = Vec::new();
     let mut failed_dependencies = Vec::new();
@@ -411,19 +419,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
             if dep.installed_in(&installed_mods).is_some() {
                 continue;
             }
-            let result = host
-                .install_mod(
-                    dep.id.clone(),
-                    version.clone(),
-                    loader,
-                    dep.source.clone(),
-                    modpack.clone(),
-                    dep.mod_type,
-                    None,
-                    request.location.clone(),
-                )
-                .await;
-            match result {
+            match install(&dep, newest.clone()).await {
                 Ok(()) => dependencies.push(dep.name),
                 Err(error) => {
                     ctx.out.warn(format!(
@@ -548,14 +544,7 @@ async fn update(ctx: &Ctx, modpack_name: &str, id: &str) -> Result<Report> {
     let project = project_of(installed).await?;
 
     let _progress = ctx.out.track_progress(host);
-    host.install_remote_file(
-        file.clone(),
-        project.mod_type,
-        Some(modpack.name.clone()),
-        project.source.clone(),
-        project.id.clone(),
-    )
-    .await?;
+    install_update(host, &project, file.clone(), &modpack.name).await?;
     let update = Update {
         project,
         new_version: Some(file.clone()),

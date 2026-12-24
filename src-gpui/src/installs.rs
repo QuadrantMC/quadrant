@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
     events::{HostEvent, ModProgress, ModStage},
-    mc_mod::{ModType, Project, UniversalModFile},
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+    mc_mod::{FileChoice, ModType, Project, ProjectRef},
+    models::{InstalledMod, LocalModpack, ModSource},
 };
 use quadrant_host::QuadrantHost;
 
@@ -21,24 +21,19 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
-/// An install of the newest file of a mod or a pack, or of the one a link
-/// named.
+/// An install or an update of a mod or a pack.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstallRequest {
     pub id: String,
     pub source: ModSource,
     pub mod_type: ModType,
-    pub version: String,
-    pub loader: ModLoader,
+    pub file: FileChoice,
     /// The modpack a mod goes into. A pack follows it to wherever it is
     /// applied, or without one goes to the Minecraft folder.
     pub modpack: Option<String>,
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
     pub content_location: Option<String>,
-    /// A specific file, from a link, instead of the newest for the version
-    /// and loader.
-    pub file_id: Option<String>,
 }
 
 impl InstallRequest {
@@ -50,12 +45,18 @@ impl InstallRequest {
             id: item.id.clone(),
             source: item.source.clone(),
             mod_type: item.mod_type,
-            version: target.version.clone(),
-            loader: target.mod_loader,
+            file: FileChoice::Newest {
+                minecraft: target.version.clone(),
+                loader: target.mod_loader,
+            },
             modpack: Some(target.name.clone()),
             content_location: location.filter(|_| is_pack(item.mod_type)),
-            file_id: None,
         }
+    }
+
+    /// Whether it is of the newer file an update check found.
+    pub fn is_update(&self) -> bool {
+        matches!(self.file, FileChoice::Resolved(_))
     }
 }
 
@@ -63,14 +64,6 @@ impl InstallRequest {
 #[derive(Clone, Debug)]
 pub enum ModOp {
     Install(InstallRequest),
-    /// Installs the newer file an update check found.
-    Update {
-        modpack: String,
-        id: String,
-        source: ModSource,
-        mod_type: ModType,
-        file: UniversalModFile,
-    },
     Delete {
         modpack: String,
         id: String,
@@ -88,7 +81,6 @@ impl ModOp {
     pub fn id(&self) -> &str {
         match self {
             Self::Install(InstallRequest { id, .. })
-            | Self::Update { id, .. }
             | Self::Delete { id, .. }
             | Self::Register { id, .. } => id,
         }
@@ -97,14 +89,12 @@ impl ModOp {
     fn modpack(&self) -> Option<&str> {
         match self {
             Self::Install(request) => request.modpack.as_deref(),
-            Self::Update { modpack, .. }
-            | Self::Delete { modpack, .. }
-            | Self::Register { modpack, .. } => Some(modpack),
+            Self::Delete { modpack, .. } | Self::Register { modpack, .. } => Some(modpack),
         }
     }
 
     pub fn downloads(&self) -> bool {
-        matches!(self, Self::Install(_) | Self::Update { .. })
+        matches!(self, Self::Install(_))
     }
 }
 
@@ -122,27 +112,18 @@ impl Op for ModOp {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
         match self {
             Self::Install(request) => {
-                host.install_mod(
-                    request.id,
-                    request.version,
-                    request.loader,
-                    request.source,
-                    request.modpack,
+                let project = ProjectRef {
+                    provider: request.source.provider()?,
+                    id: request.id,
+                };
+                host.install(
+                    &project,
+                    request.file,
                     request.mod_type,
-                    request.file_id,
-                    request.content_location,
+                    request.modpack.as_deref(),
+                    request.content_location.as_deref(),
                 )
                 .await
-            }
-            Self::Update {
-                modpack,
-                id,
-                source,
-                mod_type,
-                file,
-            } => {
-                host.install_remote_file(file, mod_type, Some(modpack), source, id)
-                    .await
             }
             Self::Delete { modpack, id } => host.delete_mod(modpack, id).await,
             Self::Register {
@@ -161,7 +142,7 @@ impl Op for ModOp {
         let (kind, text) = match result {
             Ok(()) => {
                 let done = match self {
-                    Self::Install(_) | Self::Update { .. } => "downloadSuccess",
+                    Self::Install(_) => "downloadSuccess",
                     Self::Delete { .. } => "modDeleted",
                     Self::Register { .. } => "modIdentified",
                 };
@@ -251,11 +232,9 @@ impl Installs {
                 id: item.id.clone(),
                 source: item.source.clone(),
                 mod_type: item.mod_type,
-                version: String::new(),
-                loader: ModLoader::Unknown,
+                file: FileChoice::Exact(String::new()),
                 modpack: None,
                 content_location: None,
-                file_id: None,
             })
         });
         self.ops.update(cx, |ops, cx| ops.preview(op, cx));
@@ -297,7 +276,7 @@ impl Installs {
             .iter()
             .find(|op| op.id() == id && modpack.is_some() && op.modpack() == modpack)?;
         Some(match op {
-            ModOp::Install(_) | ModOp::Update { .. } => return None,
+            ModOp::Install(_) => return None,
             ModOp::Delete { .. } => Running::Delete,
             ModOp::Register { .. } => Running::Register,
         })
@@ -309,7 +288,7 @@ mod tests {
     use super::*;
     use crate::test_app;
     use gpui::{Empty, TestAppContext};
-    use quadrant_core::events;
+    use quadrant_core::{events, models::ModLoader};
 
     /// No provider has an Online mod, so installing it asks nothing and fails.
     fn install(id: &str, modpack: &str) -> ModOp {
@@ -317,11 +296,12 @@ mod tests {
             id: id.into(),
             source: ModSource::Online,
             mod_type: ModType::Mod,
-            version: "1.21.1".into(),
-            loader: ModLoader::Fabric,
+            file: FileChoice::Newest {
+                minecraft: "1.21.1".into(),
+                loader: ModLoader::Fabric,
+            },
             modpack: Some(modpack.into()),
             content_location: None,
-            file_id: None,
         })
     }
 

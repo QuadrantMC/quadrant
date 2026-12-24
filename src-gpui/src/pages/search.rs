@@ -185,7 +185,9 @@ impl SearchPage {
         let subscriptions = vec![
             cx.observe(&installs, |_, _, cx| cx.notify()),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
-                if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result) {
+                if let (ModOp::Install(request), Ok(())) = (&ended.op, &ended.result)
+                    && !request.is_update()
+                {
                     this.retire(request);
                     cx.notify();
                 }

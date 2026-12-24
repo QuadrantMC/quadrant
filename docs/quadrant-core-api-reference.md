@@ -537,7 +537,7 @@ Important type:
 
 1. `mc_mod::Provider::search`
 2. `mc_mod::Provider::project`, for the details
-3. `mc_mod::install_mod`
+3. `mc_mod::install`
 4. forward `HostEvent::ModProgress`
 
 ### Export a modpack

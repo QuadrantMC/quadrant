@@ -6,7 +6,9 @@ use futures::future::join_all;
 use quadrant_core::{
     error::ErrorCode,
     links::{parse_share_code, share_link},
-    mc_mod::{Project, UniversalModFile, UpdateCheck, check_update, get_versions},
+    mc_mod::{
+        FileChoice, Project, ProjectRef, UniversalModFile, UpdateCheck, check_update, get_versions,
+    },
     models::{InstalledMod, LocalModpack, ModLoader, ModSource},
     modpacks::{Replaced, clean_name, listing_order, review_incoming_mods},
     settings,
@@ -438,14 +440,7 @@ async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
             let Some(file) = update.new_version.clone() else {
                 continue;
             };
-            host.install_remote_file(
-                file,
-                update.project.mod_type,
-                Some(modpack.name.clone()),
-                update.project.source.clone(),
-                update.project.id.clone(),
-            )
-            .await?;
+            install_update(host, &update.project, file, &modpack.name).await?;
         }
     }
 
@@ -467,6 +462,25 @@ async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
         }
     })?
     .failing_with(failure))
+}
+
+/// Installs the newer `file` an update check found for a mod of `modpack`.
+pub async fn install_update(
+    host: &QuadrantHost,
+    project: &Project,
+    file: UniversalModFile,
+    modpack: &str,
+) -> Result<()> {
+    let id = project.id.clone();
+    let provider = project.source.provider()?;
+    host.install(
+        &ProjectRef { provider, id },
+        FileChoice::Resolved(file),
+        project.mod_type,
+        Some(modpack),
+        None,
+    )
+    .await
 }
 
 async fn identify(ctx: &Ctx, name: &str) -> Result<Report> {

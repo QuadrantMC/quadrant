@@ -13,8 +13,8 @@ use httpmock::{
 };
 use quadrant_core::{
     account::{id::Notification, quadrant_sync::SyncedModpack},
-    mc_mod::{ModType, UniversalModFile, cache},
-    models::{InstalledMod, ModLoader, ModSource},
+    mc_mod::{FileChoice, ModType, ProjectRef, Provider, UniversalModFile, cache},
+    models::{InstalledMod, ModLoader},
     settings,
 };
 use serde_json::{Value, json};
@@ -223,12 +223,15 @@ impl Fixture {
     pub(crate) async fn install_file(&self, id: &str, mod_type: ModType) {
         let file = self.cached_file(id).await;
         self.host
-            .install_remote_file(
-                file,
+            .install(
+                &ProjectRef {
+                    provider: Provider::Modrinth,
+                    id: id.to_string(),
+                },
+                FileChoice::Resolved(file),
                 mod_type,
-                Some(PACK.to_string()),
-                ModSource::Modrinth,
-                id.to_string(),
+                Some(PACK),
+                None,
             )
             .await
             .unwrap();

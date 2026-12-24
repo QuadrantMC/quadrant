@@ -1,6 +1,6 @@
 use quadrant_core::{
     error::ErrorCode,
-    mc_mod::{SearchQuery, SortBy},
+    mc_mod::{FileChoice, ProjectRef, SearchQuery, SortBy},
     models::ModLoader,
     pack_dir::PackDir,
     settings,
@@ -24,24 +24,61 @@ pub mod curseforge;
 pub mod modrinth;
 
 host_commands! {
-    install_mod(
-        id: String,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        source: ModSource,
-        modpack: Option<String>,
-        mod_type: ModType,
-        file_id: Option<String>,
-        content_location: Option<String>,
-    ) -> ();
-    install_remote_file(
-        file: UniversalModFile,
-        mod_type: ModType,
-        modpack: Option<String>,
-        source: ModSource,
-        id: String,
-    ) -> ();
     identify_modpack(modpack: String) -> Vec<IdentifiedMod>;
+}
+
+#[tauri::command]
+pub async fn install_mod(
+    id: String,
+    minecraft_version: String,
+    mod_loader: ModLoader,
+    source: ModSource,
+    modpack: Option<String>,
+    mod_type: ModType,
+    file_id: Option<String>,
+    content_location: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<(), tauri::Error> {
+    let file = match file_id {
+        Some(file_id) => FileChoice::Exact(file_id),
+        None => FileChoice::Newest {
+            minecraft: minecraft_version,
+            loader: mod_loader,
+        },
+    };
+    let provider = source.provider().map_err(command_error)?;
+    app.state::<QuadrantHost>()
+        .install(
+            &ProjectRef { provider, id },
+            file,
+            mod_type,
+            modpack.as_deref(),
+            content_location.as_deref(),
+        )
+        .await
+        .map_err(command_error)
+}
+
+#[tauri::command]
+pub async fn install_remote_file(
+    file: UniversalModFile,
+    mod_type: ModType,
+    modpack: Option<String>,
+    source: ModSource,
+    id: String,
+    app: tauri::AppHandle,
+) -> Result<(), tauri::Error> {
+    let provider = source.provider().map_err(command_error)?;
+    app.state::<QuadrantHost>()
+        .install(
+            &ProjectRef { provider, id },
+            FileChoice::Resolved(file),
+            mod_type,
+            modpack.as_deref(),
+            None,
+        )
+        .await
+        .map_err(command_error)
 }
 
 #[tauri::command]

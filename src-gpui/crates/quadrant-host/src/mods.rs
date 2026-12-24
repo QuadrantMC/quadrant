@@ -5,10 +5,9 @@ use quadrant_core::{
     Result,
     account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
     mc_mod::{
-        FileChoice, IdentifiedMod, InstallTarget, ModType, ProjectRef, UniversalModFile,
-        identify_modpack, install,
+        FileChoice, IdentifiedMod, InstallTarget, ModType, ProjectRef, identify_modpack, install,
     },
-    models::{InstalledMod, ModLoader, ModSource},
+    models::InstalledMod,
     modpacks::{delete_mod, register_mod},
     settings,
 };
@@ -40,54 +39,6 @@ impl QuadrantHost {
             inner.pushes.push_change(&modpack).await;
         }
         Ok(())
-    }
-
-    pub async fn install_mod(
-        &self,
-        id: String,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        source: ModSource,
-        modpack: Option<String>,
-        mod_type: ModType,
-        file_id: Option<String>,
-        content_location: Option<String>,
-    ) -> Result<()> {
-        let provider = source.provider()?;
-        let file = match file_id {
-            Some(file_id) => FileChoice::Exact(file_id),
-            None => FileChoice::Newest {
-                minecraft: minecraft_version,
-                loader: mod_loader,
-            },
-        };
-        self.install(
-            &ProjectRef { provider, id },
-            file,
-            mod_type,
-            modpack.as_deref(),
-            content_location.as_deref(),
-        )
-        .await
-    }
-
-    pub async fn install_remote_file(
-        &self,
-        file: UniversalModFile,
-        mod_type: ModType,
-        modpack: Option<String>,
-        source: ModSource,
-        id: String,
-    ) -> Result<()> {
-        let provider = source.provider()?;
-        self.install(
-            &ProjectRef { provider, id },
-            FileChoice::Resolved(file),
-            mod_type,
-            modpack.as_deref(),
-            None,
-        )
-        .await
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {

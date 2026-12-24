@@ -17,7 +17,7 @@ use gpui_component::{
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    mc_mod::{MinecraftVersion, ModType, Project, get_versions},
+    mc_mod::{FileChoice, MinecraftVersion, ModType, Project, get_versions},
     models::{LocalModpack, ModLoader, ModSource},
     settings::{self, Setting, Values},
 };
@@ -590,29 +590,32 @@ impl ModInstallView {
         if !self.item.distributable || !matches!(self.pickers, Loadable::Ready(())) {
             return None;
         }
-        let version = self
-            .version
-            .read(cx)
-            .selected_value()
-            .cloned()
-            .unwrap_or_default();
+        let file = match &self.file_id {
+            Some(file_id) => FileChoice::Exact(file_id.clone()),
+            None => FileChoice::Newest {
+                minecraft: self
+                    .version
+                    .read(cx)
+                    .selected_value()
+                    .filter(|version| !version.is_empty())?
+                    .clone(),
+                loader: self
+                    .loader
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .unwrap_or(ModLoader::Unknown),
+            },
+        };
         let modpack = self.modpack.read(cx).selected_value().cloned();
-        if (self.file_id.is_none() && version.is_empty())
-            || (self.item.mod_type == ModType::Mod && modpack.is_none())
-        {
+        if self.item.mod_type == ModType::Mod && modpack.is_none() {
             return None;
         }
         Some(InstallRequest {
             id: self.item.id.clone(),
             source: self.item.source.clone(),
             mod_type: self.item.mod_type,
-            version,
-            loader: self
-                .loader
-                .read(cx)
-                .selected_value()
-                .copied()
-                .unwrap_or(ModLoader::Unknown),
+            file,
             // A pack's is the opener's target, which it follows when no
             // location is picked.
             modpack,
@@ -621,7 +624,6 @@ impl ModInstallView {
                 .read(cx)
                 .selected(cx)
                 .filter(|_| is_pack(self.item.mod_type)),
-            file_id: self.file_id.clone(),
         })
     }
 
@@ -1174,7 +1176,10 @@ mod tests {
                     });
                     view.modpack_picked(&picker, &SelectEvent::Confirm(Some(name)), window, cx);
                     let request = view.request(cx).expect("the modpack's version is offered");
-                    assert_eq!(request.version, version);
+                    let FileChoice::Newest { minecraft, .. } = request.file else {
+                        panic!("no link names a file");
+                    };
+                    assert_eq!(minecraft, version);
                 }
             });
         }

@@ -26,7 +26,7 @@ use gpui_component::{
 };
 use quadrant_core::{
     account::id::AccountInfo,
-    mc_mod::{Project, UpdateCheck, check_update},
+    mc_mod::{FileChoice, Project, UpdateCheck, check_update},
     models::{InstalledMod, LocalModpack, ModSource},
     settings,
 };
@@ -36,7 +36,7 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     i18n::{t, t_with},
-    installs::{Installs, ModOp},
+    installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
     mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
@@ -739,8 +739,10 @@ impl ModpackView {
     /// the update and identify lists.
     fn settle(&mut self, op: &ModOp) {
         match op {
-            ModOp::Update { modpack, id, .. } if *modpack == self.modpack.name => {
-                self.finished.push(id.clone())
+            ModOp::Install(request)
+                if request.is_update() && request.modpack.as_ref() == Some(&self.modpack.name) =>
+            {
+                self.finished.push(request.id.clone())
             }
             ModOp::Register { modpack, id, .. } if *modpack == self.modpack.name => {
                 if let Loadable::Ready(unknowns) = &mut self.unknowns {
@@ -766,13 +768,14 @@ impl ModpackView {
         let source = project.source.clone();
         let op = match (press, card.offer.clone()) {
             (CardPress::Delete, _) => ModOp::Delete { modpack, id },
-            (CardPress::Primary(_), Offer::Update(file)) => ModOp::Update {
-                modpack,
+            (CardPress::Primary(_), Offer::Update(file)) => ModOp::Install(InstallRequest {
                 id,
                 source,
                 mod_type: project.mod_type,
-                file,
-            },
+                file: FileChoice::Resolved(file),
+                modpack: Some(modpack),
+                content_location: None,
+            }),
             (CardPress::Select, Offer::Select { download_url }) => ModOp::Register {
                 modpack,
                 id,
