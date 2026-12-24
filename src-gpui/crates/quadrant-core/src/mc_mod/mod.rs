@@ -320,8 +320,8 @@ pub async fn check_update(
     })
 }
 
-/// Fetches full mod metadata from the upstream provider to enrich an `InstalledMod`
-/// that only has basic fields populated.
+/// Fills in an entry that has only its basic fields from its provider's record,
+/// whose id also replaces a slug the entry was asked for by.
 pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     if !mod_.name.is_empty() {
         return Ok(mod_);
@@ -331,6 +331,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
     };
     let details = provider.project(&mod_.id).await?;
     Ok(InstalledMod {
+        id: details.id,
         name: details.name,
         download_count: details.download_count,
         version: details.version,
@@ -1446,6 +1447,8 @@ mod tests {
         install("sodium").await.unwrap();
         assert!(dir.path().join("modpacks/alpha/old.jar").is_file());
         assert!(!dir.path().join("modpacks/alpha/new.jar").exists());
+        // Not under the slug it was asked for by.
+        assert_eq!(manifest(dir.path(), "alpha").mods[0].id, "AANobbMI");
 
         // The version is Sodium's.
         let error = install("lithium").await.unwrap_err();

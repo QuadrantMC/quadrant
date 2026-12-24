@@ -392,7 +392,12 @@ async fn enrich_unnamed_mods(modpack: &mut InstalledModpack) -> bool {
         match result {
             Ok(enriched) if !enriched.name.is_empty() => {
                 failures.remove(&key);
-                modpack.mods[index] = enriched;
+                // A listing leaves the id as the manifest has it, which is
+                // what a change to the entry names.
+                modpack.mods[index] = InstalledMod {
+                    id: key.1,
+                    ..enriched
+                };
                 changed = true;
             }
             // The provider has no name for it either.
@@ -1191,7 +1196,7 @@ impl Drop for StagingDir {
 mod tests {
     use super::*;
     use crate::{
-        mc_mod::ModType,
+        mc_mod::{ModType, http::ProviderServer},
         settings::{self, MemorySettings},
     };
     use httpmock::prelude::*;
@@ -1414,6 +1419,35 @@ mod tests {
         assert!(one.manifest_error.is_none());
         assert!(get_modpack(&mc_folder, "missing").await.unwrap().is_none());
         assert!(get_modpack(&mc_folder, "../one").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn listing_names_an_entry_without_changing_what_it_is_known_by() {
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/v2/project/listed-by-slug");
+            then.status(200).json_body(serde_json::json!({
+                "id": "AANobbMI", "slug": "listed-by-slug", "title": "Sodium", "project_type": "mod"
+            }));
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        let bare = InstalledMod::minimal(
+            "listed-by-slug".to_string(),
+            ModSource::Modrinth,
+            "https://cdn.modrinth.com/sodium.jar".to_string(),
+        );
+        seed_pack(&mc_folder, vec![bare], &[]);
+
+        let listed = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let saved = pack.manifest().unwrap().unwrap();
+        for entry in [&listed.mods[0], &saved.mods[0]] {
+            assert_eq!(
+                (entry.id.as_str(), entry.name.as_str()),
+                ("listed-by-slug", "Sodium")
+            );
+        }
     }
 
     #[tokio::test]
