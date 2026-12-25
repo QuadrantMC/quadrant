@@ -14,7 +14,7 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    models::{LocalModpack, ModLoader},
+    models::{LocalModpack, ModLoader, stated_version},
     pack_dir::{clean_name, strip_refused_characters},
 };
 
@@ -119,15 +119,26 @@ pub fn edit(modpack: Arc<LocalModpack>, window: &mut Window, cx: &mut App) {
     open_form(Some(modpack), window, cx);
 }
 
-/// Creates a modpack, or updates `editing` when there is one.
-fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut App) {
-    let version = match MinecraftVersions::refresh(cx).read(cx).list() {
+/// The version field for a new modpack, or with the version `editing` has.
+fn version_field(
+    editing: Option<&LocalModpack>,
+    window: &mut Window,
+    cx: &mut App,
+) -> VersionField {
+    match MinecraftVersions::refresh(cx).read(cx).list() {
         Loadable::Ready(versions) => {
-            let selected = editing
-                .as_ref()
-                .and_then(|modpack| versions.iter().position(|each| *each == modpack.version))
+            let current = editing.and_then(|modpack| stated_version(&modpack.version));
+            // A snapshot isn't among the releases.
+            let missing = current.filter(|current| !versions.iter().any(|each| each == current));
+            let versions: Vec<_> = missing
+                .into_iter()
+                .chain(versions.iter().map(String::as_str))
+                .map(|version| SharedString::from(version.to_string()))
+                .collect();
+            let selected = versions
+                .iter()
+                .position(|each| Some(each.as_ref()) == current)
                 .unwrap_or_default();
-            let versions: Vec<_> = versions.iter().map(SharedString::from).collect();
             let versions = SearchableVec::new(versions);
             VersionField::Pick(cx.new(|cx| {
                 SelectState::new(
@@ -140,14 +151,19 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
             }))
         }
         Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => {
-            let typed = editing.as_ref().map(|modpack| modpack.version.clone());
+            let typed = editing.map(|modpack| modpack.version.clone());
             VersionField::Type(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("1.21.1")
                     .default_value(typed.unwrap_or_default())
             }))
         }
-    };
+    }
+}
+
+/// Creates a modpack, or updates `editing` when there is one.
+fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut App) {
+    let version = version_field(editing.as_deref(), window, cx);
     let loader = editing
         .as_ref()
         .and_then(|modpack| {
@@ -266,7 +282,7 @@ fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
 mod tests {
     use super::*;
     use crate::{
-        pages::modpacks::ModpacksPage,
+        pages::{modpacks::ModpacksPage, search::logic::tests::modpack},
         test_app::{open, wait_for},
     };
 
@@ -303,6 +319,24 @@ mod tests {
         offline(&mut cx);
         cx.update(create);
         assert!(read_again(&mut cx), "as a form opens");
+    }
+
+    #[gpui::test]
+    fn the_update_dialog_keeps_a_version_the_list_lacks(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open(dir.path(), cx, |_, _| gpui::Empty);
+        let versions = cx.update(|_, cx| MinecraftVersions::refresh(cx));
+        wait_for(&mut cx, "the versions", |cx| {
+            versions.read_with(cx, |versions, _| {
+                matches!(versions.list(), Loadable::Ready(_))
+            })
+        });
+        // The list has 1.21.1 and 1.20.1, and a folder without a manifest has none.
+        for (version, picked) in [("1.20.1", "1.20.1"), ("24w14a", "24w14a"), ("-", "1.21.1")] {
+            let pack = modpack("Pack", version, ModLoader::Fabric);
+            let shown = cx.update(|window, cx| version_field(Some(&pack), window, cx).value(cx));
+            assert_eq!(shown, picked);
+        }
     }
 
     #[test]
