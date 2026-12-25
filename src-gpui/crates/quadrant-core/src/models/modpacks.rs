@@ -7,7 +7,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{InstalledMod, ModLoader};
 use crate::fs::sha512_hex;
@@ -165,13 +165,14 @@ impl From<LocalModpack> for InstalledModpack {
 
 /// A digest of the files a modpack is made of, the same in whatever order they
 /// are and whatever else its entries say. A pack with another one was changed.
+/// It is kept on disk, so it is made of the words the manifest has.
 fn contents_digest(version: &str, loader: ModLoader, mods: &[InstalledMod]) -> String {
     let mut files: Vec<_> = mods
         .iter()
-        .map(|mod_| format!("{:?} {:?} {:?}", mod_.source, mod_.id, mod_.download_url))
+        .map(|mod_| json!([mod_.source, mod_.id, mod_.download_url]).to_string())
         .collect();
     files.sort_unstable();
-    sha512_hex(format!("{version:?} {loader}\n{}", files.join("\n")).as_bytes())
+    sha512_hex(json!([version, loader, files]).to_string().as_bytes())
 }
 
 /// Sync metadata stored alongside a modpack.
@@ -227,7 +228,6 @@ pub fn modpack_path(mc_folder: &Path, modpack_name: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::models::ModSource;
-    use serde_json::json;
 
     #[test]
     fn installed_modpack_serde_pins_field_names_and_defaults() {
