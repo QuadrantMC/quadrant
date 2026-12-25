@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow};
+use chrono::DateTime;
 use clap::Subcommand;
 use quadrant_core::{
     account::{
-        id::AccountInfo,
+        id::{AccountInfo, NotificationCursor},
         notice::{Body, Notice, Reader},
     },
     error::is_signed_out,
@@ -18,7 +19,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     Ctx,
-    output::{Report, plain},
+    output::{Report, date, plain},
 };
 
 #[derive(Debug, Subcommand)]
@@ -72,16 +73,9 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
             let info = host.account().get_account_info().await?;
             let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
             let reader = Reader::from(&info);
-            let mut shown: Vec<Shown> = info
-                .notifications
-                .into_iter()
-                .filter_map(|notification| {
-                    let notice = Notice::from(&notification);
-                    (all || notice.is_for(&reader, show_updates))
-                        .then(|| show(notification, notice.body))
-                })
-                .collect();
-            shown.sort_by_key(|shown| std::cmp::Reverse(shown.notification.created_at_unix));
+            let shown = newest_first(history(ctx).await?, |notice| {
+                all || notice.is_for(&reader, show_updates)
+            });
             Report::new(&shown, |shown| {
                 if shown.is_empty() {
                     return "No notifications.".to_string();
@@ -99,10 +93,28 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
     }
 }
 
+/// Every notification, oldest first. The account info has only the last few,
+/// and none about modpack updates.
+async fn history(ctx: &Ctx) -> Result<Vec<Notification>> {
+    let from_the_start = NotificationCursor::default();
+    let account = ctx.host.account();
+    let (history, _) = account.get_notifications_since(from_the_start).await?;
+    Ok(history)
+}
+
+fn newest_first(history: Vec<Notification>, is_shown: impl Fn(&Notice) -> bool) -> Vec<Shown> {
+    let newest_first = history.into_iter().rev();
+    newest_first
+        .filter_map(|notification| {
+            let notice = Notice::from(&notification);
+            is_shown(&notice).then(|| show(notification, notice.body))
+        })
+        .collect()
+}
+
 async fn answer(ctx: &Ctx, id: String, accept: bool) -> Result<Report> {
-    let info = ctx.host.account().get_account_info().await?;
-    let notification = info
-        .notifications
+    let history = history(ctx).await?;
+    let notification = history
         .iter()
         .find(|notification| notification.notification_id == id)
         .ok_or_else(|| anyhow!("no notification {id}"))?;
@@ -232,9 +244,12 @@ fn describe(shown: &Shown) -> String {
     } else {
         " (unread)"
     };
+    let created_at = DateTime::from_timestamp(shown.notification.created_at_unix, 0);
     let mut text = format!(
         "[{}] {}{marker}\n{}",
-        shown.notification.notification_id, shown.notification.created_at, shown.text
+        shown.notification.notification_id,
+        created_at.map(date).unwrap_or_default(),
+        shown.text
     );
     if shown.invite.is_some() {
         text.push_str(&format!(
@@ -350,6 +365,37 @@ mod tests {
             assert!(seen.is_news(&at("push", time, 1_796_083_200, false)));
             assert!(!seen.is_news(&at("push", time, 1_796_083_200, true)));
         }
+    }
+
+    #[test]
+    fn the_list_runs_from_new_to_old_and_leaves_out_what_the_app_hides() {
+        let at = |id: &str, kind: &str, created_at_unix| Notification {
+            notification_id: id.to_string(),
+            user_id: "u1".to_string(),
+            notification_type: Some(kind.to_string()),
+            resource_id: None,
+            message: json!({ "simple_message": id, "updated_by": "me" }).to_string(),
+            created_at: String::new(),
+            created_at_unix,
+            read: true,
+        };
+        let history = || {
+            vec![
+                at("older", "generic", 1_796_083_200),
+                at("own push", "modpack_sync", 1_796_083_260),
+                at("newer", "generic", 1_796_083_320),
+            ]
+        };
+        let me = Reader::Known(vec!["me".to_string()]);
+        let printed = |shown: Vec<Shown>| shown.iter().map(describe).collect::<Vec<_>>();
+        assert_eq!(
+            printed(newest_first(history(), |notice| notice.is_for(&me, true))),
+            [
+                "[newer] 2026-12-01 00:02 UTC\nnewer",
+                "[older] 2026-12-01 00:00 UTC\nolder",
+            ]
+        );
+        assert_eq!(newest_first(history(), |_| true).len(), 3);
     }
 
     #[test]

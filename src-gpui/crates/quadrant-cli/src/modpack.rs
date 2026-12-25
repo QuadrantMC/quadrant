@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
-    output::{Report, confirm, sync_date, table},
+    output::{Report, confirm, date, table},
 };
 
 const WINDOWS_APPLY_HELP: &str =
@@ -725,7 +725,7 @@ fn modpack_flags(modpack: &LocalModpack) -> String {
         flags.push("applied".to_string());
     }
     if let Some(at) = modpack.synced_at() {
-        flags.push(format!("synced {}", sync_date(at)));
+        flags.push(format!("synced {}", date(at)));
     }
     if modpack.unknown_mods {
         flags.push("untracked files".to_string());
