@@ -161,7 +161,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 });
             }
             let lookups = join_all(modpack.mods.iter().map(project_of)).await;
-            let (found, _) = answered(ctx, &modpack, "look up", lookups);
+            let (found, _) = answered(ctx, &modpack, |label| format!("look up {label}"), lookups);
             let mut mods: Vec<Project> = found.into_iter().map(|(_, project)| project).collect();
             mods.sort_by_key(|mod_| std::cmp::Reverse(mod_.download_count));
             let shown = ModpackWithMods { modpack, mods };
@@ -359,11 +359,12 @@ pub async fn project_of(entry: &InstalledMod) -> Result<Project> {
 }
 
 /// What was learned about each mod of the modpack, in its order. Names the mods
-/// whose lookup failed on stderr, and returns their labels too.
+/// whose lookup failed on stderr, and returns their labels too. `attempt` says
+/// what was tried for the mod with a label.
 fn answered<'a, T>(
     ctx: &Ctx,
     modpack: &'a LocalModpack,
-    couldnt: &str,
+    attempt: fn(&str) -> String,
     answers: Vec<Result<T>>,
 ) -> (Vec<(&'a InstalledMod, T)>, Vec<String>) {
     let mut found = Vec::new();
@@ -374,7 +375,8 @@ fn answered<'a, T>(
             Err(error) => {
                 let label = format!("{} ({})", entry.name, entry.id);
                 ctx.out.warn(format!(
-                    "Couldn't {couldnt} {label}: {}",
+                    "Couldn't {}: {}",
+                    attempt(&label),
                     crate::i18n::describe(error)
                 ));
                 failed.push(label);
@@ -406,7 +408,12 @@ async fn updates(ctx: &Ctx, name: &str, apply: bool) -> Result<Report> {
         };
         Ok((project_of(entry).await?, check))
     });
-    let (checked, failed) = answered(ctx, &modpack, "check for updates", join_all(checks).await);
+    let (checked, failed) = answered(
+        ctx,
+        &modpack,
+        |label| format!("check {label} for updates"),
+        join_all(checks).await,
+    );
 
     let mut updates = Vec::new();
     let mut rows = Vec::new();
