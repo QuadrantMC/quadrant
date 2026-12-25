@@ -32,7 +32,7 @@ pub struct Found {
     pub more: More,
     /// Installed since they were found, by mod id and the location picked for
     /// it: their download button retires. A mod is here only until its modpack
-    /// is read again.
+    /// is read again, a resource or shader pack until one is deleted.
     pub installed: HashSet<(String, Option<String>)>,
 }
 

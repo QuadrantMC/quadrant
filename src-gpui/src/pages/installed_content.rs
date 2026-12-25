@@ -29,8 +29,8 @@ use model::{
 use op::Op;
 
 mod actions;
-mod model;
-mod op;
+pub mod model;
+pub mod op;
 #[cfg(feature = "screenshot")]
 mod preview;
 
