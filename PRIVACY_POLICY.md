@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 19 December 2026
+**Effective date:** 25 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -184,7 +184,7 @@ Depending on where you live, you may have additional rights, such as the right t
 We share data only as described in this policy:
 
 - **Email delivery:** our email provider receives your email address and the content of the messages we send you.
-- **Cloudflare:** our API and file storage are served through Cloudflare, which processes requests to them (including your IP address) to deliver and protect the service.
+- **Cloudflare:** our API and file storage are served through Cloudflare, which processes requests to them (including your IP address) to deliver and protect the service. usequadrant.dev is served through Cloudflare too, and uses Cloudflare Web Analytics, as described in section 11.
 - **ipinfo.io:** may receive the IP address of a sign-in to look up its country, as described in section 4.
 - **GitHub and Discord:** only if you choose to sign in with or connect one of them. Your browser is sent to the provider, so the provider receives your IP address and browser details directly, as on any visit to it. Our server then exchanges a one-time code with the provider to read the details listed in section 4. That request comes from our server and contains our app's ID and secret, the code and our return address. The provider learns that you signed in to Quadrant ID and when; we send it none of your Quadrant data.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
@@ -213,7 +213,11 @@ The app also creates and changes files in your Minecraft folder, which is how it
 
 ## 11. Websites
 
-- **usequadrant.dev** uses no analytics, no cookies and no third-party scripts. Fonts are served from our own server.
+- **usequadrant.dev** counts its visits with Cloudflare Web Analytics. We set no cookies there and use no advertising. Fonts are served from our own server.
+  - Cloudflare adds a small script to the pages. It reports the address of the page you visit, the page that linked you there, how fast the page loaded, and your browser and operating system. Cloudflare also sees your IP address, as on every request to the site, and shows us the country. We only see totals.
+  - The script stores nothing on your device: no cookies and no local storage.
+  - It does not run on `usequadrant.dev/usage/<installation ID>` or on the checkout page. On a page for a shared modpack, the address it reports contains the share code.
+  - You can block `static.cloudflareinsights.com` in your browser. The site works the same without it.
   - To offer the right installer, the download button checks your browser's reported operating system and architecture on your device.
   - Modpack pages load mod information and images from Modrinth and CurseForge.
 - **mrquantumoff.dev** uses Vercel Web Analytics and Speed Insights, as described in section 8.
