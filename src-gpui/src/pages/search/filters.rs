@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, ScrollHandle, Task, Window};
 use gpui_component::select::{SearchableVec, SelectEvent, SelectState};
 use quadrant_core::{
-    models::{LocalModpack, ModLoader},
+    models::{LocalModpack, ModLoader, stated_version},
     providers::{Provider, SearchCategory, SearchQuery},
     search::{MergedCategory, merge_categories},
     settings,
@@ -211,7 +211,9 @@ impl FiltersPanel {
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
         };
         let version = self.filters.version.clone();
-        let missing = version.iter().filter(|version| !versions.contains(version));
+        let missing = version
+            .iter()
+            .filter(|version| stated_version(version).is_some() && !versions.contains(version));
         let choices: Vec<_> = std::iter::once(any_version())
             .chain(
                 missing

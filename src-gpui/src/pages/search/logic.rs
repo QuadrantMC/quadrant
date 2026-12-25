@@ -4,7 +4,7 @@
 
 use gpui::SharedString;
 use quadrant_core::{
-    models::{LocalModpack, ModLoader, ModType},
+    models::{LocalModpack, ModLoader, ModType, stated_version},
     providers::{Provider, SearchQuery, SortBy},
     search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
     settings::SavedFilters,
@@ -413,7 +413,8 @@ impl Filters {
     /// Whether what the search finds suits `target`, so a result can go into it
     /// without the install page.
     pub fn suit(&self, target: &LocalModpack) -> bool {
-        self.version.as_ref() == Some(&target.version)
+        stated_version(&target.version).is_some()
+            && self.version.as_ref() == Some(&target.version)
             && (!self.content.has_loader() || self.loader == Some(target.mod_loader))
     }
 
@@ -434,7 +435,11 @@ impl Filters {
                 let query = SearchQuery {
                     text: query.trim().to_lowercase(),
                     mod_type: self.content.mod_type(),
-                    minecraft_version: self.version.clone().filter(|it| !it.is_empty()),
+                    minecraft_version: self
+                        .version
+                        .as_deref()
+                        .and_then(stated_version)
+                        .map(str::to_string),
                     mod_loader: loader,
                     categories: asked.categories,
                     open_source: self.open_source,
@@ -461,7 +466,7 @@ pub fn page_count(count: usize) -> usize {
 pub mod tests {
     use super::*;
     use quadrant_core::{
-        models::ModSource,
+        models::{ModSource, NO_VERSION},
         providers::{Project, SearchCategory},
         search::merge_categories,
         settings,
@@ -648,6 +653,17 @@ pub mod tests {
         let requests = filters.requests("", &[], &[]);
         assert_eq!(requests.len(), Provider::available().len());
         assert!(filters.suit(&pack));
+    }
+
+    #[test]
+    fn a_target_without_a_version_is_searched_for_with_any() {
+        let pack = modpack("Folder", NO_VERSION, ModLoader::Fabric);
+        let mut filters = Filters::default();
+        filters.select_target(Some(&pack));
+        for (_, query) in filters.requests("", &[], &[]) {
+            assert_eq!(query.minecraft_version, None);
+        }
+        assert!(!filters.suit(&pack), "its install page asks for a version");
     }
 
     #[test]

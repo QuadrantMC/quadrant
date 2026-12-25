@@ -46,10 +46,10 @@ impl Choices {
 /// can't be read: the last one picked, the applied modpack's, the others'.
 fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
-    let packs = applied.chain(modpacks);
-    let packs = packs.filter_map(|modpack| stated_version(&modpack.version));
+    let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
     let mut versions: Vec<String> = Vec::new();
-    for version in saved.version.as_deref().into_iter().chain(packs) {
+    let used = saved.version.iter().chain(packs);
+    for version in used.filter_map(|version| stated_version(version)) {
         if !versions.iter().any(|known| known == version) {
             versions.push(version.to_string());
         }
@@ -316,10 +316,11 @@ pub(super) mod tests {
             modpack("free", "-", ModLoader::Unknown),
             modpack("Alpha", "1.21.1", ModLoader::Fabric),
         ]);
-        assert_eq!(
-            known_versions(&packs, &InstallChoices::default()),
-            ["1.21.1"]
-        );
+        let picked_last = InstallChoices {
+            version: Some("-".into()),
+            ..InstallChoices::default()
+        };
+        assert_eq!(known_versions(&packs, &picked_last), ["1.21.1"]);
     }
 
     #[gpui::test]
