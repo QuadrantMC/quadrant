@@ -4,12 +4,14 @@ mod account;
 mod current_modpack;
 mod install_location;
 mod installed_content;
+mod mod_cards;
 mod mod_grid;
 mod mod_install;
 mod mod_ui;
 mod mod_uploads;
 mod modpack_view;
 mod modpacks;
+mod pack_ui;
 pub mod search;
 mod settings;
 
@@ -42,7 +44,9 @@ impl Page {
     pub fn build(route: Route, window: &mut Window, cx: &mut App) -> Self {
         match route {
             Route::Modpacks => Self::Modpacks(cx.new(|cx| ModpacksPage::new(window, cx))),
-            Route::CurrentModpack => Self::CurrentModpack(cx.new(CurrentModpackPage::new)),
+            Route::CurrentModpack => {
+                Self::CurrentModpack(cx.new(|cx| CurrentModpackPage::new(window, cx)))
+            }
             Route::Search => Self::Search(cx.new(|cx| SearchPage::new(window, cx))),
             Route::InstalledContent => Self::InstalledContent(cx.new(InstalledContentPage::new)),
             Route::Account => Self::Account(cx.new(AccountPage::new)),

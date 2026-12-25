@@ -1,5 +1,7 @@
 //! The page as a user has it: what its buttons, dialogs and keys do.
 
+use std::rc::Rc;
+
 use gpui_component::WindowExt as _;
 use quadrant_core::{
     account::{
@@ -10,7 +12,7 @@ use quadrant_core::{
 };
 
 use super::{review::Review, *};
-use crate::session::Session;
+use crate::{mod_catalog::ModCatalog, session::Session};
 
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
     SyncedModpack {
@@ -452,6 +454,84 @@ fn pressing_download_twice_asks_once(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!asks(&mut cx), "a second question was behind the first");
+}
+
+/// The page with the shared pack "Alpha" of `mods` open and its search box
+/// focused.
+fn open_shared(
+    mods: Vec<InstalledMod>,
+    dir: &std::path::Path,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<ModpacksPage>, gpui::VisualTestContext) {
+    let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
+    cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(900.)));
+    let modpack = InstalledModpack {
+        mod_config_version: "2".into(),
+        quadrant_version: String::new(),
+        name: "Alpha".into(),
+        version: "1.21.1".into(),
+        mod_loader: ModLoader::Fabric,
+        mods,
+    };
+    page.update_in(&mut cx, |page, window, cx| {
+        ModCatalog::global(cx).update(cx, |catalog, _| catalog.preview_pending(&modpack));
+        page.open_shared(modpack, Origin::Share("1234567".into()), window, cx);
+        window.activate_window();
+        page.focus_search(window, cx);
+    });
+    cx.run_until_parked();
+    (page, cx)
+}
+
+fn drawn(names: &[&'static str], cx: &mut gpui::VisualTestContext) -> Vec<&'static str> {
+    let mut names = names.to_vec();
+    names.retain(|each| cx.debug_bounds(each).is_some());
+    names
+}
+
+fn online(id: &str) -> InstalledMod {
+    let link = format!("https://example.com/{id}.jar");
+    InstalledMod::minimal(id.into(), ModSource::Online, link)
+}
+
+#[gpui::test]
+fn a_shared_packs_search_box_picks_the_cards(cx: &mut gpui::TestAppContext) {
+    const PARTS: [&str; 3] = ["mod-sodium", "mod-iris", "no-matching-mods"];
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_shared(vec![online("sodium"), online("iris")], dir.path(), cx);
+    assert_eq!(drawn(&PARTS, &mut cx), ["mod-sodium", "mod-iris"]);
+    for (typed, found) in [("iri", "mod-iris"), ("create", "no-matching-mods")] {
+        cx.simulate_keystrokes("secondary-a backspace");
+        cx.simulate_input(typed);
+        cx.run_until_parked();
+        assert_eq!(drawn(&PARTS, &mut cx), [found], "{typed}");
+    }
+}
+
+/// Until its provider answers, a mod may still turn out to match.
+#[gpui::test]
+fn a_shared_pack_finds_nothing_only_once_its_providers_answered(cx: &mut gpui::TestAppContext) {
+    const PARTS: [&str; 3] = ["loading-mods", "mod-AANobbMI", "no-matching-mods"];
+    let dir = tempfile::tempdir().unwrap();
+    let link = "https://cdn.modrinth.com/data/AANobbMI/sodium.jar";
+    let sodium = InstalledMod::minimal("AANobbMI".into(), ModSource::Modrinth, link.into());
+    let (_, mut cx) = open_shared(vec![sodium.clone()], dir.path(), cx);
+    assert_eq!(drawn(&PARTS, &mut cx), ["loading-mods", "mod-AANobbMI"]);
+    cx.simulate_input("rendering");
+    cx.run_until_parked();
+    assert_eq!(drawn(&PARTS, &mut cx), ["loading-mods"]);
+    for (description, found) in [
+        ("A rendering engine", "mod-AANobbMI"),
+        ("Something else", "no-matching-mods"),
+    ] {
+        let mut record = quadrant_core::mc_mod::Project::from(&sodium);
+        record.description = description.into();
+        cx.update(|_, cx| {
+            ModCatalog::global(cx).update(cx, |catalog, cx| catalog.answer(record, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&PARTS, &mut cx), [found], "{description}");
+    }
 }
 
 fn press_replace(cx: &mut gpui::VisualTestContext) {

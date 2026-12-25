@@ -24,16 +24,18 @@ pub struct CurrentModpackPage {
 }
 
 impl CurrentModpackPage {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this: &mut Self, _, cx| this.show_applied(cx));
+        let packs_changed = cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.show_applied(window, cx)
+        });
         let mut page = Self {
             packs,
             view: None,
             watch: Some(LocalPacks::watch(cx)),
             _packs_changed: packs_changed,
         };
-        page.show_applied(cx);
+        page.show_applied(window, cx);
         page
     }
 
@@ -55,7 +57,7 @@ impl CurrentModpackPage {
 
     /// Points the view at the applied modpack, which it then follows by
     /// itself. Another pack gets a view of its own.
-    fn show_applied(&mut self, cx: &mut Context<Self>) {
+    fn show_applied(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let applied = self.packs.read(cx).applied().cloned();
         if let Some(shown) = &self.view {
             let name = &shown.read(cx).modpack().name;
@@ -67,7 +69,8 @@ impl CurrentModpackPage {
             }
             shown.update(cx, |view, cx| view.close_uploads(cx));
         }
-        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, cx)));
+        self.view =
+            applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, window, cx)));
         cx.notify();
     }
 
@@ -110,31 +113,11 @@ mod tests {
     use crate::{
         installs::{ModOp, Running},
         ops::{InFlight, Op as _},
-        pages::{
-            mod_ui::Offer,
-            modpack_view::{installed_cards, summary},
-        },
         snackbar, test_app,
     };
-    use quadrant_core::{
-        mc_mod::ModType,
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
-    };
+    use quadrant_core::models::{LocalModpack, ModLoader, ModSource};
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
     use std::{cell::Cell, rc::Rc};
-
-    fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
-        let mut entry = InstalledMod::minimal(
-            id.into(),
-            ModSource::Modrinth,
-            format!("https://cdn.modrinth.com/data/{id}/{name}.jar"),
-        );
-        entry.name = name.into();
-        entry.slug = name.to_lowercase();
-        entry.mod_type = ModType::Mod;
-        entry.download_count = downloads;
-        entry
-    }
 
     /// The page with Alpha applied, where identifying a file has just started.
     fn open_identifying(
@@ -149,7 +132,7 @@ mod tests {
             r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
         )
         .unwrap();
-        let (page, mut cx) = test_app::open(dir, cx, |_, cx| CurrentModpackPage::new(cx));
+        let (page, mut cx) = test_app::open(dir, cx, CurrentModpackPage::new);
         page.update(&mut cx, |page, cx| page.hidden(cx));
         apply("Alpha", &mut cx);
         cx.update(|_, cx| {
@@ -181,7 +164,7 @@ mod tests {
     #[gpui::test]
     fn a_change_to_another_pack_draws_nothing(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| CurrentModpackPage::new(cx));
+        let (page, mut cx) = test_app::open(dir.path(), cx, CurrentModpackPage::new);
         page.update(&mut cx, |page, cx| page.hidden(cx));
         apply("Alpha", &mut cx);
         let drawn = Rc::new(Cell::new(false));
@@ -226,21 +209,9 @@ mod tests {
         apply("Alpha", &mut cx);
         page.read_with(&cx, |page, cx| {
             let view = page.view.as_ref().unwrap();
-            let shown = view.read(cx).status("fixture-unknown", cx);
-            assert_eq!(shown.running, Some(Running::Register));
+            let running = view.read(cx).running("fixture-unknown", cx);
+            assert_eq!(running, Some(Running::Register));
         });
-    }
-
-    #[test]
-    fn cards_come_from_the_manifest_most_downloaded_first() {
-        let mut pack =
-            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
-        pack.mods = vec![installed("a", "Lithium", 10), installed("b", "Sodium", 99)];
-        let cards = installed_cards(&pack);
-        assert_eq!(cards[0].project.name, "Sodium");
-        assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
-        assert!(matches!(cards[0].offer, Offer::Delete));
-        assert_eq!(summary(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
     }
 
     /// Deletes and registers mods in a throwaway Minecraft folder through

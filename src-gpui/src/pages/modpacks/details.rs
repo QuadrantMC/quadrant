@@ -1,347 +1,123 @@
 //! A Quadrant Share or Sync pack's mods, after the desktop app's
-//! `SharedModpackView`: a header with its download, then a card per mod in
-//! `ModpackView`'s grid, Online mods included. Cards show the manifest's
-//! record until the mod's provider answers through the
-//! [`ModCatalog`](crate::mod_catalog::ModCatalog). The header warns about the
-//! files Quadrant can't verify and the mods that download from links.
+//! `SharedModpackView`: a header with its download, then the mods'
+//! [`ModCards`], Online mods included. The header warns about the files
+//! Quadrant can't verify and the mods that download from links.
 
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _,
 };
-use gpui_component::{
-    h_flex,
-    input::{InputEvent, InputState},
-    scroll::ScrollableElement as _,
-    v_flex,
-};
+use gpui_component::{h_flex, v_flex};
 use quadrant_core::{account::quadrant_sync::CloudLink, models::InstalledModpack};
 
 use super::{
-    ModpacksPage, View,
     install::Installer,
+    op::Op,
     review::{self, Review},
 };
 use crate::{
     assets::MdIcon,
+    backend::Backend,
     i18n::{t, t_with},
-    mod_catalog::{ModCatalog, ModKey, Tally},
-    motion,
+    ops::InFlight,
     pages::{
-        mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
-        mod_ui::{CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card},
-        modpack_view::{
-            catalog_keys, empty_mod_search, filtered_indices, grid_row, header_row, installed_card,
-            mod_search_bar, with_record,
-        },
+        mod_cards::{ModCards, PackView},
+        mod_ui::{ModCard, Offer},
+        pack_ui::{Back, back_button, header_bar, summary},
     },
-    prefs::Prefs,
     report::{PackOrigin, REPORT_EMAIL, report_link},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
 };
 
-/// About one row of cards, for the scrollbar until rows are measured.
-const ROW_HINT: Pixels = px(190.);
-
-/// The gap between cards, across and down.
-fn gap() -> gpui::Rems {
-    gpui::rems(1.)
+/// Where a shared pack was opened from.
+pub enum Origin {
+    /// The account's Quadrant Sync.
+    Cloud(CloudLink),
+    /// A Quadrant Share code.
+    Share(String),
 }
 
-/// An open shared pack: what the view draws from, made once when it opens.
+/// An open shared pack.
 pub struct SharedPack {
-    pub modpack: Rc<InstalledModpack>,
-    pub link: Option<CloudLink>,
-    /// The Quadrant Share code the pack was opened with.
-    share_code: Option<String>,
+    modpack: Rc<InstalledModpack>,
+    origin: Origin,
     review: Review,
-    /// The pack's mods as cards that only open in the web.
-    cards: Vec<ModCard>,
-    /// `cards` as their providers know them, kept as the catalog notifies.
-    merged: Vec<ModCard>,
-    /// The indices into `merged` matching the current search query.
-    shown: Vec<usize>,
-    keys: Vec<ModKey>,
-    /// How many of `keys` the catalog has answered, kept as it notifies.
-    tally: Tally,
-    search: Option<Entity<InputState>>,
-    _search_changed: Option<Subscription>,
-    _prefs_changed: Option<Subscription>,
-    list: GridList,
-    row_heights: RowHeights,
+    installer: Entity<Installer>,
+    cards: ModCards,
+    /// The read of the account's own uploads, which need no warning.
+    _trusting: Task<()>,
 }
+
+impl EventEmitter<Back> for SharedPack {}
 
 impl SharedPack {
-    pub fn new(modpack: InstalledModpack, link: Option<CloudLink>) -> Self {
-        let cards = cards(&modpack);
-        let keys = catalog_keys(&cards);
+    pub fn new(
+        modpack: InstalledModpack,
+        origin: Origin,
+        installer: Entity<Installer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        InFlight::<Op>::follow(cx);
+        cx.observe(&installer, |_, _, cx| cx.notify()).detach();
+        let mut mods = ModCards::new(window, cx);
+        mods.show(cards(&modpack), cx);
         Self {
             review: Review::of(&modpack.mods, &HashSet::new()),
+            _trusting: trust_own_uploads(&modpack, cx),
             modpack: Rc::new(modpack),
-            link,
-            share_code: None,
-            cards,
-            merged: Vec::new(),
-            shown: Vec::new(),
-            keys,
-            tally: Tally::default(),
-            search: None,
-            _search_changed: None,
-            _prefs_changed: None,
-            list: GridList::new(ROW_HINT),
-            row_heights: RowHeights::default(),
+            origin,
+            installer,
+            cards: mods,
         }
     }
 
-    /// The pack a Quadrant Share `code` stands for.
-    pub fn from_share(modpack: InstalledModpack, code: String) -> Self {
-        Self {
-            share_code: Some(code),
-            ..Self::new(modpack, None)
+    pub fn name(&self) -> SharedString {
+        self.modpack.name.clone().into()
+    }
+
+    pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modpack.mods.is_empty() {
+            self.cards.focus_search(window, cx);
         }
-    }
-
-    pub fn keys(&self) -> &[ModKey] {
-        &self.keys
-    }
-
-    /// Reviews the pack again knowing which uploads are the account's own.
-    pub fn trust_uploads(&mut self, own_uploads: &HashSet<String>) {
-        self.review = Review::of(&self.modpack.mods, own_uploads);
-    }
-
-    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<ModpacksPage>) {
-        if self.search.is_some() {
-            return;
-        }
-        let search = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("searchModsInModpack"))
-                .clean_on_escape()
-        });
-        let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            if let View::Shared(shared) = &this.view
-                && let Some(search) = &shared.search
-            {
-                search.update(cx, |input, cx| {
-                    input.set_placeholder(t("searchModsInModpack"), window, cx);
-                });
-            }
-        });
-        self.search = Some(search);
-        self._search_changed = Some(changed);
-        self._prefs_changed = Some(prefs);
-    }
-
-    /// Focuses the mod search box when the pack has mods to search.
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<ModpacksPage>) {
-        if self.cards.is_empty() {
-            return;
-        }
-        self.ensure_search(window, cx);
-        if let Some(search) = &self.search {
-            search.update(cx, |input, cx| input.focus(window, cx));
-        }
-    }
-
-    fn query(&self, cx: &App) -> SharedString {
-        self.search
-            .as_ref()
-            .map(|search| search.read(cx).value())
-            .unwrap_or_default()
-    }
-
-    /// Takes in the catalog's answers, after it changed.
-    pub fn retally(&mut self, cx: &mut App) {
-        let catalog = ModCatalog::global(cx);
-        let catalog = catalog.read(cx);
-        self.tally = catalog.tally(&self.keys);
-        self.merged = self
-            .cards
-            .iter()
-            .map(|card| with_record(card, catalog))
-            .collect();
-    }
-
-    /// Lays the list out for this frame's width and current search query.
-    pub fn prepare(&mut self, leaving: bool, window: &mut Window, cx: &mut Context<ModpacksPage>) {
-        if !leaving {
-            self.ensure_search(window, cx);
-        }
-        let width = window.viewport_size().width;
-        self.row_heights.next_frame(width);
-        let query = self.query(cx);
-        self.shown = filtered_indices(&self.merged, &query);
-        let empty_search = self.shown.is_empty()
-            && !self.cards.is_empty()
-            && !query.trim().is_empty()
-            && self.tally.pending == 0;
-        self.list.set_shape(Shape {
-            headers: 1,
-            rows: Rows::new(self.shown.len(), mod_grid::modpack_columns(width)),
-            trailers: usize::from(empty_search),
-        });
     }
 }
 
-/// The pack's mods as cards that only open in the web.
-fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
-    modpack
-        .mods
-        .iter()
-        .map(|installed| installed_card(installed, Offer::Nothing))
-        .collect()
-}
+impl PackView for SharedPack {
+    fn mod_cards(&self) -> &ModCards {
+        &self.cards
+    }
 
-impl ModpacksPage {
-    /// The open shared pack, or the one fading out as `leaving`.
-    fn shared(&self, leaving: bool) -> Option<&SharedPack> {
-        let view = if leaving {
-            &self.leaving.as_ref()?.0
-        } else {
-            &self.view
+    /// The header bar with a way back to the list and the download beside the
+    /// summary, then the search box.
+    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let modpack = &self.modpack;
+        let (link, share_code) = match &self.origin {
+            Origin::Cloud(link) => (Some(link), None),
+            Origin::Share(code) => (None, Some(code.as_str())),
         };
-        match view {
-            View::Shared(shared) => Some(shared),
-            View::List | View::Details { .. } => None,
-        }
-    }
-
-    /// The header bar with a way back to the list and the download beside
-    /// the summary, then the cards, only the rows on screen drawn.
-    pub(super) fn render_shared(
-        &self,
-        shared: &SharedPack,
-        leaving: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .size_full()
-            .relative()
-            .child(
-                gpui::list(
-                    shared.list.state().clone(),
-                    cx.processor(move |this, ix, window, cx| {
-                        this.render_shared_item(leaving, ix, window, cx)
-                    }),
-                )
-                .size_full(),
-            )
-            .child(shared.list.probe(cx.entity_id()))
-            .vertical_scrollbar(shared.list.state())
-            .into_any_element()
-    }
-
-    fn render_shared_item(
-        &mut self,
-        leaving: bool,
-        ix: usize,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(shared) = self.shared(leaving) else {
-            return div().into_any_element();
-        };
-        let shape = shared.list.shape();
-        match shape.item(ix) {
-            Item::Header(_) => v_flex()
-                .w_full()
-                .px_4()
-                .pt_4()
-                .child(self.render_shared_header(shared, cx))
-                .into_any_element(),
-            Item::Row { row, cards } => {
-                let shown: Vec<&ModCard> = shared.shown[cards.clone()]
-                    .iter()
-                    .filter_map(|&card| shared.merged.get(card))
-                    .collect();
-                let status = CardStatus::default();
-                let key = shared.row_heights.key(
-                    shape.rows.columns,
-                    shown.iter().map(|card| card_key(card, status)),
-                    0,
-                );
-                let on_press: OnCardPress<ModpacksPage> = Rc::new(|_, _, _, _, _, _| {});
-                let frame = if leaving { None } else { self.shared_frame };
-                let elements = shown
-                    .iter()
-                    .zip(cards)
-                    .enumerate()
-                    .map(|(column, (card, index))| {
-                        let slot = CardSlot {
-                            heights: &shared.row_heights,
-                            row: key,
-                            first: column == 0,
-                        };
-                        motion::card_at(
-                            mod_card(index, card, status, Some(slot), on_press.clone(), cx),
-                            frame,
-                        )
-                        .into_any_element()
-                    })
-                    .collect();
-                grid_row(
-                    row,
-                    shape.rows.len(),
-                    gap(),
-                    mod_grid::row(shape.rows.columns, gap(), elements),
-                )
-            }
-            Item::Trailer(_) => {
-                let query = shared.query(cx);
-                v_flex()
-                    .w_full()
-                    .px_4()
-                    .pb_4()
-                    .child(div().ml_2().mr_4().mb_12().child(empty_mod_search(
-                        &query,
-                        shared.search.clone(),
-                        cx,
-                    )))
-                    .into_any_element()
-            }
-        }
-    }
-
-    fn render_shared_header(
-        &self,
-        shared: &SharedPack,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let modpack = &shared.modpack;
-        let summary: SharedString = format!(
-            "{} | {} | {} | {}",
-            modpack.name,
-            modpack.mod_loader,
-            modpack.version,
-            t_with("modCount", &[("amount", &modpack.mods.len().to_string())])
-        )
-        .into();
+        let mods = modpack.mods.len();
+        let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
         let download = Installer::button(
             &self.installer,
             "shared-download",
             t("download"),
             modpack.clone(),
             &modpack.name,
-            shared.link.clone(),
+            link.cloned(),
             cx,
         )
         .debug_selector(|| "shared-download".into());
         let draft = report_link(
             modpack,
             PackOrigin {
-                share_code: shared.share_code.as_deref(),
-                sync_id: shared.link.as_ref().map(|link| link.modpack_id.as_str()),
+                share_code,
+                sync_id: link.map(|link| link.modpack_id.as_str()),
             },
         );
         let report = widgets::pill_button(
@@ -361,51 +137,76 @@ impl ModpacksPage {
                 t_with("reportContentSent", &[("email", REPORT_EMAIL)]),
             );
         });
-        let back = widgets::cancel_button("back", t("cancel"), cx)
-            .on_click(cx.listener(|this, _, _, cx| this.show(View::List, cx)));
-        let header = v_flex()
+        let tally = self.cards.tally();
+        let header = header_bar(Some(back_button(cx)), summary, [download, report])
             .debug_selector(|| "shared-header".into())
-            .mt_2()
-            .mb_5()
-            .p_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().control)
-            .font_weight(FontWeight::BOLD)
-            .child(header_row(Some(back), summary, [download, report]))
-            .when(shared.tally.pending > 0, |this| {
-                // Online mods have no provider to ask.
-                this.child(loading_status(shared.tally.found, shared.keys.len()))
+            .when(tally.pending > 0, |this| {
+                this.child(loading_status(tally.found, tally.asked))
             })
-            .when(!shared.review.is_empty(), |this| {
+            .when(!self.review.is_empty(), |this| {
                 this.child(
                     div()
                         .mt_4()
                         .font_weight(FontWeight::NORMAL)
-                        .child(review::warnings("shared-review", &shared.review)),
+                        .child(review::warnings("shared-review", &self.review)),
                 )
             });
-        let query = shared.query(cx);
-        let match_count =
-            (!shared.merged.is_empty()).then_some((shared.shown.len(), shared.merged.len()));
         v_flex()
             .w_full()
             .child(header)
-            .when(!shared.cards.is_empty(), |this| {
-                this.when_some(shared.search.as_ref(), |this, search| {
-                    this.child(div().mb_4().ml_2().mr_4().child(mod_search_bar(
-                        search,
-                        &query,
-                        match_count,
-                    )))
-                })
+            .when(mods > 0, |this| {
+                this.child(self.cards.search_bar(self.cards.counts(), cx))
             })
+            .into_any_element()
     }
+
+    fn empty(&self, _: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // A mod still being asked about may turn out to match.
+        if self.modpack.mods.is_empty() || self.cards.tally().pending > 0 {
+            return div().into_any_element();
+        }
+        self.cards.no_match(cx)
+    }
+}
+
+impl Render for SharedPack {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.cards.render(window, cx)
+    }
+}
+
+/// Reviews `modpack` again once it is known which of its uploads are the
+/// account's own.
+fn trust_own_uploads(modpack: &InstalledModpack, cx: &mut Context<SharedPack>) -> Task<()> {
+    if !review::has_uploaded_mods(&modpack.mods) {
+        return Task::ready(());
+    }
+    let own_uploads = Backend::global(cx).run(cx, |host| async move {
+        Ok(host.account().own_upload_hashes().await)
+    });
+    cx.spawn(async move |this, cx| {
+        let own_uploads = own_uploads.await.unwrap_or_default();
+        let _ = this.update(cx, |this, cx| {
+            this.review = Review::of(&this.modpack.mods, &own_uploads);
+            cx.notify();
+        });
+    })
+}
+
+/// The pack's mods as cards that only open in the web.
+fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
+    modpack
+        .mods
+        .iter()
+        .map(|installed| ModCard::installed(installed, Offer::Nothing))
+        .collect()
 }
 
 /// "Loading mods… 3 / 12" under the header while providers are still being
 /// asked, as `SharedModpackView` shows it.
 fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
     h_flex()
+        .debug_selector(|| "loading-mods".into())
         .mt_4()
         .justify_center()
         .items_center()
@@ -424,98 +225,46 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::models::{InstalledMod, InstalledModpack, ModLoader, ModSource};
+    use super::*;
+    use quadrant_core::models::{InstalledMod, ModLoader, ModSource};
 
-    use super::SharedPack;
-
-    #[test]
-    fn a_shared_pack_makes_its_cards_and_keys_once() {
-        let mods = ["sodium", "lithium"].map(|id| {
-            InstalledMod::minimal(
-                id.into(),
-                ModSource::Modrinth,
-                format!("https://cdn.modrinth.com/data/{id}/{id}.jar"),
-            )
-        });
-        let shared = SharedPack::new(
-            InstalledModpack {
-                mod_config_version: "2".into(),
-                quadrant_version: String::new(),
-                name: "Alpha".into(),
-                version: "1.21.1".into(),
-                mod_loader: ModLoader::Fabric,
-                mods: mods.to_vec(),
-            },
-            None,
-        );
-        assert_eq!(shared.cards.len(), 2);
-        let nothing = |card: &super::ModCard| matches!(card.offer, super::Offer::Nothing);
-        assert!(shared.cards.iter().all(nothing));
-        assert_eq!(shared.keys().len(), 2);
+    fn pack(name: &str, mods: Vec<InstalledMod>) -> InstalledModpack {
+        InstalledModpack {
+            mod_config_version: "2".into(),
+            quadrant_version: String::new(),
+            name: name.into(),
+            version: "1.21.1".into(),
+            mod_loader: ModLoader::NeoForge,
+            mods,
+        }
     }
 
     #[test]
-    fn shared_pack_cards_filter_across_manifest_metadata_including_online_mods() {
-        let mut sodium = InstalledMod::minimal(
-            "AANobbMI".into(),
-            ModSource::Modrinth,
-            "https://cdn.modrinth.com/data/AANobbMI/sodium.jar".into(),
-        );
-        sodium.name = "Sodium".into();
-        sodium.slug = "sodium".into();
-        sodium.description = "Modern rendering engine".into();
-
-        let mut custom = InstalledMod::minimal(
-            "custom-pack-tweaks".into(),
-            ModSource::Online,
-            "https://example.com/tweaks.jar".into(),
-        );
-        custom.name = "Custom Tweaks".into();
-        custom.description = "Server balance adjustments".into();
-
-        let shared = SharedPack::new(
-            InstalledModpack {
-                mod_config_version: "2".into(),
-                quadrant_version: String::new(),
-                name: "Alpha".into(),
-                version: "1.21.1".into(),
-                mod_loader: ModLoader::Fabric,
-                mods: vec![sodium, custom],
-            },
-            None,
-        );
-        let cards = &shared.cards;
-        assert_eq!(super::filtered_indices(cards, "rendering"), [0]);
-        assert_eq!(super::filtered_indices(cards, "server tweaks"), [1]);
-        assert_eq!(super::filtered_indices(cards, "aanobbmi"), [0]);
-        assert!(super::filtered_indices(cards, "backpacks").is_empty());
+    fn a_shared_packs_cards_only_open_in_the_web() {
+        let mods = [ModSource::Modrinth, ModSource::Online].map(|source| {
+            InstalledMod::minimal("sodium".into(), source, "https://example.com/a.jar".into())
+        });
+        let cards = cards(&pack("Alpha", mods.to_vec()));
+        assert_eq!(cards.len(), 2);
+        let nothing = |card: &ModCard| matches!(card.offer, Offer::Nothing);
+        assert!(cards.iter().all(nothing));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_shared_packs_actions_stay_in_its_header() {
-        use gpui::{px, size};
+        use gpui::{AppContext as _, px, size};
 
         crate::test_app::at_every_size(|locale, page_width| {
             for name in ["Alpha", "Better Minecraft Plus Extended"] {
                 let dir = tempfile::tempdir().unwrap();
                 let mut cx = crate::test_app::with_real_text();
-                let (page, mut cx) =
-                    crate::test_app::open(dir.path(), &mut cx, super::ModpacksPage::new);
-                cx.simulate_resize(size(page_width, px(500.)));
-                let pack = InstalledModpack {
-                    mod_config_version: "2".into(),
-                    quadrant_version: String::new(),
-                    name: name.into(),
-                    version: "1.21.1".into(),
-                    mod_loader: ModLoader::NeoForge,
-                    mods: Vec::new(),
-                };
-                page.update(&mut cx, |page, cx| {
-                    let shared = SharedPack::from_share(pack, "1234567".into());
-                    page.show(super::View::Shared(Box::new(shared)), cx);
-                    page.leaving = None;
+                let (_, mut cx) = crate::test_app::open(dir.path(), &mut cx, |window, cx| {
+                    let origin = Origin::Share("1234567".into());
+                    let installer = cx.new(Installer::new);
+                    SharedPack::new(pack(name, Vec::new()), origin, installer, window, cx)
                 });
+                cx.simulate_resize(size(page_width, px(500.)));
                 cx.run_until_parked();
                 let header = cx.debug_bounds("shared-header").unwrap();
                 assert!(header.right() <= page_width, "{locale:?}: {header:?}");

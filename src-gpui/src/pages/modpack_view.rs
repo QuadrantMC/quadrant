@@ -1,326 +1,124 @@
 //! One local modpack's mods, after the desktop app's `ModpackView`: the
 //! Current modpack page shows the applied pack in it, and a pack's Details
 //! on the Apply page opens it. A header with the pack's summary, the update
-//! check and the unknown file identification, then a card per mod. Each
-//! card shows what the manifest records until Modrinth or CurseForge answers
-//! for it through the [`ModCatalog`].
+//! check, the identification and the upload of unknown files, then the mods'
+//! [`ModCards`].
 
-use std::{cmp::Reverse, rc::Rc, sync::Arc};
+use std::{cmp::Reverse, sync::Arc};
 
 use chrono::Local;
-use futures::{StreamExt as _, stream};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
+    ParentElement as _, Rems, Render, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    rems,
 };
-use gpui_component::{
-    Icon,
-    button::Button,
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    scroll::ScrollableElement as _,
-    tooltip::Tooltip,
-    v_flex,
-};
-use quadrant_core::{
-    account::id::AccountInfo,
-    mc_mod::{FileChoice, Project, UpdateCheck, check_update},
-    models::{InstalledMod, LocalModpack, ModSource},
-    settings,
-};
+use gpui_component::{button::Button, v_flex};
+use quadrant_core::{account::id::AccountInfo, mc_mod::FileChoice, models::LocalModpack};
 use quadrant_host::QuadrantHost;
 
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    i18n::{t, t_with},
-    installs::{InstallRequest, Installs, ModOp},
+    i18n::{describe, t, t_with},
+    installs::{InstallRequest, Installs, ModOp, Running},
     loadable::Loadable,
     local_packs::LocalPacks,
-    mod_catalog::{CONCURRENCY, ModCatalog, ModKey},
-    motion::{self, Clock},
-    ops::InFlight,
+    mod_catalog::ModCatalog,
+    ops::{Ended, InFlight},
     pages::{
-        mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
-        mod_ui::{CardPress, CardStatus, ModCard, Offer, OnCardPress, card_key, mod_card, waiting},
+        mod_cards::{ModCards, PackView},
+        mod_grid,
+        mod_ui::{CardPress, CardStatus, ModCard, Offer, waiting},
         mod_uploads::UnknownModUploads,
+        pack_ui::{Back, back_button, changeable, header_bar, summary, unreadable_notice},
     },
-    prefs::Prefs,
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
 };
 
-/// About one row of cards, for the scrollbar until rows are measured.
-const ROW_HINT: Pixels = px(190.);
+mod checks;
 
-/// What the view lists.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+use checks::{Unknown, check_updates, identify};
+
+/// What the view lists. Leaving a mode drops what it was still looking up.
 enum Mode {
-    Mods,
-    Updates,
-    Identify,
+    /// The manifest's mods. While `stale`, the cards aren't those: the next
+    /// frame deals them, so a view that isn't shown costs nothing.
+    Mods {
+        stale: bool,
+    },
+    /// The mods with an update, which are the cards once they are found.
+    Updates(Lookup<()>),
+    Identify(Lookup<Vec<Unknown>>),
     /// The unknown jars, to upload to Quadrant.
-    Uploads,
+    Uploads(Entity<UnknownModUploads>),
 }
 
-/// An unknown file and the mods it may be.
-#[derive(Clone, Debug)]
-pub struct Unknown {
-    pub file_name: String,
-    pub proposals: Vec<ModCard>,
+/// What the mods' providers were asked, and their answer.
+struct Lookup<T> {
+    found: Loadable<T>,
+    /// The mods changed since it began, which the answer may still list.
+    changed: Vec<String>,
+    _task: Task<()>,
+}
+
+impl<T> Lookup<T> {
+    /// Asks, and hands the view the answer unless it left the mode by then.
+    fn start<A, F>(
+        ask: impl FnOnce(QuadrantHost) -> F,
+        answered: fn(&mut ModpackView, anyhow::Result<A>, &mut Context<ModpackView>),
+        cx: &mut Context<ModpackView>,
+    ) -> Self
+    where
+        A: Send + 'static,
+        F: Future<Output = anyhow::Result<A>> + Send + 'static,
+    {
+        let answer = Backend::global(cx).run(cx, ask);
+        Self {
+            found: Loadable::Loading,
+            changed: Vec::new(),
+            _task: cx.spawn(async move |this, cx| {
+                let answer = answer.await;
+                let _ = this.update(cx, |this, cx| answered(this, answer, cx));
+            }),
+        }
+    }
+
+    fn draw(&self, found: impl FnOnce(&T) -> AnyElement) -> AnyElement {
+        match &self.found {
+            Loadable::Ready(answer) => found(answer),
+            Loadable::Failed(error) => waiting(error.clone().into_any_element()),
+            Loadable::Idle | Loadable::Loading => {
+                waiting(widgets::circular_progress("progress").into_any_element())
+            }
+        }
+    }
 }
 
 /// Whether the header offers to upload `modpack`'s unknown jars: to an
 /// account that may upload, while there are some, and while the panel is
 /// open, so it stays closable once the last one is uploaded.
-pub fn offers_uploads(modpack: &LocalModpack, account: Option<&AccountInfo>, open: bool) -> bool {
+fn offers_uploads(modpack: &LocalModpack, account: Option<&AccountInfo>, open: bool) -> bool {
     open || (modpack.unknown_mods && account.is_some_and(|account| account.can_upload_mods))
 }
 
-/// Whether the pages may offer to update, identify, share or sync `modpack`.
-/// The host refuses all of them for a pack whose `modConfigV2.json` doesn't
-/// parse; applying, exporting and deleting it still work.
-pub fn changeable(modpack: &LocalModpack) -> bool {
-    modpack.manifest_error.is_none()
-}
-
-/// Why a pack whose `modConfigV2.json` doesn't parse can't be changed or
-/// synced, as the desktop app's broken-pack notice says it.
-pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
-    let error = modpack.manifest_error.as_deref()?;
-    Some(widgets::warning_box(t_with(
-        "modpackUnreadable",
-        &[("error", error)],
-    )))
-}
-
-/// Splits a user search query into lowercase whitespace-separated tokens.
-pub fn tokenize_mod_query(query: &str) -> Vec<String> {
-    query.split_whitespace().map(str::to_lowercase).collect()
-}
-
-/// Whether every search token matches at least one searchable field of `card`
-/// (name, slug, description, or id). Deliberately skips `source` so queries
-/// like "mod" or "forge" don't match every Modrinth or CurseForge mod.
-/// An uploaded mod's id is its file's hash, which no one searches for.
-fn matches_mod_search(card: &ModCard, tokens: &[String]) -> bool {
-    if tokens.is_empty() {
-        return true;
-    }
-    let item = &card.project;
-    let id = if item.source == ModSource::Quadrant {
-        String::new()
-    } else {
-        item.id.to_lowercase()
-    };
-    let fields = [
-        item.name.to_lowercase(),
-        item.slug.to_lowercase(),
-        item.description.to_lowercase(),
-        id,
-    ];
-    tokens
-        .iter()
-        .all(|token| fields.iter().any(|field| field.contains(token.as_str())))
-}
-
-/// Whether an unknown file group matches every token via its file name or any
-/// of its proposed mods.
-pub fn matches_unknown_search(unknown: &Unknown, tokens: &[String]) -> bool {
-    if tokens.is_empty() {
-        return true;
-    }
-    let file_name = unknown.file_name.to_lowercase();
-    tokens.iter().all(|token| {
-        file_name.contains(token.as_str())
-            || unknown
-                .proposals
-                .iter()
-                .any(|proposal| matches_mod_search(proposal, std::slice::from_ref(token)))
-    })
-}
-
-/// The indices into `cards` matching `query`, in their original order.
-pub fn filtered_indices(cards: &[ModCard], query: &str) -> Vec<usize> {
-    let tokens = tokenize_mod_query(query);
-    if tokens.is_empty() {
-        return (0..cards.len()).collect();
-    }
-    cards
-        .iter()
-        .enumerate()
-        .filter(|(_, card)| matches_mod_search(card, &tokens))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-/// The search bar shared by local modpacks (`ModpackView`) and shared/cloud
-/// modpacks (`SharedPack`), after the desktop app's `ModpackSearchBar`.
-pub fn mod_search_bar(
-    search: &Entity<InputState>,
-    query: &str,
-    match_count: Option<(usize, usize)>,
-) -> impl IntoElement {
-    let has_text = !query.is_empty();
-    let has_query = !query.trim().is_empty();
-    let clear_search = search.clone();
-    let input = Input::new(search)
-        .appearance(false)
-        .aria_label(t("searchModsInModpack"))
-        .prefix(
-            Icon::new(MdIcon::Search)
-                .size_4()
-                .text_color(theme::palette().text_muted),
-        )
-        .when(has_text, |this| {
-            this.suffix(
-                div()
-                    .id("clear-mod-search-icon")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size_7()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_color(theme::palette().text_muted)
-                    .hover(|this| {
-                        this.bg(theme::palette().control_hover)
-                            .text_color(theme::palette().text_bright)
-                    })
-                    .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
-                    .child(Icon::new(MdIcon::Close).size_4())
-                    .on_click(move |_, window, cx| {
-                        clear_search.update(cx, |input, cx| {
-                            input.set_value(String::new(), window, cx);
-                            input.focus(window, cx);
-                        });
-                    }),
-            )
-        })
-        .h_10()
-        .pl_3p5()
-        .pr_3()
-        .rounded_full()
-        .bg(theme::palette().control)
-        .text_sm()
-        .font_weight(FontWeight::BOLD);
-
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap_3()
-        .child(div().flex_1().min_w_0().child(input))
-        .when(has_query, |this| {
-            this.when_some(match_count, |this, (shown, total)| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::palette().text_muted)
-                        .child(t_with(
-                            "modSearchCount",
-                            &[("shown", &shown.to_string()), ("total", &total.to_string())],
-                        )),
-                )
-            })
-        })
-}
-
-/// Empty state when a mod search matches nothing, with a button to clear it.
-pub fn empty_mod_search(query: &str, search: Option<Entity<InputState>>, cx: &App) -> AnyElement {
-    let trimmed = query.trim();
-    v_flex()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .px_5()
-        .py_12()
-        .rounded(theme::radius_card())
-        .bg(theme::palette().surface)
-        .text_color(theme::palette().text_muted)
-        .child(
-            Icon::new(MdIcon::Search)
-                .size_12()
-                .text_color(theme::palette().text_disabled),
-        )
-        .child(
-            div()
-                .mt_4()
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .text_color(theme::palette().text_soft)
-                .child(t_with("noMatchingMods", &[("query", trimmed)])),
-        )
-        .when_some(search, |this, search| {
-            this.child(
-                widgets::pill_button(
-                    "clear-mod-search",
-                    Tone::Control,
-                    t("clearSearch"),
-                    None,
-                    cx,
-                )
-                .mt_4()
-                .on_click(move |_, window, cx| {
-                    search.update(cx, |input, cx| {
-                        input.set_value(String::new(), window, cx);
-                        input.focus(window, cx);
-                    });
-                }),
-            )
-        })
-        .into_any_element()
-}
-
-/// A mod as its manifest entry records it, which the card shows until its
-/// provider answers.
-pub fn installed_card(installed: &InstalledMod, offer: Offer) -> ModCard {
-    ModCard::new(Project::from(installed), offer)
-}
-
 /// The modpack's mods as cards, most downloaded first.
-pub fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
+fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
     let mut cards: Vec<ModCard> = modpack
         .mods
         .iter()
-        .map(|installed| installed_card(installed, Offer::Delete))
+        .map(|installed| ModCard::installed(installed, Offer::Delete))
         .collect();
     cards.sort_by_key(|card| Reverse(card.project.download_count));
     cards
 }
 
-/// `card` with its provider's record, when `catalog` has one.
-pub fn with_record(card: &ModCard, catalog: &ModCatalog) -> ModCard {
-    let project = &card.project;
-    let record = catalog.get(&project.source, &project.id);
-    ModCard {
-        project: record.unwrap_or(project).clone(),
-        offer: card.offer.clone(),
-    }
-}
-
-/// The keys the catalog knows `cards` by.
-pub fn catalog_keys(cards: &[ModCard]) -> Vec<ModKey> {
-    cards
-        .iter()
-        .filter_map(|card| ModKey::new(&card.project.source, &card.project.id))
-        .collect()
-}
-
-/// "Alpha | Fabric | 1.21.1 | 3 Mod(s)", plus the sync date once there is
-/// one.
-pub fn summary(modpack: &LocalModpack, count: usize) -> String {
-    let mut line = format!(
-        "{} | {} | {} | {}",
-        modpack.name,
-        modpack.mod_loader,
-        modpack.version,
-        t_with("modCount", &[("amount", &count.to_string())])
-    );
+/// The header's line about `modpack`, with the date of its last sync once
+/// there is one.
+fn headline(modpack: &LocalModpack, mods: usize) -> String {
+    let mut line = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
     if let Some(at) = modpack.synced_at() {
         let date = at.with_timezone(&Local).format("%a, %D, %H:%M").to_string();
         line.push_str(" | ");
@@ -329,435 +127,392 @@ pub fn summary(modpack: &LocalModpack, count: usize) -> String {
     line
 }
 
-/// The header's bar: the way back, then the summary and the pack's actions
-/// centred in what is left.
-fn header_bar(
-    back: Option<Button>,
-    summary: String,
-    actions: impl IntoIterator<Item = Button>,
-) -> Div {
-    header_row(back, summary.into(), actions)
-        .mt_2()
-        .mb_5()
-        .p_4()
-        .rounded(theme::radius_card())
-        .bg(theme::palette().control)
-}
-
-/// What a header's bar holds: a way back, then the summary and the actions.
-pub fn header_row(
-    back: Option<Button>,
-    summary: SharedString,
-    actions: impl IntoIterator<Item = Button>,
-) -> Div {
-    h_flex()
-        .w_full()
-        .items_center()
-        .font_weight(FontWeight::BOLD)
-        .children(back)
-        .child(
-            // A flex item is as wide as its content unless it may be
-            // narrower. In a bar too narrow for one line the buttons, which
-            // never shrink, move below the summary, and a summary longer
-            // than the bar wraps.
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .flex_wrap()
-                .justify_center()
-                .items_center()
-                .gap_x_4()
-                .gap_y_2()
-                .child(div().min_w_0().text_center().child(summary))
-                .children(actions),
-        )
-}
-
-/// The updates of `modpack`, and the mods it can't have one for if the user
-/// wants those listed. Asks about [`CONCURRENCY`] mods at a time.
-async fn check_updates(
-    host: QuadrantHost,
-    modpack: Arc<LocalModpack>,
-) -> anyhow::Result<Vec<ModCard>> {
-    let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
-    // An uploaded file has no newer versions to look for.
-    let mut entries = modpack.mods.clone();
-    entries.retain(|entry| entry.source != ModSource::Quadrant);
-    let checks: Vec<_> = stream::iter(entries)
-        .map(|entry| check_entry(entry, &modpack, show_unupgradeable))
-        .buffered(CONCURRENCY)
-        .collect()
-        .await;
-    let mut listed = Vec::new();
-    for check in checks {
-        match check {
-            Ok(card) => listed.extend(card),
-            Err(error) => log::warn!("update check failed: {error:#}"),
-        }
-    }
-    Ok(listed)
-}
-
-/// The card of an entry of `modpack` in its update list, if it gets one.
-async fn check_entry(
-    entry: InstalledMod,
-    modpack: &LocalModpack,
-    show_unupgradeable: bool,
-) -> anyhow::Result<Option<ModCard>> {
-    let offer = if entry.source.site().is_none() {
-        // Only the user can look whether a link has a newer file.
-        Offer::Nothing
-    } else {
-        match check_update(&entry, modpack.version.clone(), modpack.mod_loader).await? {
-            UpdateCheck::Available(file) => Offer::Update(file),
-            UpdateCheck::UpToDate | UpdateCheck::Barred if show_unupgradeable => Offer::Nothing,
-            UpdateCheck::UpToDate | UpdateCheck::Barred => return Ok(None),
-        }
-    };
-    Ok(Some(installed_card(&entry, offer)))
-}
-
-/// Looks each found file up, [`CONCURRENCY`] at a time, and groups the
-/// proposals by file in the order they were found.
-async fn identify(host: QuadrantHost, modpack: String) -> anyhow::Result<Vec<Unknown>> {
-    let found = host.identify_modpack(modpack).await?;
-    let lookups: Vec<_> = stream::iter(found)
-        .map(|found| async move {
-            let installed = found.installed_mod;
-            let project = installed
-                .source
-                .provider()
-                .ok()?
-                .project(&installed.id)
-                .await;
-            let select = Offer::Select {
-                download_url: installed.download_url,
-            };
-            Some((found.file_name, ModCard::new(project.ok()?, select)))
-        })
-        .buffered(CONCURRENCY)
-        .collect()
-        .await;
-    let mut unknowns: Vec<Unknown> = Vec::new();
-    for (file_name, proposal) in lookups.into_iter().flatten() {
-        match unknowns
-            .iter_mut()
-            .find(|unknown| unknown.file_name == file_name)
-        {
-            Some(unknown) => unknown.proposals.push(proposal),
-            None => unknowns.push(Unknown {
-                file_name,
-                proposals: vec![proposal],
-            }),
-        }
-    }
-    Ok(unknowns)
-}
-
-/// The view's back button was pressed.
-pub struct Back;
-
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
     /// Shows a way back, for a Details view.
     back: bool,
-    /// The manifest's mods as cards, most downloaded first.
-    cards: Vec<ModCard>,
-    /// The manifest changed since `cards` were made. The next frame makes
-    /// them again, so a view that isn't shown costs nothing.
-    cards_stale: bool,
     mode: Mode,
-    updates: Loadable<Vec<ModCard>>,
-    unknowns: Loadable<Vec<Unknown>>,
+    cards: ModCards,
     installs: Entity<Installs>,
-    /// Updates installed since they were found, whose cards go away.
-    finished: Vec<String>,
-    /// The newest update check or identification; replacing it drops a
-    /// stale answer.
-    checking: Task<()>,
-    list: GridList,
-    /// The grid's row heights, so an unchanged row lays out once.
-    row_heights: RowHeights,
-    /// The cards the grid shows this frame, as indices into the mode's
-    /// cards.
-    shown: Vec<usize>,
-    /// The mode's cards as their providers know them, made again once the
-    /// catalog or the cards change rather than for every card drawn.
-    merged: Option<(Mode, Vec<ModCard>)>,
-    /// The cards' `Mod.tsx` entrance, and where it puts them this frame.
-    entrance: Clock,
-    card_frame: Option<(Pixels, f32)>,
-    /// Filter input for searching mods in this pack; created on first render
-    /// since `InputState` needs a `Window`.
-    search: Option<Entity<InputState>>,
-    _search_changed: Option<Subscription>,
-    _prefs_changed: Option<Subscription>,
-    catalog: Entity<ModCatalog>,
-    _catalog_changed: Subscription,
     /// Who is signed in, which decides whether uploads are offered.
     session: Entity<Session>,
-    _session_changed: Subscription,
-    /// The upload panel, once it was opened.
+    /// The upload panel once it was opened. Closed, it still ends the file it
+    /// was at and says how that went.
     uploads: Option<Entity<UnknownModUploads>>,
-    _packs_changed: Subscription,
-    _mods_changed: [Subscription; 2],
 }
 
 impl EventEmitter<Back> for ModpackView {}
 
 impl ModpackView {
     /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
-    pub fn new(modpack: Arc<LocalModpack>, back: bool, cx: &mut Context<Self>) -> Self {
-        let catalog = ModCatalog::global(cx);
-        let catalog_changed = cx.observe(&catalog, |this: &mut Self, _, cx| {
-            this.merged = None;
-            cx.notify();
-        });
+    pub fn new(
+        modpack: Arc<LocalModpack>,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let installs = Installs::global(cx);
+        cx.observe(&installs, |_, _, cx| cx.notify()).detach();
         let ops = InFlight::<ModOp>::global(cx);
-        let mods_changed = [
-            cx.observe(&installs, |_, _, cx| cx.notify()),
-            cx.subscribe(&ops, |this: &mut Self, _, ended, cx| {
-                if ended.result.is_ok() {
-                    this.settle(&ended.op);
-                    cx.notify();
-                }
-            }),
-        ];
+        cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
+            if ended.result.is_ok() {
+                this.settle(&ended.op, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         let session = Session::global(cx);
-        let session_changed = cx.observe(&session, |_, _, cx| cx.notify());
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let packs = LocalPacks::global(cx);
-        let packs_changed = cx.observe(&packs, |this: &mut Self, packs, cx| {
+        cx.observe(&packs, |this, packs, cx| {
             if let Some(modpack) = packs.read(cx).named(&this.modpack.name)
                 && !Arc::ptr_eq(modpack, &this.modpack)
             {
                 this.modpack = modpack.clone();
-                this.cards_stale = true;
+                if let Mode::Mods { stale } = &mut this.mode {
+                    *stale = true;
+                }
                 cx.notify();
             }
-        });
-        let mut view = Self {
+        })
+        .detach();
+        Self {
             modpack,
             back,
-            cards: Vec::new(),
-            cards_stale: true,
-            mode: Mode::Mods,
-            updates: Loadable::Idle,
-            unknowns: Loadable::Idle,
+            mode: Mode::Mods { stale: true },
+            cards: ModCards::new(window, cx),
             installs,
-            finished: Vec::new(),
-            checking: Task::ready(()),
-            list: GridList::new(ROW_HINT),
-            row_heights: RowHeights::default(),
-            shown: Vec::new(),
-            merged: None,
-            entrance: Clock::Pending,
-            card_frame: None,
-            search: None,
-            _search_changed: None,
-            _prefs_changed: None,
-            catalog,
-            _catalog_changed: catalog_changed,
             session,
-            _session_changed: session_changed,
             uploads: None,
-            _packs_changed: packs_changed,
-            _mods_changed: mods_changed,
-        };
-        view.deal_cards(cx);
-        view
-    }
-
-    /// Creates the search input once a `Window` is available, subscribing to
-    /// changes and language switches.
-    fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.is_none() {
-            let search = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(t("searchModsInModpack"))
-                    .clean_on_escape()
-            });
-            let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            });
-            let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-                if let Some(search) = &this.search {
-                    search.update(cx, |input, cx| {
-                        input.set_placeholder(t("searchModsInModpack"), window, cx);
-                    });
-                }
-            });
-            self.search = Some(search);
-            self._search_changed = Some(changed);
-            self._prefs_changed = Some(prefs);
         }
-    }
-
-    /// Focuses the mod search box when the pack has mods to search.
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == Mode::Uploads || (self.cards.is_empty() && self.mode != Mode::Identify) {
-            return;
-        }
-        self.ensure_search(window, cx);
-        if let Some(search) = &self.search {
-            search.update(cx, |input, cx| input.focus(window, cx));
-        }
-    }
-
-    fn query(&self, cx: &App) -> SharedString {
-        self.search
-            .as_ref()
-            .map(|search| search.read(cx).value())
-            .unwrap_or_default()
     }
 
     pub fn modpack(&self) -> &LocalModpack {
         &self.modpack
     }
 
-    /// Plays the cards' entrance again, as the desktop app's cards mount
-    /// again each time their page is shown.
+    /// Whether there is something to search in what the view lists.
+    fn searchable(&self) -> bool {
+        match self.mode {
+            Mode::Mods { .. } | Mode::Updates(_) => !self.modpack.mods.is_empty(),
+            Mode::Identify(_) => true,
+            Mode::Uploads(_) => false,
+        }
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.searchable() {
+            self.cards.focus_search(window, cx);
+        }
+    }
+
+    /// Plays the cards' entrance again as the view's page is shown again.
     pub fn replay_entrance(&mut self, cx: &mut Context<Self>) {
-        self.entrance.restart();
+        self.cards.replay_entrance();
         cx.notify();
     }
 
-    /// Makes the cards again if the manifest changed.
-    fn deal_cards(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.cards_stale) {
-            return;
-        }
-        self.cards = installed_cards(&self.modpack);
-        self.merged = None;
-        let keys = catalog_keys(&self.cards);
-        self.catalog
-            .update(cx, |catalog, cx| catalog.want(keys, cx));
+    /// Goes back to the list of mods.
+    fn show_mods(&mut self, cx: &mut Context<Self>) {
+        self.mode = Mode::Mods { stale: true };
+        self.replay_entrance(cx);
     }
 
-    /// Goes back to the list and drops the check of the mode it leaves.
-    fn show_mods(&mut self, cx: &mut Context<Self>) {
-        self.mode = Mode::Mods;
-        self.checking = Task::ready(());
-        self.entrance.restart();
+    /// Lists something else, which has no cards yet.
+    fn enter(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        self.cards.show(Vec::new(), cx);
         cx.notify();
     }
 
     /// The Update button: checks every mod, or goes back to the list.
     pub fn toggle_updates(&mut self, cx: &mut Context<Self>) {
-        self.close_uploads(cx);
-        self.deal_cards(cx);
-        if self.mode == Mode::Updates {
+        if let Mode::Updates(_) = self.mode {
             self.show_mods(cx);
             return;
         }
-        self.mode = Mode::Updates;
-        self.updates = Loadable::Loading;
-        self.finished.clear();
+        self.close_uploads(cx);
         let modpack = self.modpack.clone();
-        let task = Backend::global(cx).run(cx, move |host| check_updates(host, modpack));
-        self.checking = cx.spawn(async move |this, cx| {
-            let mut result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(updates) = &mut result {
-                    let catalog = this.catalog.read(cx);
-                    updates.sort_by_key(|card| {
-                        Reverse(with_record(card, catalog).project.download_count)
-                    });
-                }
-                if matches!(&result, Ok(updates) if updates.is_empty()) {
-                    this.mode = Mode::Mods;
+        let ask = |host| check_updates(host, modpack);
+        let lookup = Lookup::start(ask, Self::checked, cx);
+        self.enter(Mode::Updates(lookup), cx);
+    }
+
+    fn checked(&mut self, answer: anyhow::Result<Vec<ModCard>>, cx: &mut Context<Self>) {
+        let Mode::Updates(lookup) = &mut self.mode else {
+            return;
+        };
+        match answer {
+            Ok(mut updates) => {
+                updates.retain(|card| !lookup.changed.contains(&card.project.id));
+                if updates.is_empty() {
                     snackbar::show(cx, SnackbarKind::Neutral, t("allModsUpToDate"));
+                    self.show_mods(cx);
+                    return;
                 }
-                this.updates = Loadable::from_result(result);
-                this.merged = None;
-                this.entrance.restart();
-                cx.notify();
-            });
-        });
-        cx.notify();
+                lookup.found = Loadable::Ready(());
+                let catalog = ModCatalog::global(cx);
+                let catalog = catalog.read(cx);
+                updates.sort_by_key(|card| Reverse(catalog.record(&card.project).download_count));
+                self.cards.show(updates, cx);
+            }
+            Err(error) => lookup.found = Loadable::Failed(describe(error)),
+        }
+        self.replay_entrance(cx);
     }
 
     pub fn toggle_identify(&mut self, cx: &mut Context<Self>) {
-        self.close_uploads(cx);
-        if self.mode == Mode::Identify {
+        if let Mode::Identify(_) = self.mode {
             self.show_mods(cx);
             return;
         }
-        self.mode = Mode::Identify;
-        self.unknowns = Loadable::Loading;
+        self.close_uploads(cx);
         let modpack = self.modpack.name.clone();
-        let task = Backend::global(cx).run(cx, move |host| identify(host, modpack));
-        self.checking = cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if matches!(&result, Ok(unknowns) if unknowns.is_empty()) {
-                    this.mode = Mode::Mods;
-                }
-                this.unknowns = Loadable::from_result(result);
-                this.entrance.restart();
-                cx.notify();
-            });
+        let ask = |host| identify(host, modpack);
+        let lookup = Lookup::start(ask, Self::identified, cx);
+        self.enter(Mode::Identify(lookup), cx);
+    }
+
+    fn identified(&mut self, answer: anyhow::Result<Vec<Unknown>>, cx: &mut Context<Self>) {
+        if let Mode::Identify(lookup) = &mut self.mode {
+            lookup.found = Loadable::from_result(answer);
+        }
+        self.drop_identified(cx);
+        self.replay_entrance(cx);
+    }
+
+    /// Drops the files identified by now, and goes back to the list after the
+    /// last one.
+    fn drop_identified(&mut self, cx: &mut Context<Self>) {
+        let Mode::Identify(Lookup {
+            found: Loadable::Ready(unknowns),
+            changed,
+            ..
+        }) = &mut self.mode
+        else {
+            return;
+        };
+        unknowns.retain(|unknown| {
+            let mut mods = unknown.proposals.iter().map(|card| &card.project.id);
+            !mods.any(|id| changed.contains(id))
         });
-        cx.notify();
+        if unknowns.is_empty() {
+            self.show_mods(cx);
+        }
     }
 
     /// The upload button: opens the panel, or goes back to the list.
     pub fn toggle_uploads(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Uploads {
+        if let Mode::Uploads(_) = self.mode {
             self.close_uploads(cx);
             return;
         }
-        self.mode = Mode::Uploads;
-        // An update check or identification still running would switch the
-        // view back to the list when it lands.
-        self.checking = Task::ready(());
-        match &self.uploads {
-            Some(panel) => panel.update(cx, |panel, cx| panel.reopen(cx)),
+        let panel = match &self.uploads {
+            Some(panel) => {
+                panel.update(cx, |panel, cx| panel.reopen(cx));
+                panel.clone()
+            }
             None => {
                 let name = self.modpack.name.clone();
-                self.uploads = Some(cx.new(|cx| UnknownModUploads::new(name, cx)));
+                let panel = cx.new(|cx| UnknownModUploads::new(name, cx));
+                self.uploads.insert(panel).clone()
             }
-        }
-        cx.notify();
+        };
+        self.enter(Mode::Uploads(panel), cx);
     }
 
     /// Goes back to the list from the upload panel and closes it, as the
     /// desktop app unmounts it. A batch stops after its file in flight.
     pub fn close_uploads(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Uploads {
-            return;
-        }
-        if let Some(panel) = &self.uploads {
+        if let Mode::Uploads(panel) = &self.mode {
             panel.update(cx, |panel, cx| panel.close(cx));
+            self.show_mods(cx);
         }
-        self.show_mods(cx);
     }
 
     /// Drops what a finished change to a mod of this modpack made stale from
-    /// the update and identify lists.
-    fn settle(&mut self, op: &ModOp) {
-        match op {
-            ModOp::Install(request)
+    /// the updates or the unknown files, and from an answer still to come.
+    fn settle(&mut self, op: &ModOp, cx: &mut Context<Self>) {
+        match (op, &mut self.mode) {
+            (ModOp::Install(request), Mode::Updates(lookup))
                 if request.is_update() && request.modpack.as_ref() == Some(&self.modpack.name) =>
             {
-                self.finished.push(request.id.clone())
+                lookup.changed.push(request.id.clone());
+                self.cards.retain(|card| card.project.id != request.id);
             }
-            ModOp::Register { modpack, id, .. } if *modpack == self.modpack.name => {
-                if let Loadable::Ready(unknowns) = &mut self.unknowns {
-                    unknowns.retain(|unknown| {
-                        !unknown
-                            .proposals
-                            .iter()
-                            .any(|proposal| &proposal.project.id == id)
-                    });
-                    if unknowns.is_empty() && self.mode == Mode::Identify {
-                        self.mode = Mode::Mods;
-                    }
-                }
+            (ModOp::Register { modpack, id, .. }, Mode::Identify(lookup))
+                if *modpack == self.modpack.name =>
+            {
+                lookup.changed.push(id.clone());
+                self.drop_identified(cx);
             }
             _ => {}
+        }
+    }
+
+    /// What runs on the mod `id` of this modpack.
+    pub fn running(&self, id: &str, cx: &App) -> Option<Running> {
+        self.installs
+            .read(cx)
+            .running(id, Some(&self.modpack.name), cx)
+    }
+
+    /// The unknown files the search finds.
+    fn found_files<'a>(&self, unknowns: &'a [Unknown], cx: &App) -> Vec<&'a Unknown> {
+        let query = self.cards.query(cx);
+        unknowns
+            .iter()
+            .filter(|unknown| query.finds(&unknown.file_name, &unknown.proposals))
+            .collect()
+    }
+
+    /// Each found file over the mods it may be.
+    fn draw_files(
+        &self,
+        unknowns: &[Unknown],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let found = self.found_files(unknowns, cx);
+        if found.is_empty() {
+            return self.cards.no_match(cx);
+        }
+        let columns = mod_grid::modpack_columns(window.viewport_size().width) as u16;
+        let mut index = 0;
+        let mut files = v_flex();
+        for unknown in found {
+            let mut proposals = div().mt_8().w_full().grid().grid_cols(columns).gap_4();
+            for card in &unknown.proposals {
+                let status = self.status(card, cx);
+                proposals = proposals.child(self.cards.card(index, card, status, None, cx));
+                index += 1;
+            }
+            files = files.child(
+                v_flex()
+                    .my_2()
+                    .p_4()
+                    .rounded(theme::radius_card())
+                    .bg(theme::palette().surface)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_weight(FontWeight::BOLD)
+                            .child(format!("{} ->", unknown.file_name)),
+                    )
+                    .child(proposals),
+            );
+        }
+        files.into_any_element()
+    }
+
+    /// The header's buttons, for a pack whose manifest can be changed.
+    fn actions(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        if !changeable(&self.modpack) {
+            return Vec::new();
+        }
+        let account = self.session.read(cx).signed_in();
+        let uploading = matches!(self.mode, Mode::Uploads(_));
+        let uploads = offers_uploads(&self.modpack, account, uploading);
+        let update = widgets::pill_button(
+            "updates",
+            Tone::Primary,
+            t("update"),
+            Some(MdIcon::Update),
+            cx,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)));
+        let identify = self.modpack.unknown_mods.then(|| {
+            widgets::pill_button(
+                "identify",
+                Tone::Inset,
+                t("identifyUnknownMods"),
+                Some(MdIcon::PermIdentity),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx)))
+        });
+        let upload = uploads.then(|| {
+            widgets::pill_button(
+                "upload-unknown",
+                Tone::Inset,
+                t("uploadUnknownMods"),
+                Some(MdIcon::CloudUpload),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_uploads(cx)))
+        });
+        [Some(update), identify, upload]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
+impl PackView for ModpackView {
+    fn mod_cards(&self) -> &ModCards {
+        &self.cards
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let cards = self.cards.cards();
+        let mods = match &self.mode {
+            Mode::Updates(Lookup {
+                found: Loadable::Ready(()),
+                ..
+            }) => cards
+                .iter()
+                .filter(|card| matches!(card.offer, Offer::Update(_)))
+                .count(),
+            _ => self.modpack.mods.len(),
+        };
+        let counts = match &self.mode {
+            Mode::Identify(Lookup {
+                found: Loadable::Ready(unknowns),
+                ..
+            }) => Some((self.found_files(unknowns, cx).len(), unknowns.len())),
+            _ => self.cards.counts(),
+        };
+        let back = self.back.then(|| back_button(cx));
+        let actions = self.actions(cx);
+        v_flex()
+            .w_full()
+            .child(header_bar(back, headline(&self.modpack, mods), actions))
+            .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
+            .when(self.searchable(), |this| {
+                this.child(self.cards.search_bar(counts, cx))
+            })
+            .into_any_element()
+    }
+
+    fn empty(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.cards.cards().is_empty() {
+            return self.cards.no_match(cx);
+        }
+        match &self.mode {
+            Mode::Mods { .. } => waiting("-".into_any_element()),
+            // Every update that was found is installed.
+            Mode::Updates(lookup) => lookup.draw(|()| div().into_any_element()),
+            Mode::Identify(lookup) => lookup.draw(|unknowns| self.draw_files(unknowns, window, cx)),
+            Mode::Uploads(panel) => div()
+                .ml_2()
+                .mr_4()
+                .mb_12()
+                .child(panel.clone())
+                .into_any_element(),
+        }
+    }
+
+    fn gap(&self) -> Rems {
+        match self.mode {
+            Mode::Updates(_) => rems(1.5),
+            _ => rems(1.),
+        }
+    }
+
+    fn status(&self, card: &ModCard, cx: &App) -> CardStatus {
+        CardStatus {
+            running: self.running(&card.project.id, cx),
+            ..CardStatus::default()
         }
     }
 
@@ -786,448 +541,33 @@ impl ModpackView {
         };
         InFlight::start(op, cx);
     }
-
-    /// The cards of the current mode the grid lays out.
-    fn grid_cards(&self) -> Option<&[ModCard]> {
-        match (self.mode, &self.updates) {
-            (Mode::Mods, _) if !self.cards.is_empty() => Some(&self.cards),
-            (Mode::Updates, Loadable::Ready(updates)) => Some(updates),
-            _ => None,
-        }
-    }
-
-    pub fn status(&self, id: &str, cx: &App) -> CardStatus {
-        let installs = self.installs.read(cx);
-        CardStatus {
-            running: installs.running(id, Some(&self.modpack.name), cx),
-            ..CardStatus::default()
-        }
-    }
-
-    /// Makes [`Self::merged`] for the current mode, unless it is.
-    fn merge(&mut self, cx: &App) {
-        if self
-            .merged
-            .as_ref()
-            .is_some_and(|(mode, _)| *mode == self.mode)
-        {
-            return;
-        }
-        let catalog = self.catalog.read(cx);
-        let merged = self
-            .grid_cards()
-            .unwrap_or_default()
-            .iter()
-            .map(|card| with_record(card, catalog))
-            .collect();
-        self.merged = Some((self.mode, merged));
-    }
-
-    fn card(
-        &self,
-        index: usize,
-        card: &ModCard,
-        slot: Option<CardSlot>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on_press: OnCardPress<Self> =
-            Rc::new(|this, press, card, _, _, cx| this.press(press, card, cx));
-        let status = self.status(&card.project.id, cx);
-        motion::card_at(
-            mod_card(index, card, status, slot, on_press, cx),
-            self.card_frame,
-        )
-        .into_any_element()
-    }
-
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = match (self.mode, &self.updates) {
-            (Mode::Updates, Loadable::Ready(updates)) => updates
-                .iter()
-                .filter(|card| matches!(card.offer, Offer::Update(_)))
-                .count(),
-            _ => self.modpack.mods.len(),
-        };
-        let readable = changeable(&self.modpack);
-        let uploads = offers_uploads(
-            &self.modpack,
-            self.session.read(cx).signed_in(),
-            self.mode == Mode::Uploads,
-        );
-        let back = self.back.then(|| {
-            widgets::cancel_button("back", t("cancel"), cx)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
-        });
-        let update = readable.then(|| {
-            widgets::pill_button(
-                "updates",
-                Tone::Primary,
-                t("update"),
-                Some(MdIcon::Update),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)))
-        });
-        let identify = (readable && self.modpack.unknown_mods).then(|| {
-            widgets::pill_button(
-                "identify",
-                Tone::Inset,
-                t("identifyUnknownMods"),
-                Some(MdIcon::PermIdentity),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_identify(cx)))
-        });
-        let upload = (readable && uploads).then(|| {
-            widgets::pill_button(
-                "upload-unknown",
-                Tone::Inset,
-                t("uploadUnknownMods"),
-                Some(MdIcon::CloudUpload),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_uploads(cx)))
-        });
-        let header = header_bar(
-            back,
-            summary(&self.modpack, count),
-            update.into_iter().chain(identify).chain(upload),
-        );
-        let query = self.query(cx);
-        let match_count = self.match_count(&query);
-        let show_search = match self.mode {
-            Mode::Identify => true,
-            Mode::Uploads => false,
-            Mode::Mods | Mode::Updates => !self.cards.is_empty(),
-        };
-        v_flex()
-            .w_full()
-            .child(header)
-            .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
-            .when(show_search, |this| {
-                this.when_some(self.search.as_ref(), |this, search| {
-                    this.child(div().mb_4().ml_2().mr_4().child(mod_search_bar(
-                        search,
-                        &query,
-                        match_count,
-                    )))
-                })
-            })
-    }
-
-    /// `(shown, total)` for the active mode once its list has loaded.
-    fn match_count(&self, query: &str) -> Option<(usize, usize)> {
-        match self.mode {
-            Mode::Mods => {
-                let total = self.cards.len();
-                (total > 0).then_some((self.shown.len(), total))
-            }
-            Mode::Updates => match &self.updates {
-                Loadable::Ready(updates) => {
-                    let total = unfinished(updates, Mode::Updates, &self.finished).len();
-                    (total > 0).then_some((self.shown.len(), total))
-                }
-                _ => None,
-            },
-            Mode::Identify => match &self.unknowns {
-                Loadable::Ready(unknowns) if !unknowns.is_empty() => {
-                    let tokens = tokenize_mod_query(query);
-                    let shown = unknowns
-                        .iter()
-                        .filter(|unknown| matches_unknown_search(unknown, &tokens))
-                        .count();
-                    Some((shown, unknowns.len()))
-                }
-                _ => None,
-            },
-            Mode::Uploads => None,
-        }
-    }
-
-    /// The body when it isn't a grid: a waiting panel, an empty search state,
-    /// or the identification.
-    fn render_single(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let query = self.query(cx);
-        let searching = !query.trim().is_empty();
-        match self.mode {
-            Mode::Mods => {
-                if !self.cards.is_empty() && searching {
-                    div()
-                        .ml_2()
-                        .mr_4()
-                        .mb_12()
-                        .child(empty_mod_search(&query, self.search.clone(), cx))
-                        .into_any_element()
-                } else {
-                    waiting("-".into_any_element())
-                }
-            }
-            Mode::Updates => match &self.updates {
-                Loadable::Ready(updates)
-                    if searching
-                        && !unfinished(updates, Mode::Updates, &self.finished).is_empty() =>
-                {
-                    div()
-                        .ml_2()
-                        .mr_4()
-                        .mb_12()
-                        .child(empty_mod_search(&query, self.search.clone(), cx))
-                        .into_any_element()
-                }
-                Loadable::Failed(error) => waiting(error.clone().into_any_element()),
-                _ => waiting(spinner()),
-            },
-            Mode::Identify => match &self.unknowns {
-                Loadable::Ready(unknowns) => {
-                    let tokens = tokenize_mod_query(&query);
-                    let matched: Vec<&Unknown> = unknowns
-                        .iter()
-                        .filter(|unknown| matches_unknown_search(unknown, &tokens))
-                        .collect();
-                    if matched.is_empty() && searching && !unknowns.is_empty() {
-                        return div()
-                            .ml_2()
-                            .mr_4()
-                            .mb_12()
-                            .child(empty_mod_search(&query, self.search.clone(), cx))
-                            .into_any_element();
-                    }
-                    let columns = mod_grid::modpack_columns(window.viewport_size().width) as u16;
-                    let mut offset = 0;
-                    let groups: Vec<AnyElement> = matched
-                        .into_iter()
-                        .map(|unknown| {
-                            let cards: Vec<AnyElement> = unknown
-                                .proposals
-                                .iter()
-                                .enumerate()
-                                .map(|(index, card)| self.card(offset + index, card, None, cx))
-                                .collect();
-                            offset += unknown.proposals.len();
-                            v_flex()
-                                .my_2()
-                                .p_4()
-                                .rounded(theme::radius_card())
-                                .bg(theme::palette().surface)
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(format!("{} ->", unknown.file_name)),
-                                )
-                                .child(
-                                    div()
-                                        .mt_8()
-                                        .w_full()
-                                        .grid()
-                                        .grid_cols(columns)
-                                        .gap_4()
-                                        .children(cards),
-                                )
-                                .into_any_element()
-                        })
-                        .collect();
-                    v_flex().children(groups).into_any_element()
-                }
-                Loadable::Failed(error) => waiting(error.clone().into_any_element()),
-                Loadable::Idle | Loadable::Loading => waiting(spinner()),
-            },
-            Mode::Uploads => match &self.uploads {
-                Some(panel) => div()
-                    .ml_2()
-                    .mr_4()
-                    .mb_12()
-                    .child(panel.clone())
-                    .into_any_element(),
-                None => waiting(spinner()),
-            },
-        }
-    }
-
-    fn render_item(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let shape = self.list.shape();
-        match shape.item(ix) {
-            Item::Header(_) => v_flex()
-                .w_full()
-                .px_4()
-                .pt_4()
-                .child(self.render_header(cx))
-                .into_any_element(),
-            Item::Row { row, cards } => {
-                let gap = if self.mode == Mode::Updates {
-                    rems(1.5)
-                } else {
-                    rems(1.)
-                };
-                let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
-                let shown: Vec<ModCard> = self.shown[cards.clone()]
-                    .iter()
-                    .filter_map(|&card| merged.get(card).cloned())
-                    .collect();
-                let key = self.row_heights.key(
-                    shape.rows.columns,
-                    shown
-                        .iter()
-                        .map(|card| card_key(card, self.status(&card.project.id, cx))),
-                    u64::from(self.mode == Mode::Updates),
-                );
-                let elements: Vec<AnyElement> = shown
-                    .iter()
-                    .zip(cards)
-                    .enumerate()
-                    .map(|(column, (card, index))| {
-                        let slot = CardSlot {
-                            heights: &self.row_heights,
-                            row: key,
-                            first: column == 0,
-                        };
-                        self.card(index, card, Some(slot), cx)
-                    })
-                    .collect();
-                grid_row(
-                    row,
-                    shape.rows.len(),
-                    gap,
-                    mod_grid::row(shape.rows.columns, gap, elements),
-                )
-            }
-            Item::Trailer(_) => v_flex()
-                .w_full()
-                .px_4()
-                .pb_4()
-                .child(self.render_single(window, cx))
-                .into_any_element(),
-        }
-    }
-}
-
-/// The indices of the merged cards to draw: skipping updates already installed
-/// and mods that don't match `query`.
-fn shown_cards(cards: &[ModCard], mode: Mode, finished: &[String], query: &str) -> Vec<usize> {
-    let tokens = tokenize_mod_query(query);
-    cards
-        .iter()
-        .enumerate()
-        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.project.id))
-        .filter(|(_, card)| matches_mod_search(card, &tokens))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-/// The indices of the cards to draw. Updated mods leave the update list,
-/// which is a stale check result; in the installed list they stay.
-fn unfinished(cards: &[ModCard], mode: Mode, finished: &[String]) -> Vec<usize> {
-    cards
-        .iter()
-        .enumerate()
-        .filter(|(_, card)| mode != Mode::Updates || !finished.contains(&card.project.id))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-/// Row `row` of `rows` of a virtualized grid of cards: a slice of the
-/// slate-800 panel the grid sits on, `gap` below it until the last.
-pub fn grid_row(row: usize, rows: usize, gap: gpui::Rems, cards: gpui::Div) -> AnyElement {
-    let first = row == 0;
-    let last = row + 1 == rows;
-    v_flex()
-        .w_full()
-        .px_4()
-        .when(last, |this| this.pb_4())
-        .child(
-            div()
-                .ml_2()
-                .mr_4()
-                .when(last, |this| this.mb_12())
-                .px_4()
-                .bg(theme::palette().surface)
-                .map(|this| if last { this.pb_4() } else { this.pb(gap) })
-                .when(first, |this| this.pt_4().rounded_t(theme::radius_card()))
-                .when(last, |this| this.rounded_b(theme::radius_card()))
-                .child(cards),
-        )
-        .into_any_element()
-}
-
-fn spinner() -> AnyElement {
-    widgets::circular_progress("progress").into_any_element()
 }
 
 impl Render for ModpackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_search(window, cx);
-        self.deal_cards(cx);
-        let width = window.viewport_size().width;
-        self.row_heights.next_frame(width);
-        self.card_frame = self.entrance.cards(window);
-        self.merge(cx);
-        let query = self.query(cx);
-        let (rows, shown, trailers) = match self.grid_cards() {
-            Some(cards) => {
-                let columns = mod_grid::modpack_columns(width);
-                let total = unfinished(cards, self.mode, &self.finished).len();
-                let merged = self.merged.as_ref().map_or(&[][..], |(_, merged)| merged);
-                let shown = shown_cards(merged, self.mode, &self.finished, &query);
-                let empty_search = shown.is_empty() && !query.trim().is_empty() && total > 0;
-                (
-                    Rows::new(shown.len(), columns),
-                    shown,
-                    usize::from(empty_search),
-                )
-            }
-            None => (Rows::default(), Vec::new(), 1),
-        };
-        self.shown = shown;
-        let shape = Shape {
-            headers: 1,
-            rows,
-            trailers,
-        };
-        self.list.set_shape(shape);
-        div()
-            .size_full()
-            .relative()
-            .child(
-                list(
-                    self.list.state().clone(),
-                    cx.processor(|this, ix, window, cx| this.render_item(ix, window, cx)),
-                )
-                .size_full(),
-            )
-            .child(self.list.probe(cx.entity_id()))
-            .vertical_scrollbar(self.list.state())
+        if let Mode::Mods { stale } = &mut self.mode
+            && std::mem::take(stale)
+        {
+            self.cards.show(installed_cards(&self.modpack), cx);
+        }
+        self.cards.render(window, cx)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn project(id: &str) -> Project {
-        let installed = InstalledMod::minimal(
-            id.into(),
-            ModSource::Modrinth,
-            format!("https://cdn.modrinth.com/data/{id}/{id}.jar"),
-        );
-        Project::from(&installed)
-    }
-
-    fn card(project: Project) -> ModCard {
-        ModCard::new(project, Offer::Delete)
-    }
+    use crate::motion::Clock;
+    use gpui::px;
+    use quadrant_core::{
+        mc_mod::{ModType, UniversalModFile},
+        models::{InstalledMod, ModLoader, ModSource},
+    };
 
     #[test]
     fn uploads_are_offered_only_to_an_account_that_may_upload() {
-        let mut modpack = crate::pages::search::logic::tests::modpack(
-            "Pack",
-            "1.21.1",
-            quadrant_core::models::ModLoader::Fabric,
-        );
+        let mut modpack =
+            crate::pages::search::logic::tests::modpack("Pack", "1.21.1", ModLoader::Fabric);
         modpack.unknown_mods = true;
         let account = |can_upload_mods| AccountInfo {
             id: "1".into(),
@@ -1259,12 +599,11 @@ mod tests {
         );
         installed.name = "Mine.jar".into();
         installed.slug = "mine".into();
-        let card = installed_card(&installed, Offer::Delete);
+        let card = ModCard::installed(&installed, Offer::Delete);
         let uploaded = &card.project;
 
         assert_eq!(uploaded.name, "Mine.jar");
         assert_eq!(uploaded.url, "");
-        assert!(catalog_keys(std::slice::from_ref(&card)).is_empty());
         crate::i18n::tests::in_locale(crate::i18n::Locale::English, || {
             assert_eq!(
                 crate::pages::mod_ui::source_label(&uploaded.source),
@@ -1273,235 +612,226 @@ mod tests {
         });
     }
 
+    fn installed(id: &str, name: &str, downloads: i64) -> InstalledMod {
+        let mut entry = InstalledMod::minimal(
+            id.into(),
+            ModSource::Modrinth,
+            format!("https://cdn.modrinth.com/data/{id}/{name}.jar"),
+        );
+        entry.name = name.into();
+        entry.slug = name.to_lowercase();
+        entry.mod_type = ModType::Mod;
+        entry.download_count = downloads;
+        entry
+    }
+
     #[test]
-    fn an_updated_mod_leaves_the_update_list_but_stays_installed() {
-        let cards = ["sodium", "lithium"].map(|id| card(project(id)));
-        let finished = ["sodium".to_string()];
-        assert_eq!(unfinished(&cards, Mode::Updates, &finished), [1]);
-        assert_eq!(unfinished(&cards, Mode::Mods, &finished), [0, 1]);
+    fn cards_come_from_the_manifest_most_downloaded_first() {
+        let mut pack =
+            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        pack.mods = vec![installed("a", "Lithium", 10), installed("b", "Sodium", 99)];
+        let cards = installed_cards(&pack);
+        assert_eq!(cards[0].project.name, "Sodium");
+        assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
+        assert!(matches!(cards[0].offer, Offer::Delete));
+        assert_eq!(headline(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
     }
 
     #[gpui::test]
     fn a_check_that_was_left_says_nothing_when_it_ends(cx: &mut gpui::TestAppContext) {
         for toggle in [ModpackView::toggle_identify, ModpackView::toggle_updates] {
             let dir = tempfile::tempdir().unwrap();
-            let (view, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| {
-                let modpack = crate::pages::search::logic::tests::modpack(
-                    "Alpha",
-                    "1.21.1",
-                    quadrant_core::models::ModLoader::Fabric,
-                );
-                ModpackView::new(Arc::new(modpack), false, cx)
-            });
+            let (view, mut cx) = open_alpha(dir.path(), &[], cx);
             view.update(&mut cx, |view, cx| {
                 toggle(view, cx);
                 toggle(view, cx);
-                view.entrance = Clock::Rest;
+                *view.cards.entrance() = Clock::Rest;
             });
             for _ in 0..20 {
                 cx.run_until_parked();
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
-            view.read_with(&cx, |view, _| {
-                assert!(
-                    matches!(view.entrance, Clock::Rest),
-                    "the mods came in again"
-                );
+            view.update(&mut cx, |view, _| {
+                let resting = matches!(view.cards.entrance(), Clock::Rest);
+                assert!(resting, "the mods came in again");
             });
         }
     }
 
-    #[test]
-    fn a_pack_with_an_unreadable_manifest_is_shown_as_broken() {
-        let mut modpack = crate::pages::search::logic::tests::modpack(
-            "Pack",
-            "1.21.1",
-            quadrant_core::models::ModLoader::Fabric,
-        );
-        assert!(changeable(&modpack));
-        assert!(unreadable_notice(&modpack).is_none());
-        modpack.manifest_error = Some("expected value at line 1".into());
-        assert!(!changeable(&modpack));
-        assert!(unreadable_notice(&modpack).is_some());
-    }
-
-    #[test]
-    fn mod_search_matches_name_slug_description_and_id_across_tokens() {
-        let mut sodium = project("AANobbMI");
-        sodium.name = "Sodium".into();
-        sodium.slug = "sodium".into();
-        sodium.description = "Modern rendering engine for Minecraft".into();
-
-        let mut iris = project("YL57xq9U");
-        iris.name = "Iris Shaders".into();
-        iris.slug = "iris".into();
-        iris.description = "Modern shaders mod compatible with Sodium".into();
-
-        let mut jei = project("238222");
-        jei.name = "Just Enough Items".into();
-        jei.slug = "jei".into();
-        jei.description = "View Items and Recipes".into();
-        jei.source = ModSource::CurseForge;
-
-        let merged = [sodium, iris, jei].map(card);
-
-        assert_eq!(filtered_indices(&merged, ""), [0, 1, 2]);
-        assert_eq!(filtered_indices(&merged, "   "), [0, 1, 2]);
-        assert_eq!(filtered_indices(&merged, "JEI"), [2]);
-        assert_eq!(filtered_indices(&merged, "recipes"), [2]);
-        assert_eq!(filtered_indices(&merged, "aanobbmi"), [0]);
-        assert_eq!(filtered_indices(&merged, "238222"), [2]);
-        assert_eq!(filtered_indices(&merged, "sodium shaders"), [1]);
-        assert_eq!(filtered_indices(&merged, "just recipes"), [2]);
-        assert!(filtered_indices(&merged, "sodium backpacks").is_empty());
-        // Source names are not matched, so searching "mod" doesn't match every Modrinth mod.
-        assert!(filtered_indices(&merged, "modrinth").is_empty());
-        assert!(filtered_indices(&merged, "curseforge").is_empty());
-    }
-
-    #[test]
-    fn an_uploaded_mod_is_not_found_by_its_hash() {
-        let mut uploaded = project(&"ab12".repeat(32));
-        uploaded.name = "Custom.jar".into();
-        uploaded.source = ModSource::Quadrant;
-
-        let uploaded = card(uploaded);
-        assert!(!matches_mod_search(&uploaded, &tokenize_mod_query("ab12")));
-        assert!(matches_mod_search(&uploaded, &tokenize_mod_query("custom")));
-    }
-
-    #[test]
-    fn shown_cards_combines_update_completion_and_search() {
-        let mut sodium = project("sodium");
-        sodium.name = "Sodium".into();
-        let mut iris = project("iris");
-        iris.name = "Iris Shaders".into();
-        iris.description = "Compatible with Sodium".into();
-        let merged = [sodium, iris].map(card);
-        let finished = ["sodium".to_string()];
-
+    #[gpui::test]
+    fn a_check_that_finds_nothing_says_so_and_shows_the_mods(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut modpack = alpha(&["sodium"]);
+        // An uploaded file is never checked.
+        modpack.mods[0].source = ModSource::Quadrant;
+        let (view, mut cx) = open(dir.path(), modpack, cx);
+        view.update(&mut cx, |view, cx| view.toggle_updates(cx));
+        crate::test_app::wait_for(&mut cx, "the check", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)).is_some()
+        });
         assert_eq!(
-            shown_cards(&merged, Mode::Updates, &finished, "sodium"),
-            [1]
+            cx.update(|_, cx| snackbar::text(cx)),
+            Some(t("allModsUpToDate"))
         );
-        assert_eq!(
-            shown_cards(&merged, Mode::Mods, &finished, "sodium"),
-            [0, 1]
-        );
+        assert_eq!(drawn(&mut cx), ["mod-sodium"]);
     }
 
-    #[test]
-    fn unknown_mod_search_matches_file_name_and_proposals() {
-        let mut lithium = project("gvQqBUqZ");
-        lithium.name = "Lithium".into();
-        lithium.slug = "lithium".into();
-        lithium.description = "General-purpose optimization mod".into();
-
-        let unknown = Unknown {
-            file_name: "lithium-fabric-0.12.7.jar".into(),
-            proposals: vec![card(lithium)],
-        };
-
-        assert!(matches_unknown_search(
-            &unknown,
-            &tokenize_mod_query("0.12.7")
-        ));
-        assert!(matches_unknown_search(
-            &unknown,
-            &tokenize_mod_query("optimization")
-        ));
-        assert!(matches_unknown_search(
-            &unknown,
-            &tokenize_mod_query("fabric lithium")
-        ));
-        assert!(!matches_unknown_search(
-            &unknown,
-            &tokenize_mod_query("sodium")
-        ));
+    /// The pack "Alpha" of mods from links, which no provider is asked about.
+    fn alpha(mods: &[&str]) -> LocalModpack {
+        let mut modpack =
+            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        modpack.mods = mods
+            .iter()
+            .map(|id| {
+                let link = format!("https://example.com/{id}.jar");
+                InstalledMod::minimal(id.to_string(), ModSource::Online, link)
+            })
+            .collect();
+        modpack
     }
 
-    /// The header's bar in a real gpui window, with the actions a pack with
-    /// unknown mods has.
-    mod header {
-        use gpui::{Bounds, Context, Render, TestAppContext, VisualTestContext, size};
+    fn open_alpha(
+        dir: &std::path::Path,
+        mods: &[&str],
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
+        open(dir, alpha(mods), cx)
+    }
 
-        use super::super::*;
+    fn open(
+        dir: &std::path::Path,
+        modpack: LocalModpack,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
+        let (view, cx) = crate::test_app::open(dir, cx, |window, cx| {
+            ModpackView::new(Arc::new(modpack), false, window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1082.), px(900.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
 
-        const SUMMARY: &str = "A Modpack With A Long Name | NeoForge | 1.21.1 | 128 Mod(s) \
-            | Last synced: Thu, 12/18/26, 09:14";
+    fn drawn(cx: &mut gpui::VisualTestContext) -> Vec<&'static str> {
+        ["mod-sodium", "mod-iris", "mod-jei", "no-matching-mods"]
+            .into_iter()
+            .filter(|each| cx.debug_bounds(each).is_some())
+            .collect()
+    }
 
-        /// The labels of the back, update and identify buttons.
-        struct Header([&'static str; 3]);
-
-        const ENGLISH: [&str; 3] = ["Cancel", "Update", "Identify unknown mods"];
-        /// The longest set a language has.
-        const UKRAINIAN: [&str; 3] = ["Відміна", "Оновити", "Визначити невідомі моди"];
-
-        impl Render for Header {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let action = |id: &'static str, label: &'static str, cx: &App| {
-                    widgets::pill_button(id, Tone::Neutral, label, None, cx)
-                        .debug_selector(|| id.into())
-                };
-                let [back, update, identify] = self.0;
-                // The root fills the window; the bar inside keeps its own height.
-                div().child(
-                    header_bar(
-                        Some(action("back", back, cx)),
-                        SUMMARY.into(),
-                        [
-                            action("update", update, cx),
-                            action("identify", identify, cx),
-                        ],
-                    )
-                    .debug_selector(|| "header".into()),
-                )
-            }
-        }
-
-        fn drawn(
-            cx: &mut TestAppContext,
-            labels: [&'static str; 3],
-            width: f32,
-        ) -> impl FnMut(&'static str) -> Bounds<Pixels> {
-            cx.update(|cx| {
-                gpui_component::init(cx);
-                theme::install(cx);
-            });
-            let (_, cx): (_, &mut VisualTestContext) =
-                cx.add_window_view(move |_, _| Header(labels));
-            cx.simulate_resize(size(px(width), px(300.)));
+    #[gpui::test]
+    fn the_search_box_picks_the_cards(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris"], cx);
+        assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris"]);
+        view.update_in(&mut cx, |view, window, cx| {
+            window.activate_window();
+            view.focus_search(window, cx);
+        });
+        for (typed, found) in [("iri", "mod-iris"), ("create", "no-matching-mods")] {
+            cx.simulate_keystrokes("secondary-a backspace");
+            cx.simulate_input(typed);
             cx.run_until_parked();
-            move |selector| cx.debug_bounds(selector).expect(selector)
+            assert_eq!(drawn(&mut cx), [found], "{typed}");
         }
+        let clear = cx.debug_bounds("clear-mod-search").unwrap().center();
+        cx.simulate_click(clear, Default::default());
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris"]);
+    }
 
-        /// 640px is narrower than the bar gets in the smallest window.
-        #[gpui::test]
-        fn the_actions_stay_inside_a_narrow_header(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, UKRAINIAN, 640.);
-            let header = bounds("header");
-            assert!(header.right() <= px(640.), "{header:?}");
-            let [back, update, identify] = ["back", "update", "identify"].map(&mut bounds);
-            for action in [back, update, identify] {
-                assert!(
-                    header.left() <= action.left() && action.right() <= header.right(),
-                    "{action:?} leaves {header:?}"
-                );
-            }
-            // They made room by moving below the summary, side by side.
-            assert_eq!(update.top(), identify.top());
-            assert!(update.right() <= identify.left());
-            assert!(update.top() > back.top());
-        }
+    #[gpui::test]
+    fn the_cards_follow_the_packs_manifest(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open_alpha(dir.path(), &["sodium", "iris"], cx);
+        cx.update(|_, cx| {
+            LocalPacks::global(cx).update(cx, |packs, cx| {
+                packs.found(Ok(vec![alpha(&["iris", "jei"])]), cx)
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);
+    }
 
-        #[gpui::test]
-        fn a_wide_header_keeps_the_summary_on_one_line(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, ENGLISH, 2000.);
-            assert_eq!(
-                bounds("header").size.height,
-                bounds("update").size.height + rems(2.).to_pixels(px(16.))
-            );
+    /// Ends `op` as if it had gone well.
+    fn end(op: ModOp, cx: &mut gpui::VisualTestContext) {
+        cx.update(|_, cx| {
+            InFlight::<ModOp>::global(cx).update(cx, |_, cx| cx.emit(Ended { op, result: Ok(()) }));
+        });
+        cx.run_until_parked();
+    }
+
+    fn update(id: &str) -> ModOp {
+        ModOp::Install(InstallRequest {
+            id: id.into(),
+            source: ModSource::Online,
+            mod_type: ModType::Mod,
+            file: FileChoice::Resolved(UniversalModFile {
+                id: None,
+                file_name: format!("{id}.jar"),
+                download_url: format!("https://example.com/{id}.jar"),
+                sha1: String::new(),
+                sha512: None,
+                size: 0,
+            }),
+            modpack: Some("Alpha".into()),
+            content_location: None,
+        })
+    }
+
+    fn register(id: &str) -> ModOp {
+        ModOp::Register {
+            modpack: "Alpha".into(),
+            id: id.into(),
+            source: ModSource::Online,
+            download_url: format!("https://example.com/{id}.jar"),
         }
+    }
+
+    /// A lookup whose answer the test gives.
+    fn asked<T>() -> Lookup<T> {
+        Lookup {
+            found: Loadable::Loading,
+            changed: Vec::new(),
+            _task: Task::ready(()),
+        }
+    }
+
+    #[gpui::test]
+    fn an_updated_mod_leaves_the_updates_but_stays_in_the_pack(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris", "jei"], cx);
+        view.update(&mut cx, |view, cx| view.enter(Mode::Updates(asked()), cx));
+        end(update("sodium"), &mut cx);
+        assert!(drawn(&mut cx).is_empty(), "the check still runs");
+        view.update(&mut cx, |view, cx| {
+            view.checked(Ok(installed_cards(&view.modpack)), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);
+        end(update("iris"), &mut cx);
+        assert_eq!(drawn(&mut cx), ["mod-jei"]);
+        view.update(&mut cx, |view, cx| view.toggle_updates(cx));
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris", "mod-jei"]);
+    }
+
+    #[gpui::test]
+    fn an_identified_file_leaves_the_unknown_ones(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["jei"], cx);
+        view.update(&mut cx, |view, cx| view.enter(Mode::Identify(asked()), cx));
+        end(register("sodium"), &mut cx);
+        view.update(&mut cx, |view, cx| {
+            let files = ["sodium", "iris"].map(|id| Unknown {
+                file_name: format!("{id}.jar"),
+                proposals: installed_cards(&alpha(&[id])),
+            });
+            view.identified(Ok(files.into()), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&mut cx), ["mod-iris"]);
+        end(register("iris"), &mut cx);
+        assert_eq!(drawn(&mut cx), ["mod-jei"], "the pack's mods are back");
     }
 }

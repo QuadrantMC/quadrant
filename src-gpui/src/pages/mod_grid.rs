@@ -147,12 +147,15 @@ impl Shape {
                 offset_in_item: px(0.),
             };
         }
-        let item_ix = match old.item(top.item_ix) {
-            Item::Header(header) => header.min(self.headers),
-            Item::Row { cards, .. } => self.headers + self.rows.row_of(cards.start),
-            Item::Trailer(trailer) => self.headers + self.rows.len() + trailer,
+        // Only a row changes with the columns.
+        let (item_ix, same_place) = match old.item(top.item_ix) {
+            Item::Header(header) => (header.min(self.headers), true),
+            Item::Row { cards, .. } => (
+                self.headers + self.rows.row_of(cards.start),
+                self.rows.columns == old.rows.columns,
+            ),
+            Item::Trailer(trailer) => (self.headers + self.rows.len() + trailer, true),
         };
-        let same_place = self.rows.columns == old.rows.columns || item_ix < self.headers;
         ListOffset {
             item_ix: item_ix.min(self.items().saturating_sub(1)),
             offset_in_item: if same_place {
@@ -273,10 +276,6 @@ impl GridList {
 
     pub fn state(&self) -> &ListState {
         &self.list.state
-    }
-
-    pub fn shape(&self) -> Shape {
-        self.shape
     }
 
     /// Re-shapes the list for this frame's items, and hints them again when
@@ -525,6 +524,24 @@ mod tests {
         assert_eq!((first.item_ix, first.offset_in_item), (0, px(0.)));
     }
 
+    /// Such as the upload panel, which stands in a grid without cards.
+    #[test]
+    fn a_new_column_count_leaves_what_is_under_the_cards_in_place() {
+        for (cards, before, after) in [(0, 1, 1), (100, 51, 26)] {
+            let [old, new] = [2, 4].map(|columns| Shape {
+                headers: 1,
+                rows: Rows::new(cards, columns),
+                trailers: 1,
+            });
+            let top = ListOffset {
+                item_ix: before,
+                offset_in_item: px(900.),
+            };
+            let carried = new.carry(old, top);
+            assert_eq!((carried.item_ix, carried.offset_in_item), (after, px(900.)));
+        }
+    }
+
     /// A grid of a 100px header and 50px rows of cards, two columns below
     /// 600px and three from there, in a real gpui window.
     mod scrolling {
@@ -550,12 +567,12 @@ mod tests {
                 } else {
                     2
                 };
-                self.list.set_shape(Shape {
+                let shape = Shape {
                     headers: 1,
                     rows: Rows::new(CARDS, columns),
                     trailers: 0,
-                });
-                let shape = self.list.shape();
+                };
+                self.list.set_shape(shape);
                 div()
                     .size_full()
                     .child(

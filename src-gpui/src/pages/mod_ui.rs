@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
     mc_mod::{ModType, Project, UniversalModFile},
-    models::{LocalModpack, ModSource},
+    models::{InstalledMod, LocalModpack, ModSource},
 };
 
 use crate::{
@@ -55,6 +55,12 @@ impl ModCard {
             project: Arc::new(project),
             offer,
         }
+    }
+
+    /// A mod as its manifest entry records it, which the card shows until its
+    /// provider answers.
+    pub fn installed(installed: &InstalledMod, offer: Offer) -> Self {
+        Self::new(Project::from(installed), offer)
     }
 }
 
@@ -276,6 +282,7 @@ pub fn mod_card<P: 'static>(
     };
     let card = v_flex()
         .id(("mod-card", index))
+        .debug_selector(|| format!("mod-{}", item.id))
         .size_full()
         .gap_2p5()
         .p_4()

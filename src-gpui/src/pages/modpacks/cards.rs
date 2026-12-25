@@ -30,7 +30,7 @@ use crate::{
     ops::{InFlight, op_button, opener, start},
     pages::{
         dialog_choice,
-        modpack_view::{changeable, unreadable_notice},
+        pack_ui::{changeable, unreadable_notice},
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
