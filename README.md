@@ -81,7 +81,7 @@ You can also [download a build manually](https://github.com/QuadrantMC/quadrant/
 
 ## Development
 
-See [DEVELOP.md](DEVELOP.md) to set up and build the app, whose code is in [src-gpui](src-gpui/README.md), and [TESTING.md](TESTING.md) for running the tests. The backend lives in a Rust crate of its own, documented in [docs/quadrant-core.md](docs/quadrant-core.md).
+See [DEVELOP.md](DEVELOP.md) to set up, build and package the app, and [TESTING.md](TESTING.md) for running the tests. The backend lives in a Rust crate of its own, documented in [docs/quadrant-core.md](docs/quadrant-core.md).
 
 ## License
 

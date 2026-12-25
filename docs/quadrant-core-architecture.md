@@ -9,7 +9,7 @@
 - desktop integrations
 - runtime orchestration
 
-Its host is `quadrant-host`, which the app (`src-gpui`) and the `quadrantmc` command share. Another program can use that crate too, or implement a host of its own.
+Its host is `quadrant-host`, which the app (`src/`) and the `quadrantmc` command share. Another program can use that crate too, or implement a host of its own.
 
 For the higher-level docs index, see:
 
@@ -37,7 +37,7 @@ The modules form layers of their own, from the bottom up. Each uses only the one
 3. What is on disk (a modpack's folder, a game directory, Prism's instances, installed packs) and what the mod providers know.
 4. What a user does with them: modpacks, installing, unknown mods, the account.
 
-The top of `src-gpui/crates/quadrant-core/src/lib.rs` lists every module in this order, and each module's own documentation says what is in it. `tests/layers.rs` in the crate fails when two modules come to depend on each other, or when a file grows past 450 lines without its tests.
+The top of `crates/quadrant-core/src/lib.rs` lists every module in this order, and each module's own documentation says what is in it. `tests/layers.rs` in the crate fails when two modules come to depend on each other, or when a file grows past 450 lines without its tests.
 
 ## Host Boundary
 
@@ -108,11 +108,11 @@ Even after extraction, these are host concerns:
 
 ## The Host: quadrant-host
 
-[quadrant-host](../src-gpui/crates/quadrant-host/src/lib.rs) implements the ports of `quadrant-core`:
+[quadrant-host](../crates/quadrant-host/src/lib.rs) implements the ports of `quadrant-core`:
 
-- settings in [config_store.rs](../src-gpui/crates/quadrant-host/src/config_store.rs), which keeps `config.json`
-- secrets in [keyring.rs](../src-gpui/crates/quadrant-host/src/keyring.rs), which uses the system's keyring
-- events in [events.rs](../src-gpui/crates/quadrant-host/src/events.rs), which hands them to every subscriber
+- settings in [config_store.rs](../crates/quadrant-host/src/config_store.rs), which keeps `config.json`
+- secrets in [keyring.rs](../crates/quadrant-host/src/keyring.rs), which uses the system's keyring
+- events in [events.rs](../crates/quadrant-host/src/events.rs), which hands them to every subscriber
 
 It also runs the background work of a signed-in account. Windows, the tray, dialogs and native notifications belong to the program that embeds it.
 

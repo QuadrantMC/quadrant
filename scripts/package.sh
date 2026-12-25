@@ -7,7 +7,7 @@
 #   Windows  Quadrant_<version>_<x64|arm64>-setup.exe
 #   macOS    Quadrant_<version>_aarch64.dmg
 #            Quadrant_<version>_aarch64.app.tar.gz, which the updater installs
-# release.yml signs and uploads them, and native-takeover.yml installs them
+# release.yml signs and uploads them, and takeover.yml installs them
 # over the Tauri app's.
 #
 # The credentials the environment holds are compiled in; without

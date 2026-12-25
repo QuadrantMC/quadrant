@@ -19,15 +19,15 @@ Every desktop package ships `quadrantmc` next to the app.
 
 ## Building
 
-From `src-gpui/`:
+From the repository's root:
 
 ```sh
 cargo build --release -p quadrant-cli
 ```
 
-The crate is `quadrant-cli`; the binary lands in `src-gpui/target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
+The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
 
-The packages carry it beside the app: `src-gpui/scripts/stage-sidecars.sh` builds it and stages it for them.
+The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and stages it for them.
 
 ## Global options
 

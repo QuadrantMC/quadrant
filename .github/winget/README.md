@@ -70,7 +70,7 @@ Things that are easy to "clean up" and thereby break:
 
 - **`Scope: user`.** The setup installs for the current user: into `%LOCALAPPDATA%\Quadrant`, with
   the uninstall key under `HKCU` and without elevation. That is cargo-packager's default; if
-  `src-gpui/Cargo.toml` ever sets another NSIS `installMode`, this must change with it.
+  `Cargo.toml` ever sets another NSIS `installMode`, this must change with it.
 
 - **`InstallerSwitches.Upgrade: /UPDATE`.** The setup treats `/UPDATE` as "reinstall over an
   existing install" and preserves shortcuts and the autostart registry entry. Without it, every
@@ -80,7 +80,7 @@ Things that are easy to "clean up" and thereby break:
   `/S` automatically. Declaring them manually is a common review rejection.
 
 - **`ProductCode: Quadrant`.** For a Nullsoft installer this is the Add/Remove Programs registry
-  subkey name, which cargo-packager derives from `product-name` in `src-gpui/Cargo.toml`.
+  subkey name, which cargo-packager derives from `product-name` in `Cargo.toml`.
 
 ## Known interaction with the built-in updater
 

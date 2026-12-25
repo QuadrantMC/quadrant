@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Takes the pictures in ../Screenshots again: the README, the store listings
+# Takes the pictures in Screenshots again: the README, the store listings
 # and the website show them. The app runs on a made-up library, inside a KWin
 # session of its own that sees neither the real home folder nor the real
 # session, so nothing of the user's is read or changed and nothing shows on
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-out=${1:-../Screenshots}
+out=${1:-Screenshots}
 : "${ETERNAL_API_TOKEN:?is needed for the CurseForge results}"
 
 export QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev QUADRANT_OAUTH2_CLIENT_SECRET=dev

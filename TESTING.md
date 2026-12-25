@@ -1,14 +1,14 @@
 # Testing
 
-Quadrant's app and shared crates in `src-gpui/` have Rust unit tests and
+Quadrant's app and its crates have Rust unit tests and
 integration tests (HTTP + filesystem). CI runs them on Linux, Windows and macOS
-via `.github/workflows/native-validate.yml`.
+via `.github/workflows/validate.yml`.
 
 ## Running the tests
 
 ### Rust
 
-From `src-gpui/`. The `curseforge` feature, on by default, reads
+The `curseforge` feature, on by default, reads
 `ETERNAL_API_TOKEN` at compile time; any value works:
 
 ```sh
@@ -26,7 +26,7 @@ Use the default (dev) profile; release builds are far too slow for tests. Also r
 
 `quadrant-core` takes its host services as `&impl Trait` parameters
 (`SettingsStore`, `SecretStore`, `EventSink` in
-`src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
+`crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
 there is **no mocking framework** and we don't add one. The settings store and event
 sink most tests pass in are in `test_support.rs`. The account tests share their secret
 store, and the server they talk to, in `account/client.rs` (`testing`).
@@ -44,7 +44,7 @@ store, and the server they talk to, in `account/client.rs` (`testing`).
   other provider tests waiting. The account backend honors `QUADRANT_API_BASE_URL` at
   runtime, and its tests must lock `test_support::ACCOUNT_ENV_TEST_MUTEX`.
 
-`quadrant-host` tests (`src-gpui/crates/quadrant-host/src`) sit in the module that owns
+`quadrant-host` tests (`crates/quadrant-host/src`) sit in the module that owns
 the state they are about, such as `config_store.rs` or `notifications.rs`. `testing.rs`
 has what they share: `Folders` is a Minecraft folder with one modpack beside a Prism
 Launcher, with the keyring in memory, and `Fixture` adds a signed-in host. It starts one

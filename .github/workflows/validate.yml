@@ -1,19 +1,37 @@
 name: Validate Quadrant
 
-# The app in src-gpui/ and its crates.
+# Lints and tests the app and its crates.
 on:
   pull_request:
     paths:
-      - "src-gpui/**"
+      - "src/**"
+      - "crates/**"
+      - "assets/**"
+      - "locales/**"
+      - "packaging/**"
+      - "scripts/**"
+      - ".cargo/**"
+      - "build.rs"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
       - "dev.mrquantumoff.mcmodpackmanager.metainfo.xml"
-      - ".github/workflows/native-validate.yml"
+      - ".github/workflows/validate.yml"
   push:
     branches:
       - next
     paths:
-      - "src-gpui/**"
+      - "src/**"
+      - "crates/**"
+      - "assets/**"
+      - "locales/**"
+      - "packaging/**"
+      - "scripts/**"
+      - ".cargo/**"
+      - "build.rs"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
       - "dev.mrquantumoff.mcmodpackmanager.metainfo.xml"
-      - ".github/workflows/native-validate.yml"
+      - ".github/workflows/validate.yml"
 
 permissions:
   contents: read
@@ -38,9 +56,6 @@ jobs:
           - os: windows-2025
           - os: macos-latest
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -56,12 +71,10 @@ jobs:
       - name: Validate Linux metadata
         if: runner.os == 'Linux'
         run: |
-          appstreamcli validate --no-net ../dev.mrquantumoff.mcmodpackmanager.metainfo.xml
+          appstreamcli validate --no-net dev.mrquantumoff.mcmodpackmanager.metainfo.xml
           desktop-file-validate packaging/linux/quadrant_next.desktop
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "./src-gpui -> target"
 
       - name: Format
         if: runner.os == 'Linux'

@@ -90,7 +90,7 @@ jobs:
             -e "s|@GHURL@|${ghurl}|g" \
             -e "s|@SHA256_X86_64@|${x86_64_sha}|g" \
             -e "s|@SHA256_AARCH64@|${aarch64_sha}|g" \
-            src-gpui/packaging/aur/PKGBUILD.template > aur-pkg/PKGBUILD
+            packaging/aur/PKGBUILD.template > aur-pkg/PKGBUILD
 
           echo "----- generated PKGBUILD -----"
           cat aur-pkg/PKGBUILD

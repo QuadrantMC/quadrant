@@ -167,7 +167,7 @@ jobs:
             -e "s|@SHA256_METAINFO@|${{ steps.hashes.outputs.metainfo_sha }}|g" \
             -e "s|@SHA256_AMD64@|${{ steps.hashes.outputs.amd64_sha }}|g" \
             -e "s|@SHA256_ARM64@|${{ steps.hashes.outputs.arm64_sha }}|g" \
-            "$GITHUB_WORKSPACE/src-gpui/packaging/flatpak/$MANIFEST_PATH" > "$MANIFEST_PATH"
+            "$GITHUB_WORKSPACE/packaging/flatpak/$MANIFEST_PATH" > "$MANIFEST_PATH"
           # Left from the Tauri app's manifest, which needed libappindicator.
           git rm -rq --ignore-unmatch shared-modules .gitmodules run_quadrant
           git add "$MANIFEST_PATH"

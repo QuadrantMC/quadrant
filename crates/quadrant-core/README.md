@@ -15,7 +15,7 @@ It does not create windows, show dialogs, register deep links or manage trays. T
 
 ## Documentation Map
 
-The API is documented in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`.
+The API is documented in the code: run `cargo doc -p quadrant-core --no-deps --open`.
 
 Repository-level documentation lives in:
 
@@ -98,7 +98,7 @@ Add the crate as a dependency:
 
 ```toml
 [dependencies]
-quadrant-core = { path = "src-gpui/crates/quadrant-core" }
+quadrant-core = { path = "crates/quadrant-core" }
 serde_json = "1"
 ```
 

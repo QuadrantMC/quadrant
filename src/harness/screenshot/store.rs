@@ -4,7 +4,7 @@ use gpui::{px, size};
 use super::{Camera, NETWORK_SETTLE, SETTLE, Stage, mods::open_first_result, samples};
 use crate::{pages::search::logic::ContentType, route::Route};
 
-/// The pictures in `../Screenshots`, which the README, the store listings and
+/// The pictures in `Screenshots/`, which the README, the store listings and
 /// the website show. `scripts/store-screenshots.sh` makes their sandbox. The
 /// search results are the providers' live ones.
 pub async fn published(stage: &Stage, camera: &Camera) -> Result<()> {

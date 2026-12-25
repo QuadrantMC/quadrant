@@ -6,7 +6,7 @@ Use this with:
 
 - [quadrant-core.md](./quadrant-core.md)
 - [quadrant-core-architecture.md](./quadrant-core-architecture.md), whose "Stability Rules" say what must stay as it is
-- the documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
+- the documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open`
 
 ## Start With The Correct Mental Model
 

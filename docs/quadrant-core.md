@@ -28,7 +28,7 @@ Use this page as the index for the rest of the documentation set.
 ## Read This In Order
 
 1. [Quadrant Core Architecture](./quadrant-core-architecture.md)
-2. The documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
+2. The documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open`
 3. [Creating a Quadrant Frontend](./creating-a-quadrant-frontend.md)
 
 ## Typical Integration Flow
@@ -64,7 +64,7 @@ Examples:
 
 Best for testing, scripting, and operational tasks.
 
-The repository already includes a minimal smoke example under `src-gpui/crates/quadrant-core/examples/smoke.rs`.
+The repository already includes a minimal smoke example under `crates/quadrant-core/examples/smoke.rs`.
 
 ## Current Boundaries
 
@@ -75,4 +75,4 @@ That means:
 - there is no official HTTP server in this crate
 - there is no official FFI layer in this crate
 - frontend contracts are still defined by the host
-- the app in `src-gpui` calls `quadrant-host` directly, without a transport
+- the app in `src/` calls `quadrant-host` directly, without a transport

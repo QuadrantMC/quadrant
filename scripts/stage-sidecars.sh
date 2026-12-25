@@ -5,7 +5,7 @@
 #   target/release/quadrantmc                  the rpm's asset (Linux)
 #   target/sidecars/lib/                       the xkbcommon libraries (Linux)
 #   target/release/user-path.ps1               the NSIS setup's PATH helper (Windows)
-# Run from src-gpui/ after `cargo build --release`. Extra arguments go to the
+# Run from the repository's root after `cargo build --release`. Extra arguments go to the
 # CLI's cargo build, e.g. --no-default-features without ETERNAL_API_TOKEN.
 set -euo pipefail
 

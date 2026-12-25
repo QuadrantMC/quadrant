@@ -166,7 +166,7 @@ tempfile = "3"
 embed-resource = "3"
 
 # For cargo-packager 0.11, which scripts/package.sh runs on the release build.
-# See README, "Packaging".
+# See DEVELOP.md, "Packaging".
 [package.metadata.packager]
 product-name = "Quadrant"
 identifier = "dev.mrquantumoff.mcmodpackmanager"

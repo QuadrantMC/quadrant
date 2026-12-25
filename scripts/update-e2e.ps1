@@ -85,9 +85,8 @@ $setups = @{}
 foreach ($version in $oldVersion, $newVersion) {
     $src = "$work\src-$version"
     New-Item -ItemType Directory $src | Out-Null
-    git -C (Split-Path $repo) archive --format=tar HEAD src-gpui | tar -x -C $src
+    git -C $repo archive --format=tar HEAD | tar -x -C $src
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
-    $src = "$src\src-gpui"
     (Get-Content -Raw "$src\Cargo.toml").Replace("version = `"$oldVersion`"", "version = `"$version`"") |
         Set-Content -NoNewline "$src\Cargo.toml"
     cargo build --features updater --manifest-path "$src\Cargo.toml"

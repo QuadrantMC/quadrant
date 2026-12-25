@@ -1,12 +1,12 @@
 name: Release
 
-# A tag `v<version>` whose version equals src-gpui/Cargo.toml's builds every
-# package of the GPUI app, signs the updater artifacts and publishes them with
+# A tag `v<version>` whose version equals Cargo.toml's builds every
+# package of the app, signs the updater artifacts and publishes them with
 # latest.json. The version's pre-release names the update channel, `stable` or
 # `preview`. On QuadrantMC/quadrant, or where the repository variable
 # SUBMIT_UPDATES is `true`, latest.json then goes to Quadrant's update server.
 # Signing and latest.json are skipped when TAURI_SIGNING_PRIVATE_KEY isn't
-# set. See src-gpui/README.md, "Releasing".
+# set. See DEVELOP.md, "Releasing".
 on:
   push:
     tags:
@@ -34,9 +34,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
-    defaults:
-      run:
-        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -111,7 +108,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -129,8 +125,6 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config file
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "./src-gpui -> target"
 
       # The only step that needs the credentials: they are compiled into the
       # binaries, so no other step (or action) is handed them.
@@ -181,7 +175,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: platforms-${{ matrix.platform }}-${{ matrix.arch }}
-          path: src-gpui/platforms-${{ matrix.platform }}-${{ matrix.arch }}.json
+          path: platforms-${{ matrix.platform }}-${{ matrix.arch }}.json
           if-no-files-found: ignore
 
   manifest:

@@ -1,5 +1,5 @@
 # Packs the Microsoft Store's .msixbundle from the executables of both
-# architectures. The manifest gets the version from src-gpui/Cargo.toml,
+# architectures. The manifest gets the version from Cargo.toml,
 # without its channel.
 #
 #   bundle.ps1 -Binaries <dir> [-OutDir <dir>]
@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 
 $cargoToml = Get-Content -Raw (Join-Path $PSScriptRoot "..\..\Cargo.toml")
 $version = [regex]::Match($cargoToml, '(?m)^version = "(\d+\.\d+\.\d+)').Groups[1].Value
-if (-not $version) { throw "no version in src-gpui\Cargo.toml" }
+if (-not $version) { throw "no version in Cargo.toml" }
 
 $stage = Join-Path $PSScriptRoot "..\..\target\msstore\stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

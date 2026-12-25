@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "src-gpui/Cargo.toml"
-      - "src-gpui/build.rs"
-      - "src-gpui/packaging/**"
-      - "src-gpui/scripts/**"
-      - "src-gpui/crates/quadrant-host/src/updates/**"
-      - ".github/workflows/native-takeover.yml"
+      - "Cargo.toml"
+      - "build.rs"
+      - "packaging/**"
+      - "scripts/**"
+      - "crates/quadrant-host/src/updates/**"
+      - ".github/workflows/takeover.yml"
 
 permissions:
   contents: read
@@ -37,7 +37,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
 
@@ -51,8 +50,6 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev pkg-config file
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "./src-gpui -> target"
 
       - name: Build and package
         run: bash scripts/package.sh

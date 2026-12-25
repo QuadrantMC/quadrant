@@ -2,7 +2,7 @@
 
 name: Publish to the Microsoft Store
 
-# Builds the MSIX bundle of the GPUI app and submits it to the Store. A pull
+# Builds the MSIX bundle of the app and submits it to the Store. A pull
 # request that touches the packaging only builds the bundle.
 on:
   workflow_call:
@@ -19,7 +19,7 @@ on:
         type: string
   pull_request:
     paths:
-      - "src-gpui/packaging/msstore/**"
+      - "packaging/msstore/**"
       - ".github/workflows/msstore.yml"
 
 permissions:
@@ -45,7 +45,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,8 +62,6 @@ jobs:
         run: rustup toolchain install --no-self-update
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "./src-gpui -> target"
 
       # Without the `updater` feature: the Store updates the app. The
       # credentials are compiled in, so only this step gets them.
@@ -82,8 +79,8 @@ jobs:
         with:
           name: ${{ matrix.arch }}
           path: |
-            src-gpui/target/release/quadrant_next.exe
-            src-gpui/target/release/quadrantmc.exe
+            target/release/quadrant_next.exe
+            target/release/quadrantmc.exe
           if-no-files-found: error
 
   bundle-and-publish:
@@ -98,7 +95,6 @@ jobs:
 
       - name: Install msixbundle-cli
         shell: bash
-        working-directory: src-gpui
         run: |
           rustup toolchain install --no-self-update
           cargo install --locked msixbundle-cli
@@ -110,7 +106,7 @@ jobs:
 
       - name: Build MSIX bundle
         shell: pwsh
-        run: src-gpui/packaging/msstore/bundle.ps1 -Binaries artifacts -OutDir AppxBundles
+        run: packaging/msstore/bundle.ps1 -Binaries artifacts -OutDir AppxBundles
 
       - uses: actions/upload-artifact@v4
         with:
