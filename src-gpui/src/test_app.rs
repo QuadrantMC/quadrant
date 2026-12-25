@@ -16,7 +16,7 @@ use crate::startup::{Services, build_host};
 
 /// What every test asks in place of the mod providers, Prism's metadata and
 /// the Quadrant API. It lists two Minecraft versions and has nothing else.
-static SERVERS: LazyLock<MockServer> = LazyLock::new(|| {
+static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/v2/tag/game_version");
@@ -43,7 +43,7 @@ pub fn open<V: Render>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Entity<V>, VisualTestContext) {
-    LazyLock::force(&SERVERS);
+    LazyLock::force(&STAND_IN);
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
