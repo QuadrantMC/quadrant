@@ -203,20 +203,22 @@ impl FiltersPanel {
         });
     }
 
-    /// Fills the version picker. Without a list there is only "Any version".
+    /// Fills the version picker with "Any version", the list once there is
+    /// one, and the version searched for, which may be a snapshot.
     fn offer_versions(&self, window: &mut Window, cx: &mut Context<Self>) {
         let versions = match self.versions.read(cx).list() {
             Loadable::Ready(versions) => &versions[..],
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
         };
+        let version = self.filters.version.clone();
+        let missing = version.iter().filter(|version| !versions.contains(version));
         let choices: Vec<_> = std::iter::once(any_version())
             .chain(
-                versions
-                    .iter()
+                missing
+                    .chain(versions)
                     .map(|version| Choice::new(version.clone(), Some(version.clone()))),
             )
             .collect();
-        let version = self.filters.version.clone();
         self.version_picker.update(cx, |picker, cx| {
             picker.set_items(SearchableVec::new(choices), window, cx);
             picker.set_selected_value(&version, window, cx);
@@ -356,10 +358,7 @@ impl FiltersPanel {
         self.target_picker.update(cx, |picker, cx| {
             picker.set_selected_value(&target, window, cx)
         });
-        let version = self.filters.version.clone();
-        self.version_picker.update(cx, |picker, cx| {
-            picker.set_selected_value(&version, window, cx)
-        });
+        self.offer_versions(window, cx);
     }
 
     fn save(&self, cx: &mut Context<Self>) {
@@ -477,6 +476,21 @@ pub mod tests {
     }
 
     #[gpui::test]
+    fn the_version_searched_for_shows_without_a_list(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.versions.update(cx, |versions, cx| versions.fail(cx));
+            panel.change(window, cx, |filters| {
+                filters.version = Some("1.19.4".into())
+            });
+            let picked = panel.version_picker.read(cx).selected_value();
+            assert_eq!(picked, Some(&Some("1.19.4".into())));
+        });
+    }
+
+    #[gpui::test]
     fn the_versions_are_offered_once_there_is_a_connection(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
@@ -485,15 +499,16 @@ pub mod tests {
         versions.update(&mut cx, |versions, cx| versions.fail(cx));
         assert!(!offers(&panel, &mut cx));
         panel.update_in(&mut cx, |panel, window, cx| {
-            edit(panel, |filters| filters.version = Some("1.20.1".into()));
+            edit(panel, |filters| filters.version = Some("1.21.1".into()));
             panel.revalidate(window, cx)
         });
         test_app::wait_for(&mut cx, "the version searched for", |cx| {
             panel.read_with(cx, |panel, cx| {
                 let picked = panel.version_picker.read(cx).selected_value();
-                picked == Some(&Some("1.20.1".into()))
+                picked == Some(&Some("1.21.1".into()))
             })
         });
+        assert!(offers(&panel, &mut cx));
     }
 
     #[gpui::test]
