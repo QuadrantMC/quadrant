@@ -206,8 +206,6 @@ async fn install_files(
         .map(|old_name| modpack_folder.join(old_name))
         .collect();
 
-    pack.forget_sync_info(&lock)?;
-
     for entry in std::fs::read_dir(&staging.0)? {
         let entry = entry?;
         let placed = modpack_folder.join(entry.file_name());
@@ -224,7 +222,16 @@ async fn install_files(
         }
     }
 
-    pack.write_manifest(&lock, mod_config)?;
+    // The link goes just before the manifest it belongs to, and stays with one
+    // that can't be replaced.
+    let old_link = pack.sync_info();
+    pack.forget_sync_info(&lock)?;
+    if let Err(error) = pack.write_manifest(&lock, mod_config) {
+        if let Some(old_link) = old_link {
+            let _ = pack.set_sync_info(&lock, &old_link);
+        }
+        return Err(error);
+    }
     if let Some(folder) = &mut new_folder {
         folder.installed = true;
     }
@@ -1045,6 +1052,34 @@ mod tests {
         // What every install of a cloud pack does next.
         set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud-1")).unwrap();
         assert_eq!(linked_to().await, (Some("cloud-1".to_string()), 43_000));
+    }
+
+    #[tokio::test]
+    async fn an_install_that_cant_place_its_files_leaves_the_cloud_link() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/new.jar");
+            then.status(200).body("new");
+        });
+        let (_dir, mc_folder) = setup_mc_folder();
+        seed_pack(&mc_folder, Vec::new(), &[]);
+        set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud-1")).unwrap();
+        // Like a jar the game holds open, a folder can't be replaced.
+        let in_the_way = modpack_path(&mc_folder, "alpha").join("new.jar");
+        std::fs::create_dir(in_the_way).unwrap();
+
+        let new = online_mod("new", server.url("/new.jar"));
+        install_modpack(
+            &mc_folder,
+            incoming(vec![new]),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+
+        let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
+        assert_eq!(pack.modpack_id.as_deref(), Some("cloud-1"));
     }
 
     #[tokio::test]
