@@ -1,4 +1,4 @@
-//! `quadrant-core` is the Tauri-independent backend crate for Quadrant.
+//! `quadrant-core` is Quadrant's backend crate, whatever the frontend.
 //!
 //! It contains the reusable backend and domain logic that can be embedded by
 //! a desktop shell, a CLI, or a service process. The crate intentionally does

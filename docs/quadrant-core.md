@@ -30,7 +30,6 @@ Use this page as the index for the rest of the documentation set.
 1. [Quadrant Core Architecture](./quadrant-core-architecture.md)
 2. The documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
 3. [Creating a Quadrant Frontend](./creating-a-quadrant-frontend.md)
-4. [Backend Compatibility Contract](./backend-compatibility.md)
 
 ## Typical Integration Flow
 
@@ -49,7 +48,6 @@ Best when the host itself is a Rust desktop shell.
 
 Examples:
 
-- Tauri
 - Wry
 - a custom desktop shell
 

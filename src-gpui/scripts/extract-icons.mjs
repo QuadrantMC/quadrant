@@ -1,13 +1,14 @@
-// Writes the Material Design icons the desktop app uses (react-icons/md) as
-// SVG files under assets/icons, so the GPUI app draws the same glyphs.
-//   node scripts/extract-icons.mjs [folder whose node_modules has react-icons]
-// By default that is this repository, once `bun install` ran in it.
+// Writes the Material Design icons the app draws (react-icons/md) as SVG files
+// under assets/icons. It takes the folder whose node_modules has react-icons:
+//   npm install --prefix <folder> react-icons@5.7.0
+//   node scripts/extract-icons.mjs <folder>
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(process.argv[2] ?? join(here, "..", ".."));
+if (!process.argv[2]) throw new Error("usage: node scripts/extract-icons.mjs <folder whose node_modules has react-icons>");
+const root = resolve(process.argv[2]);
 const out = join(here, "..", "assets", "icons");
 
 // Asset file name -> react-icons export. Keep in sync with `MdIcon` in src/assets.rs.

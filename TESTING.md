@@ -4,11 +4,6 @@ Quadrant's app and shared crates in `src-gpui/` have Rust unit tests and
 integration tests (HTTP + filesystem). CI runs them on Linux, Windows and macOS
 via `.github/workflows/native-validate.yml`.
 
-The retired Tauri app (`src-tauri/`) and its React renderer (`src/`) are frozen
-and keep the tests they have. `.github/workflows/validate-desktop.yml` runs
-those on Linux: `test-rust` when the shared crates or `src-tauri/` change,
-`test-frontend` when the renderer does.
-
 ## Running the tests
 
 ### Rust
@@ -23,37 +18,14 @@ ETERNAL_API_TOKEN=dev cargo test --workspace
 `quadrant-core` alone compiles and tests **credential-free**, without the
 CurseForge provider's tests unless you add `--features curseforge`.
 
-The Tauri shell needs a value for every credential. Run it from `src-gpui/` too,
-so that it builds with the toolchain pinned there:
-
-```sh
-QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev \
-QUADRANT_OAUTH2_CLIENT_SECRET=dev ETERNAL_API_TOKEN=dev \
-cargo test --workspace --features updater --manifest-path ../src-tauri/Cargo.toml
-```
-
 Use the default (dev) profile; release builds are far too slow for tests. Also run `cargo fmt --all --check` before pushing.
-
-### The Tauri app's renderer
-
-From the repo root:
-
-```sh
-bun run test        # vitest run (one-shot, used in CI)
-bun run test:watch  # vitest (watch mode)
-```
-
-Runner: **Vitest** with `@vitejs/plugin-react` (React Compiler preset) + jsdom, so
-components compile and render exactly as in the app. Config: `vitest.config.ts`;
-setup: `src/test/setup.ts` (jest-dom matchers). Test files are colocated with the
-code as `*.test.ts` / `*.test.tsx`.
 
 ## How the layers are built
 
 ### Rust — dependency injection via ports
 
 `quadrant-core` takes its host services as `&impl Trait` parameters
-(`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
+(`SettingsStore`, `SecretStore`, `EventSink` in
 `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
 there is **no mocking framework** and we don't add one. The settings store and event
 sink most tests pass in are in `test_support.rs`. The account tests share their secret
@@ -79,36 +51,6 @@ Launcher, with the keyring in memory, and `Fixture` adds a signed-in host. It st
 `httpmock` server as the Quadrant API and Modrinth and seeds the mod cache, so an
 install runs whole without a network. quadrant-core's `test-support` feature, which only
 the host's dev-dependencies enable, gives it core's own provider and cache seams.
-
-The thin Tauri command layer (`src-tauri/src`) is deliberately not unit-tested — its
-commands are one-line delegations to `QuadrantHost` or `quadrant-core`. Only what it
-translates for the renderer has tests: the search page's words, which it turns into a
-`SearchQuery`, and the names and payloads of its events (`src-tauri/src/events.rs`).
-
-### The Tauri app's renderer — mock the Tauri boundary at the facade
-
-All Tauri access funnels through `src/desktop/index.ts` (with a real `browserRuntime`
-fake in `src/desktop/browser.ts`). Feature code never imports `@tauri-apps/*`
-directly, so tests mock **the facade**, not the plugins:
-
-```ts
-vi.mock("./desktop", () => ({ invoke: ..., listen: ..., createDesktopStore: ... }));
-vi.mock("../../../tools", () => ({ getModpacks: ..., /* ... */ }));
-```
-
-Stub every named export the component imports, or the module mock breaks the import.
-Heavy child components (e.g. `ModpackView`, `Mod`) are stubbed to simple markers.
-`src/desktop/runtime.ts` exports `__setRuntimeForTests(adapter | undefined)` to
-inject a fake adapter or reset the memoized singleton between tests.
-
-- **Pure logic** — `modLoaders.ts`, `uiScale.ts`, extracted `deepLinks.ts`,
-  `snackbar.ts`, and `SearchPage/searchLogic.ts` are tested with no mocking.
-- **`tools.ts`** — tested with the `./desktop` facade mocked.
-- **Components** — tested with React Testing Library + `user-event`; async data
-  loads are awaited with `waitFor`.
-- **i18n** — `src/locales/locales.test.ts` asserts key parity across `en`/`tr`/`uk`
-  and no empty values, guarding against silent drift (`fallbackLng` masks missing
-  keys at runtime).
 
 ## Adding tests
 

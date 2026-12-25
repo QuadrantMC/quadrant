@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::Result;
 
 /// Resolves the base directory used to derive the Minecraft folder.
-pub fn get_config_dir() -> Result<Option<PathBuf>> {
+fn get_config_dir() -> Result<Option<PathBuf>> {
     #[cfg(target_os = "windows")]
     {
         Ok(dirs::config_dir())

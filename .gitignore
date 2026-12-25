@@ -8,8 +8,6 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-dist
-dist-ssr
 *.local
 
 __pycache__
@@ -28,26 +26,11 @@ __pycache__
 
 .env
 
-.tauri/*
-
 resources.pri
 
-
-# Verso executables
-src-tauri/versoview
 
 target/
 /rust_out
 AppxContent
 AppxBundles
-.ds-sync/
-ds-bundle/
-.design-sync/.cache/
-.design-sync/learnings/
-.design-sync/node_modules
-.design-sync/quadrant-compiled.css
-.design-sync/Inter-Font.ttf
 .claude/
-
-# quadrantmc sidecar, built by scripts/build-cli.ts
-src-tauri/binaries/

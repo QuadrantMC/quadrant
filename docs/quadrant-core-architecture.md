@@ -9,7 +9,7 @@
 - desktop integrations
 - runtime orchestration
 
-Its host is `quadrant-host`, which the app (`src-gpui`), the `quadrantmc` command and the retired Tauri app share. Another program can use that crate too, or implement a host of its own.
+Its host is `quadrant-host`, which the app (`src-gpui`) and the `quadrantmc` command share. Another program can use that crate too, or implement a host of its own.
 
 For the higher-level docs index, see:
 
@@ -118,16 +118,15 @@ It also runs the background work of a signed-in account. Windows, the tray, dial
 
 ## Stability Rules
 
-The extracted backend still preserves the current app contract documented in:
+Installed apps, synced settings and modpacks on disk depend on these, so they stay as they are:
 
-- [backend-compatibility.md](./backend-compatibility.md)
+- `config.json` and its keys
+- the keyring service `dev.mrquantumoff.mcmodpackmanager` with its keys `accountToken` and `refreshToken`
+- the modpack layout in the Minecraft folder: `modpacks/<name>/modConfigV2.json` (`modConfig.json` in a pack last saved by an old version), `modpacks/<name>/quadrantSync.json` and the applied `mods` link or folder
 
-The practical meaning is:
+`quadrantSync.json` holds `last_synced` in seconds. It may also hold `modpack_id`, and `contents`, a digest of what the modpack held when it was synced. A file without `contents` reads as unchanged since.
 
-- frontend command names remain unchanged
-- event names remain unchanged
-- config keys remain unchanged
-- on-disk modpack layout remains unchanged
+Live modpack sync comes through `/api/v3/account/notifications/get` and `/api/v3/account/notifications/ws`, with `modpack_sync=true`. `/account/info/get` is a profile endpoint and carries none of it.
 
 ## Recommended Future Shape
 

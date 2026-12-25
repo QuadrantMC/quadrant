@@ -6,7 +6,6 @@ use crate::{
     settings::{self, Setting, SettingValue, Values},
 };
 use serde_json::Value;
-use std::path::{Path, PathBuf};
 
 /// Where `config.json`'s values are kept. [`crate::settings`] declares the
 /// settings among them, which [`Self::get`] and [`Self::set`] take.
@@ -51,12 +50,4 @@ pub trait SecretStore {
 /// done must not fail over a progress report.
 pub trait EventSink {
     fn publish(&self, event: HostEvent);
-}
-
-/// Opening things and asking for a path, for a host to do. Only the retired
-/// Tauri app uses it, and it goes with that app.
-pub trait Shell {
-    fn open_url(&self, url: &str) -> Result<()>;
-    fn open_path(&self, path: &Path) -> Result<()>;
-    fn choose_export_path(&self, suggested_name: &str) -> Result<Option<PathBuf>>;
 }

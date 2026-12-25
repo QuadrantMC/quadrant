@@ -1,8 +1,8 @@
 # quadrant-core
 
-`quadrant-core` is the Tauri-independent backend crate for Quadrant.
+`quadrant-core` is Quadrant's backend crate.
 
-It contains the reusable backend logic that used to live directly inside the Tauri app:
+It contains the backend logic, whatever the frontend:
 
 - the settings with their defaults, and Minecraft path resolution
 - modpack discovery and filesystem operations
@@ -22,14 +22,13 @@ Repository-level documentation lives in:
 - `docs/quadrant-core.md`
 - `docs/quadrant-core-architecture.md`
 - `docs/creating-a-quadrant-frontend.md`
-- `docs/backend-compatibility.md`
 
 ## What This Crate Is For
 
 Use `quadrant-core` when you want to:
 
 - embed Quadrant backend logic inside another Rust host
-- build a non-Tauri desktop shell around the same backend
+- build another desktop shell around the same backend
 - create a CLI or background worker for Quadrant data and modpack operations
 - define a backend service that another frontend can call
 
@@ -191,7 +190,7 @@ Without this feature, Modrinth paths still work and CurseForge-specific operatio
 The crate is reusable, but it is still shaped by the existing app contract. In particular:
 
 - some interfaces in `ports` are broader than the currently extracted services need
-- frontend/webview transport is still implemented in the Tauri app, not here
+- it has no transport for a frontend that isn't written in Rust
 - there is no official HTTP or IPC server layer in this crate
 
 ## Additional Docs

@@ -1,9 +1,0 @@
-[Desktop Entry]
-Categories={{categories}}
-Comment={{comment}}
-Exec={{exec}} %u
-Icon={{icon}}
-Name={{name}}
-Terminal=false
-Type=Application
-MimeType=x-scheme-handler/quadrantnext;x-scheme-handler/curseforge;x-scheme-handler/modrinth

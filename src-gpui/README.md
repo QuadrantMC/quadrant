@@ -1,8 +1,8 @@
 # Quadrant, the GPUI app
 
-The desktop app of [Quadrant](https://github.com/QuadrantMC/quadrant), the Minecraft mod and modpack manager, built with [GPUI](https://www.gpui.rs) and [gpui-component](https://crates.io/crates/gpui-component). It is what Quadrant releases from 27.1.0-preview.8 on, in place of the Tauri app in the repository root.
+The desktop app of [Quadrant](https://github.com/QuadrantMC/quadrant), the Minecraft mod and modpack manager, built with [GPUI](https://www.gpui.rs) and [gpui-component](https://crates.io/crates/gpui-component). It is what Quadrant releases from 27.1.0-preview.8 on, in place of the app built with Tauri, whose last stable release is on the branch `tauri-26.12`.
 
-It drives the same backend as the Tauri app through the `quadrant-host` crate, and has taken over its identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
+Its backend is the `quadrant-host` crate. It has taken over the Tauri app's identity: the data folder (`<data dir>/dev.mrquantumoff.mcmodpackmanager`), the bundle identifier, the binary name, the installers and the update feed. So it installs over the Tauri app and keeps its settings, modpacks and account.
 
 Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
@@ -22,13 +22,13 @@ cargo test
 
 The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
 
-At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report, as the desktop app does. Only an interactive run on the desktop app's data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
+At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
 ### Features
 
 | Feature | What it adds |
 |---|---|
-| `curseforge` | CurseForge support in the backend, on by default as in the desktop app. Needs `ETERNAL_API_TOKEN` at compile time. |
+| `curseforge` | CurseForge support in the backend, on by default. Needs `ETERNAL_API_TOKEN` at compile time. |
 | `screenshot` | `--screenshot <dir>`: renders every page and its main states to PNGs and quits. The window stays hidden, so clicks can't reach it, and it runs without the Quadrant ID client and API key, so it never signs in, syncs or shares. It reads GPUI's scene, not the screen. |
 | `updater` | The self-updater (see "Updates"). Release builds turn it on; dev builds leave it off. |
 | `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, runs without credentials, and ignores real mouse and keyboard input. Windows only so far. |
@@ -37,7 +37,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 
 | Flag | Environment variable | Default |
 |---|---|---|
-| `--data-dir <path>` | `QUADRANT_GPUI_DATA_DIR` | the Tauri app's data folder |
+| `--data-dir <path>` | `QUADRANT_GPUI_DATA_DIR` | `<data dir>/dev.mrquantumoff.mcmodpackmanager` |
 | `--mc-folder <path>` | `QUADRANT_GPUI_MC_FOLDER` | the `mcFolder` setting, else the platform's `.minecraft` |
 | `--noupdater` | | the updater runs in installed release builds |
 | `--debug` or `--log` | | quiet: no console on Windows, info-level logs |
@@ -46,7 +46,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 
 On Windows the exe is a GUI app, so starting it from the Start menu, the installer or Explorer opens no console window. Its output still reaches a parent that pipes or redirects it: `cargo run`, `Start-Process -RedirectStandardError`, or a PowerShell pipeline such as `& $exe ... 2>&1 | ForEach-Object { "$_" }`, which also waits for it and sets `$LASTEXITCODE`. A bare `& $exe ...` in PowerShell, or `cmd /c`, neither waits nor shows the output. `--debug` (or `--log`) attaches to the terminal it was started from, or opens a console of its own, and turns on debug logs for the app and the backend (unless `RUST_LOG` says otherwise); on Linux and macOS it only raises the log level. An error that stops the app before or while it opens its window goes to stderr, and on Windows also to a message box when nothing reads stderr. Set `QUADRANT_NATIVE_NO_DIALOG` to keep it out of a dialog, as tests and scripts should.
 
-Flags win over the environment. The host saves `--mc-folder` as the `mcFolder` setting of the data folder in use, so the app refuses `--mc-folder` without `--data-dir`: it would otherwise change the Tauri app's setting. A `--data-dir` also gets its own Quadrant ID sign-in in the OS keyring, so a sandbox starts signed out and never uses the Tauri app's account.
+Flags win over the environment. The host saves `--mc-folder` as the `mcFolder` setting of the data folder in use, so the app refuses `--mc-folder` without `--data-dir`: it would otherwise change the installed app's setting. A `--data-dir` also gets its own Quadrant ID sign-in in the OS keyring, so a sandbox starts signed out and never uses the installed app's account.
 
 Applying, creating and deleting modpacks changes the Minecraft folder. Try things against the sandbox instead:
 
@@ -74,25 +74,25 @@ Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The f
 
 ## Tray
 
-As in the desktop app, closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
+Closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
 ## Single instance and links
 
-One app runs per data folder, and this app and the Tauri app count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
+One app runs per data folder, and this app and a Tauri app still installed count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
 
-Links follow the desktop app's `deepLinks.ts` (`crates/quadrant-core/src/links.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on Apply; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
+The links it opens (`crates/quadrant-core/src/links.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on Apply; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
 
 ## Launch at login
 
-Settings' "Launch at login" registers the app the way the desktop app's autostart plugin does, through the same `auto-launch` crate: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
+Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
 
 ## Taskbar progress
 
-An update download, an export and a modpack download show their progress on the app's taskbar button, as the desktop app's do. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
+An update download, an export and a modpack download show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
 
 ## Updates
 
-With the `updater` feature, an installed copy updates itself the way the Tauri app does, through the same update server. The `channel` setting is `stable` (also when unset or unknown) or `preview`, as quadrant-core's `settings` declares it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and both apps rewrite them to it at startup.
+With the `updater` feature, an installed copy updates itself through the update server the Tauri app asks too. The `channel` setting is `stable` (also when unset or unknown) or `preview`, as quadrant-core's `settings` declares it. `preview` asks the server's `preview` feed, then `stable`. The retired `gpui-preview` and `gpui-experimental` mean `preview`, and the app rewrites them to it at startup.
 
 At launch, and whenever the channel changes in Settings, it asks
 
@@ -100,11 +100,11 @@ At launch, and whenever the channel changes in Settings, it asks
 https://api.usequadrant.dev/api/any/quadrant/updates/{channel}/{target}/{arch}/{version}?variant={bundle}
 ```
 
-with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key, the one in Quadrant's `tauri.conf.json`, before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
+with Tauri's names (`windows`, `linux`, `darwin`; `x86_64`, `aarch64`) and its install kind (`nsis`, `appimage`, `deb`, `rpm`, `app`). The answer is Tauri's updater JSON. A version of the running one's kind (`stable` or `preview`) counts as an update when it is newer. One of the other kind always counts, as a switch of channel. The download is checked against the minisign signature in the answer with Quadrant's updater public key (`updates::PUBKEY`), before anything is kept. The title bar then shows "Install an update". Pressing it runs the NSIS setup passively (it starts the installed app), writes the AppImage or unpacks the `.app` over this one, or installs the deb or rpm through `pkexec`, then starts the installed app and quits.
 
 Each install records its path in the shared config's `appPaths.quadrant` (machine-local, never synced). A leftover Quadrant-Native starts it from there.
 
-The updater stays off for `--noupdater` (for package managers that own updates), for screenshot and perf runs, and for a copy that isn't an install it can replace: a build in `target/`, or a Linux binary no package owns. Checks and failures only log, as in the Tauri app.
+The updater stays off for `--noupdater` (for package managers that own updates), for screenshot and perf runs, and for a copy that isn't an install it can replace: a build in `target/`, or a Linux binary no package owns. Checks and failures only log.
 
 For testing, debug builds read `QUADRANT_NATIVE_UPDATE_ENDPOINT` (an update server to ask instead, plain http allowed) and `QUADRANT_NATIVE_BACKGROUND` (open the window without focus). `QUADRANT_UPDATER_PUBKEY` at compile time swaps the public key (quadrant-host reads it). `scripts\update-e2e.ps1` uses all three to run the whole Windows update against a local server and a throwaway key. It installs the old build for this user, lets it download and verify the new one, presses the button through UI Automation, checks the new version took over, refuses a tampered setup and one signed with another key, uninstalls and checks nothing is left. It needs `cargo-packager` and npm.
 
@@ -155,17 +155,13 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 
 ## The shared crates
 
-`crates/` holds `quadrant-core`, `quadrant-host` and `quadrant-cli` (`quadrantmc`), members of this workspace. The Tauri app in `../src-tauri`, which is frozen, takes them as path dependencies and has to keep compiling after a change to them (see `../AGENTS.md`, "Tests").
-
-## Removing the Tauri app
-
-Nothing here needs `../src`, `../src-tauri` or the JavaScript tooling at the repository's root. `scripts/remove-tauri.sh` deletes them, once a stable release of this app has replaced the Tauri one. `native-validate.yml` runs it before it lints and tests, so they stay deletable; the script's header lists what goes with them. It keeps `public/`'s logos and `Screenshots/`, which released versions, the API and the websites load from the `next` branch.
+`crates/` holds `quadrant-core`, `quadrant-host` and `quadrant-cli` (`quadrantmc`), members of this workspace.
 
 ## Assets
 
-- `assets/fonts/Inter.ttf` is the desktop app's Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
-- `assets/icons/*.svg` are Google's Material Design icons, the set the desktop app draws through `react-icons/md`, under the Apache License 2.0. `node scripts/extract-icons.mjs` regenerates them, once `bun install` ran in the repository.
-- `locales/en.json` is the desktop app's English strings, from `../src/locales/en.json`.
+- `assets/fonts/Inter.ttf` is Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
+- `assets/icons/*.svg` are Google's Material Design icons, as `react-icons/md` has them, under the Apache License 2.0. `scripts/extract-icons.mjs` regenerates them; its header says how.
+- `locales/en.json` holds the English strings.
 - `packaging/icons` holds Quadrant's app icons.
 
 ## License

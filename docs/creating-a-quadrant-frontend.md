@@ -5,9 +5,8 @@ This guide explains how to build a frontend for Quadrant now that the backend lo
 Use this with:
 
 - [quadrant-core.md](./quadrant-core.md)
-- [quadrant-core-architecture.md](./quadrant-core-architecture.md)
+- [quadrant-core-architecture.md](./quadrant-core-architecture.md), whose "Stability Rules" say what must stay as it is
 - the documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
-- [backend-compatibility.md](./backend-compatibility.md)
 
 ## Start With The Correct Mental Model
 
@@ -87,7 +86,7 @@ Unless you have a strong reason otherwise:
 
 - keep `quadrant-core` embedded in a Rust host
 - define a small transport layer for the frontend
-- do not let the frontend call Tauri-specific APIs directly
+- do not let the frontend call its shell's own APIs directly
 
 That gives you:
 
@@ -240,14 +239,8 @@ If you are building a new transport layer, keep these rules:
 
 If you want the new frontend to behave like the current app, preserve:
 
-- existing command names
-- existing event names
 - existing config keys
 - current modpack folder layout
-
-The current frozen contract is documented in:
-
-- [backend-compatibility.md](./backend-compatibility.md)
 
 ## Event Handling
 
@@ -269,28 +262,9 @@ They are the variants of `HostEvent` in `quadrant-core`. A Rust frontend receive
 
 Practical recommendation:
 
-- if the frontend isn't Rust, give each event a name and a JSON payload in one place, as `src-tauri/src/events.rs` does for the Tauri app
+- if the frontend isn't Rust, give each event a name and a JSON payload in one place
 - keep one central event bus in the frontend
 - store long-running progress in shared state, not only component-local state
-
-The events of the Tauri app:
-
-```ts
-type HostEventMessage =
-  | {
-      type: "modDownloadProgress";
-      payload: { modId: string; progress: number };
-    }
-  | { type: "modInstallProgress"; payload: { modId: string; progress: number } }
-  | { type: "modpackDownloadProgress"; payload: number }
-  | { type: "quadrantExportProgress"; payload: number }
-  | { type: "configChanged"; payload: string }
-  | { type: "modpackSyncWarning"; payload: unknown }
-  | { type: "quadrantShareSubmission"; payload: unknown }
-  | { type: "refreshNotifications"; payload: unknown }
-  | { type: "recheckAccountToken"; payload: null }
-  | { type: "refreshSyncedModpacks"; payload: string };
-```
 
 ## Settings Strategy
 
@@ -332,8 +306,6 @@ No single transport is mandated, but most frontends end up wanting a surface clo
 - RSS or news fetch
 - telemetry opt-in submit or remove
 
-This is intentionally close to the current frozen Tauri command contract because that preserves app behavior and migration safety.
-
 ## File Layout Compatibility
 
 To interoperate with existing Quadrant data, preserve:
@@ -362,8 +334,6 @@ If you want the frontend to interoperate with existing Quadrant installs, verify
 - keyring secret names are unchanged
 - modpack manifests stay at `<mcFolder>/modpacks/<name>/modConfigV2.json`
 - sync metadata stays at `<mcFolder>/modpacks/<name>/quadrantSync.json`
-- event names are unchanged if you are reusing frontend logic
-- command or route payloads preserve the same semantics
 
 ## Minimal Rust Host Skeleton
 
@@ -393,7 +363,7 @@ async fn main() -> Result<()> {
 
 ## Common Mistakes
 
-- coupling the frontend directly to Tauri APIs again
+- coupling the frontend directly to its shell's APIs
 - exposing raw file paths and backend internals directly to UI components
 - skipping `SettingsStore` and hardcoding config values
 - storing account tokens in plain JSON

@@ -9,7 +9,7 @@
 <p align="center">
   Manage your Minecraft: Java Edition mods, modpacks, resource packs and shaders with ease.
   <br/>
-  Built with Tauri, React and Rust.
+  Built with Rust and GPUI.
 </p>
 
 <p align="center">
@@ -81,7 +81,7 @@ You can also [download a build manually](https://github.com/QuadrantMC/quadrant/
 
 ## Development
 
-See [DEVELOP.md](DEVELOP.md) to set up and build the app, whose code is in [src-gpui](src-gpui/README.md), and [TESTING.md](TESTING.md) for running the tests. The backend lives in a Tauri-independent Rust crate, documented in [docs/quadrant-core.md](docs/quadrant-core.md).
+See [DEVELOP.md](DEVELOP.md) to set up and build the app, whose code is in [src-gpui](src-gpui/README.md), and [TESTING.md](TESTING.md) for running the tests. The backend lives in a Rust crate of its own, documented in [docs/quadrant-core.md](docs/quadrant-core.md).
 
 ## License
 

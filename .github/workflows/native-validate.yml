@@ -1,7 +1,6 @@
 name: Validate Quadrant
 
-# The GPUI app in src-gpui/ and the shared crates, without the Tauri app and
-# its renderer, so those can be deleted.
+# The app in src-gpui/ and its crates.
 on:
   pull_request:
     paths:
@@ -44,10 +43,6 @@ jobs:
         working-directory: src-gpui
     steps:
       - uses: actions/checkout@v6
-
-      - name: Remove the Tauri app
-        shell: bash
-        run: bash scripts/remove-tauri.sh
 
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup toolchain install --no-self-update

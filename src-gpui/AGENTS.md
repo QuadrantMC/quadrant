@@ -1,6 +1,6 @@
 # AGENTS.md
 
-The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`), which the Tauri app takes from here. Run cargo from `src-gpui/`. Nothing in it may depend on `../src`, `../src-tauri` or the root's JavaScript tooling: CI deletes them first (`scripts/remove-tauri.sh`). The Tauri app beside it is retired and frozen (see `../AGENTS.md`), so nothing gets ported in either direction. Where the code or this file names "the desktop app" or one of its files, it says where a behaviour or a look came from.
+The GPUI app that Quadrant releases, once called Quadrant-Native. It lives in `src-gpui/` of the quadrant repository and is a Cargo workspace with the shared crates (`crates/quadrant-core`, `quadrant-host`, `quadrant-cli`). Run cargo from `src-gpui/`. "The Tauri app" is what Quadrant was before 27.1.0 (branch `tauri-26.12`). Installed copies still update to this app, so what it left on a computer keeps working.
 
 This file holds rules and commands. How a module works is in its own `//!` docs, and how the app behaves for its users and packagers is in `README.md`. Read those before you change a module, and describe it there, not here.
 
@@ -15,11 +15,11 @@ This file holds rules and commands. How a module works is in its own `//!` docs,
 | Visual check on Linux | `scripts/screenshots-linux.sh <dir>` (its own folders, compositor and session; about nine minutes) |
 | Published pictures (`../Screenshots`) | `scripts/store-screenshots.sh` on Linux. It needs `bwrap`, `kwin_wayland`, `spectacle` and a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
 | Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see README) |
-| Refresh icons | `node scripts/extract-icons.mjs` |
+| Refresh icons | `node scripts/extract-icons.mjs <folder with react-icons>` (its header says how) |
 | Package | `bash scripts/package.sh` builds this system's release packages into `dist/` (README, "Packaging") |
 | Update end to end | `scripts\update-e2e.ps1` (installs for this user, then uninstalls; README, "Updates") |
 
-Never run the app or the op test against real data. Without `--data-dir` and `--mc-folder` the app uses the Tauri app's data folder and Minecraft folder, and apply, create and delete change them. Installing a mod or updating one also writes the host's shared download cache under the real user cache folder (`%LOCALAPPDATA%\mrquantumoff.dev\QuadrantNextCache`), whatever `--data-dir` says, so verification doesn't install; searching, update checks and registering are fine. Don't capture the screen for visual checks either: the user's other windows end up in the picture. Use `--screenshot`, which renders the window's own frames.
+Never run the app or the op test against real data. Without `--data-dir` and `--mc-folder` the app uses the user's own Quadrant data folder and Minecraft folder, and apply, create and delete change them. Installing a mod or updating one also writes the host's shared download cache under the real user cache folder (`%LOCALAPPDATA%\mrquantumoff.dev\QuadrantNextCache`), whatever `--data-dir` says, so verification doesn't install; searching, update checks and registering are fine. Don't capture the screen for visual checks either: the user's other windows end up in the picture. Use `--screenshot`, which renders the window's own frames.
 
 Builds embed `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` whenever the environment sets them, and this machine's does. So a normal sandbox run can really sign in (the browser may complete it without a click), share and sync. A `--data-dir` keeps its own keyring entry, so the sandbox never sees the user's account, but don't press Sign in, Share or Sync there. `--screenshot` drops the credentials, and like `--perf` it refuses to start without `--data-dir` and `--mc-folder`. With Prism Launcher support on (the default) and no `prismLauncherFolder`, the host finds the real Prism Launcher install; `scripts\sandbox.ps1` points it into the sandbox.
 
@@ -38,7 +38,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - **A pack's mods are one `ModCards`** (`pages/mod_cards.rs`), and grids of mod cards take their columns from `pages::mod_grid`.
 - **One way in and out.** Closing goes through `tray.rs`; links arrive through `app::open_links` and are parsed by `quadrant_core::links`; what a notification says and whom it is for is core's `account::notice` to decide. Test a link by passing it to a sandboxed run, never by registering a scheme on this machine.
 - **Anything clickable in the title bar sits inside `clickable`** (`app.rs`).
-- **Nothing is installed whose minisign signature doesn't check out** against `updates::PUBKEY`. The updater itself is quadrant-host's `updates`, shared with the Tauri app; `updater.rs` is its gpui side.
+- **Nothing is installed whose minisign signature doesn't check out** against `updates::PUBKEY`. The updater itself is quadrant-host's `updates`; `updater.rs` is its gpui side.
 
 ## Releases and updates
 
