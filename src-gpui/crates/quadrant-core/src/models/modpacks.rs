@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::Value;
 
 use super::{InstalledMod, ModLoader};
+use crate::fs::sha512_hex;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
 
@@ -56,6 +57,13 @@ pub struct InstalledModpack {
     pub mods: Vec<InstalledMod>,
 }
 
+impl InstalledModpack {
+    /// See [`contents_digest`].
+    pub(crate) fn contents(&self) -> String {
+        contents_digest(&self.version, self.mod_loader, &self.mods)
+    }
+}
+
 /// Local modpack model enriched with frontend-oriented state.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +93,11 @@ pub struct LocalModpack {
 }
 
 impl LocalModpack {
+    /// See [`contents_digest`].
+    pub(crate) fn contents(&self) -> String {
+        contents_digest(&self.version, self.mod_loader, &self.mods)
+    }
+
     /// When it was last synced, unless it never was.
     pub fn synced_at(&self) -> Option<DateTime<Utc>> {
         DateTime::from_timestamp_millis(self.last_synced).filter(|_| self.last_synced > 0)
@@ -150,6 +163,17 @@ impl From<LocalModpack> for InstalledModpack {
     }
 }
 
+/// A digest of the files a modpack is made of, the same in whatever order they
+/// are and whatever else its entries say. A pack with another one was changed.
+fn contents_digest(version: &str, loader: ModLoader, mods: &[InstalledMod]) -> String {
+    let mut files: Vec<_> = mods
+        .iter()
+        .map(|mod_| format!("{:?} {:?} {:?}", mod_.source, mod_.id, mod_.download_url))
+        .collect();
+    files.sort_unstable();
+    sha512_hex(format!("{version:?} {loader}\n{}", files.join("\n")).as_bytes())
+}
+
 /// Sync metadata stored alongside a modpack.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SyncInfo {
@@ -158,6 +182,10 @@ pub struct SyncInfo {
     /// Stable synced modpack identifier when known.
     #[serde(default)]
     pub modpack_id: Option<String>,
+    /// A digest of what was synced, to tell a pack changed since. A pack last synced by an
+    /// older version has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<String>,
 }
 
 fn deserialize_integral_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>

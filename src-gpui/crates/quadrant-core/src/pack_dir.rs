@@ -260,6 +260,33 @@ impl PackDir {
             .ok()
     }
 
+    /// Whether the pack was changed since it was last synced. One last synced
+    /// by an older version only says so once a change was noted.
+    pub fn changed_since_sync(&self) -> Result<bool> {
+        let Some(synced) = self.sync_info().and_then(|info| info.contents) else {
+            return Ok(false);
+        };
+        Ok(self.contents()? != synced)
+    }
+
+    /// The digest [`InstalledModpack::contents`] of what the pack holds now.
+    pub(crate) fn contents(&self) -> Result<String> {
+        Ok(self.manifest_or_empty()?.contents())
+    }
+
+    /// Notes a change just made to a pack last synced by an older version,
+    /// which didn't record what it synced.
+    pub fn note_change(&self) -> Result<()> {
+        let lock = self.lock()?;
+        match self.sync_info() {
+            Some(info) if info.last_synced != 0 && info.contents.is_none() => {
+                let contents = Some(String::new());
+                self.set_sync_info(&lock, &SyncInfo { contents, ..info })
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn set_sync_info(&self, _lock: &PacksLock, info: &SyncInfo) -> Result<()> {
         write_file_atomically(
             self.path().join(SYNC_INFO),

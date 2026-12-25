@@ -16,7 +16,11 @@ use quadrant_core::{
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::HostEvent,
     models::{LocalModpack, modpack_path},
-    modpacks::{check_manifest_readable, edit::set_modpack_sync_date, get_modpacks},
+    modpacks::{
+        check_manifest_readable,
+        edit::{record_push, set_modpack_sync_date},
+        get_modpacks,
+    },
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
     settings,
@@ -74,11 +78,12 @@ impl PackPushes {
         self.reported().remove(&modpack.name);
 
         let link = |name: &str| {
-            set_modpack_sync_date(
+            record_push(
                 &mc_folder,
                 submission.last_synced as u64,
                 name,
                 submission.modpack_id.as_deref(),
+                modpack,
             )
         };
         let mut linked = link(&modpack.name);
@@ -106,6 +111,10 @@ impl PackPushes {
     /// A push carries the whole modpack. Changes made while one is running
     /// wait for it, and the next push then takes all of them.
     pub(crate) async fn push_change(&self, modpack_name: &str) {
+        // Before the push, which may fail or not be wanted.
+        if let Err(error) = self.note_change(modpack_name) {
+            log::debug!("Did not note a change to \"{modpack_name}\": {error:#}");
+        }
         let change = self.changes.fetch_add(1, Ordering::SeqCst) + 1;
         let mut pushed = self.pushed.lock().await;
         if pushed.get(modpack_name).is_some_and(|last| *last >= change) {
@@ -133,6 +142,10 @@ impl PackPushes {
                 self.reported().remove(modpack_name);
             }
         }
+    }
+
+    fn note_change(&self, modpack_name: &str) -> Result<()> {
+        PackDir::open(&self.config.minecraft_folder()?, modpack_name)?.note_change()
     }
 
     async fn push_if_synced(&self, modpack_name: &str) -> Result<()> {

@@ -14,7 +14,7 @@ use quadrant_core::{
         quadrant_sync::SyncedModpack,
     },
     events::{HostEvent, ModpackSyncWarning},
-    install::modpack::install_synced_modpack,
+    install::modpack::update_synced_modpack,
     models::{InstalledMod, LocalModpack, ModSource, Notification},
     modpacks::{get_modpacks, review::review_incoming_mods},
     ports::{EventSink as _, SettingsStore as _},
@@ -168,7 +168,7 @@ impl PackUpdates {
             return Ok(());
         }
 
-        install_synced_modpack(
+        let updated = update_synced_modpack(
             &self.config.minecraft_folder()?,
             remote,
             &link,
@@ -176,7 +176,13 @@ impl PackUpdates {
             &self.events,
         )
         .await?;
-        if !review.unverified.is_empty() {
+        if !updated {
+            log::warn!(
+                "Held back a synced update of \"{}\": it was changed here and that isn't synced",
+                local.name
+            );
+            self.events.publish(warning(false));
+        } else if !review.unverified.is_empty() {
             self.events.publish(warning(true));
         }
         Ok(())
@@ -203,6 +209,7 @@ mod tests {
         next_event, update_notification,
     };
     use quadrant_core::models::ModLoader;
+    use serde_json::json;
     use std::fs;
 
     /// The synced modpack is linked here, and nobody is signed in.
@@ -335,6 +342,39 @@ mod tests {
         assert_unchanged(&folders).await;
     }
 
+    /// Also when the last sync was by a version that didn't record what it synced.
+    #[tokio::test]
+    async fn an_update_waits_for_the_user_when_a_change_here_was_never_pushed() {
+        for linked_by_an_old_version in [false, true] {
+            let fixture = Fixture::new();
+            let folders = &fixture.folders;
+            if linked_by_an_old_version {
+                let link = json!({ "last_synced": SYNCED_AT, "modpack_id": CLOUD_PACK });
+                fs::write(folders.pack_file("quadrantSync.json"), link.to_string()).unwrap();
+            }
+            // The cloud is out of reach, so the push fails.
+            *fixture.cloud.lock().unwrap() = None;
+            fixture
+                .host
+                .register_mod(named_mod("mine"), PACK.to_string())
+                .await
+                .unwrap();
+            let updates = updates(folders);
+            let mut events = updates.events.subscribe();
+
+            let update = update_notification("update", &pushed_elsewhere(&[named_mod("kept")]));
+            updates.carry_out(&update).await;
+
+            let HostEvent::ModpackSyncWarning(warning) = events.recv().await.unwrap() else {
+                panic!("no warning");
+            };
+            assert!(!warning.applied);
+            let pack = folders.pack(PACK).await;
+            assert_eq!(pack.last_synced, SYNCED_AT * 1000);
+            assert!(pack.mods.iter().any(|installed| installed.id == "mine"));
+        }
+    }
+
     async fn assert_unchanged(folders: &Folders) {
         let pack = folders.pack(PACK).await;
         assert_eq!(pack.last_synced, SYNCED_AT * 1000);
@@ -353,6 +393,7 @@ mod tests {
         let listed = folders.pack(PACK).await;
         let added = named_mod("added");
         folders.write_pack(std::slice::from_ref(&added));
+        folders.link(Some(CLOUD_PACK));
         fs::write(folders.pack_file("added.jar"), b"jar").unwrap();
 
         updates
@@ -399,6 +440,7 @@ mod tests {
         fixture
             .folders
             .write_pack(&[named_mod("kept"), added.clone()]);
+        fixture.folders.link(Some(CLOUD_PACK));
         fs::write(fixture.folders.pack_file("added.jar"), b"jar").unwrap();
         let update = update_notification("update", &pushed_elsewhere(&[added]));
         fixture.serve_history("access", &update);

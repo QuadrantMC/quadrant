@@ -66,7 +66,8 @@ pub struct ModProgress {
 
 /// An automatic Quadrant Sync update of a local pack needs the user. It was
 /// held back (`applied` false) because it adds or changes Online mods or files
-/// someone else uploaded to Quadrant, or applied with new or changed files that
+/// someone else uploaded to Quadrant, or because the pack has changes that were
+/// never synced. Or it was applied with new or changed files that
 /// carry no hash. The lists hold mod names.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

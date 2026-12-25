@@ -22,12 +22,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod folders;
+
+use folders::{NewPackFolder, StagingDir};
+
 /// What installing a pack replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Replaced {
     Nothing,
     /// The local copy of the same cloud pack, which may predate the link.
     OwnCopy,
+    /// The local copy of the same cloud pack with changes that were never
+    /// synced.
+    ChangedCopy,
     /// A pack that has nothing to do with the one being installed.
     AnotherPack,
 }
@@ -51,9 +58,14 @@ pub fn replaced_by_install(
     let Some(cloud_id) = cloud_id else {
         return Ok(Replaced::AnotherPack);
     };
-    Ok(match pack.sync_info().and_then(|info| info.modpack_id) {
-        Some(linked) if linked != cloud_id => Replaced::AnotherPack,
-        _ => Replaced::OwnCopy,
+    let linked = pack.sync_info().and_then(|info| info.modpack_id);
+    let is_copy = linked.is_none_or(|linked| linked == cloud_id);
+    Ok(if !is_copy {
+        Replaced::AnotherPack
+    } else if pack.changed_since_sync()? {
+        Replaced::ChangedCopy
+    } else {
+        Replaced::OwnCopy
     })
 }
 
@@ -87,7 +99,8 @@ pub async fn install_modpack(
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
-    install(mc_folder, mod_config, None, settings, event_sink).await
+    let installed = install(mc_folder, mod_config, None, settings, event_sink);
+    installed.await.map(drop)
 }
 
 /// [`install_modpack`] for a pack from Quadrant Sync, linked to its cloud copy
@@ -102,24 +115,57 @@ pub async fn install_synced_modpack(
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
 ) -> Result<()> {
-    install(mc_folder, mod_config, Some(link), settings, event_sink).await
+    let source = Some(CloudSource { link, asked: true });
+    let installed = install(mc_folder, mod_config, source, settings, event_sink);
+    installed.await.map(drop)
 }
 
+/// [`install_synced_modpack`] for a pack nobody asked to update. Returns
+/// whether it was: one changed here since it was last synced stays as it is,
+/// also when the change is made during the download.
+pub async fn update_synced_modpack(
+    mc_folder: &Path,
+    mod_config: InstalledModpack,
+    link: &CloudLink,
+    settings: &impl SettingsStore,
+    event_sink: &impl EventSink,
+) -> Result<bool> {
+    let pack = PackDir::open(mc_folder, &mod_config.name)?;
+    if has_unsynced_changes(&pack, &mod_config)? {
+        return Ok(false);
+    }
+    let source = Some(CloudSource { link, asked: false });
+    install(mc_folder, mod_config, source, settings, event_sink).await
+}
+
+/// Whether `pack` has changes that weren't synced and `incoming` lacks.
+fn has_unsynced_changes(pack: &PackDir, incoming: &InstalledModpack) -> Result<bool> {
+    Ok(pack.changed_since_sync()? && pack.contents()? != incoming.contents())
+}
+
+/// The cloud pack an install takes its files from.
+#[derive(Clone, Copy)]
+struct CloudSource<'a> {
+    link: &'a CloudLink,
+    /// Whether the user asked for it, and so for what it replaces.
+    asked: bool,
+}
+
+/// Returns whether the pack was installed. See [`update_synced_modpack`].
 async fn install(
     mc_folder: &Path,
     mod_config: InstalledModpack,
-    link: Option<&CloudLink>,
+    source: Option<CloudSource<'_>>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<()> {
+) -> Result<bool> {
     let mut announced = AnnouncedInstall {
         modpack: mod_config.name.clone(),
         event_sink,
         finished: false,
     };
-    install_files(mc_folder, mod_config, link, settings, event_sink).await?;
-    announced.finished = true;
-    Ok(())
+    announced.finished = install_files(mc_folder, mod_config, source, settings, event_sink).await?;
+    Ok(announced.finished)
 }
 
 /// Says that no more progress comes of an install that doesn't finish, also
@@ -143,10 +189,10 @@ impl<E: EventSink> Drop for AnnouncedInstall<'_, E> {
 async fn install_files(
     mc_folder: &Path,
     mut mod_config: InstalledModpack,
-    link: Option<&CloudLink>,
+    source: Option<CloudSource<'_>>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<()> {
+) -> Result<bool> {
     validate_install_modpack_name(mc_folder, &mod_config.name)?;
     log::info!(
         "Installing modpack \"{}\" ({} mod(s))",
@@ -192,6 +238,14 @@ async fn install_files(
 
     let lock = pack.lock()?;
     let current_mod_config = pack.manifest()?;
+    if source.is_some_and(|source| !source.asked) {
+        let contents =
+            |manifest: &Option<InstalledModpack>| manifest.as_ref().map(InstalledModpack::contents);
+        let changed_meanwhile = contents(&current_mod_config) != contents(&old_mod_config);
+        if changed_meanwhile || has_unsynced_changes(&pack, &mod_config)? {
+            return Ok(false);
+        }
+    }
     // Only files the manifest tracks now go, and the plan is made before
     // anything moves. Entries from an older URL policy still name their jar.
     let expected_lowercase: HashSet<_> = expected_file_names
@@ -226,6 +280,7 @@ async fn install_files(
     // that can't be replaced.
     let old_link = pack.sync_info();
     pack.forget_sync_info(&lock)?;
+    let contents = mod_config.contents();
     if let Err(error) = pack.write_manifest(&lock, mod_config) {
         if let Some(old_link) = old_link {
             let _ = pack.set_sync_info(&lock, &old_link);
@@ -242,15 +297,16 @@ async fn install_files(
     });
     count_installed(settings, &downloaded);
     log::info!("Modpack installation complete");
-    if let Some(link) = link {
+    if let Some(CloudSource { link, .. }) = source {
         let info = SyncInfo {
             last_synced: link.synced_at.timestamp(),
             modpack_id: Some(link.modpack_id.clone()),
+            contents: Some(contents),
         };
         pack.set_sync_info(&lock, &info)
             .context(ErrorCode::CloudLinkNotSaved)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// How many files a pack install downloads at once. More only gets Quadrant
@@ -337,66 +393,6 @@ async fn download_mod(mod_: InstalledMod, file: PathBuf) -> Result<String> {
         return Err(anyhow::Error::from(ErrorCode::Checksum));
     }
     Ok(sha512)
-}
-
-/// A pack folder an install made, removed again unless the install finishes:
-/// left behind, it would be listed as a pack and a retry would ask to replace
-/// it.
-struct NewPackFolder {
-    path: PathBuf,
-    placed: Vec<PathBuf>,
-    installed: bool,
-}
-
-impl NewPackFolder {
-    /// Makes the folder, or returns `None` when there already is one.
-    fn create(path: &Path) -> std::io::Result<Option<Self>> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match std::fs::create_dir(path) {
-            Ok(()) => Ok(Some(Self {
-                path: path.to_path_buf(),
-                placed: Vec::new(),
-                installed: false,
-            })),
-            Err(_) if path.is_dir() => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl Drop for NewPackFolder {
-    fn drop(&mut self) {
-        if self.installed {
-            return;
-        }
-        for file in &self.placed {
-            let _ = std::fs::remove_file(file);
-        }
-        // Only an empty folder goes, so a file added meanwhile keeps it.
-        let _ = std::fs::remove_dir(&self.path);
-    }
-}
-
-/// The `.quadrant-install-*` folder a pack install downloads into. It is
-/// removed however the install ends, including when its future is dropped.
-struct StagingDir(PathBuf);
-
-impl Drop for StagingDir {
-    fn drop(&mut self) {
-        // A cancelled download's last write still runs on another thread, and
-        // Windows keeps the folder while its file is open.
-        for _ in 0..50 {
-            match std::fs::remove_dir_all(&self.0) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                _ => return,
-            }
-        }
-        log::warn!("Couldn't remove {}", self.0.display());
-    }
 }
 
 #[cfg(test)]
@@ -1013,21 +1009,6 @@ mod tests {
         assert!(pack_folder.join("missing.jar").exists());
     }
 
-    #[test]
-    fn an_unfinished_new_pack_folder_removes_what_it_placed_and_nothing_else() {
-        let (_dir, mc_folder) = setup_mc_folder();
-        let folder = modpack_path(&mc_folder, "alpha");
-        let mut new_folder = NewPackFolder::create(&folder).unwrap().unwrap();
-        assert!(NewPackFolder::create(&folder).unwrap().is_none());
-        std::fs::write(folder.join("placed.jar"), "jar").unwrap();
-        new_folder.placed.push(folder.join("placed.jar"));
-        std::fs::write(folder.join("notes.txt"), "user file").unwrap();
-        drop(new_folder);
-
-        assert!(!folder.join("placed.jar").exists());
-        assert!(folder.join("notes.txt").exists());
-    }
-
     #[tokio::test]
     async fn replacing_a_synced_pack_drops_its_cloud_link() {
         let (_dir, mc_folder) = setup_mc_folder();
@@ -1350,7 +1331,7 @@ mod tests {
         let replaced = |cloud_id| replaced_by_install(&mc_folder, "pack", cloud_id).unwrap();
         assert_eq!(replaced(None), Replaced::Nothing);
 
-        std::fs::create_dir(mc_folder.join("modpacks/pack")).unwrap();
+        create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::Fabric).unwrap();
         assert_eq!(replaced(None), Replaced::AnotherPack);
         assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
 
@@ -1359,5 +1340,104 @@ mod tests {
         assert_eq!(replaced(Some("two")), Replaced::AnotherPack);
         assert_eq!(replaced(None), Replaced::AnotherPack);
         assert!(replaced_by_install(&mc_folder, "../pack", None).is_err());
+
+        change(&mc_folder, "mine").unwrap();
+        assert_eq!(replaced(Some("one")), Replaced::ChangedCopy);
+        assert_eq!(replaced(Some("two")), Replaced::AnotherPack);
+    }
+
+    /// Adds a mod to the pack, as an install into it does.
+    fn change(mc_folder: &Path, id: &str) -> Result<()> {
+        PackDir::open(mc_folder, "pack")?.edit(|manifest| {
+            let entry = online_mod(id, format!("https://example.invalid/{id}.jar"));
+            manifest.mods.push(entry);
+            Ok(())
+        })
+    }
+
+    /// Installs a mod into the pack while an update of it downloads.
+    struct ChangesThePack(PathBuf);
+
+    impl EventSink for ChangesThePack {
+        fn publish(&self, event: HostEvent) {
+            if let HostEvent::ModpackDownloadProgress { progress, .. } = event {
+                assert!(!progress.is_done(), "the update was installed");
+                change(&self.0, "mine").unwrap();
+                std::fs::write(modpack_path(&self.0, "pack").join("mine.jar"), "mine").unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unasked_update_leaves_a_pack_changed_while_it_downloads() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/new.jar");
+            then.status(200).body("new");
+        });
+        let link = CloudLink {
+            modpack_id: "cloud".to_string(),
+            synced_at: chrono::DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
+        };
+        // An older version's link doesn't say what was synced.
+        for old_link in [false, true] {
+            let (_dir, mc_folder) = setup_mc_folder();
+            install_cloud_copy(&mc_folder, "1.21.1", &CollectingEvents::default())
+                .await
+                .unwrap();
+            if old_link {
+                let pack = PackDir::open(&mc_folder, "pack").unwrap();
+                let info = SyncInfo {
+                    contents: None,
+                    ..pack.sync_info().unwrap()
+                };
+                pack.set_sync_info(&pack.lock().unwrap(), &info).unwrap();
+            }
+            let update = InstalledModpack {
+                name: "pack".to_string(),
+                ..incoming(vec![online_mod("new", server.url("/new.jar"))])
+            };
+            let events = ChangesThePack(mc_folder.clone());
+            let settings = MemorySettings::default();
+
+            let updated =
+                update_synced_modpack(&mc_folder, update, &link, &settings, &events).await;
+
+            assert!(!updated.unwrap());
+            let pack = get_modpack(&mc_folder, "pack").await.unwrap().unwrap();
+            assert_eq!(pack.mods[0].id, "mine");
+            assert_eq!(pack.last_synced, 1_700_000_000_000);
+            let folder = modpack_path(&mc_folder, "pack");
+            assert!(folder.join("mine.jar").exists());
+            assert!(!folder.join("new.jar").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unasked_update_to_what_the_pack_already_is_goes_through() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        install_cloud_copy(&mc_folder, "1.21.1", &CollectingEvents::default())
+            .await
+            .unwrap();
+        let pack = PackDir::open(&mc_folder, "pack").unwrap();
+        let link = CloudLink {
+            modpack_id: "cloud".to_string(),
+            synced_at: chrono::DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
+        };
+        pack.edit(|manifest| {
+            manifest.version = "1.21.2".to_string();
+            Ok(())
+        })
+        .unwrap();
+        let update = async |version: &str| {
+            let mut update = pack.manifest().unwrap().unwrap();
+            update.version = version.to_string();
+            let (settings, events) = (MemorySettings::default(), CollectingEvents::default());
+            let updated = update_synced_modpack(&mc_folder, update, &link, &settings, &events);
+            updated.await.unwrap()
+        };
+        assert!(!update("1.21.3").await);
+        assert!(update("1.21.2").await);
+        assert!(update("1.21.3").await, "nothing here is unsynced by now");
     }
 }

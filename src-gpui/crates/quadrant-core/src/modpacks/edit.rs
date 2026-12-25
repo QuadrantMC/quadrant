@@ -6,7 +6,7 @@ use crate::{
     error::ErrorCode,
     fs::hash_file,
     game_dir::GameDir,
-    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, SyncInfo},
+    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo},
     modpacks::enrich::enrich_installed_mod,
     pack_dir::{PackDir, lock_packs, validate_modpack_name, validate_new_modpack_name},
     prism,
@@ -281,19 +281,49 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
     })
 }
 
-/// Persists the sync metadata for a modpack. One that was renamed while it
-/// synced is found by the cloud modpack it is linked to: without the new time
-/// its next push would look like one from an old copy.
+/// Persists the sync metadata for a modpack that is what its cloud copy is.
+/// See [`record_push`] for one that was renamed meanwhile.
 pub fn set_modpack_sync_date(
     mc_folder: &Path,
     time: u64,
     modpack: &str,
     modpack_id: Option<&str>,
 ) -> Result<()> {
+    record_sync(mc_folder, time, modpack, modpack_id, None)
+}
+
+/// Persists the sync metadata for a modpack that was just pushed as `pushed`,
+/// which it may no longer be. One that was renamed while it synced is found by
+/// the cloud modpack it is linked to: without the new time its next push would
+/// look like one from an old copy.
+pub fn record_push(
+    mc_folder: &Path,
+    time: u64,
+    modpack: &str,
+    modpack_id: Option<&str>,
+    pushed: &LocalModpack,
+) -> Result<()> {
+    record_sync(
+        mc_folder,
+        time,
+        modpack,
+        modpack_id,
+        Some(pushed.contents()),
+    )
+}
+
+fn record_sync(
+    mc_folder: &Path,
+    time: u64,
+    modpack: &str,
+    modpack_id: Option<&str>,
+    contents: Option<String>,
+) -> Result<()> {
     validate_modpack_name(modpack)?;
-    let info = SyncInfo {
+    let mut info = SyncInfo {
         last_synced: time as i64,
         modpack_id: modpack_id.map(ToOwned::to_owned),
+        contents,
     };
     let lock = lock_packs(mc_folder)?;
     let mut pack = PackDir::at(mc_folder, modpack);
@@ -306,6 +336,10 @@ pub fn set_modpack_sync_date(
             .into_iter()
             .find(is_linked)
             .ok_or(ErrorCode::ModpackMissing)?;
+    }
+    if info.contents.is_none() {
+        // A manifest that can't be read is no reason to lose the link.
+        info.contents = pack.contents().ok();
     }
     pack.set_sync_info(&lock, &info)
 }

@@ -130,9 +130,9 @@ pub fn export_snack(progress: Progress) -> Snack {
 }
 
 /// The amber snackbar `App.tsx` shows for a `modpackSyncWarning`: an
-/// automatic sync update held back for the user to apply (`applied` false,
-/// as it adds or changes Online mods), or one applied with files Quadrant
-/// couldn't verify.
+/// automatic sync update held back for the user to apply (`applied` false, as
+/// it adds or changes Online mods or the pack has changes that weren't synced),
+/// or one applied with files Quadrant couldn't verify.
 fn sync_warning_snack(warning: &ModpackSyncWarning) -> Snack {
     let name = ("name", warning.name.as_str());
     let text = if warning.applied {

@@ -66,11 +66,11 @@ fn local(name: &str, id: Option<&str>) -> Arc<LocalModpack> {
 
 /// Presses Download on a pack `name` with `mods`, which is the cloud
 /// pack `sync` or a share, with a local "Pack" that tracks `mine.jar`
-/// and is linked to the cloud pack `linked`.
+/// and is synced as `linked` says.
 fn press_download(
     name: &str,
     mods: Vec<InstalledMod>,
-    linked: Option<&str>,
+    linked: Option<SyncInfo>,
     sync: Option<&str>,
     dir: &std::path::Path,
     cx: &mut gpui::TestAppContext,
@@ -97,12 +97,8 @@ fn press_download(
     };
     let manifest = serde_json::to_string(&shared("Pack", vec![mine])).unwrap();
     std::fs::write(folder.join("modConfigV2.json"), manifest).unwrap();
-    if let Some(id) = linked {
-        let sync = SyncInfo {
-            last_synced: 1,
-            modpack_id: Some(id.into()),
-        };
-        let sync = serde_json::to_string(&sync).unwrap();
+    if let Some(linked) = linked {
+        let sync = serde_json::to_string(&linked).unwrap();
         std::fs::write(folder.join("quadrantSync.json"), sync).unwrap();
     }
     let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
@@ -116,6 +112,15 @@ fn press_download(
         })
     });
     (page, cx)
+}
+
+/// Synced with the cloud pack "cloud", when it held `contents`.
+fn linked(contents: Option<&str>) -> Option<SyncInfo> {
+    Some(SyncInfo {
+        last_synced: 1,
+        modpack_id: Some("cloud".into()),
+        contents: contents.map(Into::into),
+    })
 }
 
 fn running_in(cx: &mut App) -> Vec<String> {
@@ -156,7 +161,7 @@ fn the_accounts_own_cloud_copy_installs_at_once(cx: &mut gpui::TestAppContext) {
     let (_, mut cx) = press_download(
         "Pack",
         Vec::new(),
-        Some("cloud"),
+        linked(None),
         Some("cloud"),
         dir.path(),
         cx,
@@ -164,6 +169,16 @@ fn the_accounts_own_cloud_copy_installs_at_once(cx: &mut gpui::TestAppContext) {
     let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
     crate::test_app::wait_for(&mut cx, "the install", |_| !mine.exists());
     assert!(!asks(&mut cx));
+}
+
+#[gpui::test]
+fn a_cloud_copy_never_replaces_unsynced_changes_unasked(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mc/modpacks/Pack/mine.jar");
+    let changed = linked(Some("what it held before"));
+    let (_, mut cx) = press_download("Pack", Vec::new(), changed, Some("cloud"), dir.path(), cx);
+    crate::test_app::wait_for(&mut cx, "an answer", |cx| asks(cx) || !mine.exists());
+    assert!(mine.exists(), "the local pack lost its mod unasked");
 }
 
 /// An open page that shows the local modpack "Pack", with the cloud pack

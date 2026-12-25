@@ -128,7 +128,11 @@ impl Installer {
                 true => host.account().own_upload_hashes().await,
                 false => HashSet::new(),
             };
-            Ok((replaced == Replaced::AnotherPack, own_uploads))
+            let replaces = match replaced {
+                Replaced::Nothing | Replaced::OwnCopy => false,
+                Replaced::ChangedCopy | Replaced::AnotherPack => true,
+            };
+            Ok((replaces, own_uploads))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
