@@ -260,6 +260,7 @@
   "errorContentMissing": "Цього набору більше немає в тій теці.",
   "launchAtLogin": "Запускати під час входу, у треї",
   "allModsUpToDate": "Усі моди оновлені.",
+  "modUpdatesUnchecked": "Quadrant не зміг перевірити оновлення модів: {{amount}}. {{error}}",
   "reviewUnverifiedWarning": "Quadrant не може перевірити ці файли. Модпак було поширено зі старішої версії Quadrant.",
   "reviewOnlineWarning": "Ці моди завантажуються за посиланнями, а не з Modrinth чи CurseForge:",
   "confirmDeleteModpack": "Видалити {{name}}?",

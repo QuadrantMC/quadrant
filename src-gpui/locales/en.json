@@ -254,6 +254,7 @@
   "errorContentMissing": "That pack is no longer in that folder.",
   "launchAtLogin": "Launch at login, in the tray",
   "allModsUpToDate": "Every mod is up to date.",
+  "modUpdatesUnchecked": "Quadrant couldn't check {{amount}} of the mods for updates. {{error}}",
   "reviewUnverifiedWarning": "Quadrant can't verify these files. The pack was shared from an older version of Quadrant.",
   "reviewOnlineWarning": "These mods download from links, not from Modrinth or CurseForge:",
   "confirmDeleteModpack": "Delete {{name}}?",

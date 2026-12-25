@@ -40,7 +40,7 @@ use crate::{
 
 mod checks;
 
-use checks::{Unknown, check_updates, identify};
+use checks::{Unknown, Updates, check_updates, identify};
 
 /// What the view lists. Leaving a mode drops what it was still looking up.
 enum Mode {
@@ -238,15 +238,28 @@ impl ModpackView {
         self.enter(Mode::Updates(lookup), cx);
     }
 
-    fn checked(&mut self, answer: anyhow::Result<Vec<ModCard>>, cx: &mut Context<Self>) {
+    fn checked(&mut self, answer: anyhow::Result<Updates>, cx: &mut Context<Self>) {
         let Mode::Updates(lookup) = &mut self.mode else {
             return;
         };
         match answer {
-            Ok(mut updates) => {
+            Ok(Updates {
+                listed: mut updates,
+                unchecked,
+                error,
+            }) => {
                 updates.retain(|card| !lookup.changed.contains(&card.project.id));
+                let all_checked = error.is_none();
+                if let Some(error) = error {
+                    let amount = unchecked.to_string();
+                    let values = [("amount", amount.as_str()), ("error", &error)];
+                    let text = t_with("modUpdatesUnchecked", &values);
+                    snackbar::show(cx, SnackbarKind::Error, text);
+                }
                 if updates.is_empty() {
-                    snackbar::show(cx, SnackbarKind::Neutral, t("allModsUpToDate"));
+                    if all_checked {
+                        snackbar::show(cx, SnackbarKind::Neutral, t("allModsUpToDate"));
+                    }
                     self.show_mods(cx);
                     return;
                 }
@@ -674,6 +687,27 @@ mod tests {
         assert_eq!(drawn(&mut cx), ["mod-sodium"]);
     }
 
+    #[gpui::test]
+    fn a_check_that_fails_says_so(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut modpack = alpha(&["sodium", "iris"]);
+        // No provider is asked about an id that can't be one.
+        modpack.mods[0] = InstalledMod {
+            name: "Sodium".into(),
+            source: ModSource::Modrinth,
+            id: "..".into(),
+            ..modpack.mods[0].clone()
+        };
+        modpack.mods[1].source = ModSource::Quadrant;
+        let (view, mut cx) = open(dir.path(), modpack, cx);
+        view.update(&mut cx, |view, cx| view.toggle_updates(cx));
+        crate::test_app::wait_for(&mut cx, "the check", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)).is_some()
+        });
+        let text = cx.update(|_, cx| snackbar::text(cx)).unwrap();
+        assert!(text.contains("couldn't check 1 of the mods"), "{text}");
+    }
+
     /// The pack "Alpha" of mods from links, which no provider is asked about.
     fn alpha(mods: &[&str]) -> LocalModpack {
         let mut modpack =
@@ -802,7 +836,12 @@ mod tests {
         end(update("sodium"), &mut cx);
         assert!(drawn(&mut cx).is_empty(), "the check still runs");
         view.update(&mut cx, |view, cx| {
-            view.checked(Ok(installed_cards(&view.modpack)), cx)
+            let listed = installed_cards(&view.modpack);
+            let found = Updates {
+                listed,
+                ..Updates::default()
+            };
+            view.checked(Ok(found), cx)
         });
         cx.run_until_parked();
         assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);

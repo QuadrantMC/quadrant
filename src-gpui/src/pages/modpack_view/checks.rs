@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use futures::{StreamExt as _, stream};
+use gpui::SharedString;
 use quadrant_core::{
     models::{InstalledMod, LocalModpack, ModSource},
     providers::{UpdateCheck, check_update},
@@ -12,6 +13,7 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use crate::{
+    i18n::describe,
     mod_catalog::CONCURRENCY,
     pages::mod_ui::{ModCard, Offer},
 };
@@ -23,12 +25,22 @@ pub struct Unknown {
     pub proposals: Vec<ModCard>,
 }
 
+/// What a check for updates found.
+#[derive(Default)]
+pub struct Updates {
+    pub listed: Vec<ModCard>,
+    /// How many mods couldn't be checked.
+    pub unchecked: usize,
+    /// Why, of the first of them.
+    pub error: Option<SharedString>,
+}
+
 /// The updates of `modpack`, and the mods it can't have one for if the user
 /// wants those listed. Asks about [`CONCURRENCY`] mods at a time.
 pub async fn check_updates(
     host: QuadrantHost,
     modpack: Arc<LocalModpack>,
-) -> anyhow::Result<Vec<ModCard>> {
+) -> anyhow::Result<Updates> {
     let show_unupgradeable = host.setting(&settings::SHOW_UNUPGRADEABLE_MODS)?;
     // An uploaded file has no newer versions to look for.
     let mut entries = modpack.mods.clone();
@@ -38,14 +50,18 @@ pub async fn check_updates(
         .buffered(CONCURRENCY)
         .collect()
         .await;
-    let mut listed = Vec::new();
+    let mut updates = Updates::default();
     for check in checks {
         match check {
-            Ok(card) => listed.extend(card),
-            Err(error) => log::warn!("update check failed: {error:#}"),
+            Ok(card) => updates.listed.extend(card),
+            Err(error) => {
+                log::warn!("update check failed: {error:#}");
+                updates.unchecked += 1;
+                updates.error.get_or_insert_with(|| describe(error));
+            }
         }
     }
-    Ok(listed)
+    Ok(updates)
 }
 
 /// The card of an entry of `modpack` in its update list, if it gets one.

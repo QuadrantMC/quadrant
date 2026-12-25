@@ -254,6 +254,7 @@
   "errorContentMissing": "O paket artık o klasörde değil.",
   "launchAtLogin": "Oturum açılışında tepside başlat",
   "allModsUpToDate": "Tüm modlar güncel.",
+  "modUpdatesUnchecked": "Quadrant, modlardan {{amount}} tanesinin güncellemelerini denetleyemedi. {{error}}",
   "reviewUnverifiedWarning": "Quadrant bu dosyaları doğrulayamıyor. Modpack, Quadrant'ın eski bir sürümünden paylaşılmış.",
   "reviewOnlineWarning": "Bu modlar Modrinth veya CurseForge'dan değil, bağlantılardan indirilir:",
   "confirmDeleteModpack": "{{name}} silinsin mi?",
