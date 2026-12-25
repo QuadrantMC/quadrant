@@ -438,7 +438,7 @@ mod tests {
         let folders = synced_folders(&[]);
         let updates = updates(&folders);
         let added = named_mod("added");
-        let update = update_notification("update", &pushed_elsewhere(&[added.clone()]));
+        let update = update_notification("update", &pushed_elsewhere(std::slice::from_ref(&added)));
         // The pack can't be updated while its manifest can't be read.
         let manifest = folders.pack_file("modConfigV2.json");
         let readable = fs::read(&manifest).unwrap();
