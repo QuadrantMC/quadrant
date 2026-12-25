@@ -12,7 +12,7 @@ use quadrant_core::{
 };
 
 use super::{review::Review, *};
-use crate::{mod_catalog::ModCatalog, session::Session};
+use crate::{minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session};
 
 pub fn cloud(name: &str, id: &str, last_synced: i64) -> SyncedModpack {
     SyncedModpack {
@@ -619,10 +619,6 @@ fn pressing_again_during_an_install_asks_nothing(cx: &mut gpui::TestAppContext) 
     assert!(!asks(&mut cx));
 }
 
-fn editor(page: &ModpacksPage, cx: &App) -> Entity<form::Editor> {
-    page.list.read(cx).editor.clone()
-}
-
 type OpenDialog = fn(&mut ModpacksPage, &mut Window, &mut Context<ModpacksPage>);
 
 /// Types `keys` into the dialog `open` shows, presses Enter, and returns
@@ -633,9 +629,9 @@ fn enter_runs(open: OpenDialog, keys: &str, cx: &mut gpui::TestAppContext) -> Ve
     cx.update(|window, cx| {
         window.activate_window();
         page.update(cx, |page, cx| {
-            // Loaded, the version is a dropdown that takes the first Enter;
-            // whether it loads in time depends on the network.
-            editor(page, cx).update(cx, |editor, _| editor.fail_versions());
+            // Once they are read the version is a dropdown, which takes the
+            // first Enter.
+            MinecraftVersions::refresh(cx).update(cx, |versions, cx| versions.fail(cx));
             open(page, window, cx)
         });
     });
@@ -683,14 +679,8 @@ const INSTALL: OpenDialog = |_, window, cx| {
 const SYNC: OpenDialog =
     |page, window, cx| page.confirm_sync_anyway(local("Pack", Some("one")), window, cx);
 const INVITE: OpenDialog = |_, window, cx| sync_panel::ask_invite("one".into(), window, cx);
-const CREATE: OpenDialog = |page, window, cx| {
-    editor(page, cx).update(cx, |editor, cx| editor.create(window, cx));
-};
-const EDIT: OpenDialog = |page, window, cx| {
-    editor(page, cx).update(cx, |editor, cx| {
-        editor.edit(local("Pack", None), window, cx)
-    });
-};
+const CREATE: OpenDialog = |_, window, cx| form::create(window, cx);
+const EDIT: OpenDialog = |_, window, cx| form::edit(local("Pack", None), window, cx);
 
 #[gpui::test]
 fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {

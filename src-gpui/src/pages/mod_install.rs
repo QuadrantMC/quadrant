@@ -36,6 +36,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
+    minecraft_versions::MinecraftVersions,
     motion::{self, Clock},
     ops::{Ended, InFlight},
     pages::{
@@ -83,7 +84,9 @@ pub struct ModInstallView {
     /// The file a link named, which the page then installs.
     file_id: Option<String>,
     packs: Entity<LocalPacks>,
-    /// What the pickers offer, once read, while the modpacks aren't yet.
+    versions: Entity<MinecraftVersions>,
+    /// What the pickers offer, once read, while the modpacks or the versions
+    /// aren't yet.
     choices: Option<Choices>,
     /// Whether the pickers are filled, or why they can't be.
     pickers: Loadable<()>,
@@ -121,6 +124,7 @@ impl ModInstallView {
         let modpack: Entity<PickVersion> = cx.new(|cx| SelectState::new(empty(), None, window, cx));
         let install_to = cx.new(|cx| LocationPicker::new(window, cx));
         let packs = LocalPacks::global(cx);
+        let versions = MinecraftVersions::refresh(cx);
         let installs = Installs::global(cx);
         let ops = InFlight::<ModOp>::global(cx);
         let subscriptions = vec![
@@ -153,6 +157,10 @@ impl ModInstallView {
                 this.offer(window, cx);
                 cx.notify();
             }),
+            cx.observe_in(&versions, window, |this, _, window, cx| {
+                this.versions_read(window, cx);
+                cx.notify();
+            }),
         ];
         let mut view = Self {
             item: what.item,
@@ -162,6 +170,7 @@ impl ModInstallView {
                 OpenedFrom::Card(_) => None,
             },
             packs,
+            versions,
             choices: None,
             pickers: Loadable::Loading,
             details: Loadable::Loading,

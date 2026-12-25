@@ -169,7 +169,7 @@ impl LocationPicker {
 }
 
 /// Lists the location names for an install page that will offer them.
-pub async fn list_for(host: &QuadrantHost, mod_type: ModType) -> Vec<ContentLocation> {
+pub fn list_for(host: &QuadrantHost, mod_type: ModType) -> Vec<ContentLocation> {
     if !is_pack(mod_type) {
         return Vec::new();
     }

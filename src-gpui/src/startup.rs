@@ -14,7 +14,9 @@ use crate::{
     autostart::Autostart,
     backend::Backend,
     color_theme::{self, Themes},
-    events, notifications,
+    events,
+    minecraft_versions::MinecraftVersions,
+    notifications,
     prefs::Prefs,
     remote_images,
     route::Route,
@@ -139,21 +141,16 @@ fn reports_usage(args: &Args) -> bool {
 }
 
 /// What the desktop app's setup starts in the background (`lib.rs`): the
-/// usage report, a refresh of the Minecraft version list, which the pages
-/// then read from the host's cache, the mods' file hash backfill and the mod
-/// cache's pruning.
-pub fn start_background_jobs(args: &Args, cx: &App) {
+/// usage report, the list of Minecraft versions, the mods' file hash backfill
+/// and the mod cache's pruning.
+pub fn start_background_jobs(args: &Args, cx: &mut App) {
+    MinecraftVersions::refresh(cx);
     let backend = Backend::global(cx);
     if reports_usage(args) {
         backend.run_logged(cx, "send the usage report", |host| async move {
             host.send_telemetry().await
         });
     }
-    backend.run_logged(cx, "update the Minecraft versions", |_| async move {
-        let versions = quadrant_core::providers::get_versions().await?;
-        log::debug!("Refreshed {} Minecraft versions", versions.len());
-        Ok(())
-    });
     backend.run_logged(cx, "record the mods' file hashes", |host| async move {
         let hashed = host.backfill_mod_hashes().await?;
         if hashed > 0 {

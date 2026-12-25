@@ -18,6 +18,7 @@ mod i18n;
 mod installs;
 mod loadable;
 mod local_packs;
+mod minecraft_versions;
 mod mod_catalog;
 mod motion;
 mod notifications;

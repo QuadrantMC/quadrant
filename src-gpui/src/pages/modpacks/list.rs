@@ -25,7 +25,7 @@ use super::{
     Pack,
     cards::{Cards, OpenMods},
     cloud::CloudList,
-    form::Editor,
+    form,
     install::Installer,
     op::Op,
     pill,
@@ -36,6 +36,7 @@ use crate::{
     i18n::{t, t_with},
     loadable::Loadable,
     local_packs::LocalPacks,
+    minecraft_versions::MinecraftVersions,
     ops::{self, InFlight, op_button},
     pages::mod_grid::HintedList,
     prefs::Prefs,
@@ -50,7 +51,6 @@ pub struct ModpackList {
     pub(super) search: Entity<InputState>,
     local: Entity<LocalPacks>,
     pub(super) cloud: Entity<CloudList>,
-    pub(super) editor: Entity<Editor>,
     pub(super) cards: Cards,
     /// The local packs, the cloud packs or the search changed since `packs`
     /// and `rows` were made: pairing the packs is too slow for every frame.
@@ -103,13 +103,12 @@ impl ModpackList {
         cx.observe(&local, |this, _, cx| this.relist(cx)).detach();
         let cloud = cx.new(CloudList::new);
         cx.observe(&cloud, |this, _, cx| this.relist(cx)).detach();
-        let editor = cx.new(Editor::new);
+        MinecraftVersions::refresh(cx);
         Self {
             search,
             local,
-            cards: Cards::new(cloud.clone(), editor.clone(), installer, cx),
+            cards: Cards::new(cloud.clone(), installer, cx),
             cloud,
-            editor,
             stale: true,
             packs: Vec::new(),
             rows: Vec::new(),
@@ -126,8 +125,7 @@ impl ModpackList {
     /// Reads the modpacks and their Prism Launcher instances again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
-        self.editor
-            .update(cx, |editor, cx| editor.read_versions(cx));
+        MinecraftVersions::refresh(cx);
         LocalPacks::changed(cx);
     }
 
@@ -135,8 +133,7 @@ impl ModpackList {
     /// page is shown again.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.cards.prism.update(cx, |prism, cx| prism.refresh(cx));
-        self.editor
-            .update(cx, |editor, cx| editor.read_versions(cx));
+        MinecraftVersions::refresh(cx);
         self.cloud.update(cx, |cloud, cx| cloud.revalidate(cx));
     }
 
@@ -248,10 +245,7 @@ impl ModpackList {
             .child(
                 widgets::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
                     .icon(Icon::new(MdIcon::Add).size_5())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.editor
-                            .update(cx, |editor, cx| editor.create(window, cx))
-                    })),
+                    .on_click(|_, window, cx| form::create(window, cx)),
             )
             .child(op_button(
                 tool("clear", MdIcon::Clear, t("clear"), cx),
