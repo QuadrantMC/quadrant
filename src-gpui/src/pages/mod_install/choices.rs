@@ -7,7 +7,7 @@ use gpui_component::select::{SearchableVec, SelectEvent};
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    models::{LocalModpack, ModType, stated_version},
+    models::{LocalModpack, ModLoader, ModType, stated_version},
 };
 use quadrant_host::QuadrantHost;
 
@@ -144,6 +144,23 @@ impl ModInstallView {
         });
     }
 
+    /// Lists the loaders of the mod's provider with `picked`, which may be one
+    /// it lacks.
+    fn offer_loaders(&self, picked: ModLoader, window: &mut Window, cx: &mut Context<Self>) {
+        let mut loaders = loader_options(self.item.source.site().as_slice());
+        if !loaders.contains(&picked) {
+            loaders.insert(0, picked);
+        }
+        self.loader.update(cx, |select, cx| {
+            let choices: Vec<_> = loaders
+                .into_iter()
+                .map(|loader| Choice::new(loader.to_string(), loader))
+                .collect();
+            select.set_items(SearchableVec::new(choices), window, cx);
+            select.set_selected_value(&picked, window, cx);
+        });
+    }
+
     /// Lists `modpacks` in their picker, which keeps the picked one while it
     /// is among them.
     fn offer_modpacks(
@@ -181,18 +198,7 @@ impl ModInstallView {
             saved,
         );
         self.offer_versions(versions, &targets.version, window, cx);
-        let mut loaders = loader_options(self.item.source.site().as_slice());
-        if !loaders.contains(&targets.loader) {
-            loaders.insert(0, targets.loader);
-        }
-        self.loader.update(cx, |select, cx| {
-            let choices: Vec<_> = loaders
-                .into_iter()
-                .map(|loader| Choice::new(loader.to_string(), loader))
-                .collect();
-            select.set_items(SearchableVec::new(choices), window, cx);
-            select.set_selected_value(&targets.loader, window, cx);
-        });
+        self.offer_loaders(targets.loader, window, cx);
         self.offer_modpacks(modpacks, window, cx);
         if let Some(name) = &targets.modpack {
             self.modpack
@@ -225,8 +231,8 @@ impl ModInstallView {
         });
     }
 
-    /// Picking a modpack adopts its version and loader, and remembers all
-    /// three.
+    /// Picking a modpack adopts its version and loader as far as it has them,
+    /// and remembers all three.
     pub(super) fn modpack_picked(
         &mut self,
         _: &Entity<PickVersion>,
@@ -240,12 +246,23 @@ impl ModInstallView {
         let Some(modpack) = self.packs.read(cx).named(name).cloned() else {
             return;
         };
-        self.version.update(cx, |select, cx| {
-            select.set_selected_value(&modpack.version, window, cx)
-        });
-        self.loader.update(cx, |select, cx| {
-            select.set_selected_value(&modpack.mod_loader, window, cx)
-        });
+        if stated_version(&modpack.version).is_some() {
+            let versions = match self.versions.read(cx).list() {
+                Loadable::Ready(versions) => versions.clone(),
+                Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => {
+                    let modpacks: Vec<_> = self.packs.read(cx).listed().cloned().collect();
+                    let picked = InstallChoices {
+                        version: self.version.read(cx).selected_value().cloned(),
+                        ..InstallChoices::default()
+                    };
+                    known_versions(&modpacks, &picked)
+                }
+            };
+            self.offer_versions(&versions, &modpack.version, window, cx);
+        }
+        if modpack.mod_loader != ModLoader::Unknown {
+            self.offer_loaders(modpack.mod_loader, window, cx);
+        }
         remember(cx, LastUsed::Pack(&modpack));
         self.progress = self.download(cx).unwrap_or_default();
         cx.notify();
@@ -255,11 +272,7 @@ impl ModInstallView {
 #[cfg(test)]
 pub(super) mod tests {
     use gpui::App;
-    use quadrant_core::{
-        install::FileChoice,
-        models::{ModLoader, ModSource},
-        modpacks::FREE_MODPACK,
-    };
+    use quadrant_core::{install::FileChoice, models::ModSource, modpacks::FREE_MODPACK};
 
     use super::*;
     use crate::{
@@ -362,6 +375,50 @@ pub(super) mod tests {
                     };
                     assert_eq!(minecraft, version);
                 }
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_picked_modpack_is_installed_for_what_it_is(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        // CurseForge doesn't have most loaders.
+        let item = result("JEI", ModSource::CurseForge, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(opened(item), window, cx)
+        });
+        let alpha = modpack("Alpha", "1.12.2", ModLoader::Fabric);
+        let made_later = [
+            modpack("Snapshot", "25w14a", ModLoader::LegacyFabric),
+            modpack("Bare", "-", ModLoader::Unknown),
+        ];
+        view.update_in(&mut cx, |view, window, cx| {
+            let found = |packs, view: &mut ModInstallView, cx: &mut Context<_>| {
+                view.packs.update(cx, |all, cx| all.found(Ok(packs), cx));
+            };
+            found(vec![alpha.clone()], view, cx);
+            offer_offline(view, window, cx);
+            found([vec![alpha], made_later.to_vec()].concat(), view, cx);
+        });
+        cx.run_until_parked();
+        for (name, version, loader) in [
+            ("Snapshot", "25w14a", ModLoader::LegacyFabric),
+            ("Alpha", "1.12.2", ModLoader::Fabric),
+            // It says neither, so what was picked stays.
+            ("Bare", "1.12.2", ModLoader::Fabric),
+        ] {
+            view.update_in(&mut cx, |view, window, cx| {
+                let (picker, name) = (view.modpack.clone(), name.to_string());
+                picker.update(cx, |picker, cx| {
+                    picker.set_selected_value(&name, window, cx);
+                });
+                view.modpack_picked(&picker, &SelectEvent::Confirm(Some(name)), window, cx);
+                let request = view.request(cx).expect("the install can be pressed");
+                let expected = FileChoice::Newest {
+                    minecraft: version.into(),
+                    loader,
+                };
+                assert_eq!(request.file, expected);
             });
         }
     }
