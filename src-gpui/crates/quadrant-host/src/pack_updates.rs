@@ -2,8 +2,9 @@
 //! notifications about it arrive.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use anyhow::anyhow;
@@ -23,6 +24,17 @@ use quadrant_core::{
 
 use crate::{config_store::ConfigStore, events::Events, keyring::Account};
 
+/// How long after an update failed it is tried again. Each failure doubles it.
+const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+const LONGEST_RETRY: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// The last update of a modpack, which failed.
+struct Failed {
+    update: Notification,
+    wait: Duration,
+    retry_at: Instant,
+}
+
 /// Keeps the synced modpacks here up to date with their cloud copies.
 pub(crate) struct PackUpdates {
     account: Arc<Account>,
@@ -31,6 +43,8 @@ pub(crate) struct PackUpdates {
     /// The versions of the notifications carried out, since the history can
     /// bring one again.
     done: Mutex<HashSet<(String, String)>>,
+    /// By modpack, as only its last update matters.
+    failed: Mutex<HashMap<String, Failed>>,
 }
 
 impl PackUpdates {
@@ -40,6 +54,7 @@ impl PackUpdates {
             config,
             events,
             done: Mutex::default(),
+            failed: Mutex::default(),
         }
     }
 
@@ -59,7 +74,7 @@ impl PackUpdates {
     }
 
     /// Updates the modpack a notification is about, if it is linked here and
-    /// `autoQuadrantSync` is on. One that fails may be carried out again.
+    /// `autoQuadrantSync` is on. One that fails is left to [`Self::retry`].
     pub(crate) async fn carry_out(&self, notification: &Notification) {
         let applied = self.update_linked_pack(notification).await;
         // The cloud copy is newer whatever became of the update here, and the
@@ -69,14 +84,57 @@ impl PackUpdates {
         match applied {
             Ok(()) => {
                 self.done().insert(notification.version());
+                self.failed().remove(modpack_key(notification));
             }
-            Err(error) => log::warn!("Failed to process a modpack sync notification: {error:#}"),
+            Err(error) => {
+                log::warn!("Failed to process a modpack sync notification: {error:#}");
+                self.remember_failure(notification);
+            }
         }
+    }
+
+    /// Carries out again the failed updates whose time has come.
+    pub(crate) async fn retry(&self, now: Instant) {
+        let due: Vec<Notification> = self
+            .failed()
+            .values()
+            .filter(|failed| failed.retry_at <= now)
+            .map(|failed| failed.update.clone())
+            .collect();
+        for update in due {
+            self.carry_out(&update).await;
+        }
+    }
+
+    /// Whether an update failed and didn't succeed since.
+    pub(crate) fn has_failed(&self) -> bool {
+        !self.failed().is_empty()
+    }
+
+    fn remember_failure(&self, update: &Notification) {
+        let mut failed = self.failed();
+        let wait = match failed.get(modpack_key(update)) {
+            Some(before) if before.update.version() == update.version() => {
+                (before.wait * 2).min(LONGEST_RETRY)
+            }
+            _ => RETRY_AFTER,
+        };
+        let failure = Failed {
+            update: update.clone(),
+            wait,
+            retry_at: Instant::now() + wait,
+        };
+        failed.insert(modpack_key(update).to_string(), failure);
     }
 
     /// Forgets what was carried out, for the next account.
     pub(crate) fn reset(&self) {
         self.done().clear();
+        self.failed().clear();
+    }
+
+    fn failed(&self) -> MutexGuard<'_, HashMap<String, Failed>> {
+        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn done(&self) -> MutexGuard<'_, HashSet<(String, String)>> {
@@ -373,6 +431,39 @@ mod tests {
             assert_eq!(pack.last_synced, SYNCED_AT * 1000);
             assert!(pack.mods.iter().any(|installed| installed.id == "mine"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_update_is_tried_again_later_and_later_until_it_succeeds() {
+        let folders = synced_folders(&[]);
+        let updates = updates(&folders);
+        let added = named_mod("added");
+        let update = update_notification("update", &pushed_elsewhere(&[added.clone()]));
+        // The pack can't be updated while its manifest can't be read.
+        let manifest = folders.pack_file("modConfigV2.json");
+        let readable = fs::read(&manifest).unwrap();
+        fs::write(&manifest, "{").unwrap();
+        updates.carry_out(&update).await;
+        assert!(updates.has_failed());
+
+        let start = Instant::now();
+        updates.retry(start).await;
+        assert_eq!(updates.failed()[CLOUD_PACK].wait, RETRY_AFTER, "too early");
+        updates.retry(start + RETRY_AFTER).await;
+        assert_eq!(updates.failed()[CLOUD_PACK].wait, RETRY_AFTER * 2);
+
+        // The file is already there under the same download, so nothing is fetched.
+        fs::write(&manifest, readable).unwrap();
+        folders.write_pack(std::slice::from_ref(&added));
+        folders.link(Some(CLOUD_PACK));
+        fs::write(folders.pack_file("added.jar"), b"jar").unwrap();
+        updates.retry(Instant::now() + RETRY_AFTER * 2).await;
+        assert!(!updates.has_failed());
+        assert_eq!(
+            folders.pack(PACK).await.last_synced,
+            (SYNCED_AT + 100) * 1000
+        );
+        assert!(updates.pending(&[update]).is_empty());
     }
 
     async fn assert_unchanged(folders: &Folders) {

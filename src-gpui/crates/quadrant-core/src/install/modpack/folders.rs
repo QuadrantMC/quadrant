@@ -1,13 +1,16 @@
-//! The folders an install makes, removed again when it doesn't finish.
+//! What an install does to folders and files, undone again when it doesn't
+//! finish.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
 
 /// A pack folder an install made, removed again unless the install finishes:
 /// left behind, it would be listed as a pack and a retry would ask to replace
 /// it.
 pub(super) struct NewPackFolder {
     path: PathBuf,
-    pub(super) placed: Vec<PathBuf>,
     pub(super) installed: bool,
 }
 
@@ -20,7 +23,6 @@ impl NewPackFolder {
         match std::fs::create_dir(path) {
             Ok(()) => Ok(Some(Self {
                 path: path.to_path_buf(),
-                placed: Vec::new(),
                 installed: false,
             })),
             Err(_) if path.is_dir() => Ok(None),
@@ -34,11 +36,69 @@ impl Drop for NewPackFolder {
         if self.installed {
             return;
         }
-        for file in &self.placed {
-            let _ = std::fs::remove_file(file);
-        }
         // Only an empty folder goes, so a file added meanwhile keeps it.
         let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
+/// The files an install puts into the pack folder and those it takes out, all
+/// put back as they were unless the install finishes: a new jar beside the old
+/// manifest would be loaded with the mods it was to replace.
+pub(super) struct FileSwap {
+    pack: PathBuf,
+    /// Where the files taken out wait, inside the pack folder so that a rename
+    /// moves them.
+    taken_out: PathBuf,
+    removed: Vec<OsString>,
+    placed: Vec<OsString>,
+    pub(super) finished: bool,
+}
+
+impl FileSwap {
+    pub(super) fn new(pack: &Path, staging: &StagingDir) -> std::io::Result<Self> {
+        let taken_out = staging.0.join("taken-out");
+        std::fs::create_dir(&taken_out)?;
+        Ok(Self {
+            pack: pack.to_path_buf(),
+            taken_out,
+            removed: Vec::new(),
+            placed: Vec::new(),
+            finished: false,
+        })
+    }
+
+    /// Takes a file out of the pack, if it is there.
+    pub(super) fn remove(&mut self, name: &OsStr) -> std::io::Result<()> {
+        let path = self.pack.join(name);
+        if std::fs::symlink_metadata(&path).is_ok_and(|found| !found.is_dir()) {
+            std::fs::rename(path, self.taken_out.join(name))?;
+            self.removed.push(name.to_os_string());
+        }
+        Ok(())
+    }
+
+    /// Moves a file into the pack, in place of one with its name.
+    pub(super) fn place(&mut self, file: &Path, name: &OsStr) -> std::io::Result<()> {
+        self.remove(name)?;
+        std::fs::rename(file, self.pack.join(name))?;
+        self.placed.push(name.to_os_string());
+        Ok(())
+    }
+}
+
+impl Drop for FileSwap {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        for name in &self.placed {
+            let _ = std::fs::remove_file(self.pack.join(name));
+        }
+        for name in &self.removed {
+            if let Err(error) = std::fs::rename(self.taken_out.join(name), self.pack.join(name)) {
+                log::warn!("Couldn't put {} back: {error}", name.display());
+            }
+        }
     }
 }
 
@@ -68,17 +128,17 @@ mod tests {
     use crate::{models::modpack_path, test_support::setup_mc_folder};
 
     #[test]
-    fn an_unfinished_new_pack_folder_removes_what_it_placed_and_nothing_else() {
+    fn an_unfinished_new_pack_folder_stays_only_for_files_of_others() {
         let (_dir, mc_folder) = setup_mc_folder();
         let folder = modpack_path(&mc_folder, "alpha");
-        let mut new_folder = NewPackFolder::create(&folder).unwrap().unwrap();
+        let new_folder = NewPackFolder::create(&folder).unwrap().unwrap();
         assert!(NewPackFolder::create(&folder).unwrap().is_none());
-        std::fs::write(folder.join("placed.jar"), "jar").unwrap();
-        new_folder.placed.push(folder.join("placed.jar"));
         std::fs::write(folder.join("notes.txt"), "user file").unwrap();
         drop(new_folder);
-
-        assert!(!folder.join("placed.jar").exists());
         assert!(folder.join("notes.txt").exists());
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        drop(NewPackFolder::create(&folder).unwrap().unwrap());
+        assert!(!folder.exists());
     }
 }

@@ -4,6 +4,7 @@
 use std::{
     convert::Infallible,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use anyhow::anyhow;
@@ -25,6 +26,9 @@ mod socket;
 
 use inbox::{AnotherAccount, Inbox, by_age};
 use socket::{Backoff, Connection, Socket};
+
+/// How often to look for modpack updates to try again.
+const RETRY_CHECK: Duration = Duration::from_secs(60);
 
 /// How far the history was fetched, so that the next session gets only what came
 /// since.
@@ -94,6 +98,7 @@ impl Notifications {
                 "Notification catch-up failed after socket cycle",
                 self.catch_up().await,
             )?;
+            self.updates.retry(Instant::now()).await;
             tokio::time::sleep(backoff.next_delay(uptime)).await;
         }
     }
@@ -148,7 +153,11 @@ impl Notifications {
         history.sort_by(by_age);
         self.inbox().cursor = Some(next.clone());
         self.take_in(history).await?;
-        // Only now, so that the next start brings again what a quit cuts off.
+        // Only now, so that the next start brings again what a quit cuts off or
+        // what failed.
+        if self.updates.has_failed() {
+            return Ok(());
+        }
         self.save_cursor(next)
     }
 
@@ -166,8 +175,18 @@ impl Notifications {
 
     /// Takes in what the socket brings until it fails.
     async fn listen(&self, socket: &mut Socket) -> Result<()> {
+        let mut retry = tokio::time::interval(RETRY_CHECK);
+        let mut next = Box::pin(socket.next());
         loop {
-            self.take_in_frame(&socket.next().await?).await?;
+            tokio::select! {
+                frame = &mut next => {
+                    let frame = frame?;
+                    drop(next);
+                    self.take_in_frame(&frame).await?;
+                    next = Box::pin(socket.next());
+                }
+                _ = retry.tick() => self.updates.retry(Instant::now()).await,
+            }
         }
     }
 
@@ -286,7 +305,6 @@ mod tests {
     use futures::SinkExt as _;
     use quadrant_core::{account::quadrant_sync::SyncedModpack, models::ModLoader, settings};
     use serde_json::json;
-    use std::time::Duration;
     use tokio::{net::TcpListener, sync::broadcast};
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
@@ -600,6 +618,11 @@ mod tests {
             notifications.catch_up().await.unwrap();
 
             assert!(lists_the_cloud_pack_again(&mut events));
+            let cursor = notifications.saved_cursor().unwrap();
+            assert_eq!(
+                cursor.notification_id, None,
+                "the next start tries it again"
+            );
             let pack = fixture.folders.pack(PACK).await;
             assert_eq!(pack.last_synced, SYNCED_AT * 1000);
         }

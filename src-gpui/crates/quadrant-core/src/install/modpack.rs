@@ -24,7 +24,7 @@ use std::{
 
 mod folders;
 
-use folders::{NewPackFolder, StagingDir};
+use folders::{FileSwap, NewPackFolder, StagingDir};
 
 /// What installing a pack replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,23 +259,15 @@ async fn install_files(
         .flat_map(|old| &old.mods)
         .filter_map(|old_mod| crate::download::download_file_name(&old_mod.download_url))
         .filter(|old_name| !expected_lowercase.contains(&old_name.to_lowercase()))
-        .map(|old_name| modpack_folder.join(old_name))
         .collect();
 
-    for entry in std::fs::read_dir(&staging.0)? {
-        let entry = entry?;
-        let placed = modpack_folder.join(entry.file_name());
-        std::fs::rename(entry.path(), &placed)?;
-        if let Some(folder) = &mut new_folder {
-            folder.placed.push(placed);
-        }
+    let downloads = std::fs::read_dir(&staging.0)?.collect::<std::io::Result<Vec<_>>>()?;
+    let mut files = FileSwap::new(&modpack_folder, &staging)?;
+    for download in downloads {
+        files.place(&download.path(), &download.file_name())?;
     }
-    drop(staging);
-
-    for old_path in obsolete_files {
-        if old_path.is_file() {
-            std::fs::remove_file(old_path)?;
-        }
+    for old_name in obsolete_files {
+        files.remove(old_name.as_ref())?;
     }
 
     // The link goes just before the manifest it belongs to, and stays with one
@@ -289,9 +281,12 @@ async fn install_files(
         }
         return Err(error);
     }
+    files.finished = true;
     if let Some(folder) = &mut new_folder {
         folder.installed = true;
     }
+    drop(files);
+    drop(staging);
 
     event_sink.publish(HostEvent::ModpackDownloadProgress {
         modpack: pack.name().to_string(),
@@ -1038,23 +1033,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_install_that_cant_place_its_files_leaves_the_cloud_link() {
+    async fn an_install_that_cant_place_its_files_leaves_the_pack_as_it_was() {
         let server = MockServer::start();
-        server.mock(|when, then| {
-            when.method(GET).path("/new.jar");
-            then.status(200).body("new");
-        });
+        for path in ["/a.jar", "/new.jar", "/z.jar"] {
+            server.mock(|when, then| {
+                when.method(GET).path(path);
+                then.status(200).body("new");
+            });
+        }
         let (_dir, mc_folder) = setup_mc_folder();
-        seed_pack(&mc_folder, Vec::new(), &[]);
+        let old = ["a", "old", "z"].map(|id| {
+            let url = format!("https://example.invalid/{id}.jar");
+            online_mod(id, url)
+        });
+        let old_files = ["a.jar", "old.jar", "z.jar"].map(|name| (name, "old"));
+        seed_pack(&mc_folder, old.to_vec(), &old_files);
         set_modpack_sync_date(&mc_folder, 42, "alpha", Some("cloud-1")).unwrap();
         // Like a jar the game holds open, a folder can't be replaced.
         let in_the_way = modpack_path(&mc_folder, "alpha").join("new.jar");
         std::fs::create_dir(in_the_way).unwrap();
 
-        let new = online_mod("new", server.url("/new.jar"));
+        let new = ["a", "new", "z"].map(|id| online_mod(id, server.url(format!("/{id}.jar"))));
         install_modpack(
             &mc_folder,
-            incoming(vec![new]),
+            incoming(new.to_vec()),
             &MemorySettings::default(),
             &CollectingEvents::default(),
         )
@@ -1063,6 +1065,13 @@ mod tests {
 
         let pack = get_modpack(&mc_folder, "alpha").await.unwrap().unwrap();
         assert_eq!(pack.modpack_id.as_deref(), Some("cloud-1"));
+        assert_eq!(pack.mods.len(), 3);
+        let folder = modpack_path(&mc_folder, "alpha");
+        for (name, contents) in old_files {
+            let kept = std::fs::read_to_string(folder.join(name)).unwrap();
+            assert_eq!(kept, contents, "{name}");
+        }
+        assert!(!has_staging_folder(&folder));
     }
 
     #[tokio::test]
