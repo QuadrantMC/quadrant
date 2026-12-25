@@ -49,7 +49,23 @@
 
   <releases>
 
-    <release date="2026-12-23" version="27.1.0-preview.9" type="development">
+    <release date="2026-12-25" version="27.1.0">
+      <description>
+        <p>Quadrant is now a native app: it no longer runs in a web view, and it keeps your settings, modpacks and account</p>
+        <p>You can search across the mods inside local, shared and synced modpacks</p>
+        <p>Accounts with upload access can upload mod files that Modrinth and CurseForge don't know, so shared and synced modpacks can include them</p>
+        <p>Changes to a synced modpack reach Quadrant Sync however they are made, and changes that weren't synced are never overwritten without asking</p>
+        <p>A modpack install that fails puts the previous files back, and failed downloads and automatic updates are tried again</p>
+        <p>A cloud modpack whose mod list can't be read no longer empties the one on this computer</p>
+        <p>Mod installs keep running and show their progress when you leave the page</p>
+        <p>Prism Launcher support has its own setting, which is on by default</p>
+        <p>The quadrantmc command can list, add and delete uploaded mods, and its invoke command is gone</p>
+        <p>Shared modpacks can be reported, and the terms of service and privacy policy can be opened from Settings</p>
+        <p>On Linux, a launcher pinned to the old menu entry has to be pinned again</p>
+      </description>
+    </release>
+
+    <release date="2026-12-23" version="27.1.0~preview.9" type="development">
       <description>
         <p>Changes to a synced modpack reach Quadrant Sync however they are made, and a modpack that was never synced is never uploaded on its own</p>
         <p>A cloud modpack whose mod list can't be read no longer empties the one on this computer</p>
@@ -61,7 +77,7 @@
       </description>
     </release>
 
-    <release date="2026-12-22" version="27.1.0-preview.8" type="development">
+    <release date="2026-12-22" version="27.1.0~preview.8" type="development">
       <description>
         <p>Quadrant is now a native app: it no longer runs in a web view, and it keeps your settings, modpacks and account</p>
         <p>Quadrant-Native's GPUI Preview and GPUI Experimental channels are gone, and their users move to Preview</p>
@@ -69,7 +85,7 @@
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.7" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.7" type="development">
       <description>
         <p>Adult content is no longer allowed in uploaded mods, and its tag and setting are gone</p>
         <p>Files that are already published on Modrinth or CurseForge can no longer be uploaded</p>
@@ -80,14 +96,14 @@
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.6" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.6" type="development">
       <description>
         <p>The adult content tag of an uploaded mod can be changed after the upload, and the majority decides when several users uploaded the same file</p>
         <p>Checks for updates every five minutes while the app runs</p>
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.5" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.5" type="development">
       <description>
         <p>Mod files can be tagged as adult content when they are uploaded, and only signed-in users can download tagged files</p>
         <p>Adds a "Show adult content" setting, which is off by default</p>
@@ -95,26 +111,26 @@
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.4" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.4" type="development">
       <description>
         <p>Uploaded mods have their own page, opened from Account, where each file can be downloaded, linked to or deleted</p>
         <p>Fixes live notifications, which stopped working because the connection crashed before it opened</p>
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.3" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.3" type="development">
       <description>
         <p>Accounts with upload access can now upload mod files that Modrinth and CurseForge don't know to Quadrant, so shared and synced modpacks can include them</p>
       </description>
     </release>
 
-    <release date="2026-12-19" version="27.1.0-preview.2" type="development">
+    <release date="2026-12-19" version="27.1.0~preview.2" type="development">
       <description>
         <p>Identify unknown mods is now only offered for modpacks that hold mod files Quadrant doesn't know</p>
       </description>
     </release>
 
-    <release date="2026-12-18" version="27.1.0-preview.1" type="development">
+    <release date="2026-12-18" version="27.1.0~preview.1" type="development">
       <description>
         <p>You can now search across mods inside local, shared, and synced modpacks</p>
       </description>

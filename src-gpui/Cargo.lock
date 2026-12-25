@@ -6034,7 +6034,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant"
-version = "27.1.0-preview.9"
+version = "27.1.0-stable"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -6070,7 +6070,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-cli"
-version = "27.1.0-preview.9"
+version = "27.1.0-stable"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6090,7 +6090,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.0-preview.9"
+version = "27.1.0-stable"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6123,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.0-preview.9"
+version = "27.1.0-stable"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
