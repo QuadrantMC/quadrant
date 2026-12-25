@@ -1,5 +1,5 @@
-//! What the desktop app's notifications (`Notifications.tsx`) list of the
-//! signed-in account and the Quadrant blog. [`panel`] shows it.
+//! What the app's notifications list of the signed-in account and the
+//! Quadrant blog. [`panel`] shows it.
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{

@@ -1,8 +1,7 @@
-//! The Search page, after `SearchPage` in the desktop app: a query, the
-//! filters sidebar, and a paged grid of results from every enabled provider.
-//! This is what holds its parts together: the sidebar (`filters.rs`), the
-//! results (`results.rs`) and the install pages open over both
-//! (`install_stack.rs`).
+//! The Search page: a query, the filters sidebar, and a paged grid of results
+//! from every enabled provider. This is what holds its parts together: the
+//! sidebar (`filters.rs`), the results (`results.rs`) and the install pages
+//! open over both (`install_stack.rs`).
 
 mod controls;
 mod filters;
@@ -65,8 +64,8 @@ impl SearchPage {
         if !self.filters.read(cx).booted() {
             return;
         }
-        // The desktop app mounts the page, and its cards, again. Under an
-        // install page they wait: coming back from it plays nothing.
+        // The cards enter again each time the page is shown. Under an install
+        // page they wait: coming back from it plays nothing.
         if self.install_pages.read(cx).is_empty() {
             self.results
                 .update(cx, |results, _| results.replay_entrance());
@@ -99,9 +98,9 @@ impl SearchPage {
             .update(cx, |pages, cx| pages.open(what, window, cx));
     }
 
-    /// Opens the install page of the mod a link names, as the desktop app's
-    /// deep links do: entering as a page switch does, with no card to grow
-    /// out of. A link to a file installs that file.
+    /// Opens the install page of the mod a link names. It enters as a page
+    /// switch does, with no card to grow out of. A link to a file installs
+    /// that file.
     pub fn open_link(&mut self, link: ModLink, window: &mut Window, cx: &mut Context<Self>) {
         let (source, id) = (link.source.clone(), link.id.clone());
         let task =
@@ -139,8 +138,7 @@ impl SearchPage {
         }
     }
 
-    /// The open install page's mod, which the title bar names as the desktop
-    /// app does.
+    /// The open install page's mod, which the title bar names.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         self.install_pages.read(cx).title(cx)
     }

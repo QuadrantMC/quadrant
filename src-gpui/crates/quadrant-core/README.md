@@ -11,7 +11,7 @@ It contains the backend logic, whatever the frontend:
 - RSS/news fetching
 - telemetry payload construction and submission
 
-It does not create windows, show dialogs, register deep links, manage trays, or talk to a webview directly. Those concerns stay in the host application.
+It does not create windows, show dialogs, register deep links or manage trays. Those concerns stay in the host application.
 
 ## Documentation Map
 
@@ -58,7 +58,7 @@ The host application is responsible for:
 - deciding how to schedule background work
 - providing shell integrations such as dialogs, notifications, and clipboard if needed
 
-The existing Tauri app does this through `src-tauri/src/tauri_adapter.rs`.
+`quadrant-host` does this for the app and the CLI.
 
 ## Key Traits
 

@@ -134,7 +134,7 @@ mod tests {
         assert_ne!(prism.instances_dir().unwrap(), chosen);
     }
 
-    /// Older configs can still hold the JSON null the frontend used to write to
+    /// Older configs can still hold the JSON null the Tauri app used to write to
     /// clear a key, and that has to read as no override rather than as a path.
     #[test]
     fn a_stored_null_prism_folder_is_treated_as_no_override() {

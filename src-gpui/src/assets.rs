@@ -5,8 +5,8 @@ use gpui_component::IconNamed;
 
 macro_rules! md_icons {
     ($($(#[$meta:meta])* $name:ident => $file:literal,)*) => {
-        /// The Material Design icons the desktop app draws (react-icons/md),
-        /// extracted into `assets/icons` by `scripts/extract-icons.mjs`.
+        /// The Material Design icons the app draws (react-icons/md), extracted
+        /// into `assets/icons` by `scripts/extract-icons.mjs`.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum MdIcon {
             $($(#[$meta])* $name,)*
@@ -85,13 +85,12 @@ md_icons! {
     InstallDesktop => "install-desktop",
 }
 
-/// The top quarter of `CircularProgress.tsx`'s `border-8` ring, the
-/// slate-700 `border-t` of a 150.4px circle, cut along the diagonals as a
-/// browser joins the borders.
+/// The top quarter of `circular_progress`'s 8px ring: the slate-700 top of a
+/// 150.4px circle, cut along the diagonals.
 pub const PROGRESS_ARC: &str = "shapes/progress-arc.svg";
 
-/// The emerald-400 `border-t` of the 1.5rem, `border-2` spinner beside
-/// `SharedModpackView`'s "Loading mods…", cut the same way.
+/// The emerald-400 top of the 1.5rem, 2px wide ring of `spinner`, as beside
+/// "Loading mods…", cut the same way.
 pub const SPINNER_ARC: &str = "shapes/spinner-arc.svg";
 
 const SHAPE_FILES: &[(&str, &[u8])] = &[

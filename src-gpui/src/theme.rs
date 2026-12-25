@@ -1,12 +1,11 @@
-//! Every visual token the app uses, after the desktop app's Tailwind palette
-//! (`quadrant/.design-sync/conventions.md`). Views name a role from here and
-//! never a raw color.
+//! Every visual token the app uses, with colors from Tailwind's palette. Views
+//! name a role from here and never a raw color.
 //!
-//! The root font size is the desktop app's 16.8px, and gpui-component's `Root`
-//! makes it the window's rem size, so gpui's Tailwind-named helpers (`h_10`,
-//! `px_4`, `text_2xl`, ...) measure the same as the Tailwind classes they mirror.
-//! A length the desktop app gives in rem is `rems(..)`, or [`rem`] when computed,
-//! so it follows the UI scale; `px` stays for its `[..px]` classes.
+//! The root font size is 16.8px, and gpui-component's `Root` makes it the
+//! window's rem size, so gpui's Tailwind-named helpers (`h_10`, `px_4`,
+//! `text_2xl`, ...) measure the same as the Tailwind classes they are named
+//! after. A length in `rems(..)`, or [`rem`] when computed, follows the UI
+//! scale; one in `px` stays the same at every scale.
 
 use std::{
     borrow::Cow,
@@ -37,9 +36,9 @@ pub fn ui_scale_factor() -> f32 {
     UI_SCALE.load(Ordering::Relaxed) as f32 / 100.
 }
 
-/// Scales the whole UI, as the desktop app's `applyUiScale` sets the root
-/// font size every rem derives from. gpui-component's `Root` makes the
-/// theme's font size the window's rem size.
+/// Scales the whole UI through the root font size, which every rem derives
+/// from. gpui-component's `Root` makes the theme's font size the window's rem
+/// size.
 pub fn set_ui_scale(percent: u32, cx: &mut App) {
     UI_SCALE.store(percent, Ordering::Relaxed);
     let rem = rem();
@@ -51,8 +50,8 @@ pub fn set_ui_scale(percent: u32, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// One color per role the views name. [`QUADRANT`] is the desktop app's
-/// Tailwind slate palette; a color theme swaps the whole set at once.
+/// One color per role the views name. [`QUADRANT`] is built on Tailwind's
+/// slate palette; a color theme swaps the whole set at once.
 macro_rules! palette {
     ($($(#[doc = $doc:literal])* $field:ident: $value:expr,)*) => {
         #[derive(Clone, Copy, PartialEq, Debug)]
@@ -79,7 +78,7 @@ macro_rules! palette {
             }
         }
 
-        /// The default theme, the desktop app's look.
+        /// The default theme.
         pub const QUADRANT: Palette = Palette {
             $($field: $value,)*
         };
@@ -103,12 +102,12 @@ const fn hexa(value: u32) -> Rgba {
 }
 
 palette! {
-    /// slate-900: the window background, and `CircularProgress.tsx`'s ring.
+    /// slate-900: the window background, and the large spinner's ring.
     page: hex(0x0f172a),
     /// slate-800: containers, neutral buttons, rail buttons.
     surface: hex(0x1e293b),
-    /// slate-700: inputs, badges, title pill, round buttons, rules, and
-    /// `CircularProgress.tsx`'s turning top.
+    /// slate-700: inputs, badges, title pill, round buttons, rules, and the
+    /// large spinner's turning top.
     control: hex(0x334155),
     /// slate-600: hovered controls.
     control_hover: hex(0x475569),
@@ -229,7 +228,7 @@ pub fn set_palette(palette: Palette, mode: ThemeMode, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Tailwind's `rounded-4xl`, the desktop app's card radius.
+/// Tailwind's `rounded-4xl`: a card's corners.
 pub fn radius_card() -> gpui::Rems {
     rems(2.)
 }
@@ -306,7 +305,7 @@ fn apply_component_theme(cx: &mut App) {
     });
 }
 
-/// The desktop app's button colorways.
+/// The button colorways.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
     /// blue-600: share, update.

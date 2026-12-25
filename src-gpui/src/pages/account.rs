@@ -1,5 +1,4 @@
-//! The Account page: Quadrant ID sign-in and the signed-in account, after
-//! `AccountPage` in the desktop app.
+//! The Account page: Quadrant ID sign-in and the signed-in account.
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -444,8 +443,8 @@ impl AccountPage {
             Loadable::Idle | Loadable::Loading => None,
             Loadable::Ready(Some(info)) => Some(Ok(info.clone())),
             Loadable::Ready(None) => Some(Err(None)),
-            // An account that couldn't be read offers a fresh sign-in, as the
-            // desktop app does, and says what went wrong.
+            // An account that couldn't be read offers a fresh sign-in and says
+            // what went wrong.
             Loadable::Failed(error) => Some(Err(Some(error.clone()))),
         };
         let body = match body {

@@ -1,12 +1,11 @@
-//! Reporting another user's content by email, after the desktop app's
-//! `reportContent.ts`.
+//! Reporting another user's content by email.
 
 use quadrant_core::models::{InstalledModpack, ModSource};
 use url::form_urlencoded;
 
 pub const REPORT_EMAIL: &str = "report@usequadrant.dev";
 
-/// Windows cuts off or refuses a longer link. The desktop app uses the same limit.
+/// Windows cuts off or refuses a longer link.
 const MAX_LINK_LENGTH: usize = 1800;
 
 /// Where the pack was opened from, so it can be found on the server.

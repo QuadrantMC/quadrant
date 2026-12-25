@@ -6,8 +6,8 @@ use super::OpenedFrom;
 use crate::motion::{self, Clock, HeroFrame};
 
 /// A page opened from a card grows out of it and shrinks back into it as it
-/// closes, as `ModInstallPage`'s `expanded` page does. Any other enters as a
-/// page switch does, `initial {y: 24, opacity: 0}`, and leaves at once.
+/// closes. Any other enters as a page switch does, from 24px below its place
+/// and transparent, and leaves at once.
 pub struct Transition {
     card: Option<Bounds<Pixels>>,
     closing: bool,

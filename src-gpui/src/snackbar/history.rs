@@ -1,9 +1,8 @@
-//! The snackbars shown lately, for the notifications panel to list
-//! (`snackbar.ts`).
+//! The snackbars shown lately, for the notifications panel to list.
 
 use super::{Message, SnackbarKind};
 
-/// How many snackbars the panel remembers (`SNACKBAR_HISTORY_LIMIT`).
+/// How many snackbars the panel remembers.
 const HISTORY_LIMIT: usize = 5;
 
 /// A snackbar the panel lists, and how many times it came up in a row of
@@ -18,7 +17,7 @@ pub struct HistoryEntry {
 
 /// Every snackbar shown, oldest first: a repeat of the same message and
 /// kind counts up and moves to the end, and only the newest
-/// [`HISTORY_LIMIT`] are kept (`appendSnackbarHistory`).
+/// [`HISTORY_LIMIT`] are kept.
 #[derive(Debug, Default)]
 pub struct History {
     entries: Vec<HistoryEntry>,

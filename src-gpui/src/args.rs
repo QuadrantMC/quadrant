@@ -14,12 +14,10 @@ use crate::harness::perf;
 pub struct Args {
     pub data_dir: Option<PathBuf>,
     pub mc_folder: Option<PathBuf>,
-    /// `--api-url`, as the desktop app takes it: another Quadrant API, such
-    /// as a local one.
+    /// `--api-url`: another Quadrant API, such as a local one.
     pub api_url: Option<String>,
     pub mode: Mode,
-    /// `--noupdater`, as the desktop app takes it: the package manager
-    /// (AUR, Flatpak) owns updates.
+    /// `--noupdater`: the package manager (AUR, Flatpak) owns updates.
     pub no_updater: bool,
     /// `--debug` or `--log`: a console on Windows, and verbose logs.
     pub debug: bool,
@@ -30,8 +28,7 @@ pub struct Args {
     /// that need a real window (the update end-to-end test drives it through
     /// UI Automation) but must not take over the user's keyboard.
     pub background: bool,
-    /// Links to open, as the desktop app takes them: every argument that
-    /// isn't a flag.
+    /// Links to open: every argument that isn't a flag.
     pub urls: Vec<String>,
 }
 
@@ -140,7 +137,7 @@ impl Args {
             bail!("--perf needs --data-dir and --mc-folder, pointing at a sandbox");
         }
         // Screenshot mode turns Prism Launcher support on and registers a mod in
-        // a pack, which on the desktop app's folders would change the user's
+        // a pack, which on the default folders would change the user's
         // settings (and their sync) and a real pack.
         if matches!(parsed.mode, Mode::Screenshot(_))
             && (parsed.data_dir.is_none() || parsed.mc_folder.is_none())
@@ -149,10 +146,10 @@ impl Args {
         }
         // The host saves the Minecraft folder as the data folder's `mcFolder`
         // setting, so without a data folder of its own it would rewrite the
-        // desktop app's.
+        // user's real one.
         if parsed.mc_folder.is_some() && parsed.data_dir.is_none() {
             bail!(
-                "--mc-folder (or QUADRANT_GPUI_MC_FOLDER) needs --data-dir (or QUADRANT_GPUI_DATA_DIR) too, or it would change the desktop app's Minecraft folder setting"
+                "--mc-folder (or QUADRANT_GPUI_MC_FOLDER) needs --data-dir (or QUADRANT_GPUI_DATA_DIR) too, or it would change your own Quadrant's Minecraft folder setting"
             );
         }
         Ok(parsed)

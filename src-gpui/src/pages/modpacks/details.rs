@@ -1,6 +1,5 @@
-//! A Quadrant Share or Sync pack's mods, after the desktop app's
-//! `SharedModpackView`: a header with its download, then the mods'
-//! [`ModCards`], Online mods included. The header warns about the files
+//! A Quadrant Share or Sync pack's mods: a header with its download, then the
+//! mods' [`ModCards`], Online mods included. The header warns about the files
 //! Quadrant can't verify and the mods that download from links.
 
 use std::{collections::HashSet, rc::Rc};
@@ -203,7 +202,7 @@ fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
 }
 
 /// "Loading mods… 3 / 12" under the header while providers are still being
-/// asked, as `SharedModpackView` shows it.
+/// asked.
 fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
     h_flex()
         .debug_selector(|| "loading-mods".into())

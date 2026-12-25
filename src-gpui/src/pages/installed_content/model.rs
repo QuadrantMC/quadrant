@@ -407,8 +407,7 @@ pub enum Control {
 pub struct Labels {
     /// The text on it. A button without is a round icon.
     pub text: Option<SharedString>,
-    /// Its tooltip and screen-reader name, as the desktop app's `title` and
-    /// `aria-label`.
+    /// Its tooltip and screen-reader name.
     pub title: SharedString,
 }
 
@@ -499,8 +498,8 @@ pub fn section_title(mod_type: ModType) -> SharedString {
     }
 }
 
-/// "371.7kB": the size in the largest binary unit it reaches, as the desktop
-/// app's narrow `Intl.NumberFormat` units print it.
+/// "371.7kB": the size in the largest binary unit it reaches, with at most one
+/// decimal.
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [(&str, u64); 4] = [("B", 1), ("kB", 1 << 10), ("MB", 1 << 20), ("GB", 1 << 30)];
     let (unit, size) = UNITS
@@ -543,8 +542,7 @@ pub fn describe_file(file: &ContentFile) -> String {
     line
 }
 
-/// "09/19/26, 14:46": a unix time in milliseconds as local time, as the
-/// desktop app's short `Intl.DateTimeFormat` prints it.
+/// "09/19/26, 14:46": a unix time in milliseconds as local time.
 pub fn format_date(millis: i64) -> Option<String> {
     let date = Local.timestamp_millis_opt(millis).single()?;
     Some(date.format("%m/%d/%y, %H:%M").to_string())

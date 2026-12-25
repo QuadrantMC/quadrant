@@ -1,7 +1,7 @@
-//! `Apply.tsx`'s watch: the Minecraft folder itself (the `mods` link flips
-//! on apply) and the `modpacks` tree, where installs and sync dates land
-//! several levels deep. Changes are gathered for 50ms, as Tauri's watch
-//! debounces them, before anyone hears of them.
+//! What is watched for changes to the modpacks: the Minecraft folder itself
+//! (the `mods` link flips on apply) and the `modpacks` tree, where installs
+//! and sync dates land several levels deep. Changes are gathered for 50ms
+//! before anyone hears of them.
 
 use std::{path::Path, time::Duration};
 
@@ -14,7 +14,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::backend::Backend;
 
-/// Tauri's `delayMs: 50`.
+/// How long changes are gathered before they are reported.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(50);
 
 /// How often the modpacks are read again when the folder can't be watched

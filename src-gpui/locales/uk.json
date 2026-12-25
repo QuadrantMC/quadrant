@@ -31,7 +31,6 @@
   "features": "Особливості",
   "performanceImpact": "Вплив на продуктивність",
   "openSourceOnly": "Лише відкритий код",
-  "matchCurrentModpack": "Відповідати поточному модпаку",
   "installInto": "Встановити в",
   "noTargetModpack": "Без модпака (лише пошук)",
   "currentModpack": "Поточний модпак",
@@ -63,7 +62,6 @@
   "brokenColorTheme": "Не вдалося завантажити {{file}}: {{error}}",
   "settings": "Налаштування",
   "someSettingsRequireReload": "Для зміни деяких налаштувань буде потрібний перезапуск застосунку!",
-  "web": "Встановити моди з інтернету",
   "choosePreferredAPI": "Оберіть ваш завантажник модів.",
   "chooseVersion": "Оберіть версію гри.",
   "chooseModpack": "Виберіть модпак.",
@@ -121,7 +119,6 @@
   "signout": "Вийти із облікового запису",
   "edit": "Редагувати",
   "register": "Створити новий обліковий запис",
-  "modpackSynced": "Модпаки синхронізовані з Quadrant Sync: ",
   "cloudSyncDate": "Версія на Quadrant Sync: {{date}}",
   "localSyncDate": "Локальна версія: {{date}}",
   "badgeLocal": "Локальний",
@@ -140,7 +137,6 @@
   "autoQuadrantSync": "Автоматично синхронізувати модпаки за допомогою Quadrant Sync",
   "showModpackUpdateNotifications": "Показувати сповіщення про оновлення модпаків",
   "message": "Повідомлення",
-  "migrate": "Оновити дані",
   "details": "Деталі",
   "owners": "Власники",
   "owner": "{{username}} (власник)",
@@ -308,7 +304,6 @@
   "uploadAllProgress": "Вивантаження {{current}} з {{total}}",
   "uploadAllDone": "Файлів додано до модпака: {{amount}}",
   "uploadFile": "Вивантажити",
-  "uploadWorking": "Виконується",
   "uploadAdded": "{{name}} додано до модпака.",
   "uploadNoUnknownMods": "Усі файли цього модпака розпізнано.",
   "uploadProviderCheckFailed": "Quadrant не зміг перевірити, чи є ці файли на Modrinth або CurseForge. Він перевірить ще раз, коли ви вивантажуватимете файл.",
@@ -345,7 +340,5 @@
   "modpackLoaderRequired": "Виберіть завантажувач модів для модпака.",
   "modDeleted": "Мод видалено",
   "modIdentified": "Мод розпізнано",
-  "errorBoundaryTitle": "Щось пішло не так",
-  "errorBoundaryText": "Quadrant зіткнувся з несподіваною помилкою. Зазвичай допомагає перезавантаження.",
-  "errorBoundaryReload": "Перезавантажити"
+  "errorBoundaryTitle": "Щось пішло не так"
 }

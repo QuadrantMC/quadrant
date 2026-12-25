@@ -1,7 +1,7 @@
-//! Uploading a pack's unknown jars to Quadrant, after the desktop app's
-//! `UnknownModUploads`, so sharing or syncing the pack carries them. Only
-//! accounts that may upload see it. The host decides what an upload does
-//! (`upload_unknown_mod`'s outcome); this module shows it.
+//! Uploading a pack's unknown jars to Quadrant, so sharing or syncing the
+//! pack carries them. Only accounts that may upload see it. The host decides
+//! what an upload does (`upload_unknown_mod`'s outcome); this module shows
+//! it.
 
 use std::collections::HashMap;
 

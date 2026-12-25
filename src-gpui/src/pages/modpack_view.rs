@@ -1,8 +1,7 @@
-//! One local modpack's mods, after the desktop app's `ModpackView`: the
-//! Current modpack page shows the applied pack in it, and a pack's Details
-//! on the Apply page opens it. A header with the pack's summary, the update
-//! check, the identification and the upload of unknown files, then the mods'
-//! [`ModCards`].
+//! One local modpack's mods: the Current modpack page shows the applied pack
+//! in it, and a pack's Details on the Apply page opens it. A header with the
+//! pack's summary, the update check, the identification and the upload of
+//! unknown files, then the mods' [`ModCards`].
 
 use std::{cmp::Reverse, sync::Arc};
 
@@ -334,8 +333,8 @@ impl ModpackView {
         self.enter(Mode::Uploads(panel), cx);
     }
 
-    /// Goes back to the list from the upload panel and closes it, as the
-    /// desktop app unmounts it. A batch stops after its file in flight.
+    /// Goes back to the list from the upload panel and closes it. A batch
+    /// stops after its file in flight.
     pub fn close_uploads(&mut self, cx: &mut Context<Self>) {
         if let Mode::Uploads(panel) = &self.mode {
             panel.update(cx, |panel, cx| panel.close(cx));

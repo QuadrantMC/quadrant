@@ -1,9 +1,8 @@
 //! What Modrinth and CurseForge say about installed mods (title, icon,
-//! downloads, description), after the desktop app's per-mod `getMod` calls
-//! in `ModpackView` and `SharedModpackView`. One app-wide cache: each mod is
-//! asked about once per run, however many views show it, and a view shows
-//! the manifest's own record until the answer arrives. A provider that
-//! couldn't be reached is asked again, not remembered as not knowing the mod.
+//! downloads, description). One app-wide cache: each mod is asked about once
+//! per run, however many views show it, and a view shows the manifest's own
+//! record until the answer arrives. A provider that couldn't be reached is
+//! asked again, not remembered as not knowing the mod.
 
 use std::{
     collections::{HashMap, VecDeque},

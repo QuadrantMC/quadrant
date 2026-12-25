@@ -70,8 +70,9 @@ pub(super) struct Socket {
 
 impl Socket {
     async fn open(request: Request) -> Result<Self> {
-        // The updater plugin builds rustls with a second crypto provider, and the socket
-        // panics on two unless one is the default. An error means one already is.
+        // The socket panics when rustls is built with two crypto providers, as a
+        // frontend's dependencies can cause, unless one is the default. An error
+        // means one already is.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (stream, _) = timeout(CONNECT_TIMEOUT, connect_async(request))
             .await

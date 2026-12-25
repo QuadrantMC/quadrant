@@ -1,10 +1,10 @@
-//! Progress on the app's taskbar button, as `App.tsx` sets it through Tauri's
-//! `setProgressBar` for an update download, an export and a modpack download.
+//! Progress on the app's taskbar button, for an update download, an export
+//! and a modpack download.
 //!
 //! Windows draws it on the taskbar button (`ITaskbarList3`); Linux sends the
 //! Unity `LauncherEntry` signal that the GNOME dash-to-dock, KDE's task
 //! manager and Unity read; macOS draws a bar over the app's icon in the dock
-//! tile, which has none of its own, as Tauri does.
+//! tile, which has none of its own.
 
 use gpui::{App, Global, WindowHandle};
 use gpui_component::Root;
@@ -19,9 +19,9 @@ pub enum Job {
     ModpackDownload,
 }
 
-/// The jobs under way and their percentages, the most recently moved last.
-/// The bar shows the last one, as the desktop app's last `setProgressBar`
-/// wins; a finished job hands the bar back to the one before it.
+/// The jobs under way and their percentages, the most recently moved last. The
+/// bar shows the last one; a finished job hands the bar back to the one before
+/// it.
 #[derive(Debug, Default)]
 struct Jobs(Vec<(Job, u8)>);
 

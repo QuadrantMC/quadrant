@@ -112,9 +112,9 @@ fn login_item(args: &Args) -> Result<Autostart> {
     Ok(item)
 }
 
-/// The OS keyring service the Quadrant ID sign-in is kept under. The desktop
-/// app's data folder shares the desktop app's sign-in; any other data folder
-/// gets one of its own, so a sandbox never acts as the user's real account.
+/// The OS keyring service the Quadrant ID sign-in is kept under. The default
+/// data folder shares the Tauri app's sign-in; any other data folder gets
+/// one of its own, so a sandbox never acts as the user's real account.
 fn keyring_service(custom_data_dir: Option<&Path>) -> Option<String> {
     custom_data_dir.map(|dir| format!("{APP_IDENTIFIER}@{}", dir.display()))
 }
@@ -133,16 +133,15 @@ fn credentials(args: &Args) -> [&'static str; 3] {
     ]
 }
 
-/// Whether startup reports usage, as the desktop app's setup does (the host
-/// sends nothing unless data collection is on): never from a test run or a
-/// build without the API key.
+/// Whether startup reports usage (the host sends nothing unless data collection
+/// is on): never from a test run or a build without the API key.
 fn reports_usage(args: &Args) -> bool {
     args.is_real() && !args.background && !credentials(args)[2].is_empty()
 }
 
-/// What the desktop app's setup starts in the background (`lib.rs`): the
-/// usage report, the list of Minecraft versions, the mods' file hash backfill
-/// and the mod cache's pruning.
+/// Starts what runs in the background from launch: the usage report, the list
+/// of Minecraft versions, the mods' file hash backfill and the mod cache's
+/// pruning.
 pub fn start_background_jobs(args: &Args, cx: &mut App) {
     MinecraftVersions::refresh(cx);
     let backend = Backend::global(cx);
@@ -165,8 +164,8 @@ pub fn start_background_jobs(args: &Args, cx: &mut App) {
     }
 }
 
-/// The API's User-Agent, in the desktop app's form: the API takes usage
-/// reports only from agents naming usequadrant.dev.
+/// The API's User-Agent. The API takes usage reports only from agents naming
+/// usequadrant.dev.
 fn user_agent() -> String {
     format!(
         "QuadrantMC/quadrant/v{} (usequadrant.dev) (QUADRANT NATIVE/GPUI)",
@@ -174,7 +173,8 @@ fn user_agent() -> String {
     )
 }
 
-/// The data folder in use: `--data-dir`, else the desktop app's.
+/// The data folder in use: `--data-dir`, else the one shared with the Tauri
+/// app.
 pub fn data_folder(custom: Option<&Path>) -> Result<PathBuf> {
     match custom {
         Some(dir) => Ok(std::path::absolute(dir)?),
@@ -199,9 +199,8 @@ pub fn build_host(
     // The host persists this as the `mcFolder` setting in the data folder.
     options.mc_folder = mc_folder;
     options.api_base_url = api_url;
-    // The host's defaults name its own crate's version, which is
-    // Quadrant's: telemetry, the API's User-Agent and the manifests the
-    // app writes name this app's.
+    // The host's defaults name its own crate's version; telemetry, the API's
+    // User-Agent and the manifests the app writes name this app's.
     options.app_version = env!("CARGO_PKG_VERSION").to_string();
     options.user_agent = user_agent();
     if let Some(service) = keyring_service {
@@ -211,7 +210,7 @@ pub fn build_host(
 }
 
 /// The update channel used to live in its own `updateConfig.json`. The
-/// desktop app folds it into the config on startup; an install that goes
+/// Tauri app folds it into the config on startup; an install that goes
 /// from an old Quadrant straight to this app needs the same.
 fn migrate_legacy_channel(host: &QuadrantHost) -> Result<()> {
     if host.config_values()?.contains_key(CHANNEL.key) {

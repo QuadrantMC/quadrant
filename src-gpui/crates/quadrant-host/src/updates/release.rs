@@ -12,8 +12,8 @@ use serde::Deserialize;
 
 use super::{Bundle, Platform, arch, install, target};
 
-/// The minisign public key releases are signed with, base64 as
-/// in Quadrant's `tauri.conf.json`. A build can swap it
+/// The minisign public key releases are signed with, base64 of the
+/// public key file as Tauri's signer writes it. A build can swap it
 /// (`QUADRANT_UPDATER_PUBKEY`) to test against a throwaway key.
 pub const PUBKEY: &str = match option_env!("QUADRANT_UPDATER_PUBKEY") {
     Some(key) => key,

@@ -31,8 +31,7 @@ pub enum Op {
     Apply(String),
     Delete(String),
     Create(NewModpack),
-    /// Replaces the applied modpack with an empty one, like the desktop app's
-    /// "Clear" button.
+    /// Replaces the applied modpack with an empty one, for the "Clear" button.
     Clear,
     /// Renames a modpack or changes its version or loader.
     Update {
@@ -220,7 +219,7 @@ pub fn is_installing(name: &str, cx: &App) -> bool {
 }
 
 impl Op {
-    /// Asks before the op, which can't be undone, as the desktop app does.
+    /// Asks before the op, which can't be undone.
     pub fn confirm(
         self,
         title: SharedString,
@@ -242,9 +241,9 @@ impl Op {
         );
     }
 
-    /// What the snackbar says once it worked, if anything, as the desktop
-    /// app says it. `events.rs` announces a share and an export, from the
-    /// host's events; clearing says nothing.
+    /// What the snackbar says once it worked, if anything. `events.rs`
+    /// announces a share and an export, from the host's events; clearing says
+    /// nothing.
     fn done_text(&self) -> Option<(SnackbarKind, SharedString)> {
         let success = |text| Some((SnackbarKind::Success, text));
         match self {

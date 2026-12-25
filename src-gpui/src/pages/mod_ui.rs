@@ -1,5 +1,5 @@
 //! What the Search, mod install and current modpack pages share: the mod
-//! card (the desktop app's `shared/Mod.tsx`) and what it is made of.
+//! card and what it is made of.
 
 use std::{
     cell::Cell,
@@ -91,7 +91,7 @@ pub enum Primary {
     Download,
 }
 
-/// The buttons a card shows, after `Mod.tsx`.
+/// The buttons a card shows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CardActions {
     pub delete: bool,
@@ -161,8 +161,8 @@ pub fn pack_label(modpack: &LocalModpack) -> String {
     format!("{name} · {mod_loader} · {version}")
 }
 
-/// The install page's label for what a project is, keyed as the desktop
-/// app's `t(mod.modType.toLowerCase())`.
+/// The translation key of the install page's label for what a project is: its
+/// type in lower case.
 pub fn type_key(mod_type: &ModType) -> &'static str {
     match mod_type {
         ModType::Mod => "mod",
@@ -453,7 +453,7 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
         .child(Icon::new(icon).size_4())
 }
 
-/// A mod's icon over the desktop app's gradient letter tile, which also
+/// A mod's icon, or a gradient tile with the name's first letter, which
 /// stands in while it loads and when it has none: round with the
 /// `clipIcons` setting on, a `rounded-2xl` square with it off.
 pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) -> AnyElement {

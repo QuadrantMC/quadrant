@@ -3,7 +3,7 @@
 ; - The uninstaller checks each link scheme's command at run time (${If})
 ;   instead of with !if, which compares the literal strings at compile time
 ;   and so never removed the keys.
-; - As the Tauri app's setup does (its installer-hooks.nsh), the install
+; - As the Tauri app's setup does, the install
 ;   folder, where quadrantmc lands, goes on the per-user PATH, and off it on
 ;   uninstall. user-path.ps1 is staged beside the main binary by
 ;   scripts/stage-sidecars.sh.

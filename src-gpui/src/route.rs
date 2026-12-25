@@ -23,8 +23,8 @@ impl Route {
         Route::Settings,
     ];
 
-    /// The desktop app's name for the page, as `lastPageName` keeps it. It
-    /// is also the key of the page's title.
+    /// The page's name, as the `lastPageName` setting keeps it. It is also
+    /// the key of the page's title.
     pub fn name(self) -> &'static str {
         match self {
             Route::Modpacks => "apply",
@@ -40,7 +40,7 @@ impl Route {
         Route::ALL.into_iter().find(|route| route.name() == name)
     }
 
-    /// The page title, from the desktop app's strings.
+    /// The page title, in the chosen language.
     pub fn label(self) -> SharedString {
         t(self.name())
     }

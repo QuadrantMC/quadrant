@@ -33,8 +33,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 
-/// The config keys of the sign-in under way, which the desktop app uses too:
-/// a login link can reach another process than the one that opened the browser.
+/// The config keys of the sign-in under way. They are in the shared config
+/// because a login link can reach another process than the one that opened the
+/// browser.
 const STATE: Setting<Option<String>> = Setting::new("oauthState", || None);
 const VERIFIER: Setting<Option<String>> = Setting::new("oauthVerifier", || None);
 

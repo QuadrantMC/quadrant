@@ -31,7 +31,6 @@
   "features": "Features",
   "performanceImpact": "Performance impact",
   "openSourceOnly": "Open source only",
-  "matchCurrentModpack": "Match current modpack",
   "installInto": "Install into",
   "noTargetModpack": "No modpack (search only)",
   "currentModpack": "Current modpack",
@@ -63,7 +62,6 @@
   "brokenColorTheme": "{{file}} couldn't be loaded: {{error}}",
   "settings": "Settings",
   "someSettingsRequireReload": "Some settings require a relaunch!",
-  "web": "Install mods from the web",
   "choosePreferredAPI": "Choose your preferred API (Forge/Fabric)",
   "chooseVersion": "Choose a Minecraft version.",
   "chooseModpack": "Choose a modpack for the mod to be installed",
@@ -121,7 +119,6 @@
   "signout": "Sign out",
   "edit": "Edit",
   "register": "Register",
-  "modpackSynced": "Modpack synced with Quadrant Sync: ",
   "cloudSyncDate": "Quadrant Sync version: {{date}}",
   "localSyncDate": "Local version: {{date}}",
   "badgeLocal": "Local",
@@ -140,7 +137,6 @@
   "autoQuadrantSync": "Automatically sync modpacks with Quadrant Sync",
   "showModpackUpdateNotifications": "Show modpack update notifications",
   "message": "Message",
-  "migrate": "Migrate",
   "details": "Details",
   "owners": "Owners",
   "owner": "{{username}} (owner)",
@@ -302,7 +298,6 @@
   "uploadAllProgress": "Uploading {{current}} of {{total}}",
   "uploadAllDone": "Files added to the modpack: {{amount}}",
   "uploadFile": "Upload",
-  "uploadWorking": "Working on it",
   "uploadAdded": "{{name}} was added to the modpack.",
   "uploadNoUnknownMods": "Every file in this modpack is accounted for.",
   "uploadProviderCheckFailed": "Quadrant couldn't check whether these files are on Modrinth or CurseForge. It checks again when you upload one.",
@@ -339,7 +334,5 @@
   "modpackLoaderRequired": "Pick a mod loader for the modpack.",
   "modDeleted": "Mod deleted",
   "modIdentified": "Mod identified",
-  "errorBoundaryTitle": "Something went wrong",
-  "errorBoundaryText": "Quadrant hit an unexpected error. Reloading usually fixes it.",
-  "errorBoundaryReload": "Reload"
+  "errorBoundaryTitle": "Something went wrong"
 }

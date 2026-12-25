@@ -1,7 +1,6 @@
 //! The mod card grids of the Search, Details, Current modpack, shared pack and
-//! mod install pages: how many columns a width gets, after each grid's
-//! Tailwind classes in the desktop app, and a virtualized list whose items
-//! are rows of cards.
+//! mod install pages: how many columns a width gets, given as Tailwind
+//! classes, and a virtualized list whose items are rows of cards.
 //!
 //! A virtualized list goes through its `HintedList` or `GridList` with the
 //! `probe` laid after it, or the wheel can't reach rows not drawn yet.
@@ -19,9 +18,9 @@ use gpui::{
     Styled, Window, canvas, div, px,
 };
 
-/// A media query's rem: the browser's initial font size, 16px, whatever the
-/// root's (the desktop app's 16.8px) is. Tailwind's breakpoints are rems in
-/// media queries, so `md` is 768px wide, not 806.4px.
+/// A media query's rem: a browser's initial font size, 16px, whatever the
+/// root's (16.8px here) is. Tailwind's breakpoints are rems in media queries,
+/// so `md` is 768px wide, not 806.4px.
 const MEDIA_REM: f32 = 16.;
 
 /// Whether the window reaches a Tailwind breakpoint (`md` 48, `lg` 64, `xl`
@@ -31,7 +30,7 @@ pub fn at_least(window_width: Pixels, rems: f32) -> bool {
 }
 
 /// `grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4`: a modpack's
-/// mods in `ModpackView` and `SharedModpackView`.
+/// mods, in the view of a local pack and of a shared one.
 pub fn modpack_columns(window_width: Pixels) -> usize {
     match () {
         _ if at_least(window_width, 96.) => 4,

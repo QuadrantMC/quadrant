@@ -1,8 +1,7 @@
-//! The self-updater (feature `updater`), after the desktop app's: it
-//! downloads the newest release on the `channel` setting's channel
-//! (quadrant-host's `updates`), checks it against its minisign signature in
-//! the background, and the title bar then offers to install it, which starts
-//! the installed app and quits this one.
+//! The self-updater (feature `updater`): it downloads the newest release on the
+//! `channel` setting's channel (quadrant-host's `updates`), checks it against
+//! its minisign signature in the background, and the title bar then offers to
+//! install it, which starts the installed app and quits this one.
 //!
 //! The app can sit in the tray for days, so an idle updater asks again every
 //! [`updates::RECHECK_EVERY`], and after downloads that failed only once
@@ -53,8 +52,8 @@ const PACKAGE: &str = "quadrant";
 /// testing the whole update against a local one. Plain http is allowed then.
 const ENDPOINT_OVERRIDE: &str = "QUADRANT_NATIVE_UPDATE_ENDPOINT";
 
-/// What the title bar shows. Checking and failures show nothing, as in the
-/// desktop app; they are logged.
+/// What the title bar shows. Checking and failures show nothing; they are
+/// logged.
 pub enum Status {
     Idle,
     /// Downloading, `0.0..=1.0` done.
@@ -264,7 +263,7 @@ impl Updater {
         .detach();
     }
 
-    /// Saves the channel and checks it for a release, as the desktop app does.
+    /// Saves the channel and checks it for a release.
     fn set_channel(&mut self, channel: Channel, cx: &mut Context<Self>) {
         self.channel = Some(channel);
         let restarts = self.status.restarts_on_channel_change();
@@ -361,8 +360,8 @@ fn check_for(bundle: updates::Bundle) -> updates::Updater {
     }
 }
 
-/// The title bar's update button, as in the desktop app: the download's
-/// progress, then "Install an update" once it is ready.
+/// The title bar's update button: the download's progress, then "Install an
+/// update" once it is ready.
 pub fn title_bar_button(cx: &App) -> Option<AnyElement> {
     let updater = Updater::global(cx)?;
     let button = match updater.read(cx).status() {
@@ -394,8 +393,8 @@ fn ready_button(cx: &App) -> Button {
     .accessibility_label(label)
 }
 
-/// The settings page's update channel picker, shown while the updater runs,
-/// as the desktop app shows it only when it can update itself.
+/// The settings page's update channel picker, shown only while the updater
+/// runs, when the app can update itself.
 pub fn channel_field(window: &mut Window, cx: &mut App) -> Option<Div> {
     let updater = Updater::global(cx)?;
     let picked = updater.downgrade();

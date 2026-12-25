@@ -153,11 +153,9 @@ impl InstalledMod {
     /// Whether `other` is the same mod, so installing one supersedes the other.
     ///
     /// The same mod from the other provider ships a different id, so slugs are
-    /// compared too, or both jars end up installed at once. `isInstalledIn`
-    /// in `src/installedMods.ts` marks search results by the same rule; both
-    /// are tested against `testdata/same_mod_cases.json`. An entry can also be
-    /// recorded under its Modrinth slug instead of the project's id, which
-    /// only this one knows about.
+    /// compared too, or both jars end up installed at once. An entry can
+    /// also be recorded under its Modrinth slug instead of the project's id.
+    /// `testdata/same_mod_cases.json` holds test cases for the rule.
     pub fn is_same_mod(&self, other: &InstalledMod) -> bool {
         self.is_mod(&other.id, &other.source, &other.slug)
     }

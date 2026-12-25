@@ -1,7 +1,7 @@
 //! A pack's mods as cards, for the view of a local pack and the page of a
-//! shared or cloud one alike: the desktop app's grid of `Mod.tsx` with its
-//! `ModpackSearchBar`. A card shows what the manifest records until its
-//! provider answers through the [`ModCatalog`].
+//! shared or cloud one alike: a grid of [`mod_card`]s and the bar that
+//! searches it. A card shows what the manifest records until its provider
+//! answers through the [`ModCatalog`].
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -180,8 +180,7 @@ impl ModCards {
         (!self.cards.is_empty()).then_some((self.found.len(), self.cards.len()))
     }
 
-    /// Plays the cards' entrance again, as the desktop app's cards mount again
-    /// each time they are shown.
+    /// Plays the cards' entrance again, as it does each time they are shown.
     pub fn replay_entrance(&mut self) {
         self.entrance.restart();
     }
@@ -320,8 +319,8 @@ impl ModCards {
         .into_any_element()
     }
 
-    /// The desktop app's `ModpackSearchBar`, with how many of what the view
-    /// lists the search finds.
+    /// The bar that searches the mods, with how many of what the view lists
+    /// the search finds.
     pub fn search_bar(&self, counts: Option<(usize, usize)>, cx: &App) -> impl IntoElement + use<> {
         let query = self.query(cx);
         let input = Input::new(&self.search)

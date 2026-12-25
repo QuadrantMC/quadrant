@@ -128,7 +128,7 @@ pub fn wide_button(
     pill(id, tone, icon_first(icon, label).text_sm(), cx)
 }
 
-/// The desktop app's `CancelButton`: a back arrow before the label.
+/// The Cancel button: a back arrow before the label.
 pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     let icon = Icon::new(MdIcon::ArrowBack).size_6();
     pill(id, Tone::Neutral, icon_first(icon, label).gap_1(), cx)
@@ -167,8 +167,8 @@ pub fn round_button(
     }
 }
 
-/// The desktop app's plain `Button` in the notifications panel: `p-2`
-/// extrabold, the label first and a small icon after it.
+/// A button in the notifications panel: `p-2` extrabold, the label first and a
+/// small icon after it.
 pub fn panel_button(
     id: impl Into<ElementId>,
     tone: Tone,

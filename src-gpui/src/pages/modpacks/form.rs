@@ -1,5 +1,4 @@
-//! The dialogs that create and edit a modpack, after the desktop app's
-//! `ModpackEditDialog`.
+//! The dialogs that create and edit a modpack.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -66,7 +65,7 @@ impl NewModpack {
         })
     }
 
-    /// The desktop app's confirmation of a saved modpack.
+    /// What the snackbar says of a saved modpack.
     pub fn summary(&self) -> SharedString {
         format!("{} | {} | {}", self.name, self.version, self.loader).into()
     }

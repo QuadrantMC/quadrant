@@ -41,9 +41,8 @@ pub struct InstallRequest {
 }
 
 impl InstallRequest {
-    /// A one-click install from a search result into `target`, as the
-    /// desktop app's card does when the search is for that target. A pack goes
-    /// to `location` when the user picked one.
+    /// A one-click install from a search result into `target`, the modpack
+    /// the search is for. A pack goes to `location` when the user picked one.
     pub fn into_target(item: &Project, target: &LocalModpack, location: Option<String>) -> Self {
         Self {
             id: item.id.clone(),

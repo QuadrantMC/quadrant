@@ -1,19 +1,17 @@
-//! The desktop app's motion, as tokens and the curves that play them. Every
+//! The app's motion, as tokens and the curves that play them. Every
 //! animation but a spinner's plays once per change and then stops asking for
 //! frames.
 //!
-//! - A page, and an install page opened by a link, comes in as [`enter`]
-//!   says: `initial {y: 24, opacity: 0}` to `animate {y: 0, opacity: 1}`
-//!   under Motion's defaults, a spring for `y` and a 0.3 s ease for
-//!   `opacity`. The content container first mounts the same way over
-//!   0.1 s keyframes.
+//! - A page, and an install page opened by a link, comes in as [`enter`] says:
+//!   from 24px below its place and transparent to in place and opaque, with a
+//!   spring for `y` and a 0.3 s ease for the opacity. The content container
+//!   first mounts the same way over 0.1 s keyframes.
 //! - An install page opened from a mod card grows out of it: its details
 //!   through [`reveal`] while the other panels rise and fade in
 //!   ([`hero_open`]). Closing it shrinks it back into the card
 //!   ([`hero_close`]) over the page it was opened from, which comes back as
 //!   it was left, without an entrance.
-//! - Opening and leaving a pack's mods is a browser view transition, a
-//!   0.25 s [`CROSSFADE`].
+//! - Opening and leaving a pack's mods is a 0.25 s [`CROSSFADE`].
 //! - Mod cards come in together, a [`Clock`] per grid.
 //! - Search's filters fold away and out as [`sidebar`] says.
 
@@ -28,52 +26,51 @@ use gpui::{
 /// How far below its place a page starts.
 pub const ENTER_OFFSET: Pixels = px(24.);
 
-/// Motion's default spring for `y`: stiffness 500, damping 25, mass 1.
+/// A page's spring for `y`: stiffness 500, damping 25, mass 1.
 pub const ENTER_SPRING: Spring = Spring {
     stiffness: 500.,
     damping: 25.,
     mass: 1.,
 };
 
-/// Motion's default tween for `opacity`: 0.3 s, `[0.25, 0.1, 0.35, 1]`.
+/// A page's fade in: 0.3 s, `[0.25, 0.1, 0.35, 1]`.
 pub const ENTER_FADE: Duration = Duration::from_millis(300);
 pub const ENTER_FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 
 /// The content container's own entrance on first mount: 0.1 s keyframes,
-/// which Motion eases in and out.
+/// eased in and out.
 pub const SHELL_ENTER: Duration = Duration::from_millis(100);
 pub const SHELL_ENTER_EASE: CubicBezier = CubicBezier(0.42, 0., 0.58, 1.);
 
 /// A page's entrance: the spring settles within half a pixel by then.
 pub const ENTER: Duration = Duration::from_millis(350);
 
-/// The browser's default view transition: a 0.25 s crossfade, `ease`.
+/// Between a pack's mods and the list: a 0.25 s crossfade, CSS `ease`.
 pub const CROSSFADE: Duration = Duration::from_millis(250);
 pub const CROSSFADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.25, 1.);
 
-/// `Mod.tsx`'s card entrance, `initial {opacity: 0, y: 24}` under
-/// `{type: "spring", stiffness: 100, duration: 0.3}`, for both values. A
-/// stiffness makes Motion ignore the duration, and its default damping is 10:
-/// an underdamped spring that passes its place by about a sixth of the way.
+/// A mod card's entrance, from [`ENTER_OFFSET`] below its place and
+/// transparent, for both values: an underdamped spring that passes its place
+/// by about a sixth of the way.
 pub const CARD_SPRING: Spring = Spring {
     stiffness: 100.,
     damping: 10.,
     mass: 1.,
 };
 
-/// When Motion calls the card's spring at rest: opacity within 0.005 of 1,
+/// When the card's spring counts as at rest: opacity within 0.005 of 1,
 /// `y` within half a pixel well before.
 pub const CARD_ENTER: Duration = Duration::from_millis(1100);
 
-/// `CircularProgress.tsx`'s spin: `rotate: 3840` over 15s, linear, repeated
-/// from 0, so the ring turns 256° a second and jumps back 120° every 15s.
+/// The large spinner's spin: 3840° over 15s, linear, repeated from 0, so the
+/// ring turns 256° a second and jumps back 120° every 15s.
 pub const SPIN: Duration = Duration::from_secs(15);
 pub const SPIN_DEGREES: f32 = 3840.;
 
-/// Tailwind's `animate-spin`: a full turn a second, linear.
+/// The small spinner's spin: a full turn a second, linear.
 pub const QUICK_SPIN: Duration = Duration::from_secs(1);
 
-/// Its slide in on mount: from `x: 100` over 0.1s, linear.
+/// The large spinner's slide in on mount: from 100px right over 0.1s, linear.
 pub const SPINNER_SLIDE: Duration = Duration::from_millis(100);
 pub const SPINNER_SLIDE_FROM: Pixels = px(100.);
 
@@ -82,17 +79,17 @@ pub fn spin_degrees(progress: f32) -> f32 {
     SPIN_DEGREES * progress
 }
 
-/// Search's "search further" arrow sliding away: `x: 260, opacity: 0` over
-/// 0.075s, `easeIn`.
+/// Search's "search further" arrow sliding away: 260px right while fading
+/// out, over 0.075s, eased in.
 pub const FURTHER_SLIDE: Duration = Duration::from_millis(75);
 pub const FURTHER_SLIDE_BY: Pixels = px(260.);
 
-/// Motion's `easeIn`, `easeOut` and `easeInOut`.
+/// CSS's `ease-in`, `ease-out` and `ease-in-out`.
 pub const EASE_IN: CubicBezier = CubicBezier(0.42, 0., 1., 1.);
 pub const EASE_OUT: CubicBezier = CubicBezier(0., 0., 0.58, 1.);
 pub const EASE_IN_OUT: CubicBezier = CubicBezier(0.42, 0., 0.58, 1.);
 
-/// `ModInstallPage`'s `expandSpring`, stiffness 320 and damping 32: the
+/// The install page's expand spring, stiffness 320 and damping 32: the
 /// details panel grows out of the card that opened the page, and the other
 /// panels rise 16px as they fade in, [`HERO_REST_DELAY`] later.
 pub const HERO_SPRING: Spring = Spring {
@@ -107,7 +104,7 @@ pub const HERO_REST_DELAY: Duration = Duration::from_millis(120);
 pub const HERO_REST_OFFSET: Pixels = px(16.);
 /// Until the panels that started last are at rest too.
 pub const HERO_OPEN: Duration = HERO_REST_DELAY.saturating_add(HERO_EXPAND);
-/// Closing: the panel shrinks back into the card over 0.22s `easeInOut`
+/// Closing: the panel shrinks back into the card over 0.22s, eased in and out,
 /// while the other panels fade out over 0.15s; then the page leaves.
 pub const HERO_COLLAPSE: Duration = Duration::from_millis(220);
 pub const HERO_REST_FADE: Duration = Duration::from_millis(150);
@@ -171,12 +168,12 @@ pub fn hero_close(elapsed: Duration) -> HeroFrame {
     }
 }
 
-/// `ModInstallPage`'s `revealFrom`: lays `child` out in place, then paints
+/// Grows an install page out of its card: lays `child` out in place, then paints
 /// it moved `remaining` of the way to `origin` and clipped to a window of
 /// its top-left corner that is `remaining` of the way to `origin`'s size,
 /// so the content inside never stretches. The child draws no background of
 /// its own; this paints `background` with `radius` corners behind the
-/// window, as the desktop app's rounded `clip-path` does.
+/// window.
 pub struct Reveal {
     child: AnyElement,
     origin: Bounds<Pixels>,
@@ -311,7 +308,7 @@ impl CubicBezier {
     }
 }
 
-/// A damped spring from rest, as Motion's `type: "spring"` plays it.
+/// A damped spring from rest.
 #[derive(Clone, Copy, Debug)]
 pub struct Spring {
     pub stiffness: f32,
@@ -355,7 +352,7 @@ pub fn enter(elapsed: Duration, first: bool) -> (Pixels, f32) {
 }
 
 /// Where an entering mod card sits and how opaque it is `elapsed` after it
-/// mounted. Opacity overshoots with `y` and is clamped, as a browser does.
+/// mounted. Opacity overshoots with `y` and is clamped.
 pub fn card_enter(elapsed: Duration) -> (Pixels, f32) {
     if elapsed >= CARD_ENTER {
         return (px(0.), 1.);
@@ -405,8 +402,7 @@ impl Clock {
     /// Where the entrance of a list's mod cards puts them this frame, all of
     /// them together from the one the list appeared or got new results. A card
     /// drawn later, scrolled into view, joins at the same point rather than
-    /// starting over, as every card of the desktop app's unvirtualized grids
-    /// is mounted at once.
+    /// starting over.
     pub fn cards(&mut self, window: &mut Window) -> Option<(Pixels, f32)> {
         self.elapsed(CARD_ENTER, window).map(card_enter)
     }

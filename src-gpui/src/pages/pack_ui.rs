@@ -68,7 +68,7 @@ pub fn changeable(modpack: &LocalModpack) -> bool {
 }
 
 /// Why a pack whose `modConfigV2.json` doesn't parse can't be changed or
-/// synced, as the desktop app's broken-pack notice says it.
+/// synced, as a warning box.
 pub fn unreadable_notice(modpack: &LocalModpack) -> Option<impl IntoElement + use<>> {
     let error = modpack.manifest_error.as_deref()?;
     Some(widgets::warning_box(t_with(

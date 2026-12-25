@@ -76,8 +76,8 @@ impl Page {
         }
     }
 
-    /// Closes the content the page shows of its own, as the desktop app's
-    /// back does before it leaves the page; false when there is none.
+    /// Closes the content the page shows of its own, which back does before it
+    /// leaves the page; false when there is none.
     pub fn back(&self, cx: &mut App) -> bool {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.back(cx)),
@@ -98,8 +98,8 @@ impl Page {
     }
 
     /// Re-reads the host data the page shows, now that its route is shown
-    /// again: the desktop app remounts a page on every visit, so its data
-    /// reloads. What the page shows stays until the answers replace it.
+    /// again: every visit to a page reloads its data. What the page shows
+    /// stays until the answers replace it.
     pub fn shown(&self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.revalidate(cx)),

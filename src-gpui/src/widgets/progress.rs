@@ -10,7 +10,7 @@ use crate::{
     motion, theme,
 };
 
-/// The desktop app's `LinearProgress`: a blue bar labelled with its percent.
+/// A blue bar labelled with its percent.
 pub fn progress_bar(percent: i32) -> impl IntoElement {
     let percent = percent.clamp(0, 100);
     let p = theme::palette();
@@ -51,10 +51,10 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
         )
 }
 
-/// `CircularProgress.tsx`, the desktop app's only spinner: a `border-8`
-/// slate-900 ring with a slate-700 top, `p-16` inside (150.4px across),
-/// turning as [`motion::SPIN`] says. It slides in from 100px right as it
-/// mounts and lifts 5px, with a `shadow-2xl`, under the pointer.
+/// The large spinner, for a page or panel that loads: a `border-8` slate-900
+/// ring with a slate-700 top, `p-16` inside (150.4px across), turning as
+/// [`motion::SPIN`] says. It slides in from 100px right as it mounts and lifts
+/// 5px, with a `shadow-2xl`, under the pointer.
 pub fn circular_progress(id: impl Into<ElementId>) -> impl IntoElement {
     let id = id.into();
     // `border-8` on each side of `p-16`: px around rems.
@@ -95,8 +95,8 @@ pub fn circular_progress(id: impl Into<ElementId>) -> impl IntoElement {
         )
 }
 
-/// `SharedModpackView`'s loading spinner: a `size-6` slate-600 `border-2`
-/// ring whose emerald-400 top turns under Tailwind's `animate-spin`.
+/// The small spinner, as beside "Loading mods…": a `size-6` slate-600
+/// `border-2` ring whose emerald-400 top turns as [`motion::QUICK_SPIN`] says.
 pub fn spinner(id: impl Into<ElementId>) -> impl IntoElement {
     div()
         .relative()

@@ -1,5 +1,5 @@
 //! The list's cards: what a modpack is, where it is and what can be done with
-//! it, after the desktop app's `LocalModpack` and `SyncedModpack`.
+//! it.
 
 use std::{rc::Rc, sync::Arc};
 

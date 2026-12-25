@@ -239,8 +239,7 @@ impl NotificationsPanel {
                                 MdIcon::Clear,
                             )
                         };
-                        // Two `w-full` buttons share the row in CSS;
-                        // here each takes half.
+                        // Two buttons share the row, and each takes half.
                         let button = widgets::panel_button(
                             SharedString::from(format!("{key}-{id}")),
                             tone,
@@ -452,8 +451,8 @@ impl Render for NotificationsPanel {
         div()
             .relative()
             .child(bell)
-            // `PopoverBackdrop`: dims the window, and a press on it closes
-            // the panel.
+            // The backdrop: dims the window, and a press on it closes the
+            // panel.
             .when(self.is_open(), |this| {
                 this.child(
                     deferred(

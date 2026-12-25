@@ -1,7 +1,6 @@
-//! The desktop app's tray (`lib.rs`, "Initializing tray..."): closing the
-//! window hides it and Quadrant keeps running, its background work included,
-//! until the tray's Quit. A left click on the icon brings the window back;
-//! its menu offers "Show/Hide" and "Quit", as the desktop app's does.
+//! The app's tray: closing the window hides it and Quadrant keeps running,
+//! its background work included, until the tray's Quit. A left click on the
+//! icon brings the window back; its menu offers "Show/Hide" and "Quit".
 //!
 //! The window comes back as it was, pages and all. Windows and macOS can hide
 //! it themselves; on Linux [`crate::platform::hideable`] does. Without a tray
@@ -15,7 +14,7 @@ use futures::StreamExt as _;
 use gpui::{App, AsyncApp, Global, QuitMode, Task, Window, WindowHandle};
 use gpui_component::Root;
 
-/// The desktop app's tray menu items, untranslated there too.
+/// The tray's menu items, which aren't translated.
 const SHOW_HIDE: &str = "Show/Hide";
 const QUIT: &str = "Quit";
 
@@ -96,7 +95,7 @@ pub fn watch_close(window: WindowHandle<Root>, cx: &mut App) {
 }
 
 /// The title bar's close: hides the window into the tray, or quits when
-/// there is none, as the desktop app's close button does.
+/// there is none.
 pub fn close(window: &mut Window, cx: &mut App) {
     if cx.has_global::<Tray>() {
         hide(window, cx);
@@ -105,9 +104,8 @@ pub fn close(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Puts a window opened hidden for `--autostart` in the tray, as the
-/// desktop app's autostart does. Without a tray it shows the window, which
-/// would otherwise be out of reach.
+/// Puts a window opened hidden for `--autostart` in the tray. Without a tray
+/// it shows the window, which would otherwise be out of reach.
 pub fn start_hidden(window: WindowHandle<Root>, cx: &mut App) {
     if !cx.has_global::<Tray>() {
         let _ = window.update(cx, |_, window, cx| platform::show(window, cx));
@@ -125,10 +123,9 @@ pub fn reopen_from_os(cx: &mut App) {
     }
 }
 
-/// Brings the main window back for a second launch or a link, as the
-/// desktop app's single-instance handler does: out of the tray, restored,
-/// centred and in front. `window` is the one `main` opened, which is the
-/// main window for good when there is no tray. `None` if it couldn't be
+/// Brings the main window back for a second launch or a link: out of the tray,
+/// restored, centred and in front. `window` is the one `main` opened, which is
+/// the main window for good when there is no tray. `None` if it couldn't be
 /// opened again.
 pub async fn reveal(
     window: Option<WindowHandle<Root>>,
@@ -317,10 +314,9 @@ mod platform {
         window.activate_window();
     }
 
-    /// Restores a minimized window and centres it on its monitor's work
-    /// area, as Tauri's `unminimize` and `center` do. A maximized window
-    /// stays put. gpui can't move a window on macOS, so there it only
-    /// comes to the front.
+    /// Restores a minimized window and centres it on its monitor's work area. A
+    /// maximized window stays put. gpui can't move a window on macOS, so there
+    /// it only comes to the front.
     pub fn center(window: &mut Window) {
         #[cfg(windows)]
         if let Some(hwnd) = hwnd(window) {

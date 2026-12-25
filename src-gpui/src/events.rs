@@ -110,9 +110,9 @@ fn show(event: &HostEvent, cx: &mut App) {
     }
 }
 
-/// The export's snackbar, as `App.tsx` puts it up for each
-/// `quadrantExportProgress`: a slate one that stays while the export runs and
-/// isn't kept in the history, then an emerald one at 100%.
+/// The export's snackbar, put up at each step of its progress: a slate one that
+/// stays while the export runs and isn't kept in the history, then an emerald
+/// one at 100%.
 pub fn export_snack(progress: Progress) -> Snack {
     let finished = progress.is_done();
     Snack {
@@ -129,10 +129,10 @@ pub fn export_snack(progress: Progress) -> Snack {
     }
 }
 
-/// The amber snackbar `App.tsx` shows for a `modpackSyncWarning`: an
-/// automatic sync update held back for the user to apply (`applied` false, as
-/// it adds or changes Online mods or the pack has changes that weren't synced),
-/// or one applied with files Quadrant couldn't verify.
+/// The amber snackbar for a [`ModpackSyncWarning`]: an automatic sync update
+/// held back for the user to apply (`applied` false, as it adds or changes
+/// Online mods or the pack has changes that weren't synced), or one applied
+/// with files Quadrant couldn't verify.
 fn sync_warning_snack(warning: &ModpackSyncWarning) -> Snack {
     let name = ("name", warning.name.as_str());
     let text = if warning.applied {

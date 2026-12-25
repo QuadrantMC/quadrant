@@ -1,5 +1,4 @@
-//! The Current modpack page: the applied modpack in a [`ModpackView`], after
-//! `CurrentModpackPage` in the desktop app.
+//! The Current modpack page: the applied modpack in a [`ModpackView`].
 
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,

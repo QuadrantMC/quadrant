@@ -31,8 +31,8 @@ use crate::{
     widgets::{self, Round},
 };
 
-/// The page last picked in the rail, for a window to open on as the desktop
-/// app's does; Apply when nothing readable is saved.
+/// The page last picked in the rail, for a window to open on; Apply when
+/// nothing readable is saved.
 pub fn last_page(host: &QuadrantHost) -> Route {
     host.setting(&settings::LAST_PAGE_NAME)
         .ok()
@@ -85,8 +85,8 @@ pub fn open_window(
 }
 
 /// Opens each batch of links `inbox` brings, from this launch, a later one
-/// or the platform, after bringing the main window back as the desktop
-/// app's single-instance handler does. `window` is the window `main` opened.
+/// or the platform, after bringing the main window back. `window` is the
+/// window `main` opened.
 pub fn open_links(
     mut inbox: UnboundedReceiver<Vec<String>>,
     window: Option<WindowHandle<Root>>,
@@ -114,7 +114,7 @@ pub fn open_links(
 
 actions!(quadrant, [ZoomIn, ZoomOut, ResetZoom, FocusSearch]);
 
-/// The desktop app's zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`, plus
+/// Binds the zoom shortcuts: Ctrl (or Cmd) with `+`, `-` and `0`, plus
 /// `Ctrl/Cmd+F` to focus the active modpack search box. Ctrl with the wheel is
 /// [`QuadrantApp::zoom_wheel`].
 pub fn bind_zoom_keys(cx: &mut App) {
@@ -172,7 +172,7 @@ pub struct QuadrantApp {
     native_decorations: bool,
 }
 
-/// A page's entrance animation, after the desktop app's page `motion.div`s.
+/// A page's entrance animation.
 #[derive(Clone, Copy)]
 struct Entrance {
     /// Counts page changes, so each one plays afresh.
@@ -222,9 +222,8 @@ impl QuadrantApp {
         }
     }
 
-    /// Carries out what links ask, as `App.tsx`'s `onOpenUrl` does: a mod's
-    /// install page on Search, a share code's import on Apply, the end of a
-    /// Quadrant ID sign-in.
+    /// Carries out what links ask: a mod's install page on Search, a share
+    /// code's import on Apply, the end of a Quadrant ID sign-in.
     fn follow(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
         for link in links {
             log::info!("Following a link to {}", deep_link::describe(&link));
@@ -367,9 +366,8 @@ impl QuadrantApp {
         }
     }
 
-    /// Ctrl with the wheel zooms, a step per event, as in the desktop app.
-    /// Registered for the capture phase, so the page under the pointer
-    /// doesn't scroll as well.
+    /// Ctrl with the wheel zooms, a step per event. Registered for the capture
+    /// phase, so the page under the pointer doesn't scroll as well.
     fn zoom_wheel() -> impl IntoElement {
         canvas(
             |_, _, _| {},
@@ -383,8 +381,8 @@ impl QuadrantApp {
                         ScrollDelta::Pixels(delta) => f32::from(delta.y),
                         ScrollDelta::Lines(delta) => delta.y,
                     };
-                    // gpui's positive y is the wheel turned away, the DOM's
-                    // negative deltaY.
+                    // gpui's positive y is the wheel turned away, which
+                    // zooms in.
                     if y != 0. {
                         Prefs::zoom(if y > 0. { 1 } else { -1 }, cx);
                     }

@@ -1,7 +1,6 @@
-//! Launch at login, as the desktop app's autostart plugin registers it: the
-//! `Run` key under HKCU on Windows, a LaunchAgent on macOS and an XDG
-//! autostart entry on Linux, each starting the app with `--autostart` so it
-//! opens in the tray.
+//! Launch at login: the `Run` key under HKCU on Windows, a LaunchAgent on macOS
+//! and an XDG autostart entry on Linux, each starting the app with
+//! `--autostart` so it opens in the tray.
 //!
 //! The OS keeps the setting, not Quadrant's config. A `--data-dir` sandbox
 //! registers under a name of its own that starts the same sandbox, so it

@@ -29,8 +29,7 @@ pub type Account = Loadable<Option<AccountInfo>>;
 pub struct Session {
     account: Account,
     /// Whether the host's notification, settings sync and token refresh
-    /// workers should run. The desktop app starts them at launch whenever it is
-    /// built with Quadrant ID; here they follow the sign-in.
+    /// workers should run. They follow the sign-in.
     workers: watch::Sender<bool>,
     /// The newest account check; replacing it drops a stale one's answer.
     checking: Reload,

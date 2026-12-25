@@ -226,7 +226,7 @@ settings! {
         Setting::new("showModpackUpdateNotifications", || true);
     /// Whether the update check also lists the mods it finds nothing for.
     SHOW_UNUPGRADEABLE_MODS: bool = Setting::new("showUnupgradeableMods", || false).synced();
-    /// The page of the retired app's older versions, by its place in the rail.
+    /// The page of the Tauri app's older versions, by its place in the rail.
     LAST_PAGE: i64 = Setting::new("lastPage", || 0)
         .synced_as_followed()
         .accepting(|page| (0..=1000).contains(page));
@@ -237,7 +237,7 @@ settings! {
     /// The language's code, or `None` for English.
     LOCALE: Option<String> = Setting::new("locale", || None);
     /// Whether the system draws the title bar. Left unset at first, because the
-    /// retired app takes that for yes on macOS.
+    /// Tauri app takes that for yes on macOS.
     NATIVE_DECORATIONS: bool = Setting::new("nativeDecorations", || false).left_unset();
     /// In percent. A number as it was written, since a synced one may have a
     /// fraction.
@@ -248,7 +248,7 @@ settings! {
                 .as_f64()
                 .is_some_and(|scale| (50.0..=200.0).contains(&scale))
         });
-    /// The app's color theme. The retired app keeps the key without reading it.
+    /// The app's color theme. The Tauri app keeps the key without reading it.
     COLOR_THEME: Option<String> = Setting::new("colorTheme", || None)
         .synced()
         .accepting(is_short);
@@ -299,7 +299,7 @@ fn is_short(text: &Option<String>) -> bool {
     text.as_ref().is_some_and(|text| text.len() <= 256)
 }
 
-/// The filters Search was left with, for this app and the retired one. A word
+/// The filters Search was left with, for this app and the Tauri app. A word
 /// a reader doesn't know counts as no choice.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

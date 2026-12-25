@@ -1,9 +1,8 @@
-//! The Apply page: the list of modpacks, or one modpack's mods, after
-//! `ApplyPage` in the desktop app. Each part is a file with its own state: the
-//! list (`list`) of cards (`cards`, with the menus of `prism` and
-//! `sync_panel`), the account's cloud packs (`cloud`), the dialogs that make
-//! and edit a modpack (`form`), installing one (`install`, `review`), and the
-//! changes they all start (`op`).
+//! The Apply page: the list of modpacks, or one modpack's mods. Each part is
+//! a file with its own state: the list (`list`) of cards (`cards`, with the
+//! menus of `prism` and `sync_panel`), the account's cloud packs (`cloud`),
+//! the dialogs that make and edit a modpack (`form`), installing one
+//! (`install`, `review`), and the changes they all start (`op`).
 
 use std::sync::Arc;
 
@@ -189,8 +188,7 @@ impl ModpacksPage {
         cx.notify();
     }
 
-    /// What the title bar names while a pack's mods are open, as the desktop
-    /// app titles that content with the pack's name.
+    /// What the title bar names while a pack's mods are open: the pack.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         match &self.view {
             View::List => None,
@@ -260,7 +258,7 @@ impl ModpacksPage {
         );
     }
 
-    /// The desktop app's question when the cloud copy is newer than this one.
+    /// Asks whether to sync anyway when the cloud copy is newer than this one.
     pub fn confirm_sync_anyway(
         &mut self,
         modpack: Arc<LocalModpack>,
@@ -283,7 +281,7 @@ impl ModpacksPage {
     }
 }
 
-/// The desktop app's `.input`: an `h-10` slate-700 pill.
+/// The look of a text field or select: an `h-10` slate-700 pill.
 fn pill<E: Styled>(control: E) -> E {
     control.h_10().rounded_full().bg(theme::palette().control)
 }
@@ -300,8 +298,7 @@ impl Render for ModpacksPage {
         let Some((leaving, crossfade)) = &self.leaving else {
             return current;
         };
-        // The browser's view transition: the old view fades out as the new
-        // one fades in over it.
+        // The old view fades out as the new one fades in over it.
         div()
             .size_full()
             .relative()

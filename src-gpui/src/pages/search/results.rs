@@ -70,7 +70,7 @@ pub struct SearchResults {
     width: WidthProbe,
     /// The grid's row heights, so an unchanged grid lays out once.
     row_heights: RowHeights,
-    /// The cards' `Mod.tsx` entrance, and where it puts them this frame.
+    /// The cards' entrance, and where it puts them this frame.
     entrance: Clock,
     card_frame: Option<(Pixels, f32)>,
     /// The newest search; replacing it drops a stale one's answer.
@@ -165,7 +165,7 @@ impl SearchResults {
         }
     }
 
-    /// The desktop app mounts the page's cards again each time it is shown.
+    /// Plays the cards' entrance again, as it does each time the page is shown.
     pub fn replay_entrance(&mut self) {
         self.entrance.restart();
     }

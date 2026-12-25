@@ -16,7 +16,7 @@ use super::{Stage, title_bar::parts};
 use crate::harness::stage::move_pointer;
 
 /// A point on the title bar, and whether pressing there should drag the
-/// window, as `data-tauri-drag-region` makes it in the desktop app.
+/// window.
 struct Probe {
     name: String,
     at: Point<Pixels>,

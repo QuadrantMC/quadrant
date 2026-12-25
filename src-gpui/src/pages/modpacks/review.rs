@@ -1,8 +1,6 @@
 //! What a shared or synced pack deserves a warning for before it is
-//! installed, after the desktop app's `modpackReview.ts` and
-//! `ModpackReviewWarnings`: files Quadrant has no hash for, mods that
-//! download from a link instead of a provider's CDN, and files someone else
-//! uploaded to Quadrant.
+//! installed: files Quadrant has no hash for, mods that download from a link
+//! instead of a provider's CDN, and files someone else uploaded to Quadrant.
 
 use std::collections::HashSet;
 

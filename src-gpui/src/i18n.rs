@@ -1,5 +1,5 @@
-//! The desktop app's strings (`quadrant/src/locales`) and how i18next picks
-//! one: the chosen language first, then English, then the key itself.
+//! The app's strings (`locales/`, in i18next's JSON format) and how one is
+//! picked: the chosen language first, then English, then the key itself.
 
 use std::sync::{
     LazyLock,
@@ -18,7 +18,7 @@ static UKRAINIAN: Strings =
 static TURKISH: Strings =
     LazyLock::new(|| serde_json::from_str(include_str!("../locales/tr.json")).unwrap_or_default());
 
-/// A language the desktop app ships, kept under the `locale` setting.
+/// A language the app ships, kept under the `locale` setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Locale {
     #[default]
@@ -40,7 +40,7 @@ impl Locale {
         }
     }
 
-    /// The picker's label, untranslated there too.
+    /// The picker's label: the language's own name, never translated.
     pub fn native_name(self) -> &'static str {
         match self {
             Locale::English => "English",
@@ -49,9 +49,9 @@ impl Locale {
         }
     }
 
-    /// The language a `locale` setting names. i18next falls back from a
-    /// regional code (`tr-TR`) to its language and from an unknown one to
-    /// English, which is also what an unset setting means.
+    /// The language a `locale` setting names. A regional code (`tr-TR`) falls
+    /// back to its language and an unknown one to English, which is also what
+    /// an unset setting means.
     pub fn parse(code: Option<&str>) -> Self {
         let code = code.unwrap_or_default();
         let language = code.split(['-', '_']).next().unwrap_or_default();
@@ -88,7 +88,7 @@ impl Locale {
         }
     }
 
-    /// The chain i18next looks a key up in.
+    /// The languages a key is looked up in, in order.
     fn chain(self) -> impl Iterator<Item = Locale> {
         std::iter::once(self).chain((self != Locale::English).then_some(Locale::English))
     }
@@ -131,8 +131,8 @@ fn fill(text: &str, values: &[(&str, &str)]) -> String {
     text
 }
 
-/// The text for `key`, or the key itself when the desktop app has no such
-/// string, so a typo shows up on screen instead of as a blank.
+/// The text for `key`, or the key itself when there is no such string, so a
+/// typo shows up on screen instead of as a blank.
 pub fn t(key: &str) -> SharedString {
     lookup(key).map_or_else(|| key.to_string().into(), SharedString::new_static)
 }
@@ -310,8 +310,8 @@ pub mod tests {
         in_locale(Locale::Ukrainian, || {
             assert_eq!(t("language"), "Мова");
         });
-        // A key only English has, as one added upstream before it's
-        // translated: i18next shows the English string.
+        // A key only English has, as one that isn't translated yet, shows
+        // the English string.
         assert!(lookup_in(Locale::Turkish, "productName").is_some());
         let only_english = ENGLISH
             .keys()
@@ -345,8 +345,8 @@ pub mod tests {
         assert_eq!(Locale::parse(Some("de")), Locale::English);
     }
 
-    /// Node's `Intl.NumberFormat` output for each, from the desktop app's
-    /// `Mod.tsx` options.
+    /// Node's `Intl.NumberFormat` output for each, with the options
+    /// [`compact_count`] names.
     #[test]
     fn compact_counts_match_intl() {
         let cases: [(i64, &str, &str, &str); 8] = [

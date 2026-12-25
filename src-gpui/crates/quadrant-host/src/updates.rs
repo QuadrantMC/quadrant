@@ -1,6 +1,5 @@
-//! Quadrant's updates, for the GPUI app (`src-gpui`) and the Tauri app it
-//! replaces: the update server's URLs and, with the `updates` feature, checking,
-//! verifying and installing a release.
+//! Quadrant's updates: the update server's URLs and, with the `updates`
+//! feature, checking, verifying and installing a release.
 
 use quadrant_core::settings::{CHANNEL, Channel};
 
@@ -91,8 +90,7 @@ pub fn rename_retired_channel(host: &QuadrantHost) -> crate::Result<()> {
 }
 
 /// The update URLs of `channel`, in the order to try them: preview falls back to
-/// stable. The parts are plain strings so Tauri's updater can pass its
-/// `{{target}}`-style placeholders.
+/// stable.
 pub fn urls(channel: Channel, base: &str, platform: &Platform<'_>) -> Vec<String> {
     let base = base.trim_end_matches('/');
     let Platform {
@@ -242,18 +240,6 @@ mod tests {
             [
                 "https://api.test/api/any/quadrant/updates/preview/windows/x86_64/26.11.0-stable?variant=nsis",
                 "https://api.test/api/any/quadrant/updates/stable/windows/x86_64/26.11.0-stable?variant=nsis",
-            ]
-        );
-        let tauri = Platform {
-            target: "{{target}}",
-            arch: "{{arch}}",
-            version: "{{current_version}}",
-            variant: "{{bundle_type}}",
-        };
-        assert_eq!(
-            urls(Channel::Stable, API_BASE, &tauri),
-            [
-                "https://api.usequadrant.dev/api/any/quadrant/updates/stable/{{target}}/{{arch}}/{{current_version}}?variant={{bundle_type}}"
             ]
         );
     }

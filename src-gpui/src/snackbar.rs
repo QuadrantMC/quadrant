@@ -1,5 +1,5 @@
-//! The desktop app's snackbar (`App.tsx`): one message at a time, bottom left,
-//! replaced by the next and hidden after a timeout or by its clear button.
+//! The app's snackbar: one message at a time, bottom left, replaced by the
+//! next and hidden after a timeout or by its clear button.
 
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ mod history;
 use history::History;
 pub use history::HistoryEntry;
 
-/// How long a snackbar stays up, as `useReportSuccess` and `useReportError` set it.
+/// How long a snackbar stays up, unless its [`Snack`] says otherwise.
 pub const TIMEOUT: Duration = Duration::from_millis(5000);
 /// The entrance: opacity 0 to 1 while rising 24px into place.
 pub const ENTER: Duration = Duration::from_millis(300);
@@ -30,20 +30,19 @@ const ENTER_RISE: f32 = 24.;
 /// What a snackbar reports, which picks its colour and icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SnackbarKind {
-    /// `bg-slate-700`, as the desktop app's in-progress export snackbar.
+    /// `bg-slate-700`, as for an export in progress.
     Neutral,
-    /// `bg-emerald-600` with a check mark (`useReportSuccess`).
+    /// `bg-emerald-600` with a check mark.
     Success,
-    /// `bg-emerald-600` without one, as the desktop app's modpack dialog
-    /// confirms a save.
+    /// `bg-emerald-600` without one, as a saved modpack is confirmed.
     Saved,
     /// `bg-emerald-600` with a delete icon and no text, as a deleted
     /// modpack is confirmed.
     Deleted,
-    /// `bg-red-700` (`useReportError`).
+    /// `bg-red-700`, for a failure.
     Error,
-    /// `bg-amber-600`, as `App.tsx` reports a sync update it held back or
-    /// couldn't verify.
+    /// `bg-amber-600`, as for a sync update that was held back or couldn't be
+    /// verified.
     Warning,
 }
 
@@ -72,8 +71,8 @@ impl SnackbarKind {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Message {
     Text(SharedString),
-    /// The export's "Export [archive] 42%" (`App.tsx`), which carries its
-    /// own icon in place of the kind's.
+    /// The export's "Export [archive] 42%", which carries its own icon in
+    /// place of the kind's.
     Export {
         percent: u8,
     },
@@ -133,8 +132,7 @@ pub struct Snack {
     pub kind: SnackbarKind,
     pub message: Message,
     pub timeout: Duration,
-    /// Whether the notifications panel lists it: the desktop app's
-    /// `setSnackbar`, against `setSnackbarNoState`.
+    /// Whether the notifications panel lists it.
     pub remember: bool,
 }
 

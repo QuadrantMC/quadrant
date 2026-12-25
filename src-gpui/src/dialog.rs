@@ -1,5 +1,4 @@
-//! The app's dialogs, after the desktop app's `ConfirmDialog` and
-//! `ModpackEditDialog`: a heading, a body, and a confirm button beside Cancel.
+//! The app's dialogs: a heading, a body, and a confirm button beside Cancel.
 //!
 //! The keyboard works alike in all of them. Enter confirms, from a text field
 //! too, unless the focused control takes it: Cancel cancels, a select opens.

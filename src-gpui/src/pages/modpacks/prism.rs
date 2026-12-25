@@ -1,8 +1,7 @@
-//! The Prism Launcher menu on a local modpack card, after `PrismInstanceMenu`
-//! in the desktop app: apply the modpack to an instance, or unlink an
-//! instance it is applied to. The host lists no instances while the Prism
-//! Launcher setting is off, and without instances the card shows neither the
-//! menu nor the "Applied to" line.
+//! The Prism Launcher menu on a local modpack card: apply the modpack to an
+//! instance, or unlink an instance it is applied to. The host lists no
+//! instances while the Prism Launcher setting is off, and without instances
+//! the card shows neither the menu nor the "Applied to" line.
 
 use std::collections::HashMap;
 
@@ -290,8 +289,8 @@ impl PrismMenus {
     }
 }
 
-/// The floating panel of a Headless UI menu (`menuPanelClass`): a `p-2` bold
-/// slate-800 panel with the card radius, at most `max-w-80` wide.
+/// The floating panel of the menu: a `p-2` bold slate-800 panel with the card
+/// radius, at most `max-w-80` wide.
 fn menu_panel<E: Styled>(panel: E) -> E {
     panel
         .p_2()
@@ -301,8 +300,8 @@ fn menu_panel<E: Styled>(panel: E) -> E {
         .font_weight(FontWeight::BOLD)
 }
 
-/// One entry of such a panel (`menuItemClass`): slate-700 under the pointer,
-/// half transparent while disabled. The layout inside is the caller's.
+/// One entry of such a panel: slate-700 under the pointer, half transparent
+/// while disabled. The layout inside is the caller's.
 fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
     div()
         .id(id)

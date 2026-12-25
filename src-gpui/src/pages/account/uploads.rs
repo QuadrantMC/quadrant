@@ -1,6 +1,5 @@
-//! The account's uploaded mods, after the desktop app's `ModUploadsPage`:
-//! its usage against its limits, and each file with its download link and a
-//! way to delete it.
+//! The account's uploaded mods: its usage against its limits, and each file
+//! with its download link and a way to delete it.
 
 use gpui::{
     App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,

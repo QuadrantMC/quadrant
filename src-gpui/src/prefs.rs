@@ -20,14 +20,14 @@ use crate::{
     theme,
 };
 
-/// The desktop app's `uiScale.ts`: percent of the 16.8px root font size.
+/// The UI scale, in percent of the 16.8px root font size.
 pub const DEFAULT_UI_SCALE: u32 = 100;
 pub const MIN_UI_SCALE: u32 = 50;
 pub const MAX_UI_SCALE: u32 = 200;
 pub const UI_SCALE_STEP: u32 = 10;
 
-/// `clampUiScale`: anything but a finite number is the default; numbers are
-/// rounded into range.
+/// A saved UI scale made valid: anything but a finite number is the default;
+/// numbers are rounded into range.
 pub fn clamp_ui_scale(scale: Option<f64>) -> u32 {
     match scale {
         Some(scale) if scale.is_finite() => scale
@@ -135,7 +135,7 @@ impl Prefs {
         save(cx, &settings::LOCALE, Some(locale.code().to_string()));
     }
 
-    /// `setUiScale`: clamps, applies, saves.
+    /// Clamps, applies and saves the UI scale.
     pub fn set_ui_scale(scale: i64, cx: &mut App) {
         let ui_scale = clamp_ui_scale(Some(scale as f64));
         Self {
@@ -157,7 +157,7 @@ impl Prefs {
     }
 
     /// One [`UI_SCALE_STEP`] up for a positive `direction`, down for a
-    /// negative one, as the desktop app's zoom shortcuts.
+    /// negative one.
     pub fn zoom(direction: i64, cx: &mut App) {
         let scale = i64::from(Self::global(cx).ui_scale);
         Self::set_ui_scale(scale + direction * i64::from(UI_SCALE_STEP), cx);

@@ -1,9 +1,8 @@
-//! What a crash does. The desktop app catches a render error and offers to
-//! reload (`ErrorBoundary.tsx`). Here a panic on GPUI's main thread ends the
-//! process, so the panic hook writes `crash.log` in the data folder and
-//! starts the app again, which then says that something went wrong. A crash
-//! within a minute of such a restart stops there, with the fatal error
-//! report, instead of restarting in a loop.
+//! What a crash does. A panic on GPUI's main thread ends the process, so the
+//! panic hook writes `crash.log` in the data folder and starts the app again,
+//! which then says that something went wrong. A crash within a minute of such a
+//! restart stops there, with the fatal error report, instead of restarting in a
+//! loop.
 
 use std::{
     backtrace::Backtrace,

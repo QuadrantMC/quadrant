@@ -1,6 +1,5 @@
-//! Installing a Quadrant Sync or Quadrant Share pack, after the desktop app's
-//! `useReviewedModpackInstall`: first the question whether it may replace a
-//! local pack, then the one about the files it brings.
+//! Installing a Quadrant Sync or Quadrant Share pack: first the question
+//! whether it may replace a local pack, then the one about the files it brings.
 
 use std::{collections::HashSet, rc::Rc};
 

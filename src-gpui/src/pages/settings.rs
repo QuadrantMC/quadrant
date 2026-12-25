@@ -1,4 +1,4 @@
-//! The Settings page, after `SettingsPage` in the desktop app.
+//! The Settings page.
 //!
 //! The update channel shows while the self-updater runs (feature `updater`).
 //! The language, UI scale, color theme, icon shape and window decorations
@@ -35,7 +35,7 @@ use crate::{
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
 const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
-/// The runtime the version line names, as the desktop app names Tauri's.
+/// The runtime the version line names, and its version.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
 /// Every on/off setting, in the order the page lists them, and what the page
@@ -148,8 +148,8 @@ impl ops::Op for Op {
         match self {
             Op::Set(toggle, on) => {
                 host.change_settings(|values| toggle.setting().write(values, on))?;
-                // Like the desktop app: the choice is kept even when the
-                // telemetry server can't be reached, and the failure reported.
+                // The choice is kept even when the telemetry server can't be
+                // reached, and the failure reported.
                 match (toggle, on) {
                     (Toggle::CollectData, true) => host.send_telemetry().await,
                     (Toggle::CollectData, false) => host.remove_telemetry().await,
@@ -349,7 +349,7 @@ impl SettingsPage {
     /// Makes the change `op` asks for, once a running change to the same
     /// setting ends. Of several asked for meanwhile, only the last is made.
     fn run(&mut self, op: Op, cx: &mut Context<Self>) {
-        // Shown at once, as the desktop app's switches flip before saving.
+        // Shown at once: the switches flip before saving.
         if let Loadable::Ready(settings) = &mut self.settings {
             settings.show(&op);
         }

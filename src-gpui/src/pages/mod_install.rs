@@ -1,5 +1,5 @@
-//! The install page for one mod, after `ModInstallPage` in the desktop app:
-//! its details and dependencies, and where to install it.
+//! The install page for one mod: its details and dependencies, and where to
+//! install it.
 
 mod choices;
 mod details;
@@ -64,7 +64,7 @@ pub enum OpenedFrom {
     /// The mod's card, which was there in the window.
     Card(Bounds<Pixels>),
     /// A link, which may name the file to install. The page then doesn't ask
-    /// for a version or loader, as `ModInstallPage` doesn't for a `fileId`.
+    /// for a version or loader.
     Link { file_id: Option<String> },
 }
 
@@ -104,8 +104,7 @@ pub struct ModInstallView {
     /// Its own, so each install page starts at the top.
     scroll: ScrollHandle,
     transition: Transition,
-    /// The dependencies' `Mod.tsx` entrance, and where it puts them this
-    /// frame.
+    /// The dependency cards' entrance, and where it puts them this frame.
     entrance: Clock,
     card_frame: Option<(Pixels, f32)>,
     _subscriptions: Vec<Subscription>,
@@ -204,8 +203,8 @@ impl ModInstallView {
     }
 
     /// Leaves the page: a page at rest that grew out of a card first
-    /// shrinks back into it, as `ModInstallPage`'s `close` does; one still
-    /// growing, or opened otherwise, leaves at once.
+    /// shrinks back into it; one still growing, or opened otherwise, leaves
+    /// at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.transition.closing() {
             return;
@@ -343,8 +342,8 @@ impl Render for ModInstallView {
             .into_any_element(),
             None => details.into_any_element(),
         };
-        // `data-expand-rest`: the panels that rise and fade in after the
-        // details start growing, and fade out as they shrink.
+        // The panels that rise and fade in after the details start growing, and
+        // fade out as they shrink.
         let rest = move |panel: gpui::Div| match hero {
             Some((_, frame)) => panel
                 .relative()

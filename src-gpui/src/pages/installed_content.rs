@@ -1,6 +1,5 @@
 //! The Installed content page: resource packs and shader packs in the
-//! Minecraft folder and in each Prism Launcher instance, after
-//! `InstalledContentPage` in the desktop app.
+//! Minecraft folder and in each Prism Launcher instance.
 
 use gpui::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,

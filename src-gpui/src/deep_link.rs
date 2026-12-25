@@ -4,10 +4,9 @@
 use quadrant_core::links::Link;
 use url::Url;
 
-/// What a batch of links comes to, in order, as `App.tsx`'s `onOpenUrl` loop
-/// runs them: links that aren't Quadrant's are skipped, and everything but a
-/// `curseforge:` install ends the batch. One that can't be read counts as
-/// unsupported.
+/// What a batch of links comes to, in order: links that aren't Quadrant's are
+/// skipped, and everything but a `curseforge:` install ends the batch. One that
+/// can't be read counts as unsupported.
 pub fn plan(urls: &[String]) -> Vec<Link> {
     let mut links = Vec::new();
     for raw in urls {

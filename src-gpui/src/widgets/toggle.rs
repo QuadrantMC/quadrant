@@ -8,8 +8,8 @@ use gpui_component::Icon;
 
 use crate::{assets::MdIcon, theme};
 
-/// The desktop app's Headless UI switch: an `h-8 w-16` slate-700 track that
-/// turns emerald-800 when on, with a `size-8` slate-300 thumb.
+/// An on/off switch: an `h-8 w-16` slate-700 track that turns emerald-800 when
+/// on, with a `size-8` slate-300 thumb.
 pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     let p = theme::palette();
     let (track, hover) = if on {
@@ -35,7 +35,7 @@ pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         )
 }
 
-/// A `w-5 h-5` checkbox with the desktop app's emerald-600 accent.
+/// A `w-5 h-5` checkbox, emerald-600 when checked.
 pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -52,7 +52,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
                 this.bg(p.positive)
                     .child(Icon::new(MdIcon::Check).size_4().text_color(p.on_accent))
             } else {
-                // Light in every theme, as the browser's unchecked box.
+                // Light in every theme.
                 this.bg(p.on_accent).border_1().border_color(p.text_muted)
             }
         })

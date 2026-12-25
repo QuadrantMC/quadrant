@@ -106,9 +106,8 @@ impl SearchResults {
                             .bg(theme::palette().positive)
                             .text_color(theme::palette().on_accent)
                             .child(Icon::new(MdIcon::ArrowForward).size_5());
-                        // The desktop app's arrow slides away right while
-                        // more results load, rather than turning into a
-                        // spinner.
+                        // The arrow slides away right while more results
+                        // load, rather than turning into a spinner.
                         if loading {
                             arrow
                                 .with_animation(

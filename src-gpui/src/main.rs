@@ -61,7 +61,7 @@ use crate::{
     startup::Services,
 };
 
-/// The desktop app's Tauri identifier, whose data folder this app shares.
+/// The Tauri app's identifier, whose data folder this app shares.
 const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
 /// Quadrant's identity, which this app takes over from the Tauri app: its
 /// installers, Start menu entry, taskbar group and login item replace the

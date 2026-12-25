@@ -1,5 +1,5 @@
-//! The app's own widgets, drawn from `theme`'s tokens after the desktop app's
-//! components. One that belongs to some page is with that page.
+//! The app's own widgets, drawn from `theme`'s tokens. One that belongs to some
+//! page is with that page.
 //!
 //! What to know before using gpui-component's, checked with 1.1.0:
 //!

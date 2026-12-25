@@ -22,7 +22,7 @@ use quadrant_host::{QuadrantHost, QuadrantHostOptions};
 
 use crate::output::{Output, Report};
 
-/// The desktop app's Tauri identifier, whose data folder the CLI shares.
+/// The desktop app's identifier, whose data folder the CLI shares.
 const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
 
 #[derive(Debug, Parser)]

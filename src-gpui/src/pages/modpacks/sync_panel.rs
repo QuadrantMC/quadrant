@@ -1,6 +1,6 @@
-//! The folding Quadrant Sync panel of a card, after the desktop app's
-//! `CloudMembersPanel`: the pack's members, whom an admin can kick, inviting,
-//! deleting the cloud copy, and for an installed pack a force pull.
+//! The folding Quadrant Sync panel of a card: the pack's members, whom an
+//! admin can kick, inviting, deleting the cloud copy, and for an installed
+//! pack a force pull.
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,

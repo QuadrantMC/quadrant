@@ -71,8 +71,8 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
             }
             host.set_config_value(&key, value.clone())?;
             if collects {
-                // Settings.tsx sends or withdraws telemetry the moment the
-                // toggle flips, not on the next launch.
+                // Telemetry is sent or withdrawn the moment the setting
+                // changes, not on the next launch.
                 if host.setting(&settings::COLLECT_USER_DATA)? {
                     host.send_telemetry().await?;
                 } else {

@@ -24,7 +24,7 @@ pub(super) fn last_used(host: &QuadrantHost) -> InstallChoices {
 }
 
 /// An install choice the user made, for the next install and search to start
-/// from, as the desktop app's `lastUsed*` settings.
+/// from, saved in the `lastUsed*` settings.
 pub enum LastUsed<'a> {
     /// A modpack, with its version and its loader.
     Pack(&'a LocalModpack),

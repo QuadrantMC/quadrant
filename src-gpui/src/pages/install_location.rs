@@ -1,8 +1,7 @@
-//! The "Install to" picker for resource packs and shaders, after
-//! `contentLocations.ts` in the desktop app and its use on the Search and
+//! The "Install to" picker for resource packs and shaders on the Search and
 //! mod install pages. A pack can go to the Minecraft folder or to a Prism
-//! Launcher instance; the picker shows only when there is more than one, which
-//! takes the Prism Launcher setting and a Prism Launcher install.
+//! Launcher instance; the picker shows only when there is more than one,
+//! which takes the Prism Launcher setting and a Prism Launcher install.
 
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::select::{SearchableVec, Select, SelectState};

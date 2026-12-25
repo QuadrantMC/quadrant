@@ -17,16 +17,14 @@ pub fn panel() -> Div {
         .bg(theme::palette().surface)
 }
 
-/// The desktop app's `MdExpandMore` beside a heading that folds, pointing up
-/// when `turned`.
+/// The arrow beside a heading that folds, pointing up when `turned`.
 pub fn fold_arrow(turned: bool) -> Icon {
     Icon::new(MdIcon::ExpandMore).when(turned, |icon| {
         icon.rotate(gpui::radians(std::f32::consts::PI))
     })
 }
 
-/// The amber note the desktop app uses for "already installed" and the
-/// source lock.
+/// An amber note, as for "already installed" and the source lock.
 pub fn warning_note(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .px_3()

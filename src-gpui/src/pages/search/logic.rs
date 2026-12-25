@@ -1,6 +1,6 @@
-//! The Search page's pure logic, after `searchLogic.ts` and the filter state
-//! in `SearchPage.tsx`: the filters, and the request each provider gets from
-//! them. [`quadrant_core::search`] picks the providers and orders the results.
+//! The Search page's pure logic: the filters, and the request each provider
+//! gets from them. [`quadrant_core::search`] picks the providers and orders
+//! the results.
 
 use gpui::SharedString;
 use quadrant_core::{

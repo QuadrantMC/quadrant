@@ -63,10 +63,9 @@ pub fn cache(cx: &App) -> Entity<RemoteImages> {
     cx.global::<GlobalImages>().0.clone()
 }
 
-/// The hosts images load from: the providers' CDNs, as the desktop app's
-/// `imageHosts.ts` and CSP allow. Icon and screenshot addresses come from
-/// provider data and shared packs, which their authors control, and any other
-/// host would learn the viewer's address.
+/// The hosts images load from: the providers' CDNs. Icon and screenshot
+/// addresses come from provider data and shared packs, which their authors
+/// control, and any other host would learn the viewer's address.
 const HOSTS: [&str; 4] = [
     "cdn.modrinth.com",
     "media.forgecdn.net",

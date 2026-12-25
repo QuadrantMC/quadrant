@@ -8,8 +8,7 @@ default = []
 curseforge = ["quadrant-core/curseforge"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
-# Checking, verifying and installing releases, and switching between the two
-# apps. The CLI needs neither.
+# Checking, verifying and installing releases. The CLI doesn't need it.
 updates = ["dep:base64", "dep:minisign-verify", "dep:reqwest"]
 
 [dependencies]

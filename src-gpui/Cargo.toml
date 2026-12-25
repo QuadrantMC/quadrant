@@ -83,15 +83,15 @@ path = "src/main.rs"
 
 [features]
 default = ["curseforge"]
-# Needs ETERNAL_API_TOKEN at compile time, as the desktop app's default build does.
+# Needs ETERNAL_API_TOKEN at compile time.
 curseforge = ["quadrant-host/curseforge"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 # Adds `--perf <scenario|all>`, which drives the window and records its frame times.
 perf = []
 # The self-updater: follows the shared `channel` setting on Quadrant's update
-# server, updating this app or switching to Quadrant, and installs signed
-# releases. Release CI turns it on; dev builds leave it off.
+# server and installs signed releases. Release CI turns it on; dev builds
+# leave it off.
 updater = ["quadrant-host/updates"]
 # Perf mode plus gpui's profiler, which adds where each run's time went to its
 # JSON. For diagnosis only: the profiler's overhead skews the frame times.
@@ -114,7 +114,8 @@ log = "0.4"
 notify = "9"
 # The backend, whose crates know nothing of gpui.
 quadrant-core = { path = "crates/quadrant-core" }
-# `single-instance`: one running app per data folder, shared with Quadrant.
+# `single-instance`: one running app per data folder, the Tauri app
+# included.
 quadrant-host = { path = "crates/quadrant-host", features = ["single-instance"] }
 # Already in the tree through quadrant-core; fetches remote images for `img(url)`.
 reqwest = { version = "0.13", default-features = false }
@@ -123,7 +124,7 @@ serde_json = "1"
 smallvec = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"
-# Launch at login, as the desktop app's autostart plugin registers it.
+# Launch at login: registers the app with the system's login items.
 auto-launch = "0.6"
 
 [target.'cfg(windows)'.dependencies]
@@ -187,10 +188,10 @@ binaries = [{ path = "quadrant_next", main = true }]
 # `scripts/stage-sidecars.sh` builds it into target/sidecars first.
 external-binaries = ["target/sidecars/quadrantmc"]
 
-# The link schemes the desktop app registers (`plugins.deep-link` in its
-# tauri.conf.json): the NSIS setup writes them under HKCU\Software\Classes,
-# the .app's Info.plist lists them as CFBundleURLTypes, and the deb's desktop
-# file gets their x-scheme-handler MIME types.
+# The link schemes the app opens: the NSIS setup writes them under
+# HKCU\Software\Classes, the .app's Info.plist lists them as
+# CFBundleURLTypes, and the deb's desktop file gets their x-scheme-handler
+# MIME types.
 [[package.metadata.packager.deep-link-protocols]]
 schemes = ["quadrantnext", "curseforge", "modrinth"]
 

@@ -31,7 +31,6 @@
   "features": "Özellikler",
   "performanceImpact": "Performans etkisi",
   "openSourceOnly": "Yalnızca açık kaynak",
-  "matchCurrentModpack": "Mevcut modpack ile eşleştir",
   "installInto": "Şuraya yükle",
   "noTargetModpack": "Modpack yok (sadece arama)",
   "currentModpack": "Mevcut mod paketi",
@@ -63,7 +62,6 @@
   "brokenColorTheme": "{{file}} yüklenemedi: {{error}}",
   "settings": "Ayarlar",
   "someSettingsRequireReload": "Bazı ayarları uygulamak için uygulamayı yeniden başlatmanız gerekir!",
-  "web": "Modları internetten yükle",
   "choosePreferredAPI": "Tercih edilen API seç (Forge/Fabric)",
   "chooseVersion": "Minecraft versiyonunu seç",
   "chooseModpack": "Modpack seç",
@@ -121,7 +119,6 @@
   "signout": "Oturumu kapat",
   "edit": "Düzenle",
   "register": "Kayıt ol",
-  "modpackSynced": "Quadrant Sync ile senkronize edilen mod paketler: ",
   "cloudSyncDate": "Quadrant Sync'teki sürüm: {{date}}",
   "localSyncDate": "Yerel sürüm: {{date}}",
   "badgeLocal": "Yerel",
@@ -140,7 +137,6 @@
   "autoQuadrantSync": "Mod paketlerin Quadrant Sync ile otomatik olarak senkronize et",
   "showModpackUpdateNotifications": "Mod paketi güncelleme bildirimlerini göster",
   "message": "Mesaj",
-  "migrate": "Verileri taşı",
   "details": "Detaylar",
   "owners": "Sahipleri",
   "owner": "{{username}} (sahip)",
@@ -302,7 +298,6 @@
   "uploadAllProgress": "Yükleniyor: {{current}} / {{total}}",
   "uploadAllDone": "Modpack'e eklenen dosyalar: {{amount}}",
   "uploadFile": "Yükle",
-  "uploadWorking": "Çalışıyor",
   "uploadAdded": "{{name}} modpack'e eklendi.",
   "uploadNoUnknownMods": "Bu modpack'teki her dosya tanınıyor.",
   "uploadProviderCheckFailed": "Quadrant bu dosyaların Modrinth veya CurseForge'da olup olmadığını kontrol edemedi. Bir dosya yüklediğinde yeniden kontrol eder.",
@@ -339,7 +334,5 @@
   "modpackLoaderRequired": "Modpack için bir mod yükleyici seçin.",
   "modDeleted": "Mod silindi",
   "modIdentified": "Mod tanımlandı",
-  "errorBoundaryTitle": "Bir şeyler ters gitti",
-  "errorBoundaryText": "Quadrant beklenmedik bir hatayla karşılaştı. Yeniden yüklemek genellikle sorunu çözer.",
-  "errorBoundaryReload": "Yeniden yükle"
+  "errorBoundaryTitle": "Bir şeyler ters gitti"
 }
