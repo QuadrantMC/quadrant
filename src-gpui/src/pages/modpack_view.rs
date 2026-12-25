@@ -617,7 +617,7 @@ mod tests {
         );
         entry.name = name.into();
         entry.slug = name.to_lowercase();
-        entry.mod_type = ModType::Mod;
+        entry.mod_type = ModType::Mod.into();
         entry.download_count = downloads;
         entry
     }

@@ -236,7 +236,7 @@ async fn register_upload(
     }
     let entry = InstalledMod {
         name: file_name.to_string(),
-        mod_type: ModType::Mod,
+        mod_type: ModType::Mod.into(),
         sha512: Some(sha512.to_string()),
         ..InstalledMod::minimal(
             sha512.to_string(),

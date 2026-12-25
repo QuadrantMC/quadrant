@@ -1,6 +1,6 @@
 //! A mod, a resource pack or a shader pack, and the loader it needs.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::fs::Hashes;
 
@@ -100,10 +100,9 @@ pub struct InstalledMod {
     /// Mod version label (e.g. "1.2.3").
     #[serde(default)]
     pub version: String,
-    /// Broad content type. Entries that were never enriched recorded an empty
-    /// one, and older versions their own words.
-    #[serde(default, deserialize_with = "any_mod_type")]
-    pub mod_type: ModType,
+    /// The word for its content type, which [`Self::content_type`] reads.
+    #[serde(default)]
+    pub mod_type: RecordedType,
     /// Source provider of the mod.
     pub source: ModSource,
     /// Provider slug used to build URLs.
@@ -129,8 +128,25 @@ pub struct InstalledMod {
     pub sha512: Option<String>,
 }
 
-fn any_mod_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ModType, D::Error> {
-    String::deserialize(deserializer).map(ModType::from)
+/// A content type as a manifest has it: empty in an entry that was never
+/// enriched, and in one of another version maybe a word this one doesn't know,
+/// which has to outlive a change made here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecordedType(String);
+
+impl From<ModType> for RecordedType {
+    fn from(mod_type: ModType) -> Self {
+        let word = match mod_type {
+            ModType::Mod => "Mod",
+            ModType::ResourcePack => "ResourcePack",
+            ModType::ShaderPack => "ShaderPack",
+            ModType::Modpack => "Modpack",
+            ModType::DataPack => "DataPack",
+            ModType::Unknown => "Unknown",
+        };
+        Self(word.to_string())
+    }
 }
 
 impl InstalledMod {
@@ -168,7 +184,7 @@ impl InstalledMod {
             name: String::new(),
             download_count: 0,
             version: String::new(),
-            mod_type: ModType::Unknown,
+            mod_type: RecordedType::default(),
             slug: String::new(),
             thumbnail_urls: Vec::new(),
             description: String::new(),
@@ -181,7 +197,7 @@ impl InstalledMod {
     /// What the entry installs. One that was never enriched doesn't say, and
     /// a modpack holds mods.
     pub fn content_type(&self) -> ModType {
-        match self.mod_type {
+        match ModType::from(self.mod_type.0.clone()) {
             ModType::Unknown => ModType::Mod,
             mod_type => mod_type,
         }
@@ -641,7 +657,7 @@ mod tests {
             id: "AANobbMI".to_string(),
             download_count: 7,
             version: "0.5.8".to_string(),
-            mod_type: ModType::Mod,
+            mod_type: ModType::Mod.into(),
             source: ModSource::Modrinth,
             slug: "sodium".to_string(),
             thumbnail_urls: vec!["https://example.invalid/thumb.png".to_string()],
@@ -700,33 +716,29 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_entry_loads_whatever_its_type_says() {
-        let recorded = |mod_type: serde_json::Value| {
+    fn a_manifest_entry_keeps_the_word_for_its_type() {
+        for (word, content_type) in [
+            ("Mod", ModType::Mod),
+            ("ResourcePack", ModType::ResourcePack),
+            ("ShaderPack", ModType::ShaderPack),
+            ("Shader", ModType::ShaderPack),
+            ("Unknown", ModType::Mod),
+            ("", ModType::Mod),
+            ("Plugin", ModType::Mod),
+        ] {
             let entry: InstalledMod = serde_json::from_value(json!({
                 "id": "abc",
                 "source": "ModSource.modRinth",
                 "downloadUrl": "https://cdn.modrinth.com/pack.zip",
-                "modType": mod_type
+                "modType": word
             }))
             .unwrap();
-            let rewritten = serde_json::to_value(&entry).unwrap()["modType"].clone();
-            (entry.mod_type, rewritten)
-        };
-        for (word, mod_type, rewritten) in [
-            ("Mod", ModType::Mod, "Mod"),
-            ("ResourcePack", ModType::ResourcePack, "ResourcePack"),
-            ("ShaderPack", ModType::ShaderPack, "ShaderPack"),
-            ("Shader", ModType::ShaderPack, "ShaderPack"),
-            ("Unknown", ModType::Unknown, "Unknown"),
-            ("", ModType::Unknown, "Unknown"),
-            ("Plugin", ModType::Unknown, "Unknown"),
-        ] {
-            assert_eq!(
-                recorded(json!(word)),
-                (mod_type, json!(rewritten)),
-                "{word:?}"
-            );
+            assert_eq!(entry.content_type(), content_type, "{word:?}");
+            let rewritten = serde_json::to_value(&entry).unwrap();
+            assert_eq!(rewritten["modType"], word);
         }
+        let sodium = RecordedType::from(ModType::Mod);
+        assert_eq!(serde_json::to_value(sodium).unwrap(), "Mod");
     }
 
     #[test]

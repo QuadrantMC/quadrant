@@ -439,7 +439,7 @@ mod tests {
                     name: "Test Mod".to_string(),
                     download_count: 0,
                     version: String::new(),
-                    mod_type: ModType::Unknown,
+                    mod_type: ModType::Unknown.into(),
                     slug: String::new(),
                     thumbnail_urls: Vec::new(),
                     description: String::new(),

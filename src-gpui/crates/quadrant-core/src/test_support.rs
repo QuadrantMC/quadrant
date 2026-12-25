@@ -205,7 +205,7 @@ pub(crate) fn online_mod(id: &str, download_url: String) -> InstalledMod {
         name: id.to_string(),
         download_count: 0,
         version: String::new(),
-        mod_type: ModType::Unknown,
+        mod_type: ModType::Unknown.into(),
         slug: String::new(),
         thumbnail_urls: Vec::new(),
         description: String::new(),

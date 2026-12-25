@@ -12,4 +12,4 @@ pub use modpacks::{
     set_quadrant_version, stated_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
-pub use mods::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};
+pub use mods::{InstalledMod, ModLoader, ModSource, ModType, RecordedType, UniversalModFile};

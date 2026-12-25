@@ -23,7 +23,7 @@ pub async fn enrich_installed_mod(mod_: InstalledMod) -> Result<InstalledMod> {
         name: details.name,
         download_count: details.download_count,
         version: details.version,
-        mod_type: details.mod_type,
+        mod_type: details.mod_type.into(),
         slug: details.slug,
         thumbnail_urls: details.thumbnail_urls,
         description: details.description,
