@@ -557,7 +557,7 @@ impl Render for ModpackView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::motion::Clock;
+    use crate::{motion::Clock, pages::mod_ui::Primary};
     use gpui::px;
     use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};
 
@@ -811,6 +811,25 @@ mod tests {
         view.update(&mut cx, |view, cx| view.toggle_updates(cx));
         cx.run_until_parked();
         assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris", "mod-jei"]);
+    }
+
+    #[gpui::test]
+    fn pressing_update_installs_the_found_file_into_the_pack(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium"], cx);
+        let ModOp::Install(wanted) = update("sodium") else {
+            unreachable!()
+        };
+        let FileChoice::Resolved(file) = wanted.file.clone() else {
+            unreachable!()
+        };
+        view.update(&mut cx, |view, cx| {
+            let card = ModCard::installed(&view.modpack.mods[0], Offer::Update(file));
+            view.press(CardPress::Primary(Primary::Update), &card, cx);
+            let ops = InFlight::<ModOp>::global(cx);
+            let started: Vec<_> = ops.read(cx).iter().collect();
+            assert!(matches!(started[..], [ModOp::Install(request)] if *request == wanted));
+        });
     }
 
     #[gpui::test]
