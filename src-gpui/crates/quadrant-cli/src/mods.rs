@@ -5,7 +5,7 @@ use quadrant_core::{
     error::ErrorCode,
     install::{FileChoice, ProjectRef},
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, stated_version},
     providers::{self, Project, Provider, SearchQuery, SortBy, UpdateCheck},
     search::{self, MergedCategory},
     settings,
@@ -252,6 +252,13 @@ async fn categories(mod_type: ModType, providers: &[Provider]) -> Result<Vec<Mer
     Ok(search::merge_categories(&curseforge?, &modrinth?))
 }
 
+/// The Minecraft version to search for, or `None` for any.
+fn searched_version(asked: Option<String>, target: Option<&LocalModpack>) -> Option<String> {
+    asked
+        .or_else(|| target.map(|modpack| modpack.version.clone()))
+        .filter(|version| version != "any" && stated_version(version).is_some())
+}
+
 async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
     let providers = providers(ctx, &search.sources)?;
     let target = match &search.modpack {
@@ -259,10 +266,7 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
         None => None,
     };
     let is_mod = search.mod_type == ModType::Mod;
-    let version = search
-        .version
-        .or_else(|| target.as_ref().map(|modpack| modpack.version.clone()))
-        .filter(|version| version != "any" && !version.is_empty());
+    let version = searched_version(search.version, target.as_ref());
     let loader = search
         .loader
         .or_else(|| target.as_ref().map(|modpack| modpack.mod_loader))
@@ -606,6 +610,31 @@ fn describe_mod(mod_: &Project) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_pack_without_a_version_is_searched_for_with_any() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        for (name, version) in [("Bare", "-"), ("Pack", "1.21.1")] {
+            let created =
+                ctx.host
+                    .create_modpack(name.to_string(), version.to_string(), ModLoader::Fabric);
+            created.await.unwrap();
+        }
+        let bare = find_modpack(&ctx.host, "Bare").await.unwrap();
+        let pack = find_modpack(&ctx.host, "Pack").await.unwrap();
+
+        assert_eq!(searched_version(None, Some(&bare)), None);
+        assert_eq!(
+            searched_version(None, Some(&pack)).as_deref(),
+            Some("1.21.1")
+        );
+        assert_eq!(searched_version(Some("any".into()), Some(&pack)), None);
+        assert_eq!(
+            searched_version(Some("1.20.1".into()), Some(&bare)).as_deref(),
+            Some("1.20.1")
+        );
+    }
 
     #[tokio::test]
     async fn remove_takes_the_slug_a_mod_was_installed_by() {
