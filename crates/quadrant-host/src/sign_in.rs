@@ -448,14 +448,26 @@ mod tests {
         assert_eq!(pending(&fixture.host), [None, None]);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_connection_that_says_nothing_doesnt_hold_up_the_answer() {
         let fixture = Fixture::new();
         let attempt = Attempt::start(&fixture.host).await;
         let _idle = TcpStream::connect(("127.0.0.1", attempt.port))
             .await
             .unwrap();
-        attempt.visit("/?error=access_denied&state=STATE").await;
+        // The clock jumps once, while the idle connection is being read. A
+        // paused one would also run out on the answer, whose bytes take real
+        // time to arrive.
+        let skip_the_wait = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::pause();
+            tokio::time::advance(READ_TIMEOUT).await;
+            tokio::time::resume();
+        };
+        tokio::join!(
+            attempt.visit("/?error=access_denied&state=STATE"),
+            skip_the_wait
+        );
         let outcome = attempt.outcome.await.unwrap();
         assert!(
             matches!(outcome, Err(SignInError::Denied(_))),
