@@ -195,6 +195,6 @@ The crate is reusable, but it is still shaped by the existing app contract. In p
 
 ## Additional Docs
 
-- [Quadrant Core Overview](../../../docs/quadrant-core.md)
-- [Quadrant Core Architecture](../../../docs/quadrant-core-architecture.md)
-- [Creating a Quadrant Frontend](../../../docs/creating-a-quadrant-frontend.md)
+- [Quadrant Core Overview](../../docs/quadrant-core.md)
+- [Quadrant Core Architecture](../../docs/quadrant-core-architecture.md)
+- [Creating a Quadrant Frontend](../../docs/creating-a-quadrant-frontend.md)
