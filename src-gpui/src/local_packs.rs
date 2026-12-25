@@ -24,6 +24,9 @@ pub struct LocalPacks {
     /// found unchanged keeps its `Arc`. An `Arc` and not an `Rc`, because the
     /// old packs are compared with the new ones off the UI thread.
     packs: Loadable<Vec<Arc<LocalModpack>>>,
+    /// What the last read that worked found. A folder that can't be read for a
+    /// moment is no reason to forget it.
+    last: Vec<Arc<LocalModpack>>,
     reading: Reload,
     folders: Weak<Task<()>>,
 }
@@ -45,6 +48,7 @@ impl LocalPacks {
         let packs = cx.new(|cx| {
             let mut packs = Self {
                 packs: Loadable::Loading,
+                last: Vec::new(),
                 reading: Reload::default(),
                 folders: Weak::new(),
             };
@@ -76,16 +80,14 @@ impl LocalPacks {
         })
     }
 
-    /// Every modpack, with the scratch one "Clear" applies.
+    /// Every modpack, with the scratch one "Clear" applies, or why they can't
+    /// be read now. The other methods go by the last time they could.
     pub fn packs(&self) -> &Loadable<Vec<Arc<LocalModpack>>> {
         &self.packs
     }
 
     fn all(&self) -> &[Arc<LocalModpack>] {
-        match &self.packs {
-            Loadable::Ready(packs) => packs,
-            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
-        }
+        &self.last
     }
 
     /// The modpacks the user made, for a list to pick from.
@@ -152,7 +154,10 @@ impl LocalPacks {
     ) {
         let fresh = match read {
             Ok(None) => return,
-            Ok(Some(packs)) => Loadable::Ready(packs),
+            Ok(Some(packs)) => {
+                self.last.clone_from(&packs);
+                Loadable::Ready(packs)
+            }
             Err(error) => Loadable::from_result(Err(error)),
         };
         if let (Loadable::Failed(old), Loadable::Failed(new)) = (&self.packs, &fresh)
@@ -233,6 +238,23 @@ mod tests {
             cx.executor().advance_clock(watch::DEBOUNCE);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[gpui::test]
+    fn a_read_that_fails_leaves_the_modpacks_known_before(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let packs = cx.update(|_, cx| LocalPacks::global(cx));
+        packs.update(&mut cx, |packs, cx| {
+            packs.found(Ok(vec![pack("Alpha")]), cx);
+            packs.found(Err(anyhow::anyhow!("the disk is gone")), cx);
+            assert!(matches!(packs.packs(), Loadable::Failed(_)));
+            assert!(packs.named("Alpha").is_some());
+            assert_eq!(packs.listed().count(), 1);
+
+            packs.found(Ok(vec![pack("Alpha")]), cx);
+            assert!(matches!(packs.packs(), Loadable::Ready(_)));
+        });
     }
 
     #[gpui::test]
