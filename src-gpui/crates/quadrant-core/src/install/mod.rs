@@ -77,13 +77,13 @@ pub async fn install(
     let ProjectRef { provider, id } = project;
     log::info!("Installing {file:?} of {id} from {provider:?} into {target:?}");
     match &target {
-        InstallTarget::Pack(pack) if pack.manifest()?.is_none() => {
-            return Err(ErrorCode::ModpackMissing.into());
+        InstallTarget::Pack(pack) => {
+            pack.manifest_or_empty()?;
         }
         InstallTarget::GameDirs { dirs, .. } if dirs.is_empty() => {
             return Err(ErrorCode::InvalidRequest.into());
         }
-        InstallTarget::Pack(_) | InstallTarget::GameDirs { .. } => {}
+        InstallTarget::GameDirs { .. } => {}
     }
 
     let is_update = matches!(file, FileChoice::Resolved(_));
@@ -152,7 +152,7 @@ fn put_in_pack(
     file_name: &str,
     mut installed: InstalledMod,
 ) -> Result<()> {
-    pack.edit(|manifest| {
+    pack.edit_or_create(|manifest| {
         let target = pack.path().join(file_name);
         installed.sha512 = Some(copy_into_place(file, &target)?);
         // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
@@ -262,6 +262,31 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["mod.jar", "modConfigV2.json"]);
+    }
+
+    #[tokio::test]
+    async fn a_mod_installed_into_a_folder_without_a_manifest_gives_it_one() {
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/sodium.jar");
+            then.status(200).body("mod bytes");
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("modpacks/bare")).unwrap();
+
+        install(
+            &mod_on_modrinth("sodium"),
+            FileChoice::Resolved(file_at(server.url("/sodium.jar"), b"mod bytes")),
+            InstallTarget::Pack(PackDir::open(dir.path(), "bare").unwrap()),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(manifest(dir.path(), "bare").mods[0].id, "sodium");
+        assert!(dir.path().join("modpacks/bare/sodium.jar").is_file());
     }
 
     #[cfg(unix)]
@@ -730,14 +755,16 @@ mod tests {
             then.status(200);
         });
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("modpacks/bare")).unwrap();
-        let without_manifest = InstallTarget::Pack(PackDir::open(dir.path(), "bare").unwrap());
+        let gone = dir.path().join("modpacks/gone");
+        std::fs::create_dir_all(&gone).unwrap();
+        let without_folder = InstallTarget::Pack(PackDir::open(dir.path(), "gone").unwrap());
+        std::fs::remove_dir(gone).unwrap();
         let nowhere = InstallTarget::GameDirs {
             kind: ContentKind::ShaderPack,
             dirs: Vec::new(),
         };
         for (target, expected) in [
-            (without_manifest, "errorModpackMissing"),
+            (without_folder, "errorModpackMissing"),
             (nowhere, "errorInvalidRequest"),
         ] {
             let error = install(
