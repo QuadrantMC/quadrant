@@ -341,6 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_update_register_delete_and_discover_modpacks() {
+        let _providers = ProviderServer::start().await;
         let (_dir, mc_folder) = setup_mc_folder();
         create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
 

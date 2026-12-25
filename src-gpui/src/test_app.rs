@@ -1,15 +1,40 @@
 //! A test window over a host on throwaway folders, for tests that press the
-//! real pages. Nobody is signed in and no credentials are set.
+//! real pages. Nobody is signed in, no credentials are set, and no request
+//! leaves this machine.
 
 use std::{
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 
 use gpui::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window};
 use gpui_component::Root;
+use httpmock::{Method::GET, MockServer};
 
 use crate::startup::{Services, build_host};
+
+/// What every test asks in place of the mod providers, Prism's metadata and
+/// the Quadrant API. It lists two Minecraft versions and has nothing else.
+static SERVERS: LazyLock<MockServer> = LazyLock::new(|| {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/v2/tag/game_version");
+        then.header("content-type", "application/json").body(
+            r#"[{"version":"1.21.1","version_type":"release"},
+                {"version":"1.20.1","version_type":"release"}]"#,
+        );
+    });
+    for base in [
+        "QUADRANT_TEST_MODRINTH_API_BASE",
+        "QUADRANT_TEST_CURSEFORGE_API_BASE",
+        "QUADRANT_TEST_PRISM_META_BASE",
+        "QUADRANT_API_BASE_URL",
+    ] {
+        unsafe { std::env::set_var(base, server.base_url()) };
+    }
+    server
+});
 
 /// Opens `build`'s view in a window, with `dir/data` and `dir/mc` as the
 /// data and Minecraft folders.
@@ -18,6 +43,7 @@ pub fn open<V: Render>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> (Entity<V>, VisualTestContext) {
+    LazyLock::force(&SERVERS);
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
