@@ -13,7 +13,9 @@ use quadrant_core::{
 use serde::Serialize;
 
 use crate::{
-    Ctx, args, i18n,
+    Ctx, args,
+    content::check_location,
+    i18n,
     modpack::{Update, find_modpack, install_update, project_of},
     output::{Report, table},
 };
@@ -379,6 +381,9 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     } = install_defaults(mod_.mod_type, &modpacks, &versions, &asked, &last_used);
     if request.modpack.is_some() && modpack != request.modpack {
         bail!(ErrorCode::ModpackMissing);
+    }
+    if let Some(location) = &request.location {
+        check_location(location)?;
     }
     if version.is_empty() {
         bail!("no Minecraft version to install for; pass --version");

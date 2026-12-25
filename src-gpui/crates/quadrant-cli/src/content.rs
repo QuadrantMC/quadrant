@@ -1,7 +1,7 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Error, Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    content::{ContentLocation, ContentLocationKind},
+    content::{ContentLocation, ContentLocationKind, parse_location_id},
     models::ModType,
 };
 
@@ -102,6 +102,7 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
             files,
             yes,
         } => {
+            check_location(&location)?;
             confirm(
                 &format!("Permanently delete {} from {location}?", files.join(", ")),
                 yes,
@@ -114,6 +115,7 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
             mod_type,
             open,
         } => {
+            check_location(&location)?;
             let folder = host.content_folder(&location, mod_type)?;
             if open {
                 std::fs::create_dir_all(&folder)?;
@@ -124,13 +126,22 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
     }
 }
 
+/// The host's own error for a malformed id speaks of a download.
+pub fn check_location(id: &str) -> Result<()> {
+    parse_location_id(id)
+        .map(|_| ())
+        .ok_or_else(|| no_location(id))
+}
+
+fn no_location(id: &str) -> Error {
+    anyhow!("no content location {id:?}; `quadrantmc content list` shows them")
+}
+
 fn file_names(locations: &[ContentLocation], id: &str, mod_type: ModType) -> Result<Vec<String>> {
     let location = locations
         .iter()
         .find(|location| location.id == id)
-        .ok_or_else(|| {
-            anyhow!("no content location {id:?}; `quadrantmc content list` shows them")
-        })?;
+        .ok_or_else(|| no_location(id))?;
     let Some(section) = location
         .sections
         .iter()
@@ -206,6 +217,40 @@ pub fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unknown_location_is_named_by_every_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let nowhere = || "nowhere".to_string();
+        let mod_type = ModType::ShaderPack;
+        let commands = [
+            ContentCommand::Copy {
+                from: nowhere(),
+                to: nowhere(),
+                mod_type,
+                files: Vec::new(),
+                all: true,
+            },
+            ContentCommand::Delete {
+                location: nowhere(),
+                mod_type,
+                files: vec!["a.zip".to_string()],
+                yes: true,
+            },
+            ContentCommand::Folder {
+                location: nowhere(),
+                mod_type,
+                open: false,
+            },
+        ];
+        for command in commands {
+            let Err(error) = run(command, &ctx).await else {
+                panic!("there is no such location");
+            };
+            assert!(error.to_string().contains("no content location"), "{error}");
+        }
+    }
 
     #[test]
     fn sizes_use_binary_units() {
