@@ -1,5 +1,17 @@
 //! The app's own widgets, drawn from `theme`'s tokens after the desktop app's
 //! components. One that belongs to some page is with that page.
+//!
+//! What to know before using gpui-component's, checked with 1.1.0:
+//!
+//! - A `ButtonCustomVariant` paints its resting color at 20% strength. Build
+//!   buttons through this module, which sets the background itself.
+//! - `Button::icon` draws the icon in the button's size, whatever size the icon
+//!   has. For another size, add the `Icon` as a child.
+//! - A `Button` sets its label's text size from its `Size`, overriding a text
+//!   size on the button itself. Set the size on the child you pass in.
+//! - `Input` and `Select` draw their own border and background unless
+//!   `.appearance(false)`.
+//! - Its `push_notification` draws its own toast; use `snackbar::show`.
 
 mod badge;
 mod button;

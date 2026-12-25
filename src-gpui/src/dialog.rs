@@ -4,6 +4,9 @@
 //! The keyboard works alike in all of them. Enter confirms, from a text field
 //! too, unless the focused control takes it: Cancel cancels, a select opens.
 //! Escape, the cross and a press outside the dialog cancel.
+//!
+//! An [`Ask`] owns its frame and its keyboard. [`Ask::open_form`] is for one that
+//! stays open while what it asked for runs.
 
 use std::{cell::Cell, rc::Rc};
 

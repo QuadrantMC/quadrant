@@ -1,6 +1,9 @@
 //! Changes to the mods of a modpack: installing, updating, deleting and
 //! identifying one, whichever page asked for it, and how far the downloads
 //! among them are.
+//!
+//! Draw [`Installs::running`] or [`Installs::download`] for the modpack picked,
+//! because a mod can go into two modpacks side by side.
 
 use std::collections::HashMap;
 

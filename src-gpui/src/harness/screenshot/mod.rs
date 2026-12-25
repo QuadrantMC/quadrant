@@ -2,6 +2,14 @@
 //! to PNGs and quits. It reads gpui's scene, not the screen, so other windows
 //! never end up in the picture. The window stays hidden, so the user's clicks
 //! can't land on it while it is driven.
+//!
+//! A picture belongs to a `Scene`, which starts from the default window on the
+//! list of modpacks and makes the rest of its state itself, so it can also be
+//! taken alone. Bring a page into a state through its ordinary methods; only
+//! what those can't reach goes in the page's `preview.rs`. Only the harness
+//! draws the hidden window, so work a view defers until after it renders (a
+//! dialog it opens from `render`) needs an extra `Stage::draw` before the
+//! picture.
 
 mod account;
 mod actions;

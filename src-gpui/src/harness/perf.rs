@@ -2,6 +2,22 @@
 //! window through fixed scenarios and records how long each frame took and
 //! whether it made its refresh. Input is dispatched through gpui, never the
 //! OS, and the host runs without credentials, as in screenshot mode.
+//!
+//! To judge a change, compare a run with one of the same command at its parent
+//! commit, on the same sandbox:
+//!
+//! - The scenarios, durations and the dropped-frame rule stay as they are, since
+//!   changing them invalidates every earlier number.
+//! - What counts is `draw` and `over`, the frames whose draw exceeded the budget
+//!   of `1000 / max(120, Hz)` ms. Off screen, Windows sometimes stalls
+//!   `Present`, so `frame`, `dropped` and `missed` count only in a visible run.
+//! - Build and run nothing else meanwhile. The summary's `load` is the cores
+//!   other processes used. A run that warns about load, real input or lost focus
+//!   was disturbed: run it again, or compare it only with runs under similar
+//!   load.
+//! - A visible run is maximized and focused, for a final confirmation only.
+//! - A frame counts as drawn when `QuadrantApp` renders, so a `cached()` root
+//!   view would hide frames.
 
 mod frames;
 #[cfg(feature = "perf-profile")]

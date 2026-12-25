@@ -2,6 +2,9 @@
 //! mod install pages: how many columns a width gets, after each grid's
 //! Tailwind classes in the desktop app, and a virtualized list whose items
 //! are rows of cards.
+//!
+//! A virtualized list goes through its `HintedList` or `GridList` with the
+//! `probe` laid after it, or the wheel can't reach rows not drawn yet.
 
 use std::{
     cell::{Cell, RefCell},

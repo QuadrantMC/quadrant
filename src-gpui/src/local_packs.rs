@@ -3,6 +3,11 @@
 //! A page keeps a [`Watch`] while it is shown, and draws from the store,
 //! which it observes. Whatever changes a modpack calls [`LocalPacks::changed`]
 //! rather than telling the pages.
+//!
+//! Leave the work a change makes (cards, the list's order) to the frame that
+//! draws it, so a hidden page costs next to nothing. Ask the host, not the
+//! store, what an old list must not answer, such as whether an install replaces
+//! a pack.
 
 use std::{
     rc::{Rc, Weak},

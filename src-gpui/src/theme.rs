@@ -5,6 +5,8 @@
 //! The root font size is the desktop app's 16.8px, and gpui-component's `Root`
 //! makes it the window's rem size, so gpui's Tailwind-named helpers (`h_10`,
 //! `px_4`, `text_2xl`, ...) measure the same as the Tailwind classes they mirror.
+//! A length the desktop app gives in rem is `rems(..)`, or [`rem`] when computed,
+//! so it follows the UI scale; `px` stays for its `[..px]` classes.
 
 use std::{
     borrow::Cow,
