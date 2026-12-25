@@ -712,6 +712,32 @@ fn enter_answers_a_dialog_like_its_first_button(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn every_sync_the_cloud_refused_is_asked_about(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = crate::test_app::open(dir.path(), cx, ModpacksPage::new);
+    cx.update(|_, cx| {
+        InFlight::<Op>::global(cx).update(cx, |_, cx| {
+            for name in ["Alpha", "Beta"] {
+                let op = Op::Sync {
+                    modpack: local(name, Some(name)),
+                    overwrite: false,
+                };
+                let result = Ok(super::op::Outcome::OlderThanCloud);
+                cx.emit(crate::ops::Ended { op, result });
+            }
+        });
+    });
+    for left in [true, false] {
+        cx.run_until_parked();
+        assert!(asks(&mut cx));
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            assert_eq!(window.has_active_dialog(cx), left);
+        });
+    }
+}
+
+#[gpui::test]
 fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
     for (name, open, stops) in [
         ("install", INSTALL, 2),

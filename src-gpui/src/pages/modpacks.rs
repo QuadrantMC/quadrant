@@ -87,8 +87,9 @@ pub struct ModpacksPage {
     leaving_done: Task<()>,
     /// Held while the page is shown.
     watch: Option<Watch>,
-    /// A sync the cloud refused for being older, waiting for the dialog.
-    sync_conflict: Option<Arc<LocalModpack>>,
+    /// The syncs the cloud refused for being older, waiting for the page to be
+    /// drawn, which asks about each.
+    sync_conflicts: Vec<Arc<LocalModpack>>,
 }
 
 impl ModpacksPage {
@@ -116,7 +117,7 @@ impl ModpacksPage {
             leaving: None,
             leaving_done: Task::ready(()),
             watch: Some(LocalPacks::watch(cx)),
-            sync_conflict: None,
+            sync_conflicts: Vec::new(),
         }
     }
 
@@ -151,7 +152,9 @@ impl ModpacksPage {
                 self.open_shared((**modpack).clone(), origin, window, cx);
             }
             (Op::Sync { modpack, .. }, Ok(Outcome::OlderThanCloud)) => {
-                self.sync_conflict = Some(modpack.clone());
+                self.sync_conflicts
+                    .retain(|waiting| waiting.name != modpack.name);
+                self.sync_conflicts.push(modpack.clone());
                 cx.notify();
             }
             _ => {}
@@ -286,7 +289,7 @@ fn pill<E: Styled>(control: E) -> E {
 
 impl Render for ModpacksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(modpack) = self.sync_conflict.take() {
+        for modpack in self.sync_conflicts.drain(..) {
             let page = cx.entity();
             window.defer(cx, move |window, cx| {
                 page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
