@@ -32,7 +32,7 @@ pub struct Found {
     pub more: More,
     /// Installed since they were found, by mod id and the location picked for
     /// it: their download button retires. A mod is here only until its modpack
-    /// is read again.
+    /// is read again, a resource or shader pack until one is deleted.
     pub installed: HashSet<(String, Option<String>)>,
 }
 
@@ -98,7 +98,7 @@ impl Found {
 
 /// Runs the requests side by side and answers in their order.
 pub async fn search_all(requests: Vec<(Provider, SearchQuery)>) -> Vec<Answer> {
-    futures::future::join_all(requests.into_iter().map(async |(provider, query)| {
+    futures::future::join_all(requests.into_iter().map(|(provider, query)| async move {
         let answer = provider
             .search(query)
             .await

@@ -17,7 +17,7 @@ use quadrant_core::{
 use super::{
     Pack,
     cloud::{CloudList, CloudPack},
-    form::Editor,
+    form,
     install::Installer,
     list::ModpackList,
     op::Op,
@@ -45,24 +45,17 @@ pub enum OpenMods {
 
 pub struct Cards {
     cloud: Entity<CloudList>,
-    editor: Entity<Editor>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
     pub(super) panels: Entity<SyncPanels>,
 }
 
 impl Cards {
-    pub fn new(
-        cloud: Entity<CloudList>,
-        editor: Entity<Editor>,
-        installer: Entity<Installer>,
-        cx: &mut App,
-    ) -> Self {
+    pub fn new(cloud: Entity<CloudList>, installer: Entity<Installer>, cx: &mut App) -> Self {
         Self {
             prism: cx.new(PrismMenus::new),
             panels: cx.new(|cx| SyncPanels::new(cloud.clone(), installer.clone(), cx)),
             cloud,
-            editor,
             installer,
         }
     }
@@ -139,14 +132,11 @@ impl Cards {
         });
         let update = {
             let button = button("update", place, Tone::Primary, "update", MdIcon::Edit, cx);
-            let (editor, modpack) = (self.editor.clone(), modpack.clone());
+            let modpack = modpack.clone();
             opener(
                 button.disabled(broken),
                 |op| matches!(op, Op::Update { from, .. } if from == name),
-                move |_: &mut ModpackList, window, cx| {
-                    let modpack = modpack.clone();
-                    editor.update(cx, |editor, cx| editor.edit(modpack, window, cx))
-                },
+                move |_: &mut ModpackList, window, cx| form::edit(modpack.clone(), window, cx),
                 cx,
             )
         };

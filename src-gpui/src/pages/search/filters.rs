@@ -8,8 +8,8 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, ScrollHandle, Task, Window};
 use gpui_component::select::{SearchableVec, SelectEvent, SelectState};
 use quadrant_core::{
-    models::{LocalModpack, ModLoader},
-    providers::{Provider, SearchCategory, SearchQuery, get_versions},
+    models::{LocalModpack, ModLoader, stated_version},
+    providers::{Provider, SearchCategory, SearchQuery},
     search::{MergedCategory, merge_categories},
     settings,
 };
@@ -19,6 +19,7 @@ use crate::{
     backend::Backend,
     loadable::Loadable,
     local_packs::LocalPacks,
+    minecraft_versions::MinecraftVersions,
     motion::Clock,
     pages::{
         install_location::LocationPicker,
@@ -42,8 +43,6 @@ enum Boot {
 struct Saved {
     filters: Filters,
     open: bool,
-    /// The versions to pick from.
-    versions: Vec<String>,
 }
 
 /// A search finds something else now.
@@ -60,6 +59,7 @@ pub struct FiltersPanel {
     /// `categories` grouped for the sidebar, made as they load.
     facets: Vec<Section>,
     packs: Entity<LocalPacks>,
+    versions: Entity<MinecraftVersions>,
     target_picker: Picker<Option<String>>,
     version_picker: Picker<Option<String>>,
     /// Where a quick-installed pack goes. Not saved: it follows the
@@ -85,6 +85,11 @@ impl FiltersPanel {
             this.offer_targets(window, cx);
             this.finish_boot(window, cx);
             cx.notify();
+        })
+        .detach();
+        let versions = MinecraftVersions::refresh(cx);
+        cx.observe_in(&versions, window, |this, _, window, cx| {
+            this.offer_versions(window, cx);
         })
         .detach();
         cx.subscribe_in(&target_picker, window, |this, _, event, window, cx| {
@@ -114,6 +119,7 @@ impl FiltersPanel {
             categories: Loadable::Idle,
             facets: Vec::new(),
             packs,
+            versions,
             target_picker,
             version_picker,
             install_to: cx.new(|cx| LocationPicker::new(window, cx)),
@@ -122,17 +128,13 @@ impl FiltersPanel {
             boot: Boot::Reading,
         };
         panel.offer_targets(window, cx);
+        panel.offer_versions(window, cx);
         panel.start_boot(window, cx);
         panel
     }
 
     fn start_boot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let task = Backend::global(cx).run(cx, |host| async move {
-            // A version list that fails to load leaves only "Any version".
-            let versions = get_versions()
-                .await
-                .map(|versions| versions.into_iter().map(|v| v.version).collect())
-                .unwrap_or_default();
             let config = host.config_values()?;
             let saved = settings::SEARCH_FILTERS.read(&config);
             Ok(Saved {
@@ -142,7 +144,6 @@ impl FiltersPanel {
                     settings::CURSEFORGE.read(&config),
                     settings::MODRINTH.read(&config),
                 ),
-                versions,
             })
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -153,7 +154,6 @@ impl FiltersPanel {
                     Saved {
                         filters: Filters::default(),
                         open: true,
-                        versions: Vec::new(),
                     }
                 }));
                 this.finish_boot(window, cx);
@@ -178,17 +178,6 @@ impl FiltersPanel {
         if self.target_modpack(cx).is_none() {
             self.filters.target = None;
         }
-        let versions: Vec<_> = std::iter::once(any_version())
-            .chain(
-                saved
-                    .versions
-                    .into_iter()
-                    .map(|version| Choice::new(version.clone(), Some(version))),
-            )
-            .collect();
-        self.version_picker.update(cx, |picker, cx| {
-            picker.set_items(SearchableVec::new(versions), window, cx)
-        });
         self.load_locations(window, cx);
         self.sync_pickers(window, cx);
         self.load_categories(cx);
@@ -214,8 +203,34 @@ impl FiltersPanel {
         });
     }
 
-    /// Re-reads the "Install to" locations as the page is shown again.
+    /// Fills the version picker with "Any version", the list once there is
+    /// one, and the version searched for, which may be a snapshot.
+    fn offer_versions(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let versions = match self.versions.read(cx).list() {
+            Loadable::Ready(versions) => &versions[..],
+            Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
+        };
+        let version = self.filters.version.clone();
+        let missing = version
+            .iter()
+            .filter(|version| stated_version(version).is_some() && !versions.contains(version));
+        let choices: Vec<_> = std::iter::once(any_version())
+            .chain(
+                missing
+                    .chain(versions)
+                    .map(|version| Choice::new(version.clone(), Some(version.clone()))),
+            )
+            .collect();
+        self.version_picker.update(cx, |picker, cx| {
+            picker.set_items(SearchableVec::new(choices), window, cx);
+            picker.set_selected_value(&version, window, cx);
+        });
+    }
+
+    /// Re-reads the Minecraft versions and the "Install to" locations as the
+    /// page is shown again.
     pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        MinecraftVersions::refresh(cx);
         let mod_type = self.filters.content.mod_type();
         self.install_to
             .update(cx, |picker, cx| picker.revalidate(mod_type, window, cx));
@@ -345,10 +360,7 @@ impl FiltersPanel {
         self.target_picker.update(cx, |picker, cx| {
             picker.set_selected_value(&target, window, cx)
         });
-        let version = self.filters.version.clone();
-        self.version_picker.update(cx, |picker, cx| {
-            picker.set_selected_value(&version, window, cx)
-        });
+        self.offer_versions(window, cx);
     }
 
     fn save(&self, cx: &mut Context<Self>) {
@@ -455,15 +467,61 @@ pub mod tests {
         });
     }
 
+    /// Picks a Minecraft version as the picker does, if it is offered.
+    fn offers(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) -> bool {
+        panel.update_in(cx, |panel, window, cx| {
+            panel.version_picker.update(cx, |picker, cx| {
+                picker.set_selected_value(&Some("1.20.1".into()), window, cx);
+                picker.selected_value().is_some()
+            })
+        })
+    }
+
+    #[gpui::test]
+    fn the_version_searched_for_shows_without_a_list(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.versions.update(cx, |versions, cx| versions.fail(cx));
+            panel.change(window, cx, |filters| {
+                filters.version = Some("1.19.4".into())
+            });
+            let picked = panel.version_picker.read(cx).selected_value();
+            assert_eq!(picked, Some(&Some("1.19.4".into())));
+        });
+    }
+
+    #[gpui::test]
+    fn the_versions_are_offered_once_there_is_a_connection(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        let versions = panel.read_with(&cx, |panel, _| panel.versions.clone());
+        versions.update(&mut cx, |versions, cx| versions.fail(cx));
+        assert!(!offers(&panel, &mut cx));
+        panel.update_in(&mut cx, |panel, window, cx| {
+            edit(panel, |filters| filters.version = Some("1.21.1".into()));
+            panel.revalidate(window, cx)
+        });
+        test_app::wait_for(&mut cx, "the version searched for", |cx| {
+            panel.read_with(cx, |panel, cx| {
+                let picked = panel.version_picker.read(cx).selected_value();
+                picked == Some(&Some("1.21.1".into()))
+            })
+        });
+        assert!(offers(&panel, &mut cx));
+    }
+
     #[gpui::test]
     fn a_changed_modpack_leaves_what_is_typed_into_a_picker(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
         wait_until_booted(&panel, &mut cx);
+        test_app::wait_for(&mut cx, "the versions", |cx| offers(&panel, cx));
         panel.update_in(&mut cx, |panel, window, cx| {
             panel.version_picker.update(cx, |picker, cx| {
-                let versions = ["1.21.1", "1.20.1"].map(|v| Choice::new(v, Some(v.to_string())));
-                picker.set_items(SearchableVec::new(versions.to_vec()), window, cx);
+                picker.set_selected_value(&None, window, cx);
                 picker.focus(window, cx);
             });
         });

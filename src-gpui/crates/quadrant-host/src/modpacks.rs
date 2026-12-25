@@ -9,7 +9,8 @@ use quadrant_core::{
     events::HostEvent,
     install::modpack::{Replaced, install_modpack, install_synced_modpack, replaced_by_install},
     models::{
-        CloudLink, InstalledModpack, LocalModpack, ModLoader, QuadrantShareSubmissionResponse,
+        CloudLink, InstalledModpack, LocalModpack, ModLoader, NO_VERSION,
+        QuadrantShareSubmissionResponse,
     },
     modpacks::{
         FREE_MODPACK, apply_modpack,
@@ -118,7 +119,7 @@ impl QuadrantHost {
             })
             .unwrap_or_default();
         let newest = versions.into_iter().next();
-        let version = newest.map_or_else(|| "-".to_string(), |newest| newest.version);
+        let version = newest.map_or_else(|| NO_VERSION.to_string(), |newest| newest.version);
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
         let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;

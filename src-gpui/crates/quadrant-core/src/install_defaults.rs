@@ -1,7 +1,7 @@
 //! What a mod or pack is installed for when nobody said, or only said a part
 //! of it.
 
-use crate::models::{LocalModpack, ModLoader, ModType};
+use crate::models::{LocalModpack, ModLoader, ModType, stated_version};
 
 /// What someone asked for, or used last. `None` where they made no choice.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,27 +49,22 @@ pub fn install_defaults<'a>(
     let known = |loader: &ModLoader| *loader != ModLoader::Unknown;
     let version = asked
         .version
-        .as_ref()
-        // A folder without a manifest is listed with the version "-".
-        .or_else(|| {
-            modpack
-                .map(|modpack| &modpack.version)
-                .filter(|version| !matches!(version.as_str(), "" | "-"))
-        })
+        .as_deref()
+        .or_else(|| modpack.and_then(|modpack| stated_version(&modpack.version)))
         .or_else(|| {
             last_used
                 .version
-                .as_ref()
-                .filter(|version| versions.contains(version))
+                .as_deref()
+                .filter(|last| versions.iter().any(|version| version == last))
         })
-        .or_else(|| versions.first());
+        .or_else(|| versions.first().map(String::as_str));
     let loader = asked
         .loader
         .or_else(|| modpack.map(|modpack| modpack.mod_loader).filter(known))
         .or_else(|| last_used.loader.filter(known));
     InstallDefaults {
         modpack: modpack.map(|modpack| modpack.name.clone()),
-        version: version.cloned().unwrap_or_default(),
+        version: version.unwrap_or_default().to_string(),
         loader: loader.unwrap_or(ModLoader::Unknown),
     }
 }

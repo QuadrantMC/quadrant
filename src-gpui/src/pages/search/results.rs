@@ -39,6 +39,7 @@ use crate::{
     motion::Clock,
     ops::{Ended, InFlight},
     pages::{
+        installed_content::op::Op as ContentOp,
         mod_grid::{self, RowHeights, WidthProbe},
         mod_ui::{CardPress, CardStatus, Primary},
     },
@@ -88,6 +89,7 @@ impl SearchResults {
             cx.new(|cx| SelectState::new(SearchableVec::new(sorts.to_vec()), None, window, cx));
         let installs = Installs::global(cx);
         let ops = InFlight::global(cx);
+        let content = InFlight::global(cx);
         let packs = LocalPacks::global(cx);
         let subscriptions = vec![
             cx.observe(&installs, |_, _, cx| cx.notify()),
@@ -105,6 +107,16 @@ impl SearchResults {
                     && !request.is_update()
                 {
                     this.retire(request, cx);
+                    cx.notify();
+                }
+            }),
+            // It names a file and not the project it came from, so what is
+            // still there is offered again too.
+            cx.subscribe(&content, |this, _, ended: &Ended<ContentOp>, cx| {
+                if let (ContentOp::Delete { .. }, Loadable::Ready(found)) =
+                    (&ended.op, &mut this.found)
+                {
+                    found.installed.clear();
                     cx.notify();
                 }
             }),
@@ -610,6 +622,7 @@ pub mod tests {
         installs::Running,
         pages::{
             SearchPage,
+            installed_content::model::{Control, SectionFiles},
             mod_install::ModInstallView,
             search::{
                 filters::tests::{edit, pick_location, wait_until_booted},
@@ -786,6 +799,34 @@ pub mod tests {
         modpack_has(Vec::new(), &mut cx);
         let card = page.read_with(&cx, first_card);
         assert!(!card.installed && !card.finished);
+    }
+
+    #[gpui::test]
+    fn an_installed_shader_is_offered_again_once_a_pack_is_deleted(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let mut shader = result("Complementary", ModSource::Modrinth, 10, "2026-01-01");
+        shader.mod_type = ModType::ShaderPack;
+        page.update(&mut cx, |page, cx| {
+            show(page, found(vec![vec![shader.clone()]]), cx);
+            let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+            let done = InstallRequest::into_target(&shader, &alpha, None);
+            page.results
+                .update(cx, |results, cx| results.retire(&done, cx));
+            assert!(first_card(page, cx).finished);
+            let delete = ContentOp::Delete {
+                control: Control::Selection,
+                groups: vec![SectionFiles::of(
+                    "minecraft",
+                    ModType::ShaderPack,
+                    &["Complementary.zip"],
+                )],
+            };
+            InFlight::start(delete, cx);
+        });
+        test_app::wait_for(&mut cx, "the download button", |cx| {
+            page.read_with(cx, |page, cx| !first_card(page, cx).finished)
+        });
     }
 
     #[gpui::test]

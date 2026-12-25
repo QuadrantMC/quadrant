@@ -146,9 +146,10 @@ impl Notifications {
             return Ok(());
         }
         history.sort_by(by_age);
-        self.save_cursor(next.clone())?;
-        self.inbox().cursor = Some(next);
-        self.take_in(history).await
+        self.inbox().cursor = Some(next.clone());
+        self.take_in(history).await?;
+        // Only now, so that the next start brings again what a quit cuts off.
+        self.save_cursor(next)
     }
 
     async fn connect(&self) -> Result<Socket> {
@@ -541,6 +542,30 @@ mod tests {
         notifications.forget();
         notifications.take_in_frame(&update).await.unwrap();
         assert_eq!(minutes_synced(&fixture).await, 1);
+    }
+
+    #[tokio::test]
+    async fn an_update_cut_off_by_a_quit_comes_again_at_the_next_start() {
+        let fixture = Fixture::new();
+        // Its modpack still has to be asked for, which is where it is cut off.
+        let update = Notification {
+            message: "{}".to_string(),
+            ..pushed_after(1)
+        };
+        fixture.serve_history("access", &update);
+        let [quit, next] = [(); 2].map(|()| notifications(&fixture.folders));
+        let mut events = quit.events.subscribe();
+        tokio::select! {
+            biased;
+            _ = events.recv() => {}
+            _ = quit.catch_up() => panic!("the update waited for nothing"),
+        }
+
+        let mut events = next.events.subscribe();
+        next.catch_up().await.unwrap();
+        assert!(lists_the_cloud_pack_again(&mut events), "it is carried out");
+        let cursor = next.saved_cursor().unwrap();
+        assert_eq!(cursor.notification_id.as_deref(), Some("update"));
     }
 
     /// The user can then install it from the list of cloud packs, so that has to

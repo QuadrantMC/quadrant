@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::{
     Ctx,
     modpack::{confirm_replace, confirm_unverifiable_files, find_modpack, valid_name},
-    output::{Report, confirm, sync_date, table},
+    output::{Report, confirm, date, table},
 };
 
 #[derive(Debug, Subcommand)]
@@ -103,7 +103,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
                                 "{} {}",
                                 entry.synced.minecraft_version, entry.synced.mod_loader
                             ),
-                            sync_date(entry.synced.synced_at()),
+                            date(entry.synced.synced_at()),
                             match &entry.local_name {
                                 Some(name) => format!("local: {name}"),
                                 None => "cloud only".to_string(),

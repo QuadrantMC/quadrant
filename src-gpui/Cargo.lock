@@ -6046,6 +6046,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "httpmock",
  "image",
  "ksni",
  "log",

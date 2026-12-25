@@ -9,7 +9,8 @@ use crate::{
         write_file_atomically,
     },
     models::{
-        InstalledModpack, ModLoader, SyncInfo, UnreadableManifest, modpack_path, quadrant_version,
+        InstalledModpack, ModLoader, NO_VERSION, SyncInfo, UnreadableManifest, modpack_path,
+        quadrant_version,
     },
 };
 use std::{
@@ -165,7 +166,7 @@ impl PackDir {
                 mod_config_version: String::new(),
                 quadrant_version: String::new(),
                 name: self.name.clone(),
-                version: "-".to_string(),
+                version: NO_VERSION.to_string(),
                 mod_loader: ModLoader::Unknown,
                 mods: Vec::new(),
             }),

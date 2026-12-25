@@ -7,8 +7,7 @@ use gpui_component::select::{SearchableVec, SelectEvent};
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    models::{LocalModpack, ModType},
-    providers::{MinecraftVersion, get_versions},
+    models::{LocalModpack, ModType, stated_version},
 };
 use quadrant_host::QuadrantHost;
 
@@ -28,29 +27,17 @@ use crate::{
     widgets::Choice,
 };
 
-/// What the pickers offer beside the modpacks.
+/// What the pickers offer beside the modpacks and the versions.
 pub(super) struct Choices {
-    /// `None` when the list couldn't be read.
-    versions: Option<Vec<String>>,
     saved: InstallChoices,
     locations: Vec<ContentLocation>,
 }
 
 impl Choices {
-    async fn read(
-        host: &QuadrantHost,
-        mod_type: ModType,
-        versions: impl Future<Output = anyhow::Result<Vec<MinecraftVersion>>>,
-    ) -> Self {
-        let (versions, locations) =
-            futures::join!(versions, install_location::list_for(host, mod_type));
-        let versions = versions
-            .map(|versions| versions.into_iter().map(|each| each.version).collect())
-            .inspect_err(|error| log::warn!("Couldn't list the Minecraft versions: {error:#}"));
+    fn read(host: &QuadrantHost, mod_type: ModType) -> Self {
         Self {
-            versions: versions.ok(),
             saved: last_used(host),
-            locations,
+            locations: install_location::list_for(host, mod_type),
         }
     }
 }
@@ -60,12 +47,11 @@ impl Choices {
 fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
     let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
-    // As in `install_defaults`: a pack without a version says "-".
-    let packs = packs.filter(|version| !matches!(version.as_str(), "" | "-"));
-    let mut versions = Vec::new();
-    for version in saved.version.iter().chain(packs) {
-        if !versions.contains(version) {
-            versions.push(version.clone());
+    let mut versions: Vec<String> = Vec::new();
+    let used = saved.version.iter().chain(packs);
+    for version in used.filter_map(|version| stated_version(version)) {
+        if !versions.iter().any(|known| known == version) {
+            versions.push(version.to_string());
         }
     }
     versions
@@ -74,9 +60,11 @@ fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec
 impl ModInstallView {
     pub(super) fn load_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.item.mod_type;
-        let task = Backend::global(cx).run(cx, move |host| async move {
-            Ok(Choices::read(&host, mod_type, get_versions()).await)
-        });
+        let task =
+            Backend::global(cx).run(
+                cx,
+                move |host| async move { Ok(Choices::read(&host, mod_type)) },
+            );
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -103,17 +91,57 @@ impl ModInstallView {
             }
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => return,
         };
-        if let Some(choices) = self.choices.take() {
-            let versions = choices
-                .versions
-                .unwrap_or_else(|| known_versions(&modpacks, &choices.saved));
-            self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
-            self.fill_locations(choices.locations, &modpacks, window, cx);
-            self.pickers = Loadable::Ready(());
-            self.progress = self.download(cx).unwrap_or_default();
-        } else if matches!(self.pickers, Loadable::Ready(())) {
-            self.offer_modpacks(&modpacks, window, cx);
+        if matches!(self.pickers, Loadable::Ready(())) {
+            return self.offer_modpacks(&modpacks, window, cx);
         }
+        let versions = match self.versions.read(cx).list() {
+            Loadable::Ready(versions) => Some(versions.clone()),
+            Loadable::Failed(_) => None,
+            Loadable::Idle | Loadable::Loading => return,
+        };
+        let Some(choices) = self.choices.take() else {
+            return;
+        };
+        let versions = versions.unwrap_or_else(|| known_versions(&modpacks, &choices.saved));
+        self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
+        self.fill_locations(choices.locations, &modpacks, window, cx);
+        self.pickers = Loadable::Ready(());
+        self.progress = self.download(cx).unwrap_or_default();
+    }
+
+    /// Offers the full list of versions in place of the known ones, which
+    /// leaves the picked one as it is.
+    pub(super) fn versions_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.pickers, Loadable::Ready(())) {
+            return self.offer(window, cx);
+        }
+        if let Loadable::Ready(versions) = self.versions.read(cx).list() {
+            let versions = versions.clone();
+            let picked = self.version.read(cx).selected_value().cloned();
+            let picked = picked.or_else(|| versions.first().cloned());
+            self.offer_versions(&versions, &picked.unwrap_or_default(), window, cx);
+        }
+    }
+
+    /// Lists `versions` in their picker with `picked`, which may be one they
+    /// lack.
+    fn offer_versions(
+        &self,
+        versions: &[String],
+        picked: &String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let missing = (!picked.is_empty() && !versions.contains(picked)).then_some(picked);
+        let choices: Vec<_> = missing
+            .into_iter()
+            .chain(versions)
+            .map(|version| Choice::new(version.clone(), version.clone()))
+            .collect();
+        self.version.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(choices), window, cx);
+            select.set_selected_value(picked, window, cx);
+        });
     }
 
     /// Lists `modpacks` in their picker, which keeps the picked one while it
@@ -152,20 +180,7 @@ impl ModInstallView {
             &asked,
             saved,
         );
-        let mut version_choices: Vec<_> = versions
-            .iter()
-            .map(|version| Choice::new(version.clone(), version.clone()))
-            .collect();
-        if !targets.version.is_empty() && !versions.contains(&targets.version) {
-            version_choices.insert(
-                0,
-                Choice::new(targets.version.clone(), targets.version.clone()),
-            );
-        }
-        self.version.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(version_choices), window, cx);
-            select.set_selected_value(&targets.version, window, cx);
-        });
+        self.offer_versions(versions, &targets.version, window, cx);
         let mut loaders = loader_options(self.item.source.site().as_slice());
         if !loaders.contains(&targets.loader) {
             loaders.insert(0, targets.loader);
@@ -239,6 +254,7 @@ impl ModInstallView {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use gpui::App;
     use quadrant_core::{
         install::FileChoice,
         models::{ModLoader, ModSource},
@@ -249,6 +265,7 @@ pub(super) mod tests {
     use crate::{
         installs::{ModOp, Progress},
         local_packs::LocalPacks,
+        minecraft_versions::MinecraftVersions,
         ops::InFlight,
         pages::{
             mod_install::{OpenInstall, tests::opened},
@@ -270,10 +287,9 @@ pub(super) mod tests {
         cx: &mut Context<ModInstallView>,
     ) {
         let host = Backend::global(cx).host();
-        let offline = async { Err(anyhow::anyhow!("offline")) };
-        let read = Choices::read(&host, view.item.mod_type, offline);
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        view.choices = Some(runtime.block_on(read));
+        view.choices = Some(Choices::read(&host, view.item.mod_type));
+        view.pickers = Loadable::Loading;
+        view.versions.update(cx, |versions, cx| versions.fail(cx));
         view.offer(window, cx);
     }
 
@@ -300,10 +316,11 @@ pub(super) mod tests {
             modpack("free", "-", ModLoader::Unknown),
             modpack("Alpha", "1.21.1", ModLoader::Fabric),
         ]);
-        assert_eq!(
-            known_versions(&packs, &InstallChoices::default()),
-            ["1.21.1"]
-        );
+        let picked_last = InstallChoices {
+            version: Some("-".into()),
+            ..InstallChoices::default()
+        };
+        assert_eq!(known_versions(&packs, &picked_last), ["1.21.1"]);
     }
 
     #[gpui::test]
@@ -347,6 +364,38 @@ pub(super) mod tests {
                 }
             });
         }
+    }
+
+    #[gpui::test]
+    fn an_open_page_offers_the_versions_once_there_is_a_connection(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let sodium = result("Sodium", ModSource::Online, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(opened(sodium), window, cx)
+        });
+        let picked = |view: &ModInstallView, cx: &App| {
+            let picker = view.version.read(cx);
+            picker.selected_value().cloned()
+        };
+        view.update_in(&mut cx, |view, window, cx| {
+            let beta = modpack("Beta", "1.19.4", ModLoader::Fabric);
+            view.packs
+                .update(cx, |packs, cx| packs.found(Ok(vec![beta]), cx));
+            offer_offline(view, window, cx);
+            assert_eq!(picked(view, cx).as_deref(), Some("1.19.4"));
+            MinecraftVersions::refresh(cx);
+        });
+        test_app::wait_for(&mut cx, "the full list", |cx| {
+            view.update_in(cx, |view, window, cx| {
+                assert_eq!(picked(view, cx).as_deref(), Some("1.19.4"), "still picked");
+                view.version.update(cx, |select, cx| {
+                    select.set_selected_value(&"1.20.1".to_string(), window, cx);
+                    let offered = select.selected_value().is_some();
+                    select.set_selected_value(&"1.19.4".to_string(), window, cx);
+                    offered
+                })
+            })
+        });
     }
 
     #[gpui::test]

@@ -6,12 +6,11 @@ use std::sync::Arc;
 use gpui::{Context, Window};
 use quadrant_core::models::LocalModpack;
 
-use super::ModpacksPage;
+use super::{ModpacksPage, form};
 
 impl ModpacksPage {
     pub fn open_create_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.list.read(cx).editor.clone();
-        editor.update(cx, |editor, cx| editor.create(window, cx));
+        form::create(window, cx);
     }
 
     pub fn open_update_dialog(
@@ -20,8 +19,7 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor = self.list.read(cx).editor.clone();
-        editor.update(cx, |editor, cx| editor.edit(modpack, window, cx));
+        form::edit(modpack, window, cx);
     }
 }
 

@@ -155,6 +155,9 @@ raw-window-handle = "0.6"
 [dev-dependencies]
 # gpui's test window, for tests that draw, resize and scroll real lists.
 gpui = { version = "=0.3.0", features = ["test-support"] }
+httpmock = { workspace = true }
+# `test-support`: the mod providers moved to a stand-in, see `test_app`.
+quadrant-core = { path = "crates/quadrant-core", features = ["test-support"] }
 tempfile = "3"
 
 [build-dependencies]

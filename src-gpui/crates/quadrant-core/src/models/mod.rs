@@ -8,7 +8,8 @@ mod mods;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
 pub use modpacks::{
-    InstalledModpack, LocalModpack, SyncInfo, modpack_path, quadrant_version, set_quadrant_version,
+    InstalledModpack, LocalModpack, NO_VERSION, SyncInfo, modpack_path, quadrant_version,
+    set_quadrant_version, stated_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
 pub use mods::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};

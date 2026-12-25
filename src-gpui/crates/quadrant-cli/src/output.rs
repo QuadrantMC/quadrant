@@ -206,7 +206,7 @@ pub fn plain(text: &str) -> String {
         .collect()
 }
 
-pub fn sync_date(at: DateTime<Utc>) -> String {
+pub fn date(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
