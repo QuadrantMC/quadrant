@@ -77,4 +77,4 @@ That means:
 - there is no official HTTP server in this crate
 - there is no official FFI layer in this crate
 - frontend contracts are still defined by the host
-- the current React frontend in this repo still talks to Tauri directly
+- the app in `src-gpui` calls `quadrant-host` directly, without a transport

@@ -9,7 +9,7 @@
 - desktop integrations
 - runtime orchestration
 
-The current Tauri app is one host implementation. The same crate can be embedded by another Rust desktop shell, a CLI, or a future service process.
+Its host is `quadrant-host`, which the app (`src-gpui`), the `quadrantmc` command and the retired Tauri app share. Another program can use that crate too, or implement a host of its own.
 
 For the higher-level docs index, see:
 
@@ -90,7 +90,7 @@ That service layer is where the host should:
 - perform authorization and shell-specific checks
 - convert `HostEvent` into frontend event names
 
-The current Tauri app follows this shape through thin wrapper commands and the adapter in [src-tauri/src/tauri_adapter.rs](Q:/quadrant/src-tauri/src/tauri_adapter.rs).
+`QuadrantHost` is that service layer. The app and the CLI call it directly and need no transport, because they are written in Rust too.
 
 ## What Still Belongs Outside Core
 
@@ -106,13 +106,15 @@ Even after extraction, these are host concerns:
 - process lifecycle
 - frontend command transport
 
-## Current Host: Tauri
+## The Host: quadrant-host
 
-The current Tauri host provides the adapter implementation in:
+[quadrant-host](../src-gpui/crates/quadrant-host/src/lib.rs) implements the ports of `quadrant-core`:
 
-- [src-tauri/src/tauri_adapter.rs](Q:/quadrant/src-tauri/src/tauri_adapter.rs)
+- settings in [config_store.rs](../src-gpui/crates/quadrant-host/src/config_store.rs), which keeps `config.json`
+- secrets in [keyring.rs](../src-gpui/crates/quadrant-host/src/keyring.rs), which uses the system's keyring
+- events in [events.rs](../src-gpui/crates/quadrant-host/src/events.rs), which hands them to every subscriber
 
-That file maps Tauri store, keyring, event emission, notifications, dialogs, and runtime state into the `quadrant-core` traits.
+It also runs the background work of a signed-in account. Windows, the tray, dialogs and native notifications belong to the program that embeds it.
 
 ## Stability Rules
 
@@ -129,12 +131,12 @@ The practical meaning is:
 
 ## Recommended Future Shape
 
-If a non-Tauri frontend is added, the cleanest structure is:
+If a frontend that isn't written in Rust is added, the cleanest structure is:
 
 1. Keep `quadrant-core` as the domain/backend library.
-2. Add a host process that implements the ports.
+2. Embed `quadrant-host` in a host process.
 3. Add a transport layer that exposes stable frontend operations.
-4. Make the frontend depend only on that transport layer, not directly on Tauri APIs.
+4. Make the frontend depend only on that transport layer.
 
 ## Deployment Models
 
