@@ -184,7 +184,6 @@ Your frontend should not call the raw `quadrant-core` functions directly. Wrap t
 
 ```ts
 export interface QuadrantBackendClient {
-  initConfig(): Promise<void>;
   getMinecraftFolder(): Promise<string>;
 
   getModpacks(hideFree: boolean): Promise<LocalModpack[]>;
@@ -256,6 +255,7 @@ Your frontend needs to respond to:
 
 - `ModProgress`
 - `ModpackDownloadProgress`
+- `ModpackDownloadFailed`
 - `ExportProgress`
 - `SettingChanged`
 - `ModpackSyncWarning`

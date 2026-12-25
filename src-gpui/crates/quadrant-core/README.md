@@ -88,6 +88,7 @@ Receives typed backend events such as:
 
 - `ModProgress`
 - `ModpackDownloadProgress`
+- `ModpackDownloadFailed`
 - `ExportProgress`
 - `SettingChanged`
 - `ModpackSyncWarning`
