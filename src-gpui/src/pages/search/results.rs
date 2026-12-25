@@ -600,7 +600,8 @@ fn empty_state(
 #[cfg(test)]
 pub mod tests {
     use quadrant_core::{
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
+        install::FileChoice,
+        models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, UniversalModFile},
         providers::Provider,
     };
 
@@ -728,6 +729,34 @@ pub mod tests {
             retire(page, request("Alpha", None), cx);
             assert!(offered(page, cx));
         });
+    }
+
+    #[gpui::test]
+    fn an_install_takes_the_offer_away_and_an_update_does_not(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
+        let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        let install = InstallRequest::into_target(&sodium, &alpha, None);
+        let update = InstallRequest {
+            file: FileChoice::Resolved(UniversalModFile {
+                id: None,
+                file_name: "sodium.jar".into(),
+                download_url: "https://example.com/sodium.jar".into(),
+                sha1: String::new(),
+                sha512: None,
+                size: 0,
+            }),
+            ..install.clone()
+        };
+        for (request, taken) in [(update, false), (install, true)] {
+            cx.update(|_, cx| {
+                InFlight::<ModOp>::global(cx).update(cx, |_, cx| {
+                    let op = ModOp::Install(request);
+                    cx.emit(Ended { op, result: Ok(()) })
+                });
+            });
+            assert_eq!(page.read_with(&cx, first_card).finished, taken);
+        }
     }
 
     #[gpui::test]
