@@ -30,7 +30,7 @@ use folders::{NewPackFolder, StagingDir};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Replaced {
     Nothing,
-    /// The local copy of the same cloud pack, which may predate the link.
+    /// The local copy of the same cloud pack.
     OwnCopy,
     /// The local copy of the same cloud pack with changes that were never
     /// synced.
@@ -58,8 +58,10 @@ pub fn replaced_by_install(
     let Some(cloud_id) = cloud_id else {
         return Ok(Replaced::AnotherPack);
     };
-    let linked = pack.sync_info().and_then(|info| info.modpack_id);
-    let is_copy = linked.is_none_or(|linked| linked == cloud_id);
+    let synced = pack.sync_info().filter(|info| info.last_synced != 0);
+    // Old versions didn't record which cloud pack one was synced with.
+    let is_copy =
+        synced.is_some_and(|info| info.modpack_id.is_none_or(|linked| linked == cloud_id));
     Ok(if !is_copy {
         Replaced::AnotherPack
     } else if pack.changed_since_sync()? {
@@ -1333,6 +1335,10 @@ mod tests {
 
         create_modpack(&mc_folder, "pack", "1.21.1", ModLoader::Fabric).unwrap();
         assert_eq!(replaced(None), Replaced::AnotherPack);
+        assert_eq!(replaced(Some("one")), Replaced::AnotherPack);
+
+        // Synced by a version that didn't record with which cloud pack.
+        set_modpack_sync_date(&mc_folder, 1, "pack", None).unwrap();
         assert_eq!(replaced(Some("one")), Replaced::OwnCopy);
 
         set_modpack_sync_date(&mc_folder, 1, "pack", Some("one")).unwrap();
