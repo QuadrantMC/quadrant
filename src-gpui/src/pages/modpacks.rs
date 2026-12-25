@@ -47,6 +47,7 @@ use cloud::CloudPack;
 use details::{Origin, SharedPack};
 use install::Installer;
 use list::ModpackList;
+pub use op::is_installing;
 use op::{Op, Outcome};
 
 /// A modpack of the list.

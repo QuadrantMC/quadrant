@@ -21,7 +21,7 @@ pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
-pub use modpacks::ModpacksPage;
+pub use modpacks::{ModpacksPage, is_installing};
 pub use search::SearchPage;
 pub use settings::SettingsPage;
 

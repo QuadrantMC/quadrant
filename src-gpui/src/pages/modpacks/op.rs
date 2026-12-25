@@ -96,11 +96,13 @@ impl ops::Op for Op {
     }
 
     /// A mod can't be put into a modpack that is gone or has another name by
-    /// the time it is downloaded.
+    /// the time it is downloaded, and one put into a modpack that is replaced
+    /// goes with it.
     fn blocked(&self, cx: &App) -> bool {
         let name = match self {
             Op::Delete(name) => name,
             Op::Update { from, to } if *from != to.name => from,
+            Op::Install { modpack, .. } => &modpack.name,
             _ => return false,
         };
         InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
@@ -206,6 +208,15 @@ impl ops::Op for Op {
         }
         LocalPacks::changed(cx);
     }
+}
+
+/// Whether a modpack is being downloaded as `name`, which replaces the one
+/// there and what is put into it meanwhile.
+pub fn is_installing(name: &str, cx: &App) -> bool {
+    InFlight::is_any(
+        cx,
+        |op| matches!(op, Op::Install { modpack, .. } if modpack.name == name),
+    )
 }
 
 impl Op {
@@ -360,13 +371,47 @@ mod tests {
                 from: "Alpha".into(),
                 to: NewModpack::parse(name, "1.21.1", Some(ModLoader::Fabric), false).unwrap(),
             };
-            for op in [Op::Delete("Alpha".into()), update("Renamed")] {
+            for op in [
+                Op::Delete("Alpha".into()),
+                update("Renamed"),
+                install("Alpha"),
+            ] {
                 assert!(!InFlight::start(op, cx));
                 assert_eq!(snackbar::text(cx), Some(t("errorBusy")));
             }
             assert!(!Op::Delete("Beta".into()).blocked(cx));
             assert!(!update("Alpha").blocked(cx));
         });
+    }
+
+    #[gpui::test]
+    fn nothing_goes_into_a_modpack_being_replaced(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        cx.update(|_, cx| {
+            InFlight::global(cx).update(cx, |ops, cx| ops.preview([install("Alpha")], cx));
+            let delete = |modpack: &str| ModOp::Delete {
+                modpack: modpack.into(),
+                id: "sodium".into(),
+            };
+            assert!(!InFlight::start(delete("Alpha"), cx));
+            assert_eq!(snackbar::text(cx), Some(t("errorBusy")));
+            assert!(!delete("Beta").blocked(cx));
+        });
+    }
+
+    fn install(name: &str) -> Op {
+        Op::Install {
+            modpack: Box::new(InstalledModpack {
+                mod_config_version: "2".into(),
+                quadrant_version: String::new(),
+                name: name.into(),
+                version: "1.21.1".into(),
+                mod_loader: ModLoader::Fabric,
+                mods: Vec::new(),
+            }),
+            link: None,
+        }
     }
 
     /// Runs each op against a throwaway Minecraft folder through the same host

@@ -13,7 +13,7 @@ use quadrant_core::{
 };
 
 use super::{
-    op::Op,
+    op::{Op, is_installing},
     review::{self, Review},
 };
 use crate::{
@@ -41,7 +41,7 @@ impl Installer {
         cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
             // Quadrant Sync may be updating another modpack meanwhile.
             if let HostEvent::ModpackDownloadProgress { modpack, progress } = event
-                && installs(modpack, cx)
+                && is_installing(modpack, cx)
             {
                 // Only the op's own answer confirms success.
                 this.progress = Some(progress.unfinished().fraction());
@@ -80,7 +80,7 @@ impl Installer {
         link: Option<CloudLink>,
         cx: &mut App,
     ) -> Button {
-        let (tone, label) = if installs(name, cx) {
+        let (tone, label) = if is_installing(name, cx) {
             let progress = this.read(cx).progress.unwrap_or_default();
             (Tone::Neutral, format!("{:.2}%", progress * 100.).into())
         } else {
@@ -165,13 +165,6 @@ impl Installer {
         })
         .detach();
     }
-}
-
-/// Whether a pack named `name` is being installed.
-fn installs(name: &str, cx: &mut App) -> bool {
-    InFlight::global(cx)
-        .read(cx)
-        .any(|op| matches!(op, Op::Install { modpack, .. } if modpack.name == name))
 }
 
 fn start_reviewed(op: Op, name: &str, review: Review, window: &mut Window, cx: &mut App) {

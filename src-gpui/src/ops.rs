@@ -27,8 +27,9 @@ pub trait Op: Clone + Send + 'static {
     /// policy among ops of a kind.
     fn waits_for(&self, running: &Self) -> bool;
 
-    /// Whether an op of another kind works on what `self` would take away. No
-    /// button shows that one, so the user is told to try again later.
+    /// Whether an op of another kind works on what `self` would take away, or
+    /// would take away what `self` does. No button shows that one, so the user
+    /// is told to try again later.
     fn blocked(&self, _: &App) -> bool {
         false
     }

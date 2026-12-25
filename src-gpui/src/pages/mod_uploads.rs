@@ -28,7 +28,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::{Ended, InFlight, Op},
-    pages::installed_content::format_size,
+    pages::{installed_content::format_size, is_installing},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets,
@@ -290,6 +290,10 @@ impl Op for FileOp {
     /// next may take.
     fn waits_for(&self, running: &Self) -> bool {
         self.modpack == running.modpack
+    }
+
+    fn blocked(&self, cx: &App) -> bool {
+        is_installing(&self.modpack, cx)
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<FileState> {

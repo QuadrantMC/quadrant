@@ -18,7 +18,7 @@ use crate::{
     i18n::t,
     local_packs::LocalPacks,
     ops::{Ended, InFlight, Op},
-    pages::is_pack,
+    pages::{is_installing, is_pack},
     snackbar::{self, SnackbarKind},
 };
 
@@ -124,6 +124,10 @@ impl Op for ModOp {
     /// Changes to one mod of one modpack wait for each other.
     fn waits_for(&self, running: &Self) -> bool {
         (self.id(), self.modpack()) == (running.id(), running.modpack())
+    }
+
+    fn blocked(&self, cx: &App) -> bool {
+        self.modpack().is_some_and(|name| is_installing(name, cx))
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<()> {
