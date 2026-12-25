@@ -19,6 +19,9 @@ pub struct Mod {
     pub select_url: Option<String>,
 }
 
+/// What React shows for a project without an icon.
+const NO_ICON: &str = "https://github.com/QuadrantMC/quadrant/raw/next/public/logoNoBg.png";
+
 /// What a page looks up, with the buttons it wants on the card.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +38,10 @@ pub struct GetModArgs {
 impl Mod {
     /// A search result. `suits` says whether it goes into the current modpack
     /// without the install page.
-    pub fn found(project: Project, suits: bool) -> Self {
+    pub fn found(mut project: Project, suits: bool) -> Self {
+        if project.mod_icon_url.is_empty() {
+            project.mod_icon_url = NO_ICON.to_string();
+        }
         Self {
             autoinstallable: suits && project.distributable,
             project,
@@ -194,6 +200,16 @@ mod tests {
         let mut plain = expected(false, true);
         plain["modpack"] = json!("");
         assert_eq!(dependency, plain);
+    }
+
+    #[test]
+    fn a_project_without_an_icon_gets_quadrants_logo() {
+        let project = Project {
+            mod_icon_url: String::new(),
+            ..sodium()
+        };
+        let card = serde_json::to_value(Mod::found(project, false)).unwrap();
+        assert_eq!(card["modIconUrl"], NO_ICON);
     }
 
     #[test]
