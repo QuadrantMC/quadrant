@@ -277,8 +277,8 @@ enum FileAction {
 
 /// An action on one jar of a modpack.
 #[derive(Clone, Debug)]
-struct FileOp {
-    modpack: String,
+pub struct FileOp {
+    pub modpack: String,
     file_name: String,
     action: FileAction,
 }

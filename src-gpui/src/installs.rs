@@ -89,7 +89,7 @@ impl ModOp {
 
     /// The modpack whose mod it changes. A resource or shader pack goes into
     /// game folders, whichever modpack it was picked for.
-    fn modpack(&self) -> Option<&str> {
+    pub fn modpack(&self) -> Option<&str> {
         match self {
             Self::Install(request) if is_pack(request.mod_type) => None,
             Self::Install(request) => request.modpack.as_deref(),

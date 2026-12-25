@@ -10,17 +10,28 @@ use std::mem::discriminant;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Window};
 use gpui_component::button::Button;
+use quadrant_core::error::ErrorCode;
 use quadrant_host::QuadrantHost;
 
-use crate::{backend::Backend, i18n::describe};
+use crate::{
+    backend::Backend,
+    i18n::describe,
+    snackbar::{self, SnackbarKind},
+};
 
 pub trait Op: Clone + Send + 'static {
     /// What a finished op hands back.
     type Done: Send + 'static;
 
     /// Whether `self` can't start while `running` runs. This is the whole
-    /// policy of a kind of op.
+    /// policy among ops of a kind.
     fn waits_for(&self, running: &Self) -> bool;
+
+    /// Whether an op of another kind works on what `self` would take away. No
+    /// button shows that one, so the user is told to try again later.
+    fn blocked(&self, _: &App) -> bool {
+        false
+    }
 
     /// Whether the button that starts `self` is the one that started
     /// `running`, and so shows it.
@@ -86,6 +97,12 @@ impl<O: Op> InFlight<O> {
         self.iter().any(matches)
     }
 
+    /// [`Self::any`] of the ops of a kind that may not have run yet.
+    pub fn is_any(cx: &App, matches: impl FnMut(&O) -> bool) -> bool {
+        cx.try_global::<GlobalInFlight<O>>()
+            .is_some_and(|ops| ops.0.read(cx).any(matches))
+    }
+
     /// Whether `op` can't start now.
     pub fn waits(&self, op: &O) -> bool {
         self.any(|running| op.waits_for(running))
@@ -105,6 +122,10 @@ impl<O: Op> InFlight<O> {
     ) -> bool {
         let ops = Self::global(cx);
         if ops.read(cx).waits(&op) {
+            return false;
+        }
+        if op.blocked(cx) {
+            snackbar::show(cx, SnackbarKind::Error, describe(ErrorCode::Busy.into()));
             return false;
         }
         let id = ops.update(cx, |ops, cx| {
@@ -177,10 +198,7 @@ pub fn opener<O: Op, V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        snackbar::{self, SnackbarKind},
-        test_app,
-    };
+    use crate::test_app;
     use gpui::{Empty, IntoElement, Render, TestAppContext, VisualTestContext};
 
     /// Writes "done" for one target, or fails for "bad".

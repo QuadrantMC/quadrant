@@ -16,8 +16,10 @@ use super::form::NewModpack;
 use crate::{
     dialog::{self, Ask},
     i18n::t,
+    installs::ModOp,
     local_packs::LocalPacks,
     ops::{self, InFlight},
+    pages::mod_uploads::FileOp,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -91,6 +93,18 @@ impl ops::Op for Op {
     fn waits_for(&self, running: &Self) -> bool {
         let lanes = running.lanes();
         self.lanes().iter().any(|lane| lanes.contains(lane))
+    }
+
+    /// A mod can't be put into a modpack that is gone or has another name by
+    /// the time it is downloaded.
+    fn blocked(&self, cx: &App) -> bool {
+        let name = match self {
+            Op::Delete(name) => name,
+            Op::Update { from, to } if *from != to.name => from,
+            _ => return false,
+        };
+        InFlight::<ModOp>::is_any(cx, |op| op.modpack() == Some(name))
+            || InFlight::<FileOp>::is_any(cx, |op| op.modpack == *name)
     }
 
     fn same(&self, running: &Self) -> bool {
@@ -330,6 +344,29 @@ mod tests {
             Some((SnackbarKind::Deleted, SharedString::default()))
         );
         assert_eq!(Op::Clear.done_text(), None);
+    }
+
+    #[gpui::test]
+    fn a_modpack_stays_while_a_mod_goes_into_it(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        cx.update(|_, cx| {
+            let running = ModOp::Delete {
+                modpack: "Alpha".into(),
+                id: "sodium".into(),
+            };
+            InFlight::global(cx).update(cx, |ops, cx| ops.preview([running], cx));
+            let update = |name: &str| Op::Update {
+                from: "Alpha".into(),
+                to: NewModpack::parse(name, "1.21.1", Some(ModLoader::Fabric), false).unwrap(),
+            };
+            for op in [Op::Delete("Alpha".into()), update("Renamed")] {
+                assert!(!InFlight::start(op, cx));
+                assert_eq!(snackbar::text(cx), Some(t("errorBusy")));
+            }
+            assert!(!Op::Delete("Beta".into()).blocked(cx));
+            assert!(!update("Alpha").blocked(cx));
+        });
     }
 
     /// Runs each op against a throwaway Minecraft folder through the same host
