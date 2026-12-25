@@ -5,8 +5,8 @@ use chrono::DateTime;
 use serde::Serialize;
 
 use crate::{
-    mc_mod::{Project, Provider, SearchCategory, SortBy},
     models::ModLoader,
+    providers::{Project, Provider, SearchCategory, SortBy},
 };
 
 /// A category both providers may have under different ids, so one choice
@@ -198,7 +198,7 @@ fn date_value(value: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mc_mod::ModType, models::ModSource};
+    use crate::models::{ModSource, ModType};
 
     const BOTH: [Provider; 2] = [Provider::CurseForge, Provider::Modrinth];
 

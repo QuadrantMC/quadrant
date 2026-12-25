@@ -21,7 +21,7 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use quadrant_core::mc_mod::{Project, SortBy};
+use quadrant_core::providers::{Project, SortBy};
 
 use super::{
     controls,
@@ -600,8 +600,8 @@ fn empty_state(
 #[cfg(test)]
 pub mod tests {
     use quadrant_core::{
-        mc_mod::{ModType, Provider},
-        models::{InstalledMod, LocalModpack, ModLoader, ModSource},
+        models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType},
+        providers::Provider,
     };
 
     use super::*;

@@ -13,12 +13,10 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
 use quadrant_core::{
-    account::mod_uploads::{
-        LimitReason, ModUploads, UnknownModFile, UnknownModFiles, UploadBlocker, UploadLimits,
-        UploadOutcome,
-    },
-    mc_mod::Provider,
+    account::mod_uploads::{LimitReason, ModUploads, UploadLimits, UploadOutcome},
     models::{InstalledMod, ModSource},
+    providers::Provider,
+    unknown_mods::{UnknownModFile, UnknownModFiles, UploadBlocker},
 };
 use quadrant_host::QuadrantHost;
 

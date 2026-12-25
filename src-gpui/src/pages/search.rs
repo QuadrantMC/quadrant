@@ -18,10 +18,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
-use quadrant_core::{
-    links::ModLink,
-    mc_mod::{ModType, Project},
-};
+use quadrant_core::{links::ModLink, models::ModType, providers::Project};
 
 use self::{
     filters::FiltersPanel,

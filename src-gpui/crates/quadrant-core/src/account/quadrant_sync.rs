@@ -1,22 +1,21 @@
 //! Synced modpack and collaboration APIs.
 
-use std::{borrow::Borrow, cmp::Reverse};
-
-use anyhow::Context as _;
-use chrono::{DateTime, Utc};
-use reqwest::Method;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-
 use super::client::{AccountClient, json, refusal};
 use crate::{
     Result,
     error::ErrorCode,
     models::{
-        InstalledMod, InstalledModpack, LocalModpack, ModLoader, pack_matches, quadrant_version,
+        CloudLink, InstalledMod, InstalledModpack, LocalModpack, ModLoader, pack_matches,
+        quadrant_version,
     },
     ports::SecretStore,
 };
+use anyhow::Context as _;
+use chrono::{DateTime, Utc};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{borrow::Borrow, cmp::Reverse};
 
 /// Body the backend answers a sync conflict with when the submitted modpack is
 /// older than the stored one.
@@ -40,7 +39,7 @@ pub struct SyncedModpack {
     pub minecraft_version: String,
     /// Target mod loader.
     pub mod_loader: ModLoader,
-    /// Serialized mod list payload.
+    /// The mod list as JSON, which [`Self::to_installed`] reads.
     pub mods: String,
     /// Owners and collaborators of the modpack.
     pub owners: Vec<ModpackOwner>,
@@ -48,13 +47,6 @@ pub struct SyncedModpack {
     pub last_synced: i64,
     /// Stable cloud modpack identifier.
     pub modpack_id: String,
-}
-
-/// Which cloud modpack a local one is a copy of, and as of when.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloudLink {
-    pub modpack_id: String,
-    pub synced_at: DateTime<Utc>,
 }
 
 /// Sync times up to this are in seconds, and later ones in milliseconds.
@@ -132,6 +124,9 @@ impl<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>> Modpack<L, C> {
 /// records, or by name for one that records none, unless another local one is
 /// linked to that cloud copy. The cloud copies without a local one follow,
 /// the most recently synced first.
+///
+/// Automatic updates don't use this. They reach only a pack that records the
+/// cloud copy's id, never one that shares its name.
 pub fn pair_modpacks<L: Borrow<LocalModpack>, C: Borrow<SyncedModpack>>(
     locals: impl IntoIterator<Item = L>,
     cloud: impl IntoIterator<Item = C>,

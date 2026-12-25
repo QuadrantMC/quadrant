@@ -5,7 +5,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Disableable as _, h_flex, select::Select, v_flex};
-use quadrant_core::mc_mod::ModType;
+use quadrant_core::models::ModType;
 
 use super::ModInstallView;
 use crate::{

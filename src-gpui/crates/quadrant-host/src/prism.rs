@@ -92,7 +92,9 @@ impl PrismLauncher {
         for instance in self.instances()? {
             let planned = prism::resolve_instance_dir(&instances_dir, &instance.id)
                 .and_then(|instance_dir| prism::read_pack_manifest(&instance_dir))
-                .and_then(|pack| prism::plan_sync(&pack, &modpack.version, modpack.mod_loader));
+                .and_then(|pack| {
+                    prism::components::plan_sync(&pack, &modpack.version, modpack.mod_loader)
+                });
             match planned {
                 Ok(plan) => plans.push(PrismSyncPlan {
                     instance_id: instance.id,

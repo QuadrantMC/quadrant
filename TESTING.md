@@ -55,22 +55,22 @@ code as `*.test.ts` / `*.test.tsx`.
 `quadrant-core` takes its host services as `&impl Trait` parameters
 (`SettingsStore`, `SecretStore`, `EventSink`, `Shell` in
 `src-gpui/crates/quadrant-core/src/ports.rs`). Tests supply small hand-rolled fakes —
-there is **no mocking framework** and we don't add one. Examples of the fakes are
-inline in `config.rs` and `modpacks.rs`. The account tests share theirs, with the server
-they talk to, in `account/client.rs` (`testing`).
+there is **no mocking framework** and we don't add one. The settings store and event
+sink most tests pass in are in `test_support.rs`. The account tests share their secret
+store, and the server they talk to, in `account/client.rs` (`testing`).
 
 - **Pure logic** (model conversions, serde round-trips, fingerprinting, name/path
   validation, RSS parsing): tested directly with fixed inputs.
-- **Filesystem** (`modpacks.rs`, `mc_mod/cache.rs`): tested with `tempfile::tempdir()`.
+- **Filesystem** (`modpacks/`, `cache.rs`): tested with `tempfile::tempdir()`.
   Functions take `mc_folder: &Path`, so tests point them at a temp dir. `cache.rs`
   reads a global cache dir; a test-only `QUADRANT_TEST_CACHE_DIR` override
   seam redirects it (guarded by a test mutex).
-- **HTTP** (`mc_mod/*`, `account/*`): tested with `httpmock`. Provider tests start a
-  `mc_mod::http::ProviderServer`: it sends both providers' requests to one mock server
+- **HTTP** (`providers/*`, `account/*`): tested with `httpmock`. Provider tests start a
+  `test_support::ProviderServer`: it sends both providers' requests to one mock server
   through a test-only env seam (`QUADRANT_TEST_MODRINTH_API_BASE`,
   `QUADRANT_TEST_CURSEFORGE_API_BASE`), empties the process-wide HTTP cache and keeps
   other provider tests waiting. The account backend honors `QUADRANT_API_BASE_URL` at
-  runtime, and its tests must lock `ACCOUNT_ENV_TEST_MUTEX`.
+  runtime, and its tests must lock `test_support::ACCOUNT_ENV_TEST_MUTEX`.
 
 `quadrant-host` tests (`src-gpui/crates/quadrant-host/src`) sit in the module that owns
 the state they are about, such as `config_store.rs` or `notifications.rs`. `testing.rs`

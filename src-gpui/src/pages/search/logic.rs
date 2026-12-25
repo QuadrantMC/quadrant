@@ -4,8 +4,8 @@
 
 use gpui::SharedString;
 use quadrant_core::{
-    mc_mod::{ModType, Provider, SearchQuery, SortBy},
-    models::{LocalModpack, ModLoader},
+    models::{LocalModpack, ModLoader, ModType},
+    providers::{Provider, SearchQuery, SortBy},
     search::{MergedCategory, ProviderQuery, locked_to, plan_providers, rules_out},
     settings::SavedFilters,
 };
@@ -461,8 +461,8 @@ pub fn page_count(count: usize) -> usize {
 pub mod tests {
     use super::*;
     use quadrant_core::{
-        mc_mod::{Project, SearchCategory},
         models::ModSource,
+        providers::{Project, SearchCategory},
         search::merge_categories,
         settings,
     };

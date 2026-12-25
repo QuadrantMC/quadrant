@@ -1,14 +1,32 @@
 //! RSS/news fetching for the Quadrant blog.
 
-use crate::{Result, models::Article};
+use crate::Result;
 use anyhow::anyhow;
 use chrono::{DateTime, Days, Utc};
+use serde::{Deserialize, Serialize};
+
+/// RSS article surfaced by the Quadrant news feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Article {
+    /// Article title.
+    pub title: String,
+    /// Canonical article link.
+    pub link: String,
+    /// Article summary or description.
+    pub summary: String,
+    /// Publication timestamp.
+    pub date: DateTime<Utc>,
+    /// Stable feed item GUID.
+    pub guid: String,
+    /// Whether the article should be treated as recent by the app.
+    pub new: bool,
+}
 
 /// Fetches the Quadrant RSS feed and converts it into typed articles.
 pub async fn get_news() -> Result<Vec<Article>> {
     log::info!("Fetching RSS news feed");
     let new_qualifier = Utc::now().checked_sub_days(Days::new(14)).unwrap();
-    let content = crate::mc_mod::http::provider_http_client()
+    let content = crate::http::provider_http_client()
         .get("https://blog.mrquantumoff.dev/rss/")
         .send()
         .await

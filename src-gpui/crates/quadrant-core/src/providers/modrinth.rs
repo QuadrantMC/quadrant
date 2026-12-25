@@ -8,13 +8,12 @@ use serde_json::json;
 use crate::{
     Result,
     error::ErrorCode,
-    models::{ModLoader, ModSource},
+    http::{Api, List},
+    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
 
-use super::http::{Api, List};
 use super::{
-    IdentifiedMod, InstalledMod, ModType, Project, Provider, SearchCategory, SearchQuery, SortBy,
-    UniversalModFile, UnknownJar, check_provider_id,
+    IdentifiedMod, Project, SearchCategory, SearchQuery, SortBy, UnknownJar, check_provider_id,
 };
 
 pub(super) const API: Api = Api {
@@ -75,7 +74,7 @@ impl Record {
             date_modified: self.updated.unwrap_or_default(),
             mod_type,
             source: ModSource::Modrinth,
-            url: Provider::Modrinth.mod_url(&slug, mod_type),
+            url: mod_url(&slug, mod_type),
             slug,
             thumbnail_urls: self
                 .gallery
@@ -103,6 +102,11 @@ impl Record {
         };
         Ok(self.into_project(mod_type))
     }
+}
+
+/// The page of the project called `slug`.
+pub(super) fn mod_url(slug: &str, mod_type: ModType) -> String {
+    format!("https://modrinth.com/{}/{slug}", mod_type.modrinth_name())
 }
 
 pub(super) async fn search(query: SearchQuery) -> Result<Vec<Project>> {
@@ -399,8 +403,8 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> 
 mod tests {
     use super::*;
     use crate::{
-        mc_mod::http::ProviderServer,
         models::{InstalledModpack, ModLoader},
+        test_support::ProviderServer,
     };
     use httpmock::prelude::*;
     use tempfile::tempdir;
@@ -475,7 +479,7 @@ mod tests {
             shown(dependencies("sodium").await),
             shown(search(search_for("sodium")).await),
             shown(categories(ModType::Mod).await),
-            shown(crate::mc_mod::get_versions().await.map(|_| ())),
+            shown(crate::providers::get_versions().await.map(|_| ())),
             shown(latest.await),
         ] {
             assert_eq!(shown, "errorRateLimited");
@@ -618,7 +622,7 @@ mod tests {
             }));
         });
 
-        let jars = super::super::unknown_jars(&mc_folder, "alpha")
+        let jars = crate::unknown_mods::unknown_jars(&mc_folder, "alpha")
             .await
             .unwrap();
         assert_eq!(jars.len(), 4);
@@ -632,7 +636,7 @@ mod tests {
         assert_eq!(identified[0].installed_mod.id, "demo-project");
         assert_eq!(
             identified[0].installed_mod.sha512.as_deref(),
-            Some(super::super::cache::sha512_hex(b"modrinth-jar").as_str())
+            Some(crate::fs::sha512_hex(b"modrinth-jar").as_str())
         );
     }
 

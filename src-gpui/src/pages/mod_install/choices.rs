@@ -7,8 +7,8 @@ use gpui_component::select::{SearchableVec, SelectEvent};
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    mc_mod::{MinecraftVersion, ModType, get_versions},
-    models::LocalModpack,
+    models::{LocalModpack, ModType},
+    providers::{MinecraftVersion, get_versions},
 };
 use quadrant_host::QuadrantHost;
 
@@ -240,7 +240,7 @@ impl ModInstallView {
 #[cfg(test)]
 pub(super) mod tests {
     use quadrant_core::{
-        mc_mod::FileChoice,
+        install::FileChoice,
         models::{ModLoader, ModSource},
         modpacks::FREE_MODPACK,
     };

@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind},
-    mc_mod::ModType,
+    models::ModType,
 };
 
 use crate::{

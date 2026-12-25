@@ -4,7 +4,9 @@ use chrono::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Result, account::backend_base_url, mc_mod::http::provider_http_client, ports::SettingsStore,
+    Result,
+    http::{backend_base_url, provider_http_client},
+    ports::SettingsStore,
     settings,
 };
 
@@ -107,7 +109,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::settings::MemorySettings;
+    use crate::test_support::MemorySettings;
 
     #[tokio::test]
     async fn snapshot_leaves_the_country_for_the_server() {
@@ -123,6 +125,6 @@ mod tests {
     #[test]
     fn the_user_agent_passes_the_usage_gate() {
         // Quadrant ID takes usage only from a User-Agent naming one of its sites.
-        assert!(crate::mc_mod::get_user_agent().contains("usequadrant.dev"));
+        assert!(crate::http::get_user_agent().contains("usequadrant.dev"));
     }
 }

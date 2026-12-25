@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use quadrant_core::{
-    mc_mod::{Project, Provider, SearchQuery, SortBy},
+    providers::{Project, Provider, SearchQuery, SortBy},
     search::order_results,
 };
 

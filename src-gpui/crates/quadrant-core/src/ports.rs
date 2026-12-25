@@ -1,7 +1,9 @@
+//! What a host has to provide.
+
 use crate::{
     Result,
     events::HostEvent,
-    settings::{Setting, SettingValue, Values},
+    settings::{self, Setting, SettingValue, Values},
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,16 @@ pub trait SettingsStore {
     /// Makes `change` in one write: other readers and writers see all of it or
     /// nothing, and so does the disk when it fails.
     fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()>;
+
+    /// Stores a first value for every setting that has none, or one of another
+    /// type, in one write. A host calls it before anything reads a setting.
+    /// A setting whose being unset means something stays unset.
+    fn initialize(&self) -> Result<()> {
+        if settings::missing_from(&self.entries()?).is_empty() {
+            return Ok(());
+        }
+        self.edit(|values| values.extend(settings::missing_from(values)))
+    }
 
     fn get<T: SettingValue>(&self, setting: &Setting<T>) -> Result<T> {
         Ok(setting.parse(self.get_value(setting.key)?.as_ref()))
@@ -41,7 +53,8 @@ pub trait EventSink {
     fn publish(&self, event: HostEvent);
 }
 
-/// Shell and dialog affordances that remain host-owned.
+/// Opening things and asking for a path, for a host to do. Only the retired
+/// Tauri app uses it, and it goes with that app.
 pub trait Shell {
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_path(&self, path: &Path) -> Result<()>;

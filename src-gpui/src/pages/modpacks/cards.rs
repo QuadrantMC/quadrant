@@ -10,8 +10,8 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, button::Button, h_flex, v_flex};
 use quadrant_core::{
-    account::quadrant_sync::{CloudLink, Modpack},
-    models::{InstalledModpack, LocalModpack},
+    account::quadrant_sync::Modpack,
+    models::{CloudLink, InstalledModpack, LocalModpack},
 };
 
 use super::{

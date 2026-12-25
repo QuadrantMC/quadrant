@@ -1,4 +1,4 @@
-use quadrant_core::models::Article;
+use quadrant_core::rss::Article;
 
 #[tauri::command]
 pub async fn get_news() -> Result<Vec<Article>, tauri::Error> {

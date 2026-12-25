@@ -15,11 +15,12 @@ It does not create windows, show dialogs, register deep links, manage trays, or 
 
 ## Documentation Map
 
+The API is documented in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`.
+
 Repository-level documentation lives in:
 
 - `docs/quadrant-core.md`
 - `docs/quadrant-core-architecture.md`
-- `docs/quadrant-core-api-reference.md`
 - `docs/creating-a-quadrant-frontend.md`
 - `docs/backend-compatibility.md`
 
@@ -45,16 +46,7 @@ Right now it is a Rust library with explicit host integration points. If your fr
 
 ## Module Map
 
-- `config`: where Minecraft's folder is by default
-- `settings`: every setting's key, type, default and place in settings sync
-- `models`: shared data models used across services
-- `events`: typed backend events for progress and frontend refreshes
-- `ports`: host-provided abstractions such as settings, secrets, and events
-- `modpacks`: local modpack filesystem logic
-- `mc_mod`: mod provider integration, cache handling, install flows, and mod identification
-- `account`: account, sync, share, and settings-sync logic
-- `rss`: Quadrant news feed fetching
-- `telemetry`: telemetry payload and submission logic
+`src/lib.rs` lists the modules from the bottom up. A module uses only those listed before it, and `tests/layers.rs` keeps two of them from depending on each other.
 
 ## Host Responsibilities
 
@@ -150,10 +142,8 @@ impl EventSink for NoopEvents {
 Store the defaults of settings that have no value yet:
 
 ```rust
-use quadrant_core::settings;
-
 let store = MemoryStore::default();
-settings::initialize(&store)?;
+store.initialize()?;
 ```
 
 Run core operations:
@@ -163,13 +153,13 @@ use quadrant_core::modpacks;
 use std::path::PathBuf;
 
 let mc_folder = PathBuf::from("C:/Users/you/AppData/Roaming/.minecraft");
-let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
+let modpacks = modpacks::get_modpacks(&mc_folder, false).await?;
 ```
 
 From there, the usual integration order is:
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Run `settings::initialize`.
+2. Call `SettingsStore::initialize`.
 3. Expose modpack flows.
 4. Expose mod search and install flows.
 5. Add account, sync, share, RSS, and telemetry surfaces.
@@ -191,7 +181,7 @@ cargo run -p quadrant-core --example smoke -- <mc-folder> export <modpack>
 
 ## Features
 
-- `curseforge`: lets `mc_mod::Provider` ask CurseForge, with the key `ETERNAL_API_TOKEN` holds at compile time
+- `curseforge`: lets `providers::Provider` ask CurseForge, with the key `ETERNAL_API_TOKEN` holds at compile time
 
 Without this feature, Modrinth paths still work and CurseForge-specific operations return no results or errors depending on the call.
 
@@ -207,5 +197,4 @@ The crate is reusable, but it is still shaped by the existing app contract. In p
 
 - [Quadrant Core Overview](../../../docs/quadrant-core.md)
 - [Quadrant Core Architecture](../../../docs/quadrant-core-architecture.md)
-- [Quadrant Core API Reference](../../../docs/quadrant-core-api-reference.md)
 - [Creating a Quadrant Frontend](../../../docs/creating-a-quadrant-frontend.md)

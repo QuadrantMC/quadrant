@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::account::{id::Notification, quadrant_share::QuadrantShareSubmissionResponse};
+use crate::models::{Notification, QuadrantShareSubmissionResponse};
 
 /// How much of some work is done.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -80,7 +80,8 @@ pub struct ModpackSyncWarning {
 }
 
 /// Something that happened in the backend, for a frontend to show or to read
-/// again.
+/// again. This crate publishes the progress of its own work and
+/// [`Self::SettingChanged`]; the others come from `quadrant-host`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
     ModProgress(ModProgress),

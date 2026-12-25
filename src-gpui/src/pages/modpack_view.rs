@@ -13,7 +13,7 @@ use gpui::{
     rems,
 };
 use gpui_component::{button::Button, v_flex};
-use quadrant_core::{account::id::AccountInfo, mc_mod::FileChoice, models::LocalModpack};
+use quadrant_core::{account::id::AccountInfo, install::FileChoice, models::LocalModpack};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -559,10 +559,7 @@ mod tests {
     use super::*;
     use crate::motion::Clock;
     use gpui::px;
-    use quadrant_core::{
-        mc_mod::{ModType, UniversalModFile},
-        models::{InstalledMod, ModLoader, ModSource},
-    };
+    use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};
 
     #[test]
     fn uploads_are_offered_only_to_an_account_that_may_upload() {

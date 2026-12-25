@@ -1,26 +1,16 @@
 //! Quadrant Share submission and retrieval APIs.
 
-use anyhow::Context as _;
-use reqwest::Method;
-use serde::{Deserialize, Serialize};
-
 use super::client::{AccountClient, HTTP_CLIENT, json, preview};
 use crate::{
     Result,
     error::ErrorCode,
-    models::InstalledModpack,
+    models::{InstalledModpack, QuadrantShareSubmissionResponse},
     ports::{SecretStore, SettingsStore},
     settings,
 };
-
-/// Response returned after sharing a modpack.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuadrantShareSubmissionResponse {
-    /// Share code returned by the backend.
-    pub code: i32,
-    /// Remaining number of allowed uses for the share submission.
-    pub uses_left: i64,
-}
+use anyhow::Context as _;
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
 
 /// Payload submitted when sharing a modpack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +83,7 @@ mod tests {
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledMod, ModLoader, ModSource},
-        settings::MemorySettings,
+        test_support::MemorySettings,
     };
     use httpmock::Method::{GET, POST};
     use serde_json::json;

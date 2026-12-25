@@ -13,7 +13,7 @@ use chrono::{SecondsFormat, Utc};
 use quadrant_core::{
     Result,
     error::ErrorCode,
-    modpacks::{lock_file, write_file_atomically},
+    fs::{lock_file, write_file_atomically},
     ports::SettingsStore,
     settings::{self, Values},
 };
@@ -485,7 +485,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let store = store_in(temp_dir.path());
 
-        let clock = clock_after(&store, |store| settings::initialize(store).unwrap());
+        let clock = clock_after(&store, |store| store.initialize().unwrap());
 
         assert_eq!(clock, None);
         assert_eq!(store.get_value("silentNews").unwrap(), Some(json!(false)));

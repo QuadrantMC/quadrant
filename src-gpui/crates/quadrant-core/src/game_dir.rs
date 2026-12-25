@@ -4,7 +4,7 @@
 use crate::{
     Result,
     error::ErrorCode,
-    mc_mod::ModType,
+    models::ModType,
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};

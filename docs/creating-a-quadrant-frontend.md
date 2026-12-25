@@ -6,7 +6,7 @@ Use this with:
 
 - [quadrant-core.md](./quadrant-core.md)
 - [quadrant-core-architecture.md](./quadrant-core-architecture.md)
-- [quadrant-core-api-reference.md](./quadrant-core-api-reference.md)
+- the documentation of the API, which is in the code: run `cargo doc -p quadrant-core --no-deps --open` in `src-gpui/`
 - [backend-compatibility.md](./backend-compatibility.md)
 
 ## Start With The Correct Mental Model
@@ -157,7 +157,7 @@ Implementation advice:
 A new host should initialize in roughly this order:
 
 1. construct settings, secrets, and event adapters
-2. call `settings::initialize`
+2. call `SettingsStore::initialize`
 3. resolve `mcFolder`
 4. warm any caches you need
 5. expose transport handlers for modpacks, mods, account, RSS, and telemetry
@@ -346,7 +346,7 @@ To interoperate with existing Quadrant data, preserve:
 ## Suggested Implementation Order
 
 1. Implement `SettingsStore`, `SecretStore`, and `EventSink`.
-2. Call `settings::initialize`.
+2. Call `SettingsStore::initialize`.
 3. Expose modpack operations.
 4. Expose mod search and install operations.
 5. Add event forwarding for progress.
@@ -375,15 +375,16 @@ use quadrant_core::{
     settings,
 };
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let store = MySettingsStore::new()?;
     let _secrets = MySecretStore::new()?;
     let _events = MyEventSink::new();
 
-    settings::initialize(&store)?;
+    store.initialize()?;
 
     let mc_folder = std::path::PathBuf::from(store.get(&settings::MC_FOLDER)?);
-    let modpacks = modpacks::get_modpacks(&mc_folder, false)?;
+    let modpacks = modpacks::get_modpacks(&mc_folder, false).await?;
     println!("Loaded {} modpacks", modpacks.len());
 
     Ok(())

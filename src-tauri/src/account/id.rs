@@ -1,8 +1,9 @@
 use quadrant_host::QuadrantHost;
 use tauri::{AppHandle, Manager};
 
-pub use quadrant_core::account::id::{
-    AccountInfo, Notification, NotificationCursor, NotificationWsFrame,
+pub use quadrant_core::{
+    account::id::{AccountInfo, NotificationCursor, NotificationWsFrame},
+    models::Notification,
 };
 
 account_commands! {

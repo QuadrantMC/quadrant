@@ -1,27 +1,73 @@
-//! Shared serialization-friendly data models used across core services.
+//! A mod, a resource pack or a shader pack, and the loader it needs.
 
-use crate::mc_mod::ModType;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
-use serde_json::Value;
-use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use serde::{Deserialize, Deserializer, Serialize};
 
-static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
+use crate::fs::Hashes;
 
-pub fn set_quadrant_version(version: String) {
-    let _ = QUADRANT_VERSION.set(version);
+/// Broad category of downloadable Minecraft content.
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Copy, Default)]
+pub enum ModType {
+    Mod,
+    ResourcePack,
+    /// Older frontends send `Shader`, so both labels have
+    /// to arrive as a shader pack.
+    #[serde(alias = "Shader")]
+    ShaderPack,
+    Modpack,
+    DataPack,
+    #[default]
+    Unknown,
 }
 
-pub fn quadrant_version() -> String {
-    QUADRANT_VERSION
-        .get()
-        .cloned()
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+impl From<String> for ModType {
+    fn from(value: String) -> Self {
+        match value.to_lowercase().as_str() {
+            "shader" | "shaderpack" => Self::ShaderPack,
+            "mod" => Self::Mod,
+            "resourcepack" => Self::ResourcePack,
+            "modpack" => Self::Modpack,
+            "datapack" => Self::DataPack,
+            _ => Self::Unknown,
+        }
+    }
 }
 
-fn default_mod_config_version() -> String {
-    "1".to_string()
+impl ModType {
+    /// Returns the CurseForge class identifier for this content type.
+    pub fn curseforge_id(&self) -> i32 {
+        match *self {
+            Self::Mod => 6,
+            Self::ResourcePack => 12,
+            Self::ShaderPack => 6552,
+            Self::Modpack => 4471,
+            Self::DataPack => 6945,
+            Self::Unknown => 999,
+        }
+    }
+
+    /// Modrinth's word for this content type, in its searches and page links.
+    pub fn modrinth_name(self) -> &'static str {
+        match self {
+            Self::Mod => "mod",
+            Self::ResourcePack => "resourcepack",
+            Self::ShaderPack => "shader",
+            Self::Modpack => "modpack",
+            Self::DataPack => "datapack",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Maps a CurseForge class identifier into a `ModType`.
+    pub fn from_curseforge_class(class_id: i64) -> Self {
+        match class_id {
+            6 => Self::Mod,
+            12 => Self::ResourcePack,
+            6552 => Self::ShaderPack,
+            4471 => Self::Modpack,
+            6945 => Self::DataPack,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// Source provider for a mod or downloadable file.
@@ -290,224 +336,123 @@ impl std::fmt::Display for ModLoader {
     }
 }
 
-/// On-disk modpack manifest representation.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct InstalledModpack {
-    /// Schema version of the mod config file.
-    #[serde(default = "default_mod_config_version")]
-    pub mod_config_version: String,
-    /// Quadrant version under which this file was last saved.
-    #[serde(default)]
-    pub quadrant_version: String,
-    /// Human-readable modpack name.
-    pub name: String,
-    /// Minecraft version the modpack targets.
-    pub version: String,
-    /// Mod loader the modpack requires.
-    pub mod_loader: ModLoader,
-    /// Mods currently registered in the modpack manifest.
-    pub mods: Vec<InstalledMod>,
+/// Provider-agnostic downloadable file representation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UniversalModFile {
+    /// Optional provider-specific file identifier.
+    pub id: Option<String>,
+    /// File name to store locally.
+    pub file_name: String,
+    /// Direct download URL, empty when the author bars other apps from
+    /// downloading the file.
+    pub download_url: String,
+    /// Expected SHA-1 file hash.
+    pub sha1: String,
+    /// Expected SHA-512 file hash, which only Modrinth publishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha512: Option<String>,
+    /// Expected file size in bytes.
+    pub size: u64,
 }
 
-/// Local modpack model enriched with frontend-oriented state.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalModpack {
-    /// Human-readable modpack name.
-    pub name: String,
-    /// Minecraft version the modpack targets.
-    pub version: String,
-    /// Mod loader the modpack requires.
-    pub mod_loader: ModLoader,
-    /// Mods currently registered in the modpack manifest.
-    pub mods: Vec<InstalledMod>,
-    /// Whether the modpack directory holds `.jar` files the manifest doesn't name.
-    pub unknown_mods: bool,
-    /// Whether this modpack is currently applied as the active `mods` folder.
-    pub is_applied: bool,
-    /// Last successful sync time in milliseconds since the Unix epoch.
-    #[serde(deserialize_with = "deserialize_integral_i64")]
-    pub last_synced: i64,
-    /// Stable synced modpack identifier when this modpack is linked to Quadrant Sync.
-    pub modpack_id: Option<String>,
-    /// Why the manifest could not be read. Such a pack lists no mods because
-    /// none could be read, not because it has none, so nothing may write or
-    /// sync it until the file parses again.
-    #[serde(default)]
-    pub manifest_error: Option<String>,
-}
-
-impl LocalModpack {
-    /// When it was last synced, unless it never was.
-    pub fn synced_at(&self) -> Option<DateTime<Utc>> {
-        DateTime::from_timestamp_millis(self.last_synced).filter(|_| self.last_synced > 0)
+impl UniversalModFile {
+    /// Whether its author bars other apps from downloading it.
+    pub fn is_barred(&self) -> bool {
+        self.download_url.trim().is_empty()
     }
 
-    /// Whether a search of the list for `query` finds the pack.
-    pub fn matches(&self, query: &str) -> bool {
-        pack_matches(query, &self.name, &self.version, self.mod_loader)
+    #[cfg(test)]
+    fn matches(&self, bytes: &[u8]) -> bool {
+        self.matches_hashes(&Hashes::of(bytes))
     }
 
-    /// Refuses a change to a pack whose manifest could not be read, which
-    /// would otherwise replace the real file with this empty listing.
-    pub fn ensure_manifest_readable(&self) -> crate::Result<()> {
-        match &self.manifest_error {
-            Some(reason) => Err(UnreadableManifest {
-                modpack: self.name.clone(),
-                reason: reason.clone(),
-            }
-            .into()),
-            None => Ok(()),
-        }
+    /// Whether the bytes with these hashes are this file. Every provider file
+    /// names at least one hash, so a file without any is refused rather than
+    /// trusted.
+    pub(crate) fn matches_hashes(&self, hashes: &Hashes) -> bool {
+        let sha1_matches = self.sha1.is_empty() || hashes.sha1.eq_ignore_ascii_case(&self.sha1);
+        let sha512_matches = self
+            .sha512
+            .as_ref()
+            .is_none_or(|expected| hashes.sha512.eq_ignore_ascii_case(expected));
+        (!self.sha1.is_empty() || self.sha512.is_some()) && sha1_matches && sha512_matches
     }
-}
-
-/// A search looks at what a list shows of a pack, ignoring case.
-pub(crate) fn pack_matches(query: &str, name: &str, version: &str, loader: ModLoader) -> bool {
-    let query = query.trim().to_lowercase();
-    [name, version, &loader.to_string()]
-        .iter()
-        .any(|field| field.to_lowercase().contains(&query))
-}
-
-/// A manifest that is there but doesn't parse. Nothing may overwrite it: it
-/// may be one a newer Quadrant wrote, or a mistake the user can still fix.
-#[derive(Debug)]
-pub(crate) struct UnreadableManifest {
-    pub modpack: String,
-    pub reason: String,
-}
-
-impl std::fmt::Display for UnreadableManifest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Quadrant can't read the modConfigV2.json of \"{}\" ({}). Fix or remove it before changing or syncing this modpack.",
-            self.modpack, self.reason
-        )
-    }
-}
-
-impl std::error::Error for UnreadableManifest {}
-
-impl From<LocalModpack> for InstalledModpack {
-    fn from(modpack: LocalModpack) -> Self {
-        Self {
-            mod_config_version: "2".to_string(),
-            quadrant_version: quadrant_version(),
-            name: modpack.name,
-            version: modpack.version,
-            mod_loader: modpack.mod_loader,
-            mods: modpack.mods,
-        }
-    }
-}
-
-/// Sync metadata stored alongside a modpack.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct SyncInfo {
-    /// Last successful sync time in seconds since the Unix epoch.
-    pub last_synced: i64,
-    /// Stable synced modpack identifier when known.
-    #[serde(default)]
-    pub modpack_id: Option<String>,
-}
-
-fn deserialize_integral_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = Value::deserialize(deserializer)?;
-    match value {
-        Value::Number(number) => {
-            if let Some(value) = number.as_i64() {
-                return Ok(value);
-            }
-            if let Some(value) = number.as_u64() {
-                return i64::try_from(value)
-                    .map_err(|_| D::Error::custom("integer is out of range for i64"));
-            }
-            if let Some(value) = number.as_f64()
-                && value.is_finite()
-                && value.fract() == 0.0
-                && value >= i64::MIN as f64
-                && value <= i64::MAX as f64
-            {
-                return Ok(value as i64);
-            }
-            Err(D::Error::custom("expected an integer-valued number"))
-        }
-        other => Err(D::Error::custom(format!(
-            "expected a number for integer deserialization, got {other}"
-        ))),
-    }
-}
-
-/// RSS article surfaced by the Quadrant news feed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Article {
-    /// Article title.
-    pub title: String,
-    /// Canonical article link.
-    pub link: String,
-    /// Article summary or description.
-    pub summary: String,
-    /// Publication timestamp.
-    pub date: DateTime<Utc>,
-    /// Stable feed item GUID.
-    pub guid: String,
-    /// Whether the article should be treated as recent by the app.
-    pub new: bool,
-}
-
-/// Returns the canonical filesystem path for a named modpack.
-pub fn modpack_path(mc_folder: &Path, modpack_name: &str) -> PathBuf {
-    mc_folder.join("modpacks").join(modpack_name)
-}
-
-/// Whether `name` is a single normal path component, which is what a
-/// caller-supplied name must be before it is joined onto a Quadrant-owned
-/// folder. Each caller turns `false` into the error code its surface reports.
-pub(crate) fn is_single_path_component(name: &str) -> bool {
-    let mut components = Path::new(name).components();
-    !name.is_empty()
-        && matches!(components.next(), Some(Component::Normal(_)))
-        && components.next().is_none()
-}
-
-/// Whether some platform can't have `c` in a file or folder name.
-pub(crate) fn is_refused_in_names(c: char) -> bool {
-    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-}
-
-/// Whether `name` can be created as a file or folder on every platform without
-/// aliasing another one. Windows strips a trailing dot or space (`Survival.`
-/// opens `Survival`), maps reserved device stems (`NUL.jar`) to devices, and
-/// reads `x.jar:s` as an alternate data stream.
-pub(crate) fn is_portable_file_name(name: &str) -> bool {
-    if !is_single_path_component(name) || name.len() > 255 {
-        return false;
-    }
-    if name.ends_with(['.', ' ']) || name.contains(is_refused_in_names) {
-        return false;
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    let numbered_device = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.as_bytes()[3].is_ascii_digit();
-    !numbered_device && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{cache::file_hash, fs::sha512_hex};
     use serde_json::json;
+
+    #[test]
+    fn mod_type_reads_every_label_a_frontend_sends() {
+        for (label, expected) in [
+            ("\"Mod\"", ModType::Mod),
+            ("\"ResourcePack\"", ModType::ResourcePack),
+            ("\"ShaderPack\"", ModType::ShaderPack),
+            ("\"Shader\"", ModType::ShaderPack),
+            ("\"DataPack\"", ModType::DataPack),
+            ("\"Unknown\"", ModType::Unknown),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<ModType>(label).unwrap(),
+                expected,
+                "{label}"
+            );
+        }
+        assert_eq!(
+            serde_json::to_string(&ModType::ShaderPack).unwrap(),
+            "\"ShaderPack\""
+        );
+    }
+
+    #[test]
+    fn mod_type_from_string_covers_aliases_and_fallback() {
+        let cases = [
+            ("mod", ModType::Mod),
+            ("Mod", ModType::Mod),
+            ("shader", ModType::ShaderPack),
+            ("shaderpack", ModType::ShaderPack),
+            ("ShaderPack", ModType::ShaderPack),
+            ("resourcepack", ModType::ResourcePack),
+            ("modpack", ModType::Modpack),
+            ("datapack", ModType::DataPack),
+            ("", ModType::Unknown),
+            ("plugin", ModType::Unknown),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(ModType::from(input.to_string()), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn mod_type_curseforge_class_ids_round_trip() {
+        let cases = [
+            (ModType::Mod, 6),
+            (ModType::ResourcePack, 12),
+            (ModType::ShaderPack, 6552),
+            (ModType::Modpack, 4471),
+            (ModType::DataPack, 6945),
+        ];
+        for (mod_type, class_id) in cases {
+            assert_eq!(mod_type.curseforge_id(), class_id as i32);
+            assert_eq!(ModType::from_curseforge_class(class_id), mod_type);
+        }
+        assert_eq!(ModType::Unknown.curseforge_id(), 999);
+        assert_eq!(ModType::from_curseforge_class(0), ModType::Unknown);
+        assert_eq!(ModType::from_curseforge_class(999), ModType::Unknown);
+    }
+
+    #[test]
+    fn modrinth_has_a_word_for_every_content_type() {
+        assert_eq!(ModType::Mod.modrinth_name(), "mod");
+        assert_eq!(ModType::ResourcePack.modrinth_name(), "resourcepack");
+        assert_eq!(ModType::ShaderPack.modrinth_name(), "shader");
+        assert_eq!(ModType::Modpack.modrinth_name(), "modpack");
+        assert_eq!(ModType::DataPack.modrinth_name(), "datapack");
+        assert_eq!(ModType::Unknown.modrinth_name(), "unknown");
+    }
 
     #[test]
     fn an_entry_recorded_by_its_slug_is_the_project_with_that_slug() {
@@ -549,7 +494,7 @@ mod tests {
         };
 
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../testdata/same_mod_cases.json")).unwrap();
+            serde_json::from_str(include_str!("../../testdata/same_mod_cases.json")).unwrap();
         for case in cases {
             let (a, b) = (entry(case.a), entry(case.b));
             assert_eq!(a.is_same_mod(&b), case.same, "{}", case.name);
@@ -785,151 +730,22 @@ mod tests {
     }
 
     #[test]
-    fn installed_modpack_serde_pins_field_names_and_defaults() {
-        let modpack = InstalledModpack {
-            mod_config_version: "2".to_string(),
-            quadrant_version: "26.7.6".to_string(),
-            name: "alpha".to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::BtaBabric,
-            mods: Vec::new(),
+    fn a_provider_file_must_match_every_hash_it_names() {
+        let file = |sha1: &str, sha512: Option<String>| UniversalModFile {
+            id: None,
+            file_name: "mod.jar".to_string(),
+            download_url: "https://cdn.modrinth.com/mod.jar".to_string(),
+            sha1: sha1.to_string(),
+            sha512,
+            size: 3,
         };
-        let value = serde_json::to_value(&modpack).unwrap();
-        assert_eq!(value["modConfigVersion"], json!("2"));
-        assert_eq!(value["quadrantVersion"], json!("26.7.6"));
-        assert_eq!(value["modLoader"], json!("BTA (Babric)"));
-
-        let legacy: InstalledModpack = serde_json::from_value(json!({
-            "name": "legacy",
-            "version": "1.12.2",
-            "modLoader": "Forge",
-            "mods": []
-        }))
-        .unwrap();
-        assert_eq!(legacy.mod_config_version, "1");
-        assert_eq!(legacy.quadrant_version, "");
-    }
-
-    #[test]
-    fn local_modpack_serde_pins_field_names() {
-        let modpack: LocalModpack = serde_json::from_value(json!({
-            "name": "alpha",
-            "version": "1.20.1",
-            "modLoader": "Fabric",
-            "mods": [],
-            "unknownMods": true,
-            "isApplied": false,
-            "lastSynced": 42000,
-            "modpackId": "pack-1"
-        }))
-        .unwrap();
-        assert!(modpack.unknown_mods);
-        assert!(!modpack.is_applied);
-        assert_eq!(modpack.last_synced, 42_000);
-        assert_eq!(modpack.modpack_id.as_deref(), Some("pack-1"));
-
-        let value = serde_json::to_value(&modpack).unwrap();
-        assert_eq!(value["unknownMods"], json!(true));
-        assert_eq!(value["isApplied"], json!(false));
-        assert_eq!(value["lastSynced"], json!(42_000));
-        assert_eq!(value["modpackId"], json!("pack-1"));
-    }
-
-    #[test]
-    fn local_modpack_last_synced_accepts_integral_numbers_only() {
-        let base = |last_synced: Value| {
-            json!({
-                "name": "alpha",
-                "version": "1.20.1",
-                "modLoader": "Fabric",
-                "mods": [],
-                "unknownMods": false,
-                "isApplied": false,
-                "lastSynced": last_synced,
-                "modpackId": null
-            })
-        };
-
-        let from_int: LocalModpack = serde_json::from_value(base(json!(1234))).unwrap();
-        assert_eq!(from_int.last_synced, 1234);
-        let from_float: LocalModpack = serde_json::from_value(base(json!(1234.0))).unwrap();
-        assert_eq!(from_float.last_synced, 1234);
-        let from_negative: LocalModpack = serde_json::from_value(base(json!(-5.0))).unwrap();
-        assert_eq!(from_negative.last_synced, -5);
-        let from_u64: LocalModpack =
-            serde_json::from_value(base(json!(u64::from(u32::MAX)))).unwrap();
-        assert_eq!(from_u64.last_synced, i64::from(u32::MAX));
-
-        assert!(serde_json::from_value::<LocalModpack>(base(json!(12.5))).is_err());
-        assert!(serde_json::from_value::<LocalModpack>(base(json!(u64::MAX))).is_err());
-        assert!(serde_json::from_value::<LocalModpack>(base(json!("42"))).is_err());
-        assert!(serde_json::from_value::<LocalModpack>(base(json!(null))).is_err());
-    }
-
-    #[test]
-    fn installed_modpack_from_local_modpack_stamps_versions() {
-        let local = LocalModpack {
-            name: "alpha".to_string(),
-            version: "1.20.1".to_string(),
-            mod_loader: ModLoader::Quilt,
-            mods: vec![InstalledMod::minimal(
-                "mod-1".to_string(),
-                ModSource::Online,
-                "https://example.invalid/mod.jar".to_string(),
-            )],
-            unknown_mods: true,
-            is_applied: true,
-            last_synced: 99,
-            modpack_id: Some("pack-1".to_string()),
-            manifest_error: None,
-        };
-        let installed = InstalledModpack::from(local);
-        assert_eq!(installed.mod_config_version, "2");
-        assert_eq!(installed.quadrant_version, quadrant_version());
-        assert_eq!(installed.name, "alpha");
-        assert_eq!(installed.version, "1.20.1");
-        assert_eq!(installed.mod_loader, ModLoader::Quilt);
-        assert_eq!(installed.mods.len(), 1);
-    }
-
-    #[test]
-    fn portable_file_names_reject_names_windows_would_alias() {
-        for name in [
-            "Survival",
-            "my mod v1.2.jar",
-            "пак",
-            "pack.v2",
-            "COM",
-            "console.jar",
-        ] {
-            assert!(is_portable_file_name(name), "{name:?}");
-        }
-        for name in [
-            "",
-            "..",
-            "a/b",
-            "a\\b",
-            "Survival.",
-            "Survival ",
-            "x.jar:s",
-            "what?",
-            "tab\there",
-            "NUL",
-            "nul.jar",
-            "Con .txt",
-            "COM1",
-            "lpt9.zip",
-            &"a".repeat(256),
-        ] {
-            assert!(!is_portable_file_name(name), "{name:?}");
-        }
-    }
-
-    #[test]
-    fn modpack_path_appends_modpacks_folder() {
-        assert_eq!(
-            modpack_path(Path::new("/mc"), "alpha"),
-            PathBuf::from("/mc/modpacks/alpha")
-        );
+        let sha1 = file_hash(b"jar");
+        let sha512 = Some(sha512_hex(b"jar"));
+        assert!(file(&sha1, None).matches(b"jar"));
+        assert!(file("", sha512.clone()).matches(b"jar"));
+        assert!(file(&sha1, sha512.clone()).matches(b"jar"));
+        assert!(!file(&sha1, Some(sha512_hex(b"other"))).matches(b"jar"));
+        assert!(!file(&file_hash(b"other"), sha512).matches(b"jar"));
+        assert!(!file("", None).matches(b"jar"));
     }
 }

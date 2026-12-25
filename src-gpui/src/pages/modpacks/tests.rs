@@ -524,7 +524,7 @@ fn a_shared_pack_finds_nothing_only_once_its_providers_answered(cx: &mut gpui::T
         ("A rendering engine", "mod-AANobbMI"),
         ("Something else", "no-matching-mods"),
     ] {
-        let mut record = quadrant_core::mc_mod::Project::from(&sodium);
+        let mut record = quadrant_core::providers::Project::from(&sodium);
         record.description = description.into();
         cx.update(|_, cx| {
             ModCatalog::global(cx).update(cx, |catalog, cx| catalog.answer(record, cx));

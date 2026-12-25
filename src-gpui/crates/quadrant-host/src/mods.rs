@@ -3,11 +3,13 @@
 
 use quadrant_core::{
     Result,
-    account::mod_uploads::{UnknownModFiles, UploadOutcome, list_unknown_mods},
-    mc_mod::{FileChoice, IdentifiedMod, ModType, ProjectRef, identify_modpack, install},
-    models::InstalledMod,
-    modpacks::{delete_mod, register_mod},
+    account::mod_uploads::UploadOutcome,
+    install::{FileChoice, ProjectRef, install},
+    models::{InstalledMod, ModType},
+    modpacks::edit::{delete_mod, register_mod},
+    providers::IdentifiedMod,
     settings,
+    unknown_mods::{UnknownModFiles, identify_modpack, list_unknown_mods},
 };
 
 use crate::QuadrantHost;

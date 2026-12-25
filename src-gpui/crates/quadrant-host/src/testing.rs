@@ -8,10 +8,13 @@ use std::{
 };
 
 use quadrant_core::{
-    account::{client::AppCredentials, id::Notification, quadrant_sync::SyncedModpack},
+    account::{client::AppCredentials, quadrant_sync::SyncedModpack},
     events::HostEvent,
-    models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, modpack_path},
-    modpacks::set_modpack_sync_date,
+    models::{
+        InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, Notification,
+        modpack_path,
+    },
+    modpacks::edit::set_modpack_sync_date,
     ports::{SecretStore as _, SettingsStore as _},
     settings::{self, Setting, SettingValue},
 };

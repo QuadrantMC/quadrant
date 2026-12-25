@@ -16,7 +16,7 @@ use quadrant_core::{
     error::{is_cloud_sync_conflict, is_modpack_missing, is_signed_out},
     events::HostEvent,
     models::{LocalModpack, modpack_path},
-    modpacks::{check_manifest_readable, get_modpacks, set_modpack_sync_date},
+    modpacks::{check_manifest_readable, edit::set_modpack_sync_date, get_modpacks},
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
     settings,
@@ -225,8 +225,10 @@ mod tests {
     use httpmock::Method::{DELETE, GET, POST, PUT};
     use quadrant_core::{
         account::mod_uploads::UploadOutcome,
-        mc_mod::{FileChoice, ModType, ProjectRef, Provider, cache},
-        models::ModLoader,
+        fs::sha512_hex,
+        install::{FileChoice, ProjectRef},
+        models::{ModLoader, ModType},
+        providers::Provider,
     };
     use serde_json::json;
     use std::time::Duration;
@@ -249,7 +251,7 @@ mod tests {
                 "files": [{
                     "hashes": {
                         "sha1": file.sha1,
-                        "sha512": cache::sha512_hex(b"jar of latest"),
+                        "sha512": sha512_hex(b"jar of latest"),
                     },
                     "url": file.download_url,
                     "filename": file.file_name,
@@ -313,7 +315,7 @@ mod tests {
         let fixture = Fixture::new();
         let pushes = fixture.accept_pushes();
         let jar = jar();
-        let sha512 = cache::sha512_hex(&jar);
+        let sha512 = sha512_hex(&jar);
         let download_url = fixture
             .server
             .url(format!("/quadrant/uploads/files/{sha512}/mine.jar"));

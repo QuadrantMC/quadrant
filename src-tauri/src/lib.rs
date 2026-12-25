@@ -499,7 +499,7 @@ pub async fn run(launch: Launch) {
 
             log::info!("Updating Minecraft versions...");
             let _task = tokio::task::spawn(async move {
-                let _res = quadrant_core::mc_mod::get_versions().await;
+                let _res = quadrant_core::providers::get_versions().await;
                 match _res {
                     Ok(_) => {}
                     Err(e) => {
@@ -823,7 +823,7 @@ async fn download_update(_app: tauri::AppHandle, _check: UpdateCheck) -> Result<
             .version_comparator(|current, update| {
                 quadrant_host::updates::is_update(&current.to_string(), &update.version.to_string())
             })
-            .header("User-Agent", quadrant_core::mc_mod::get_user_agent())?
+            .header("User-Agent", quadrant_core::http::get_user_agent())?
             // Per read rather than `timeout`, which would cap the whole
             // installer download.
             .configure_client(|client| {

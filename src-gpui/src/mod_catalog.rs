@@ -14,8 +14,8 @@ use std::{
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use quadrant_core::{
-    mc_mod::{Project, Provider},
     models::ModSource,
+    providers::{Project, Provider},
 };
 use quadrant_host::ErrorCode;
 

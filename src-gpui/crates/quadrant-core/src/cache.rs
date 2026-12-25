@@ -1,14 +1,12 @@
 //! Local file cache utilities used by mod downloads.
 
+use chrono::prelude::*;
+use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
-
-use chrono::prelude::*;
-use once_cell::sync::Lazy;
-use serde::{Deserialize, Serialize};
-use sha2::Digest;
 use tokio::sync::Mutex;
 
 static CACHE_WRITE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
@@ -57,7 +55,7 @@ fn read_index(cache_dir: &Path) -> Vec<CacheIndex> {
 }
 
 fn write_index(cache_dir: &Path, entries: &[CacheIndex]) -> Result<(), anyhow::Error> {
-    crate::modpacks::write_file_atomically(
+    crate::fs::write_file_atomically(
         cache_dir.join(INDEX_FILE),
         serde_json::to_string_pretty(entries)?,
     )?;
@@ -68,9 +66,7 @@ fn write_index(cache_dir: &Path, entries: &[CacheIndex]) -> Result<(), anyhow::E
 /// Quadrant-Native and the CLI share the cache folder.
 fn lock_index(cache_dir: &Path) -> Result<std::fs::File, anyhow::Error> {
     std::fs::create_dir_all(cache_dir)?;
-    Ok(crate::modpacks::lock_file(
-        &cache_dir.join(INDEX_LOCK_FILE),
-    )?)
+    Ok(crate::fs::lock_file(&cache_dir.join(INDEX_LOCK_FILE))?)
 }
 
 fn remove_cached_file(path: &Path) {
@@ -140,12 +136,7 @@ fn prune_cache(cache_dir: &Path, keep_alive_days: i64) -> Result<(), anyhow::Err
 /// Computes the SHA-1 hash of a file payload.
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_hash(file_bytes: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(file_bytes))
-}
-
-/// Lowercase hex SHA-512 of a payload, the `sha512` a modpack entry records.
-pub fn sha512_hex(bytes: &[u8]) -> String {
-    hex::encode(sha2::Sha512::digest(bytes))
+    crate::fs::Hashes::of(file_bytes).sha1
 }
 
 /// Looks up a cached file by content hash. Read-only: the index is written
@@ -164,7 +155,7 @@ pub async fn add_cache_index(
     file_hash: String,
 ) -> Result<PathBuf, anyhow::Error> {
     add_cache_entry(file_name, file_hash, |path| {
-        crate::modpacks::write_file_atomically(path, file_bytes)
+        crate::fs::write_file_atomically(path, file_bytes)
     })
     .await
 }
@@ -260,38 +251,10 @@ async fn add_cache_entry(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::{CacheIndex, add_cache_index, file_hash, get_cache_index, init_cache};
+    use crate::test_support::set_cache_dir;
     use chrono::{Days, Utc};
-
-    static CACHE_ENV_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    pub(crate) struct CacheDirGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        _dir: tempfile::TempDir,
-    }
-
-    impl Drop for CacheDirGuard {
-        fn drop(&mut self) {
-            unsafe {
-                std::env::remove_var("QUADRANT_TEST_CACHE_DIR");
-            }
-        }
-    }
-
-    pub(crate) fn set_cache_dir() -> CacheDirGuard {
-        let lock = CACHE_ENV_TEST_MUTEX
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            std::env::set_var("QUADRANT_TEST_CACHE_DIR", dir.path());
-        }
-        CacheDirGuard {
-            _lock: lock,
-            _dir: dir,
-        }
-    }
 
     #[test]
     fn file_hash_computes_sha1() {

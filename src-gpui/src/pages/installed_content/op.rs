@@ -130,7 +130,7 @@ mod tests {
         ops::Op as _,
         pages::installed_content::model::{copy_targets, location_title},
     };
-    use quadrant_core::mc_mod::ModType;
+    use quadrant_core::models::ModType;
     use quadrant_host::QuadrantHostOptions;
 
     #[test]

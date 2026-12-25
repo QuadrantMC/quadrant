@@ -32,7 +32,8 @@ use quadrant_core::{
     },
     content::ContentLocation,
     events::HostEvent,
-    mc_mod::{ModType, get_user_agent},
+    http::get_user_agent,
+    models::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
     settings::{self, Setting, SettingValue, Values},
@@ -118,10 +119,10 @@ impl QuadrantHost {
             colog::init();
         });
         fs::create_dir_all(&options.data_dir)?;
-        quadrant_core::account::set_backend_base_url_override(options.api_base_url.as_deref())?;
+        quadrant_core::http::set_backend_base_url_override(options.api_base_url.as_deref())?;
 
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
-        settings::initialize(&config_store)?;
+        config_store.initialize()?;
 
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 
@@ -254,7 +255,7 @@ impl QuadrantHost {
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
-        quadrant_core::mc_mod::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
+        quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
     /// Lists Prism instances, or nothing when the feature is off or Prism is
@@ -263,6 +264,8 @@ impl QuadrantHost {
         self.inner.prism.instances()
     }
 
+    /// Fails with `Forbidden` while the `prismLauncher` setting is off, as does
+    /// everything else that acts on an instance.
     pub async fn apply_modpack_to_prism_instance(
         &self,
         name: String,

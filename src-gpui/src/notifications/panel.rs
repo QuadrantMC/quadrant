@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
     account::notice::{Body, Notice},
-    models::Article,
+    rss::Article,
 };
 
 use super::{Notifications, Op};
@@ -494,7 +494,7 @@ fn text(body: &Body) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::account::id::{AccountInfo, Notification};
+    use quadrant_core::{account::id::AccountInfo, models::Notification};
 
     use super::*;
     use crate::{notifications::newest_first, session::Session};

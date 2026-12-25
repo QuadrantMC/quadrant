@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{
     Icon, h_flex, scroll::ScrollableElement as _, select::Select, tooltip::Tooltip, v_flex,
 };
-use quadrant_core::{mc_mod::Provider, search::MergedCategory};
+use quadrant_core::{providers::Provider, search::MergedCategory};
 
 use super::{
     super::{

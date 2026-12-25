@@ -1,7 +1,8 @@
 use crate::modpacks::general::InstalledModpack;
 
-pub use quadrant_core::account::quadrant_share::{
-    QuadrantShareResponse, QuadrantShareSubmission, QuadrantShareSubmissionResponse,
+pub use quadrant_core::{
+    account::quadrant_share::{QuadrantShareResponse, QuadrantShareSubmission},
+    models::QuadrantShareSubmissionResponse,
 };
 
 host_commands! {

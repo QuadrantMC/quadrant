@@ -1,5 +1,7 @@
-use std::time::Duration;
+//! The clients that requests go out through, how a response is read, and where
+//! the Quadrant API is.
 
+use crate::{Result, error::ErrorCode};
 use http_cache_reqwest::{Cache, CacheMode, HttpCache, HttpCacheOptions, MokaManager};
 use moka::future::Cache as MokaCache;
 use once_cell::sync::Lazy;
@@ -7,9 +9,7 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
-
-use super::get_user_agent;
-use crate::{Result, error::ErrorCode};
+use std::{env, net::IpAddr, sync::RwLock, time::Duration};
 
 /// How long a connection may take to open, and how long an open one may go
 /// without sending a byte. A stalled server fails the request instead of
@@ -168,72 +168,143 @@ impl<T> IntoIterator for List<T> {
 }
 
 #[cfg(test)]
-static PROVIDER_HTTP_TEST_MUTEX: Lazy<tokio::sync::Mutex<()>> =
-    Lazy::new(|| tokio::sync::Mutex::new(()));
-
-#[cfg(test)]
-async fn clear_provider_http_cache() {
+pub(crate) async fn clear_provider_http_cache() {
     PROVIDER_HTTP_CACHE_MANAGER
         .clear()
         .await
         .expect("failed to clear provider HTTP cache");
 }
 
-/// A mock server that every request through an [`Api`] goes to instead of the
-/// real one, for one test at a time and with nothing cached.
-#[cfg(test)]
-pub(crate) struct ProviderServer {
-    server: httpmock::MockServer,
-    _turn: tokio::sync::MutexGuard<'static, ()>,
+/// Returns the default Quadrant user agent used for upstream requests.
+pub fn get_user_agent() -> String {
+    format!(
+        "QuadrantMC/quadrant/v{} (usequadrant.dev) (QUADRANT NEXT/TAURI)",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
-#[cfg(test)]
-const TEST_BASES: [&str; 3] = [
-    "QUADRANT_TEST_MODRINTH_API_BASE",
-    "QUADRANT_TEST_CURSEFORGE_API_BASE",
-    "QUADRANT_TEST_PRISM_META_BASE",
-];
+/// Returns the default backend base URL.
+/// The compile-time default can be overridden by setting the `QUADRANT_API_BASE_URL`
+/// environment variable at build time. Runtime overrides (via env var or CLI) take
+/// precedence over this default.
+const DEFAULT_BACKEND_BASE_URL: &str = "https://api.usequadrant.dev/api/v3";
 
-#[cfg(test)]
-impl ProviderServer {
-    pub(crate) async fn start() -> Self {
-        let turn = PROVIDER_HTTP_TEST_MUTEX.lock().await;
-        clear_provider_http_cache().await;
-        super::curseforge::clear_curseforge_fingerprint_cache().await;
-        let server = httpmock::MockServer::start();
-        Self::answer_from(&server.base_url());
-        Self {
-            server,
-            _turn: turn,
-        }
+fn qnt_base_url() -> &'static str {
+    match option_env!("QUADRANT_API_BASE_URL").map(str::trim) {
+        Some(value) if !value.is_empty() => value,
+        _ => DEFAULT_BACKEND_BASE_URL,
     }
+}
 
-    /// Sends the requests that follow to `address`.
-    pub(crate) fn answer_from(address: &str) {
-        unsafe {
-            for base in TEST_BASES {
-                std::env::set_var(base, address);
+/// Set by the host from `--api-url`. A lock instead of the process
+/// environment, which isn't safe to write while other threads read it.
+static BACKEND_BASE_URL_OVERRIDE: RwLock<Option<String>> = RwLock::new(None);
+
+/// Whether tokens may be sent to `value`: HTTPS anywhere, plain HTTP only to
+/// this machine, so a development API still works.
+pub fn is_allowed_backend_url(value: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => url.host_str().is_some(),
+        "http" => url.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        }),
+        _ => false,
+    }
+}
+
+/// Sets, or with `None` clears, the backend base URL the host was started
+/// with. Fails for a URL that isn't allowed by [`is_allowed_backend_url`].
+pub fn set_backend_base_url_override(value: Option<&str>) -> Result<()> {
+    let value = value.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(value) = value
+        && !is_allowed_backend_url(value)
+    {
+        return Err(anyhow::anyhow!(
+            "the API URL {value:?} must use https (http is only allowed for localhost)"
+        ));
+    }
+    *BACKEND_BASE_URL_OVERRIDE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = value.map(str::to_string);
+    Ok(())
+}
+
+/// Resolves the backend base URL.
+/// Precedence: the host's `--api-url` > `QUADRANT_API_BASE_URL` env var at
+/// runtime > `QUADRANT_API_BASE_URL` env var at compile time > hardcoded
+/// default. A value that isn't allowed by [`is_allowed_backend_url`] is
+/// skipped, so tokens never go out over plain HTTP to another machine.
+pub fn backend_base_url() -> String {
+    let overridden = BACKEND_BASE_URL_OVERRIDE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let from_env = env::var("QUADRANT_API_BASE_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    [overridden, from_env, Some(qnt_base_url().to_string())]
+        .into_iter()
+        .flatten()
+        .find(|value| {
+            let allowed = is_allowed_backend_url(value);
+            if !allowed {
+                log::error!("Ignoring the API URL {value:?}: it must use https");
             }
-        }
-    }
+            allowed
+        })
+        .unwrap_or_else(|| DEFAULT_BACKEND_BASE_URL.to_string())
 }
 
 #[cfg(test)]
-impl std::ops::Deref for ProviderServer {
-    type Target = httpmock::MockServer;
+mod tests {
+    use super::*;
+    use crate::test_support::ACCOUNT_ENV_TEST_MUTEX;
 
-    fn deref(&self) -> &Self::Target {
-        &self.server
+    #[test]
+    fn get_user_agent_embeds_crate_version() {
+        let agent = get_user_agent();
+        assert!(agent.starts_with("QuadrantMC/quadrant/v"));
+        assert!(agent.contains(env!("CARGO_PKG_VERSION")));
     }
-}
 
-#[cfg(test)]
-impl Drop for ProviderServer {
-    fn drop(&mut self) {
-        unsafe {
-            for base in TEST_BASES {
-                std::env::remove_var(base);
-            }
+    #[test]
+    fn tokens_only_go_over_https_or_to_this_machine() {
+        for allowed in [
+            "https://api.usequadrant.dev/api/v3",
+            "http://localhost:8080",
+            "http://127.0.0.1:3000/api",
+            "http://[::1]:3000",
+        ] {
+            assert!(is_allowed_backend_url(allowed), "{allowed}");
         }
+        for refused in [
+            "http://api.usequadrant.dev",
+            "http://192.168.1.5:3000",
+            "http://localhost.evil.test",
+            "ftp://localhost",
+            "https://",
+            "not a url",
+            "",
+        ] {
+            assert!(!is_allowed_backend_url(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_refused_override_is_an_error_and_changes_nothing() {
+        let _guard = ACCOUNT_ENV_TEST_MUTEX.lock().unwrap();
+        assert!(set_backend_base_url_override(Some("http://example.test")).is_err());
+        set_backend_base_url_override(Some("https://example.test/api")).unwrap();
+        assert_eq!(backend_base_url(), "https://example.test/api");
+        set_backend_base_url_override(None).unwrap();
+        assert_ne!(backend_base_url(), "https://example.test/api");
     }
 }

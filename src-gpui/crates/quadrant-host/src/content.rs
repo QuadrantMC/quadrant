@@ -12,7 +12,8 @@ use quadrant_core::{
     },
     error::ErrorCode,
     game_dir::{ContentKind, GameDir},
-    mc_mod::{InstallTarget, ModType},
+    install::InstallTarget,
+    models::ModType,
     pack_dir::PackDir,
     prism,
 };

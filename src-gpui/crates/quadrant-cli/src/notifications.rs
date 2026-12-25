@@ -4,11 +4,12 @@ use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use quadrant_core::{
     account::{
-        id::{AccountInfo, Notification},
+        id::AccountInfo,
         notice::{Body, Notice, Reader},
     },
     error::is_signed_out,
     events::{HostEvent, ModpackSyncWarning},
+    models::Notification,
     settings,
 };
 use serde::Serialize;

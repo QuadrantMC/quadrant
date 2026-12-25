@@ -3,7 +3,7 @@ use quadrant_core::{
     events::HostEvent,
     modpacks,
     ports::{EventSink, SettingsStore},
-    settings::{self, Values},
+    settings::Values,
 };
 use serde_json::Value;
 use std::{cell::RefCell, env, path::PathBuf};
@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
     let mc_folder = PathBuf::from(&args[1]);
     let command = &args[2];
     let store = MemoryStore::default();
-    settings::initialize(&store)?;
+    store.initialize()?;
     let events = LoggingEvents;
 
     match command.as_str() {
@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
         "export" => {
             let name = args.get(3).expect("modpack name required for export");
             let target = mc_folder.join(format!("{name}.quadrantExport.zip"));
-            modpacks::export_modpack_to(&mc_folder, name, &target, &events)?;
+            modpacks::export::export_modpack_to(&mc_folder, name, &target, &events)?;
             println!("{}", target.display());
         }
         other => {

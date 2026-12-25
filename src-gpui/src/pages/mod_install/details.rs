@@ -9,7 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
-use quadrant_core::{mc_mod::Project, models::ModSource};
+use quadrant_core::{models::ModSource, providers::Project};
 
 use super::{InstallViewEvent, ModInstallView, OpenInstall, OpenedFrom};
 use crate::{

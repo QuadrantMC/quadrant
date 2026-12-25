@@ -1,6 +1,6 @@
 //! The React app's mod: a project with what its card shows and offers.
 
-use quadrant_core::mc_mod::{Project, UniversalModFile};
+use quadrant_core::{models::UniversalModFile, providers::Project};
 use serde::{Deserialize, Serialize};
 
 /// A project as a card. Its `downloadable` says whether the card offers the
@@ -104,7 +104,7 @@ impl Mod {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::{mc_mod::ModType, models::ModSource};
+    use quadrant_core::models::{ModSource, ModType};
     use serde_json::{Value, json};
 
     use super::*;

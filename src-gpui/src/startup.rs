@@ -150,7 +150,7 @@ pub fn start_background_jobs(args: &Args, cx: &App) {
         });
     }
     backend.run_logged(cx, "update the Minecraft versions", |_| async move {
-        let versions = quadrant_core::mc_mod::get_versions().await?;
+        let versions = quadrant_core::providers::get_versions().await?;
         log::debug!("Refreshed {} Minecraft versions", versions.len());
         Ok(())
     });

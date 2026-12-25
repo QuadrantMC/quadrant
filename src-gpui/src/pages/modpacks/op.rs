@@ -5,10 +5,9 @@ use std::{mem::discriminant, path::PathBuf, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString, Window};
 use quadrant_core::{
-    account::quadrant_sync::CloudLink,
     error::is_cloud_sync_conflict,
     links::share_link,
-    models::{InstalledModpack, LocalModpack},
+    models::{CloudLink, InstalledModpack, LocalModpack},
     modpacks::FREE_MODPACK,
 };
 use quadrant_host::QuadrantHost;

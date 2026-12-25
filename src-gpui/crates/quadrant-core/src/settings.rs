@@ -2,12 +2,11 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
+use crate::config::get_mc_folder;
 use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Number, Value, json};
 use uuid::Uuid;
-
-use crate::{Result, config::get_mc_folder, ports::SettingsStore};
 
 /// The stored values by their keys.
 pub type Values = Map<String, Value>;
@@ -40,7 +39,8 @@ enum CloudSync {
 
 impl<T: SettingValue> Setting<T> {
     /// A setting that is `default` while nothing of its type is stored.
-    /// [`initialize`] stores the default, unless it is `None`.
+    /// [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize)
+    /// stores the default, unless it is `None`.
     pub const fn new(key: &'static str, default: fn() -> T) -> Self {
         Self {
             key,
@@ -119,7 +119,8 @@ pub trait AnySetting: Sync {
     /// Whether a reader can handle `value`. One typed by hand, or from a cloud
     /// copy that another client wrote, is stored only then.
     fn accepts(&self, value: &Value) -> bool;
-    /// What [`initialize`] adds to `values`.
+    /// What [`SettingsStore::initialize`](crate::ports::SettingsStore::initialize)
+    /// adds to `values`.
     fn missing_from(&self, values: &Values) -> Option<Value>;
 }
 
@@ -306,7 +307,7 @@ pub struct SavedFilters {
     /// `Mod`, `ResourcePack` or `ShaderPack`, which older versions saved as
     /// `Shader`.
     pub content_type: String,
-    /// A [`SortBy::value`](crate::mc_mod::SortBy::value).
+    /// A [`SortBy::value`](crate::providers::SortBy::value).
     pub sort_by: String,
     /// `any` for every version.
     pub version: String,
@@ -338,71 +339,19 @@ pub fn is_edit(before: &Values, after: &Values) -> bool {
         .any(|setting| before.get(setting.key()) != after.get(setting.key()))
 }
 
-/// Stores a first value for every setting that has none, or one of another
-/// type, in one write. A host calls it before anything reads a setting.
-pub fn initialize(store: &impl SettingsStore) -> Result<()> {
-    let stored = store.entries()?;
-    if ALL
-        .iter()
-        .all(|setting| setting.missing_from(&stored).is_none())
-    {
-        return Ok(());
-    }
-    store.edit(|values| {
-        for setting in ALL {
-            if let Some(initial) = setting.missing_from(values) {
-                values.insert(setting.key().to_string(), initial);
-            }
-        }
-    })
-}
-
-/// Settings in memory, for tests.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct MemorySettings {
-    values: std::sync::Mutex<Values>,
-    writes: std::sync::atomic::AtomicUsize,
-}
-
-#[cfg(test)]
-impl MemorySettings {
-    pub(crate) fn with(values: Value) -> Self {
-        let Value::Object(values) = values else {
-            panic!("settings are an object");
-        };
-        Self {
-            values: values.into(),
-            writes: Default::default(),
-        }
-    }
-
-    pub(crate) fn writes(&self) -> usize {
-        self.writes.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-#[cfg(test)]
-impl SettingsStore for MemorySettings {
-    fn get_value(&self, key: &str) -> Result<Option<Value>> {
-        Ok(self.values.lock().unwrap().get(key).cloned())
-    }
-
-    fn entries(&self) -> Result<Values> {
-        Ok(self.values.lock().unwrap().clone())
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut Values)) -> Result<()> {
-        change(&mut self.values.lock().unwrap());
-        self.writes
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
-    }
+/// The first value of every setting that has none in `values`, or one of
+/// another type. A setting whose being unset means something isn't among them.
+pub(crate) fn missing_from(values: &Values) -> Values {
+    ALL.iter()
+        .filter_map(|setting| Some((setting.key().to_string(), setting.missing_from(values)?)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ports::SettingsStore as _, test_support::MemorySettings};
+    use serde_json::json;
 
     #[test]
     fn every_key_is_declared_once() {
@@ -416,7 +365,7 @@ mod tests {
     #[test]
     fn a_first_start_stores_every_default_in_one_write() {
         let store = MemorySettings::default();
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         assert_eq!(store.writes(), 1);
         let mut stored = store.entries().unwrap();
@@ -464,10 +413,10 @@ mod tests {
     #[test]
     fn a_later_start_writes_nothing() {
         let store = MemorySettings::default();
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
         let first = store.entries().unwrap();
 
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         assert_eq!(store.entries().unwrap(), first);
         assert_eq!(store.writes(), 1);
@@ -492,7 +441,7 @@ mod tests {
             })
             .unwrap();
 
-        initialize(&store).unwrap();
+        store.initialize().unwrap();
 
         let stored = store.entries().unwrap();
         for (key, value) in kept.as_object().unwrap() {

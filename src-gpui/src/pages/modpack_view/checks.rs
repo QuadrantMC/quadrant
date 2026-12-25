@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use futures::{StreamExt as _, stream};
 use quadrant_core::{
-    mc_mod::{UpdateCheck, check_update},
     models::{InstalledMod, LocalModpack, ModSource},
+    providers::{UpdateCheck, check_update},
     settings,
 };
 use quadrant_host::QuadrantHost;

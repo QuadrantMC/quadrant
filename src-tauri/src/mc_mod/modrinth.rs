@@ -1,4 +1,4 @@
-use quadrant_core::mc_mod::Provider;
+use quadrant_core::providers::Provider;
 
 use crate::{
     command_error,

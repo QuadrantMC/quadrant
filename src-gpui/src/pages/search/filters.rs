@@ -8,8 +8,8 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, ScrollHandle, Task, Window};
 use gpui_component::select::{SearchableVec, SelectEvent, SelectState};
 use quadrant_core::{
-    mc_mod::{Provider, SearchCategory, SearchQuery, get_versions},
     models::{LocalModpack, ModLoader},
+    providers::{Provider, SearchCategory, SearchQuery, get_versions},
     search::{MergedCategory, merge_categories},
     settings,
 };

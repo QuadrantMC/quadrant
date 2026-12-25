@@ -11,7 +11,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
-use quadrant_core::{account::quadrant_sync::CloudLink, models::InstalledModpack};
+use quadrant_core::models::{CloudLink, InstalledModpack};
 
 use super::{
     install::Installer,

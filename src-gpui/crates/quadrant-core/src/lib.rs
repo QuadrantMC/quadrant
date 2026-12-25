@@ -7,23 +7,42 @@
 //!
 //! # Module Overview
 //!
+//! From the bottom up: a module uses only modules that come before it here.
+//! `tests/layers.rs` fails when two come to depend on each other.
+//!
+//! The computer and the network, whatever they are used for:
+//!
 //! - [`config`]: where Minecraft's folder is by default
-//! - [`content`]: installed resource packs and shader packs per game directory
-//! - [`models`]: shared serialization-friendly types
 //! - [`error`]: stable error codes a host translates for the user
+//! - [`fs`]: locking, writing, hashing and naming files
+//! - [`http`]: the HTTP clients and the address of the Quadrant API
+//! - [`cache`]: the downloads kept for the next install of the same file
+//!
+//! What the rest and its hosts talk to each other with:
+//!
+//! - [`models`]: shared serialization-friendly types
 //! - [`events`]: typed backend event payloads
 //! - [`settings`]: every setting's key, type, default and place in settings sync
-//! - [`links`]: what the links Quadrant answers ask for
 //! - [`ports`]: host-provided interfaces such as settings, secrets, and events
-//! - [`modpacks`]: local modpack filesystem flows
-//! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
+//! - [`links`]: what the links Quadrant answers ask for
+//!
+//! What is on disk, and what is on the web:
+//!
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
+//! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
-//! - [`mc_mod`]: mod provider integration, install flows, cache, and identify
+//! - [`content`]: installed resource packs and shader packs per game directory
+//! - [`providers`]: what Modrinth and CurseForge know about mods and jars
 //! - [`search`]: which providers a search asks and how their results are ordered
-//! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
-//! - [`account`]: account, sync, share, and settings-sync logic
 //! - [`rss`]: Quadrant news feed fetching
+//!
+//! What a user does with them:
+//!
+//! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
+//! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
+//! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - [`telemetry`]: telemetry payload construction and submission
 //!
 //! # Host Responsibilities
@@ -74,7 +93,7 @@
 //!
 //! let store = MemoryStore::default();
 //! let _events = NoopEvents;
-//! settings::initialize(&store)?;
+//! store.initialize()?;
 //! assert!(store.get(&settings::MODRINTH)?);
 //! # Ok::<(), quadrant_core::Error>(())
 //! ```
@@ -83,7 +102,6 @@
 //!
 //! - `docs/quadrant-core.md`
 //! - `docs/quadrant-core-architecture.md`
-//! - `docs/quadrant-core-api-reference.md`
 //! - `docs/creating-a-quadrant-frontend.md`
 // Tests hold a plain mutex across awaits to keep the environment to
 // themselves; each runs on a runtime of its own.
@@ -93,22 +111,31 @@
 )]
 
 pub mod account;
+pub mod cache;
 pub mod config;
 pub mod content;
+mod download;
 pub mod error;
 pub mod events;
+pub mod fs;
 pub mod game_dir;
+pub mod http;
+pub mod install;
 pub mod install_defaults;
+mod jar;
 pub mod links;
-pub mod mc_mod;
 pub mod models;
 pub mod modpacks;
 pub mod pack_dir;
 pub mod ports;
 pub mod prism;
+pub mod providers;
 pub mod rss;
 pub mod search;
 pub mod settings;
 pub mod telemetry;
+#[cfg(test)]
+mod test_support;
+pub mod unknown_mods;
 
 pub use anyhow::{Error, Result};

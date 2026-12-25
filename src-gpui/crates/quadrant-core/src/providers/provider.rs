@@ -1,57 +1,18 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{ModType, Project, SearchCategory, UniversalModFile, curseforge, modrinth};
+use super::{Project, SearchCategory, SearchQuery, curseforge, modrinth};
 use crate::{
     Result,
     error::ErrorCode,
-    models::{ModLoader, ModSource},
-    ports::SettingsStore,
-    settings::{self, Setting},
+    models::{ModLoader, ModSource, ModType, UniversalModFile},
 };
 
+/// A site to ask. A request it refuses is an error and never an empty answer,
+/// and a project it doesn't have, or no longer, is [`ErrorCode::NotFound`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     CurseForge,
     Modrinth,
-}
-
-/// What to look for.
-#[derive(Clone, Debug)]
-pub struct SearchQuery {
-    pub text: String,
-    pub mod_type: ModType,
-    pub minecraft_version: Option<String>,
-    pub mod_loader: Option<ModLoader>,
-    /// Ids of the provider's own categories. A result is in at least one.
-    pub categories: Vec<String>,
-    /// Only open-source projects. CurseForge can't tell and ignores it.
-    pub open_source: bool,
-    pub sort: SortBy,
-    /// How many results to skip.
-    pub offset: u32,
-}
-
-/// The order results are asked for and shown in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortBy {
-    Relevance,
-    Downloads,
-    Name,
-    Updated,
-}
-
-impl SortBy {
-    pub const ALL: [Self; 4] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated];
-
-    /// What the saved filters and the command line call it.
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Relevance => "relevance",
-            Self::Downloads => "downloads",
-            Self::Name => "name",
-            Self::Updated => "updated",
-        }
-    }
 }
 
 impl From<Provider> for ModSource {
@@ -178,36 +139,18 @@ impl Provider {
 
     /// The project's file with this id, which Modrinth calls a version. A file
     /// of another project is not found.
-    pub(super) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
+    pub(crate) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
         match self {
             Self::CurseForge => curseforge::file(id, file_id).await,
             Self::Modrinth => modrinth::file(id, file_id).await,
         }
     }
 
-    /// The setting that counts the files installed from here.
-    fn usage_setting(self) -> &'static Setting<i64> {
-        match self {
-            Self::CurseForge => &settings::CURSEFORGE_USAGE,
-            Self::Modrinth => &settings::MODRINTH_USAGE,
-        }
-    }
-
     /// The project's page.
     pub fn mod_url(self, slug: &str, mod_type: ModType) -> String {
         match self {
-            Self::CurseForge => {
-                let section = match mod_type {
-                    ModType::Mod => "mc-mods",
-                    ModType::ResourcePack => "texture-packs",
-                    ModType::ShaderPack => "shaders",
-                    ModType::Modpack => "modpacks",
-                    ModType::DataPack => "data-packs",
-                    ModType::Unknown => "",
-                };
-                format!("https://curseforge.com/minecraft/{section}/{slug}")
-            }
-            Self::Modrinth => format!("https://modrinth.com/{}/{slug}", mod_type.modrinth_name()),
+            Self::CurseForge => curseforge::mod_url(slug, mod_type),
+            Self::Modrinth => modrinth::mod_url(slug, mod_type),
         }
     }
 
@@ -217,22 +160,6 @@ impl Provider {
             Self::CurseForge => format!("https://curseforge.com/members/{username}"),
             Self::Modrinth => format!("https://modrinth.com/user/{username}"),
         }
-    }
-}
-
-/// Adds installed files, named by where each came from, to the usage report.
-/// They are installed by now, so a count that fails is only logged.
-pub(crate) fn count_installed(settings: &impl SettingsStore, files: &[Provider]) {
-    if files.is_empty() {
-        return;
-    }
-    let counted = settings.edit(|values| {
-        for provider in files {
-            provider.usage_setting().add(values, 1);
-        }
-    });
-    if let Err(error) = counted {
-        log::warn!("Failed to count {} installed file(s): {error}", files.len());
     }
 }
 

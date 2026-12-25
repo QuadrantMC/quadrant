@@ -4,11 +4,12 @@
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{
     account::{
-        id::{AccountInfo, Notification},
+        id::AccountInfo,
         notice::{Notice, Reader},
     },
     events::HostEvent,
-    models::Article,
+    models::Notification,
+    rss::Article,
     settings,
 };
 use quadrant_host::QuadrantHost;

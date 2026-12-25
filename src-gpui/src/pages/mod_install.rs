@@ -20,8 +20,9 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    mc_mod::{FileChoice, ModType, Project},
-    models::{LocalModpack, ModLoader},
+    install::FileChoice,
+    models::{LocalModpack, ModLoader, ModType},
+    providers::Project,
 };
 
 pub use self::last_used::{LastUsed, remember};

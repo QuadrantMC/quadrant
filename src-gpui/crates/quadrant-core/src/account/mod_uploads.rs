@@ -11,14 +11,15 @@ use serde::{Deserialize, Serialize};
 use super::client::{AccountClient, json, preview, refusal};
 use crate::{
     Result,
+    download::{download_file_name, safe_download_file_name},
     error::ErrorCode,
-    mc_mod::{
-        IdentifiedMod, ModType, download_file_name, has_jar_extension, identify_jars, unknown_jars,
-    },
-    models::{InstalledMod, ModSource, is_portable_file_name},
-    modpacks::{register_mod, safe_download_file_name},
+    fs::sha512_hex,
+    jar::is_jar,
+    models::{InstalledMod, ModSource, ModType},
+    modpacks::edit::register_mod,
     pack_dir::PackDir,
     ports::SecretStore,
+    unknown_mods::{is_uploadable_name, name_in_pack, upload_blocker},
 };
 
 /// The limits that apply to an account, in bytes and files.
@@ -65,19 +66,6 @@ pub struct UploadLookup {
     pub download_url: String,
 }
 
-/// Why a jar can't be uploaded at all.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum UploadBlocker {
-    /// The name breaks the file rules every client must be able to install.
-    BadName,
-    /// The file is not a jar: not a complete zip archive, or one with no
-    /// manifest, mod loader metadata or class in it.
-    NotAJar,
-    /// The pack already installs this exact file under another file name.
-    AlreadyInPack { name: String },
-}
-
 /// The limit an upload would break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,33 +75,7 @@ pub enum LimitReason {
     Storage,
 }
 
-/// A jar in a pack that no manifest entry installs: one nothing names, or a new
-/// build saved over an uploaded file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnknownModFile {
-    pub file_name: String,
-    pub size: u64,
-    pub sha512: String,
-    pub blocker: Option<UploadBlocker>,
-    /// Public provider projects that hold this exact file, ready to register. A
-    /// file with any, or with `barred_on`, can't be uploaded.
-    pub matches: Vec<InstalledMod>,
-    /// Providers that publish this exact file too, but whose author doesn't
-    /// let other apps download it, so it can't be registered from there.
-    #[serde(default)]
-    pub barred_on: Vec<ModSource>,
-}
-
-/// A pack's unknown jars, and whether the providers could be asked about them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnknownModFiles {
-    pub files: Vec<UnknownModFile>,
-    /// A provider lookup failed, so a jar without matches may still be
-    /// published somewhere.
-    pub provider_check_failed: bool,
-}
-
-/// What [`upload_unknown_mod`] did with a jar.
+/// What [`AccountClient::upload_unknown_mod`] did with a jar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UploadOutcome {
@@ -136,7 +98,7 @@ pub enum UploadOutcome {
 /// Sending can take far longer than the shared client's read timeout allows,
 /// so uploads get a client without one and a deadline sized to the file.
 static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
-    crate::mc_mod::http::client_builder_without_read_timeout()
+    crate::http::client_builder_without_read_timeout()
         .build()
         .expect("failed to build the upload HTTP client")
 });
@@ -144,36 +106,6 @@ static UPLOAD_HTTP_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
 /// Generous enough for a slow line: 32 KiB/s plus five minutes.
 fn upload_timeout(size: u64) -> Duration {
     Duration::from_secs(300 + size / 32_768)
-}
-
-/// Whether `file_name` may be uploaded: a portable name that ends in `.jar`,
-/// as the server's `ModFileName` has it. A file named only `.jar` counts.
-fn is_uploadable_name(file_name: &str) -> bool {
-    is_portable_file_name(file_name) && has_jar_extension(file_name)
-}
-
-fn upload_blocker(file_name: &str, is_jar: bool) -> Option<UploadBlocker> {
-    if !is_uploadable_name(file_name) {
-        Some(UploadBlocker::BadName)
-    } else if !is_jar {
-        Some(UploadBlocker::NotAJar)
-    } else {
-        None
-    }
-}
-
-/// The entry of `mods` that already installs a jar hashing to `sha512`,
-/// named the way the user knows it. A provider entry added from an
-/// identified jar records that jar's hash, so it is found too.
-fn name_in_pack(mods: &[InstalledMod], sha512: &str) -> Option<String> {
-    let entry = mods
-        .iter()
-        .find(|entry| entry.id == sha512 || entry.sha512.as_deref() == Some(sha512))?;
-    Some(if !entry.name.is_empty() {
-        entry.name.clone()
-    } else {
-        download_file_name(&entry.download_url).unwrap_or_else(|| entry.id.clone())
-    })
 }
 
 /// The body of the server's own 413. Any other 413 comes from a proxy.
@@ -248,55 +180,6 @@ fn over_limit(uploads: &ModUploads, sha512: &str, size: u64) -> Option<LimitReas
     }
 }
 
-/// Lists the pack's unknown jars, each with what would stop its upload and
-/// the provider projects that publish it. Every jar is read and hashed once.
-pub async fn list_unknown_mods(
-    mc_folder: &Path,
-    modpack: &str,
-    curseforge_enabled: bool,
-    modrinth_enabled: bool,
-) -> Result<UnknownModFiles> {
-    let jars = unknown_jars(mc_folder, modpack).await?;
-    let in_pack = crate::modpacks::get_modpack(mc_folder, modpack)
-        .await?
-        .map(|listed| listed.mods)
-        .unwrap_or_default();
-    let found = identify_jars(&jars, curseforge_enabled, modrinth_enabled).await;
-    if let Some(error) = &found.modrinth_error {
-        log::warn!("Modrinth could not identify the unknown mods: {error:#}");
-    }
-    let files = jars
-        .into_iter()
-        .map(|jar| {
-            let matches: Vec<InstalledMod> = found
-                .mods
-                .iter()
-                .filter(|found: &&IdentifiedMod| found.file_name == jar.file_name)
-                .map(|found| found.installed_mod.clone())
-                .collect();
-            let barred_on = if found.barred_on_curseforge.contains(&jar.file_name) {
-                vec![ModSource::CurseForge]
-            } else {
-                Vec::new()
-            };
-            UnknownModFile {
-                blocker: name_in_pack(&in_pack, &jar.sha512)
-                    .map(|name| UploadBlocker::AlreadyInPack { name })
-                    .or_else(|| upload_blocker(&jar.file_name, jar.is_jar)),
-                matches,
-                barred_on,
-                file_name: jar.file_name,
-                size: jar.size,
-                sha512: jar.sha512,
-            }
-        })
-        .collect();
-    Ok(UnknownModFiles {
-        files,
-        provider_check_failed: found.curseforge_failed || found.modrinth_error.is_some(),
-    })
-}
-
 struct ReadJar {
     sha512: String,
     size: u64,
@@ -306,12 +189,12 @@ struct ReadJar {
 /// Reads and hashes a jar on the blocking pool.
 async fn read_jar(path: std::path::PathBuf, file_name: String) -> Result<ReadJar> {
     tokio::task::spawn_blocking(move || {
-        if upload_blocker(&file_name, crate::mc_mod::is_jar(&path)).is_some() {
+        if upload_blocker(&file_name, is_jar(&path)).is_some() {
             return Err(ErrorCode::UploadRejected.into());
         }
         let contents = std::fs::read(&path)?;
         Ok(ReadJar {
-            sha512: crate::mc_mod::cache::sha512_hex(&contents),
+            sha512: sha512_hex(&contents),
             size: contents.len() as u64,
             contents,
         })
@@ -550,7 +433,9 @@ mod tests {
     use crate::{
         account::client::testing::{Api, MemorySecrets, client},
         models::{InstalledModpack, ModLoader, modpack_path},
-        modpacks::{create_modpack, get_modpack},
+        modpacks::{edit::create_modpack, get_modpack},
+        test_support::{jar_bytes, zip_with},
+        unknown_mods::{UploadBlocker, list_unknown_mods},
     };
     use httpmock::{
         Method::{DELETE, GET, POST, PUT},
@@ -561,25 +446,8 @@ mod tests {
     const FILE_NAME: &str = "My Mod ç.jar";
     const ENCODED_NAME: &str = "My%20Mod%20%C3%A7.jar";
 
-    /// A zip archive with one stored entry per name.
-    fn zip_with(names: &[&str]) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored)
-            .last_modified_time(zip::DateTime::default());
-        for name in names {
-            zip.start_file(*name, options).unwrap();
-            std::io::Write::write_all(&mut zip, &[b'q'; 2048]).unwrap();
-        }
-        zip.finish().unwrap().into_inner()
-    }
-
-    fn jar_bytes() -> Vec<u8> {
-        zip_with(&["fabric.mod.json", "com/example/Mod.class"])
-    }
-
     fn jar_sha512() -> String {
-        crate::mc_mod::cache::sha512_hex(&jar_bytes())
+        sha512_hex(&jar_bytes())
     }
 
     struct Pack {
@@ -1050,7 +918,7 @@ mod tests {
         first.delete();
 
         let rebuilt = zip_with(&["fabric.mod.json", "com/example/NewMod.class"]);
-        let rebuilt_sha512 = crate::mc_mod::cache::sha512_hex(&rebuilt);
+        let rebuilt_sha512 = sha512_hex(&rebuilt);
         std::fs::write(
             modpack_path(&pack.mc_folder, "alpha").join(FILE_NAME),
             &rebuilt,
@@ -1121,61 +989,6 @@ mod tests {
         assert_eq!(pack.manifest().mods.len(), 1);
     }
 
-    #[test]
-    fn a_jar_added_from_its_provider_is_in_the_pack_but_another_version_is_not() {
-        let added = InstalledMod {
-            sha512: Some(jar_sha512()),
-            ..InstalledMod::minimal(
-                "AANobbMI".to_string(),
-                ModSource::Modrinth,
-                "https://cdn.modrinth.com/data/AANobbMI/versions/x/sodium-0.6.jar".to_string(),
-            )
-        };
-        let other_version = InstalledMod {
-            sha512: Some("f".repeat(128)),
-            ..added.clone()
-        };
-
-        assert_eq!(
-            name_in_pack(&[added], &jar_sha512()).as_deref(),
-            Some("sodium-0.6.jar")
-        );
-        assert_eq!(name_in_pack(&[other_version], &jar_sha512()), None);
-    }
-
-    #[tokio::test]
-    async fn listed_unknown_jars_name_what_blocks_their_upload() {
-        let pack = pack_with_jar();
-        let folder = modpack_path(&pack.mc_folder, "alpha");
-        std::fs::write(folder.join("readme.jar"), b"not a zip").unwrap();
-        std::fs::write(folder.join("NUL.jar"), jar_bytes()).unwrap();
-
-        let mut listed = list_unknown_mods(&pack.mc_folder, "alpha", false, false)
-            .await
-            .unwrap();
-        listed.files.sort_by(|a, b| a.file_name.cmp(&b.file_name));
-
-        let blockers: Vec<_> = listed
-            .files
-            .iter()
-            .map(|file| (file.file_name.as_str(), file.blocker.as_ref()))
-            .collect();
-        assert_eq!(
-            blockers,
-            [
-                ("My Mod ç.jar", None),
-                ("NUL.jar", Some(&UploadBlocker::BadName)),
-                ("readme.jar", Some(&UploadBlocker::NotAJar)),
-            ]
-        );
-        assert_eq!(listed.files[0].size, jar_bytes().len() as u64);
-        assert_eq!(listed.files[0].sha512, jar_sha512());
-        assert!(!listed.provider_check_failed);
-        assert!(upload_blocker("CON.jar", true) == Some(UploadBlocker::BadName));
-        assert!(upload_blocker("mod.zip", true) == Some(UploadBlocker::BadName));
-        assert!(upload_blocker("Mod.JAR", true).is_none());
-    }
-
     #[tokio::test]
     async fn a_file_that_is_not_a_jar_is_listed_as_such_and_never_sent() {
         let server = Api::start();
@@ -1219,14 +1032,5 @@ mod tests {
         let real_jar = listed.files.iter().find(|file| file.file_name == FILE_NAME);
         assert_eq!(real_jar.unwrap().blocker, None);
         any_request.assert_calls(0);
-    }
-
-    #[test]
-    fn a_name_ending_inside_a_character_is_not_uploadable() {
-        assert!(!is_uploadable_name("a€€"));
-        assert!(!is_uploadable_name("€.jar€"));
-        assert!(is_uploadable_name("€.jar"));
-        assert!(is_uploadable_name(".jar"));
-        assert!(!is_uploadable_name("jar"));
     }
 }

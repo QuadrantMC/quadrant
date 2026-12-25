@@ -8,7 +8,7 @@ use once_cell::sync::Lazy;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Result, account::backend_base_url, error::ErrorCode, ports::SecretStore};
+use crate::{Result, error::ErrorCode, http::backend_base_url, ports::SecretStore};
 
 const ACCESS_TOKEN: &str = "accountToken";
 const REFRESH_TOKEN: &str = "refreshToken";
@@ -26,7 +26,7 @@ const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sends no `User-Agent` of its own: [`AccountClient::request`] adds the host's.
 pub(super) static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
-    crate::mc_mod::http::shared_client_builder()
+    crate::http::shared_client_builder()
         .build()
         .expect("failed to build shared account HTTP client")
 });
@@ -46,7 +46,12 @@ pub struct AppCredentials {
     pub api_key: String,
 }
 
-/// Talks to the Quadrant API as the account whose tokens `S` holds.
+/// Talks to the Quadrant API as the account whose tokens `S` holds. The modules
+/// beside this one add its requests.
+///
+/// A request answered with 401 is tried once more with a fresh token. One that
+/// is refused fails with the server's own sentence, or with an [`ErrorCode`]
+/// when the server sent none, is failing, or asks to slow down.
 pub struct AccountClient<S> {
     secrets: S,
     pub(super) app: AppCredentials,
@@ -70,7 +75,8 @@ impl<S: SecretStore> AccountClient<S> {
         Ok(self.secrets.get_secret(ACCESS_TOKEN)?.is_some())
     }
 
-    /// Fails with [`ErrorCode::SignedOut`] when nobody is signed in.
+    /// For the notification socket, which this client doesn't open. Fails with
+    /// [`ErrorCode::SignedOut`] when nobody is signed in.
     pub fn access_token(&self) -> Result<String> {
         self.secret(ACCESS_TOKEN)
     }
@@ -381,7 +387,7 @@ pub(super) mod testing {
     use httpmock::MockServer;
 
     use super::*;
-    use crate::account::ACCOUNT_ENV_TEST_MUTEX;
+    use crate::test_support::ACCOUNT_ENV_TEST_MUTEX;
 
     /// Clones share their secrets, so a test can keep one and give the client
     /// the other.

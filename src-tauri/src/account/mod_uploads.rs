@@ -1,4 +1,7 @@
-pub use quadrant_core::account::mod_uploads::{ModUploads, UnknownModFiles, UploadOutcome};
+pub use quadrant_core::{
+    account::mod_uploads::{ModUploads, UploadOutcome},
+    unknown_mods::UnknownModFiles,
+};
 
 host_commands! {
     list_unknown_mods(modpack: String) -> UnknownModFiles;

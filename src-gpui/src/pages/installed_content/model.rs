@@ -7,7 +7,7 @@ use chrono::{Local, TimeZone as _};
 use gpui::{ElementId, SharedString};
 use quadrant_core::{
     content::{ContentFile, ContentLocation, ContentLocationKind, ContentSection},
-    mc_mod::ModType,
+    models::ModType,
 };
 
 use crate::{
