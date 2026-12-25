@@ -87,6 +87,7 @@ This document freezes the backend-facing surface while the Rust backend is extra
 
 - `quadrantSync.json` must continue to accept legacy `{ "last_synced": <seconds> }`
 - current writers may also persist `{ "last_synced": <seconds>, "modpack_id": "<id>|null" }`
+- and `"contents": "<digest>"`, what the modpack held when it was synced; a file without it reads as unchanged since
 
 ## Notifications Transport Notes
 
