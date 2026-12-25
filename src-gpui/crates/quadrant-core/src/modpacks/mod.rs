@@ -6,7 +6,7 @@ use crate::{
     fs::hash_file,
     game_dir::GameDir,
     jar::has_jar_extension,
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, UnreadableManifest},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnreadableManifest},
     modpacks::enrich::{enrich_unnamed_mods, record_names},
     pack_dir::{PackDir, validate_modpack_name},
 };
@@ -75,7 +75,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
 
     let mut listed = LocalModpack {
         name: pack.name().to_string(),
-        version: "-".to_string(),
+        version: NO_VERSION.to_string(),
         mods: Vec::new(),
         mod_loader: ModLoader::Unknown,
         is_applied: GameDir::minecraft(pack.mc_folder()).runs(pack),

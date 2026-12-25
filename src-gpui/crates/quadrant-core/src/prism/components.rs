@@ -1,7 +1,12 @@
 //! What `mmc-pack.json` may say: the components Prism installs Minecraft and
 //! the loaders from, and how they change when a modpack is applied.
 
-use crate::{Result, error::ErrorCode, http::Api, models::ModLoader};
+use crate::{
+    Result,
+    error::ErrorCode,
+    http::Api,
+    models::{ModLoader, stated_version},
+};
 use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -83,12 +88,6 @@ fn drop_cached_fields(component: &mut Value) {
     }
 }
 
-/// A modpack without a manifest reports `-` as its version, which carries no
-/// information about what the instance should run.
-fn is_syncable_version(minecraft_version: &str) -> bool {
-    !minecraft_version.is_empty() && minecraft_version != "-"
-}
-
 /// Whether Forge-family loader builds must be re-resolved for a new Minecraft
 /// version. Fabric and Quilt loader builds are Minecraft-version independent.
 fn loader_is_minecraft_specific(loader: ModLoader) -> bool {
@@ -109,7 +108,7 @@ fn is_fabric_family_mapping(component: &Value) -> bool {
 /// The single reading of the sync rules: `sync_components` applies this plan
 /// rather than deciding again.
 pub fn plan_sync(pack: &Value, minecraft_version: &str, loader: ModLoader) -> Result<SyncPlan> {
-    if !is_syncable_version(minecraft_version) {
+    if stated_version(minecraft_version).is_none() {
         return Ok(SyncPlan::default());
     }
     let components = validated_components(pack)?;
@@ -149,7 +148,7 @@ pub(super) fn sync_components(
     loader: ModLoader,
     loader_version: Option<&str>,
 ) -> Result<bool> {
-    if !is_syncable_version(minecraft_version) {
+    if stated_version(minecraft_version).is_none() {
         return Ok(false);
     }
     let plan = plan_sync(pack, minecraft_version, loader)?;

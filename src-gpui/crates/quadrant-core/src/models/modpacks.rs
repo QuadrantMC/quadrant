@@ -24,6 +24,14 @@ pub fn quadrant_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
+/// The version of a modpack that has none, such as a folder without a manifest.
+pub const NO_VERSION: &str = "-";
+
+/// `version`, if a modpack with it says which Minecraft version it is for.
+pub fn stated_version(version: &str) -> Option<&str> {
+    (!version.is_empty() && version != NO_VERSION).then_some(version)
+}
+
 fn default_mod_config_version() -> String {
     "1".to_string()
 }

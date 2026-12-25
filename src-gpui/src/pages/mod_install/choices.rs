@@ -7,7 +7,7 @@ use gpui_component::select::{SearchableVec, SelectEvent};
 use quadrant_core::{
     content::ContentLocation,
     install_defaults::{InstallChoices, install_defaults},
-    models::{LocalModpack, ModType},
+    models::{LocalModpack, ModType, stated_version},
 };
 use quadrant_host::QuadrantHost;
 
@@ -46,13 +46,12 @@ impl Choices {
 /// can't be read: the last one picked, the applied modpack's, the others'.
 fn known_versions(modpacks: &[Arc<LocalModpack>], saved: &InstallChoices) -> Vec<String> {
     let applied = modpacks.iter().filter(|modpack| modpack.is_applied);
-    let packs = applied.chain(modpacks).map(|modpack| &modpack.version);
-    // As in `install_defaults`: a pack without a version says "-".
-    let packs = packs.filter(|version| !matches!(version.as_str(), "" | "-"));
-    let mut versions = Vec::new();
-    for version in saved.version.iter().chain(packs) {
-        if !versions.contains(version) {
-            versions.push(version.clone());
+    let packs = applied.chain(modpacks);
+    let packs = packs.filter_map(|modpack| stated_version(&modpack.version));
+    let mut versions: Vec<String> = Vec::new();
+    for version in saved.version.as_deref().into_iter().chain(packs) {
+        if !versions.iter().any(|known| known == version) {
+            versions.push(version.to_string());
         }
     }
     versions
