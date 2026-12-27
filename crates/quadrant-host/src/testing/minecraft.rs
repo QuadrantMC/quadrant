@@ -34,6 +34,10 @@ pub(crate) struct Cloud {
     pub(crate) xbox_error: Option<u64>,
     /// What another computer does right before the next sign-in is stored.
     pub(crate) meddle: Option<Meddle>,
+    /// What another computer does right before the next renewal.
+    pub(crate) before_renewal: Option<Meddle>,
+    /// What happens right before Minecraft next tells the profile.
+    pub(crate) before_profile: Option<Box<dyn FnOnce() + Send>>,
     /// Everything the API was sent.
     pub(crate) received: String,
 }
@@ -51,6 +55,8 @@ impl FakeMinecraft {
             owns_minecraft: true,
             xbox_error: None,
             meddle: None,
+            before_renewal: None,
+            before_profile: None,
             received: String::new(),
         }));
         for path in [
@@ -93,6 +99,11 @@ impl Cloud {
         if uri.path().starts_with("/account/minecraft") {
             self.received += &body.to_string();
         }
+        if uri.path() == "/minecraft/profile"
+            && let Some(before) = self.before_profile.take()
+        {
+            before();
+        }
         match route {
             ("GET", "/account/info/get") => json_answer(json!({
                 "id": "user-1", "name": "Me", "email": "", "login": "me",
@@ -115,7 +126,8 @@ impl Cloud {
                 Some(row) if row.protection == Protection::Password => {
                     json_answer(json!({ "envelope": row.stored, "revision": row.revision }))
                 }
-                _ => refusal(404, "minecraft_not_connected"),
+                Some(_) => answer(404, "", json!("This Minecraft sign-in has no password")),
+                None => refusal(404, "minecraft_not_connected"),
             },
             ("PUT", "/account/minecraft/sealed") => {
                 let envelope = body["envelope"].as_str().unwrap().to_string();
@@ -123,12 +135,16 @@ impl Cloud {
             }
             ("POST", "/account/minecraft/unseal") => {
                 assert!(body["refresh_token"].is_string());
+                assert!(body["expected_revision"].is_i64());
                 let token = self.next_token();
                 self.store(Protection::Server, token, &body)
             }
             ("POST", "/account/minecraft/token") => self.renew(&body),
             ("PUT", "/account/minecraft/profile") => {
-                let row = self.row.as_mut().unwrap();
+                let Some(row) = &mut self.row else {
+                    return refusal(404, "minecraft_not_connected");
+                };
+                row.revision += 1;
                 row.name = Some(body["name"].as_str().unwrap().to_string());
                 json_answer(connection(row))
             }
@@ -159,7 +175,7 @@ impl Cloud {
                 "access_token": "microsoft", "expires_in": 3600, "refresh_token": token,
             }));
         }
-        self.replace(Protection::Server, token);
+        self.connect(Protection::Server, token);
         json_answer(json!({
             "access_token": "microsoft", "expires_in": 3600,
             "connection": connection(self.row.as_ref().unwrap()),
@@ -168,11 +184,16 @@ impl Cloud {
 
     fn renew(&mut self, body: &Value) -> HttpMockResponse {
         let token = body["refresh_token"].as_str().map(str::to_string);
+        if let (Some(before), Some(row)) = (self.before_renewal.take(), &mut self.row) {
+            before(row);
+        }
         let Some(row) = &self.row else {
             return refusal(404, "minecraft_not_connected");
         };
         let locked = row.protection == Protection::Password;
-        assert!(locked || token.is_none(), "this one must stay on the API");
+        if !locked && token.is_some() {
+            return refusal(409, "minecraft_revision_conflict");
+        }
         if locked && token.is_none() {
             return refusal(409, "minecraft_password_required");
         }
@@ -192,13 +213,19 @@ impl Cloud {
             meddle(row);
         }
         let current = self.row.as_ref().map(|row| row.revision);
-        if let Some(expected) = body["expected_revision"].as_i64()
-            && Some(expected) != current
-        {
-            return refusal(409, "minecraft_revision_conflict");
+        match body.get("expected_revision") {
+            None => return refusal(400, ""),
+            Some(Value::Null) => self.connect(protection, stored),
+            Some(expected) if expected.as_i64() == current => self.replace(protection, stored),
+            Some(_) => return refusal(409, "minecraft_revision_conflict"),
         }
-        self.replace(protection, stored);
         json_answer(connection(self.row.as_ref().unwrap()))
+    }
+
+    /// A new sign-in may be another Minecraft account, so the name goes.
+    fn connect(&mut self, protection: Protection, stored: String) {
+        self.replace(protection, stored);
+        self.row.as_mut().unwrap().name = None;
     }
 
     fn replace(&mut self, protection: Protection, stored: String) {

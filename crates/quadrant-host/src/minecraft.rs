@@ -189,6 +189,8 @@ impl Minecraft {
         self.kept.forget_connection(sign_in);
         match self.log_in(&tokens.access_token).await {
             Err(MinecraftError::NoMinecraft) => {
+                // Another account's connection isn't this one's to delete.
+                self.kept.require(sign_in)?;
                 if let Err(error) = self.account.disconnect_minecraft().await {
                     log::warn!("Couldn't disconnect an account without Minecraft: {error}");
                 }
@@ -281,9 +283,14 @@ impl Minecraft {
         let refresh_token = sealed.envelope.open(&key, &account_id)?;
         let key = AccountKey { account_id, key };
         self.kept.keep_key(sign_in, &key);
-        let access_token = self
+        let access_token = match self
             .renew_locked(sign_in, &sealed, &key, &refresh_token)
-            .await?;
+            .await
+        {
+            // The password was turned off since the envelope was read.
+            Err(MinecraftError::Changed) => return self.renew().await,
+            renewed => renewed?,
+        };
         self.start_session(sign_in, &access_token).await
     }
 
@@ -405,13 +412,22 @@ impl Minecraft {
             }
             opened => opened?,
         };
-        self.renew_locked(sign_in, &sealed, &key, &refresh_token)
+        match self
+            .renew_locked(sign_in, &sealed, &key, &refresh_token)
             .await
-            .map(Some)
+        {
+            // The password was turned off since the envelope was read.
+            Err(MinecraftError::Changed) => {
+                self.kept.forget_key(sign_in);
+                Ok(None)
+            }
+            renewed => renewed.map(Some),
+        }
     }
 
     /// Renews an unlocked sign-in, stores the new refresh token locked again
-    /// and returns the access token.
+    /// and returns the access token. Fails with [`MinecraftError::Changed`] when
+    /// the connection no longer has a password.
     async fn renew_locked(
         &self,
         sign_in: u64,
@@ -680,6 +696,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_account_without_minecraft_never_costs_the_next_sign_in_its_connection() {
+        let setup = Setup::new();
+        setup.fake.cloud().owns_minecraft = false;
+        let config = setup.fixture.folders.config.clone();
+        setup.fake.cloud().before_profile = Some(Box::new(move || {
+            use quadrant_core::ports::SettingsStore as _;
+            config
+                .set(&crate::keyring::LAST_LOGIN, Some("another".to_string()))
+                .unwrap();
+        }));
+        let Err(ConnectError::Minecraft(error)) = connect(setup.minecraft(), None).await else {
+            panic!("the sign-in it began with is over");
+        };
+        assert!(is_signed_out(&error.into()));
+        assert!(setup.fake.cloud().row.is_some());
+    }
+
+    #[tokio::test]
     async fn an_account_xbox_wants_something_of_stays_connected() {
         let setup = Setup::new();
         for lock in [None, Some(password("p"))] {
@@ -730,9 +764,10 @@ mod tests {
         let restarted = folders.host();
         restarted.minecraft().session().await.unwrap();
 
-        // Each renewal was stored for the next computer.
+        // Each renewal was stored for the next computer, after the connection
+        // and its name.
         assert_eq!(setup.fake.cloud().renewals, 3);
-        assert_eq!(setup.fake.row().revision, 4);
+        assert_eq!(setup.fake.row().revision, 5);
         setup.minecraft().session().await.unwrap();
         let received = setup.fake.cloud().received.clone();
         assert!(!received.contains("horse"), "the API saw a password");
@@ -747,9 +782,10 @@ mod tests {
         setup.end_sessions_at_once();
         let restarted = setup.fixture.folders.host();
 
+        let connected = setup.fake.row().revision;
         setup.fake.cloud().meddle = Some(Box::new(|row| row.revision += 1));
         restarted.minecraft().session().await.unwrap();
-        assert_eq!(setup.fake.row().revision, 2);
+        assert_eq!(setup.fake.row().revision, connected + 1);
         // It has the same password, so the key here still fits.
         restarted.minecraft().session().await.unwrap();
 
@@ -835,6 +871,34 @@ mod tests {
         other.minecraft().session().await.unwrap();
         let again = minecraft.remove_password(password("p")).await;
         assert!(matches!(again, Err(MinecraftError::Changed)));
+    }
+
+    #[tokio::test]
+    async fn a_password_turned_off_during_a_renewal_doesnt_fail_it() {
+        for has_key in [true, false] {
+            let setup = Setup::new();
+            connect(setup.minecraft(), Some(password("p")))
+                .await
+                .unwrap();
+            setup.end_sessions_at_once();
+            let (_folders, other) = other_computer();
+            let minecraft = other.minecraft();
+            if has_key {
+                minecraft.unlock(password("p")).await.unwrap();
+            }
+            setup.fake.cloud().before_renewal = Some(Box::new(|row| {
+                row.protection = Protection::Server;
+                row.revision += 1;
+                row.stored = "refresh-x".to_string();
+            }));
+            if has_key {
+                minecraft.session().await.unwrap();
+            } else {
+                minecraft.unlock(password("p")).await.unwrap();
+            }
+            assert_eq!(setup.fake.row().protection, Protection::Server);
+            assert!(!minecraft.status().await.unwrap().password_needed);
+        }
     }
 
     #[tokio::test]
