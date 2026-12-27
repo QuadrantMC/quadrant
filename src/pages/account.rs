@@ -1,4 +1,5 @@
-//! The Account page: Quadrant ID sign-in and the signed-in account.
+//! The Account page: Quadrant ID sign-in, the signed-in account and the
+//! Minecraft account connected to it.
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -25,7 +26,10 @@ use crate::{
     widgets,
 };
 
+mod minecraft;
 mod uploads;
+
+use minecraft::{MinecraftSection, SignInAgain};
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
@@ -65,6 +69,8 @@ enum SignIn {
 struct Attempt {
     /// Whether it is still setting up its listener, before the browser opens.
     starting: bool,
+    /// Whether someone was signed in already, for a sign-in that may do more.
+    again: bool,
     _cancel: oneshot::Sender<()>,
     _answer: Task<()>,
 }
@@ -74,6 +80,8 @@ pub struct AccountPage {
     sign_in: SignIn,
     /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
+    /// The Minecraft account of the signed-in account, whose id is beside it.
+    minecraft: Option<(String, Entity<MinecraftSection>)>,
     /// Whether the uploaded mods are shown in place of the account.
     managing_uploads: bool,
     /// Times the uploaded mods were opened or left since the page was shown.
@@ -89,21 +97,25 @@ impl AccountPage {
         let session_changed = cx.observe(&session, |this, session, cx| {
             // An earlier attempt or a login link can sign in first. The one
             // still waiting would only time out and report a failure.
-            if session.read(cx).signed_in().is_some() {
+            let again = matches!(&this.sign_in, SignIn::Underway(attempt) if attempt.again);
+            if session.read(cx).signed_in().is_some() && !again {
                 this.sign_in = SignIn::Idle;
             }
             this.match_uploads(cx);
+            this.match_minecraft(cx);
             cx.notify();
         });
         let mut page = Self {
             session,
             sign_in: SignIn::Idle,
             uploads: None,
+            minecraft: None,
             managing_uploads: false,
             entrances: 0,
             _session_changed: session_changed,
         };
         page.match_uploads(cx);
+        page.match_minecraft(cx);
         page
     }
 
@@ -115,6 +127,9 @@ impl AccountPage {
             .update(cx, |session, cx| session.revalidate(cx));
         if let Some(uploads) = &self.uploads {
             uploads.update(cx, |uploads, cx| uploads.refresh(cx));
+        }
+        if let Some((_, minecraft)) = &self.minecraft {
+            minecraft.update(cx, |minecraft, cx| minecraft.refresh(cx));
         }
     }
 
@@ -173,6 +188,25 @@ impl AccountPage {
         }
     }
 
+    /// Keeps a Minecraft section of whoever is signed in. Another account gets
+    /// a new one, so nothing of the last one's is shown or still under way.
+    fn match_minecraft(&mut self, cx: &mut Context<Self>) {
+        let id = match self.session.read(cx).account() {
+            Loadable::Ready(account) => account.as_ref().map(|account| account.id.clone()),
+            Loadable::Failed(_) => None,
+            Loadable::Idle | Loadable::Loading => return,
+        };
+        if self.minecraft.as_ref().map(|(id, _)| id) == id.as_ref() {
+            return;
+        }
+        self.minecraft = id.map(|id| {
+            let section = cx.new(MinecraftSection::new);
+            cx.subscribe(&section, |this, _, _: &SignInAgain, cx| this.sign_in(cx))
+                .detach();
+            (id, section)
+        });
+    }
+
     /// Whether the account offers its uploads: it may make some, or has some
     /// left from when it could.
     fn offers_uploads(&self, info: &AccountInfo, cx: &App) -> bool {
@@ -194,6 +228,7 @@ impl AccountPage {
         if self.starting_sign_in() {
             return;
         }
+        let again = self.session.read(cx).signed_in().is_some();
         let (browser, opened) = oneshot::channel();
         let (cancel, cancelled) = oneshot::channel();
         let task = Backend::global(cx).run(cx, move |host| async move {
@@ -219,6 +254,11 @@ impl AccountPage {
             let _ = this.update(cx, |this, cx| {
                 this.sign_in = match result.err().and_then(sign_in::describe) {
                     None => SignIn::Idle,
+                    // Only the signed-out page has a place for the reason.
+                    Some(reason) if again => {
+                        snackbar::show(cx, SnackbarKind::Error, reason);
+                        SignIn::Idle
+                    }
                     Some(reason) => {
                         snackbar::show(cx, SnackbarKind::Error, t("accountLoginFailed"));
                         SignIn::Failed(reason)
@@ -230,6 +270,7 @@ impl AccountPage {
         });
         self.sign_in = SignIn::Underway(Attempt {
             starting: true,
+            again,
             _cancel: cancel,
             _answer: answer,
         });
@@ -305,7 +346,8 @@ impl AccountPage {
                             .debug_selector(|| "manage-uploads".into())
                             .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                         )
-                    }),
+                    })
+                    .children(self.minecraft.as_ref().map(|(_, section)| section.clone())),
             )
             .child(
                 h_flex()
