@@ -9,6 +9,7 @@ mod config_store;
 mod content;
 mod events;
 mod keyring;
+mod loopback;
 mod modpacks;
 mod mods;
 mod notifications;
