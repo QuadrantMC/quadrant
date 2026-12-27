@@ -266,7 +266,6 @@ impl AccountPage {
         let line = |label: &str, value: String| {
             div()
                 .w_full()
-                .my_4()
                 .p_2()
                 .rounded(theme::radius_card())
                 .bg(theme::palette().surface)
@@ -289,6 +288,8 @@ impl AccountPage {
                 v_flex()
                     .w_full()
                     .max_w(rems(32.))
+                    .mt_4()
+                    .gap_4()
                     .children(
                         account_lines(info)
                             .into_iter()
