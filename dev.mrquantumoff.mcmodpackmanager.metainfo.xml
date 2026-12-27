@@ -49,6 +49,14 @@
 
   <releases>
 
+    <release date="2026-12-27" version="27.1.1~preview.3" type="development">
+      <description>
+        <p>Every color theme but Quadrant is redrawn, with raised cards, calmer buttons and text that is easier to read</p>
+        <p>A color theme of your own can set how round things are, a background gradient, and separate colors for cards, the side bar and each kind of button</p>
+        <p>The lines on the account page are evenly spaced</p>
+      </description>
+    </release>
+
     <release date="2026-12-27" version="27.1.1~preview.2" type="development">
       <description>
         <p>A color theme of your own can make the window's background see-through, with Mica or Acrylic behind it on Windows</p>
