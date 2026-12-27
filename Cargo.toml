@@ -223,9 +223,14 @@ minimum-system-version = "11.0"
 [package.metadata.packager.deb]
 section = "utils"
 depends = ["libxkbcommon0", "libxcb1", "libwayland-client0", "libwayland-egl1", "libvulkan1 | libegl1", "xdg-utils | libgtk-3-0", "ca-certificates | libgtk-3-0"]
-files = { "target/sidecars/lib" = "/usr/lib/quadrant" }
 # Also the AppImage's. Its name matches the Wayland app id.
 desktop-template = "packaging/linux/quadrant_next.desktop"
+
+# The last two are the KRunner plugin and the D-Bus service behind it.
+[package.metadata.packager.deb.files]
+"target/sidecars/lib" = "/usr/lib/quadrant"
+"packaging/linux/krunner/dev.mrquantumoff.mcmodpackmanager.krunner.desktop" = "/usr/share/krunner/dbusplugins/dev.mrquantumoff.mcmodpackmanager.krunner.desktop"
+"packaging/linux/krunner/dev.mrquantumoff.mcmodpackmanager.krunner.service" = "/usr/share/dbus-1/services/dev.mrquantumoff.mcmodpackmanager.krunner.service"
 
 # cargo-packager makes no rpm; `cargo generate-rpm` (cargo-generate-rpm)
 # packs the same files from target/release.
@@ -238,6 +243,8 @@ assets = [
   { source = "target/release/quadrantmc", dest = "/usr/bin/quadrantmc", mode = "755" },
   { source = "target/sidecars/lib/*", dest = "/usr/lib/quadrant/", mode = "644" },
   { source = "packaging/linux/quadrant_next.desktop", dest = "/usr/share/applications/quadrant_next.desktop", mode = "644" },
+  { source = "packaging/linux/krunner/dev.mrquantumoff.mcmodpackmanager.krunner.desktop", dest = "/usr/share/krunner/dbusplugins/dev.mrquantumoff.mcmodpackmanager.krunner.desktop", mode = "644" },
+  { source = "packaging/linux/krunner/dev.mrquantumoff.mcmodpackmanager.krunner.service", dest = "/usr/share/dbus-1/services/dev.mrquantumoff.mcmodpackmanager.krunner.service", mode = "644" },
   { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/quadrant_next.png", mode = "644" },
   { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/quadrant_next.png", mode = "644" },
   { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/quadrant_next.png", mode = "644" },

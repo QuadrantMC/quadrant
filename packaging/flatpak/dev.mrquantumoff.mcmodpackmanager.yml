@@ -45,5 +45,7 @@ modules:
       - desktop-file-edit --set-key=Exec --set-value="quadrant_next --noupdater %U" --set-key=StartupWMClass --set-value=${FLATPAK_ID} usr/share/applications/quadrant_next.desktop
       - install -Dm644 usr/share/applications/quadrant_next.desktop -t /app/share/applications
       - cp -r usr/share/icons /app/share
+      # The deb's KRunner files stay out: their service starts the app through
+      # systemd, which a sandbox can't reach.
       # The deb's usr/lib/quadrant stays out: the runtime has those libraries.
       - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo

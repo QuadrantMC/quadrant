@@ -173,7 +173,7 @@ quadrantmc news
 quadrantmc telemetry info | send | remove
 ```
 
-`open` takes the links the app registers for: `curseforge://install?addonId=…`, `modrinth://mod/<id>` (also `resourcepack`, `shader`, and wrapped `modrinth://https://modrinth.com/mod/<id>` links), `quadrantnext://modrinth|curseforge|modpack|login…`, and `https://usequadrant.dev/modpack/<code>`. Mod links install like `mod install`, modpack links import like `modpack import`, and login links finish a sign-in started by `account login`.
+`open` takes the links the app registers for: `curseforge://install?addonId=…`, `modrinth://mod/<id>` (also `resourcepack`, `shader`, and wrapped `modrinth://https://modrinth.com/mod/<id>` links), `quadrantnext://modrinth|curseforge|modpack|login…`, and `https://usequadrant.dev/modpack/<code>`. Mod links install like `mod install`, modpack links import like `modpack import`, `quadrantnext://modpack?name=<name>` shows a modpack like `modpack show`, and login links finish a sign-in started by `account login`.
 
 ### Instead of `invoke`
 

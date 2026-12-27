@@ -38,6 +38,11 @@ package() {
     # --noupdater: the AUR updates the app.
     install -Dm644 usr/share/applications/quadrant_next.desktop -t "${pkgdir}/usr/share/applications"
     sed -i 's|^Exec=quadrant_next|Exec=quadrant --noupdater|' "${pkgdir}/usr/share/applications/quadrant_next.desktop"
+    # KRunner's results, whose D-Bus service starts the app the same way.
+    local krunner=dev.mrquantumoff.mcmodpackmanager.krunner
+    install -Dm644 "usr/share/krunner/dbusplugins/${krunner}.desktop" -t "${pkgdir}/usr/share/krunner/dbusplugins"
+    install -Dm644 "usr/share/dbus-1/services/${krunner}.service" -t "${pkgdir}/usr/share/dbus-1/services"
+    sed -i 's|krunner quadrant_next$|krunner quadrant --noupdater|' "${pkgdir}/usr/share/dbus-1/services/${krunner}.service"
     cp -r --no-preserve=ownership usr/share/icons "${pkgdir}/usr/share"
     # The rpm's usr/lib/quadrant stays out: those libraries are dependencies here.
 }
