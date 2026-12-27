@@ -108,26 +108,62 @@ impl Minecraft {
     /// from before Minecraft accounts counts as one that has them turned off.
     pub async fn status(&self) -> Result<MinecraftStatus> {
         let changes = self.kept.changes();
+        let off = ConnectionStatus {
+            enabled: false,
+            connection: None,
+        };
         let status = match self.account.minecraft_connection().await {
-            Err(MinecraftError::Unavailable) => ConnectionStatus {
-                enabled: false,
-                connection: None,
-            },
+            Err(MinecraftError::Unavailable) => off,
+            Err(MinecraftError::SignInAgain) if self.is_turned_off().await => off,
             Ok(status) => {
                 self.kept.follow(changes, status.connection.as_ref());
                 status
             }
             Err(error) => return Err(error),
         };
-        let locked = matches!(&status.connection, Some(connection)
-            if connection.protection == Protection::Password);
+        let password_needed = match &status.connection {
+            Some(connection)
+                if connection.protection == Protection::Password
+                    && self.kept.session().is_none() =>
+            {
+                if status.enabled {
+                    self.try_stored_key(connection.revision).await?;
+                }
+                self.kept.stored_key()?.is_none()
+            }
+            _ => false,
+        };
         Ok(MinecraftStatus {
             enabled: status.enabled,
-            password_needed: locked
-                && self.kept.session().is_none()
-                && self.kept.stored_key()?.is_none(),
+            password_needed,
             connection: status.connection,
         })
+    }
+
+    /// Whether the API offers no Minecraft accounts, asked with a token that
+    /// may not use them. Its status refuses such a token before saying so, and
+    /// signing in again would get the user nothing.
+    async fn is_turned_off(&self) -> bool {
+        let sealed = self.account.sealed_minecraft_sign_in().await;
+        matches!(sealed, Err(MinecraftError::Unavailable))
+    }
+
+    /// Forgets the key here if another computer changed the password.
+    async fn try_stored_key(&self, revision: i64) -> Result<()> {
+        let changes = self.kept.changes();
+        if self.kept.key_fits(revision) {
+            return Ok(());
+        }
+        let Some(key) = self.kept.stored_key()? else {
+            return Ok(());
+        };
+        // The next session finds out what else can be wrong.
+        if let Ok(sealed) = self.account.sealed_minecraft_sign_in().await {
+            let opened = sealed.envelope.open(&key.key, &key.account_id);
+            let fits = !matches!(opened, Err(EnvelopeError::WrongKey));
+            self.kept.tried_key(changes, sealed.revision, fits);
+        }
+        Ok(())
     }
 
     /// Connects a Minecraft account in place of any other: gives `open` the
@@ -196,7 +232,7 @@ impl Minecraft {
                 }
                 Err(MinecraftError::NoMinecraft)
             }
-            session => self.introduce(sign_in, session?, connection).await,
+            session => self.start(sign_in, session?, connection).await,
         }
     }
 
@@ -223,33 +259,47 @@ impl Minecraft {
             .await?;
         self.kept.forget_connection(sign_in);
         self.kept.keep_key(sign_in, &AccountKey { account_id, key });
-        self.introduce(sign_in, session?, connection).await
+        self.start(sign_in, session?, connection).await
     }
 
-    /// Keeps a new `session` and tells the API whose it is, if that is news to
-    /// it. Not being able to costs only the name on other computers.
-    async fn introduce(
+    /// Keeps the session of a new connection.
+    async fn start(
         &self,
         sign_in: u64,
         session: MinecraftSession,
         connection: Connection,
     ) -> Result<Connection> {
         let profile = session.profile.clone();
-        self.kept.keep_session(sign_in, session)?;
-        Ok(self.store_profile(&profile, connection).await)
+        self.kept.keep_session(sign_in, session, &connection)?;
+        Ok(self.introduce(&profile, connection).await)
     }
 
-    async fn store_profile(&self, profile: &Profile, connection: Connection) -> Connection {
+    /// [`Self::store_profile`], where not being able to costs only the name on
+    /// every computer until the next new session.
+    async fn introduce(&self, profile: &Profile, connection: Connection) -> Connection {
+        match self.store_profile(profile, &connection).await {
+            Ok(Some(named)) => return named,
+            // It can be another account's by now, or another computer was
+            // faster.
+            Ok(None) | Err(MinecraftError::Changed) => {}
+            Err(error) => log::warn!("Couldn't store the Minecraft account's name: {error}"),
+        }
+        connection
+    }
+
+    /// Tells the API whose the connection is, if that is news to it.
+    async fn store_profile(
+        &self,
+        profile: &Profile,
+        connection: &Connection,
+    ) -> Result<Option<Connection>> {
         if connection.is_of(profile) {
-            return connection;
+            return Ok(None);
         }
-        match self.account.store_minecraft_profile(profile).await {
-            Ok(connection) => connection,
-            Err(error) => {
-                log::warn!("Couldn't store the Minecraft account's name: {error}");
-                connection
-            }
-        }
+        self.account
+            .store_minecraft_profile(profile, connection.revision)
+            .await
+            .map(Some)
     }
 
     /// A Minecraft session that is good for a while: the last one, or else a
@@ -264,14 +314,46 @@ impl Minecraft {
         let _working = self.work.lock().await;
         match self.current_session()? {
             Some(session) => Ok(session),
-            None => self.renew().await,
+            None => {
+                let (session, connection) = self.renew().await?;
+                self.introduce(&session.profile, connection).await;
+                Ok(session)
+            }
         }
     }
 
-    /// [`Self::session`] with the password, which this computer then doesn't
+    /// Finds out whether Microsoft and Minecraft still accept the account, with
+    /// a new session even while the last one is good. The API has the player's
+    /// name afterwards.
+    ///
+    /// Fails with [`MinecraftError::PasswordRequired`] when only
+    /// [`Self::unlock`] can find out, which [`Self::status`] then says too.
+    pub async fn check(&self) -> Result<()> {
+        let _working = self.work.lock().await;
+        let sign_in = self.kept.sign_in();
+        match self.renew().await {
+            Ok((session, connection)) => {
+                self.store_profile(&session.profile, &connection).await?;
+                Ok(())
+            }
+            Err(MinecraftError::PasswordRequired) => {
+                self.kept.forget_connection(sign_in);
+                Err(MinecraftError::PasswordRequired)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Gets a new session with the password, which this computer then doesn't
     /// ask for again unless [`Self::asks_every_time`].
     pub async fn unlock(&self, password: Password) -> Result<MinecraftSession> {
         let _working = self.work.lock().await;
+        let (session, connection) = self.renew_with(password).await?;
+        self.introduce(&session.profile, connection).await;
+        Ok(session)
+    }
+
+    async fn renew_with(&self, password: Password) -> Result<(MinecraftSession, Connection)> {
         let sign_in = self.kept.sign_in();
         let sealed = match self.account.sealed_minecraft_sign_in().await {
             // Another computer turned the password off, or disconnected.
@@ -378,7 +460,7 @@ impl Minecraft {
     }
 
     /// Gets a new session with the key this computer has, if any.
-    async fn renew(&self) -> Result<MinecraftSession> {
+    async fn renew(&self) -> Result<(MinecraftSession, Connection)> {
         let sign_in = self.kept.sign_in();
         let access_token = match self.renew_with_stored_key(sign_in).await? {
             Some(access_token) => access_token,
@@ -471,17 +553,19 @@ impl Minecraft {
         }
     }
 
-    async fn start_session(&self, sign_in: u64, access_token: &Secret) -> Result<MinecraftSession> {
+    async fn start_session(
+        &self,
+        sign_in: u64,
+        access_token: &Secret,
+    ) -> Result<(MinecraftSession, Connection)> {
+        // Read before the Xbox steps, which take a while. Another account that
+        // is connected meanwhile then has another revision.
+        let connection = self.account.minecraft_connection().await?.connection;
+        let connection = connection.ok_or(MinecraftError::NotConnected)?;
         let session = self.log_in(access_token).await?;
-        self.kept.keep_session(sign_in, session.clone())?;
-        if let Ok(ConnectionStatus {
-            connection: Some(connection),
-            ..
-        }) = self.account.minecraft_connection().await
-        {
-            self.store_profile(&session.profile, connection).await;
-        }
-        Ok(session)
+        self.kept
+            .keep_session(sign_in, session.clone(), &connection)?;
+        Ok((session, connection))
     }
 
     async fn log_in(&self, access_token: &Secret) -> Result<MinecraftSession> {
@@ -539,7 +623,7 @@ mod tests {
     use super::*;
     use crate::{
         QuadrantHost,
-        testing::{FakeMinecraft, Fixture, Folders},
+        testing::{FakeMinecraft, Fixture, Folders, JEB, NOTCH},
     };
 
     /// A signed-in computer and the services around it.
@@ -677,7 +761,7 @@ mod tests {
     async fn an_account_without_minecraft_doesnt_stay_connected() {
         let setup = Setup::new();
         let minecraft = setup.minecraft();
-        setup.fake.cloud().owns_minecraft = false;
+        setup.fake.cloud().player = None;
         let refused = |outcome: &Result<Connection, ConnectError>| {
             matches!(
                 outcome,
@@ -688,9 +772,9 @@ mod tests {
         assert!(setup.fake.cloud().row.is_none());
 
         // With a password nothing was stored yet, so the last one stays.
-        setup.fake.cloud().owns_minecraft = true;
+        setup.fake.cloud().player = Some(NOTCH);
         connect(minecraft, None).await.unwrap();
-        setup.fake.cloud().owns_minecraft = false;
+        setup.fake.cloud().player = None;
         assert!(refused(&connect(minecraft, Some(password("p"))).await));
         assert_eq!(setup.fake.row().protection, Protection::Server);
     }
@@ -698,9 +782,9 @@ mod tests {
     #[tokio::test]
     async fn an_account_without_minecraft_never_costs_the_next_sign_in_its_connection() {
         let setup = Setup::new();
-        setup.fake.cloud().owns_minecraft = false;
+        setup.fake.cloud().player = None;
         let config = setup.fixture.folders.config.clone();
-        setup.fake.cloud().before_profile = Some(Box::new(move || {
+        setup.fake.cloud().before_profile = Some(Box::new(move |_| {
             use quadrant_core::ports::SettingsStore as _;
             config
                 .set(&crate::keyring::LAST_LOGIN, Some("another".to_string()))
@@ -739,6 +823,7 @@ mod tests {
             .await
             .unwrap();
         setup.end_sessions_at_once();
+        let connected = setup.fake.row().revision;
 
         // Started again, this computer still has the key.
         let restarted = setup.fixture.folders.host();
@@ -764,10 +849,9 @@ mod tests {
         let restarted = folders.host();
         restarted.minecraft().session().await.unwrap();
 
-        // Each renewal was stored for the next computer, after the connection
-        // and its name.
+        // Each renewal was stored for the next computer.
         assert_eq!(setup.fake.cloud().renewals, 3);
-        assert_eq!(setup.fake.row().revision, 5);
+        assert_eq!(setup.fake.row().revision, connected + 3);
         setup.minecraft().session().await.unwrap();
         let received = setup.fake.cloud().received.clone();
         assert!(!received.contains("horse"), "the API saw a password");
@@ -966,6 +1050,152 @@ mod tests {
             .unwrap();
         setup.minecraft().session().await.unwrap();
         assert_eq!(setup.fake.cloud().renewals, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_is_never_given_to_what_was_connected_meanwhile() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        setup.end_sessions_at_once();
+        connect(minecraft, None).await.unwrap();
+        setup.fake.cloud().player = Some(JEB);
+        setup.fake.cloud().before_profile = Some(Box::new(|cloud| {
+            cloud.connect(Protection::Server, "refresh-x".to_string());
+        }));
+        minecraft.session().await.unwrap();
+        assert_eq!(setup.fake.row().profile, None);
+        // The next session reports whose it is.
+        minecraft.session().await.unwrap();
+        assert_eq!(setup.fake.row().profile.unwrap().1, "jeb_");
+    }
+
+    #[tokio::test]
+    async fn a_check_asks_microsoft_even_while_a_session_is_good() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        setup.fake.cloud().profile_down = true;
+        let connection = connect(minecraft, None).await.unwrap();
+        assert_eq!(connection.name, None);
+        assert!(minecraft.check().await.is_err(), "the name isn't stored");
+        setup.fake.cloud().profile_down = false;
+        minecraft.check().await.unwrap();
+        assert_eq!(setup.fake.row().profile.unwrap().1, "Notch");
+
+        setup.fake.cloud().revoked = true;
+        minecraft.session().await.unwrap();
+        let ended = minecraft.check().await;
+        assert!(matches!(ended, Err(MinecraftError::ReconnectNeeded)));
+        assert!(setup.fake.row().needs_reconnect);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_takes_the_password_says_so() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        connect(minecraft, Some(password("p"))).await.unwrap();
+        minecraft.ask_every_time(true).unwrap();
+        assert!(!minecraft.status().await.unwrap().password_needed);
+        let locked = minecraft.check().await;
+        assert!(matches!(locked, Err(MinecraftError::PasswordRequired)));
+        assert!(minecraft.status().await.unwrap().password_needed);
+        minecraft.unlock(password("p")).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_replaced_account_isnt_used_before_its_name_is_known() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        connect(minecraft, None).await.unwrap();
+        setup.fake.cloud().player = Some(JEB);
+        setup
+            .fake
+            .cloud()
+            .connect(Protection::Server, "refresh-x".to_string());
+        assert_eq!(
+            minecraft.status().await.unwrap().connection.unwrap().name,
+            None
+        );
+        assert_eq!(minecraft.session().await.unwrap().profile.name, "jeb_");
+    }
+
+    #[tokio::test]
+    async fn the_status_tells_that_another_computer_changed_the_password() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        connect(minecraft, Some(password("old"))).await.unwrap();
+        let (folders, other) = other_computer();
+        other.minecraft().unlock(password("old")).await.unwrap();
+        minecraft
+            .change_password(password("old"), password("new"))
+            .await
+            .unwrap();
+        // What it has lasts, but the next one takes the new password.
+        assert!(!other.minecraft().status().await.unwrap().password_needed);
+        let restarted = folders.host();
+        let theirs = restarted.minecraft();
+        assert!(theirs.status().await.unwrap().password_needed);
+        theirs.unlock(password("new")).await.unwrap();
+        assert!(!theirs.status().await.unwrap().password_needed);
+        let restarted = folders.host();
+        assert!(
+            !restarted
+                .minecraft()
+                .status()
+                .await
+                .unwrap()
+                .password_needed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_microsoft_ended_is_told_until_it_is_connected_again() {
+        for lock in [None, Some("p")] {
+            let lock = || lock.map(password);
+            let setup = Setup::new();
+            let minecraft = setup.minecraft();
+            setup.end_sessions_at_once();
+            connect(minecraft, lock()).await.unwrap();
+
+            setup.fake.cloud().microsoft_down = true;
+            let failed = minecraft.session().await;
+            assert!(matches!(failed, Err(MinecraftError::Failed(_))));
+            setup.fake.cloud().microsoft_down = false;
+            setup.fake.cloud().revoked = true;
+            let ended = minecraft.session().await;
+            assert!(matches!(ended, Err(MinecraftError::ReconnectNeeded)));
+            // The server can't know it of a sign-in with a password.
+            let connection = minecraft.status().await.unwrap().connection.unwrap();
+            assert_eq!(connection.needs_reconnect, lock().is_none());
+
+            setup.fake.cloud().revoked = false;
+            let connection = connect(minecraft, lock()).await.unwrap();
+            assert!(!connection.needs_reconnect);
+            minecraft.session().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_with_the_feature_off_shows_and_removes_what_is_connected() {
+        let setup = Setup::new();
+        let minecraft = setup.minecraft();
+        connect(minecraft, Some(password("p"))).await.unwrap();
+        setup.fake.cloud().enabled = false;
+        let restarted = setup.fixture.folders.host();
+        let status = restarted.minecraft().status().await.unwrap();
+        assert!(!status.enabled && status.connection.is_some());
+        restarted.minecraft().disconnect().await.unwrap();
+        assert!(setup.fake.cloud().row.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_old_sign_in_is_renewed_only_where_that_helps() {
+        let setup = Setup::new();
+        setup.fake.cloud().lacks_scope = true;
+        let old = setup.minecraft().status().await;
+        assert!(matches!(old, Err(MinecraftError::SignInAgain)));
+        setup.fake.cloud().enabled = false;
+        let status = setup.minecraft().status().await.unwrap();
+        assert!(!status.enabled && status.connection.is_none());
     }
 
     #[tokio::test]

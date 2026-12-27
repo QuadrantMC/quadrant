@@ -3,6 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use chrono::{DateTime, Utc};
 use quadrant_core::{
     account::minecraft::{Connection, envelope::DataKey, secret::Secret, xbox::MinecraftSession},
     error::ErrorCode,
@@ -46,6 +47,11 @@ struct State {
     /// throw away something newer.
     changes: u64,
     session: Option<MinecraftSession>,
+    /// When the connection the session came from was made, which tells it from
+    /// one that replaced it.
+    session_of: Option<DateTime<Utc>>,
+    /// The revision of the envelope that the stored key was last seen to open.
+    key_fits: Option<i64>,
 }
 
 impl Kept {
@@ -95,15 +101,17 @@ impl Kept {
                 state.session = None;
                 self.delete_key();
             }
-            Some(Connection {
-                uuid: Some(uuid), ..
-            }) => {
-                let uuid = Uuid::parse_str(uuid).ok();
+            Some(connection) => {
+                let replaced = state.session_of != Some(connection.connected_at);
+                let is_another = |session: &mut MinecraftSession| {
+                    connection.uuid.as_deref().is_some_and(|uuid| {
+                        Uuid::parse_str(uuid).ok() != Some(session.profile.uuid)
+                    })
+                };
                 state
                     .session
-                    .take_if(|session| Some(session.profile.uuid) != uuid);
+                    .take_if(|session| replaced || is_another(session));
             }
-            Some(_) => {}
         }
     }
 
@@ -117,9 +125,15 @@ impl Kept {
         self.secrets.delete_secret(DATA_KEY)
     }
 
-    pub(super) fn keep_session(&self, sign_in: u64, session: MinecraftSession) -> Result<()> {
+    pub(super) fn keep_session(
+        &self,
+        sign_in: u64,
+        session: MinecraftSession,
+        connection: &Connection,
+    ) -> Result<()> {
         let mut state = self.state_of(sign_in)?;
         state.session = Some(session);
+        state.session_of = Some(connection.connected_at);
         state.changes += 1;
         Ok(())
     }
@@ -141,6 +155,7 @@ impl Kept {
             return;
         };
         state.changes += 1;
+        state.key_fits = None;
         if self.asks_every_time().unwrap_or(true) {
             return self.delete_key();
         }
@@ -153,6 +168,25 @@ impl Kept {
     pub(super) fn forget_key(&self, sign_in: u64) {
         if let Ok(mut state) = self.state_of(sign_in) {
             state.changes += 1;
+            self.delete_key();
+        }
+    }
+
+    /// Whether the stored key is known to open the envelope at `revision`.
+    pub(super) fn key_fits(&self, revision: i64) -> bool {
+        self.state().key_fits == Some(revision)
+    }
+
+    /// Takes in whether the stored key opens the envelope at `revision`, and
+    /// forgets one that doesn't. Nothing of that counts once something was kept
+    /// since `changes`, which can have been another key.
+    pub(super) fn tried_key(&self, changes: u64, revision: i64, fits: bool) {
+        let mut state = self.state();
+        if state.changes != changes {
+            return;
+        }
+        state.key_fits = fits.then_some(revision);
+        if !fits {
             self.delete_key();
         }
     }
@@ -203,6 +237,7 @@ impl Kept {
             state.sign_in += 1;
             state.changes += 1;
             state.session = None;
+            state.key_fits = None;
         }
         state
     }
@@ -219,7 +254,9 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, Utc};
-    use quadrant_core::account::minecraft::{envelope::Envelope, secret::Password, xbox::Profile};
+    use quadrant_core::account::minecraft::{
+        Protection, envelope::Envelope, secret::Password, xbox::Profile,
+    };
 
     use super::*;
     use crate::testing::Folders;
@@ -243,9 +280,18 @@ mod tests {
             },
             expires_at: Utc::now() + Duration::days(1),
         };
+        let connection = Connection {
+            protection: Protection::Password,
+            revision: 1,
+            needs_reconnect: false,
+            uuid: None,
+            name: None,
+            connected_at: Utc::now(),
+        };
         let keep = |sign_in| {
             kept.keep_key(sign_in, &key);
-            kept.keep_session(sign_in, session.clone()).is_ok()
+            kept.keep_session(sign_in, session.clone(), &connection)
+                .is_ok()
         };
 
         let over = kept.sign_in();

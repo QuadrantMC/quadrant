@@ -324,9 +324,20 @@ impl<S: SecretStore> AccountClient<S> {
         self.post_minecraft("/unseal", &body).await
     }
 
-    /// Tells the API whose Minecraft account it is, for display.
-    pub async fn store_minecraft_profile(&self, profile: &Profile) -> Result<Connection> {
-        let body = json!({ "uuid": profile.uuid.to_string(), "name": profile.name });
+    /// Tells the API whose Minecraft account the connection at
+    /// `expected_revision` is, for display. Fails with
+    /// [`MinecraftError::Changed`] when that revision is no longer the current
+    /// one, since another account may be connected by then.
+    pub async fn store_minecraft_profile(
+        &self,
+        profile: &Profile,
+        expected_revision: i64,
+    ) -> Result<Connection> {
+        let body = json!({
+            "uuid": profile.uuid.to_string(),
+            "name": profile.name,
+            "expected_revision": expected_revision,
+        });
         self.minecraft(Method::PUT, "/profile", |request| request.json(&body))
             .await
     }
@@ -574,6 +585,28 @@ mod tests {
                 .unwrap();
         }
         stored.iter().for_each(httpmock::Mock::assert);
+    }
+
+    #[tokio::test]
+    async fn a_profile_names_the_connection_it_belongs_to() {
+        let api = Api::start();
+        let stored = api.mock(|when, then| {
+            when.method(PUT)
+                .path("/account/minecraft/profile")
+                .json_body(json!({
+                    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                    "name": "Notch",
+                    "expected_revision": 3,
+                }));
+            then.status(200).json_body(connection());
+        });
+        let profile = Profile {
+            uuid: Uuid::parse_str("069a79f444e94726a5befca90e38aaf5").unwrap(),
+            name: "Notch".to_string(),
+        };
+        let client = client(&MemorySecrets::signed_in());
+        client.store_minecraft_profile(&profile, 3).await.unwrap();
+        stored.assert();
     }
 
     #[tokio::test]
