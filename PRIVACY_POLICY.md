@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 25 December 2026
+**Effective date:** 27 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -113,7 +113,7 @@ When you sign in, we determine the country of the sign-in so we can include it i
 - On mrquantumoff.dev, the country comes from our hosting provider (Vercel).
 - In other cases, it comes from our network provider (Cloudflare). If neither is available, your IP address is sent to [ipinfo.io](https://ipinfo.io) to look up the country.
 
-Your IP address is never written to our database. It is held in server memory for rate limiting (up to one hour), and the country looked up for it is cached in memory for up to 30 days. Your session token contains your IP address, your country and a device name, and it expires after at most 72 hours.
+Your IP address is never written to our database. It is held in server memory for rate limiting (up to one hour), and the country looked up for it is cached in memory for up to 30 days. Your session token contains your IP address, your country and a device name. It expires 6 hours after it was issued, or 30 days if you chose "Remember me". While you use the account pages, they replace it with a new one that carries the same details, so you stay signed in until you sign out or stop using them for that long.
 
 If email notifications are turned off, security notices (the sign-in method and country) are saved as notifications in your account instead of being emailed.
 
