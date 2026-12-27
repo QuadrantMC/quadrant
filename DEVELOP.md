@@ -134,6 +134,18 @@ The repository's `.github/workflows/release.yml` checks the tag against `Cargo.t
 
 On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
 
+### The first release with Minecraft accounts
+
+The app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So the order matters:
+
+1. Apply the API's SQL for `quadrant_minecraft_accounts` by hand.
+2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
+3. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
+4. Deploy the website.
+5. Release the app. One released before step 3 can't sign in to Quadrant ID at all.
+
+Whoever was signed in before has a token without the scope. Everything else keeps working for them, and Minecraft asks them to sign in again (`MinecraftError::SignInAgain`).
+
 Secrets:
 
 | Secret | Used for |

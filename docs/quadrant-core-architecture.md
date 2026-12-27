@@ -114,14 +114,15 @@ Even after extraction, these are host concerns:
 - secrets in [keyring.rs](../crates/quadrant-host/src/keyring.rs), which uses the system's keyring
 - events in [events.rs](../crates/quadrant-host/src/events.rs), which hands them to every subscriber
 
-It also runs the background work of a signed-in account. Windows, the tray, dialogs and native notifications belong to the program that embeds it.
+It also runs the background work of a signed-in account, and keeps its Minecraft session in [minecraft.rs](../crates/quadrant-host/src/minecraft.rs). Windows, the tray, dialogs and native notifications belong to the program that embeds it.
 
 ## Stability Rules
 
 Installed apps, synced settings and modpacks on disk depend on these, so they stay as they are:
 
 - `config.json` and its keys
-- the keyring service `dev.mrquantumoff.mcmodpackmanager` with its keys `accountToken` and `refreshToken`
+- the keyring service `dev.mrquantumoff.mcmodpackmanager` with its keys `accountToken`, `refreshToken` and `minecraftDataKey`
+- the envelope that a Minecraft password locks the saved sign-in in, described in [envelope.rs](../crates/quadrant-core/src/account/minecraft/envelope.rs)
 - the modpack layout in the Minecraft folder: `modpacks/<name>/modConfigV2.json` (`modConfig.json` in a pack last saved by an old version), `modpacks/<name>/quadrantSync.json` and the applied `mods` link or folder
 
 `quadrantSync.json` holds `last_synced` in seconds. It may also hold `modpack_id`, and `contents`, a digest of what the modpack held when it was synced. A file without `contents` reads as unchanged since.

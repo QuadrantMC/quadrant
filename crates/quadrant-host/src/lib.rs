@@ -10,6 +10,7 @@ mod content;
 mod events;
 mod keyring;
 mod loopback;
+pub mod minecraft;
 mod modpacks;
 mod mods;
 mod notifications;
@@ -51,6 +52,7 @@ use config_store::ConfigStore;
 use content::InstalledContent;
 use events::Events;
 use keyring::Account;
+use minecraft::Minecraft;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
 use pack_updates::PackUpdates;
@@ -111,6 +113,7 @@ struct QuadrantHostInner {
     notifications: Arc<Notifications>,
     account: Arc<Account>,
     events: Events,
+    minecraft: Arc<Minecraft>,
     session: Arc<Session>,
 }
 
@@ -156,6 +159,13 @@ impl QuadrantHost {
             connection_id.clone(),
         ));
 
+        let minecraft = Arc::new(Minecraft::new(
+            account.clone(),
+            KeyringSecretStore::new(options.keyring_service_name.clone()),
+            config_store.clone(),
+            options.user_agent.clone(),
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 content: InstalledContent::new(config_store.clone(), prism.clone()),
@@ -171,7 +181,9 @@ impl QuadrantHost {
                     config_store.clone(),
                     events.clone(),
                     notifications.clone(),
+                    minecraft.clone(),
                 )),
+                minecraft,
                 notifications,
                 account,
                 events,
@@ -190,6 +202,11 @@ impl QuadrantHost {
     /// settings and notifications here in step.
     pub fn account(&self) -> &AccountClient<KeyringSecretStore> {
         &self.inner.account
+    }
+
+    /// The Minecraft account connected to the signed-in Quadrant ID.
+    pub fn minecraft(&self) -> &Minecraft {
+        &self.inner.minecraft
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
