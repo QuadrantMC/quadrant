@@ -37,6 +37,7 @@ pub fn redacted(raw: &str) -> String {
 pub fn describe(link: &Link) -> &'static str {
     match link {
         Link::Mod(_) => "install a mod",
+        Link::LocalModpack(_) => "show a modpack",
         Link::SignIn(_) => "finish a sign-in",
         Link::SharedModpack(_) => "import a shared modpack",
         Link::Unsupported => "report an unsupported link",

@@ -45,6 +45,41 @@ pub async fn get_modpacks(mc_folder: &Path, hide_free: bool) -> Result<Vec<Local
     Ok(modpacks)
 }
 
+/// What a pack's manifest says of it at a glance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackSummary {
+    pub name: String,
+    /// [`NO_VERSION`] when there is no manifest, or none that can be read.
+    pub version: String,
+    pub mod_loader: ModLoader,
+    pub is_applied: bool,
+}
+
+/// The packs the user made, the applied one first and then by name, for a
+/// caller that answers as someone types: unlike [`get_modpacks`] it never asks
+/// the network, writes a manifest or looks at the mods.
+pub fn summarize_modpacks(mc_folder: &Path) -> Result<Vec<PackSummary>> {
+    let game = GameDir::minecraft(mc_folder);
+    let mut packs: Vec<_> = PackDir::all(mc_folder)?
+        .iter()
+        .filter(|pack| pack.name() != FREE_MODPACK)
+        .map(|pack| {
+            let (version, mod_loader) = match pack.manifest() {
+                Ok(Some(manifest)) => (manifest.version, manifest.mod_loader),
+                Ok(None) | Err(_) => (NO_VERSION.to_string(), ModLoader::Unknown),
+            };
+            PackSummary {
+                name: pack.name().to_string(),
+                version,
+                mod_loader,
+                is_applied: game.runs(pack),
+            }
+        })
+        .collect();
+    packs.sort_by_cached_key(|pack| (!pack.is_applied, pack.name.to_lowercase()));
+    Ok(packs)
+}
+
 /// The one pack `name` as [`get_modpacks`] lists it, without reading every
 /// other pack.
 pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalModpack>> {
@@ -215,6 +250,26 @@ mod tests {
         modpacks::edit::create_modpack,
         test_support::{ProviderServer, online_mod, seed_pack, setup_mc_folder},
     };
+
+    #[test]
+    fn a_summary_needs_only_the_folder() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        for name in ["beta", "Alpha", "zeta", FREE_MODPACK] {
+            create_modpack(&mc_folder, name, "1.21.1", ModLoader::Fabric).unwrap();
+        }
+        let broken = modpack_path(&mc_folder, "broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("modConfigV2.json"), "{").unwrap();
+        apply_modpack(&mc_folder, "zeta").unwrap();
+
+        let packs = summarize_modpacks(&mc_folder).unwrap();
+        let names: Vec<_> = packs.iter().map(|pack| pack.name.as_str()).collect();
+        assert_eq!(names, ["zeta", "Alpha", "beta", "broken"]);
+        assert!(packs[0].is_applied && !packs[1].is_applied);
+        assert_eq!(packs[1].version, "1.21.1");
+        assert_eq!(packs[1].mod_loader, ModLoader::Fabric);
+        assert_eq!(packs[3].version, NO_VERSION);
+    }
 
     #[tokio::test]
     async fn get_modpacks_reads_legacy_sync_metadata_without_modpack_id() {

@@ -18,6 +18,8 @@ pub enum Link {
     SignIn(SignInLink),
     /// To import the modpack shared under this code.
     SharedModpack(String),
+    /// To show the modpack of this name on this computer.
+    LocalModpack(String),
     /// Nothing Quadrant can do, although the link is one of its own.
     Unsupported,
     /// Nothing of Quadrant's.
@@ -114,7 +116,10 @@ fn quadrant(raw: &str, url: &Url) -> Link {
         "modpack" => {
             return match first_of(url, &["code", "sharedCode"]).or_else(|| path_value(url)) {
                 Some(code) if !code.is_empty() => Link::SharedModpack(code),
-                _ => Link::Unsupported,
+                _ => match query(url, "name") {
+                    Some(name) if !name.is_empty() => Link::LocalModpack(name),
+                    _ => Link::Unsupported,
+                },
             };
         }
         _ => return Link::Foreign,
@@ -166,6 +171,14 @@ fn first_of(url: &Url, keys: &[&str]) -> Option<String> {
 /// The link that opens the modpack shared under `code`.
 pub fn share_link(code: impl Display) -> String {
     format!("https://usequadrant.dev/modpack/{code}")
+}
+
+/// The link that shows the modpack `name` on the computer it is opened on.
+pub fn local_modpack_link(name: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("name", name)
+        .finish();
+    format!("quadrantnext://modpack?{query}")
 }
 
 /// The code in a bare seven-digit code or a share link.
@@ -326,6 +339,25 @@ mod tests {
             assert_eq!(parsed(raw), Link::Foreign, "{raw}");
         }
         assert!(Link::parse("not a url").is_err());
+    }
+
+    #[test]
+    fn a_local_modpacks_link_keeps_its_name_whole() {
+        for name in [
+            "Alpha",
+            "50% & more #1",
+            "Мій $HOME + пак",
+            " spaced ",
+            "a?b=c",
+        ] {
+            let link = local_modpack_link(name);
+            assert_eq!(parsed(&link), Link::LocalModpack(name.into()), "{link}");
+        }
+        assert_eq!(parsed("quadrantnext://modpack?name="), Link::Unsupported);
+        assert_eq!(
+            parsed("quadrantnext://modpack?name=Alpha&code=1234567"),
+            shared("1234567")
+        );
     }
 
     #[test]

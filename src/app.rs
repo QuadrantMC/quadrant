@@ -223,7 +223,7 @@ impl QuadrantApp {
     }
 
     /// Carries out what links ask: a mod's install page on Search, a share
-    /// code's import on Apply, the end of a Quadrant ID sign-in.
+    /// code's import or a local modpack's mods on Apply, the end of a Quadrant ID sign-in.
     fn follow(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
         for link in links {
             log::info!("Following a link to {}", deep_link::describe(&link));
@@ -242,6 +242,12 @@ impl QuadrantApp {
                     self.navigate(Route::Modpacks, window, cx);
                     if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
                         page.update(cx, |page, cx| page.import_share(code, cx));
+                    }
+                }
+                Link::LocalModpack(name) => {
+                    self.navigate(Route::Modpacks, window, cx);
+                    if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
+                        page.update(cx, |page, cx| page.open_named(name, window, cx));
                     }
                 }
                 Link::SignIn(link) => {
@@ -671,6 +677,32 @@ mod tests {
             press(at, NavigationDirection::Forward, &mut cx);
             assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
         }
+    }
+
+    #[gpui::test]
+    fn a_link_to_a_local_modpack_shows_its_mods(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("mc/modpacks/Alpha & co");
+        std::fs::create_dir_all(&pack).unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::Settings, cx)
+        });
+        let follow = |name: &str, cx: &mut VisualTestContext| {
+            let links = deep_link::plan(&[quadrant_core::links::local_modpack_link(name)]);
+            app.update_in(cx, |app, window, cx| app.follow(links, window, cx));
+        };
+        follow("Alpha & co", &mut cx);
+        test_app::wait_for(&mut cx, "the modpack to open", |cx| {
+            app.read_with(cx, |app, cx| {
+                let page = app.pages.get(&Route::Modpacks);
+                app.history.current() == Route::Modpacks
+                    && page.and_then(|page| page.title(cx)) == Some("Alpha & co".into())
+            })
+        });
+        follow("Gone", &mut cx);
+        test_app::wait_for(&mut cx, "the missing modpack to be reported", |cx| {
+            cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorModpackMissing"))
+        });
     }
 
     #[gpui::test]

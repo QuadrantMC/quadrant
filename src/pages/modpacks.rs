@@ -17,12 +17,14 @@ use quadrant_core::{
 };
 
 use crate::{
+    backend::Backend,
     dialog::{self, Ask},
-    i18n::{t, t_with},
+    i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
     motion,
     ops::{Ended, InFlight},
     pages::{modpack_view::ModpackView, pack_ui::Back},
+    snackbar::{self, SnackbarKind},
     theme,
 };
 
@@ -165,6 +167,21 @@ impl ModpacksPage {
     /// does.
     pub fn import_share(&mut self, code: String, cx: &mut Context<Self>) {
         InFlight::start(Op::ResolveShare(code), cx);
+    }
+
+    /// Shows the mods of the local modpack `name`, as a link to it does. The
+    /// host is asked, since the app may have just started.
+    pub fn open_named(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let modpack =
+            Backend::global(cx).run(cx, |host| async move { host.get_modpack(&name).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let modpack = modpack.await;
+            let _ = this.update_in(cx, |this, window, cx| match modpack {
+                Ok(modpack) => this.open_details(Arc::new(modpack), window, cx),
+                Err(error) => snackbar::show(cx, SnackbarKind::Error, i18n::describe(error)),
+            });
+        })
+        .detach();
     }
 
     fn show(&mut self, view: View, cx: &mut Context<Self>) {

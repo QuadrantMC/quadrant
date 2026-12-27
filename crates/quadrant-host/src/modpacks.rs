@@ -13,13 +13,13 @@ use quadrant_core::{
         QuadrantShareSubmissionResponse,
     },
     modpacks::{
-        FREE_MODPACK, apply_modpack,
+        FREE_MODPACK, PackSummary, apply_modpack,
         edit::{
             PackChange, backfill_mod_hashes, create_modpack, delete_modpack, set_modpack_sync_date,
             update_modpack,
         },
         export::export_modpack_to,
-        get_modpack, get_modpacks,
+        get_modpack, get_modpacks, summarize_modpacks,
     },
     ports::EventSink as _,
     providers::get_versions,
@@ -31,6 +31,16 @@ use crate::{QuadrantHost, config_store::ConfigStore};
 impl QuadrantHost {
     pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
         get_modpacks(&self.get_minecraft_folder()?, hide_free).await
+    }
+
+    /// The modpack `name`, or `ModpackMissing`.
+    pub async fn get_modpack(&self, name: &str) -> Result<LocalModpack> {
+        require_modpack(&self.inner.config_store, name).await
+    }
+
+    /// See [`summarize_modpacks`].
+    pub fn summarize_modpacks(&self) -> Result<Vec<PackSummary>> {
+        summarize_modpacks(&self.get_minecraft_folder()?)
     }
 
     pub async fn create_modpack(

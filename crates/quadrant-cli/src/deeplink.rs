@@ -8,7 +8,12 @@ use quadrant_core::{
     models::ModLoader,
 };
 
-use crate::{Ctx, account, args, modpack, mods, output::Report};
+use crate::{
+    Ctx, account, args,
+    modpack::{self, ModpackCommand},
+    mods,
+    output::Report,
+};
 
 #[derive(Debug, Args)]
 pub struct OpenArgs {
@@ -58,6 +63,10 @@ pub async fn open(link: OpenArgs, ctx: &Ctx) -> Result<Report> {
             .await
         }
         Link::SharedModpack(code) => modpack::import(ctx, &code, link.name, link.yes).await,
+        Link::LocalModpack(name) => {
+            let no_details = false;
+            modpack::run(ModpackCommand::Show { name, no_details }, ctx).await
+        }
         Link::SignIn(link) => account::login_from_link(ctx, link).await,
         Link::Unsupported => bail!("Quadrant can't open this kind of link"),
         Link::Foreign => bail!("not a Quadrant, CurseForge or Modrinth link"),
