@@ -90,6 +90,23 @@ On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typi
 
 To try it from a build, put both files under a scratch folder's `krunner/dbusplugins` and `dbus-1/services`, point `Exec` at `target/debug/quadrantmc --data-dir ... krunner <command>`, and start `krunner` in a `dbus-run-session` with that folder first in `XDG_DATA_DIRS`.
 
+## Minecraft account
+
+Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. A connection that exists while they are off can still be removed on the website or with `quadrantmc minecraft disconnect`. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead.
+
+Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer". A password under 8 characters gets a note and is accepted.
+
+Once connected, the card shows the player's name and whether a password protects the saved sign-in. From there:
+
+- A computer that doesn't have the key yet offers Unlock. The dialog stays open after a wrong password or a lost connection.
+- "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had.
+- Changing the password and turning it off take the current one, whether or not this computer is unlocked.
+- Disconnect asks first, because it is for all computers.
+
+A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays on the card until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. For a connection with a password the server can't know that, so the card learns it when it is unlocked.
+
+What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card, with made-up accounts.
+
 ## Launch at login
 
 Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.

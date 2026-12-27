@@ -494,7 +494,8 @@ fn a_sign_in_microsoft_ended_asks_to_connect_again(cx: &mut TestAppContext) {
     let mut ended = connection("server", Some("Notch"));
     ended["needs_reconnect"] = true.into();
     let (mut app, _) = App::open("ended", (200, on(ended)), cx);
-    app.wait_shown("minecraft-connect-again");
+    app.wait_shown("minecraft-problem");
+    assert!(app.shows("minecraft-connect-again"));
     assert!(!app.shows("minecraft-add-password"));
 }
 

@@ -25,6 +25,8 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
 /// The Minecraft account of the signed-in account.
 async fn minecraft(stage: &Stage, camera: &Camera) -> Result<()> {
     let show = |preview| on_minecraft(stage, |section, _, cx| section.preview(preview, cx));
+    // The whole card, below the account's lines.
+    stage.resize_height(1000.)?;
     for (preview, name) in [
         (MinecraftPreview::Unconnected, "unconnected"),
         (MinecraftPreview::Waiting, "waiting"),
@@ -39,11 +41,12 @@ async fn minecraft(stage: &Stage, camera: &Camera) -> Result<()> {
         camera.take(stage, &format!("minecraft-{name}.png")).await?;
     }
     stage.resize(size(px(800.), px(600.)))?;
-    camera.take(stage, "minecraft-small-window.png").await?;
     on_minecraft(stage, |section, window, cx| {
         section.preview_connect(window, cx)
     })?;
-    camera.take(stage, "minecraft-connect-small.png").await?;
+    camera
+        .take(stage, "minecraft-connect-small-window.png")
+        .await?;
     stage.close_dialogs().await?;
     stage.resize(WINDOW)?;
     on_minecraft(stage, |section, window, cx| {

@@ -175,7 +175,7 @@ pub fn connect(
     let password = NewPassword::new(window, cx);
     let title = match reason {
         Reason::First => "minecraftConnectTitle",
-        Reason::Again { .. } => "minecraftConnectAgain",
+        Reason::Again { .. } => "minecraftConnectAgainTitle",
         Reason::AddPassword => "minecraftAddPassword",
     };
     let body = {
@@ -185,13 +185,11 @@ pub fn connect(
             let protects = *protect.read(cx);
             v_flex()
                 .gap_4()
-                .child(match reason {
-                    Reason::AddPassword => t("minecraftAddPasswordText"),
-                    _ => t("minecraftConnectText"),
-                })
-                .when(matches!(reason, Reason::Again { .. }), |this| {
-                    this.child(t("minecraftReplaceText"))
-                })
+                .child(t(match reason {
+                    Reason::First => "minecraftConnectText",
+                    Reason::Again { .. } => "minecraftReplaceText",
+                    Reason::AddPassword => "minecraftAddPasswordText",
+                }))
                 .when(reason != Reason::AddPassword, |this| {
                     this.child(switch(
                         "minecraft-protect",

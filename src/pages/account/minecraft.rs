@@ -337,6 +337,19 @@ fn buttons() -> Div {
 }
 
 impl MinecraftSection {
+    /// The problem, or what the server says is wrong with the connection.
+    fn warning(&self) -> Option<SharedString> {
+        if self.connecting.is_some() {
+            return None;
+        }
+        let ended = || match &self.account {
+            Loadable::Ready(account) => account.connection().is_some_and(|it| it.needs_reconnect),
+            _ => false,
+        };
+        let problem = self.problem.as_ref().map(|problem| problem.text.clone());
+        problem.or_else(|| ended().then(|| t("errorMinecraftReconnectNeeded")))
+    }
+
     fn render_connecting(&self, connecting: &Connecting, cx: &mut Context<Self>) -> Div {
         let text = if connecting.waiting {
             "minecraftWaiting"
@@ -483,9 +496,6 @@ impl MinecraftSection {
             .gap_3()
             .child(div().font_weight(FontWeight::BOLD).child(line(who)))
             .child(line(t(protection)))
-            .when(refused && self.problem.is_none(), |this| {
-                this.child(widgets::warning_box(t("errorMinecraftReconnectNeeded")))
-            })
             .when(!refused && locked, |this| {
                 this.child(line(t("minecraftLocked")))
             })
@@ -568,11 +578,11 @@ impl Render for MinecraftSection {
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child(t("minecraftAccount")),
             )
-            .when_some(self.problem.as_ref(), |this, problem| {
+            .when_some(self.warning(), |this, warning| {
                 this.child(
                     div()
                         .debug_selector(|| "minecraft-problem".into())
-                        .child(widgets::warning_box(problem.text.clone())),
+                        .child(widgets::warning_box(warning)),
                 )
             })
             .child(body)
