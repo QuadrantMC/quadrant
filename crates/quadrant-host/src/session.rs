@@ -65,10 +65,23 @@ impl Session {
         }
     }
 
+    /// The app also calls this when it finds nobody signed in, at its start or
+    /// before the work noticed. Then the Minecraft account goes too.
     pub(crate) async fn stop_work(&self) {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
+        self.forget_minecraft_once_signed_out();
+    }
+
+    /// While someone is signed in, a key here may be the one of another
+    /// process's sign-in.
+    fn forget_minecraft_once_signed_out(&self) {
+        if matches!(self.account.is_signed_in(), Ok(false))
+            && let Err(error) = self.minecraft.forget()
+        {
+            log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
+        }
     }
 
     /// Asks the server to end the session, then deletes the local tokens. A
@@ -136,12 +149,7 @@ impl Session {
             }
             log::info!("The session has ended");
             self.notifications.forget();
-            // After another process's sign-in, a key here is that account's.
-            if matches!(self.account.is_signed_in(), Ok(false))
-                && let Err(error) = self.minecraft.forget()
-            {
-                log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
-            }
+            self.forget_minecraft_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }
     }
@@ -421,6 +429,42 @@ mod tests {
         account_changed(&mut events).await;
 
         assert_eq!(place_in_the_history(&fixture), None);
+    }
+
+    /// The app stops the workers once it finds nobody signed in, at its start
+    /// too, and never starts them for a signed-out user.
+    #[tokio::test]
+    async fn a_session_the_server_ended_leaves_no_minecraft_key() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(400)
+                .json_body(json!({ "error": "invalid_grant" }));
+        });
+        let secrets = fixture.folders.secrets();
+        let has_key = || secrets.get_secret("minecraftDataKey").unwrap().is_some();
+        let keep_key = || {
+            secrets
+                .set_secret("minecraftDataKey", "user-1:key")
+                .unwrap()
+        };
+        let host = &fixture.host;
+
+        keep_key();
+        host.start_background_workers().await.unwrap();
+        host.stop_background_workers().await.unwrap();
+        assert!(has_key(), "someone is still signed in");
+
+        host.start_background_workers().await.unwrap();
+        host.account().refresh().await.unwrap_err();
+        host.stop_background_workers().await.unwrap();
+        assert!(!has_key());
+
+        // `quadrantmc` found it out while the app was closed.
+        keep_key();
+        let started_again = fixture.folders.host();
+        started_again.stop_background_workers().await.unwrap();
+        assert!(!has_key());
     }
 
     /// `quadrantmc` shares the keyring and tells a running app nothing.
