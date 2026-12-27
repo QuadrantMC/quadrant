@@ -76,6 +76,7 @@ quadrantmc mod search [QUERY] [--source cf|mr]... [--type mod|resourcepack|shade
 quadrantmc mod info ID --source S
 quadrantmc mod deps ID --source S
 quadrantmc mod owners ID --source S
+quadrantmc mod files ID --source S [--version V] [--loader L] [--offset N]
 quadrantmc mod install ID --source S [--modpack NAME] [--version V] [--loader L]
                       [--file-id F] [--location LOC] [--with-deps]
 quadrantmc mod remove MODPACK ID
@@ -83,9 +84,11 @@ quadrantmc mod update MODPACK ID
 quadrantmc mod categories [--source S] [--type T]
 ```
 
-`search` queries the providers enabled in settings, or only the ones named with `--source`. Results merge the way the search page merges them. Relevance interleaves each provider's ranking; the other sorts sort the union. A category only one provider has limits the search to that provider, `--open-source` limits it to Modrinth, and a loader only Modrinth supports does the same. `--modpack` makes that modpack's version and loader the defaults.
+`search` queries the providers enabled in settings, or only the ones named with `--source`. Results merge the way the search page merges them. A mod both providers found is one result: the row names the one the setting `preferredProvider` picks, and ends in `also` with the other's id. Relevance interleaves each provider's ranking; the other sorts sort the union. A category only one provider has limits the search to that provider, `--open-source` limits it to Modrinth, and a loader only Modrinth supports does the same. `--modpack` makes that modpack's version and loader the defaults.
 
-`install` fills in what the install page would. A mod goes into `--modpack`, else the last used modpack, the applied one, or the first. `--version` and `--loader` win; otherwise the install targets the modpack's own version and loader, and only a pack installed outside a modpack falls back to the last used ones or the latest release. The target prints on stderr before the download starts. Resource and shader packs go to the Minecraft folder plus any Prism instance linked to the named modpack, unless `--location` names a location from `content list`. Choices named on the command line are remembered for the next install, as the install page's pickers remember them. `--with-deps` also installs the dependencies not already in the modpack; the app never installs them on its own. Modrinth's dependency list includes optional dependencies, so it can pull in mods the mod doesn't require. A dependency that fails to install doesn't stop the others; the command names it and exits with status 1 at the end.
+`files` lists a mod's files, the newest first and up to 50 at a time, with the ids `install --file-id` takes.
+
+`install` fills in what the install page would, but takes the mod from `--source` and nowhere else, whatever `preferredProvider` says. A mod goes into `--modpack`, else the last used modpack, the applied one, or the first. `--version` and `--loader` win; otherwise the install targets the modpack's own version and loader, and only a pack installed outside a modpack falls back to the last used ones or the latest release. The target prints on stderr before the download starts. Resource and shader packs go to the Minecraft folder plus any Prism instance linked to the named modpack, unless `--location` names a location from `content list`. Choices named on the command line are remembered for the next install, as the install page's pickers remember them. `--with-deps` also installs the dependencies not already in the modpack; the app never installs them on its own. Modrinth's dependency list includes optional dependencies, so it can pull in mods the mod doesn't require. A dependency that fails to install doesn't stop the others; the command names it and exits with status 1 at the end.
 
 Every `ID` is a project id or, on Modrinth, a slug. `remove` and `update` find a mod by either one, whichever it was installed by.
 
