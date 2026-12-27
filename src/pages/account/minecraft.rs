@@ -41,6 +41,8 @@ use crate::{
 };
 use dialogs::Reason;
 use op::{Op, Outcome, Remedy};
+#[cfg(feature = "screenshot")]
+pub use preview::Preview;
 
 /// Asks the page for a new sign-in to Quadrant ID, which may then use Minecraft
 /// accounts.
@@ -178,9 +180,8 @@ impl MinecraftSection {
         match (result, &self.account) {
             (Ok(account), _) => {
                 let revision = account.connection().map(|connection| connection.revision);
-                self.problem.take_if(|problem| {
-                    *problem.seen_at.get_or_insert(revision) != revision
-                });
+                self.problem
+                    .take_if(|problem| *problem.seen_at.get_or_insert(revision) != revision);
                 self.account = Loadable::Ready(account);
             }
             // The page is about to show the same.
@@ -193,12 +194,7 @@ impl MinecraftSection {
         }
     }
 
-    fn ended(
-        &mut self,
-        op: &Op,
-        result: &Result<Outcome, SharedString>,
-        cx: &mut Context<Self>,
-    ) {
+    fn ended(&mut self, op: &Op, result: &Result<Outcome, SharedString>, cx: &mut Context<Self>) {
         match result {
             Ok(Ok(())) if !matches!(op, Op::AskEveryTime(_)) => self.problem = None,
             Ok(Err(error)) => {
@@ -233,7 +229,11 @@ impl MinecraftSection {
         let answer = cx.spawn(async move |this, cx| {
             if let Ok(url) = opened.await {
                 let _ = this.update(cx, |this, cx| {
-                    if this.connecting.as_ref().is_some_and(Connecting::cancellable) {
+                    if this
+                        .connecting
+                        .as_ref()
+                        .is_some_and(Connecting::cancellable)
+                    {
                         web::open_external(&url, cx);
                     }
                 });
@@ -360,15 +360,16 @@ impl MinecraftSection {
     }
 
     fn render_unconnected(&self, asks_every_time: bool, cx: &mut Context<Self>) -> Div {
-        v_flex().gap_3().child(line(t("minecraftIntro"))).child(
-            buttons().child(
+        v_flex()
+            .gap_3()
+            .child(line(t("minecraftIntro")))
+            .child(buttons().child(
                 button("minecraft-connect", Tone::Primary, "minecraftConnect", cx).on_click(
                     cx.listener(move |_, _, window, cx| {
                         dialogs::connect(Reason::First, asks_every_time, window, cx)
                     }),
                 ),
-            ),
-        )
+            ))
     }
 
     fn render_connection(
@@ -393,7 +394,11 @@ impl MinecraftSection {
         };
 
         let connect_again = {
-            let tone = if refused { Tone::Primary } else { Tone::Control };
+            let tone = if refused {
+                Tone::Primary
+            } else {
+                Tone::Control
+            };
             button("minecraft-connect-again", tone, "minecraftConnectAgain", cx).on_click(
                 cx.listener(move |_, _, window, cx| {
                     let reason = Reason::Again {

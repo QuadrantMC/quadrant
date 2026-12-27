@@ -43,7 +43,7 @@ pub enum Reason {
     AddPassword,
 }
 
-fn password_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
+pub fn password_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).masked(true))
 }
 
@@ -193,7 +193,12 @@ pub fn connect(
                     this.child(t("minecraftReplaceText"))
                 })
                 .when(reason != Reason::AddPassword, |this| {
-                    this.child(switch("minecraft-protect", "minecraftProtect", &protect, cx))
+                    this.child(switch(
+                        "minecraft-protect",
+                        "minecraftProtect",
+                        &protect,
+                        cx,
+                    ))
                 })
                 .when(protects, |this| {
                     this.child(hint(t("minecraftProtectHint")))

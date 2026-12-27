@@ -26,7 +26,7 @@ use crate::{
     widgets,
 };
 
-mod minecraft;
+pub(super) mod minecraft;
 mod uploads;
 
 use minecraft::{MinecraftSection, SignInAgain};
@@ -205,6 +205,11 @@ impl AccountPage {
                 .detach();
             (id, section)
         });
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn minecraft(&self) -> Option<Entity<MinecraftSection>> {
+        self.minecraft.as_ref().map(|(_, section)| section.clone())
     }
 
     /// Whether the account offers its uploads: it may make some, or has some

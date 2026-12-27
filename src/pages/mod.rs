@@ -16,6 +16,8 @@ pub mod search;
 mod settings;
 
 pub use account::AccountPage;
+#[cfg(feature = "screenshot")]
+pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::CurrentModpackPage;
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
