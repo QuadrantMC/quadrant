@@ -1,7 +1,7 @@
 {
   "name": "Nord",
   "mode": "dark",
-  "corners": 0.3,
+  "corners": 1,
   "dividerWidth": 1,
   "colors": {
     "page": "#2b303b",

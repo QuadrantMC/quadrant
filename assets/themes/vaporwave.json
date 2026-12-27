@@ -1,7 +1,7 @@
 {
   "name": "Vaporwave",
   "mode": "dark",
-  "corners": 0.6,
+  "corners": 1,
   "dividerWidth": 1,
   "backgroundGradient": {
     "to": "#4a1259",

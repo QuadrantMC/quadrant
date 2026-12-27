@@ -1,7 +1,7 @@
 {
   "name": "Tokyo Night",
   "mode": "dark",
-  "corners": 0.4,
+  "corners": 1,
   "dividerWidth": 1,
   "colors": {
     "page": "#16161e",

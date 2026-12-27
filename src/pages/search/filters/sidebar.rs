@@ -219,15 +219,20 @@ impl FiltersPanel {
         } else {
             t("noTargetModpackHint")
         };
-        let target_color = if filters.target.is_some() {
-            theme::palette().primary
+        let p = theme::palette();
+        let (fill, label) = if filters.target.is_some() {
+            (p.primary, p.on_primary)
         } else {
-            theme::palette().control
+            (p.control, p.text)
         };
         v_flex()
             .mb_6()
             .child(controls::filter_label(t("installInto")))
-            .child(picker(Select::new(&self.target_picker).disabled(no_modpacks)).bg(target_color))
+            .child(
+                picker(Select::new(&self.target_picker).disabled(no_modpacks))
+                    .bg(fill)
+                    .text_color(label),
+            )
             .child(
                 div()
                     .mt_1p5()

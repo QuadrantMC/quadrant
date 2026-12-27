@@ -1,7 +1,7 @@
 {
   "name": "Gruvbox Dark",
   "mode": "dark",
-  "corners": 0.25,
+  "corners": 1,
   "dividerWidth": 1,
   "colors": {
     "page": "#1d2021",

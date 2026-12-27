@@ -1,7 +1,7 @@
 {
   "name": "Light",
   "mode": "light",
-  "corners": 0.45,
+  "corners": 1,
   "dividerWidth": 1,
   "colors": {
     "page": "#f4f5f7",

@@ -1,7 +1,7 @@
 {
   "name": "Dracula",
   "mode": "dark",
-  "corners": 0.5,
+  "corners": 1,
   "dividerWidth": 1,
   "colors": {
     "page": "#21222c",
