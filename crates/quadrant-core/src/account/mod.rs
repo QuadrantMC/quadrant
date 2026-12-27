@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod id;
+pub mod minecraft;
 pub mod mod_uploads;
 pub mod notice;
 pub mod pkce;
