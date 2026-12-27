@@ -49,6 +49,16 @@
 
   <releases>
 
+    <release date="2026-12-27" version="27.1.1~preview.1" type="development">
+      <description>
+        <p>A mod that is on both CurseForge and Modrinth is one search result, and a new setting picks which of the two it is installed from</p>
+        <p>When the preferred source has no file that fits, the mod is installed from the other one</p>
+        <p>The install page can list a mod's files, so you can pick the exact one to install</p>
+        <p>The quadrantmc command merges its search results the same way, and its new mod files command lists a mod's files</p>
+        <p>On KDE Plasma, KRunner finds your modpacks and, after the word "mod", mods on Modrinth and CurseForge</p>
+      </description>
+    </release>
+
     <release date="2026-12-25" version="27.1.0">
       <description>
         <p>Quadrant is now a native app: it no longer runs in a web view, and it keeps your settings, modpacks and account</p>
