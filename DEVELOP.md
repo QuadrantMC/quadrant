@@ -92,18 +92,19 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Minecraft account
 
-Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. A connection that exists while they are off can still be removed on the website or with `quadrantmc minecraft disconnect`. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead.
+Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead, unless it is off.
 
-Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer". A password under 8 characters gets a note and is accepted.
+Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made. A password under 8 characters gets a note and is accepted.
 
 Once connected, the card shows the player's name and whether a password protects the saved sign-in. From there:
 
-- A computer that doesn't have the key yet offers Unlock. The dialog stays open after a wrong password or a lost connection.
+- Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is called "Try again" while the player's name is unknown.
+- A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
 - "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had.
 - Changing the password and turning it off take the current one, whether or not this computer is unlocked.
 - Disconnect asks first, because it is for all computers.
 
-A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays on the card until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. For a connection with a password the server can't know that, so the card learns it when it is unlocked.
+A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays on the card until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
 
 What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card, with made-up accounts.
 
@@ -157,9 +158,9 @@ The app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a
 
 1. Apply the API's SQL for `quadrant_minecraft_accounts` by hand.
 2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
-3. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
-4. Deploy the website.
-5. Release the app. One released before step 3 can't sign in to Quadrant ID at all.
+3. Deploy the website, whose admin pages offer the scope only from then on.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
+5. Release the app. One released before step 4 can't sign in to Quadrant ID at all.
 
 Whoever was signed in before has a token without the scope. Everything else keeps working for them, and Minecraft asks them to sign in again (`MinecraftError::SignInAgain`).
 

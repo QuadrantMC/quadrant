@@ -112,11 +112,11 @@ You can connect the Microsoft account you play Minecraft with to your Quadrant I
   - Our server still handles the readable sign-in in memory when you connect the account and each time a computer renews it, because Microsoft only accepts it together with our app's secret. It doesn't store or log it. So this is not end-to-end encryption.
   - A short or common password can be guessed by someone who has both our database and our encryption key.
   - We can't recover a forgotten password. Connect the Minecraft account again instead.
-- **On your computer:** the Minecraft session is kept in memory only. With a password, the key that opens the saved sign-in is stored in your operating system's secure credential store, unless you choose to be asked every time. The password itself is never stored. The key is deleted when you sign out of Quadrant ID or disconnect the account.
+- **On your computer:** the Minecraft session is kept in memory only. With a password, the key that opens the saved sign-in is stored in your operating system's secure credential store, unless you choose to be asked every time. The password itself is never stored. The key is deleted when your sign-in to Quadrant ID ends or you disconnect the account.
 - **Who else is involved:** your browser signs in at Microsoft, which receives your IP address and browser details directly. The app then contacts Xbox Live and Minecraft's services (Mojang) from your own computer, as described in section 9. Our server contacts only Microsoft, to exchange and renew the sign-in, and sends it nothing else about you.
 - **Disconnecting:** you can disconnect the account in the app or on your account page at any time, which deletes the saved sign-in from our database. To also withdraw the permission at Microsoft, remove Quadrant from the apps with access to your Microsoft account.
 
-We send you a security notice when a Minecraft account is connected.
+We send you a security notice when a Minecraft account is connected and when its Minecraft password is turned off.
 
 ### Security features
 
