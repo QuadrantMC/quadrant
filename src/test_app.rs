@@ -4,19 +4,22 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use gpui::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window};
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
+use quadrant_host::test_support;
 
 use crate::startup::{Services, build_host};
 
-/// What every test asks in place of the mod providers, Prism's metadata and
-/// the Quadrant API. It lists two Minecraft versions and has nothing else.
+/// What every test asks in place of the mod providers, Prism's metadata, the
+/// Quadrant API, Xbox Live and Minecraft's services. It lists two Minecraft
+/// versions and has nothing else.
 static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
+    test_support::use_memory_keyring();
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method(GET).path("/v2/tag/game_version");
@@ -29,12 +32,27 @@ static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
         "QUADRANT_TEST_MODRINTH_API_BASE",
         "QUADRANT_TEST_CURSEFORGE_API_BASE",
         "QUADRANT_TEST_PRISM_META_BASE",
+        "QUADRANT_TEST_MINECRAFT_API_BASE",
         "QUADRANT_API_BASE_URL",
     ] {
         unsafe { std::env::set_var(base, server.base_url()) };
     }
     server
 });
+
+/// The stand-in, for a test that has it answer more. Every test shares it, so
+/// a mock should match something only its own test sends, such as the token of
+/// [`test_support::sign_in`].
+pub fn stand_in() -> &'static MockServer {
+    &STAND_IN
+}
+
+/// To hold in a test that waits for a browser's answer: the ports an answer
+/// may come to are few.
+pub fn browser_ports() -> MutexGuard<'static, ()> {
+    static PORTS: Mutex<()> = Mutex::new(());
+    PORTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Opens `build`'s view in a window, with `dir/data` and `dir/mc` as the
 /// data and Minecraft folders.

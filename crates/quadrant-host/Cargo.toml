@@ -10,6 +10,9 @@ curseforge = ["quadrant-core/curseforge"]
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.
 updates = ["dep:base64", "dep:minisign-verify", "dep:reqwest"]
+# `test_support`, for another crate's tests to enable in its dev-dependencies.
+# Never for a build.
+test-support = []
 
 [dependencies]
 anyhow = { workspace = true }

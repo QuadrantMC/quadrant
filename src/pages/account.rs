@@ -601,6 +601,7 @@ mod tests {
 
     #[gpui::test]
     fn an_earlier_sign_in_that_fails_leaves_the_new_one_waiting(cx: &mut gpui::TestAppContext) {
+        let _ports = crate::test_app::browser_ports();
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open_signed_out(dir.path(), cx);
         page.update(&mut cx, |page, cx| page.sign_in(cx));
@@ -630,6 +631,7 @@ mod tests {
 
     #[gpui::test]
     fn a_refused_sign_in_says_why(cx: &mut gpui::TestAppContext) {
+        let _ports = crate::test_app::browser_ports();
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open_signed_out(dir.path(), cx);
         page.update(&mut cx, |page, cx| page.sign_in(cx));
@@ -647,6 +649,7 @@ mod tests {
 
     #[gpui::test]
     fn a_waiting_sign_in_ends_once_someone_is_signed_in(cx: &mut gpui::TestAppContext) {
+        let _ports = crate::test_app::browser_ports();
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open_signed_out(dir.path(), cx);
         page.update(&mut cx, |page, cx| page.sign_in(cx));

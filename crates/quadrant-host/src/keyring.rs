@@ -100,7 +100,7 @@ fn init_store() -> std::result::Result<(), KeyringError> {
 }
 
 /// Keeps every entry in memory from here on, so no test reaches a real keyring.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn use_memory() {
     static MEMORY: std::sync::Once = std::sync::Once::new();
     MEMORY.call_once(|| {

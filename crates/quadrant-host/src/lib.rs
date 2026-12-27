@@ -21,6 +21,8 @@ mod session;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
 pub mod single_instance;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 #[cfg(test)]
 mod testing;
 pub mod updates;
