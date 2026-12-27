@@ -373,6 +373,17 @@ mod tests {
         assert_eq!(read.open(&key, ACCOUNT).unwrap().expose(), "refresh");
     }
 
+    /// Made without this module, by Node's Argon2 and libsodium. If it stops
+    /// opening, so do the envelopes of everyone who has a password.
+    #[test]
+    fn an_envelope_made_by_other_libraries_opens() {
+        let envelope = r#"{"v":1,"kdf":{"alg":"argon2id","m":64,"t":2,"p":1,"salt":"AAECAwQFBgcICQoLDA0ODw=="},"key_nonce":"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX","wrapped_key":"hJwwnz2DlHNxue0FaWhfStpSecf6GDDy9fTLVHt6J3OVHgwwvzzrtz1enoQO8nxT","nonce":"WFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5v","ciphertext":"23m+8D6kthTgajow8WAzZxXiS6J/bvIT+MRcBK4="}"#;
+        let envelope = Envelope::parse(envelope).unwrap();
+        let key = envelope.unlock(&password("cafe\u{301} ключ"), ACCOUNT);
+        let token = envelope.open(&key.unwrap(), ACCOUNT).unwrap();
+        assert_eq!(token.expose(), "refresh-token");
+    }
+
     #[test]
     fn only_the_password_and_the_account_it_was_sealed_with_open_it() {
         let (envelope, key) = sealed("password");
