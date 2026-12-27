@@ -214,6 +214,7 @@ pub mod tests {
     }
 
     #[test]
+    #[cfg(feature = "curseforge")]
     fn a_mod_on_both_providers_is_one_card_that_follows_the_preference() {
         let lists = [ModSource::CurseForge, ModSource::Modrinth]
             .map(|source| Ok(vec![result("Sodium", source, 1, "")]));
