@@ -30,7 +30,7 @@ pub async fn run(command: MinecraftCommand, ctx: &Ctx) -> Result<Report> {
         MinecraftCommand::Status => Report::new(&minecraft.status().await?, describe),
         MinecraftCommand::Disconnect { yes } => {
             confirm(
-                "Disconnect the Minecraft account? Every computer signed in to your Quadrant ID loses it.",
+                "Disconnect the Minecraft account? None of your computers can start a new Minecraft session with it until you connect it again.",
                 yes,
             )?;
             minecraft.disconnect().await?;
