@@ -10,6 +10,7 @@ use quadrant_core::{
     search::{self, MergedCategory},
     settings,
 };
+use quadrant_host::QuadrantHost;
 use serde::Serialize;
 
 use crate::{
@@ -228,13 +229,18 @@ fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
             .filter(|provider| sources.contains(&(*provider).into()))
             .collect());
     }
+    enabled_providers(&ctx.host)
+}
+
+/// The providers enabled in the settings.
+pub fn enabled_providers(host: &QuadrantHost) -> Result<Vec<Provider>> {
     let mut enabled = Vec::new();
     for provider in Provider::available() {
         let setting = match provider {
             Provider::CurseForge => &settings::CURSEFORGE,
             Provider::Modrinth => &settings::MODRINTH,
         };
-        if ctx.host.setting(setting)? {
+        if host.setting(setting)? {
             enabled.push(*provider);
         }
     }

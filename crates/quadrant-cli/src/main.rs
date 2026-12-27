@@ -4,6 +4,8 @@ mod config;
 mod content;
 mod deeplink;
 mod i18n;
+#[cfg(target_os = "linux")]
+mod krunner;
 mod misc;
 mod modpack;
 mod mods;
@@ -106,6 +108,10 @@ enum Command {
     /// Inspect or send usage telemetry.
     #[command(subcommand)]
     Telemetry(misc::TelemetryCommand),
+    /// Answer KDE's KRunner over D-Bus, which starts this itself.
+    #[cfg(target_os = "linux")]
+    #[command(name = "krunner", hide = true)]
+    KRunner(krunner::KRunnerArgs),
 }
 
 /// Why a Quadrant ID command can't run.
@@ -222,6 +228,8 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Versions => misc::versions().await,
         Command::News => misc::news().await,
         Command::Telemetry(command) => misc::telemetry(command, ctx).await,
+        #[cfg(target_os = "linux")]
+        Command::KRunner(args) => krunner::serve(args, ctx).await,
     }
 }
 

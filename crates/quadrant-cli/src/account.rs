@@ -5,7 +5,8 @@ use quadrant_host::sign_in::{AnswerPages, PORTS, SignInError};
 use url::Url;
 
 use crate::{
-    Ctx, NO_ACCOUNT, i18n,
+    Ctx, NO_ACCOUNT,
+    i18n::Language,
     output::{Report, table},
 };
 
@@ -92,7 +93,11 @@ async fn login(ctx: &Ctx, no_browser: bool) -> Result<Report> {
             ctx.out.note(format!("Couldn't open a browser: {error}"));
         }
     };
-    let page = |key| i18n::translate(key).unwrap_or("You can close this tab.");
+    let page = |key| {
+        Language::ENGLISH
+            .translate(key)
+            .unwrap_or("You can close this tab.")
+    };
     let pages = AnswerPages {
         signed_in: page("returnToTheApp").into(),
         denied: page("signInDeniedPage").into(),

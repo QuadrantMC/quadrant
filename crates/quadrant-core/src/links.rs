@@ -7,7 +7,7 @@ use std::fmt::Display;
 
 use url::{ParseError, Url};
 
-use crate::models::ModSource;
+use crate::{models::ModSource, providers::Provider};
 
 /// What a link asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,10 +175,23 @@ pub fn share_link(code: impl Display) -> String {
 
 /// The link that shows the modpack `name` on the computer it is opened on.
 pub fn local_modpack_link(name: &str) -> String {
+    app_link("modpack", "name", name)
+}
+
+/// The link that opens a project's install page in the app.
+pub fn project_link(provider: Provider, id: &str) -> String {
+    let action = match provider {
+        Provider::CurseForge => "curseforge",
+        Provider::Modrinth => "modrinth",
+    };
+    app_link(action, "modId", id)
+}
+
+fn app_link(action: &str, key: &str, value: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("name", name)
+        .append_pair(key, value)
         .finish();
-    format!("quadrantnext://modpack?{query}")
+    format!("quadrantnext://{action}?{query}")
 }
 
 /// The code in a bare seven-digit code or a share link.
@@ -339,6 +352,14 @@ mod tests {
             assert_eq!(parsed(raw), Link::Foreign, "{raw}");
         }
         assert!(Link::parse("not a url").is_err());
+    }
+
+    #[test]
+    fn a_projects_link_opens_its_install_page() {
+        for provider in [Provider::CurseForge, Provider::Modrinth] {
+            let link = project_link(provider, "238222");
+            assert_eq!(parsed(&link), project(provider.into(), "238222", None));
+        }
     }
 
     #[test]

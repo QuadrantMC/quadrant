@@ -6,7 +6,10 @@ use crate::{
     fs::hash_file,
     game_dir::GameDir,
     jar::has_jar_extension,
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnreadableManifest},
+    models::{
+        InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnreadableManifest,
+        pack_matches,
+    },
     modpacks::enrich::{enrich_unnamed_mods, record_names},
     pack_dir::{PackDir, validate_modpack_name},
 };
@@ -53,6 +56,13 @@ pub struct PackSummary {
     pub version: String,
     pub mod_loader: ModLoader,
     pub is_applied: bool,
+}
+
+impl PackSummary {
+    /// See [`LocalModpack::matches`].
+    pub fn matches(&self, query: &str) -> bool {
+        pack_matches(query, &self.name, &self.version, self.mod_loader)
+    }
 }
 
 /// The packs the user made, the applied one first and then by name, for a

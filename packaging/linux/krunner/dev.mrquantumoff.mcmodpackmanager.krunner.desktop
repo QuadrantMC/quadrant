@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Service
+Name=Quadrant
+Comment=Find your Minecraft modpacks, and mods on Modrinth and CurseForge
+Comment[tr]=Minecraft modpacklerinizi ve Modrinth ile CurseForge'daki modları bulun
+Comment[uk]=Знаходьте свої модпаки Minecraft і моди на Modrinth та CurseForge
+Icon=quadrant_next
+X-KDE-PluginInfo-Author=MrQuantumOFF (Demir Yerli)
+X-KDE-PluginInfo-Email=me@mrquantumoff.dev
+X-KDE-PluginInfo-Name=dev.mrquantumoff.mcmodpackmanager.krunner
+X-KDE-PluginInfo-License=MPL-2.0
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=dev.mrquantumoff.mcmodpackmanager.krunner
+X-Plasma-DBusRunner-Path=/krunner
+X-Plasma-Request-Actions-Once=true
+X-Plasma-Runner-Min-Letter-Count=2
+X-Plasma-Runner-Syntaxes=:q:,modpack :q:,mod :q:
+X-Plasma-Runner-Syntax-Descriptions=Finds modpacks whose name contains :q:,Finds modpacks whose name\\, Minecraft version or mod loader contains :q:,Searches Modrinth and CurseForge for mods
+X-Plasma-Runner-Syntax-Descriptions[tr]=Adında :q: geçen modpackleri bulur,Adında\\, Minecraft sürümünde veya mod yükleyicisinde :q: geçen modpackleri bulur,Modrinth ve CurseForge'da mod arar
+X-Plasma-Runner-Syntax-Descriptions[uk]=Знаходить модпаки\\, назва яких містить :q:,Знаходить модпаки\\, назва\\, версія Minecraft або завантажувач модів яких містить :q:,Шукає моди на Modrinth та CurseForge

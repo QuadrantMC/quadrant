@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=dev.mrquantumoff.mcmodpackmanager.krunner
+Exec=/usr/bin/quadrantmc krunner quadrant_next

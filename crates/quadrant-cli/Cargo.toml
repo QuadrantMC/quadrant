@@ -27,5 +27,10 @@ tokio = { workspace = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+log = { workspace = true }
+# The version and runtime of the app's; the KRunner service.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
 [dev-dependencies]
 tempfile = { workspace = true }
