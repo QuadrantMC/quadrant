@@ -2,7 +2,8 @@
 //! through the browser, its optional password, and disconnecting it.
 //!
 //! The section is there while someone is signed in, and draws nothing unless
-//! the server offers Minecraft accounts. What can be done to a connected
+//! the server offers Minecraft accounts or still has a connection from when it
+//! did. What can be done to a connected
 //! account is an [`Op`]. Connecting isn't one, since it waits for the browser
 //! and can be cancelled: it belongs to the section and ends with it.
 
@@ -20,11 +21,14 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, button::Button, h_flex, v_flex};
 use quadrant_core::{
-    account::minecraft::{Connection, MinecraftError, Protection, secret::Password},
+    account::minecraft::{Connection, MinecraftError, Protection},
     error::is_signed_out,
     events::HostEvent,
 };
-use quadrant_host::{QuadrantHost, minecraft::ConnectError};
+use quadrant_host::{
+    QuadrantHost,
+    minecraft::{ConnectError, Lock},
+};
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -50,8 +54,9 @@ pub struct SignInAgain;
 
 /// What the server and this computer say of the account.
 enum Account {
-    /// The server doesn't offer Minecraft accounts.
-    Off,
+    /// The server doesn't offer Minecraft accounts. What is connected can only
+    /// be disconnected.
+    Off(Option<Connection>),
     /// The sign-in to Quadrant ID is from before Minecraft accounts.
     SignInAgain,
     On {
@@ -70,7 +75,7 @@ impl Account {
             status => status?,
         };
         if !status.enabled {
-            return Ok(Self::Off);
+            return Ok(Self::Off(status.connection));
         }
         Ok(Self::On {
             connection: status.connection,
@@ -81,8 +86,8 @@ impl Account {
 
     fn connection(&self) -> Option<&Connection> {
         match self {
-            Self::On { connection, .. } => connection.as_ref(),
-            Self::Off | Self::SignInAgain => None,
+            Self::On { connection, .. } | Self::Off(connection) => connection.as_ref(),
+            Self::SignInAgain => None,
         }
     }
 }
@@ -104,15 +109,6 @@ impl Problem {
             seen_at: None,
         }
     }
-}
-
-/// How to keep a new sign-in.
-enum Connect {
-    Open,
-    Locked {
-        password: Password,
-        ask_every_time: bool,
-    },
 }
 
 /// A connection being made. Dropping it cancels the wait for the browser.
@@ -208,7 +204,7 @@ impl MinecraftSection {
     }
 
     /// Opens the browser at Microsoft and waits for its answer.
-    fn connect(&mut self, how: Connect, cx: &mut Context<Self>) {
+    fn connect(&mut self, lock: Option<Lock>, cx: &mut Context<Self>) {
         if self.connecting.is_some() {
             return;
         }
@@ -224,7 +220,10 @@ impl MinecraftSection {
                 let _waiting = waiting;
                 let _ = cancelled.await;
             };
-            Ok(connect(host, how, open, cancelled).await)
+            let minecraft = host.minecraft();
+            Ok(minecraft
+                .connect(lock, open, cancelled, sign_in::pages())
+                .await)
         });
         let answer = cx.spawn(async move |this, cx| {
             if let Ok(url) = opened.await {
@@ -295,41 +294,34 @@ impl Connecting {
     }
 }
 
-async fn connect(
-    host: QuadrantHost,
-    how: Connect,
-    open: impl FnOnce(&Url),
-    cancelled: impl Future<Output = ()>,
-) -> Result<Connection, ConnectError> {
-    let minecraft = host.minecraft();
-    let (password, ask_every_time) = match how {
-        Connect::Open => (None, None),
-        Connect::Locked {
-            password,
-            ask_every_time,
-        } => (Some(password), Some(ask_every_time)),
-    };
-    if ask_every_time == Some(false) {
-        // Or the key of the new connection wouldn't be kept.
-        minecraft.ask_every_time(false)?;
-    }
-    let connected = minecraft
-        .connect(password, open, cancelled, sign_in::pages())
-        .await;
-    // This forgets the key, which the connection from before still needs when
-    // the browser brought nothing.
-    if ask_every_time == Some(true) && !matches!(connected, Err(ConnectError::NoAnswer(_))) {
-        minecraft.ask_every_time(true)?;
-    }
-    connected
-}
-
 fn button(id: &'static str, tone: Tone, label: &str, cx: &Context<MinecraftSection>) -> Button {
     widgets::small_pill_button(id, tone, t(label), None, cx).debug_selector(move || id.into())
 }
 
 fn line(text: impl Into<SharedString>) -> impl IntoElement {
     div().w_full().text_center().child(text.into())
+}
+
+fn name_line(connection: &Connection) -> Div {
+    let who = match &connection.name {
+        Some(name) => t_with("minecraftConnectedAs", &[("name", name)]),
+        None => t("minecraftConnectedUnnamed"),
+    };
+    div().font_weight(FontWeight::BOLD).child(line(who))
+}
+
+fn disconnect_button(cx: &mut Context<MinecraftSection>) -> impl IntoElement {
+    op_button(
+        button(
+            "minecraft-disconnect",
+            Tone::Kick,
+            "minecraftDisconnect",
+            cx,
+        ),
+        Op::Disconnect,
+        |_: &mut MinecraftSection, op, window, cx| dialogs::disconnect(op, window, cx),
+        cx,
+    )
 }
 
 fn buttons() -> Div {
@@ -339,7 +331,8 @@ fn buttons() -> Div {
 impl MinecraftSection {
     /// The problem, or what the server says is wrong with the connection.
     fn warning(&self) -> Option<SharedString> {
-        if self.connecting.is_some() {
+        // While the feature is off, nothing can be done about either.
+        if self.connecting.is_some() || matches!(self.account, Loadable::Ready(Account::Off(_))) {
             return None;
         }
         let ended = || match &self.account {
@@ -385,6 +378,14 @@ impl MinecraftSection {
             ))
     }
 
+    fn render_turned_off(&self, connection: &Connection, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_3()
+            .child(name_line(connection))
+            .child(line(t("minecraftTurnedOff")))
+            .child(buttons().child(disconnect_button(cx)))
+    }
+
     fn render_connection(
         &self,
         connection: &Connection,
@@ -396,10 +397,6 @@ impl MinecraftSection {
         let remedy = self.problem.as_ref().and_then(|problem| problem.remedy);
         let refused = connection.needs_reconnect || remedy == Some(Remedy::Reconnect);
         let unproven = connection.name.is_none() || remedy == Some(Remedy::TryAgain);
-        let who = match &connection.name {
-            Some(name) => t_with("minecraftConnectedAs", &[("name", name)]),
-            None => t("minecraftConnectedUnnamed"),
-        };
         let protection = if has_password {
             "minecraftHasPassword"
         } else {
@@ -459,9 +456,23 @@ impl MinecraftSection {
                     cx,
                 ))
             })
-            .when(!refused && !locked && unproven, |this| {
-                let check = button("minecraft-check", Tone::Primary, "tryAgain", cx);
-                this.child(op_button(check, Op::Check, ops::start, cx))
+            .when(!refused && !locked, |this| {
+                let (tone, label) = if unproven {
+                    (Tone::Primary, "tryAgain")
+                } else {
+                    (Tone::Control, "minecraftCheck")
+                };
+                let check = button("minecraft-check", tone, label, cx);
+                if !(has_password && asks_every_time) {
+                    return this.child(op_button(check, Op::Check, ops::start, cx));
+                }
+                // Only the password can renew the sign-in here.
+                this.child(opener(
+                    check,
+                    |op| matches!(op, Op::Unlock(_)),
+                    |_: &mut Self, window, cx| dialogs::unlock(window, cx),
+                    cx,
+                ))
             })
             .when(!refused && has_password, |this| {
                 this.children(password_buttons(cx))
@@ -480,21 +491,11 @@ impl MinecraftSection {
                 )
             })
             .child(connect_again)
-            .child(op_button(
-                button(
-                    "minecraft-disconnect",
-                    Tone::Kick,
-                    "minecraftDisconnect",
-                    cx,
-                ),
-                Op::Disconnect,
-                |_: &mut Self, op, window, cx| dialogs::disconnect(op, window, cx),
-                cx,
-            ));
+            .child(disconnect_button(cx));
 
         v_flex()
             .gap_3()
-            .child(div().font_weight(FontWeight::BOLD).child(line(who)))
+            .child(name_line(connection))
             .child(line(t(protection)))
             .when(!refused && locked, |this| {
                 this.child(line(t("minecraftLocked")))
@@ -521,10 +522,13 @@ impl Render for MinecraftSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette();
         let body = match (&self.account, &self.connecting) {
-            (Loadable::Idle | Loadable::Loading | Loadable::Ready(Account::Off), _) => {
+            (Loadable::Idle | Loadable::Loading | Loadable::Ready(Account::Off(None)), _) => {
                 return Empty.into_any_element();
             }
             (Loadable::Failed(error), _) => v_flex().child(line(error.clone())),
+            (Loadable::Ready(Account::Off(Some(connection))), _) => {
+                self.render_turned_off(connection, cx)
+            }
             (Loadable::Ready(Account::SignInAgain), _) => v_flex()
                 .gap_3()
                 .child(line(t("minecraftSignInAgainText")))

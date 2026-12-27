@@ -13,7 +13,7 @@ use crate::{
 
 #[derive(Clone)]
 pub enum Op {
-    /// Gets a session, which shows whether Minecraft accepts the account.
+    /// Finds out whether Microsoft and Minecraft still accept the account.
     Check,
     Unlock(Password),
     ChangePassword {
@@ -40,7 +40,7 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         let minecraft = host.minecraft();
         let outcome = match self {
-            Self::Check => minecraft.session().await.map(drop),
+            Self::Check => minecraft.check().await,
             Self::Unlock(password) => minecraft.unlock(password).await.map(drop),
             Self::ChangePassword { current, new } => {
                 minecraft.change_password(current, new).await.map(drop)

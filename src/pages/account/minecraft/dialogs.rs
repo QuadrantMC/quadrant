@@ -19,9 +19,10 @@ use quadrant_core::account::minecraft::{
     MinecraftError,
     secret::{Password, PasswordRefusal},
 };
+use quadrant_host::minecraft::Lock;
 
 use super::{
-    Connect, MinecraftSection,
+    MinecraftSection,
     op::{Op, Outcome},
 };
 use crate::{
@@ -220,15 +221,15 @@ pub fn connect(
                 )
         }
     };
-    // What confirming connects with, or nothing while the passwords don't do.
+    // How confirming locks the connection, if at all, or nothing while the passwords don't do.
     let chosen = move |cx: &App| {
         if !*protect.read(cx) {
-            return Some(Connect::Open);
+            return Some(None);
         }
-        Some(Connect::Locked {
+        Some(Some(Lock {
             password: password.read(cx).ok()?,
             ask_every_time: *ask_every_time.read(cx),
-        })
+        }))
     };
     let ready = {
         let chosen = chosen.clone();
@@ -236,9 +237,9 @@ pub fn connect(
     };
     let section = cx.weak_entity();
     let confirm = move |dialog, window: &mut Window, cx: &mut App| {
-        if let Some(how) = chosen(cx) {
+        if let Some(lock) = chosen(cx) {
             window.close_dialog_by_id(dialog, cx);
-            let _ = section.update(cx, |section, cx| section.connect(how, cx));
+            let _ = section.update(cx, |section, cx| section.connect(lock, cx));
         }
     };
     Ask::new(t(title), t("minecraftOpenBrowser")).open_form(body, ready, confirm, window, cx);

@@ -193,8 +193,9 @@ impl AccountPage {
     fn match_minecraft(&mut self, cx: &mut Context<Self>) {
         let id = match self.session.read(cx).account() {
             Loadable::Ready(account) => account.as_ref().map(|account| account.id.clone()),
-            Loadable::Failed(_) => None,
-            Loadable::Idle | Loadable::Loading => return,
+            // The account is most likely still the same, and a connection may
+            // be waiting for the browser.
+            Loadable::Failed(_) | Loadable::Idle | Loadable::Loading => return,
         };
         if self.minecraft.as_ref().map(|(id, _)| id) == id.as_ref() {
             return;

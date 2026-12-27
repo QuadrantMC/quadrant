@@ -5,7 +5,10 @@ use httpmock::{
 };
 use quadrant_core::account::{
     id::AccountInfo,
-    minecraft::{envelope::Envelope, secret::Secret},
+    minecraft::{
+        envelope::Envelope,
+        secret::{Password, Secret},
+    },
 };
 use quadrant_host::test_support;
 use serde_json::{Value, json};
@@ -264,8 +267,45 @@ fn serve_locked(token: &str, password: &str) {
 
 #[gpui::test]
 fn nothing_is_shown_while_the_server_has_the_feature_off(cx: &mut TestAppContext) {
-    let off = json!({ "enabled": false, "connection": connection("server", Some("Notch")) });
+    let off = json!({ "enabled": false, "connection": null });
     let (mut app, _) = App::open("off", (200, off), cx);
+    assert!(!app.shows("minecraft-section"));
+}
+
+#[gpui::test]
+fn a_connection_can_be_removed_while_the_server_has_the_feature_off(cx: &mut TestAppContext) {
+    let mut connected = connection("password", Some("Notch"));
+    connected["needs_reconnect"] = true.into();
+    let off = |connection: Value| json!({ "enabled": false, "connection": connection });
+    let (mut app, status) = App::open("off-connected", (200, off(connected)), cx);
+    let gone = serve("off-connected", DELETE, API, 200, Value::Null);
+    app.wait_shown("minecraft-disconnect");
+    for part in [
+        "minecraft-problem",
+        "minecraft-unlock",
+        "minecraft-connect-again",
+        "minecraft-change-password",
+        "minecraft-ask-every-time",
+    ] {
+        assert!(!app.shows(part), "{part} needs the server");
+    }
+    app.click("minecraft-disconnect");
+    app.now_serve(status, off(Value::Null));
+    app.click("confirm");
+    app.wait("the card to go", |app| !app.shows("minecraft-section"));
+    gone.assert();
+}
+
+#[gpui::test]
+fn an_old_sign_in_isnt_renewed_for_a_feature_that_is_off(cx: &mut TestAppContext) {
+    stand_in().mock(|when, then| {
+        when.method(GET)
+            .path("/account/minecraft/sealed")
+            .header("authorization", "Bearer old-off");
+        then.status(404)
+            .body("Minecraft accounts are not available");
+    });
+    let (mut app, _) = App::open("old-off", (403, json!("Missing scope")), cx);
     assert!(!app.shows("minecraft-section"));
 }
 
@@ -314,6 +354,83 @@ fn connecting_waits_for_the_browser_and_can_be_cancelled(cx: &mut TestAppContext
     app.wait_shown("minecraft-connect");
     assert_eq!(app.told(), None);
     assert!(!app.shows("minecraft-problem"));
+}
+
+#[gpui::test]
+fn a_moment_without_quadrant_id_doesnt_end_a_connection_under_way(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let (mut app, _) = App::open("blips", (200, on(Value::Null)), cx);
+    app.serve_microsoft("blips", notch());
+    app.wait_shown("minecraft-connect");
+    app.click("minecraft-connect");
+    app.click("confirm");
+    app.microsoft_opened();
+    app.cx.update(|_, cx| {
+        let session = Session::global(cx);
+        session.update(cx, |session, cx| session.preview_failed(cx));
+    });
+    app.cx.run_until_parked();
+    app.cx.update(|_, cx| {
+        let session = Session::global(cx);
+        session.update(cx, |session, cx| session.preview_signed_in(info(), cx));
+    });
+    app.wait_shown("minecraft-cancel");
+    app.answer("/?error=access_denied&state=blips");
+    app.wait_shown("minecraft-problem");
+}
+
+/// Connects again with a password and the switch for asking every time turned
+/// to its other side.
+fn connect_again_asking_otherwise(app: &mut App) {
+    app.click("minecraft-connect-again");
+    app.write("minecraft-new-password", "hunter22");
+    app.write("minecraft-repeat-password", "hunter22");
+    app.click("minecraft-connect-ask-every-time");
+    app.click("confirm");
+    assert!(!app.dialog_open());
+}
+
+fn asks_every_time(app: &mut App) -> bool {
+    app.cx.update(|_, cx| {
+        let host = Backend::global(cx).host();
+        host.minecraft().asks_every_time().unwrap()
+    })
+}
+
+#[gpui::test]
+fn asking_every_time_changes_only_with_the_connection(cx: &mut TestAppContext) {
+    let _ports = test_app::browser_ports();
+    let connected = connection("password", Some("Notch"));
+    let (mut app, _) = App::open("keeps-asking", (200, on(connected)), cx);
+    app.wait_shown("minecraft-connect-again");
+    let start = "/account/minecraft/connect/start";
+    let mut busy = serve("keeps-asking", POST, start, 429, Value::Null);
+    connect_again_asking_otherwise(&mut app);
+    app.wait_shown("minecraft-problem");
+    assert!(!asks_every_time(&mut app), "nothing was connected");
+    busy.delete();
+
+    app.click("minecraft-ask-every-time");
+    app.wait("the switch", asks_every_time);
+    app.serve_microsoft("keeps-asking", notch());
+    app.page.update(&mut app.cx, |page, cx| page.revalidate(cx));
+    app.wait("the switch to show it", |app| {
+        app.page.read_with(&app.cx, |page, cx| {
+            let (_, section) = page.minecraft.as_ref().unwrap();
+            matches!(
+                section.read(cx).account,
+                Loadable::Ready(Account::On {
+                    asks_every_time: true,
+                    ..
+                })
+            )
+        })
+    });
+    connect_again_asking_otherwise(&mut app);
+    app.microsoft_opened();
+    app.click("minecraft-cancel");
+    app.wait_shown("minecraft-connect-again");
+    assert!(asks_every_time(&mut app));
 }
 
 #[gpui::test]
@@ -366,7 +483,6 @@ fn connecting_has_no_password_unless_asked_for(cx: &mut TestAppContext) {
     finish.assert();
     assert_eq!(app.told(), Some(t("minecraftConnected")));
     assert!(app.shows("minecraft-add-password"));
-    assert!(!app.shows("minecraft-check"), "the name is known");
 }
 
 #[gpui::test]
@@ -410,11 +526,7 @@ fn a_short_password_is_noted_and_accepted(cx: &mut TestAppContext) {
     app.answer("/?code=code&state=locks");
     app.wait_shown("minecraft-change-password");
     sealed.assert();
-    let asks = app.cx.update(|_, cx| {
-        let host = Backend::global(cx).host();
-        host.minecraft().asks_every_time().unwrap()
-    });
-    assert!(asks);
+    assert!(asks_every_time(&mut app));
 }
 
 #[gpui::test]
@@ -566,8 +678,52 @@ fn an_account_xbox_turns_away_stays_connected_and_can_be_tried_again(cx: &mut Te
     app.now_serve(status, on(named));
     app.click("minecraft-check");
     app.wait("the check", |app| app.told() == Some(t("minecraftChecked")));
-    app.wait("the name", |app| !app.shows("minecraft-check"));
+    app.wait("the new state", |app| !app.shows("minecraft-problem"));
+}
+
+#[gpui::test]
+fn a_connected_account_can_be_checked_with_microsoft(cx: &mut TestAppContext) {
+    let connected = connection("server", Some("Notch"));
+    let (mut app, status) = App::open("revoked", (200, on(connected.clone())), cx);
+    stand_in().mock(|when, then| {
+        when.method(POST)
+            .path("/account/minecraft/token")
+            .header("authorization", "Bearer revoked");
+        then.status(409)
+            .header("X-Quadrant-Error-Code", "minecraft_reconnect_needed")
+            .body("Connect again");
+    });
+    app.wait_shown("minecraft-check");
     assert!(!app.shows("minecraft-problem"));
+    let mut ended = connected;
+    ended["needs_reconnect"] = true.into();
+    app.now_serve(status, on(ended));
+    app.click("minecraft-check");
+    app.wait_shown("minecraft-problem");
+    app.wait("the check to go", |app| !app.shows("minecraft-check"));
+}
+
+#[gpui::test]
+fn a_check_takes_the_password_that_is_asked_for_every_time(cx: &mut TestAppContext) {
+    let connected = connection("password", Some("Notch"));
+    let (mut app, _) = App::open("asks", (200, on(connected.clone())), cx);
+    serve_locked("asks", "hunter22");
+    let tokens = json!({ "access_token": "ms-asks", "expires_in": 3600, "refresh_token": "r" });
+    let renewed = serve("asks", POST, "/account/minecraft/token", 200, tokens);
+    serve("asks", PUT, "/account/minecraft/sealed", 200, connected);
+    serve_xbox("asks", notch());
+    app.wait_shown("minecraft-unlock");
+    app.click("minecraft-ask-every-time");
+    app.wait("the switch", asks_every_time);
+    app.click("minecraft-unlock");
+    app.write("minecraft-current-password", "hunter22");
+    app.click("confirm");
+    app.wait_shown("minecraft-check");
+    app.click("minecraft-check");
+    app.write("minecraft-current-password", "hunter22");
+    app.click("confirm");
+    app.wait("the dialog to close", |app| !app.dialog_open());
+    assert_eq!(renewed.calls(), 2);
 }
 
 #[gpui::test]

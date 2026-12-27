@@ -46,6 +46,13 @@ const CHANGE_ATTEMPTS: usize = 3;
 
 type Result<T, E = MinecraftError> = std::result::Result<T, E>;
 
+/// How to lock a new connection's sign-in.
+pub struct Lock {
+    pub password: Password,
+    /// What [`Minecraft::asks_every_time`] says from this connection on.
+    pub ask_every_time: bool,
+}
+
 /// Why connecting didn't work. Each program has its own words for these.
 #[derive(Debug)]
 pub enum ConnectError {
@@ -168,36 +175,36 @@ impl Minecraft {
 
     /// Connects a Minecraft account in place of any other: gives `open` the
     /// address of Microsoft's sign-in, waits for the browser's answer and has
-    /// the API store the result. With a `password` the sign-in is locked with
-    /// it first, which is also how a password is turned on, or replaced when
+    /// the API store the result. With a `lock` the sign-in is locked with its
+    /// password first, which is also how a password is turned on, or replaced when
     /// forgotten. Without one the new connection has none, whatever the last one
     /// had. `cancelled` ends the wait, but no longer the rest.
     ///
     /// An account without Minecraft is disconnected again.
     pub async fn connect(
         &self,
-        password: Option<Password>,
+        lock: Option<Lock>,
         open: impl FnOnce(&Url),
         cancelled: impl Future<Output = ()>,
         pages: AnswerPages,
     ) -> Result<Connection, ConnectError> {
         let listener = Loopback::start(Name::Localhost).await?;
-        self.connect_on(listener, password, open, cancelled, pages)
+        self.connect_on(listener, lock, open, cancelled, pages)
             .await
     }
 
     async fn connect_on(
         &self,
         listener: Loopback,
-        password: Option<Password>,
+        lock: Option<Lock>,
         open: impl FnOnce(&Url),
         cancelled: impl Future<Output = ()>,
         pages: AnswerPages,
     ) -> Result<Connection, ConnectError> {
         let sign_in = self.kept.sign_in();
         // Before the browser opens, so a failure here costs no sign-in there.
-        let lock = match password {
-            Some(password) => Some((password, self.account_id().await?)),
+        let lock = match lock {
+            Some(lock) => Some((lock, self.account_id().await?)),
             None => None,
         };
         let start = self
@@ -209,8 +216,8 @@ impl Minecraft {
         let _working = self.work.lock().await;
         let connected = match lock {
             None => self.store_open(sign_in, &code, &start.state).await,
-            Some((password, account_id)) => {
-                self.store_locked(sign_in, &code, &start.state, password, account_id)
+            Some((lock, account_id)) => {
+                self.store_locked(sign_in, &code, &start.state, lock, account_id)
                     .await
             }
         };
@@ -241,7 +248,7 @@ impl Minecraft {
         sign_in: u64,
         code: &Secret,
         state: &str,
-        password: Password,
+        lock: Lock,
         account_id: String,
     ) -> Result<Connection> {
         let tokens = self.account.redeem_minecraft_code(code, state).await?;
@@ -251,13 +258,14 @@ impl Minecraft {
         if let Err(MinecraftError::NoMinecraft) = session {
             return Err(MinecraftError::NoMinecraft);
         }
-        let (envelope, key) = seal(refresh_token, password, &account_id).await?;
+        let (envelope, key) = seal(refresh_token, lock.password, &account_id).await?;
         self.kept.require(sign_in)?;
         let connection = self
             .account
             .store_sealed_minecraft_sign_in(&envelope, None)
             .await?;
         self.kept.forget_connection(sign_in);
+        self.kept.ask_every_time(lock.ask_every_time)?;
         self.kept.keep_key(sign_in, &AccountKey { account_id, key });
         self.start(sign_in, session?, connection).await
     }
@@ -688,7 +696,10 @@ mod tests {
         };
         let connecting = minecraft.connect_on(
             listener,
-            password,
+            password.map(|password| Lock {
+                password,
+                ask_every_time: false,
+            }),
             |url| {
                 assert_eq!(url.host_str(), Some("login.microsoftonline.com"));
                 opened.send(()).unwrap();
