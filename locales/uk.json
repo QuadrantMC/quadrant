@@ -340,5 +340,17 @@
   "modpackLoaderRequired": "Виберіть завантажувач модів для модпака.",
   "modDeleted": "Мод видалено",
   "modIdentified": "Мод розпізнано",
-  "errorBoundaryTitle": "Щось пішло не так"
+  "errorBoundaryTitle": "Щось пішло не так",
+  "preferredProvider": "Бажане джерело",
+  "preferredProviderHint": "Звідки встановлювати моди, які є і на CurseForge, і на Modrinth. Якщо там немає відповідного файлу, Quadrant візьме його з іншого джерела.",
+  "files": "Файли",
+  "browseFiles": "Переглянути файли",
+  "hideFiles": "Сховати файли",
+  "allFiles": "Показати файли для всіх версій і завантажувачів",
+  "moreFiles": "Показати більше файлів",
+  "chosenFile": "Вибраний файл",
+  "useNewestFile": "Використати найновіший файл",
+  "fileMisfit": "Цей файл не призначений для {{modpack}} ({{loader}}, {{version}}), тож може там не працювати.",
+  "releaseBeta": "Бета",
+  "releaseAlpha": "Альфа"
 }

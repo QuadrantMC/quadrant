@@ -334,5 +334,17 @@
   "modpackLoaderRequired": "Pick a mod loader for the modpack.",
   "modDeleted": "Mod deleted",
   "modIdentified": "Mod identified",
-  "errorBoundaryTitle": "Something went wrong"
+  "errorBoundaryTitle": "Something went wrong",
+  "preferredProvider": "Preferred source",
+  "preferredProviderHint": "Where mods that are on both CurseForge and Modrinth are installed from. When it has no file that fits, Quadrant uses the other one.",
+  "files": "Files",
+  "browseFiles": "Browse files",
+  "hideFiles": "Hide files",
+  "allFiles": "Show files for every version and loader",
+  "moreFiles": "Show more files",
+  "chosenFile": "Chosen file",
+  "useNewestFile": "Use the newest file",
+  "fileMisfit": "This file isn't made for {{modpack}} ({{loader}}, {{version}}), so it may not work there.",
+  "releaseBeta": "Beta",
+  "releaseAlpha": "Alpha"
 }

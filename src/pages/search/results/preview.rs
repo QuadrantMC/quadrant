@@ -57,6 +57,13 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.set_open(open, cx));
     }
 
+    /// Lists the files on the install page on top.
+    pub fn show_files(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = self.install_pages.read(cx).top().cloned() {
+            page.update(cx, |page, cx| page.show_files(cx));
+        }
+    }
+
     /// Shows the first result as installing at `progress` percent, or no
     /// install with `None`. Nothing is installed.
     pub fn preview_installing(&mut self, progress: Option<i32>, cx: &mut Context<Self>) {

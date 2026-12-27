@@ -12,9 +12,11 @@ use crate::{
 
 mod curseforge;
 pub(crate) mod curseforge_fingerprint;
+mod files;
 mod modrinth;
 mod provider;
 
+pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
 pub use provider::Provider;
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
@@ -44,6 +46,8 @@ pub struct Project {
     pub url: String,
     /// Human-readable description.
     pub description: String,
+    /// User names of its authors, empty where the provider left them out.
+    pub authors: Vec<String>,
     /// License label, if known.
     pub license: String,
     /// Primary icon URL.
@@ -61,6 +65,40 @@ impl Project {
             .filter(|_| self.mod_type == ModType::Mod)
             .find(|entry| entry.is_mod(&self.id, &self.source, &self.slug))
     }
+
+    /// Whether `other` is this project on the other provider. They share no id,
+    /// so it goes by the slug, as [`InstalledMod::is_same_mod`] does, or else by
+    /// the name. Unrelated projects share names, so then an author or the
+    /// description has to be the same too.
+    pub fn is_twin_of(&self, other: &Self) -> bool {
+        let same = |key: fn(&str) -> Option<String>, one: &str, two: &str| {
+            key(one).is_some_and(|one| key(two) == Some(one))
+        };
+        let same_maker = || {
+            same(slug_key, &self.description, &other.description)
+                || self
+                    .authors
+                    .iter()
+                    .any(|one| other.authors.iter().any(|two| same(name_key, one, two)))
+        };
+        self.source != other.source
+            && self.mod_type == other.mod_type
+            && self.source.site().is_some()
+            && other.source.site().is_some()
+            && (same(slug_key, &self.slug, &other.slug)
+                || same(name_key, &self.name, &other.name) && same_maker())
+    }
+}
+
+/// What a name is compared by: its letters and digits. `None` without any.
+pub(crate) fn name_key(name: &str) -> Option<String> {
+    let letters = name.chars().filter(|it| it.is_alphanumeric());
+    Some(letters.collect::<String>().to_lowercase()).filter(|name| !name.is_empty())
+}
+
+/// What a slug is compared by, or `None` for a blank one.
+pub(crate) fn slug_key(slug: &str) -> Option<String> {
+    Some(slug.trim().to_lowercase()).filter(|slug| !slug.is_empty())
 }
 
 impl From<&InstalledMod> for Project {
@@ -81,6 +119,7 @@ impl From<&InstalledMod> for Project {
             description: entry.description.clone(),
             license: entry.license.clone(),
             mod_icon_url: entry.mod_icon_url.clone(),
+            authors: Vec::new(),
             distributable: true,
         }
     }

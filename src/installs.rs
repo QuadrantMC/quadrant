@@ -51,10 +51,19 @@ impl InstallRequest {
             file: FileChoice::Newest {
                 minecraft: target.version.clone(),
                 loader: target.mod_loader,
+                record: Some(Box::new(item.clone())),
             },
             modpack: Some(target.name.clone()),
             content_location: location.filter(|_| is_pack(item.mod_type)),
         }
+    }
+
+    /// Takes the mod from its own provider, whichever the settings prefer.
+    pub fn keeping_source(mut self) -> Self {
+        if let FileChoice::Newest { record, .. } = &mut self.file {
+            *record = None;
+        }
+        self
     }
 
     /// Whether it is of the newer file an update check found.
@@ -319,6 +328,7 @@ mod tests {
             file: FileChoice::Newest {
                 minecraft: "1.21.1".into(),
                 loader: ModLoader::Fabric,
+                record: None,
             },
             modpack: Some(modpack.into()),
             content_location: None,

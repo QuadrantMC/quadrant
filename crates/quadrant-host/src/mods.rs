@@ -7,8 +7,9 @@ use quadrant_core::{
     install::{FileChoice, ProjectRef, install},
     models::{InstalledMod, ModType},
     modpacks::edit::{delete_mod, register_mod},
-    providers::IdentifiedMod,
+    providers::{IdentifiedMod, Project, Provider},
     settings,
+    twins::{enabled_providers, find_twin},
     unknown_mods::{UnknownModFiles, identify_modpack, list_unknown_mods},
 };
 
@@ -36,6 +37,16 @@ impl QuadrantHost {
             inner.pushes.push_change(&modpack).await;
         }
         Ok(())
+    }
+
+    /// The providers that are on in the settings, the preferred one first.
+    pub fn enabled_providers(&self) -> Result<Vec<Provider>> {
+        Ok(enabled_providers(&self.config_values()?))
+    }
+
+    /// The same mod on the other provider, if that is on and has it.
+    pub async fn find_twin(&self, project: &Project) -> Result<Option<Project>> {
+        find_twin(project, &self.enabled_providers()?).await
     }
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {

@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::{
     Result,
-    error::ErrorCode,
+    error::{ErrorCode, is_not_found},
     http::{Api, List},
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
@@ -15,6 +15,10 @@ use crate::{
 use super::{
     IdentifiedMod, Project, SearchCategory, SearchQuery, SortBy, UnknownJar, check_provider_id,
 };
+
+mod listing;
+
+pub(super) use listing::files;
 
 pub(super) const API: Api = Api {
     base: "https://api.modrinth.com",
@@ -34,6 +38,8 @@ struct Record {
     slug: Option<String>,
     title: String,
     description: Option<String>,
+    /// Only of a hit.
+    author: Option<String>,
     downloads: Option<i64>,
     #[serde(alias = "date_modified")]
     updated: Option<String>,
@@ -87,6 +93,7 @@ impl Record {
                 .map(|(License::Hit(name) | License::Project { name })| name)
                 .unwrap_or_default(),
             mod_icon_url: self.icon_url.unwrap_or_default(),
+            authors: self.author.into_iter().collect(),
             distributable: true,
         }
     }
@@ -202,6 +209,20 @@ pub(super) async fn project(id: &str) -> Result<Project> {
     let id = check_provider_id(id, false)?;
     let record: Record = API.get(&format!("/v2/project/{id}"), &[]).await?;
     record.into_installable()
+}
+
+/// The project with this slug or id, unless it is of a type Quadrant can't
+/// install.
+pub(super) async fn project_by_slug(slug: &str) -> Result<Option<Project>> {
+    let record: Result<Record> = match check_provider_id(slug, false) {
+        Ok(slug) => API.get(&format!("/v2/project/{slug}"), &[]).await,
+        Err(error) => Err(error),
+    };
+    match record {
+        Ok(record) => Ok(record.into_installable().ok()),
+        Err(error) if is_not_found(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) async fn owners(id: &str) -> Result<Vec<String>> {

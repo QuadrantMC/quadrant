@@ -3,14 +3,12 @@
 //! sidebar (`filters.rs`), the results (`results.rs`) and the install pages
 //! open over both (`install_stack.rs`).
 
-mod controls;
+pub mod controls;
 mod filters;
 mod found;
 mod install_stack;
 pub mod logic;
 mod results;
-
-use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
@@ -28,7 +26,10 @@ use crate::{
     backend::Backend,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
-    pages::mod_install::{OpenInstall, OpenedFrom},
+    pages::{
+        mod_install::{OpenInstall, OpenedFrom},
+        mod_ui::{ModCard, Offer},
+    },
     snackbar::{self, SnackbarKind},
 };
 
@@ -46,8 +47,8 @@ impl SearchPage {
         let filters = cx.new(|cx| FiltersPanel::new(window, cx));
         let results = cx.new(|cx| SearchResults::new(filters.clone(), window, cx));
         let card_opened = cx.subscribe_in(&results, window, |this, _, card, window, cx| {
-            let CardOpened { item, bounds } = card;
-            this.open_details(item.clone(), OpenedFrom::Card(*bounds), window, cx);
+            let CardOpened { card, bounds } = card;
+            this.open_details(card.clone(), OpenedFrom::Card(*bounds), window, cx);
         });
         Self {
             filters,
@@ -70,6 +71,8 @@ impl SearchPage {
             self.results
                 .update(cx, |results, _| results.replay_entrance());
         }
+        self.results
+            .update(cx, |results, cx| results.revalidate(cx));
         self.filters
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
@@ -79,17 +82,24 @@ impl SearchPage {
         self.watch = None;
     }
 
-    /// Opens `item`'s install page, for the picked modpack and location.
+    /// Opens the install page of `card`'s mod, for the picked modpack and
+    /// location.
     pub fn open_details(
         &mut self,
-        item: Arc<Project>,
+        card: ModCard,
         from: OpenedFrom,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let filters = self.filters.read(cx);
         let what = OpenInstall {
-            item,
+            item: card.project,
+            twin: card.twin,
+            keeps_source: match from {
+                // A link names the site as well as the mod.
+                OpenedFrom::Link { .. } => true,
+                OpenedFrom::Card(_) => filters.keeps_source(),
+            },
             target: filters.filters().target.clone(),
             location: filters.install_location(cx),
             from,
@@ -131,7 +141,8 @@ impl SearchPage {
         match found {
             Ok(item) if item.mod_type != ModType::Unknown => {
                 log::info!("Opening the install page of {}", item.name);
-                self.open_details(item.into(), OpenedFrom::Link { file_id }, window, cx);
+                let card = ModCard::new(item, Offer::Install);
+                self.open_details(card, OpenedFrom::Link { file_id }, window, cx);
             }
             Ok(_) => snackbar::show(cx, SnackbarKind::Error, t("unsupportedDownload")),
             Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),

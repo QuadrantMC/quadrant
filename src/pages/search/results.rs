@@ -5,8 +5,6 @@ mod grid;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
 
-use std::sync::Arc;
-
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Render, ScrollHandle,
@@ -21,7 +19,7 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use quadrant_core::providers::{Project, SortBy};
+use quadrant_core::providers::{Provider, SortBy};
 
 use super::{
     controls,
@@ -41,16 +39,19 @@ use crate::{
     pages::{
         installed_content::op::Op as ContentOp,
         mod_grid::{self, RowHeights, WidthProbe},
-        mod_ui::{CardPress, CardStatus, Primary},
+        mod_ui::{CardPress, CardStatus, ModCard, Primary},
     },
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Choice},
 };
 
+/// What the providers answered, and the one the settings prefer.
+type Answers = (Vec<Answer>, Option<Provider>);
+
 /// A card asks for its mod's install page.
 pub struct CardOpened {
-    pub item: Arc<Project>,
+    pub card: ModCard,
     pub bounds: Bounds<Pixels>,
 }
 
@@ -198,7 +199,8 @@ impl SearchResults {
         self.page = 0;
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.ask(&[], cx, |this, answers, sort| {
-            let found = answers.and_then(|answers| Found::new(answers, sort));
+            let found =
+                answers.and_then(|(answers, preferred)| Found::new(answers, sort, preferred));
             this.found = Loadable::from_result(found);
             this.entrance.restart();
         });
@@ -215,7 +217,7 @@ impl SearchResults {
         self.ask(&offsets, cx, |this, answers, sort| {
             if let Loadable::Ready(found) = &mut this.found {
                 match answers {
-                    Ok(answers) => found.extend(answers, sort),
+                    Ok((answers, _)) => found.extend(answers, sort),
                     Err(_) => found.more = More::Available,
                 }
             }
@@ -226,13 +228,15 @@ impl SearchResults {
         &mut self,
         offsets: &[usize],
         cx: &mut Context<Self>,
-        answered: impl FnOnce(&mut Self, anyhow::Result<Vec<Answer>>, SortBy) + 'static,
+        answered: impl FnOnce(&mut Self, anyhow::Result<Answers>, SortBy) + 'static,
     ) {
         let filters = self.filters.read(cx);
         let requests = filters.requests(&self.submitted, offsets);
         let sort = filters.filters().sort;
-        let task =
-            Backend::global(cx).run(cx, move |_| async move { Ok(search_all(requests).await) });
+        let task = Backend::global(cx).run(cx, move |host| async move {
+            let preferred = host.enabled_providers()?.first().copied();
+            Ok((search_all(requests).await, preferred))
+        });
         self.searching = cx.spawn(async move |this, cx| {
             let answers = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -243,10 +247,28 @@ impl SearchResults {
         cx.notify();
     }
 
+    /// Shows the mods that both providers have as the settings now prefer them.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        let task = Backend::global(cx).run(cx, |host| async move { host.enabled_providers() });
+        cx.spawn(async move |this, cx| {
+            let Ok(enabled) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let sort = this.filters.read(cx).filters().sort;
+                if let Loadable::Ready(found) = &mut this.found {
+                    found.prefer(enabled.first().copied(), sort);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn press(
         &self,
         press: CardPress,
-        project: &Arc<Project>,
+        card: &ModCard,
         bounds: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -258,13 +280,16 @@ impl SearchResults {
                     .filter(|target| filters.filters().suit(target)) =>
             {
                 let location = filters.install_location(cx);
-                let request = InstallRequest::into_target(project, &target, location);
+                let mut request = InstallRequest::into_target(&card.project, &target, location);
+                if filters.keeps_source() {
+                    request = request.keeping_source();
+                }
                 InFlight::start(ModOp::Install(request), cx);
             }
             CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => {
-                if project.distributable {
-                    let item = project.clone();
-                    cx.emit(CardOpened { item, bounds });
+                if card.project.distributable {
+                    let card = card.clone();
+                    cx.emit(CardOpened { card, bounds });
                 }
             }
             CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
@@ -282,19 +307,23 @@ impl SearchResults {
         }
     }
 
-    fn card_status(&self, item: &Project, found: &Found, cx: &App) -> CardStatus {
+    /// Its install page may have installed it from either provider.
+    fn card_status(&self, card: &ModCard, found: &Found, cx: &App) -> CardStatus {
         let filters = self.filters.read(cx);
         let location = filters.install_location(cx);
         CardStatus {
-            installed: filters
-                .target_modpack(cx)
-                .is_some_and(|target| item.installed_in(&target.mods).is_some()),
-            finished: found.installed.contains(&(item.id.clone(), location)),
-            running: self.installs.read(cx).running(
-                &item.id,
-                filters.filters().target.as_deref(),
-                cx,
-            ),
+            installed: filters.target_modpack(cx).is_some_and(|target| {
+                card.records()
+                    .any(|record| record.installed_in(&target.mods).is_some())
+            }),
+            finished: card.records().any(|record| {
+                let place = (record.id.clone(), location.clone());
+                found.installed.contains(&place)
+            }),
+            running: card.records().find_map(|record| {
+                let target = filters.filters().target.as_deref();
+                self.installs.read(cx).running(&record.id, target, cx)
+            }),
         }
     }
 
@@ -611,10 +640,12 @@ fn empty_state(
 
 #[cfg(test)]
 pub mod tests {
+    use std::sync::Arc;
+
     use quadrant_core::{
         install::FileChoice,
         models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, UniversalModFile},
-        providers::Provider,
+        providers::{Project, Provider},
     };
 
     use super::*;
@@ -624,6 +655,7 @@ pub mod tests {
             SearchPage,
             installed_content::model::{Control, SectionFiles},
             mod_install::ModInstallView,
+            mod_ui::Offer,
             search::{
                 filters::tests::{edit, pick_location, wait_until_booted},
                 found::tests::found,
@@ -646,7 +678,7 @@ pub mod tests {
                 (Provider::CurseForge, curseforge),
                 (Provider::Modrinth, Ok(Vec::new())),
             ];
-            let found = Found::new(answers, SortBy::Relevance).unwrap();
+            let found = Found::new(answers, SortBy::Relevance, None).unwrap();
             page.update(&mut cx, |page, cx| show(page, found, cx));
             cx.run_until_parked();
             cx.debug_bounds("missing-sources").is_some()
@@ -866,8 +898,8 @@ pub mod tests {
         page.update(&mut cx, |page, cx| {
             page.results.update(cx, |results, cx| {
                 let download = CardPress::Primary(Primary::Download);
-                results.press(download, &sodium, Bounds::default(), cx);
-                results.press(CardPress::Open, &sodium, Bounds::default(), cx);
+                results.press(download, &card(&sodium), Bounds::default(), cx);
+                results.press(CardPress::Open, &card(&sodium), Bounds::default(), cx);
             });
             assert!(card_downloads(page, cx));
         });
@@ -946,11 +978,16 @@ pub mod tests {
         project: &Arc<Project>,
         cx: &mut gpui::VisualTestContext,
     ) {
+        let card = card(project);
         page.update(cx, |page, cx| {
             page.results.update(cx, |results, cx| {
-                results.press(press, project, Bounds::default(), cx)
+                results.press(press, &card, Bounds::default(), cx)
             });
         });
+    }
+
+    fn card(project: &Project) -> ModCard {
+        ModCard::new(project.clone(), Offer::Install)
     }
 
     fn first_card(page: &SearchPage, cx: &App) -> CardStatus {
@@ -958,7 +995,7 @@ pub mod tests {
         let Loadable::Ready(found) = &results.found else {
             unreachable!()
         };
-        results.card_status(&found.shown[0].project, found, cx)
+        results.card_status(&found.shown[0], found, cx)
     }
 
     /// Whether the card of the only result says its mod is downloading.

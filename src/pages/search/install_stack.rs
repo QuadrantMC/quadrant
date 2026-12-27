@@ -104,6 +104,8 @@ mod tests {
         let (stack, mut cx) = test_app::open(dir.path(), cx, |_, _| InstallStack::default());
         let open = |name: &str| OpenInstall {
             item: result(name, ModSource::Online, 0, "").into(),
+            twin: None,
+            keeps_source: true,
             target: None,
             location: None,
             from: OpenedFrom::Card(Bounds::default()),
@@ -139,6 +141,8 @@ mod tests {
         let left = stack.update_in(&mut cx, |stack, window, cx| {
             let open = |name: &str| OpenInstall {
                 item: result(name, ModSource::Online, 0, "").into(),
+                twin: None,
+                keeps_source: true,
                 target: None,
                 location: None,
                 from: OpenedFrom::Link { file_id: None },

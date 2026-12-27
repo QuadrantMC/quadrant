@@ -1,6 +1,12 @@
 //! The sites mods are looked up on and downloaded from.
 
-use super::{Project, SearchCategory, SearchQuery, curseforge, modrinth};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    FilePage, FileQuery, Project, SearchCategory, SearchQuery, SortBy, curseforge, modrinth,
+    slug_key,
+};
 use crate::{
     Result,
     error::ErrorCode,
@@ -9,7 +15,8 @@ use crate::{
 
 /// A site to ask. A request it refuses is an error and never an empty answer,
 /// and a project it doesn't have, or no longer, is [`ErrorCode::NotFound`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Provider {
     CurseForge,
     Modrinth,
@@ -20,6 +27,15 @@ impl From<Provider> for ModSource {
         match provider {
             Provider::CurseForge => Self::CurseForge,
             Provider::Modrinth => Self::Modrinth,
+        }
+    }
+}
+
+impl From<Provider> for Value {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::CurseForge => "curseforge".into(),
+            Provider::Modrinth => "modrinth".into(),
         }
     }
 }
@@ -97,6 +113,56 @@ impl Provider {
         match self {
             Self::CurseForge => curseforge::project(id).await,
             Self::Modrinth => modrinth::project(id).await,
+        }
+    }
+
+    /// The project of this type with this slug, if there is one.
+    pub async fn project_by_slug(self, slug: &str, mod_type: ModType) -> Result<Option<Project>> {
+        let Some(wanted) = slug_key(slug) else {
+            return Ok(None);
+        };
+        let found = match self {
+            Self::CurseForge => curseforge::project_by_slug(&wanted, mod_type).await?,
+            Self::Modrinth => modrinth::project_by_slug(&wanted).await?,
+        };
+        Ok(found.filter(|project| {
+            project.mod_type == mod_type && slug_key(&project.slug) == Some(wanted)
+        }))
+    }
+
+    /// `project`, which is on the other provider, on this one: by its slug, or
+    /// else among what a search for its name finds.
+    pub async fn twin_of(self, project: &Project) -> Result<Option<Project>> {
+        let Some(own) = project.source.site().filter(|own| *own != self) else {
+            return Ok(None);
+        };
+        let by_slug = self.project_by_slug(&project.slug, project.mod_type);
+        if let Some(twin) = by_slug.await? {
+            return Ok(Some(twin));
+        }
+        let mut project = project.clone();
+        if project.authors.is_empty() {
+            project.authors = own.owners(&project.id).await?;
+        }
+        let query = SearchQuery {
+            text: project.name.clone(),
+            mod_type: project.mod_type,
+            minecraft_version: None,
+            mod_loader: None,
+            categories: Vec::new(),
+            open_source: false,
+            sort: SortBy::Relevance,
+            offset: 0,
+        };
+        let found = self.search(query).await?;
+        Ok(found.into_iter().find(|it| project.is_twin_of(it)))
+    }
+
+    /// A page of the project's files, the newest first.
+    pub async fn files(self, id: &str, query: FileQuery) -> Result<FilePage> {
+        match self {
+            Self::CurseForge => curseforge::files(id, query).await,
+            Self::Modrinth => modrinth::files(id, query).await,
         }
     }
 

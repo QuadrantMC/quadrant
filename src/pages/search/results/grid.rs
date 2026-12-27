@@ -32,16 +32,15 @@ impl SearchResults {
     pub(super) fn render_grid(&self, found: &Found, cx: &mut Context<Self>) -> AnyElement {
         let pages = page_count(found.shown.len());
         let page = self.page.min(pages - 1);
-        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, bounds, _, cx| {
-            this.press(press, &card.project, bounds, cx)
-        });
+        let on_press: OnCardPress<Self> =
+            Rc::new(|this, press, card, bounds, _, cx| this.press(press, card, bounds, cx));
         let columns = result_columns(self.width.width());
         let shown: Vec<(&ModCard, CardStatus)> = found
             .shown
             .iter()
             .skip(page * PAGE_SIZE)
             .take(PAGE_SIZE)
-            .map(|card| (card, self.card_status(&card.project, found, cx)))
+            .map(|card| (card, self.card_status(card, found, cx)))
             .collect();
         let further = page + 1 >= pages && found.more != More::Exhausted;
         // The cards are measured again for the width the sidebar leaves them,

@@ -106,6 +106,7 @@ impl ModInstallView {
         self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
         self.fill_locations(choices.locations, &modpacks, window, cx);
         self.pickers = Loadable::Ready(());
+        self.list_files(cx);
         self.progress = self.download(cx).unwrap_or_default();
     }
 
@@ -146,7 +147,12 @@ impl ModInstallView {
 
     /// Lists the loaders of the mod's provider with `picked`, which may be one
     /// it lacks.
-    fn offer_loaders(&self, picked: ModLoader, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn offer_loaders(
+        &self,
+        picked: ModLoader,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut loaders = loader_options(self.item.source.site().as_slice());
         if !loaders.contains(&picked) {
             loaders.insert(0, picked);
@@ -264,6 +270,7 @@ impl ModInstallView {
             self.offer_loaders(modpack.mod_loader, window, cx);
         }
         remember(cx, LastUsed::Pack(&modpack));
+        self.list_files(cx);
         self.progress = self.download(cx).unwrap_or_default();
         cx.notify();
     }
@@ -417,6 +424,7 @@ pub(super) mod tests {
                 let expected = FileChoice::Newest {
                     minecraft: version.into(),
                     loader,
+                    record: None,
                 };
                 assert_eq!(request.file, expected);
             });

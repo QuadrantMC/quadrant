@@ -488,6 +488,7 @@ pub mod tests {
             description: format!("{name} does things."),
             license: String::new(),
             mod_icon_url: String::new(),
+            authors: Vec::new(),
             distributable: true,
         }
     }

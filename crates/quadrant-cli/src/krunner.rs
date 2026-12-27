@@ -24,14 +24,14 @@ use quadrant_core::{
     links::Link,
     models::ModType,
     providers::{Project, SearchQuery, SortBy},
-    search::order_results,
+    search::merge_results,
     settings,
 };
 use quadrant_host::QuadrantHost;
 use tokio::{runtime::Handle, time::timeout};
 use zbus::{interface, zvariant::Value};
 
-use crate::{Ctx, i18n::Language, mods::enabled_providers, output::Report};
+use crate::{Ctx, i18n::Language, output::Report};
 
 mod query;
 
@@ -178,7 +178,8 @@ impl Runner {
         if self.searches.load(Ordering::Relaxed) != search {
             return Vec::new();
         }
-        let providers = enabled_providers(&self.host).unwrap_or_default();
+        let providers = self.host.enabled_providers().unwrap_or_default();
+        let preferred = providers.first().copied();
         let requests = providers.into_iter().map(|provider| {
             let asked = provider.search(SearchQuery {
                 text: text.to_string(),
@@ -201,7 +202,10 @@ impl Runner {
                 Ok(Err(_)) => log::warn!("A mod search took too long"),
             }
         }
-        order_results(&lists, SortBy::Relevance)
+        merge_results(&lists, SortBy::Relevance, preferred)
+            .into_iter()
+            .map(|found| found.project)
+            .collect()
     }
 
     fn open(&self, link: &str, activation_token: Option<&str>) -> Result<()> {

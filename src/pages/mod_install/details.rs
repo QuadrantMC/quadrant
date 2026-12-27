@@ -47,6 +47,7 @@ impl ModInstallView {
     pub(super) fn load_details(&mut self, cx: &mut Context<Self>) {
         let source = self.item.source.clone();
         let id = self.item.id.clone();
+        let asked = id.clone();
         let task = Backend::global(cx).run(cx, move |_| async move {
             let provider = source.provider()?;
             Ok(futures::join!(
@@ -57,6 +58,9 @@ impl ModInstallView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.item.id != asked {
+                    return;
+                }
                 this.details = Loadable::from_result(result.map(|(owners, deps)| {
                     Details {
                         owners,
@@ -238,6 +242,8 @@ impl ModInstallView {
             CardPress::Primary(_) | CardPress::Open => {
                 cx.emit(InstallViewEvent::Open(OpenInstall {
                     item: card.project.clone(),
+                    twin: card.twin.clone(),
+                    keeps_source: false,
                     target: this.explicit_target.clone(),
                     location: this.opener_location.clone(),
                     from: OpenedFrom::Card(origin),

@@ -69,6 +69,14 @@ impl ModInstallView {
             Loadable::Failed(error) => div().child(error.clone()).into_any_element(),
             Loadable::Ready(_) => v_flex()
                 .gap_3()
+                .children(
+                    self.render_sources(cx)
+                        .map(|sources| field("source", sources.into_any_element())),
+                )
+                .children(
+                    self.render_picked_file(cx)
+                        .map(|file| field("chosenFile", file)),
+                )
                 .when(picks_targets, |this| {
                     this.child(field("chooseVersion", picker(Select::new(&self.version))))
                 })
@@ -103,6 +111,7 @@ impl ModInstallView {
             .when(!item.distributable, |this| {
                 this.child(widgets::warning_note(t("thirdPartyDownloadDisabled")))
             })
+            .children(self.misfit_note(cx).map(widgets::warning_note))
             .when_some(note, |this, note| this.child(widgets::warning_note(note)))
             .when(showing_progress, |this| {
                 this.child(
@@ -118,7 +127,7 @@ impl ModInstallView {
                     .flex_wrap()
                     .gap_2()
                     .child({
-                        let id = item.id.clone();
+                        let ids: Vec<_> = self.records().map(|it| it.id.clone()).collect();
                         let modpack = self.picked(cx).map(str::to_string);
                         let button = widgets::wide_button(
                             "install",
@@ -129,7 +138,9 @@ impl ModInstallView {
                         );
                         opener(
                             button,
-                            move |op: &ModOp| op.downloads(&id, modpack.as_deref()),
+                            move |op: &ModOp| {
+                                ids.iter().any(|id| op.downloads(id, modpack.as_deref()))
+                            },
                             |this: &mut Self, _, cx| this.install(cx),
                             cx,
                         )

@@ -1,12 +1,15 @@
 //! What a search asks of each provider, and how their answers become one
 //! list.
 
+use std::collections::HashMap;
+
 use chrono::DateTime;
 use serde::Serialize;
 
 use crate::{
     models::ModLoader,
-    providers::{Project, Provider, SearchCategory, SortBy},
+    providers::{Project, Provider, SearchCategory, SortBy, name_key, slug_key},
+    twins::prefers_twin,
 };
 
 /// A category both providers may have under different ids, so one choice
@@ -165,29 +168,114 @@ pub fn plan_providers(
         .collect()
 }
 
-/// One list of results per provider, merged in `sort` order. Relevance keeps
+/// A mod a search found, once even if both providers have it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SearchResult {
+    /// Its record at the provider it is installed from.
+    #[serde(flatten)]
+    pub project: Project,
+    /// Its record at the other provider, if that found it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub twin: Option<Project>,
+}
+
+impl SearchResult {
+    /// The downloads from every provider that found it.
+    pub fn download_count(&self) -> i64 {
+        let twin = self.twin.as_ref().map_or(0, |twin| twin.download_count);
+        self.project.download_count.saturating_add(twin)
+    }
+
+    fn date_modified(&self) -> i64 {
+        let twin = self.twin.as_ref().map(|twin| &twin.date_modified);
+        twin.map_or(0, |date| date_value(date))
+            .max(date_value(&self.project.date_modified))
+    }
+
+    /// Takes `other` in as the same mod's record at the other provider.
+    fn join(&mut self, other: Project, preferred: Option<Provider>) {
+        let twin = if prefers_twin(&self.project, &other, preferred) {
+            std::mem::replace(&mut self.project, other)
+        } else {
+            other
+        };
+        self.twin = Some(twin);
+    }
+}
+
+/// One list of results per provider, merged in `sort` order. A mod that is in
+/// two of them is one result, from the `preferred` provider. Relevance keeps
 /// each provider's own ranking by interleaving the lists.
-pub fn order_results(lists: &[Vec<Project>], sort: SortBy) -> Vec<Project> {
-    if sort == SortBy::Relevance {
-        let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
-        return (0..longest)
-            .flat_map(|rank| lists.iter().filter_map(move |list| list.get(rank)))
-            .cloned()
-            .collect();
+pub fn merge_results(
+    lists: &[Vec<Project>],
+    sort: SortBy,
+    preferred: Option<Provider>,
+) -> Vec<SearchResult> {
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let interleaved =
+        (0..longest).flat_map(|rank| lists.iter().filter_map(move |list| list.get(rank)));
+    let projects: Vec<&Project> = interleaved.collect();
+    let mut twins = vec![None; projects.len()];
+    // A shared slug says more than a shared name, so those pair up first.
+    pair_up(&projects, &mut twins, |project| slug_key(&project.slug));
+    pair_up(&projects, &mut twins, |project| name_key(&project.name));
+
+    let mut results: Vec<SearchResult> = Vec::new();
+    for (index, project) in projects.iter().enumerate() {
+        let twin = twins[index];
+        if twin.is_some_and(|twin| twin < index) {
+            continue;
+        }
+        let mut result = SearchResult {
+            project: (*project).clone(),
+            twin: None,
+        };
+        if let Some(twin) = twin {
+            result.join(projects[twin].clone(), preferred);
+        }
+        results.push(result);
     }
-    let mut flat: Vec<Project> = lists.iter().flatten().cloned().collect();
     match sort {
-        SortBy::Name => {
-            flat.sort_by_cached_key(|item| (item.name.to_lowercase(), item.name.clone()))
-        }
+        SortBy::Relevance => {}
+        SortBy::Name => results.sort_by_cached_key(|result| {
+            let name = &result.project.name;
+            (name.to_lowercase(), name.clone())
+        }),
         SortBy::Updated => {
-            flat.sort_by_key(|item| std::cmp::Reverse(date_value(&item.date_modified)))
+            results.sort_by_cached_key(|result| std::cmp::Reverse(result.date_modified()))
         }
-        SortBy::Downloads | SortBy::Relevance => {
-            flat.sort_by_key(|item| std::cmp::Reverse(item.download_count))
+        SortBy::Downloads => {
+            results.sort_by_key(|result| std::cmp::Reverse(result.download_count()))
         }
     }
-    flat
+    results
+}
+
+/// Fills in `twins`, the index of each project's twin, for those still without
+/// one that share a `key`.
+fn pair_up(
+    projects: &[&Project],
+    twins: &mut [Option<usize>],
+    key: fn(&Project) -> Option<String>,
+) {
+    let mut single: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, project) in projects.iter().enumerate() {
+        let Some(key) = key(project).filter(|_| twins[index].is_none()) else {
+            continue;
+        };
+        let others = single.entry(key).or_default();
+        match others
+            .iter()
+            .position(|it| projects[*it].is_twin_of(project))
+        {
+            Some(at) => {
+                let twin = others.remove(at);
+                twins[index] = Some(twin);
+                twins[twin] = Some(index);
+            }
+            None => others.push(index),
+        }
+    }
 }
 
 /// An RFC 3339 timestamp in milliseconds; blank or unparsable sorts oldest.
@@ -217,6 +305,7 @@ mod tests {
             description: String::new(),
             license: String::new(),
             mod_icon_url: String::new(),
+            authors: Vec::new(),
             distributable: true,
         }
     }
@@ -345,7 +434,7 @@ mod tests {
     fn relevance_interleaves_and_other_orders_sort_the_union() {
         let curseforge = vec![
             result("beta", ModSource::CurseForge, 5, "2024-01-01T00:00:00Z"),
-            result("Alpha", ModSource::CurseForge, 50, "not a date"),
+            result("Epsilon", ModSource::CurseForge, 50, "not a date"),
         ];
         let modrinth = vec![
             result("alpha", ModSource::Modrinth, 20, "2025-06-01T00:00:00.5Z"),
@@ -354,26 +443,157 @@ mod tests {
         ];
         let lists = [curseforge, modrinth];
         let names = |sort| -> Vec<String> {
-            order_results(&lists, sort)
+            merge_results(&lists, sort, None)
                 .into_iter()
-                .map(|item| item.name)
+                .map(|result| result.project.name)
                 .collect()
         };
         assert_eq!(
             names(SortBy::Relevance),
-            ["beta", "alpha", "Alpha", "Gamma", "delta"]
+            ["beta", "alpha", "Epsilon", "Gamma", "delta"]
         );
         assert_eq!(
             names(SortBy::Downloads),
-            ["Alpha", "alpha", "beta", "delta", "Gamma"]
+            ["Epsilon", "alpha", "beta", "delta", "Gamma"]
         );
         assert_eq!(
             names(SortBy::Name),
-            ["Alpha", "alpha", "beta", "delta", "Gamma"]
+            ["alpha", "beta", "delta", "Epsilon", "Gamma"]
         );
         assert_eq!(
             names(SortBy::Updated),
-            ["alpha", "beta", "Alpha", "Gamma", "delta"]
+            ["alpha", "beta", "Epsilon", "Gamma", "delta"]
         );
+    }
+
+    #[test]
+    fn a_mod_both_providers_found_is_one_result_from_the_preferred_one() {
+        let lists = [
+            vec![
+                result("Jade", ModSource::CurseForge, 30, "2026-01-01T00:00:00Z"),
+                result("Sodium", ModSource::CurseForge, 20, "2026-03-01T00:00:00Z"),
+            ],
+            vec![
+                result("SODIUM", ModSource::Modrinth, 15, "2026-02-01T00:00:00Z"),
+                result("Iris", ModSource::Modrinth, 1, "2026-02-15T00:00:00Z"),
+            ],
+        ];
+        for (preferred, name) in [
+            (Provider::Modrinth, "SODIUM"),
+            (Provider::CurseForge, "Sodium"),
+        ] {
+            let names = |sort| -> Vec<String> {
+                merge_results(&lists, sort, Some(preferred))
+                    .into_iter()
+                    .map(|result| result.project.name)
+                    .collect()
+            };
+            assert_eq!(names(SortBy::Relevance), ["Jade", name, "Iris"]);
+            // By the downloads of both and the newer of the two dates.
+            assert_eq!(names(SortBy::Downloads), [name, "Jade", "Iris"]);
+            assert_eq!(names(SortBy::Updated), [name, "Iris", "Jade"]);
+        }
+        let found = merge_results(&lists, SortBy::Downloads, Some(Provider::Modrinth));
+        assert_eq!(found[0].project.source, ModSource::Modrinth);
+        assert_eq!(found[0].twin.as_ref(), Some(&lists[0][1]));
+        assert_eq!(found[0].download_count(), 35);
+    }
+
+    #[test]
+    fn a_result_its_author_bars_gives_way_to_its_twin() {
+        let barred = Project {
+            distributable: false,
+            ..result("Jade", ModSource::CurseForge, 1, "")
+        };
+        let lists = [
+            vec![barred],
+            vec![result("Jade", ModSource::Modrinth, 1, "")],
+        ];
+        let found = merge_results(&lists, SortBy::Relevance, Some(Provider::CurseForge));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].project.source, ModSource::Modrinth);
+    }
+
+    #[test]
+    fn mods_that_only_look_alike_stay_apart() {
+        let slugged = |slug: &str, source, mod_type| Project {
+            slug: slug.into(),
+            mod_type,
+            ..result("Jade", source, 1, "")
+        };
+        let (cf, mr) = (ModSource::CurseForge, ModSource::Modrinth);
+        for (a, b) in [
+            (
+                slugged("jade", cf.clone(), ModType::Mod),
+                slugged("jade-2", mr.clone(), ModType::Mod),
+            ),
+            (
+                slugged("", cf.clone(), ModType::Mod),
+                slugged("", mr.clone(), ModType::Mod),
+            ),
+            (
+                slugged("jade", mr.clone(), ModType::Mod),
+                slugged("jade", mr.clone(), ModType::Mod),
+            ),
+            (
+                slugged("jade", cf, ModType::Mod),
+                slugged("jade", mr, ModType::ShaderPack),
+            ),
+        ] {
+            let found = merge_results(&[vec![a], vec![b]], SortBy::Relevance, None);
+            assert_eq!(found.len(), 2, "{found:?}");
+        }
+    }
+
+    /// The project called `name` by `author`, under a slug of its own.
+    fn by(name: &str, slug: &str, author: &str, source: ModSource) -> Project {
+        Project {
+            slug: slug.into(),
+            description: format!("{name}, as {source:?} tells it"),
+            authors: vec![author.into()],
+            ..result(name, source, 1, "")
+        }
+    }
+
+    fn merged_slugs(lists: &[Vec<Project>]) -> Vec<(String, Option<String>)> {
+        merge_results(lists, SortBy::Relevance, None)
+            .into_iter()
+            .map(|it| (it.project.slug, it.twin.map(|twin| twin.slug)))
+            .collect()
+    }
+
+    #[test]
+    fn a_mod_under_two_slugs_is_merged_by_its_name_and_maker() {
+        use ModSource::{CurseForge, Modrinth};
+        let iris = by("Iris Shaders", "irisshaders", "coderbot", CurseForge);
+        let same_text = Project {
+            description: iris.description.clone(),
+            ..by("Iris Shaders", "iris", "someone", Modrinth)
+        };
+        for twin in [by("Iris shaders", "iris", "Coderbot", Modrinth), same_text] {
+            let merged = merged_slugs(&[vec![iris.clone()], vec![twin]]);
+            assert_eq!(merged, [("irisshaders".into(), Some("iris".into()))]);
+        }
+
+        // Only the name is the same.
+        let chisel = by("Chisel", "chisel", "tterrag1098", CurseForge);
+        let other = by("Chisel", "psejas-chisel", "pseja", Modrinth);
+        assert_eq!(merged_slugs(&[vec![chisel], vec![other]]).len(), 2);
+    }
+
+    #[test]
+    fn a_shared_slug_goes_before_a_shared_name() {
+        use ModSource::{CurseForge, Modrinth};
+        let curseforge = vec![by("Jade", "jade", "Snownee", CurseForge)];
+        let modrinth = vec![
+            by("Jade", "jade-forge", "Snownee", Modrinth),
+            by("Jade", "jade", "Snownee", Modrinth),
+        ];
+        let merged = merged_slugs(&[curseforge, modrinth]);
+        let expected = [
+            ("jade".to_string(), Some("jade".to_string())),
+            ("jade-forge".to_string(), None),
+        ];
+        assert_eq!(merged, expected);
     }
 }

@@ -1,0 +1,81 @@
+//! A project's files, for someone who wants to pick one.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use crate::models::ModLoader;
+
+/// How finished its author calls a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseType {
+    Release,
+    Beta,
+    Alpha,
+}
+
+/// A file as its provider lists it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFile {
+    /// What [`FileChoice::Exact`](crate::install::FileChoice::Exact) installs
+    /// it by.
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub minecraft_versions: Vec<String>,
+    /// Those Quadrant knows; a resource or shader pack may name others.
+    pub loaders: Vec<ModLoader>,
+    pub release_type: ReleaseType,
+    pub published: DateTime<Utc>,
+    pub download_count: i64,
+    /// In bytes.
+    pub size: u64,
+    /// False when the author bars other apps from downloading it.
+    #[serde(rename = "downloadable")]
+    pub distributable: bool,
+}
+
+/// Which files to list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileQuery {
+    /// `None` for every version.
+    pub minecraft: Option<String>,
+    /// `None` for every loader.
+    pub loader: Option<ModLoader>,
+    /// How many files to skip.
+    pub offset: u32,
+}
+
+/// A part of a project's files, the newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilePage {
+    pub files: Vec<ProjectFile>,
+    /// The offset of the files after these, when there may be any.
+    pub next: Option<u32>,
+}
+
+/// The files asked for at a time, the most CurseForge gives.
+pub(super) const FILES_PER_PAGE: u32 = 50;
+
+impl FilePage {
+    /// The page at `offset`, on which the provider listed `listed` files.
+    pub(super) fn new(files: Vec<ProjectFile>, offset: u32, listed: usize) -> Self {
+        Self {
+            files,
+            next: (listed >= FILES_PER_PAGE as usize).then(|| offset + FILES_PER_PAGE),
+        }
+    }
+}
+
+/// The loaders among `names`, each once.
+pub(super) fn known_loaders<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<ModLoader> {
+    let mut loaders = Vec::new();
+    for name in names {
+        let loader = ModLoader::from(name.clone());
+        if loader != ModLoader::Unknown && !loaders.contains(&loader) {
+            loaders.push(loader);
+        }
+    }
+    loaders
+}

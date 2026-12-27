@@ -11,7 +11,11 @@ use crate::{
     models::{ModLoader, ModSource, ModType, UniversalModFile},
 };
 
-use super::{Project, SearchCategory, SearchQuery, SortBy, check_provider_id};
+use super::{
+    FilePage, FileQuery, Project, ProjectFile, ReleaseType, SearchCategory, SearchQuery, SortBy,
+    check_provider_id,
+    files::{FILES_PER_PAGE, known_loaders},
+};
 
 pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",
@@ -109,6 +113,7 @@ impl From<Record> for Project {
                 .collect(),
             license: "Unknown".to_string(),
             mod_icon_url: record.logo.and_then(|logo| logo.url).unwrap_or_default(),
+            authors: author_names(record.authors),
             distributable: record.allow_mod_distribution.unwrap_or(true),
         }
     }
@@ -184,13 +189,23 @@ pub(super) async fn project(id: &str) -> Result<Project> {
     Ok(lookup(id).await?.into())
 }
 
+pub(super) async fn project_by_slug(slug: &str, mod_type: ModType) -> Result<Option<Project>> {
+    let query = [
+        ("gameId", MINECRAFT_ID.to_string()),
+        ("classId", mod_type.curseforge_id().to_string()),
+        ("slug", slug.to_string()),
+    ];
+    let found: Answer<List<Record>> = API.get("/v1/mods/search", &query).await?;
+    Ok(found.data.into_iter().next().map(Project::from))
+}
+
 pub(super) async fn owners(id: &str) -> Result<Vec<String>> {
-    let authors = lookup(id).await?.authors;
-    Ok(authors
-        .into_iter()
-        .flatten()
-        .map(|author| author.name)
-        .collect())
+    Ok(author_names(lookup(id).await?.authors))
+}
+
+fn author_names(authors: Option<List<Author>>) -> Vec<String> {
+    let authors = authors.into_iter().flatten();
+    authors.map(|author| author.name).collect()
 }
 
 pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
@@ -327,6 +342,74 @@ pub(super) async fn file(id: &str, file_id: &str) -> Result<UniversalModFile> {
         .get(&format!("/v1/mods/{id}/files/{file_id}"), &[])
         .await?;
     Ok(file.data.into())
+}
+
+/// A file as the list of them has it, with what someone picks one by.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedFile {
+    #[serde(flatten)]
+    file: ModFile,
+    display_name: Option<String>,
+    release_type: Option<u8>,
+    download_count: Option<i64>,
+    /// Minecraft versions, loaders, sides and Java versions, all in one list.
+    game_versions: Option<List<String>>,
+}
+
+impl From<ListedFile> for ProjectFile {
+    fn from(listed: ListedFile) -> Self {
+        let tags = listed.game_versions.map(|tags| tags.0).unwrap_or_default();
+        let file = listed.file;
+        Self {
+            id: file.id.to_string(),
+            name: listed
+                .display_name
+                .unwrap_or_else(|| file.file_name.clone()),
+            distributable: file.url().is_some(),
+            loaders: known_loaders(&tags),
+            minecraft_versions: tags
+                .into_iter()
+                .filter(|tag| tag.starts_with(|first: char| first.is_ascii_digit()))
+                .collect(),
+            release_type: match listed.release_type {
+                Some(2) => ReleaseType::Beta,
+                Some(3) => ReleaseType::Alpha,
+                _ => ReleaseType::Release,
+            },
+            published: file.file_date,
+            download_count: listed.download_count.unwrap_or_default(),
+            size: file.file_length,
+            file_name: file.file_name,
+        }
+    }
+}
+
+pub(super) async fn files(id: &str, query: FileQuery) -> Result<FilePage> {
+    let mut params = vec![
+        ("index", query.offset.to_string()),
+        ("pageSize", FILES_PER_PAGE.to_string()),
+    ];
+    if let Some(version) = query.minecraft {
+        params.push(("gameVersion", version));
+    }
+    if let Some(loader) = query.loader.filter(|it| *it != ModLoader::Unknown) {
+        let Some(loader) = loader.curseforge_id() else {
+            return Ok(FilePage::new(Vec::new(), query.offset, 0));
+        };
+        params.push(("modLoaderType", loader.to_string()));
+    }
+    let path = format!("/v1/mods/{}/files", check_provider_id(id, true)?);
+    let found: Answer<List<ListedFile>> = API.get(&path, &params).await?;
+    let listed = found.data.0.len();
+    let mut files: Vec<ProjectFile> = found
+        .data
+        .into_iter()
+        .filter(|listed| listed.file.is_available)
+        .map(ProjectFile::from)
+        .collect();
+    files.sort_by_key(|file| std::cmp::Reverse(file.published));
+    Ok(FilePage::new(files, query.offset, listed))
 }
 
 /// Those of the projects that CurseForge knows, in one request.
@@ -775,5 +858,50 @@ mod tests {
         assert_eq!(categories[0].name, "Map and Information");
         assert_eq!(categories[0].header, "categories");
         assert_eq!(categories[0].source, ModSource::CurseForge);
+    }
+
+    #[tokio::test]
+    async fn a_full_page_of_files_says_where_the_next_one_starts() {
+        let server = ProviderServer::start().await;
+        let file = |id: u32| {
+            json!({
+                "id": id, "modId": 42, "isAvailable": id != 3, "displayName": "JEI",
+                "fileName": "jei.jar", "releaseType": 3, "hashes": [], "fileLength": 7,
+                "fileDate": "2026-01-01T00:00:00Z", "downloadCount": 5, "downloadUrl": null,
+                "gameVersions": ["Client", "NeoForge", "1.21.1", "Java 21"],
+            })
+        };
+        let answer = |count: u32| json!({ "data": (0..count).map(file).collect::<Vec<_>>() });
+        for (offset, count) in [(0, 50), (50, 2)] {
+            server.mock(|when, then| {
+                when.path("/v1/mods/42/files")
+                    .query_param("index", offset.to_string())
+                    .query_param("modLoaderType", "6");
+                then.status(200).json_body(answer(count));
+            });
+        }
+        let list = |offset| {
+            let query = FileQuery {
+                loader: Some(ModLoader::NeoForge),
+                offset,
+                ..FileQuery::default()
+            };
+            files("42", query)
+        };
+        let first = list(0).await.unwrap();
+        // One of them was withdrawn.
+        assert_eq!((first.files.len(), first.next), (49, Some(50)));
+        let file = &first.files[0];
+        assert_eq!(file.minecraft_versions, ["1.21.1"]);
+        assert_eq!(file.loaders, [ModLoader::NeoForge]);
+        assert_eq!(file.release_type, ReleaseType::Alpha);
+        assert!(!file.distributable, "its author bars other apps from it");
+        assert_eq!(list(50).await.unwrap().next, None);
+
+        let babric = FileQuery {
+            loader: Some(ModLoader::Babric),
+            ..FileQuery::default()
+        };
+        assert!(files("42", babric).await.unwrap().files.is_empty());
     }
 }

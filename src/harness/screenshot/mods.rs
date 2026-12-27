@@ -40,7 +40,7 @@ pub async fn search_resource_packs(stage: &Stage) -> Result<()> {
 pub fn open_first_result(stage: &Stage) -> Result<()> {
     stage.search(|page, window, cx| {
         let first = page.answer(cx).and_then(|results| results.first());
-        let first = first.context("the search found nothing")?.project.clone();
+        let first = first.context("the search found nothing")?.clone();
         page.open_details(first, OpenedFrom::Link { file_id: None }, window, cx);
         Ok(())
     })?
@@ -99,6 +99,9 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     open_first_result(stage)?;
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, "mods/mod-install.png").await?;
+    stage.search(|page, _, cx| page.show_files(cx))?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.take(stage, "mods/mod-install-files.png").await?;
 
     register_old_mod(stage).await?;
     stage.show(Route::CurrentModpack)?;

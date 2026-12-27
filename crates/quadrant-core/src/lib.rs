@@ -38,6 +38,7 @@
 //!
 //! What a user does with them:
 //!
+//! - [`twins`]: a mod that both providers have, and which one the user prefers
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
@@ -136,6 +137,7 @@ pub mod settings;
 pub mod telemetry;
 #[cfg(test)]
 mod test_support;
+pub mod twins;
 pub mod unknown_mods;
 
 pub use anyhow::{Error, Result};

@@ -3,8 +3,10 @@
 
 mod choices;
 mod details;
+mod files;
 mod form;
 mod last_used;
+mod source;
 mod transition;
 
 use std::sync::Arc;
@@ -29,6 +31,7 @@ pub use self::last_used::{LastUsed, remember};
 use self::{
     choices::Choices,
     details::Details,
+    files::Files,
     transition::{Frame, Transition},
 };
 use crate::{
@@ -52,6 +55,12 @@ use crate::{
 #[derive(Clone)]
 pub struct OpenInstall {
     pub item: Arc<Project>,
+    /// The same mod on the other provider, where the opener knows it. The page
+    /// looks for it otherwise.
+    pub twin: Option<Arc<Project>>,
+    /// Whether the mod is wanted from `item`'s provider, whichever the settings
+    /// prefer.
+    pub keeps_source: bool,
     /// The modpack to install into, unless another one is picked there.
     pub target: Option<String>,
     /// The content location the opener picked for a pack.
@@ -79,7 +88,14 @@ type PickVersion = SelectState<SearchableVec<Choice<String>>>;
 type PickLoader = SelectState<SearchableVec<Choice<ModLoader>>>;
 
 pub struct ModInstallView {
+    /// The mod at the provider it is installed from.
     item: Arc<Project>,
+    /// The mod at the other provider, once it is known to be there.
+    twin: Option<Arc<Project>>,
+    /// Whether it may only come from `item`'s provider, which the user or the
+    /// opener picked.
+    keeps_source: bool,
+    files: Files,
     explicit_target: Option<String>,
     /// The file a link named, which the page then installs.
     file_id: Option<String>,
@@ -132,23 +148,27 @@ impl ModInstallView {
                 cx.notify();
             }),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
-                if ended.op.downloads(&this.item.id, this.picked(cx)) && ended.result.is_ok() {
+                let picked = this.picked(cx);
+                let is_this = this.records().any(|it| ended.op.downloads(&it.id, picked));
+                if is_this && ended.result.is_ok() {
                     this.progress = Progress::FULL;
                 }
             }),
-            cx.subscribe(&version, |_, _, event: &SelectEvent<_>, cx| {
+            cx.subscribe(&version, |this, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(version)) = event else {
                     return;
                 };
                 let version: &String = version;
                 remember(cx, LastUsed::Version(Some(version)));
+                this.list_files(cx);
                 cx.notify();
             }),
-            cx.subscribe(&loader, |_, _, event: &SelectEvent<_>, cx| {
+            cx.subscribe(&loader, |this, _, event: &SelectEvent<_>, cx| {
                 let SelectEvent::Confirm(Some(loader)) = event else {
                     return;
                 };
                 remember(cx, LastUsed::Loader(Some(*loader)));
+                this.list_files(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&modpack, window, Self::modpack_picked),
@@ -163,6 +183,9 @@ impl ModInstallView {
         ];
         let mut view = Self {
             item: what.item,
+            twin: what.twin,
+            keeps_source: what.keeps_source,
+            files: Files::new(),
             explicit_target: what.target,
             file_id: match what.from {
                 OpenedFrom::Link { file_id } => file_id,
@@ -189,6 +212,7 @@ impl ModInstallView {
         view.follow_install(cx);
         view.load_choices(window, cx);
         view.load_details(cx);
+        view.load_twin(window, cx);
         view
     }
 
@@ -237,7 +261,9 @@ impl ModInstallView {
     /// is, from here or elsewhere.
     fn download(&self, cx: &App) -> Option<Progress> {
         let installs = self.installs.read(cx);
-        installs.download(&self.item.id, self.picked(cx), cx)
+        // It may have been started where the mod was from the other provider.
+        self.records()
+            .find_map(|it| installs.download(&it.id, self.picked(cx), cx))
     }
 
     pub fn installing(&self, cx: &App) -> bool {
@@ -260,7 +286,8 @@ impl ModInstallView {
         if !self.item.distributable || !matches!(self.pickers, Loadable::Ready(())) {
             return None;
         }
-        let file = match &self.file_id {
+        let picked = self.files.picked().map(|file| &file.id);
+        let file = match picked.or(self.file_id.as_ref()) {
             Some(file_id) => FileChoice::Exact(file_id.clone()),
             None => FileChoice::Newest {
                 minecraft: self
@@ -275,6 +302,7 @@ impl ModInstallView {
                     .selected_value()
                     .copied()
                     .unwrap_or(ModLoader::Unknown),
+                record: (!self.keeps_source).then(|| Box::new((*self.item).clone())),
             },
         };
         let modpack = self.picked(cx).map(str::to_string);
@@ -385,10 +413,16 @@ impl Render for ModInstallView {
                         }
                     })
                     .child(
-                        v_flex().flex_1().min_w_0().gap_3().child(details).children(
-                            self.render_deps(window_width, cx)
-                                .map(|deps| rest(div().child(deps))),
-                        ),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_3()
+                            .child(details)
+                            .children(self.render_files(cx).map(|files| rest(div().child(files))))
+                            .children(
+                                self.render_deps(window_width, cx)
+                                    .map(|deps| rest(div().child(deps))),
+                            ),
                     )
                     .child(rest(
                         div()
@@ -410,6 +444,8 @@ pub mod tests {
     pub fn opened(item: Project) -> OpenInstall {
         OpenInstall {
             item: item.into(),
+            twin: None,
+            keeps_source: true,
             target: None,
             location: None,
             from: OpenedFrom::Link { file_id: None },

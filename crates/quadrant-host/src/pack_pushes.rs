@@ -283,6 +283,7 @@ mod tests {
                 FileChoice::Newest {
                     minecraft: "1.21.1".to_string(),
                     loader: ModLoader::Fabric,
+                    record: None,
                 },
                 ModType::Mod,
                 Some(PACK),

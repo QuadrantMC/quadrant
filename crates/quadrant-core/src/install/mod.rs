@@ -11,12 +11,16 @@ use crate::{
     modpacks::enrich::enrich_installed_mod,
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
-    providers::Provider,
+    providers::{Project, Provider},
     settings::{self, Setting},
+    twins::enabled_providers,
 };
 use std::path::Path;
 
 pub mod modpack;
+mod newest;
+
+use newest::Wanted;
 
 /// A project on the provider that has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +38,10 @@ pub enum FileChoice {
     Newest {
         minecraft: String,
         loader: ModLoader,
+        /// The project's record, when its file may come from the same mod on
+        /// the other provider: the one the settings prefer, or else the one
+        /// that has a file. `None` takes only the project's own.
+        record: Option<Box<Project>>,
     },
     /// The one with this id, which Modrinth calls a version.
     Exact(String),
@@ -65,7 +73,8 @@ impl InstallTarget {
 
 /// Downloads one of a project's files, if there is somewhere to put it, and
 /// puts it there. It is downloaded once, however many folders it goes to, and
-/// [`HostEvent::ModProgress`] tells how far it is. A file the user asked for
+/// [`HostEvent::ModProgress`] tells how far it is, under the id of `project`
+/// even if the file comes from the other provider. A file the user asked for
 /// counts as usage once it is installed, and an update doesn't.
 pub async fn install(
     project: &ProjectRef,
@@ -74,8 +83,7 @@ pub async fn install(
     settings: &impl SettingsStore,
     events: &impl EventSink,
 ) -> Result<()> {
-    let ProjectRef { provider, id } = project;
-    log::info!("Installing {file:?} of {id} from {provider:?} into {target:?}");
+    log::info!("Installing {project:?} into {target:?}");
     match &target {
         InstallTarget::Pack(pack) => {
             pack.manifest_or_empty()?;
@@ -87,29 +95,46 @@ pub async fn install(
     }
 
     let is_update = matches!(file, FileChoice::Resolved(_));
-    let file = match file {
-        FileChoice::Newest { minecraft, loader } => {
-            let mod_type = match target {
-                InstallTarget::Pack(_) => ModType::Mod,
-                InstallTarget::GameDirs { kind, .. } => kind.mod_type(),
+    let (ProjectRef { provider, id }, file) = match file {
+        FileChoice::Newest {
+            minecraft,
+            loader,
+            record,
+        } => {
+            let wanted = Wanted {
+                minecraft,
+                loader,
+                mod_type: match target {
+                    InstallTarget::Pack(_) => ModType::Mod,
+                    InstallTarget::GameDirs { kind, .. } => kind.mod_type(),
+                },
             };
-            let newest = provider.latest_file(id, minecraft, loader, mod_type);
-            newest.await?.ok_or(ErrorCode::NoVersion)?
+            match record {
+                Some(record) => {
+                    let enabled = enabled_providers(&settings.entries()?);
+                    wanted.of_either(project, &record, &enabled).await?
+                }
+                None => (project.clone(), wanted.of(project).await?),
+            }
         }
-        FileChoice::Exact(file_id) => provider.file(id, &file_id).await?,
-        FileChoice::Resolved(file) => file,
+        FileChoice::Exact(file_id) => {
+            let file = project.provider.file(&project.id, &file_id).await?;
+            (project.clone(), file)
+        }
+        FileChoice::Resolved(file) => (project.clone(), file),
     };
     if file.is_barred() {
         return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
     }
-    let source = ModSource::from(*provider);
+    log::info!("Its file is {} of {id} at {provider:?}", file.file_name);
+    let source = ModSource::from(provider);
     let file_name = safe_download_file_name(&file.download_url, &source)?;
     let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
 
     let modpack = target.modpack().map(str::to_string);
     let report = |stage, progress| {
         events.publish(HostEvent::ModProgress(ModProgress {
-            mod_id: id.clone(),
+            mod_id: project.id.clone(),
             modpack: modpack.clone(),
             stage,
             progress,
@@ -139,7 +164,7 @@ pub async fn install(
     report(ModStage::Install, Progress::DONE);
 
     if !is_update {
-        count_installed(settings, &[*provider]);
+        count_installed(settings, &[provider]);
     }
     Ok(())
 }
@@ -549,6 +574,7 @@ mod tests {
         FileChoice::Newest {
             minecraft: "1.20.1".to_string(),
             loader: ModLoader::Fabric,
+            record: None,
         }
     }
 
@@ -779,6 +805,138 @@ mod tests {
             assert_eq!(error.to_string(), expected);
         }
         any.assert_calls(0);
+    }
+
+    #[cfg(feature = "curseforge")]
+    fn sodium_record() -> Box<Project> {
+        let sodium = InstalledMod {
+            slug: "sodium".to_string(),
+            ..InstalledMod::minimal("AANobbMI".to_string(), ModSource::Modrinth, String::new())
+        };
+        Box::new(Project::from(&sodium))
+    }
+
+    /// Sodium on both providers, with a file at those that `have` one.
+    #[cfg(feature = "curseforge")]
+    async fn sodium_on(have: &[Provider]) -> ProviderServer {
+        let server = ProviderServer::start().await;
+        let versions = match have.contains(&Provider::Modrinth) {
+            true => json!([sodium_version(&server, "modrinth.jar", b"modrinth")]),
+            false => json!([]),
+        };
+        let url = match have.contains(&Provider::CurseForge) {
+            true => json!(server.url("/curseforge.jar")),
+            false => Value::Null,
+        };
+        let answers = [
+            ("/v2/project/AANobbMI/version", versions),
+            (
+                "/v2/project/(sodium|AANobbMI)",
+                json!({
+                    "id": "AANobbMI", "slug": "sodium", "title": "Sodium", "project_type": "mod"
+                }),
+            ),
+            (
+                "/v1/mods/394468/files",
+                json!({ "data": [{
+                    "id": 1, "modId": 394468, "isAvailable": true,
+                    "fileName": "curseforge.jar",
+                    "hashes": [{ "value": file_hash(b"curseforge"), "algo": 1 }],
+                    "fileDate": "2026-01-01T00:00:00Z", "fileLength": 10, "downloadUrl": url,
+                }]}),
+            ),
+            (
+                "/v1/mods/394468",
+                json!({ "data": {
+                    "id": 394468, "slug": "sodium", "name": "Sodium", "classId": 6
+                }}),
+            ),
+            (
+                "/v1/mods/search",
+                json!({ "data": [{
+                    "id": 394468, "slug": "sodium", "name": "Sodium", "classId": 6
+                }]}),
+            ),
+        ];
+        for (path, answer) in answers {
+            server.mock(|when, then| {
+                when.path_matches(format!("^{path}$"));
+                then.status(200).json_body(answer);
+            });
+        }
+        for name in ["modrinth", "curseforge"] {
+            server.mock(|when, then| {
+                when.path(format!("/{name}.jar"));
+                then.status(200).body(name);
+            });
+        }
+        server
+    }
+
+    #[cfg(feature = "curseforge")]
+    #[tokio::test]
+    async fn the_newest_file_comes_from_the_preferred_provider_that_has_one() {
+        use Provider::{CurseForge, Modrinth};
+        let _guard = set_cache_dir();
+        let on = |preferred: &str| json!({ "preferredProvider": preferred });
+        let from_modrinth = json!({ "preferredProvider": "curseforge", "curseforge": false });
+        for (settings, have, either, expected) in [
+            (on("modrinth"), &[CurseForge, Modrinth][..], true, Modrinth),
+            (on("curseforge"), &[CurseForge, Modrinth], true, CurseForge),
+            // Only one has a file for this version and loader.
+            (on("modrinth"), &[CurseForge], true, CurseForge),
+            (on("curseforge"), &[Modrinth], true, Modrinth),
+            (from_modrinth, &[CurseForge, Modrinth], true, Modrinth),
+            // The user picked Modrinth for this install.
+            (on("curseforge"), &[CurseForge, Modrinth], false, Modrinth),
+        ] {
+            let _server = sodium_on(have).await;
+            let dir = tempfile::tempdir().unwrap();
+            let events = CollectingEvents::default();
+            let newest = FileChoice::Newest {
+                minecraft: "1.20.1".to_string(),
+                loader: ModLoader::Fabric,
+                record: either.then(sodium_record),
+            };
+            let sodium = mod_on_modrinth("AANobbMI");
+            let settings = MemorySettings::with(settings);
+            let target = into_alpha(dir.path());
+            install(&sodium, newest, target, &settings, &events)
+                .await
+                .unwrap();
+            let mods = manifest(dir.path(), "alpha").mods;
+            assert_eq!(mods.len(), 1);
+            assert_eq!(mods[0].source, expected.into(), "{have:?}");
+            assert_eq!(settings.get(usage_setting(expected)).unwrap(), 1);
+            for event in events.all() {
+                let HostEvent::ModProgress(progress) = event else {
+                    continue;
+                };
+                assert_eq!(progress.mod_id, "AANobbMI", "what the card goes by");
+            }
+        }
+    }
+
+    #[cfg(feature = "curseforge")]
+    #[tokio::test]
+    async fn a_mod_no_provider_has_a_file_of_is_not_installed() {
+        let _server = sodium_on(&[]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let newest = FileChoice::Newest {
+            minecraft: "1.20.1".to_string(),
+            loader: ModLoader::Fabric,
+            record: Some(sodium_record()),
+        };
+        let error = install(
+            &mod_on_modrinth("AANobbMI"),
+            newest,
+            into_alpha(dir.path()),
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "noVersion");
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@ use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
     models::{InstalledMod, LocalModpack, ModSource, ModType, UniversalModFile},
     providers::Project,
+    search::SearchResult,
 };
 
 use crate::{
@@ -46,6 +47,8 @@ pub fn waiting(content: AnyElement) -> AnyElement {
 #[derive(Clone, Debug)]
 pub struct ModCard {
     pub project: Arc<Project>,
+    /// The same mod on the other provider, if a search found it there too.
+    pub twin: Option<Arc<Project>>,
     pub offer: Offer,
 }
 
@@ -53,8 +56,27 @@ impl ModCard {
     pub fn new(project: Project, offer: Offer) -> Self {
         Self {
             project: Arc::new(project),
+            twin: None,
             offer,
         }
+    }
+
+    /// What a search found, to install.
+    pub fn found(result: SearchResult) -> Self {
+        Self {
+            twin: result.twin.map(Arc::new),
+            ..Self::new(result.project, Offer::Install)
+        }
+    }
+
+    /// The mod's records, one for each provider it is known from.
+    pub fn records(&self) -> impl Iterator<Item = &Arc<Project>> {
+        std::iter::once(&self.project).chain(&self.twin)
+    }
+
+    /// The downloads from all of them.
+    fn download_count(&self) -> i64 {
+        self.records().map(|record| record.download_count).sum()
     }
 
     /// A mod as its manifest entry records it, which the card shows until its
@@ -104,7 +126,7 @@ pub struct CardActions {
 /// `installed` says the target modpack has the mod; `finished` that it was
 /// installed since the card appeared, which retires its download button.
 pub fn card_actions(card: &ModCard, installed: bool, finished: bool) -> CardActions {
-    let ModCard { project, offer } = card;
+    let ModCard { project, offer, .. } = card;
     let can_download =
         project.distributable && !matches!(project.mod_type, ModType::Modpack | ModType::DataPack);
     let primary = match offer {
@@ -186,8 +208,10 @@ pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     let item = &card.project;
     let mut hasher = DefaultHasher::new();
     item.id.hash(&mut hasher);
-    item.download_count.hash(&mut hasher);
-    source_label(&item.source).hash(&mut hasher);
+    card.download_count().hash(&mut hasher);
+    for record in card.records() {
+        source_label(&record.source).hash(&mut hasher);
+    }
     card_actions(card, status.installed, status.finished).hash(&mut hasher);
     (status.installed, status.running).hash(&mut hasher);
     hasher.finish()
@@ -273,7 +297,12 @@ pub fn mod_card<P: 'static>(
         );
     }
 
-    let source = source_label(&item.source);
+    let sources: Vec<_> = card
+        .records()
+        .map(|record| (source_label(&record.source), record.source.clone()))
+        .filter(|(label, _)| !label.is_empty())
+        .collect();
+    let downloads = card.download_count();
     let open = press(CardPress::Open);
     let key = slot.as_ref().map(|_| card_key(card, status));
     let sized = |part: u64, element| match (&slot, key) {
@@ -336,16 +365,16 @@ pub fn mod_card<P: 'static>(
                                 // No provider counts an uploaded file's downloads.
                                 .when(item.source != ModSource::Quadrant, |this| {
                                     this.child(Icon::new(MdIcon::Download).size(rems(0.8125)))
-                                        .child(compact_count(item.download_count))
+                                        .child(compact_count(downloads))
                                 })
-                                .when(!source.is_empty(), |this| {
-                                    let pill = source_pill(source, &item.source);
-                                    if item.source == ModSource::Quadrant {
-                                        this.child(pill)
+                                .children(sources.into_iter().map(|(label, source)| {
+                                    let pill = source_pill(label, &source);
+                                    if source == ModSource::Quadrant {
+                                        pill.into_any_element()
                                     } else {
-                                        this.child(dotted(pill))
+                                        dotted(pill).into_any_element()
                                     }
-                                })
+                                }))
                                 .when(status.installed, |this| {
                                     this.child(dotted(widgets::badge(
                                         t("installed"),
@@ -506,9 +535,27 @@ pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use quadrant_core::providers::{ProjectFile, ReleaseType};
+
     use super::*;
     use crate::pages::search::logic::tests::result;
+
+    /// A listed file that can be installed.
+    pub fn file(id: &str) -> ProjectFile {
+        ProjectFile {
+            id: id.into(),
+            name: format!("File {id}"),
+            file_name: format!("{id}.jar"),
+            minecraft_versions: Vec::new(),
+            loaders: Vec::new(),
+            release_type: ReleaseType::Release,
+            published: Default::default(),
+            download_count: 0,
+            size: 0,
+            distributable: true,
+        }
+    }
 
     #[test]
     fn every_project_type_has_its_own_label() {

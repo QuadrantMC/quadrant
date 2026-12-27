@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use quadrant_core::{
     providers::{Project, Provider, SearchQuery, SortBy},
-    search::order_results,
+    search::merge_results,
 };
 
-use crate::pages::mod_ui::{ModCard, Offer};
+use crate::pages::mod_ui::ModCard;
 
 /// Whether "search further" can fetch more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +27,8 @@ pub struct Found {
     /// The providers that failed when they were last asked. Searching further
     /// asks them for the same results again.
     pub missing: Vec<Provider>,
+    /// The provider a mod on both is shown and installed from.
+    preferred: Option<Provider>,
     /// `lists` merged in the sort order.
     pub shown: Vec<ModCard>,
     pub more: More,
@@ -39,7 +41,11 @@ pub struct Found {
 impl Found {
     /// A search's first answers, or the first error when every provider
     /// failed.
-    pub fn new(mut answers: Vec<Answer>, sort: SortBy) -> anyhow::Result<Self> {
+    pub fn new(
+        mut answers: Vec<Answer>,
+        sort: SortBy,
+        preferred: Option<Provider>,
+    ) -> anyhow::Result<Self> {
         if answers.iter().all(|(_, answer)| answer.is_err()) {
             answers
                 .drain(..)
@@ -48,6 +54,7 @@ impl Found {
         let mut results = Self {
             lists: vec![Vec::new(); answers.len()],
             missing: Vec::new(),
+            preferred,
             shown: Vec::new(),
             more: More::Available,
             installed: HashSet::new(),
@@ -89,10 +96,18 @@ impl Found {
     }
 
     fn order(&mut self, sort: SortBy) {
-        self.shown = order_results(&self.lists, sort)
+        self.shown = merge_results(&self.lists, sort, self.preferred)
             .into_iter()
-            .map(|project| ModCard::new(project, Offer::Install))
+            .map(ModCard::found)
             .collect();
+    }
+
+    /// Follows a change of the preferred provider.
+    pub fn prefer(&mut self, preferred: Option<Provider>, sort: SortBy) {
+        if self.preferred != preferred {
+            self.preferred = preferred;
+            self.order(sort);
+        }
     }
 }
 
@@ -120,7 +135,7 @@ pub mod tests {
             .into_iter()
             .map(|list| (Provider::Modrinth, Ok(list)))
             .collect();
-        Found::new(answers, SortBy::Downloads).unwrap()
+        Found::new(answers, SortBy::Downloads, None).unwrap()
     }
 
     #[test]
@@ -130,12 +145,19 @@ pub mod tests {
         let mods = |name: &str| Ok(vec![result(name, ModSource::Modrinth, 1, "")]);
         let (curseforge, modrinth) = (Provider::CurseForge, Provider::Modrinth);
         let sort = SortBy::Relevance;
-        let all_failed = Found::new(vec![(curseforge, refused), (modrinth, failed())], sort);
+        let all_failed = Found::new(
+            vec![(curseforge, refused), (modrinth, failed())],
+            sort,
+            None,
+        );
         assert_eq!(all_failed.err().unwrap().to_string(), "refused");
-        assert!(Found::new(Vec::new(), sort).is_ok(), "nobody was asked");
+        assert!(
+            Found::new(Vec::new(), sort, None).is_ok(),
+            "nobody was asked"
+        );
 
         let answers = vec![(curseforge, failed()), (modrinth, mods("Sodium"))];
-        let mut results = Found::new(answers, sort).unwrap();
+        let mut results = Found::new(answers, sort, None).unwrap();
         assert_eq!(
             (results.found(), &results.missing[..]),
             (1, &[curseforge][..])
@@ -191,6 +213,27 @@ pub mod tests {
         assert_eq!(names(&results), ["Iris", "Lithium", "Sodium"]);
     }
 
+    #[test]
+    fn a_mod_on_both_providers_is_one_card_that_follows_the_preference() {
+        let lists = [ModSource::CurseForge, ModSource::Modrinth]
+            .map(|source| Ok(vec![result("Sodium", source, 1, "")]));
+        let answers = Provider::available().iter().copied().zip(lists).collect();
+        let mut found = Found::new(answers, SortBy::Relevance, Some(Provider::Modrinth)).unwrap();
+        for preferred in [Provider::Modrinth, Provider::CurseForge] {
+            found.prefer(Some(preferred), SortBy::Relevance);
+            let [card] = &found.shown[..] else {
+                panic!("{:?}", found.shown);
+            };
+            assert_eq!(card.project.source, preferred.into());
+            assert!(card.twin.is_some());
+        }
+        assert_eq!(
+            found.ask_further(),
+            Some(vec![1, 1]),
+            "each has its own page"
+        );
+    }
+
     /// Searches the real Modrinth API the way the page does.
     #[test]
     #[ignore = "needs the network"]
@@ -202,7 +245,7 @@ pub mod tests {
         };
         let requests = filters.requests("complementary", &[], &[]);
         let answers = runtime.block_on(search_all(requests));
-        let results = Found::new(answers, SortBy::Relevance).unwrap();
+        let results = Found::new(answers, SortBy::Relevance, None).unwrap();
         let names: Vec<_> = results
             .shown
             .iter()

@@ -334,5 +334,17 @@
   "modpackLoaderRequired": "Modpack için bir mod yükleyici seçin.",
   "modDeleted": "Mod silindi",
   "modIdentified": "Mod tanımlandı",
-  "errorBoundaryTitle": "Bir şeyler ters gitti"
+  "errorBoundaryTitle": "Bir şeyler ters gitti",
+  "preferredProvider": "Tercih edilen kaynak",
+  "preferredProviderHint": "Hem CurseForge'da hem Modrinth'te bulunan modların yükleneceği yer. Orada uygun dosya yoksa Quadrant diğerini kullanır.",
+  "files": "Dosyalar",
+  "browseFiles": "Dosyalara göz at",
+  "hideFiles": "Dosyaları gizle",
+  "allFiles": "Tüm sürüm ve yükleyicilerin dosyalarını göster",
+  "moreFiles": "Daha fazla dosya göster",
+  "chosenFile": "Seçilen dosya",
+  "useNewestFile": "En yeni dosyayı kullan",
+  "fileMisfit": "Bu dosya {{modpack}} ({{loader}}, {{version}}) için yapılmamış, orada çalışmayabilir.",
+  "releaseBeta": "Beta",
+  "releaseAlpha": "Alfa"
 }

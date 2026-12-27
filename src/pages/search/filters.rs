@@ -262,6 +262,12 @@ impl FiltersPanel {
         self.filters.active_providers(self.categories())
     }
 
+    /// Whether the search asks one provider alone, so that is where what it
+    /// finds is installed from.
+    pub fn keeps_source(&self) -> bool {
+        self.active_providers().len() == 1 && Provider::available().len() > 1
+    }
+
     /// See [`Filters::requests`].
     pub fn requests(&self, query: &str, offsets: &[usize]) -> Vec<(Provider, SearchQuery)> {
         self.filters.requests(query, self.categories(), offsets)

@@ -12,7 +12,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
-use quadrant_core::settings::{self, Setting};
+use quadrant_core::{
+    providers::Provider,
+    settings::{self, Setting},
+};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -89,6 +92,7 @@ pub struct Settings {
     pub mc_folder: String,
     /// `None` while Quadrant finds the Prism Launcher folder itself.
     pub prism_folder: Option<String>,
+    pub preferred_provider: Provider,
     /// By `toggle as usize`.
     pub toggles: [bool; Toggle::ALL.len()],
 }
@@ -99,6 +103,7 @@ impl Settings {
         Ok(Self {
             mc_folder: settings::MC_FOLDER.read(&values),
             prism_folder: settings::PRISM_LAUNCHER_FOLDER.read(&values),
+            preferred_provider: settings::PREFERRED_PROVIDER.read(&values),
             toggles: Toggle::ALL.map(|toggle| toggle.setting().read(&values)),
         })
     }
@@ -107,10 +112,12 @@ impl Settings {
         self.toggles[toggle as usize]
     }
 
-    /// Shows a switch as `op` leaves it.
+    /// Shows a switch or the preferred provider as `op` leaves it.
     fn show(&mut self, op: &Op) {
-        if let Op::Set(toggle, on) = op {
-            self.toggles[*toggle as usize] = *on;
+        match op {
+            Op::Set(toggle, on) => self.toggles[*toggle as usize] = *on,
+            Op::Prefer(provider) => self.preferred_provider = *provider,
+            Op::MinecraftFolder(_) | Op::PrismFolder(_) => {}
         }
     }
 }
@@ -119,6 +126,8 @@ impl Settings {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Set(Toggle, bool),
+    /// Where to install a mod from that both providers have.
+    Prefer(Provider),
     /// A folder to use, or `None` for the platform's `.minecraft`.
     MinecraftFolder(Option<PathBuf>),
     /// A folder to use, or `None` to find it automatically.
@@ -130,6 +139,7 @@ impl Op {
     fn key(&self) -> &'static str {
         match self {
             Op::Set(toggle, _) => toggle.setting().key,
+            Op::Prefer(_) => settings::PREFERRED_PROVIDER.key,
             Op::MinecraftFolder(_) => settings::MC_FOLDER.key,
             Op::PrismFolder(_) => settings::PRISM_LAUNCHER_FOLDER.key,
         }
@@ -156,6 +166,9 @@ impl ops::Op for Op {
                     _ => Ok(()),
                 }
             }
+            Op::Prefer(provider) => host.change_settings(|values| {
+                settings::PREFERRED_PROVIDER.write(values, provider);
+            }),
             Op::MinecraftFolder(folder) => {
                 let folder = match folder {
                     Some(folder) => folder,
@@ -199,6 +212,7 @@ pub struct SettingsPage {
     autostart: Option<bool>,
     language: Picker<Locale>,
     color_theme: Picker<ThemeId>,
+    preferred_provider: Picker<Provider>,
 }
 
 fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
@@ -270,6 +284,19 @@ impl SettingsPage {
             window,
             cx,
         );
+        let this = cx.weak_entity();
+        let preferred_provider = Picker::new(
+            Provider::available()
+                .iter()
+                .map(|provider| Choice::new(provider.label(), *provider))
+                .collect(),
+            &Provider::Modrinth,
+            move |provider, cx| {
+                let _ = this.update(cx, |this, cx| this.run(Op::Prefer(provider), cx));
+            },
+            window,
+            cx,
+        );
         let mut page = Self {
             settings: Loadable::Idle,
             reads: 0,
@@ -278,6 +305,7 @@ impl SettingsPage {
             autostart: Autostart::global(cx).map(Autostart::is_enabled),
             language,
             color_theme,
+            preferred_provider,
         };
         page.reload(true, cx);
         page
@@ -502,6 +530,21 @@ impl SettingsPage {
             .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
         let more = match toggle {
             Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
+            // With one of them off there is nothing to prefer.
+            Toggle::Modrinth if on && settings.get(Toggle::CurseForge) => {
+                (Provider::available().len() > 1).then(|| {
+                    let field = v_flex()
+                        .gap_2()
+                        .child(self.preferred_provider.field())
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme::palette().text_muted)
+                                .child(t("preferredProviderHint")),
+                        );
+                    setting(t("preferredProvider"), field).into_any_element()
+                })
+            }
             Toggle::PrismLauncher if on => {
                 Some(self.render_prism_folder(settings, cx).into_any_element())
             }
@@ -765,6 +808,8 @@ impl Render for SettingsPage {
                 .into_any_element(),
             Loadable::Ready(settings) => {
                 let settings = settings.clone();
+                self.preferred_provider
+                    .select(&settings.preferred_provider, window, cx);
                 self.render_settings(&settings, window, cx)
                     .into_any_element()
             }
@@ -916,6 +961,24 @@ mod tests {
             ("prismLauncherFolder", folder.to_string_lossy().into()),
         ];
         wait_until_saved(&page, dir.path(), &expected, &mut cx);
+    }
+
+    #[gpui::test]
+    fn the_preferred_provider_is_saved_and_shown(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        page.update(&mut cx, |page, cx| {
+            page.run(Op::Prefer(Provider::CurseForge), cx)
+        });
+        let expected = [("preferredProvider", "curseforge".into())];
+        wait_until_saved(&page, dir.path(), &expected, &mut cx);
+        cx.run_until_parked();
+        if Provider::CurseForge.is_available() {
+            let shown = page.read_with(&cx, |page, cx| {
+                page.preferred_provider.selected(cx).copied()
+            });
+            assert_eq!(shown, Some(Provider::CurseForge));
+        }
     }
 
     #[gpui::test]

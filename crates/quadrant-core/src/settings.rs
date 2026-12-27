@@ -2,7 +2,7 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
-use crate::config::get_mc_folder;
+use crate::{config::get_mc_folder, providers::Provider};
 use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Number, Value, json};
@@ -209,6 +209,10 @@ settings! {
     });
     CURSEFORGE: bool = Setting::new("curseforge", || true).synced();
     MODRINTH: bool = Setting::new("modrinth", || true).synced();
+    /// Where a mod that both providers have is installed from, while both are
+    /// on.
+    PREFERRED_PROVIDER: Provider =
+        Setting::new("preferredProvider", || Provider::Modrinth).synced();
     /// How many files CurseForge served, for the usage report.
     CURSEFORGE_USAGE: i64 = Setting::new("curseforgeUsage", || 0);
     /// How many files Modrinth served, for the usage report.
@@ -389,6 +393,7 @@ mod tests {
                 "clipIcons": true,
                 "curseforge": true,
                 "modrinth": true,
+                "preferredProvider": "modrinth",
                 "curseforgeUsage": 0,
                 "modrinthUsage": 0,
                 "devMode": false,

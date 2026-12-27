@@ -6,11 +6,12 @@ use quadrant_core::{
     install::{FileChoice, ProjectRef},
     install_defaults::{InstallChoices, InstallDefaults, install_defaults},
     models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, stated_version},
-    providers::{self, Project, Provider, SearchQuery, SortBy, UpdateCheck},
-    search::{self, MergedCategory},
+    providers::{
+        self, FileQuery, Project, ProjectFile, Provider, SearchQuery, SortBy, UpdateCheck,
+    },
+    search::{self, MergedCategory, SearchResult},
     settings,
 };
-use quadrant_host::QuadrantHost;
 use serde::Serialize;
 
 use crate::{
@@ -29,6 +30,8 @@ pub enum ModCommand {
     Info(ModRef),
     /// List a mod's dependencies.
     Deps(ModRef),
+    /// List a mod's files, the newest first, for `mod install --file-id`.
+    Files(FilesArgs),
     /// List a mod's authors and their profile pages.
     Owners(ModRef),
     /// Install a mod, resource pack or shader pack.
@@ -63,6 +66,21 @@ pub struct ModRef {
     /// curseforge (cf) or modrinth (mr)
     #[arg(long, value_parser = args::source)]
     source: ModSource,
+}
+
+#[derive(Debug, Args)]
+pub struct FilesArgs {
+    #[command(flatten)]
+    mod_: ModRef,
+    /// Only files for this Minecraft version.
+    #[arg(long)]
+    version: Option<String>,
+    /// Only files for this mod loader.
+    #[arg(long, value_parser = args::loader)]
+    loader: Option<ModLoader>,
+    /// Skip this many files. One call lists up to 50.
+    #[arg(long, default_value_t = 0)]
+    offset: u32,
 }
 
 #[derive(Debug, Args)]
@@ -148,6 +166,24 @@ pub async fn run(command: ModCommand, ctx: &Ctx) -> Result<Report> {
                 }
             })
         }
+        ModCommand::Files(FilesArgs {
+            mod_: ModRef { id, source },
+            version,
+            loader,
+            offset,
+        }) => {
+            let query = FileQuery {
+                minecraft: version,
+                loader,
+                offset,
+            };
+            let page = source.provider()?.files(&id, query).await?;
+            if let Some(next) = page.next {
+                ctx.out
+                    .note(format!("There may be more; pass --offset {next}."));
+            }
+            Report::new(&page.files, |files| file_table(files))
+        }
         ModCommand::Owners(ModRef { id, source }) => {
             let provider = source.provider()?;
             let owners: Vec<Owner> = provider
@@ -229,22 +265,13 @@ fn providers(ctx: &Ctx, sources: &[ModSource]) -> Result<Vec<Provider>> {
             .filter(|provider| sources.contains(&(*provider).into()))
             .collect());
     }
-    enabled_providers(&ctx.host)
-}
-
-/// The providers enabled in the settings.
-pub fn enabled_providers(host: &QuadrantHost) -> Result<Vec<Provider>> {
-    let mut enabled = Vec::new();
-    for provider in Provider::available() {
-        let setting = match provider {
-            Provider::CurseForge => &settings::CURSEFORGE,
-            Provider::Modrinth => &settings::MODRINTH,
-        };
-        if host.setting(setting)? {
-            enabled.push(*provider);
-        }
-    }
-    Ok(enabled)
+    let enabled = ctx.host.enabled_providers()?;
+    // In request order, whichever is preferred.
+    Ok(Provider::available()
+        .iter()
+        .copied()
+        .filter(|provider| enabled.contains(provider))
+        .collect())
 }
 
 async fn categories(mod_type: ModType, providers: &[Provider]) -> Result<Vec<MergedCategory>> {
@@ -337,13 +364,14 @@ async fn search_mods(ctx: &Ctx, search: SearchArgs) -> Result<Report> {
             .warn(format!("A provider failed: {}", i18n::describe(error)));
     }
 
-    let mut results = search::order_results(&lists, search.sort);
+    let preferred = ctx.host.enabled_providers()?.into_iter().next();
+    let mut results = search::merge_results(&lists, search.sort, preferred);
     results.truncate(search.limit);
     Report::new(&results, |results| {
         if results.is_empty() {
             "No results.".to_string()
         } else {
-            mod_table(results)
+            result_table(results)
         }
     })
 }
@@ -417,6 +445,8 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     let newest = FileChoice::Newest {
         minecraft: version.clone(),
         loader,
+        // `--source` says where from.
+        record: None,
     };
     let install = async |project: &Project, file: FileChoice| {
         let id = project.id.clone();
@@ -591,6 +621,45 @@ fn mod_table(mods: &[Project]) -> String {
                 args::source_name(&mod_.source).to_string(),
                 mod_.id.clone(),
                 format!("{} downloads", mod_.download_count),
+            ]
+        })
+        .collect();
+    table(&rows)
+}
+
+fn result_table(results: &[SearchResult]) -> String {
+    let rows: Vec<[String; 5]> = results
+        .iter()
+        .map(|result| {
+            let SearchResult { project, twin } = result;
+            [
+                project.name.clone(),
+                args::source_name(&project.source).to_string(),
+                project.id.clone(),
+                format!("{} downloads", result.download_count()),
+                twin.as_ref().map_or_else(String::new, |twin| {
+                    format!("also {} {}", args::source_name(&twin.source), twin.id)
+                }),
+            ]
+        })
+        .collect();
+    table(&rows)
+}
+
+fn file_table(files: &[ProjectFile]) -> String {
+    if files.is_empty() {
+        return "No files.".to_string();
+    }
+    let rows: Vec<[String; 5]> = files
+        .iter()
+        .map(|file| {
+            let loaders: Vec<_> = file.loaders.iter().map(ToString::to_string).collect();
+            [
+                file.id.clone(),
+                file.file_name.clone(),
+                file.minecraft_versions.join(", "),
+                loaders.join(", "),
+                file.published.format("%Y-%m-%d").to_string(),
             ]
         })
         .collect();
