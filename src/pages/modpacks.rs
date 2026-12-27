@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled,
-    Subscription, Task, Window, div,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _,
 };
 use quadrant_core::{
     account::quadrant_sync::Modpack,
@@ -315,7 +315,9 @@ impl Render for ModpacksPage {
         let Some((leaving, crossfade)) = &self.leaving else {
             return current;
         };
-        // The old view fades out as the new one fades in over it.
+        // The new view fades in over the old one, on a background that hides
+        // it. A see-through window has none, so there the old one fades out.
+        let see_through = theme::is_see_through();
         div()
             .size_full()
             .relative()
@@ -323,13 +325,21 @@ impl Render for ModpacksPage {
                 div()
                     .absolute()
                     .inset_0()
-                    .child(leaving.element(&self.list)),
+                    .child(leaving.element(&self.list))
+                    .with_animation(
+                        ("crossfade-out", *crossfade),
+                        Animation::new(motion::CROSSFADE),
+                        move |this, progress| {
+                            let gone = motion::CROSSFADE_EASE.ease(progress);
+                            this.when(see_through, |this| this.opacity(1. - gone))
+                        },
+                    ),
             )
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(theme::palette().page)
+                    .when(!see_through, |this| this.bg(theme::palette().page))
                     .occlude()
                     .child(current)
                     .with_animation(

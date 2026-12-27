@@ -1,7 +1,9 @@
 //! The platform GPUI runs on, wrapped where the app needs more of it than GPUI
 //! offers: lines of text stay shaped across frames ([`text`]), and on Linux
 //! the tray can hide a window ([`hideable`]). Everything else passes through.
+//! [`backdrop`] shows what is behind the window of a see-through theme.
 
+pub mod backdrop;
 #[cfg(target_os = "linux")]
 pub mod hideable;
 mod text;
@@ -33,6 +35,18 @@ pub fn current() -> Rc<dyn Platform> {
     let inner = gpui_platform::current_platform(false);
     let text = Arc::new(CachedTextSystem::new(inner.text_system()));
     Rc::new(Wrapped { inner, text })
+}
+
+/// `window`'s handle for Win32 calls.
+#[cfg(windows)]
+pub fn hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => {
+            Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _))
+        }
+        _ => None,
+    }
 }
 
 struct Wrapped {

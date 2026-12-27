@@ -4,7 +4,8 @@
 //! A file names its theme, its `mode` (`dark` or `light`), the built-in it
 //! `extends` (Quadrant unless it says) and any of the palette's colors under
 //! their camelCase names, as `#rrggbb` or `#rrggbbaa`; the rest come from the
-//! theme it extends.
+//! theme it extends. `backgroundOpacity` (0 to 1) and `backgroundBlur` say how
+//! the desktop shows through the window, which is opaque without them.
 
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +16,7 @@ use gpui::{App, Global, Rgba, SharedString};
 use gpui_component::ThemeMode;
 use serde_json::{Map, Value};
 
-use crate::theme::{self, Palette};
+use crate::theme::{self, Background, Blur, Palette};
 
 /// A theme's id as `colorTheme` keeps it: a built-in's slug, or
 /// `custom:<file stem>` for a user's file. Settings sync can bring one this
@@ -52,6 +53,7 @@ pub struct ColorTheme {
     pub name: SharedString,
     pub mode: ThemeMode,
     pub palette: Palette,
+    pub background: Background,
 }
 
 /// A user's theme file that didn't load, and why.
@@ -136,6 +138,28 @@ pub fn parse(
             .ok_or_else(|| format!("\"extends\": no built-in theme is called \"{slug}\""))?,
         Some(_) => return Err("\"extends\" must be a built-in theme's id".into()),
     };
+    let opacity = match file.remove("backgroundOpacity") {
+        None => Background::OPAQUE.opacity,
+        Some(value) => value
+            .as_f64()
+            .filter(|opacity| (0.0..=1.0).contains(opacity))
+            .ok_or_else(|| {
+                format!("\"backgroundOpacity\" must be a number from 0 to 1, got {value}")
+            })? as f32,
+    };
+    let blur = match file.remove("backgroundBlur") {
+        None => Blur::None,
+        Some(value) => Blur::ALL
+            .into_iter()
+            .find(|blur| value == blur.as_str())
+            .ok_or_else(|| {
+                let names = Blur::ALL.map(|blur| format!("\"{}\"", blur.as_str()));
+                format!(
+                    "\"backgroundBlur\" must be one of {}, got {value}",
+                    names.join(", ")
+                )
+            })?,
+    };
     let colors = match file.remove("colors") {
         None => Map::new(),
         Some(Value::Object(colors)) => colors,
@@ -160,6 +184,7 @@ pub fn parse(
         name: name.into(),
         mode,
         palette,
+        background: Background { opacity, blur },
     })
 }
 
@@ -201,13 +226,19 @@ fn camel_case(snake: &str) -> String {
     camel
 }
 
-/// A theme file listing every color of `palette`.
+/// A theme file listing every color of `palette`, over an opaque background.
 pub fn to_json(name: &str, palette: &Palette) -> String {
     let colors: Map<String, Value> = Palette::FIELDS
         .iter()
         .filter_map(|field| Some((camel_case(field), to_hex(palette.field(field)?).into())))
         .collect();
-    let file = serde_json::json!({ "name": name, "mode": "dark", "colors": colors });
+    let file = serde_json::json!({
+        "name": name,
+        "mode": "dark",
+        "backgroundOpacity": Background::OPAQUE.opacity,
+        "backgroundBlur": Background::OPAQUE.blur.as_str(),
+        "colors": colors,
+    });
     serde_json::to_string_pretty(&file).unwrap_or_default() + "\n"
 }
 
@@ -351,6 +382,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(example.palette, theme::QUADRANT);
+        assert_eq!(example.background, Background::OPAQUE);
         assert_eq!(example.name, "Example");
         assert_eq!(example.id.as_str(), "custom:example");
     }
@@ -377,6 +409,36 @@ mod tests {
         .unwrap();
         assert_eq!(plain.palette, theme::QUADRANT);
         assert_eq!(plain.mode, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn a_theme_says_how_the_desktop_shows_through() {
+        let background = |keys: &str| {
+            let json = format!(r##"{{ "name": "Glass"{keys} }}"##);
+            parse(ThemeId::custom("glass"), &json, built_in_palette).map(|theme| theme.background)
+        };
+        assert_eq!(background(""), Ok(Background::OPAQUE));
+        for (name, blur) in [
+            ("none", Blur::None),
+            ("mica", Blur::Mica),
+            ("micaAlt", Blur::MicaAlt),
+            ("acrylic", Blur::Acrylic),
+        ] {
+            let keys = format!(r##", "backgroundOpacity": 0.75, "backgroundBlur": "{name}""##);
+            let opacity = 0.75;
+            assert_eq!(background(&keys), Ok(Background { opacity, blur }));
+        }
+        for opacity in ["0", "1", "1.0"] {
+            assert!(background(&format!(r##", "backgroundOpacity": {opacity}"##)).is_ok());
+        }
+        for opacity in ["-0.1", "1.01", "80", "\"0.8\"", "null"] {
+            let error = background(&format!(r##", "backgroundOpacity": {opacity}"##)).unwrap_err();
+            assert!(error.contains("backgroundOpacity"), "{error}");
+        }
+        for blur in ["\"Mica\"", "\"glass\"", "true"] {
+            let error = background(&format!(r##", "backgroundBlur": {blur}"##)).unwrap_err();
+            assert!(error.contains("micaAlt"), "{error}");
+        }
     }
 
     #[test]

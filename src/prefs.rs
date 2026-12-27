@@ -168,9 +168,12 @@ impl Prefs {
 /// already; a rescan can change a theme's colors without changing its id.
 pub fn show_color_theme(id: &ThemeId, cx: &mut App) {
     let wanted = Themes::global(cx).resolve(id);
-    let (palette, mode) = (wanted.palette, wanted.mode);
-    if *theme::palette() != palette || gpui_component::Theme::global(cx).mode != mode {
-        theme::set_palette(palette, mode, cx);
+    let (palette, background, mode) = (wanted.palette, wanted.background, wanted.mode);
+    if *theme::palette() != palette
+        || theme::background() != background
+        || gpui_component::Theme::global(cx).mode != mode
+    {
+        theme::set_palette(palette, background, mode, cx);
     }
 }
 

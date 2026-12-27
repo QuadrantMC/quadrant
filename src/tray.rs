@@ -258,24 +258,13 @@ mod platform {
             .build()?)
     }
 
-    #[cfg(windows)]
-    fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-            RawWindowHandle::Win32(handle) => {
-                Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _))
-            }
-            _ => None,
-        }
-    }
-
     /// Takes the window off the screen and the taskbar.
     pub fn hide(window: &mut Window, cx: &mut App) {
         #[cfg(windows)]
         {
             use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
             let _ = cx;
-            if let Some(hwnd) = hwnd(window) {
+            if let Some(hwnd) = crate::platform::hwnd(window) {
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
             }
         }
@@ -294,7 +283,7 @@ mod platform {
                 IsIconic, SW_RESTORE, SW_SHOW, ShowWindow,
             };
             let _ = cx;
-            if let Some(hwnd) = hwnd(window) {
+            if let Some(hwnd) = crate::platform::hwnd(window) {
                 // SW_SHOW keeps a minimized window minimized, so one hidden
                 // from the taskbar while minimized would come back as a
                 // taskbar button only.
@@ -319,7 +308,7 @@ mod platform {
     /// it only comes to the front.
     pub fn center(window: &mut Window) {
         #[cfg(windows)]
-        if let Some(hwnd) = hwnd(window) {
+        if let Some(hwnd) = crate::platform::hwnd(window) {
             use windows::Win32::{
                 Foundation::RECT,
                 Graphics::Gdi::{

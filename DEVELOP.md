@@ -72,6 +72,14 @@ Your own themes are JSON files in the data folder's `themes` folder. "Open theme
 
 Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The folder is read again whenever Settings loads; a file that doesn't load is named under the picker with what is wrong with it. The built-ins are the same format, in `assets/themes`.
 
+A theme can also let the desktop show through the window. `backgroundOpacity` is a number from 0 (invisible) to 1 (opaque, the default), and `backgroundBlur` is what the system makes of what shows through: `none` (the default), `mica`, `micaAlt` or `acrylic`. An opaque background hides the blur, so set both:
+
+```json
+{ "name": "Glass", "extends": "nord", "backgroundOpacity": 0.7, "backgroundBlur": "mica" }
+```
+
+Only the window's own background turns see-through; panels, cards and text keep their colors, which take an alpha of their own as `#rrggbbaa`. Mica needs Windows 11 22H2, and an older Windows shows Acrylic instead. macOS and Linux have neither, so any of the three is the system's own blur there, on Linux where the compositor has one. `src/platform/backdrop.rs` does this.
+
 ## Tray
 
 Closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.

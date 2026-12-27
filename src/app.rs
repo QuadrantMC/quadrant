@@ -22,6 +22,7 @@ use crate::{
     motion,
     notifications::panel::NotificationsPanel,
     pages::Page,
+    platform::backdrop,
     prefs::{self, Prefs},
     route::{History, Route},
     sign_in,
@@ -80,7 +81,10 @@ pub fn open_window(
 ) -> Task<Result<WindowHandle<Root>>> {
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| QuadrantApp::new(start, cx));
-        cx.new(|cx| Root::new(view, window, cx))
+        cx.new(|cx| {
+            backdrop::follow_theme(window, cx);
+            Root::new(view, window, cx)
+        })
     })
 }
 
@@ -564,7 +568,8 @@ impl Render for QuadrantApp {
         let root = h_flex()
             .id("quadrant")
             .size_full()
-            .bg(theme::palette().page)
+            // `Root` paints the background; a second coat of a see-through one
+            // would hide more than the theme says.
             .text_color(theme::palette().text)
             .font_family(theme::FONT_FAMILY)
             .on_mouse_down(

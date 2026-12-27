@@ -102,7 +102,8 @@ const fn hexa(value: u32) -> Rgba {
 }
 
 palette! {
-    /// slate-900: the window background, and the large spinner's ring.
+    /// slate-900: the window background ([`window_fill`]), cards on a panel,
+    /// and the large spinner's ring.
     page: hex(0x0f172a),
     /// slate-800: containers, neutral buttons, rail buttons.
     surface: hex(0x1e293b),
@@ -217,12 +218,75 @@ pub fn palette() -> &'static Palette {
     *PALETTE.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Switches every window to `palette`, with gpui-component's own widgets
+/// What the system does to what shows through a see-through window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Blur {
+    #[default]
+    None,
+    Mica,
+    MicaAlt,
+    Acrylic,
+}
+
+impl Blur {
+    pub const ALL: [Self; 4] = [Self::None, Self::Mica, Self::MicaAlt, Self::Acrylic];
+
+    /// Its name in a theme file.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Mica => "mica",
+            Self::MicaAlt => "micaAlt",
+            Self::Acrylic => "acrylic",
+        }
+    }
+}
+
+/// How a theme lets the desktop show through the window's background.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Background {
+    /// From 0, invisible, to 1, opaque. Only the window's own background
+    /// takes it; cards, buttons and text keep their colors.
+    pub opacity: f32,
+    /// Shows only through a background that isn't opaque.
+    pub blur: Blur,
+}
+
+impl Background {
+    pub const OPAQUE: Self = Self {
+        opacity: 1.,
+        blur: Blur::None,
+    };
+}
+
+/// The background, as [`set_palette`] last set it.
+static BACKGROUND: RwLock<Background> = RwLock::new(Background::OPAQUE);
+
+pub fn background() -> Background {
+    *BACKGROUND.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The window's own background: the page color at the theme's opacity.
+pub fn window_fill() -> Rgba {
+    let page = palette().page;
+    Rgba {
+        a: page.a * background().opacity,
+        ..page
+    }
+}
+
+/// Whether anything behind the window shows through it.
+pub fn is_see_through() -> bool {
+    window_fill().a < 1.
+}
+
+/// Switches every window to `palette` over `background`, with gpui-component's own widgets
 /// (selects, inputs, dialogs, scrollbars) in `mode`.
-pub fn set_palette(palette: Palette, mode: ThemeMode, cx: &mut App) {
+pub fn set_palette(palette: Palette, background: Background, mode: ThemeMode, cx: &mut App) {
     // Leaked once per switch the user makes; `Prefs` calls this only when
     // the palette changes.
     *PALETTE.write().unwrap_or_else(PoisonError::into_inner) = Box::leak(Box::new(palette));
+    *BACKGROUND.write().unwrap_or_else(PoisonError::into_inner) = background;
     Theme::change(mode, None, cx);
     apply_component_theme(cx);
     cx.refresh_windows();
@@ -283,7 +347,7 @@ fn apply_component_theme(cx: &mut App) {
         theme.radius_lg = rem() * 2.;
         theme.shadow = false;
         let colors = &mut theme.colors;
-        colors.background = p.page.into();
+        colors.background = window_fill().into();
         colors.foreground = p.text.into();
         colors.muted = p.surface.into();
         colors.muted_foreground = p.text_muted.into();
