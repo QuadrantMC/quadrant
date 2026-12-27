@@ -33,6 +33,7 @@ async fn minecraft(stage: &Stage, camera: &Camera) -> Result<()> {
         (MinecraftPreview::Connected, "connected"),
         (MinecraftPreview::NeedsReconnect, "needs-reconnect"),
         (MinecraftPreview::NoXboxAccount, "no-xbox-account"),
+        (MinecraftPreview::TurnedOff, "turned-off"),
         (MinecraftPreview::SignInAgain, "sign-in-again"),
         (MinecraftPreview::Protected, "protected"),
         (MinecraftPreview::Locked, "locked"),

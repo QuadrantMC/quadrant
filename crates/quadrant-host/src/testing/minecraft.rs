@@ -27,6 +27,7 @@ pub(crate) struct Row {
 }
 
 type Meddle = Box<dyn FnOnce(&mut Row) + Send>;
+type Before = Box<dyn FnOnce(&mut Cloud) + Send>;
 
 pub(crate) struct Cloud {
     /// Whether the operator has the feature on.
@@ -56,7 +57,7 @@ pub(crate) struct Cloud {
     /// What another computer does right before the next renewal.
     pub(crate) before_renewal: Option<Meddle>,
     /// What happens right before Minecraft next tells the profile.
-    pub(crate) before_profile: Option<Box<dyn FnOnce(&mut Cloud) + Send>>,
+    pub(crate) before_profile: Option<Before>,
     /// Everything the API was sent.
     pub(crate) received: String,
 }

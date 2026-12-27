@@ -22,6 +22,7 @@ pub enum Preview {
     Locked,
     NeedsReconnect,
     NoXboxAccount,
+    TurnedOff,
     SignInAgain,
 }
 
@@ -38,14 +39,16 @@ impl MinecraftSection {
         let connection = match preview {
             Preview::Unconnected | Preview::Waiting | Preview::SignInAgain => None,
             Preview::Protected | Preview::Locked => Some(connection(Protection::Password)),
-            Preview::Connected | Preview::NeedsReconnect | Preview::NoXboxAccount => {
-                Some(connection(Protection::Server))
-            }
+            Preview::Connected
+            | Preview::NeedsReconnect
+            | Preview::NoXboxAccount
+            | Preview::TurnedOff => Some(connection(Protection::Server)),
         };
         self.reading = Task::ready(());
         self.refresh_failed = None;
         self.account = Loadable::Ready(match preview {
             Preview::SignInAgain => Account::SignInAgain,
+            Preview::TurnedOff => Account::Off(connection),
             _ => Account::On {
                 connection,
                 locked: matches!(preview, Preview::Locked),
