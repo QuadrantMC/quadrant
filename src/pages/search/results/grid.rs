@@ -7,7 +7,7 @@ use gpui::{
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 
 use super::{
     super::{
@@ -25,7 +25,7 @@ use crate::{
         mod_grid::CardSlot,
         mod_ui::{CardStatus, ModCard, OnCardPress, card_key, mod_card},
     },
-    theme,
+    theme, widgets,
 };
 
 impl SearchResults {
@@ -101,9 +101,9 @@ impl SearchResults {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(theme::radius_pill())
                             .bg(theme::palette().positive)
-                            .text_color(theme::palette().on_accent)
+                            .text_color(theme::palette().on_positive)
                             .child(Icon::new(MdIcon::ArrowForward).size_5());
                         // The arrow slides away right while more results
                         // load, rather than turning into a spinner.
@@ -150,7 +150,7 @@ fn pager(page: usize, pages: usize, cx: &mut Context<SearchResults>) -> Div {
         .child(
             controls::page_icon_button("first-page", MdIcon::FirstPage, cx)
                 .tooltip(t("firstPage"))
-                .disabled(page == 0)
+                .map(widgets::disabled_when(page == 0))
                 .on_click(cx.listener(|this, _, _, cx| this.set_page(0, cx))),
         )
         .child(
@@ -190,7 +190,7 @@ fn pager(page: usize, pages: usize, cx: &mut Context<SearchResults>) -> Div {
         .child(
             controls::page_icon_button("last-page", MdIcon::LastPage, cx)
                 .tooltip(t("lastPage"))
-                .disabled(page + 1 >= pages)
+                .map(widgets::disabled_when(page + 1 >= pages))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_page(pages - 1, cx))),
         )
 }

@@ -60,8 +60,8 @@ impl SnackbarKind {
     fn colors(self, p: &Palette) -> (Rgba, Rgba) {
         match self {
             Self::Neutral => (p.control, p.text),
-            Self::Success | Self::Saved | Self::Deleted => (p.positive, p.on_accent),
-            Self::Error => (p.destructive_hover, p.on_accent),
+            Self::Success | Self::Saved | Self::Deleted => (p.positive, p.on_positive),
+            Self::Error => (p.destructive_hover, p.on_danger),
             Self::Warning => (p.caution, p.on_accent),
         }
     }

@@ -72,7 +72,7 @@ pub fn source_toggle(
         .items_center()
         .justify_center()
         .gap_2()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .text_size(rems(13.5 / theme::FONT_SIZE))
         .font_weight(FontWeight::EXTRA_BOLD);
     let p = theme::palette();
@@ -131,7 +131,7 @@ pub fn filter_checkbox(picked: bool, disabled: bool) -> impl IntoElement {
         .border_color(border)
         .when(picked && !disabled, |this| {
             this.bg(p.primary)
-                .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_accent))
+                .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_primary))
         })
 }
 
@@ -179,9 +179,9 @@ pub fn count_badge(count: usize) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(theme::palette().primary)
-        .text_color(theme::palette().on_accent)
+        .text_color(theme::palette().on_primary)
         .text_xs()
         .font_weight(FontWeight::EXTRA_BOLD)
         .child(count.to_string())

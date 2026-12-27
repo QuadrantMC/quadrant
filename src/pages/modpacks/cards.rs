@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{Disableable as _, button::Button, h_flex, v_flex};
+use gpui_component::{button::Button, h_flex, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
     models::{CloudLink, InstalledModpack, LocalModpack},
@@ -120,7 +120,12 @@ impl Cards {
             .flatten();
         let share = {
             let button = button("share", place, Tone::Primary, "share", MdIcon::Share, cx);
-            op_button(button.disabled(broken), Op::Share(name.clone()), start, cx)
+            op_button(
+                button.map(widgets::disabled_when(broken)),
+                Op::Share(name.clone()),
+                start,
+                cx,
+            )
         };
         let sync = self.cloud.read(cx).account().is_some().then(|| {
             let button = button("sync", place, Tone::Positive, "sync", MdIcon::Sync, cx);
@@ -128,13 +133,13 @@ impl Cards {
                 modpack: modpack.clone(),
                 overwrite: false,
             };
-            op_button(button.disabled(broken), op, start, cx)
+            op_button(button.map(widgets::disabled_when(broken)), op, start, cx)
         });
         let update = {
             let button = button("update", place, Tone::Primary, "update", MdIcon::Edit, cx);
             let modpack = modpack.clone();
             opener(
-                button.disabled(broken),
+                button.map(widgets::disabled_when(broken)),
                 |op| matches!(op, Op::Update { from, .. } if from == name),
                 move |_: &mut ModpackList, window, cx| form::edit(modpack.clone(), window, cx),
                 cx,
@@ -297,7 +302,7 @@ fn card(name: &str, badge: impl IntoElement, synced: bool, facts: String) -> Div
         .mx_5()
         .p_4()
         .rounded(theme::radius_card())
-        .bg(theme::palette().page)
+        .map(theme::card)
         .child(
             h_flex()
                 .flex_wrap()

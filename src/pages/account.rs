@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, div, prelude::FluentBuilder as _, relative, rems,
 };
-use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::account::id::AccountInfo;
 use quadrant_host::QuadrantHost;
 use tokio::sync::oneshot;
@@ -370,7 +370,7 @@ impl AccountPage {
                         )
                         .flex_1()
                         .loading(self.starting_sign_in())
-                        .disabled(self.starting_sign_in())
+                        .map(widgets::disabled_when(self.starting_sign_in()))
                         .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                     )
                     .child(

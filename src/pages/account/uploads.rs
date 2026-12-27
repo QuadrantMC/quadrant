@@ -161,8 +161,8 @@ impl Render for UploadsSection {
                         .gap_x_3()
                         .gap_y_2()
                         .p_3()
-                        .rounded(rems(1.5))
-                        .bg(p.page)
+                        .rounded(theme::radius(1.5))
+                        .map(theme::card)
                         .child(
                             v_flex()
                                 .flex_1()

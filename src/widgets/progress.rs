@@ -17,7 +17,7 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
     let (fill, label) = if percent == 0 {
         (p.surface, p.text)
     } else {
-        (p.primary, p.on_accent)
+        (p.primary, p.on_primary)
     };
     div()
         .relative()

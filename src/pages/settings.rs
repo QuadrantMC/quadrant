@@ -1050,11 +1050,7 @@ mod tests {
 
         let themes = dir.path().join("data/themes");
         std::fs::create_dir_all(&themes).unwrap();
-        std::fs::write(
-            themes.join("mine.json"),
-            color_theme::to_json("Mine", &theme::QUADRANT),
-        )
-        .unwrap();
+        std::fs::write(themes.join("mine.json"), color_theme::example_json("Mine")).unwrap();
         page.update(&mut cx, |page, cx| page.revalidate(cx));
         crate::test_app::wait_for(&mut cx, "the new theme", |cx| {
             shown(cx) == (turkish, Some(mine.clone()))

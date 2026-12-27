@@ -139,7 +139,7 @@ impl InstalledContentPage {
             .px_4()
             .py_3()
             .rounded(theme::radius_card())
-            .bg(theme::palette().page)
+            .bg(theme::palette().card)
             .child(
                 div()
                     .mr_auto()
@@ -180,7 +180,7 @@ impl InstalledContentPage {
             .px_4()
             .py_2()
             .rounded(theme::radius_card())
-            .bg(theme::palette().page)
+            .bg(theme::palette().card)
             .child(
                 widgets::checkbox(control.id("tick"), selected).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -339,7 +339,7 @@ impl InstalledContentPage {
                             div()
                                 .px_3()
                                 .py_1()
-                                .rounded_full()
+                                .rounded(theme::radius_pill())
                                 .bg(theme::palette().control)
                                 .text_xs()
                                 .font_weight(FontWeight::EXTRA_BOLD)
@@ -478,7 +478,7 @@ impl InstalledContentPage {
                         div()
                             .mx_5()
                             .px_4()
-                            .bg(theme::palette().page)
+                            .bg(theme::palette().card)
                             .when(first_in_card, |this| {
                                 this.pt_4().rounded_t(theme::radius_card())
                             })

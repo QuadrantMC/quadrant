@@ -134,7 +134,7 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
             Select::new(&self.state)
                 .appearance(false)
                 .h_10()
-                .rounded_full()
+                .rounded(theme::radius_pill())
                 .bg(theme::palette().control),
         )
     }

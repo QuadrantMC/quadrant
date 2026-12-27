@@ -315,8 +315,8 @@ pub fn mod_card<P: 'static>(
         .size_full()
         .gap_2p5()
         .p_4()
-        .rounded_2xl()
-        .bg(theme::palette().page)
+        .rounded(theme::radius_tile())
+        .map(theme::card)
         .hover(|this| this.bg(theme::palette().card_hover))
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
@@ -488,9 +488,9 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
 pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) -> AnyElement {
     fn corners<E: Styled>(this: E, round: bool) -> E {
         if round {
-            this.rounded_full()
+            this.rounded(theme::radius_pill())
         } else {
-            this.rounded_2xl()
+            this.rounded(theme::radius_tile())
         }
     }
     let first = name.trim().chars().next();

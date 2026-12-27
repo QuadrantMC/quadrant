@@ -13,7 +13,7 @@ use crate::{assets::MdIcon, theme};
 /// panels are drawn.
 pub fn panel() -> Div {
     div()
-        .rounded(theme::PANEL_RADIUS)
+        .rounded(theme::radius_panel())
         .bg(theme::palette().surface)
 }
 
@@ -29,7 +29,7 @@ pub fn warning_note(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .px_3()
         .py_2()
-        .rounded_2xl()
+        .rounded(theme::radius_tile())
         .border_1()
         .border_color(theme::palette().warning_border)
         .bg(theme::palette().warning_fill)

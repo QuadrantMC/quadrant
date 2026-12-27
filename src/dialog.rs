@@ -11,10 +11,10 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, div, px, rems,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Disableable as _, WindowExt as _,
+    WindowExt as _,
     dialog::{DialogFooter, DialogId},
 };
 
@@ -134,7 +134,7 @@ impl Ask {
                 widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
                     .debug_selector(|| "confirm".into())
                     .loading(ready == Ready::Working)
-                    .disabled(ready != Ready::Yes)
+                    .map(widgets::disabled_when(ready != Ready::Yes))
                     .on_click(move |_, window, cx| pressed(window, cx));
             let cancel_button = widgets::cancel_button("cancel", t("cancel"), cx)
                 .debug_selector(|| "cancel".into())

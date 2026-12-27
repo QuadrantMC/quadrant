@@ -50,7 +50,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
             let p = theme::palette();
             if checked {
                 this.bg(p.positive)
-                    .child(Icon::new(MdIcon::Check).size_4().text_color(p.on_accent))
+                    .child(Icon::new(MdIcon::Check).size_4().text_color(p.on_positive))
             } else {
                 // Light in every theme.
                 this.bg(p.on_accent).border_1().border_color(p.text_muted)

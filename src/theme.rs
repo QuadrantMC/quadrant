@@ -15,8 +15,8 @@ use std::{
     },
 };
 
-use gpui::{App, Rgba, px, rems};
-use gpui_component::{Theme, ThemeMode};
+use gpui::{App, BoxShadow, Rgba, Styled, point, px, rems};
+use gpui_component::{Theme, ThemeMode, ThemeToken};
 
 pub const FONT_FAMILY: &str = "Inter";
 /// The root font size at 100% UI scale.
@@ -102,11 +102,29 @@ const fn hexa(value: u32) -> Rgba {
 }
 
 palette! {
-    /// slate-900: the window background ([`window_fill`]), cards on a panel,
-    /// and the large spinner's ring.
+    /// slate-900: the window background ([`window_fill`]) and the large
+    /// spinner's ring.
     page: hex(0x0f172a),
-    /// slate-800: containers, neutral buttons, rail buttons.
+    /// slate-900: a card on a panel.
+    card: hex(0x0f172a),
+    /// A line around a card; none here.
+    card_border: hexa(0x00000000),
+    /// Over the window background, behind the rail and the title bar; none here.
+    chrome: hexa(0x00000000),
+    /// slate-700: the line between those and the page.
+    divider: hex(0x334155),
+    /// slate-700: behind the open page's name in the title bar.
+    title_fill: hex(0x334155),
+    /// slate-800: panels, dialogs and menus.
     surface: hex(0x1e293b),
+    /// slate-800: neutral buttons.
+    neutral: hex(0x1e293b),
+    neutral_hover: hex(0x334155),
+    /// slate-800, and slate-700 for the open page: the rail's buttons.
+    rail_button: hex(0x1e293b),
+    rail_button_active: hex(0x334155),
+    /// A button that can't be pressed; transparent leaves it its own fill.
+    disabled: hexa(0x00000000),
     /// slate-700: inputs, badges, title pill, round buttons, rules, and the
     /// large spinner's turning top.
     control: hex(0x334155),
@@ -130,21 +148,30 @@ palette! {
     text_danger: hex(0xf87171),
     /// emerald-300: a file the upload panel added to the pack.
     text_success: hex(0x6ee7b7),
-    /// slate-50: labels on the colored fills (primary, positive, danger), which
-    /// a light theme keeps light while its `text` turns dark.
+    /// slate-50: labels on a colored fill that has no label color of its own,
+    /// which a light theme keeps light while its `text` turns dark.
     on_accent: hex(0xf8fafc),
-    /// blue-600: share, update, a picked option, the filter count.
+    /// blue-600: a picked option, the filter count.
     primary: hex(0x2563eb),
     primary_hover: hex(0x1d4ed8),
+    on_primary: hex(0xf8fafc),
+    /// blue-600: the share and update buttons.
+    action: hex(0x2563eb),
+    action_hover: hex(0x1d4ed8),
+    on_action: hex(0xf8fafc),
     /// emerald-600: apply, create, sync, the "search further" arrow.
     positive: hex(0x059669),
     positive_hover: hex(0x047857),
+    on_positive: hex(0xf8fafc),
     /// emerald-900: an action already in effect, e.g. "Applied".
     positive_done: hex(0x064e3b),
+    on_positive_done: hex(0xf8fafc),
     /// red-700: a hovered delete, a confirmed deletion, a failed search.
     destructive_hover: hex(0xb91c1c),
     /// red-800
     danger_hover: hex(0x991b1b),
+    /// Labels on the reds.
+    on_danger: hex(0xf8fafc),
     /// red-600: the hovered bell while a notification is unread.
     alert_hover: hex(0xdc2626),
     /// slate-950 at 30%, behind dialogs.
@@ -174,6 +201,7 @@ palette! {
     /// sky-700 and sky-600: the Search button.
     search: hex(0x0369a1),
     search_hover: hex(0x0284c7),
+    on_search: hex(0xf8fafc),
     /// slate-600 and emerald-400: the small spinner's ring and its top.
     spinner_ring: hex(0x475569),
     spinner_arc: hex(0x34d399),
@@ -201,21 +229,71 @@ palette! {
     /// sky-500 at 15% and sky-400: the Uploaded pill on a mod card.
     uploaded_pill_fill: hexa(0x0ea5e926),
     uploaded_pill_text: hex(0x38bdf8),
-    /// The rail's hover accents, one per page; Settings takes `text_muted`.
+    /// The rail's hover accents, one per page.
     rail_modpacks: hex(0x34d399),
     rail_current_modpack: hex(0x60a5fa),
     rail_search: hex(0x38bdf8),
     rail_installed_content: hex(0xa78bfa),
     rail_account: hex(0xfb923c),
+    /// slate-400
+    rail_settings: hex(0x94a3b8),
 }
 
-/// The palette views draw with, as [`set_palette`] last set it.
-/// A reference, not the palette itself: views read it for every color they
+/// The colors a theme file may leave out: the color, the one it takes the
+/// value of when the file sets that, and for a label its fill, since a label
+/// chosen for another fill may not show on the file's. One that follows a
+/// follower stands after it.
+pub const FOLLOWS: &[(&str, &str, &str)] = &[
+    ("card", "page", ""),
+    ("divider", "control", ""),
+    ("title_fill", "control", ""),
+    ("neutral", "surface", ""),
+    ("neutral_hover", "control", ""),
+    ("rail_button", "neutral", ""),
+    ("rail_button_active", "neutral_hover", ""),
+    ("rail_settings", "text_muted", ""),
+    ("on_primary", "on_accent", "primary"),
+    ("action", "primary", ""),
+    ("action_hover", "primary_hover", ""),
+    ("on_action", "on_primary", "action"),
+    ("on_positive", "on_accent", "positive"),
+    ("on_positive_done", "on_accent", "positive_done"),
+    ("on_danger", "on_accent", "destructive_hover"),
+    ("on_search", "on_accent", "search"),
+];
+
+/// All a theme decides: its colors, what is behind them and its shapes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    pub palette: Palette,
+    pub background: Background,
+    /// How round everything is, from 0, square, to 1.
+    pub corners: f32,
+    /// The line between the page and the rail and title bar.
+    pub divider_width: f32,
+}
+
+impl Look {
+    /// The default theme's.
+    pub const QUADRANT: Self = Self {
+        palette: QUADRANT,
+        background: Background::OPAQUE,
+        corners: 1.,
+        divider_width: 4.,
+    };
+}
+
+/// The look views draw with, as [`set_look`] last set it.
+/// A reference, not the look itself: views read it for every color they
 /// draw, and copying all of it each time would cost more than the read.
-static PALETTE: RwLock<&'static Palette> = RwLock::new(&QUADRANT);
+static LOOK: RwLock<&'static Look> = RwLock::new(&Look::QUADRANT);
+
+pub fn look() -> &'static Look {
+    *LOOK.read().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub fn palette() -> &'static Palette {
-    *PALETTE.read().unwrap_or_else(PoisonError::into_inner)
+    &look().palette
 }
 
 /// What the system does to what shows through a see-through window.
@@ -250,55 +328,121 @@ pub struct Background {
     pub opacity: f32,
     /// Shows only through a background that isn't opaque.
     pub blur: Blur,
+    pub gradient: Option<Gradient>,
+}
+
+/// A second color the window's background runs into from `page`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Gradient {
+    pub to: Rgba,
+    /// In degrees, as CSS counts them: 180 runs from top to bottom.
+    pub angle: f32,
 }
 
 impl Background {
     pub const OPAQUE: Self = Self {
         opacity: 1.,
         blur: Blur::None,
+        gradient: None,
     };
 }
 
-/// The background, as [`set_palette`] last set it.
-static BACKGROUND: RwLock<Background> = RwLock::new(Background::OPAQUE);
-
 pub fn background() -> Background {
-    *BACKGROUND.read().unwrap_or_else(PoisonError::into_inner)
+    look().background
 }
 
 /// The window's own background: the page color at the theme's opacity.
 pub fn window_fill() -> Rgba {
-    let page = palette().page;
-    Rgba {
-        a: page.a * background().opacity,
-        ..page
+    palette().page.opacity(background().opacity)
+}
+
+/// [`window_fill`] with the theme's gradient.
+fn window_background() -> gpui::Background {
+    let Background {
+        opacity, gradient, ..
+    } = background();
+    match gradient {
+        None => window_fill().into(),
+        Some(Gradient { to, angle }) => gpui::linear_gradient(
+            angle,
+            gpui::linear_color_stop(window_fill(), 0.),
+            gpui::linear_color_stop(to.opacity(opacity), 1.),
+        ),
     }
 }
 
 /// Whether anything behind the window shows through it.
 pub fn is_see_through() -> bool {
-    window_fill().a < 1.
+    let Background {
+        opacity, gradient, ..
+    } = background();
+    window_fill().a < 1. || gradient.is_some_and(|gradient| gradient.to.a * opacity < 1.)
 }
 
-/// Switches every window to `palette` over `background`, with gpui-component's own widgets
+/// The color that hides what is under a whole page; `None` when the
+/// background isn't one opaque color, so nothing painted could pass for it.
+pub fn page_cover() -> Option<Rgba> {
+    (!is_see_through() && background().gradient.is_none()).then(window_fill)
+}
+
+/// Switches every window to `look`, with gpui-component's own widgets
 /// (selects, inputs, dialogs, scrollbars) in `mode`.
-pub fn set_palette(palette: Palette, background: Background, mode: ThemeMode, cx: &mut App) {
+pub fn set_look(look: Look, mode: ThemeMode, cx: &mut App) {
     // Leaked once per switch the user makes; `Prefs` calls this only when
-    // the palette changes.
-    *PALETTE.write().unwrap_or_else(PoisonError::into_inner) = Box::leak(Box::new(palette));
-    *BACKGROUND.write().unwrap_or_else(PoisonError::into_inner) = background;
+    // the look changes.
+    *LOOK.write().unwrap_or_else(PoisonError::into_inner) = Box::leak(Box::new(look));
     Theme::change(mode, None, cx);
     apply_component_theme(cx);
     cx.refresh_windows();
 }
 
-/// Tailwind's `rounded-4xl`: a card's corners.
+/// Corners of `rem` rems, as round as the theme has them.
+pub fn radius(rem: f32) -> gpui::Rems {
+    rems(rem * look().corners)
+}
+
+/// Tailwind's `rounded-4xl`: a panel's or a large card's corners.
 pub fn radius_card() -> gpui::Rems {
-    rems(2.)
+    radius(2.)
+}
+
+/// `rounded-2xl`: a small card's corners.
+pub fn radius_tile() -> gpui::Rems {
+    radius(1.)
 }
 
 /// `rounded-[28px]`: a panel's corners.
-pub const PANEL_RADIUS: gpui::Pixels = px(28.);
+pub fn radius_panel() -> gpui::Pixels {
+    px(28. * look().corners)
+}
+
+/// The corners of buttons, fields and badges: fully round, until the theme
+/// makes corners less so.
+pub fn radius_pill() -> gpui::Pixels {
+    let corners = look().corners;
+    if corners < 1. {
+        rem() * 1.25 * corners
+    } else {
+        px(999.)
+    }
+}
+
+/// Fills a card and draws the theme's line around it, inside its edge, so
+/// that a theme with one lays out as a theme without.
+pub fn card<E: Styled>(element: E) -> E {
+    let p = palette();
+    let element = element.bg(p.card);
+    if p.card_border.a == 0. {
+        return element;
+    }
+    element.shadow(vec![BoxShadow {
+        color: p.card_border.into(),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(1.),
+        inset: true,
+    }])
+}
 
 /// Inter's variable font. DirectWrite and Core Text apply its weight axis.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -343,11 +487,10 @@ fn apply_component_theme(cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = FONT_FAMILY.into();
         theme.font_size = rem();
-        theme.radius = rem();
-        theme.radius_lg = rem() * 2.;
+        theme.radius = rem() * look().corners;
+        theme.radius_lg = rem() * 2. * look().corners;
         theme.shadow = false;
         let colors = &mut theme.colors;
-        colors.background = window_fill().into();
         colors.foreground = p.text.into();
         colors.muted = p.surface.into();
         colors.muted_foreground = p.text_muted.into();
@@ -366,6 +509,7 @@ fn apply_component_theme(cx: &mut App) {
         colors.title_bar = p.page.into();
         colors.window_border = p.control.into();
         colors.scrollbar_thumb = p.control_hover.into();
+        theme.tokens.background = ThemeToken::new(window_fill().into(), window_background());
     });
 }
 
@@ -406,18 +550,18 @@ impl Tone {
     pub fn colors(self) -> Colors {
         let p = palette();
         match self {
-            Self::Primary => (p.primary, p.primary_hover, p.on_accent),
-            Self::Positive => (p.positive, p.positive_hover, p.on_accent),
-            Self::Done => (p.positive_done, p.positive_done, p.on_accent),
-            Self::Neutral => (p.surface, p.control, p.text),
-            Self::Inset => (p.surface, p.control_hover, p.text),
-            Self::Destructive => (p.surface, p.destructive_hover, p.text),
-            Self::Danger => (p.destructive_hover, p.danger_hover, p.on_accent),
+            Self::Primary => (p.action, p.action_hover, p.on_action),
+            Self::Positive => (p.positive, p.positive_hover, p.on_positive),
+            Self::Done => (p.positive_done, p.positive_done, p.on_positive_done),
+            Self::Neutral => (p.neutral, p.neutral_hover, p.text),
+            Self::Inset => (p.neutral, p.control_hover, p.text),
+            Self::Destructive => (p.neutral, p.destructive_hover, p.text),
+            Self::Danger => (p.destructive_hover, p.danger_hover, p.on_danger),
             Self::Control => (p.control, p.control_hover, p.text),
-            Self::Alert => (p.destructive_hover, p.alert_hover, p.on_accent),
+            Self::Alert => (p.destructive_hover, p.alert_hover, p.on_danger),
             Self::Scrim => (p.scrim, p.scrim_hover, p.on_accent),
             Self::Kick => (p.control, p.destructive_hover, p.text),
-            Self::Search => (p.search, p.search_hover, p.on_accent),
+            Self::Search => (p.search, p.search_hover, p.on_search),
         }
     }
 }

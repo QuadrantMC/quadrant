@@ -300,7 +300,10 @@ impl ModpacksPage {
 
 /// The look of a text field or select: an `h-10` slate-700 pill.
 fn pill<E: Styled>(control: E) -> E {
-    control.h_10().rounded_full().bg(theme::palette().control)
+    control
+        .h_10()
+        .rounded(theme::radius_pill())
+        .bg(theme::palette().control)
 }
 
 impl Render for ModpacksPage {
@@ -316,8 +319,8 @@ impl Render for ModpacksPage {
             return current;
         };
         // The new view fades in over the old one, on a background that hides
-        // it. A see-through window has none, so there the old one fades out.
-        let see_through = theme::is_see_through();
+        // it. Without one that could, the old one fades out.
+        let cover = theme::page_cover();
         div()
             .size_full()
             .relative()
@@ -331,7 +334,7 @@ impl Render for ModpacksPage {
                         Animation::new(motion::CROSSFADE),
                         move |this, progress| {
                             let gone = motion::CROSSFADE_EASE.ease(progress);
-                            this.when(see_through, |this| this.opacity(1. - gone))
+                            this.when(cover.is_none(), |this| this.opacity(1. - gone))
                         },
                     ),
             )
@@ -339,7 +342,7 @@ impl Render for ModpacksPage {
                 div()
                     .absolute()
                     .inset_0()
-                    .when(!see_through, |this| this.bg(theme::palette().page))
+                    .when_some(cover, |this, cover| this.bg(cover))
                     .occlude()
                     .child(current)
                     .with_animation(

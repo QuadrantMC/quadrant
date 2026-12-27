@@ -14,7 +14,7 @@ pub fn badge(label: impl Into<SharedString>, icon: Option<MdIcon>, fill: Rgba, t
         .gap_1()
         .px_2()
         .py_0p5()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(fill)
         .text_color(text)
         .text_size(rems(11. / theme::FONT_SIZE))

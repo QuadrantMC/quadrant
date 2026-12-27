@@ -294,7 +294,7 @@ impl NotificationsPanel {
                         .p_2()
                         .rounded(theme::radius_card())
                         .bg(theme::palette().destructive_hover)
-                        .text_color(theme::palette().on_accent)
+                        .text_color(theme::palette().on_danger)
                         .child(error),
                 )
             })
@@ -313,7 +313,7 @@ impl NotificationsPanel {
                     .justify_center()
                     .text_center()
                     .rounded(theme::radius_card())
-                    .bg(theme::palette().page)
+                    .map(theme::card)
                     .child(
                         div()
                             .w_full()
@@ -417,8 +417,9 @@ fn history_entry(entry: &HistoryEntry) -> gpui::Div {
                     .px_2()
                     .py_1()
                     .flex_shrink_0()
-                    .rounded_full()
+                    .rounded(theme::radius_pill())
                     .bg(theme::palette().scrim)
+                    .text_color(theme::palette().on_accent)
                     .text_sm()
                     .child(format!("{}x", entry.count)),
             )

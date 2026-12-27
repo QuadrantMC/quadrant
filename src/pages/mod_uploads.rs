@@ -11,7 +11,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::mod_uploads::{LimitReason, ModUploads, UploadLimits, UploadOutcome},
     models::{InstalledMod, ModSource},
@@ -645,7 +645,7 @@ impl UnknownModUploads {
             |id: (&'static str, usize), tone: Tone, label: SharedString, icon, cx: &App| {
                 widgets::small_pill_button(id, tone, label, icon, cx)
                     .h_9()
-                    .disabled(busy)
+                    .map(widgets::disabled_when(busy))
             };
         let upload = |id, tone, label, icon, cx: &mut Context<Self>| {
             let file_name = file.file_name.clone();
@@ -731,8 +731,8 @@ impl UnknownModUploads {
             .debug_selector(|| format!("file-{index}"))
             .gap_2()
             .p_3()
-            .rounded(rems(1.5))
-            .bg(p.page)
+            .rounded(theme::radius(1.5))
+            .map(theme::card)
             .child(
                 h_flex()
                     .flex_wrap()
@@ -855,7 +855,7 @@ impl Render for UnknownModUploads {
                     .items_start()
                     .gap_2()
                     .p_3()
-                    .rounded(rems(1.5))
+                    .rounded(theme::radius(1.5))
                     .bg(p.control)
                     .text_sm()
                     .child(Icon::new(MdIcon::InfoOutline).size_5().flex_shrink_0())
@@ -889,7 +889,7 @@ impl Render for UnknownModUploads {
                             cx,
                         )
                         .h_9()
-                        .disabled(self.busy(cx) || plain == 0)
+                        .map(widgets::disabled_when(self.busy(cx) || plain == 0))
                         .on_click(cx.listener(|this, _, window, cx| this.upload_all(window, cx))),
                     ),
             )

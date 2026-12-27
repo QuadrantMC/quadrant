@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, h_flex, select::Select, v_flex};
+use gpui_component::{h_flex, select::Select, v_flex};
 use quadrant_core::models::ModType;
 
 use super::ModInstallView;
@@ -145,7 +145,7 @@ impl ModInstallView {
                             cx,
                         )
                         .flex_1()
-                        .disabled(!can_install)
+                        .map(widgets::disabled_when(!can_install))
                     })
                     .child({
                         let url = item.url.clone();
@@ -166,7 +166,7 @@ impl ModInstallView {
 fn picker<E: Styled + IntoElement>(select: E) -> AnyElement {
     select
         .h_10()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(theme::palette().control)
         .text_sm()
         .font_weight(FontWeight::BOLD)

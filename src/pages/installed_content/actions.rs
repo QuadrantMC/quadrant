@@ -7,7 +7,7 @@ use gpui::{
     Task, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    Disableable as _, Icon,
+    Icon,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -106,7 +106,7 @@ impl Actions {
             cx,
         )
         .loading(copying)
-        .disabled(self.waits(&control, content, cx));
+        .map(widgets::disabled_when(self.waits(&control, content, cx)));
         let actions = cx.entity();
         button.dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, cx| {
             for target in page.read(cx).content.copy_targets(&control) {
@@ -154,7 +154,7 @@ impl Actions {
         };
         let labels = control.delete_labels(armed, content);
         let button = labelled(control.id("delete"), tone, labels, MdIcon::Delete, cx)
-            .disabled(self.waits(&control, content, cx));
+            .map(widgets::disabled_when(self.waits(&control, content, cx)));
         let groups = content.files_of(&control);
         op_button(button, Op::Delete { control, groups }, Self::ask_delete, cx)
     }

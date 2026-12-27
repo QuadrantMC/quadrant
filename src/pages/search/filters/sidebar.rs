@@ -426,7 +426,7 @@ impl FiltersPanel {
             .py_1p5()
             .gap_2p5()
             .items_center()
-            .rounded_xl()
+            .rounded(theme::radius(0.75))
             .when(disabled, |this| this.opacity(0.55))
             .when(!disabled, |this| {
                 this.cursor_pointer()
@@ -465,7 +465,7 @@ fn picker<E: gpui::Styled>(select: E) -> E {
     select
         .h(rems(2.75))
         .px_2()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .text_sm()
         .font_weight(FontWeight::BOLD)
 }

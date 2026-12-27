@@ -162,7 +162,7 @@ impl SyncPanels {
             .min_h(rems(3.5))
             .p_2()
             .items_center()
-            .rounded_full()
+            .rounded(theme::radius_pill())
             .bg(theme::palette().surface)
             .font_weight(FontWeight::BOLD)
             .child(div().flex_1().min_w_0().px_4().child(label))

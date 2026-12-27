@@ -3,10 +3,10 @@
 use gpui::{
     App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, rems,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
-    Icon,
+    Disableable as _, Icon,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
     h_flex,
 };
@@ -25,10 +25,23 @@ pub fn colored(id: impl Into<ElementId>, (fill, hover, label): Colors, cx: &App)
         .foreground(label.into());
     Button::new(id)
         .custom(variant)
-        .rounded(ButtonRounded::Size(px(999.)))
+        .rounded(ButtonRounded::Size(theme::radius_pill()))
         // A custom variant paints its resting color at 20% strength; the
         // explicit background restores the solid fill, and hover still wins.
         .bg(fill)
+}
+
+/// For [`FluentBuilder::map`]: disables a button while `disabled`, in the
+/// theme's color for that where it has one.
+///
+/// [`FluentBuilder::map`]: gpui::prelude::FluentBuilder::map
+pub fn disabled_when(disabled: bool) -> impl FnOnce(Button) -> Button {
+    move |button| {
+        let fill = theme::palette().disabled;
+        button
+            .disabled(disabled)
+            .when(disabled && fill.a > 0., |button| button.bg(fill))
+    }
 }
 
 /// A fully rounded button in `tone`, for a caller that sizes and fills it.
@@ -49,7 +62,7 @@ pub fn resting_light(id: impl Into<ElementId>, tone: Tone) -> Stateful<Div> {
         .cursor_default()
         .whitespace_nowrap()
         .line_height(gpui::relative(1.25))
-        .rounded(px(999.))
+        .rounded(theme::radius_pill())
         .bg(fill)
         .text_color(label)
 }

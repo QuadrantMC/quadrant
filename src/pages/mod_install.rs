@@ -365,7 +365,7 @@ impl Render for ModInstallView {
                 card,
                 frame.remaining,
                 theme::palette().surface,
-                theme::PANEL_RADIUS,
+                theme::radius_panel(),
             )
             .into_any_element(),
             None => details.into_any_element(),

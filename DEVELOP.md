@@ -72,6 +72,14 @@ Your own themes are JSON files in the data folder's `themes` folder. "Open theme
 
 Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The folder is read again whenever Settings loads; a file that doesn't load is named under the picker with what is wrong with it. The built-ins are the same format, in `assets/themes`.
 
+Some colors follow another one when a file sets only that other one, so a theme can start small: `card` takes `page`, `neutral` takes `surface`, `action` (Share and Update) takes `primary`, `divider` and `titleFill` take `control`, and the labels (`onPrimary`, `onPositive` and the rest) take `onAccent`. `FOLLOWS` in `src/theme.rs` lists them all. Three are see-through in Quadrant and add something where a theme gives them a color: `cardBorder` draws a line around cards, `chrome` is laid over the background of the rail and the title bar, and `disabled` fills buttons that can't be pressed.
+
+A theme has shapes too, taken from the theme it extends when left out. `corners` is how round everything is, from 0 (square) to 1 (Quadrant's), and `dividerWidth` is the width in pixels, 0 to 8, of the line beside the rail and under the title bar. `backgroundGradient` runs the window's background from `page` to a second color; `angle` is in degrees, 180 (top to bottom) unless it says:
+
+```json
+{ "name": "Dusk", "corners": 0.4, "dividerWidth": 1, "backgroundGradient": { "to": "#4a1259", "angle": 165 }, "colors": { "page": "#1a0b36", "cardBorder": "#ffffff14" } }
+```
+
 A theme can also let the desktop show through the window. `backgroundOpacity` is a number from 0 (invisible) to 1 (opaque, the default), and `backgroundBlur` is what the system makes of what shows through: `none` (the default), `mica`, `micaAlt` or `acrylic`. An opaque background hides the blur, so set both:
 
 ```json

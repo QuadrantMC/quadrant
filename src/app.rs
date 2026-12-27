@@ -360,7 +360,13 @@ impl QuadrantApp {
                             }))
                     })),
             )
-            .child(div().w(px(4.)).h_full().bg(theme::palette().control))
+            .bg(theme::palette().chrome)
+            .child(
+                div()
+                    .w(px(theme::look().divider_width))
+                    .h_full()
+                    .bg(theme::palette().divider),
+            )
     }
 
     /// Whether the app draws the window buttons, which it doesn't where the
@@ -422,8 +428,9 @@ impl QuadrantApp {
             .gap_3()
             .px_4()
             .py_2()
-            .border_b_4()
-            .border_color(theme::palette().control)
+            .bg(theme::palette().chrome)
+            .border_b(px(theme::look().divider_width))
+            .border_color(theme::palette().divider)
             .window_control_area(WindowControlArea::Drag)
             .when(!cfg!(target_os = "windows"), |this| {
                 this.on_mouse_down(
@@ -465,7 +472,7 @@ impl QuadrantApp {
             // Where the OS draws the window buttons the bell stands alone,
             // without the buttons' rounded container.
             .when(self.draws_window_buttons(window), |this| {
-                this.rounded_full()
+                this.rounded(theme::radius_pill())
                     .bg(theme::palette().surface)
                     .child(
                         widgets::round_button(
@@ -526,9 +533,13 @@ fn rail_button(route: Route, active: bool, cx: &App) -> Button {
         Route::Search => p.rail_search,
         Route::InstalledContent => p.rail_installed_content,
         Route::Account => p.rail_account,
-        Route::Settings => p.text_muted,
+        Route::Settings => p.rail_settings,
     };
-    let base = if active { p.control } else { p.surface };
+    let base = if active {
+        p.rail_button_active
+    } else {
+        p.rail_button
+    };
     widgets::colored(route.id(), (base, accent, p.text), cx)
         .size_12()
         .child(Icon::new(route.icon()).size_6())
@@ -541,8 +552,8 @@ fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
         .min_w_0()
         .px_4()
         .py_1p5()
-        .rounded_full()
-        .bg(theme::palette().control)
+        .rounded(theme::radius_pill())
+        .bg(theme::palette().title_fill)
         .text_lg()
         .font_weight(FontWeight::EXTRA_BOLD)
         .truncate()

@@ -1,11 +1,13 @@
 //! Color themes: the built-ins in `assets/themes` and the user's own JSON
-//! files in `<data dir>/themes`, both read by [`parse`] into a [`Palette`].
+//! files in `<data dir>/themes`, both read by [`parse`] into a [`Look`].
 //!
 //! A file names its theme, its `mode` (`dark` or `light`), the built-in it
 //! `extends` (Quadrant unless it says) and any of the palette's colors under
 //! their camelCase names, as `#rrggbb` or `#rrggbbaa`; the rest come from the
-//! theme it extends. `backgroundOpacity` (0 to 1) and `backgroundBlur` say how
-//! the desktop shows through the window, which is opaque without them.
+//! theme it extends, or follow a color the file does set ([`theme::FOLLOWS`]).
+//! `corners`, `dividerWidth` and `backgroundGradient` come from there too.
+//! `backgroundOpacity` (0 to 1) and `backgroundBlur` say how the desktop shows
+//! through the window, which is opaque without them.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,7 +18,7 @@ use gpui::{App, Global, Rgba, SharedString};
 use gpui_component::ThemeMode;
 use serde_json::{Map, Value};
 
-use crate::theme::{self, Background, Blur, Palette};
+use crate::theme::{self, Background, Blur, Gradient, Look, Palette};
 
 /// A theme's id as `colorTheme` keeps it: a built-in's slug, or
 /// `custom:<file stem>` for a user's file. Settings sync can bring one this
@@ -52,8 +54,7 @@ pub struct ColorTheme {
     pub id: ThemeId,
     pub name: SharedString,
     pub mode: ThemeMode,
-    pub palette: Palette,
-    pub background: Background,
+    pub look: Look,
 }
 
 /// A user's theme file that didn't load, and why.
@@ -100,14 +101,14 @@ pub fn built_in() -> &'static [ColorTheme] {
     &BUILT_IN
 }
 
-fn built_in_palette(slug: &str) -> Option<Palette> {
+fn built_in_look(slug: &str) -> Option<Look> {
     if slug == ThemeId::QUADRANT {
-        return Some(theme::QUADRANT);
+        return Some(Look::QUADRANT);
     }
     built_in()
         .iter()
         .find(|theme| theme.id.as_str() == slug)
-        .map(|theme| theme.palette)
+        .map(|theme| theme.look)
 }
 
 /// Reads a theme file. `base` resolves `extends`; the built-ins pass none,
@@ -115,7 +116,7 @@ fn built_in_palette(slug: &str) -> Option<Palette> {
 pub fn parse(
     id: ThemeId,
     json: &str,
-    base: impl Fn(&str) -> Option<Palette>,
+    base: impl Fn(&str) -> Option<Look>,
 ) -> Result<ColorTheme, String> {
     let Value::Object(mut file) = serde_json::from_str::<Value>(json).map_err(|e| e.to_string())?
     else {
@@ -131,22 +132,17 @@ pub fn parse(
         Some(Value::String(mode)) if mode == "light" => ThemeMode::Light,
         Some(_) => return Err("\"mode\" must be \"dark\" or \"light\"".into()),
     };
-    let mut palette = match file.remove("extends") {
-        None => theme::QUADRANT,
+    let base = match file.remove("extends") {
+        None => Look::QUADRANT,
         Some(Value::String(slug)) => base(&slug)
-            .or_else(|| (slug == ThemeId::QUADRANT).then_some(theme::QUADRANT))
+            .or_else(|| (slug == ThemeId::QUADRANT).then_some(Look::QUADRANT))
             .ok_or_else(|| format!("\"extends\": no built-in theme is called \"{slug}\""))?,
         Some(_) => return Err("\"extends\" must be a built-in theme's id".into()),
     };
-    let opacity = match file.remove("backgroundOpacity") {
-        None => Background::OPAQUE.opacity,
-        Some(value) => value
-            .as_f64()
-            .filter(|opacity| (0.0..=1.0).contains(opacity))
-            .ok_or_else(|| {
-                format!("\"backgroundOpacity\" must be a number from 0 to 1, got {value}")
-            })? as f32,
-    };
+    let opacity = number(&mut file, "backgroundOpacity", 1.)?.unwrap_or(Background::OPAQUE.opacity);
+    let corners = number(&mut file, "corners", 1.)?.unwrap_or(base.corners);
+    let divider_width =
+        number(&mut file, "dividerWidth", MAX_DIVIDER_WIDTH)?.unwrap_or(base.divider_width);
     let blur = match file.remove("backgroundBlur") {
         None => Blur::None,
         Some(value) => Blur::ALL
@@ -160,6 +156,10 @@ pub fn parse(
                 )
             })?,
     };
+    let gradient = file
+        .remove("backgroundGradient")
+        .map(|value| parse_gradient(&value))
+        .transpose()?;
     let colors = match file.remove("colors") {
         None => Map::new(),
         Some(Value::Object(colors)) => colors,
@@ -168,24 +168,98 @@ pub fn parse(
     if let Some(key) = file.keys().next() {
         return Err(format!("unknown key \"{key}\""));
     }
+    let mut palette = base.palette;
+    let mut given = Vec::new();
     for (key, value) in colors {
-        let slot = Palette::FIELDS
+        let field = Palette::FIELDS
             .iter()
+            .copied()
             .find(|field| camel_case(field) == key)
-            .and_then(|field| palette.field_mut(field))
             .ok_or_else(|| format!("\"colors\": unknown color \"{key}\""))?;
-        *slot = value
-            .as_str()
-            .and_then(parse_hex)
-            .ok_or_else(|| format!("\"{key}\": expected #rrggbb or #rrggbbaa, got {value}"))?;
+        let color = parse_color(&key, &value)?;
+        set(&mut palette, field, color);
+        given.push(field);
     }
+    for &(follower, leader, fill) in theme::FOLLOWS {
+        let follows = given.contains(&leader) || given.contains(&fill);
+        if follows
+            && !given.contains(&follower)
+            && let Some(color) = palette.field(leader)
+        {
+            set(&mut palette, follower, color);
+            given.push(follower);
+        }
+    }
+    // A gradient runs from `page`, so one made for another page goes with it.
+    let inherited = base
+        .background
+        .gradient
+        .filter(|_| !given.contains(&"page"));
     Ok(ColorTheme {
         id,
         name: name.into(),
         mode,
-        palette,
-        background: Background { opacity, blur },
+        look: Look {
+            palette,
+            background: Background {
+                opacity,
+                blur,
+                gradient: gradient.or(inherited),
+            },
+            corners,
+            divider_width,
+        },
     })
+}
+
+/// The widest `dividerWidth`, in pixels.
+const MAX_DIVIDER_WIDTH: f32 = 8.;
+
+fn set(palette: &mut Palette, field: &str, color: Rgba) {
+    if let Some(slot) = palette.field_mut(field) {
+        *slot = color;
+    }
+}
+
+/// Takes `key` out of `file`: a number from 0 to `max`.
+fn number(file: &mut Map<String, Value>, key: &str, max: f32) -> Result<Option<f32>, String> {
+    let Some(value) = file.remove(key) else {
+        return Ok(None);
+    };
+    match value.as_f64().map(|number| number as f32) {
+        Some(number) if (0. ..=max).contains(&number) => Ok(Some(number)),
+        _ => Err(format!(
+            "\"{key}\" must be a number from 0 to {max}, got {value}"
+        )),
+    }
+}
+
+fn parse_gradient(value: &Value) -> Result<Gradient, String> {
+    let expected = || {
+        format!(
+            "\"backgroundGradient\" must be {{ \"to\": \"#rrggbb\", \"angle\": degrees }}, got {value}"
+        )
+    };
+    let mut gradient = value.as_object().ok_or_else(expected)?.clone();
+    let to = gradient.remove("to").ok_or_else(expected)?;
+    let angle = match gradient.remove("angle") {
+        None => 180.,
+        Some(angle) => angle.as_f64().ok_or_else(expected)? as f32,
+    };
+    if !gradient.is_empty() {
+        return Err(expected());
+    }
+    Ok(Gradient {
+        to: parse_color("backgroundGradient", &to)?,
+        angle,
+    })
+}
+
+fn parse_color(key: &str, value: &Value) -> Result<Rgba, String> {
+    value
+        .as_str()
+        .and_then(parse_hex)
+        .ok_or_else(|| format!("\"{key}\": expected #rrggbb or #rrggbbaa, got {value}"))
 }
 
 fn parse_hex(text: &str) -> Option<Rgba> {
@@ -226,8 +300,15 @@ fn camel_case(snake: &str) -> String {
     camel
 }
 
-/// A theme file listing every color of `palette`, over an opaque background.
-pub fn to_json(name: &str, palette: &Palette) -> String {
+/// Quadrant as a theme file that lists every key but `backgroundGradient`,
+/// which it has none of.
+pub fn example_json(name: &str) -> String {
+    let Look {
+        palette,
+        background,
+        corners,
+        divider_width,
+    } = Look::QUADRANT;
     let colors: Map<String, Value> = Palette::FIELDS
         .iter()
         .filter_map(|field| Some((camel_case(field), to_hex(palette.field(field)?).into())))
@@ -235,8 +316,10 @@ pub fn to_json(name: &str, palette: &Palette) -> String {
     let file = serde_json::json!({
         "name": name,
         "mode": "dark",
-        "backgroundOpacity": Background::OPAQUE.opacity,
-        "backgroundBlur": Background::OPAQUE.blur.as_str(),
+        "backgroundOpacity": background.opacity,
+        "backgroundBlur": background.blur.as_str(),
+        "corners": corners,
+        "dividerWidth": divider_width,
         "colors": colors,
     });
     serde_json::to_string_pretty(&file).unwrap_or_default() + "\n"
@@ -278,7 +361,7 @@ impl Themes {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let loaded = std::fs::read_to_string(&path)
                 .map_err(|error| error.to_string())
-                .and_then(|json| parse(ThemeId::custom(&stem), &json, built_in_palette));
+                .and_then(|json| parse(ThemeId::custom(&stem), &json, built_in_look));
             match loaded {
                 Ok(theme) => themes.custom.push(theme),
                 Err(error) => themes.broken.push(BrokenTheme {
@@ -318,10 +401,7 @@ pub fn prepare_folder(folder: &Path) -> std::io::Result<()> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
     });
     if !has_theme {
-        std::fs::write(
-            folder.join("example.json"),
-            to_json("Example", &theme::QUADRANT),
-        )?;
+        std::fs::write(folder.join("example.json"), example_json("Example"))?;
     }
     Ok(())
 }
@@ -368,21 +448,18 @@ mod tests {
     }
 
     #[test]
-    fn the_quadrant_file_is_the_default_palette() {
-        assert_eq!(built_in()[0].palette, theme::QUADRANT);
+    fn the_quadrant_file_is_the_default_look() {
+        assert_eq!(built_in()[0].look, Look::QUADRANT);
         assert_eq!(built_in()[0].name, "Quadrant");
     }
 
     #[test]
     fn the_example_round_trips() {
-        let example = parse(
-            ThemeId::custom("example"),
-            &to_json("Example", &theme::QUADRANT),
-            |_| None,
-        )
+        let example = parse(ThemeId::custom("example"), &example_json("Example"), |_| {
+            None
+        })
         .unwrap();
-        assert_eq!(example.palette, theme::QUADRANT);
-        assert_eq!(example.background, Background::OPAQUE);
+        assert_eq!(example.look, Look::QUADRANT);
         assert_eq!(example.name, "Example");
         assert_eq!(example.id.as_str(), "custom:example");
     }
@@ -392,22 +469,22 @@ mod tests {
         let theme = parse(
             ThemeId::custom("mine"),
             r##"{ "name": "Mine", "mode": "light", "extends": "dracula", "colors": { "page": "#000000", "scrim": "#ff000080" } }"##,
-            built_in_palette,
+            built_in_look,
         )
         .unwrap();
-        let dracula = built_in_palette("dracula").unwrap();
+        let dracula = built_in_look("dracula").unwrap().palette;
         assert_eq!(theme.mode, ThemeMode::Light);
-        assert_eq!(theme.palette.page, gpui::rgb(0x000000));
-        assert_eq!(theme.palette.scrim, gpui::rgba(0xff000080));
-        assert_eq!(theme.palette.surface, dracula.surface);
+        assert_eq!(theme.look.palette.page, gpui::rgb(0x000000));
+        assert_eq!(theme.look.palette.scrim, gpui::rgba(0xff000080));
+        assert_eq!(theme.look.palette.surface, dracula.surface);
 
         let plain = parse(
             ThemeId::custom("plain"),
             r##"{ "name": "Plain" }"##,
-            built_in_palette,
+            built_in_look,
         )
         .unwrap();
-        assert_eq!(plain.palette, theme::QUADRANT);
+        assert_eq!(plain.look, Look::QUADRANT);
         assert_eq!(plain.mode, ThemeMode::Dark);
     }
 
@@ -415,7 +492,7 @@ mod tests {
     fn a_theme_says_how_the_desktop_shows_through() {
         let background = |keys: &str| {
             let json = format!(r##"{{ "name": "Glass"{keys} }}"##);
-            parse(ThemeId::custom("glass"), &json, built_in_palette).map(|theme| theme.background)
+            parse(ThemeId::custom("glass"), &json, built_in_look).map(|theme| theme.look.background)
         };
         assert_eq!(background(""), Ok(Background::OPAQUE));
         for (name, blur) in [
@@ -425,8 +502,12 @@ mod tests {
             ("acrylic", Blur::Acrylic),
         ] {
             let keys = format!(r##", "backgroundOpacity": 0.75, "backgroundBlur": "{name}""##);
-            let opacity = 0.75;
-            assert_eq!(background(&keys), Ok(Background { opacity, blur }));
+            let expected = Background {
+                opacity: 0.75,
+                blur,
+                gradient: None,
+            };
+            assert_eq!(background(&keys), Ok(expected));
         }
         for opacity in ["0", "1", "1.0"] {
             assert!(background(&format!(r##", "backgroundOpacity": {opacity}"##)).is_ok());
@@ -441,9 +522,207 @@ mod tests {
         }
     }
 
+    fn custom(json: &str) -> Look {
+        parse(ThemeId::custom("mine"), json, built_in_look)
+            .unwrap()
+            .look
+    }
+
+    #[test]
+    fn colors_a_file_leaves_out_follow_the_ones_it_sets() {
+        let base = built_in_look("nord").unwrap().palette;
+        let followed = custom(
+            r##"{ "name": "A", "extends": "nord", "colors": { "page": "#010101", "primary": "#020202", "onAccent": "#030303", "positive": "#040404" } }"##,
+        )
+        .palette;
+        assert_eq!(followed.card, gpui::rgb(0x010101));
+        assert_eq!(followed.action, gpui::rgb(0x020202));
+        assert_eq!(followed.on_action, gpui::rgb(0x030303));
+        assert_eq!(followed.on_positive, gpui::rgb(0x030303));
+        assert_eq!(followed.neutral, base.neutral, "nothing it follows was set");
+
+        let refilled = custom(
+            r##"{ "name": "A", "extends": "nord", "colors": { "action": "#020202", "positive": "#040404" } }"##,
+        )
+        .palette;
+        assert_eq!(
+            refilled.on_action, base.on_primary,
+            "nord's label was chosen for nord's fill"
+        );
+        assert_eq!(refilled.on_positive, base.on_accent);
+
+        let told = custom(
+            r##"{ "name": "A", "extends": "nord", "colors": { "page": "#010101", "card": "#020202" } }"##,
+        )
+        .palette;
+        assert_eq!(told.card, gpui::rgb(0x020202));
+    }
+
+    #[test]
+    fn a_theme_says_its_shapes_and_gradient() {
+        let look = custom(
+            r##"{ "name": "A", "corners": 0.5, "dividerWidth": 1, "backgroundGradient": { "to": "#010203", "angle": 90 } }"##,
+        );
+        assert_eq!((look.corners, look.divider_width), (0.5, 1.));
+        let gradient = Gradient {
+            to: gpui::rgb(0x010203),
+            angle: 90.,
+        };
+        assert_eq!(look.background.gradient, Some(gradient));
+
+        let vaporwave = built_in_look("vaporwave").unwrap();
+        assert!(vaporwave.background.gradient.is_some());
+        let child = custom(r##"{ "name": "A", "extends": "vaporwave" }"##);
+        assert_eq!(child, vaporwave);
+        let repainted =
+            custom(r##"{ "name": "A", "extends": "vaporwave", "colors": { "page": "#000000" } }"##);
+        assert_eq!(repainted.background.gradient, None);
+
+        let error = |keys: &str| {
+            let json = format!(r##"{{ "name": "A", {keys} }}"##);
+            parse(ThemeId::custom("bad"), &json, built_in_look).unwrap_err()
+        };
+        assert!(error(r##""corners": 2"##).contains("corners"));
+        assert!(error(r##""dividerWidth": 9"##).contains("dividerWidth"));
+        for gradient in [
+            r##""#000000""##,
+            r##"{ "angle": 90 }"##,
+            r##"{ "to": "red" }"##,
+            r##"{ "to": "#000000", "angle": "down" }"##,
+            r##"{ "to": "#000000", "from": "#000000" }"##,
+        ] {
+            let error = error(&format!(r##""backgroundGradient": {gradient}"##));
+            assert!(error.contains("backgroundGradient"), "{error}");
+        }
+    }
+
+    /// WCAG's contrast ratio, with a see-through `front` laid on `back`.
+    fn contrast(front: Rgba, back: Rgba) -> f32 {
+        let front = back.blend(front);
+        let luminance = |color: Rgba| {
+            let linear = |channel: f32| {
+                if channel <= 0.04045 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (a, b) = (luminance(front), luminance(back));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Quadrant is left out: its look is settled.
+    #[test]
+    fn built_ins_are_readable() {
+        let mut faint = Vec::new();
+        for theme in &built_in()[1..] {
+            let p = theme.look.palette;
+            let on = |back: Rgba, front: Rgba| back.blend(front);
+            let mut check = |what: &str, front: Rgba, back: Rgba, least: f32| {
+                let ratio = contrast(front, back);
+                if ratio < least {
+                    faint.push(format!("{} {what}: {ratio:.2} < {least}", theme.name));
+                }
+            };
+            for (place, back) in [
+                ("page", p.page),
+                ("panel", p.surface),
+                ("card", p.card),
+                ("hovered card", p.card_hover),
+                ("rail", on(p.page, p.chrome)),
+            ] {
+                check(&format!("text on {place}"), p.text, back, 7.);
+                check(&format!("muted on {place}"), p.text_muted, back, 4.5);
+                check(&format!("subtle on {place}"), p.text_subtle, back, 3.);
+            }
+            for (what, label, fill) in [
+                ("badge", p.text_badge, p.control),
+                ("neutral", p.text, p.neutral),
+                ("neutral hover", p.text, p.neutral_hover),
+                (
+                    "open page",
+                    p.text,
+                    on(on(p.page, p.chrome), p.rail_button_active),
+                ),
+                ("hovered modpacks", p.text, p.rail_modpacks),
+                ("hovered modpack", p.text, p.rail_current_modpack),
+                ("hovered search", p.text, p.rail_search),
+                ("hovered content", p.text, p.rail_installed_content),
+                ("hovered account", p.text, p.rail_account),
+                ("hovered settings", p.text, p.rail_settings),
+                ("title", p.text, on(on(p.page, p.chrome), p.title_fill)),
+                ("primary", p.on_primary, p.primary),
+                ("primary hover", p.on_primary, p.primary_hover),
+                ("action", p.on_action, p.action),
+                ("action hover", p.on_action, p.action_hover),
+                ("positive", p.on_positive, p.positive),
+                ("positive hover", p.on_positive, p.positive_hover),
+                ("done", p.on_positive_done, p.positive_done),
+                ("danger", p.on_danger, p.destructive_hover),
+                ("danger hover", p.on_danger, p.danger_hover),
+                ("alert hover", p.on_danger, p.alert_hover),
+                ("delete hover", p.text, p.destructive_hover),
+                ("search", p.on_search, p.search),
+                ("search hover", p.on_search, p.search_hover),
+                ("caution", p.on_accent, p.caution),
+                ("chip", p.chip_remove_text, p.chip_remove),
+                ("warning", p.warning_text, on(p.card, p.warning_fill)),
+                (
+                    "failure",
+                    p.warning_box_text,
+                    on(p.page, p.warning_box_fill),
+                ),
+                (
+                    "curseforge",
+                    p.curseforge_pill_text,
+                    on(p.card, p.curseforge_pill_fill),
+                ),
+                (
+                    "modrinth",
+                    p.modrinth_pill_text,
+                    on(p.card, p.modrinth_pill_fill),
+                ),
+                (
+                    "uploaded",
+                    p.uploaded_pill_text,
+                    on(p.card, p.uploaded_pill_fill),
+                ),
+                (
+                    "cloud",
+                    p.cloud_badge_text,
+                    on(p.surface, p.cloud_badge_fill),
+                ),
+                (
+                    "synced",
+                    p.synced_badge_text,
+                    on(p.surface, p.synced_badge_fill),
+                ),
+            ] {
+                check(what, label, fill, 4.5);
+            }
+            for (kind, fill) in [
+                ("neutral", p.control),
+                ("success", p.positive),
+                ("error", p.destructive_hover),
+                ("warning", p.caution),
+            ] {
+                let button = on(fill, p.scrim);
+                check(
+                    &format!("clear on {kind} snackbar"),
+                    p.on_accent,
+                    button,
+                    4.5,
+                );
+            }
+        }
+        assert!(faint.is_empty(), "{}", faint.join("\n"));
+    }
+
     #[test]
     fn errors_name_the_key() {
-        let error = |json: &str| parse(ThemeId::custom("bad"), json, built_in_palette).unwrap_err();
+        let error = |json: &str| parse(ThemeId::custom("bad"), json, built_in_look).unwrap_err();
         assert!(error(r##"{ "name": "A", "colors": { "pgae": "#000000" } }"##).contains("pgae"));
         assert!(error(r##"{ "name": "A", "colors": { "page": "#00000" } }"##).contains("page"));
         assert!(error(r##"{ "name": "A", "colors": { "page": "red" } }"##).contains("page"));

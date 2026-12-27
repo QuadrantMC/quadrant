@@ -339,7 +339,7 @@ impl ModCards {
                         .items_center()
                         .justify_center()
                         .size_7()
-                        .rounded_full()
+                        .rounded(theme::radius_pill())
                         .cursor_pointer()
                         .text_color(theme::palette().text_muted)
                         .hover(|this| {
@@ -354,7 +354,7 @@ impl ModCards {
             .h_10()
             .pl_3p5()
             .pr_3()
-            .rounded_full()
+            .rounded(theme::radius_pill())
             .bg(theme::palette().control)
             .text_sm()
             .font_weight(FontWeight::BOLD);

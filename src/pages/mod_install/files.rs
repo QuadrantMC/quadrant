@@ -310,14 +310,14 @@ impl ModInstallView {
             .p_3()
             .gap_3()
             .items_center()
-            .rounded_2xl()
+            .rounded(theme::radius_tile())
             .border_2()
             .border_color(if picked {
                 p.primary.into()
             } else {
                 gpui::transparent_black()
             })
-            .bg(p.page)
+            .map(theme::card)
             .child(
                 v_flex()
                     .flex_1()
