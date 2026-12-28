@@ -96,12 +96,11 @@ impl SyncPanel {
         let kick = self.cloud.read(cx).can_kick(synced, &username).then(|| {
             let button = widgets::pill_button(
                 SharedString::from(format!("kick-{username}")),
-                Tone::Destructive,
+                Tone::DestructiveControl,
                 t("kick"),
                 None,
                 cx,
             )
-            .mr_4()
             .debug_selector(|| format!("kick-{username}"));
             let op = Op::Kick {
                 modpack_id: synced.modpack_id.clone(),
@@ -122,14 +121,10 @@ impl SyncPanel {
             )
         });
         h_flex()
-            .my_3()
-            .min_h(rems(3.5))
-            .p_2()
+            .min_h(rems(3.))
             .items_center()
-            .rounded(theme::radius_pill())
-            .bg(theme::palette().control)
             .font_weight(FontWeight::BOLD)
-            .child(div().flex_1().min_w_0().px_4().child(label))
+            .child(div().flex_1().min_w_0().child(label))
             .children(kick)
             .into_any_element()
     }
@@ -241,6 +236,7 @@ impl Render for SyncPanel {
                 .px_4()
                 .pb_4()
                 .children(members)
+                .child(div().h_3())
                 .child(self.actions(&pack, cx))
         });
         v_flex()

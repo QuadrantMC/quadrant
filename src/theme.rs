@@ -647,8 +647,8 @@ pub enum Tone {
     Scrim,
     /// red-700 that turns red-600 on hover: the bell with unread notifications.
     Alert,
-    /// slate-700 that turns red-700 on hover, on a slate-800 panel: deleting a
-    /// pack from Quadrant Sync.
+    /// slate-700 that turns red-700 on hover, on a slate-800 panel: kicking a
+    /// Quadrant Sync member.
     DestructiveControl,
     /// sky-700: the Search button.
     Search,

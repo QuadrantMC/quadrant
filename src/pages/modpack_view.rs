@@ -148,7 +148,8 @@ fn details(
     ];
     let badges = badges
         .into_iter()
-        .filter_map(|(has, badge)| has.then(|| badge.element()));
+        .filter(|(has, _)| *has)
+        .map(|(_, badge)| badge.element());
     let dates: Vec<_> = [here, in_sync.map(cloud_date)]
         .into_iter()
         .flatten()
