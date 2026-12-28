@@ -1,23 +1,25 @@
 //! The list of modpacks: its toolbar with the search box, what a Quadrant
-//! Share code typed there brings up, and a card per modpack.
+//! Share code typed there brings up, the applied modpack in a large card, then
+//! a row per modpack, those of this computer first.
 
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon,
-    button::Button,
-    h_flex,
+    GlobalState, Icon, h_flex,
     input::{Input, InputEvent, InputState},
+    menu::DropdownMenu as _,
     scroll::ScrollableElement as _,
     v_flex,
 };
 use quadrant_core::{
-    account::quadrant_sync::pair_modpacks, links::parse_share_code, models::LocalModpack,
+    account::quadrant_sync::{Modpack, pair_modpacks},
+    links::parse_share_code,
+    models::LocalModpack,
     modpacks::listing_order,
 };
 
@@ -27,8 +29,10 @@ use super::{
     cloud::CloudList,
     form,
     install::Installer,
+    menu,
     op::Op,
     pill,
+    sync_panel::SyncPanel,
 };
 use crate::{
     assets::MdIcon,
@@ -37,21 +41,24 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    ops::{self, InFlight, op_button},
-    pages::mod_grid::HintedList,
+    ops::InFlight,
+    pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
-    widgets::{self, Round},
+    widgets,
 };
 
-/// About one modpack card, for the scrollbar until cards are measured.
-const CARD_HINT: Pixels = px(260.);
+/// About one modpack's row, for the scrollbar until the rows are measured.
+const ROW_HINT: Pixels = px(84.);
 
 pub struct ModpackList {
     pub(super) search: Entity<InputState>,
     local: Entity<LocalPacks>,
     pub(super) cloud: Entity<CloudList>,
     pub(super) cards: Cards,
+    installer: Entity<Installer>,
+    /// The Quadrant Sync panel of the Details opened last.
+    pub(super) sync_panel: Option<Entity<SyncPanel>>,
     /// The local packs, the cloud packs or the search changed since `packs`
     /// and `rows` were made: pairing the packs is too slow for every frame.
     stale: bool,
@@ -61,6 +68,9 @@ pub struct ModpackList {
     rows: Vec<Row>,
     /// Virtualized: only the cards on screen are drawn.
     list: HintedList,
+    /// A menu was open when the mouse was pressed last, so that press closes it
+    /// and does nothing to the row under it.
+    closes_a_menu: bool,
 }
 
 /// One item of the list.
@@ -73,10 +83,21 @@ enum Row {
     SyncFailed(SharedString),
     /// The list's only item while it loads, failed or is empty.
     Status,
-    /// The card of the modpack at this place in `packs`. A card keeps its
-    /// place in the list, and so the list its scroll position, when another
-    /// modpack takes the place.
-    Card(usize),
+    /// The applied modpack, at this place in `packs`.
+    Applied(usize),
+    /// What the rows after it are, as the locales call it.
+    Heading(&'static str),
+    /// The row of the modpack at this place in `packs`. A row keeps its place
+    /// in the list, and so the list its scroll position, when another modpack
+    /// takes the place.
+    Pack(usize),
+}
+
+impl Row {
+    /// Whether it is on the panel around the modpacks.
+    fn on_panel(&self) -> bool {
+        matches!(self, Self::Applied(_) | Self::Heading(_) | Self::Pack(_))
+    }
 }
 
 impl EventEmitter<OpenMods> for ModpackList {}
@@ -107,13 +128,20 @@ impl ModpackList {
         Self {
             search,
             local,
-            cards: Cards::new(cloud.clone(), installer, cx),
+            cards: Cards::new(cloud.clone(), installer.clone(), cx),
+            installer,
+            sync_panel: None,
             cloud,
             stale: true,
             packs: Vec::new(),
             rows: Vec::new(),
-            list: HintedList::new(CARD_HINT),
+            list: HintedList::new(ROW_HINT),
+            closes_a_menu: false,
         }
+    }
+
+    pub(super) fn closes_a_menu(&self) -> bool {
+        self.closes_a_menu
     }
 
     /// Has the next frame make the rows again.
@@ -154,22 +182,68 @@ impl ModpackList {
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
     }
 
-    /// The toolbar, the share banner, a failed Sync listing, then the cards of
-    /// the packs the search finds, or the one status item in their place.
+    /// Where the local modpack `name` is besides this computer.
+    pub fn elsewhere(&mut self, name: &str, cx: &mut Context<Self>) -> Elsewhere {
+        self.prepare(cx);
+        let synced = self.packs.iter().find_map(|pack| match pack {
+            Modpack::Both(local, cloud) if local.name == name => Some(cloud.record.clone()),
+            _ => None,
+        });
+        Elsewhere {
+            synced_at: synced.as_ref().map(|record| record.synced_at()),
+            sync_panel: synced
+                .map(|record| self.sync_panel(&record.modpack_id, Some(name), cx).into()),
+            prism: self.cards.prism.read(cx).applied_line(name),
+        }
+    }
+
+    /// The Quadrant Sync panel of the pack with `modpack_id`, which is
+    /// installed here as `local_name` if it is.
+    pub fn sync_panel(
+        &mut self,
+        modpack_id: &str,
+        local_name: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Entity<SyncPanel> {
+        let known = self.sync_panel.take();
+        let known = known.filter(|panel| panel.read(cx).is_of(modpack_id, local_name));
+        let panel = known.unwrap_or_else(|| {
+            let (cloud, installer) = (self.cloud.clone(), self.installer.clone());
+            let (id, name) = (modpack_id.to_string(), local_name.map(str::to_string));
+            cx.new(|cx| SyncPanel::new(cloud, installer, id, name, cx))
+        });
+        self.sync_panel.insert(panel).clone()
+    }
+
+    /// The toolbar, the share banner, a failed Sync listing, then the packs
+    /// the search finds, or the one status item in their place.
     fn read_rows(&self, cx: &App) -> Vec<Row> {
         let query = self.search.read(cx).value();
         let mut rows = vec![Row::Toolbar];
         rows.extend(parse_share_code(&query).map(Row::Banner));
         rows.extend(self.cloud.read(cx).failed().cloned().map(Row::SyncFailed));
-        let found = self.packs.iter().enumerate();
-        let mut found = found
-            .filter(|(_, pack)| pack.matches(&query))
-            .map(|(place, _)| Row::Card(place))
-            .peekable();
-        if found.peek().is_none() {
+        let before = rows.len();
+        let mut heading = None;
+        for (place, pack) in self.packs.iter().enumerate() {
+            if !pack.matches(&query) {
+                continue;
+            }
+            let under = match pack {
+                Modpack::Local(local) | Modpack::Both(local, _) if local.is_applied => {
+                    rows.push(Row::Applied(place));
+                    continue;
+                }
+                Modpack::Local(_) | Modpack::Both(..) => "yourModpacks",
+                Modpack::Cloud(_) => "onlyInSync",
+            };
+            if heading.replace(under) != Some(under) {
+                rows.push(Row::Heading(under));
+            }
+            rows.push(Row::Pack(place));
+        }
+        if rows.len() == before {
             rows.push(Row::Status);
         }
-        rows.extend(found);
         rows
     }
 
@@ -202,18 +276,31 @@ impl ModpackList {
                 .child(widgets::warning_box(error.clone()))
                 .into_any_element(),
             Some(Row::Status) => self.in_panel(ix, self.render_status(cx)),
-            Some(&Row::Card(place)) => {
-                let card = self.cards.render(place, &self.packs[place], cx);
-                let last = ix + 1 == self.rows.len();
-                let card = div().pt_5().when(last, |this| this.pb_5()).child(card);
-                self.in_panel(ix, card.into_any_element())
+            Some(&Row::Applied(place)) => {
+                let card = self.cards.applied(place, &self.packs[place], cx);
+                self.in_panel(ix, div().pt_5().child(card).into_any_element())
+            }
+            Some(&Row::Heading(name)) => {
+                let heading = div()
+                    .pt_5()
+                    .px_6()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::palette().text_muted)
+                    .child(widgets::heading(t(name)));
+                self.in_panel(ix, heading.into_any_element())
+            }
+            Some(&Row::Pack(place)) => {
+                let row = self.cards.row(place, &self.packs[place], cx);
+                self.in_panel(ix, div().pt_2().child(row).into_any_element())
             }
         }
     }
 
-    /// The item at `ix` on the panel around the cards, of which it is a slice.
+    /// The item at `ix` on the panel around the modpacks, of which it is a
+    /// slice.
     fn in_panel(&self, ix: usize, content: AnyElement) -> AnyElement {
-        let first = !matches!(self.rows[ix - 1], Row::Card(_));
+        let first = !self.rows[ix - 1].on_panel();
         let last = ix + 1 == self.rows.len();
         div()
             .when(first, |this| this.pt_4())
@@ -223,13 +310,53 @@ impl ModpackList {
                     .mx_6()
                     .bg(theme::palette().surface)
                     .when(first, |this| this.rounded_t(theme::radius_card()))
-                    .when(last, |this| this.rounded_b(theme::radius_card()))
+                    .when(last, |this| {
+                        let pad = self.rows[ix].on_panel();
+                        this.rounded_b(theme::radius_card())
+                            .when(pad, |this| this.pb_5())
+                    })
                     .child(content),
             )
             .into_any_element()
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let list = cx.entity();
+        // The applied modpack's card has this as a button.
+        let applied = self.local.read(cx).applied().is_some();
+        let more = menu::button("list-menu", Tone::Control, None, false, cx)
+            .debug_selector(|| "list-menu".into())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let list = list.clone();
+                menu.item(menu::entry(
+                    "menu-open-folder",
+                    "openModpacksFolder",
+                    MdIcon::Folder,
+                    |_, cx| open_folder(cx),
+                ))
+                .item(menu::entry(
+                    "menu-reload",
+                    "reload",
+                    MdIcon::Refresh,
+                    move |_, cx| {
+                        list.update(cx, |this, cx| {
+                            this.refresh(cx);
+                            this.cloud.update(cx, |cloud, cx| cloud.load(cx));
+                        })
+                    },
+                ))
+                .when(!applied, |menu| {
+                    let clear = |_: &mut _, cx: &mut App| {
+                        InFlight::start(Op::Clear, cx);
+                    };
+                    menu.item(menu::entry(
+                        "menu-clear",
+                        "stopUsingAny",
+                        MdIcon::Close,
+                        clear,
+                    ))
+                })
+            });
         h_flex()
             .flex_wrap()
             .mx_8()
@@ -243,28 +370,11 @@ impl ModpackList {
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
             .child(
-                widgets::pill_button("create", Tone::Positive, t("createModpack"), None, cx)
+                widgets::pill_button("create", Tone::Positive, t("newModpack"), None, cx)
                     .icon(Icon::new(MdIcon::Add).size_5())
                     .on_click(|_, window, cx| form::create(window, cx)),
             )
-            .child(op_button(
-                tool("clear", MdIcon::Clear, t("clear"), cx),
-                Op::Clear,
-                ops::start,
-                cx,
-            ))
-            .child(
-                tool("open-folder", MdIcon::Folder, t("openModpacksFolder"), cx)
-                    .on_click(|_, _, cx| open_folder(cx)),
-            )
-            .child(
-                tool("refresh", MdIcon::Refresh, t("reload"), cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.refresh(cx);
-                        this.cloud.update(cx, |cloud, cx| cloud.load(cx));
-                    },
-                )),
-            )
+            .child(more)
     }
 
     /// The list's one item while it loads, failed or found nothing.
@@ -316,6 +426,10 @@ impl Render for ModpackList {
         div()
             .size_full()
             .relative()
+            // Before the open menu hears of the press and closes.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.closes_a_menu = GlobalState::is_in_deferred_context(cx);
+            }))
             .child(
                 list(
                     self.list.state.clone(),
@@ -326,14 +440,6 @@ impl Render for ModpackList {
             .child(self.list.probe(cx.entity_id()))
             .vertical_scrollbar(&self.list.state)
     }
-}
-
-/// A round button of the toolbar.
-fn tool(id: &'static str, icon: MdIcon, label: SharedString, cx: &App) -> Button {
-    widgets::round_button(id, Tone::Control, icon, Round::Toolbar, cx)
-        .debug_selector(|| id.into())
-        .accessibility_label(label.clone())
-        .tooltip(label)
 }
 
 fn open_folder(cx: &mut App) {

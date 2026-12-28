@@ -81,7 +81,7 @@ impl Installer {
     ) -> Button {
         let (tone, label) = if is_installing(name, cx) {
             let progress = this.read(cx).progress.unwrap_or_default();
-            (Tone::Neutral, format!("{:.2}%", progress * 100.).into())
+            (Tone::Control, format!("{:.2}%", progress * 100.).into())
         } else {
             (Tone::Positive, label)
         };

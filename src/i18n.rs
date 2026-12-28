@@ -281,7 +281,8 @@ pub mod tests {
     #[test]
     fn fills_placeholders() {
         in_locale(Locale::English, || {
-            assert_eq!(t_with("modCount", &[("amount", "3")]), "3 Mod(s)");
+            let date = [("date", "today")];
+            assert_eq!(t_with("localSyncDate", &date), "Local version: today");
             assert_eq!(t("noSuchKey"), "noSuchKey");
         });
     }

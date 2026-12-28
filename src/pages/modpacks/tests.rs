@@ -198,20 +198,14 @@ fn open_list(
     let (page, mut cx) = crate::test_app::open(dir, cx, ModpacksPage::new);
     cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(900.)));
     crate::test_app::wait_for(&mut cx, "the list", |cx| {
-        cx.debug_bounds("delete-0").is_some()
+        cx.debug_bounds("pack-0").is_some()
     });
     if let Some(synced) = synced {
         cx.update(|_, cx| {
             Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account(), cx));
         });
         cx.run_until_parked();
-        let id = synced.modpack_id.clone();
         show_cloud(&page, synced, &mut cx);
-        page.update(&mut cx, |page, cx| {
-            let panels = page.list.read(cx).cards.panels.clone();
-            panels.update(cx, |panels, cx| panels.toggle(&id, cx));
-        });
-        cx.run_until_parked();
     }
     (page, cx)
 }
@@ -233,15 +227,329 @@ fn press(button: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Presses `entry` in the ⋯ menu of the pack `more` belongs to.
+fn pick(more: &'static str, entry: &'static str, cx: &mut gpui::VisualTestContext) {
+    press(more, cx);
+    press(entry, cx);
+    assert!(cx.debug_bounds(entry).is_none(), "the menu stayed open");
+}
+
+/// Shows `packs` in place of the modpacks on this computer.
+fn show_local(packs: Vec<LocalModpack>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, cx| {
+        LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
+    });
+    cx.run_until_parked();
+}
+
 #[gpui::test]
-fn a_card_opens_the_mods_of_its_modpack(cx: &mut gpui::TestAppContext) {
-    for (button, name) in [("details-0", "Pack"), ("cloud-details-1", "Elsewhere")] {
+fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext) {
+    for (row, more, name) in [
+        ("pack-0", "more-0", "Pack"),
+        ("pack-1", "more-1", "Elsewhere"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
-        press(button, &mut cx);
-        let title = page.read_with(&cx, |page, cx| page.title(cx));
-        assert_eq!(title, Some(name.into()));
+        let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+        press(row, &mut cx);
+        assert_eq!(title(&cx), Some(name.into()));
+        page.update(&mut cx, |page, cx| page.back(cx));
+        cx.executor().advance_clock(motion::CROSSFADE * 2);
+        cx.run_until_parked();
+        press(more, &mut cx);
+        assert_eq!(title(&cx), None, "a press on a button is none on the row");
+        press("menu-details", &mut cx);
+        assert_eq!(title(&cx), Some(name.into()));
     }
+}
+
+#[gpui::test]
+fn the_applied_modpack_stands_over_the_others(cx: &mut gpui::TestAppContext) {
+    const PARTS: [&str; 4] = ["applied-pack", "stop-using", "pack-0", "apply-1"];
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    assert_eq!(drawn(&PARTS, &mut cx), ["pack-0"]);
+    let applied = LocalModpack {
+        is_applied: true,
+        ..(*local("Applied", None)).clone()
+    };
+    show_local(vec![(*local("Pack", None)).clone(), applied], &mut cx);
+    assert_eq!(
+        drawn(&PARTS, &mut cx),
+        ["applied-pack", "stop-using", "apply-1"]
+    );
+    press("see-mods", &mut cx);
+    let title = page.read_with(&cx, |page, cx| page.title(cx));
+    assert_eq!(title, Some("Applied".into()));
+}
+
+/// Gives the app on `dir` a Prism Launcher folder with one instance.
+fn with_an_instance(dir: &std::path::Path) {
+    let prism = dir.join("prism");
+    let fabric = r#"{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}"#;
+    crate::test_app::write_instance(&prism, "survival", fabric);
+    let config = serde_json::json!({ "prismLauncherFolder": prism });
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data/config.json"), config.to_string()).unwrap();
+}
+
+#[gpui::test]
+fn a_press_that_closes_a_menu_opens_no_modpack(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("more-0", &mut cx);
+    assert!(cx.debug_bounds("menu-details").is_some());
+    // Beside the name, where the menu isn't over the row.
+    let row = cx.debug_bounds("pack-1").unwrap();
+    let at = gpui::point(row.left() + gpui::px(30.), row.bottom() - gpui::px(8.));
+    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-details").is_none(), "the menu closed");
+    assert_eq!(title(&cx), None);
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+    assert_eq!(title(&cx), Some("Elsewhere".into()));
+}
+
+#[gpui::test]
+fn enter_opens_the_row_that_has_the_focus(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    page.update_in(&mut cx, |page, window, cx| {
+        window.activate_window();
+        page.focus_search(window, cx);
+    });
+    // Past New modpack and the ⋯ menu.
+    cx.simulate_keystrokes("tab tab tab");
+    cx.update(press_enter);
+    cx.run_until_parked();
+    let title = page.read_with(&cx, |page, cx| page.title(cx));
+    assert_eq!(title, Some("Pack".into()));
+}
+
+/// Presses `button` and returns what runs, before any of it can end.
+fn starts(button: &'static str, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    let at = cx.debug_bounds(button).expect(button).center();
+    cx.update(|window, cx| {
+        click(at, window, cx);
+        running_in(cx)
+    })
+}
+
+/// A press and its release, without anything else happening between them and
+/// what is asked next.
+fn click(position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
+    let button = gpui::MouseButton::Left;
+    let down = gpui::MouseDownEvent {
+        position,
+        button,
+        modifiers: Default::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = gpui::MouseUpEvent {
+        position,
+        button,
+        modifiers: Default::default(),
+        click_count: 1,
+    };
+    window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+    window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+}
+
+/// Enter, held down and let go of: some elements answer the one, some the other.
+fn press_enter(window: &mut Window, cx: &mut App) {
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    window.dispatch_event(
+        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        cx,
+    );
+}
+
+fn applied(name: &str) -> LocalModpack {
+    LocalModpack {
+        is_applied: true,
+        ..(*local(name, None)).clone()
+    }
+}
+
+#[gpui::test]
+fn the_applied_modpack_can_be_put_away(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(None, dir.path(), cx);
+    press("list-menu", &mut cx);
+    assert!(cx.debug_bounds("menu-clear").is_some());
+    assert_eq!(starts("menu-clear", &mut cx), ["Clear"]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(None, dir.path(), &mut cx);
+    show_local(vec![applied("Applied")], &mut cx);
+    press("list-menu", &mut cx);
+    assert!(cx.debug_bounds("menu-reload").is_some());
+    assert!(cx.debug_bounds("menu-clear").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(starts("stop-using", &mut cx), ["Clear"]);
+}
+
+#[gpui::test]
+fn the_minecraft_folder_is_among_the_places_a_modpack_runs(cx: &mut gpui::TestAppContext) {
+    for (pack, button, op) in [
+        (
+            (*local("Pack", None)).clone(),
+            "apply-to-0",
+            "Apply(\"Pack\")",
+        ),
+        (applied("Pack"), "change-where", "Clear"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        with_an_instance(dir.path());
+        let (_, mut cx) = open_list(None, dir.path(), cx);
+        show_local(vec![pack], &mut cx);
+        crate::test_app::wait_for(&mut cx, button, |cx| cx.debug_bounds(button).is_some());
+        press(button, &mut cx);
+        assert_eq!(starts("minecraft-folder", &mut cx), [op]);
+    }
+}
+
+#[gpui::test]
+fn a_menu_changes_the_modpack_as_it_is_now(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+    press("more-0", &mut cx);
+    let newer = LocalModpack {
+        version: "26.4".into(),
+        ..(*local("Pack", Some("one"))).clone()
+    };
+    show_local(vec![newer], &mut cx);
+    let sync = starts("menu-sync", &mut cx);
+    assert!(sync[0].starts_with("Sync {"), "{sync:?}");
+    assert!(sync[0].contains("version: \"26.4\""), "{sync:?}");
+}
+
+#[gpui::test]
+fn the_menu_edits_and_exports_a_modpack(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(None, dir.path(), cx);
+    pick("more-0", "menu-edit", &mut cx);
+    assert!(asks(&mut cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    pick("more-0", "menu-export", &mut cx);
+    let to = dir.path().join("out.zip");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(to.clone()));
+    crate::test_app::wait_for(&mut cx, "the export", |_| to.exists());
+}
+
+#[gpui::test]
+fn deleting_the_open_sync_pack_goes_back_to_the_list(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("pack-1", &mut cx);
+    for (id, title) in [("two", Some("Elsewhere".into())), ("one", None)] {
+        cx.update(|_, cx| {
+            InFlight::<Op>::global(cx).update(cx, |_, cx| {
+                let op = Op::DeleteSynced(id.into());
+                cx.emit(Ended {
+                    op,
+                    result: Ok(Outcome::Done),
+                });
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(page.read_with(&cx, |page, cx| page.title(cx)), title);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_buttons_stay_on_their_cards() {
+    crate::test_app::at_every_size(|locale, width| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = crate::test_app::with_real_text();
+        let name = "Better Minecraft Plus Extended";
+        let (_, mut cx) = open_list(Some(cloud("Pack", "one", 100)), dir.path(), &mut cx);
+        cx.simulate_resize(gpui::size(width, gpui::px(900.)));
+        let synced = LocalModpack {
+            last_synced: 1,
+            ..(*local("Pack", Some("one"))).clone()
+        };
+        show_local(vec![applied(name), synced], &mut cx);
+        for (card, buttons) in [
+            ("applied-pack", vec!["see-mods", "stop-using", "more-0"]),
+            ("pack-1", vec!["newer-copy-1", "apply-1", "more-1"]),
+        ] {
+            let card = cx.debug_bounds(card).expect(card);
+            assert!(card.right() <= width, "{locale:?}: {card:?}");
+            for button in buttons {
+                let at = cx.debug_bounds(button).expect(button);
+                assert!(
+                    card.left() <= at.left() && at.right() <= card.right(),
+                    "{locale:?} {width}: {button} {at:?} leaves {card:?}"
+                );
+            }
+        }
+    });
+}
+
+#[gpui::test]
+fn a_newer_copy_in_quadrant_sync_is_offered(cx: &mut gpui::TestAppContext) {
+    const PARTS: [&str; 2] = ["newer-copy-0", "badge-newer"];
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(Some(cloud("Pack", "one", 100)), dir.path(), cx);
+    for (last_synced, offered) in [
+        // It was never synced: the two only share a name.
+        (0, false),
+        (99_000, true),
+        (100_000, false),
+        (101_000, false),
+    ] {
+        let pack = LocalModpack {
+            last_synced,
+            ..(*local("Pack", Some("one"))).clone()
+        };
+        show_local(vec![pack], &mut cx);
+        let shown = drawn(&PARTS, &mut cx);
+        assert_eq!(shown.len(), if offered { 2 } else { 0 }, "{last_synced}");
+    }
+}
+
+#[gpui::test]
+fn details_say_where_else_their_pack_is(cx: &mut gpui::TestAppContext) {
+    const BADGES: [&str; 4] = [
+        "badge-applied",
+        "badge-local",
+        "badge-cloud",
+        "badge-synced",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("pack-0", &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local"]);
+    // They follow the account's packs while they are open.
+    show_cloud(&page, cloud("Pack", "two", 1), &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local", "badge-synced"]);
+    show_cloud(&page, cloud("Elsewhere", "one", 1), &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local"]);
+}
+
+#[gpui::test]
+fn a_sync_packs_details_say_so(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("pack-1", &mut cx);
+    let badges = ["badge-local", "badge-cloud", "badge-synced"];
+    assert_eq!(drawn(&badges, &mut cx), ["badge-cloud", "badge-synced"]);
 }
 
 #[gpui::test]
@@ -254,8 +562,8 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
     });
     let shown = |cx: &mut gpui::VisualTestContext| {
         [
-            "details-0",
-            "cloud-details-1",
+            "pack-0",
+            "pack-1",
             "list-status",
             "no-match",
             "share-banner",
@@ -265,11 +573,11 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
         .collect::<Vec<_>>()
     };
     for (typed, found) in [
-        ("pack", vec!["details-0"]),
-        ("forge", vec!["cloud-details-1"]),
+        ("pack", vec!["pack-0"]),
+        ("forge", vec!["pack-1"]),
         ("nothing", vec!["list-status", "no-match"]),
         ("1234567", vec!["list-status", "no-match", "share-banner"]),
-        ("", vec!["details-0", "cloud-details-1"]),
+        ("", vec!["pack-0", "pack-1"]),
     ] {
         cx.simulate_keystrokes("secondary-a backspace");
         cx.simulate_input(typed);
@@ -294,9 +602,12 @@ fn a_search_finds_no_match_only_among_modpacks(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn signing_out_folds_the_sync_panels(cx: &mut gpui::TestAppContext) {
+fn signing_out_folds_the_sync_panel(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("pack-1", &mut cx);
+    assert!(cx.debug_bounds("delete-synced").is_none());
+    press("sync-panel", &mut cx);
     assert!(cx.debug_bounds("delete-synced").is_some());
     let session = cx.update(|_, cx| Session::global(cx));
     // The test account has no token, so a check finds nobody signed in.
@@ -318,7 +629,7 @@ fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pack = dir.path().join("mc/modpacks/Pack");
     let (_, mut cx) = open_list(None, dir.path(), cx);
-    press("delete-0", &mut cx);
+    pick("more-0", "menu-delete", &mut cx);
     assert!(asks(&mut cx));
     assert!(running(&mut cx).is_empty());
     cx.simulate_keystrokes("escape");
@@ -327,7 +638,7 @@ fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
     assert!(running(&mut cx).is_empty());
     assert!(pack.exists());
 
-    press("delete-0", &mut cx);
+    pick("more-0", "menu-delete", &mut cx);
     press("confirm", &mut cx);
     crate::test_app::wait_for(&mut cx, "the deletion", |_| !pack.exists());
 }
@@ -335,6 +646,7 @@ fn deleting_a_modpack_asks_first(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn deleting_a_synced_pack_and_kicking_a_member_ask_first(cx: &mut gpui::TestAppContext) {
     for (button, op) in [
+        ("menu-delete-synced", "DeleteSynced(\"one\")"),
         ("delete-synced", "DeleteSynced(\"one\")"),
         (
             "kick-sam",
@@ -342,32 +654,20 @@ fn deleting_a_synced_pack_and_kicking_a_member_ask_first(cx: &mut gpui::TestAppC
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
+        if button == "menu-delete-synced" {
+            let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+            pick("more-1", button, &mut cx);
+            assert!(asks(&mut cx), "{button}");
+            assert!(running(&mut cx).is_empty());
+            continue;
+        }
         let (_, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+        press("pack-0", &mut cx);
+        press("sync-panel", &mut cx);
         press(button, &mut cx);
         assert!(asks(&mut cx), "{button}");
         assert!(running(&mut cx).is_empty());
-        // Pressed without parking, so the op is still running.
-        let at = cx.debug_bounds("confirm").unwrap().center();
-        cx.update(|window, cx| {
-            for event in [
-                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                    position: at,
-                    button: gpui::MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                    position: at,
-                    button: gpui::MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                }),
-            ] {
-                window.dispatch_event(event, cx);
-            }
-            assert_eq!(running_in(cx), [op]);
-        });
+        assert_eq!(starts("confirm", &mut cx), [op]);
     }
 }
 
@@ -381,25 +681,39 @@ fn a_cloud_pack_that_cant_be_read_says_so_and_isnt_offered(cx: &mut gpui::TestAp
         .into(),
         ..cloud(name, "one", 1)
     };
-    for (synced, offered) in [
-        (cloud("Pack", "one", 1), vec!["force-pull"]),
+    const OFFERS: [&str; 2] = ["cloud-download", "menu-share"];
+    for (synced, more, offered) in [
+        (cloud("Pack", "one", 1), "more-0", vec!["menu-share"]),
         (
             cloud("Elsewhere", "one", 1),
-            vec!["cloud-download", "cloud-share-1"],
+            "more-1",
+            vec!["cloud-download", "menu-share"],
         ),
-        (unreadable("Pack"), vec![]),
-        (unreadable("Elsewhere"), vec![]),
+        // The local pack can still be shared.
+        (unreadable("Pack"), "more-0", vec!["menu-share"]),
+        (unreadable("Elsewhere"), "more-1", vec![]),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let name = synced.name.clone();
+        let broken = synced.to_installed(&name).is_err();
         let (_, mut cx) = open_list(Some(synced), dir.path(), cx);
-        let mut shown = |button| cx.debug_bounds(button).is_some();
-        let buttons = ["force-pull", "cloud-download", "cloud-share-1"];
-        let shown_buttons: Vec<_> = buttons.into_iter().filter(|each| shown(each)).collect();
-        assert_eq!(shown_buttons, offered, "{name}");
-        assert_eq!(shown("cloud-unreadable"), offered.is_empty(), "{name}");
-        // Its members can still delete it.
-        assert!(shown("delete-synced"), "{name}");
+        press(more, &mut cx);
+        assert_eq!(drawn(&OFFERS, &mut cx), offered, "{name}");
+        assert_eq!(cx.debug_bounds("cloud-unreadable").is_some(), broken);
+        // Its members can still invite others and delete it.
+        let invites = cx.debug_bounds("menu-invite").is_some();
+        assert_eq!(invites, name == "Elsewhere");
+        let deletes = cx.debug_bounds("menu-delete-synced").is_some();
+        assert_eq!(deletes, name == "Elsewhere");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        if name == "Pack" {
+            press("pack-0", &mut cx);
+            press("sync-panel", &mut cx);
+            assert_eq!(cx.debug_bounds("cloud-unreadable").is_some(), broken);
+            assert_eq!(cx.debug_bounds("force-pull").is_some(), !broken);
+            assert!(cx.debug_bounds("delete-synced").is_some());
+        }
     }
 }
 
@@ -432,7 +746,6 @@ fn an_account_that_cant_be_read_keeps_its_cloud_packs(cx: &mut gpui::TestAppCont
         cx.debug_bounds("sync-failed").is_some()
     });
     assert!(cx.debug_bounds("cloud-download").is_some());
-    assert!(cx.debug_bounds("delete-synced").is_some(), "its panel");
 
     // The test account has no token, so a check finds nobody signed in.
     session.update(&mut cx, |session, cx| session.refresh(cx));
@@ -662,19 +975,7 @@ fn enter_runs(open: OpenDialog, keys: &str, cx: &mut gpui::TestAppContext) -> Ve
     }
     // Pressed without parking, so the op is still running.
     cx.update(|window, cx| {
-        let keystroke = gpui::Keystroke::parse("enter").unwrap();
-        window.dispatch_event(
-            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
-            cx,
-        );
+        press_enter(window, cx);
         window.draw(cx).clear(cx);
     });
     let running = running(&mut cx);

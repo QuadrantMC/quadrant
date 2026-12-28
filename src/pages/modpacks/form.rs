@@ -200,7 +200,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
     let (title, name_label) = if is_create {
         (t("createModpack"), t("name"))
     } else {
-        (t("update"), t("chooseModpack"))
+        (t("editModpack"), t("chooseModpack"))
     };
     let body = {
         let form = form.clone();
@@ -305,13 +305,15 @@ mod tests {
         assert!(read_again(&mut cx), "as the page is shown again");
 
         offline(&mut cx);
-        let reload = cx.debug_bounds("refresh").unwrap().center();
-        cx.simulate_click(reload, Default::default());
-        assert!(read_again(&mut cx), "by the reload button");
+        for button in ["list-menu", "menu-reload"] {
+            let at = cx.debug_bounds(button).unwrap().center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        }
+        assert!(read_again(&mut cx), "by the menu");
 
         offline(&mut cx);
-        let clear = cx.debug_bounds("clear").unwrap().center();
-        cx.simulate_click(clear, Default::default());
+        cx.update(|_, cx| InFlight::start(Op::Clear, cx));
         let empty = dir.path().join("mc/modpacks/free/modConfigV2.json");
         wait_for(&mut cx, "the empty modpack", |_| empty.exists());
 

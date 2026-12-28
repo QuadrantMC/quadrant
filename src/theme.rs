@@ -626,7 +626,7 @@ fn apply_component_theme(cx: &mut App) {
 /// The button colorways.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
-    /// blue-600: share, update.
+    /// blue-600: see mods, update.
     Primary,
     /// emerald-600: apply, create, sync.
     Positive,
@@ -635,7 +635,7 @@ pub enum Tone {
     /// slate-800 on a card: export, details.
     Neutral,
     /// slate-800 on a slate-700 bar, where [`Self::Neutral`]'s hover would
-    /// melt into the bar: slate-600 on hover. Identify unknown mods.
+    /// melt into the bar: slate-600 on hover.
     Inset,
     /// slate-800 that turns red-700 on hover: delete.
     Destructive,
@@ -647,8 +647,9 @@ pub enum Tone {
     Scrim,
     /// red-700 that turns red-600 on hover: the bell with unread notifications.
     Alert,
-    /// slate-700 that turns red-700 on hover: kicking a Quadrant Sync member.
-    Kick,
+    /// slate-700 that turns red-700 on hover, on a slate-800 panel: kicking a
+    /// Quadrant Sync member.
+    DestructiveControl,
     /// sky-700: the Search button.
     Search,
 }
@@ -694,7 +695,7 @@ impl Tone {
             Self::Control => Colors::new(p.control, p.control_hover, p.text),
             Self::Alert => Colors::new(p.destructive_hover, p.alert_hover, p.on_danger),
             Self::Scrim => Colors::new(p.scrim, p.scrim_hover, p.on_accent),
-            Self::Kick => Colors {
+            Self::DestructiveControl => Colors {
                 hover_label: p.on_danger,
                 ..Colors::new(p.control, p.destructive_hover, p.text)
             },

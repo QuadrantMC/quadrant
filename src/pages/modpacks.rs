@@ -1,8 +1,9 @@
 //! The Apply page: the list of modpacks, or one modpack's mods. Each part is
-//! a file with its own state: the list (`list`) of cards (`cards`, with the
-//! menus of `prism` and `sync_panel`), the account's cloud packs (`cloud`),
-//! the dialogs that make and edit a modpack (`form`), installing one
-//! (`install`, `review`), and the changes they all start (`op`).
+//! a file with its own state: the list (`list`) of modpacks (`cards`, with the
+//! menus of `menu` and `prism`), the account's cloud packs (`cloud`) and what
+//! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
+//! and edit a modpack (`form`), installing one (`install`, `review`), and the
+//! changes they all start (`op`).
 
 use std::sync::Arc;
 
@@ -34,6 +35,7 @@ mod details;
 mod form;
 mod install;
 mod list;
+mod menu;
 mod op;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
@@ -112,6 +114,11 @@ impl ModpacksPage {
             },
         )
         .detach();
+        cx.observe(&list, |this, _, cx| this.follow_details(cx))
+            .detach();
+        let prism = list.read(cx).cards.prism.clone();
+        cx.observe(&prism, |this, _, cx| this.follow_details(cx))
+            .detach();
         Self {
             list,
             installer,
@@ -158,6 +165,13 @@ impl ModpacksPage {
                     .retain(|waiting| waiting.name != modpack.name);
                 self.sync_conflicts.push(modpack.clone());
                 cx.notify();
+            }
+            (Op::DeleteSynced(id), Ok(_)) => {
+                if let View::Shared { view, .. } = &self.view
+                    && view.read(cx).is_synced_as(id)
+                {
+                    self.show(View::List, cx);
+                }
             }
             _ => {}
         }
@@ -239,13 +253,25 @@ impl ModpacksPage {
         }
     }
 
+    /// Has open Details say where else their pack is now.
+    fn follow_details(&mut self, cx: &mut Context<Self>) {
+        if let View::Details { view, .. } = &self.view {
+            let name = view.read(cx).modpack().name.clone();
+            let elsewhere = self.list.update(cx, |list, cx| list.elsewhere(&name, cx));
+            view.update(cx, |view, cx| view.show_elsewhere(elsewhere, cx));
+        }
+    }
+
     pub fn open_details(
         &mut self,
         modpack: Arc<LocalModpack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.new(|cx| ModpackView::new(modpack, true, window, cx));
+        let elsewhere = self
+            .list
+            .update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
+        let view = cx.new(|cx| ModpackView::new(modpack, Some(elsewhere), window, cx));
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Details {
@@ -263,8 +289,15 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let sync_panel = match &origin {
+            Origin::Cloud(link) => Some(
+                self.list
+                    .update(cx, |list, cx| list.sync_panel(&link.modpack_id, None, cx)),
+            ),
+            Origin::Share(_) => None,
+        };
         let installer = self.installer.clone();
-        let view = cx.new(|cx| SharedPack::new(modpack, origin, installer, window, cx));
+        let view = cx.new(|cx| SharedPack::new(modpack, origin, sync_panel, installer, window, cx));
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Shared {

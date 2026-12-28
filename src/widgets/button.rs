@@ -166,7 +166,8 @@ pub enum Round {
     Window,
     /// `w-9 h-9` around a `w-5` icon, as the settings' UI scale steps.
     Step,
-    /// `w-10 h-10` around a `w-5` icon, as in the modpack toolbar.
+    /// `w-10 h-10` around a `w-5` icon, as over the installed content and before a
+    /// pack's name.
     Toolbar,
 }
 

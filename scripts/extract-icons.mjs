@@ -61,6 +61,8 @@ const icons = {
   "info-outline": "MdInfoOutline",
   flag: "MdFlag",
   warning: "MdWarning",
+  // Modpack menus
+  "more-horiz": "MdMoreHoriz",
   // Prism Launcher menu
   "view-list": "MdViewList",
   // Title bar

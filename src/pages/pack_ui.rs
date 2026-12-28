@@ -1,63 +1,170 @@
-//! What the pages that show one modpack share: the bar over its mods, and what
-//! they say of a pack whose manifest can't be read.
+//! What the pages that show one modpack share: the bar over its mods, where
+//! they say the pack is and when it was synced, and what they say of one whose
+//! manifest can't be read.
 
+use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div,
+    Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{button::Button, h_flex, v_flex};
 use quadrant_core::models::{LocalModpack, ModLoader};
 
 use crate::{
-    i18n::{t, t_with},
-    theme, widgets,
+    assets::MdIcon,
+    i18n::{t, t_count, t_with},
+    theme::{self, Tone},
+    widgets,
 };
 
 /// The button back from a pack's mods was pressed.
 pub struct Back;
 
 pub fn back_button<V: EventEmitter<Back>>(cx: &mut Context<V>) -> Button {
-    widgets::cancel_button("back", t("cancel"), cx)
+    let size = widgets::Round::Toolbar;
+    widgets::round_button("back", Tone::Control, MdIcon::ArrowBack, size, cx)
+        .debug_selector(|| "back".into())
+        .accessibility_label(t("backToModpacks"))
+        .tooltip(t("backToModpacks"))
         .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)))
 }
 
-/// "Alpha | Fabric | 1.21.1 | 3 Mod(s)"
-pub fn summary(name: &str, mod_loader: ModLoader, version: &str, mods: usize) -> String {
-    let count = t_with("modCount", &[("amount", &mods.to_string())]);
-    format!("{name} | {mod_loader} | {version} | {count}")
+/// "Fabric · 1.21.1 · 3 mods", or without the mods when they can't be read.
+pub fn facts(loader: ModLoader, version: &str, mods: Option<usize>) -> String {
+    let mut line = format!("{loader} · {version}");
+    if let Some(mods) = mods {
+        line.push_str(" · ");
+        line.push_str(&t_count("packMods", mods, &[]));
+    }
+    line
 }
 
-/// The bar over a pack's mods: the way back, then the summary and the pack's
-/// actions centred in what is left.
+/// [`facts`] of a modpack on this computer.
+pub fn local_facts(modpack: &LocalModpack) -> String {
+    let mods = Some(modpack.mods.len());
+    facts(modpack.mod_loader, &modpack.version, mods)
+}
+
+/// A line that stands back behind a pack's name.
+pub fn muted(line: impl IntoElement) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::palette().text_muted)
+        .child(line)
+}
+
+/// "Quadrant Sync version: Sat, 09/19/26, 14:11"
+pub fn cloud_date(synced_at: DateTime<Utc>) -> SharedString {
+    t_with("cloudSyncDate", &[("date", &sync_date(synced_at))])
+}
+
+/// "Local version: Sat, 09/19/26, 14:11", once `modpack` was synced.
+pub fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
+    let date = sync_date(modpack.synced_at()?);
+    Some(t_with("localSyncDate", &[("date", &date)]))
+}
+
+/// "Sat, 09/19/26, 14:11", on this computer's clock.
+fn sync_date(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local).format("%a, %D, %H:%M").to_string()
+}
+
+/// The badges over a pack's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Applied,
+    Local,
+    Cloud,
+    Synced,
+}
+
+impl Badge {
+    pub fn element(self) -> Div {
+        let p = theme::palette();
+        let (name, label, icon, fill, text) = match self {
+            Self::Applied => {
+                let done = Tone::Done.colors();
+                let label = t("applied");
+                ("applied", label, MdIcon::Check, done.fill, done.label)
+            }
+            Self::Local => {
+                let (fill, label) = (p.control, t("badgeLocal"));
+                ("local", label, MdIcon::Computer, fill, p.text)
+            }
+            Self::Cloud => {
+                let (fill, text) = (p.cloud_badge_fill, p.cloud_badge_text);
+                ("cloud", t("badgeCloud"), MdIcon::Cloud, fill, text)
+            }
+            Self::Synced => {
+                return widgets::synced_badge(t("badgeSynced"))
+                    .debug_selector(|| "badge-synced".into());
+            }
+        };
+        widgets::badge(label, Some(icon), fill, text).debug_selector(|| format!("badge-{name}"))
+    }
+}
+
+/// What a pack's header says of it, and the card of the applied one: badges,
+/// the name as a heading, then the `facts` and `lines` in small type.
+pub fn about(
+    name: &str,
+    facts: String,
+    badges: impl IntoIterator<Item = Div>,
+    lines: impl IntoIterator<Item = SharedString>,
+) -> Div {
+    let mut badges = badges.into_iter().peekable();
+    let badges = badges
+        .peek()
+        .is_some()
+        .then(|| h_flex().flex_wrap().gap_2().children(badges));
+    v_flex()
+        .gap_1()
+        .children(badges)
+        .child(
+            widgets::heading(name.to_string())
+                .text_2xl()
+                .font_weight(FontWeight::EXTRA_BOLD),
+        )
+        .child(muted(facts))
+        .children(lines.into_iter().map(muted))
+}
+
+/// The bar over a pack's mods: the way back, what `about` says of the pack, and
+/// its actions at the right. Where they don't fit beside the text they move
+/// below it.
 pub fn header_bar(
     back: Option<Button>,
-    summary: impl Into<SharedString>,
+    about: impl IntoElement,
     actions: impl IntoIterator<Item = Button>,
 ) -> Div {
-    let row = h_flex().w_full().items_center().children(back).child(
-        // A flex item is as wide as its content unless it may be
-        // narrower. In a bar too narrow for one line the buttons, which
-        // never shrink, move below the summary, and a summary longer
-        // than the bar wraps.
+    let pack = h_flex()
+        .flex_1()
+        .flex_basis(rems(18.))
+        .min_w_0()
+        .gap_4()
+        .children(back)
+        .child(div().flex_1().min_w_0().child(about));
+    let actions = h_flex().min_w_0().flex_wrap().gap_2().children(actions);
+    v_flex().mt_2().p_5().map(over_the_mods).child(
         h_flex()
-            .flex_1()
-            .min_w_0()
+            .w_full()
             .flex_wrap()
-            .justify_center()
-            .items_center()
             .gap_x_4()
-            .gap_y_2()
-            .child(div().min_w_0().text_center().child(summary.into()))
-            .children(actions),
-    );
-    v_flex()
-        .mt_2()
-        .mb_5()
-        .p_4()
+            .gap_y_3()
+            .child(pack)
+            .child(actions),
+    )
+}
+
+/// The panel of what stands over a pack's mods, as wide as the one they are on.
+pub fn over_the_mods(panel: Div) -> Div {
+    theme::card(panel)
+        .ml_2()
+        .mr_4()
+        .mb_4()
         .rounded(theme::radius_card())
-        .bg(theme::palette().control)
-        .font_weight(FontWeight::BOLD)
-        .child(row)
+        .bg(theme::palette().surface)
 }
 
 /// Whether the pages may offer to update, identify, share or sync `modpack`.
@@ -95,91 +202,94 @@ mod tests {
         assert!(unreadable_notice(&modpack).is_some());
     }
 
+    #[test]
+    fn facts_count_the_mods_that_can_be_read() {
+        let line = |mods| facts(ModLoader::Fabric, "1.21.1", mods);
+        assert_eq!(line(Some(0)), "Fabric · 1.21.1 · 0 mods");
+        assert_eq!(line(Some(1)), "Fabric · 1.21.1 · 1 mod");
+        assert_eq!(line(None), "Fabric · 1.21.1");
+    }
+
     /// The header's bar in a real gpui window, with the actions a pack with
-    /// unknown mods has.
+    /// unknown mods has for an account that may upload them.
+    #[cfg(target_os = "linux")]
     mod header {
-        use gpui::{
-            App, Bounds, InteractiveElement as _, Pixels, Render, TestAppContext,
-            VisualTestContext, Window, px, rems, size,
-        };
+        use gpui::{Bounds, Pixels, Render, Window, px, size};
 
         use super::super::*;
-        use crate::theme::Tone;
 
-        const SUMMARY: &str = "A Modpack With A Long Name | NeoForge | 1.21.1 | 128 Mod(s) \
-            | Last synced: Thu, 12/18/26, 09:14";
+        const ACTIONS: [(&str, &str); 3] = [
+            ("update", "update"),
+            ("identify", "identifyUnknownMods"),
+            ("upload", "uploadUnknownMods"),
+        ];
 
-        /// The labels of the back, update and identify buttons.
-        struct Header([&'static str; 3]);
+        struct Header;
 
-        const ENGLISH: [&str; 3] = ["Cancel", "Update", "Identify unknown mods"];
-        /// The longest set a language has.
-        const UKRAINIAN: [&str; 3] = ["Відміна", "Оновити", "Визначити невідомі моди"];
+        impl EventEmitter<Back> for Header {}
 
         impl Render for Header {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let action = |id: &'static str, label: &'static str, cx: &App| {
-                    widgets::pill_button(id, Tone::Neutral, label, None, cx)
+                let about = about(
+                    "A Modpack With A Rather Long Name",
+                    facts(ModLoader::NeoForge, "1.21.1", Some(128)),
+                    [Badge::Applied, Badge::Local, Badge::Synced].map(Badge::element),
+                    [cloud_date(DateTime::UNIX_EPOCH)],
+                );
+                let actions = ACTIONS.map(|(id, label)| {
+                    widgets::pill_button(id, Tone::Control, t(label), None, cx)
                         .debug_selector(|| id.into())
-                };
-                let [back, update, identify] = self.0;
+                });
                 // The root fills the window; the bar inside keeps its own height.
                 div().child(
                     header_bar(
-                        Some(action("back", back, cx)),
-                        SUMMARY,
-                        [
-                            action("update", update, cx),
-                            action("identify", identify, cx),
-                        ],
+                        Some(back_button(cx)),
+                        about.debug_selector(|| "about".into()),
+                        actions,
                     )
                     .debug_selector(|| "header".into()),
                 )
             }
         }
 
-        fn drawn(
-            cx: &mut TestAppContext,
-            labels: [&'static str; 3],
-            width: f32,
-        ) -> impl FnMut(&'static str) -> Bounds<Pixels> {
-            cx.update(|cx| {
-                gpui_component::init(cx);
-                theme::install(cx);
-            });
-            let (_, cx): (_, &mut VisualTestContext) =
-                cx.add_window_view(move |_, _| Header(labels));
-            cx.simulate_resize(size(px(width), px(300.)));
+        fn drawn(width: Pixels) -> impl FnMut(&'static str) -> Bounds<Pixels> {
+            let dir = tempfile::tempdir().unwrap();
+            let mut cx = crate::test_app::with_real_text();
+            let (_, mut cx) = crate::test_app::open(dir.path(), &mut cx, |_, _| Header);
+            cx.simulate_resize(size(width, px(500.)));
             cx.run_until_parked();
-            move |selector| cx.debug_bounds(selector).expect(selector)
-        }
-
-        /// 640px is narrower than the bar gets in the smallest window.
-        #[gpui::test]
-        fn the_actions_stay_inside_a_narrow_header(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, UKRAINIAN, 640.);
-            let header = bounds("header");
-            assert!(header.right() <= px(640.), "{header:?}");
-            let [back, update, identify] = ["back", "update", "identify"].map(&mut bounds);
-            for action in [back, update, identify] {
-                assert!(
-                    header.left() <= action.left() && action.right() <= header.right(),
-                    "{action:?} leaves {header:?}"
-                );
+            move |selector| {
+                let _ = &dir;
+                cx.debug_bounds(selector).expect(selector)
             }
-            // They made room by moving below the summary, side by side.
-            assert_eq!(update.top(), identify.top());
-            assert!(update.right() <= identify.left());
-            assert!(update.top() > back.top());
         }
 
-        #[gpui::test]
-        fn a_wide_header_keeps_the_summary_on_one_line(cx: &mut TestAppContext) {
-            let mut bounds = drawn(cx, ENGLISH, 2000.);
-            assert_eq!(
-                bounds("header").size.height,
-                bounds("update").size.height + rems(2.).to_pixels(px(16.))
-            );
+        #[test]
+        fn everything_stays_inside_it() {
+            crate::test_app::at_every_size(|locale, width| {
+                let mut bounds = drawn(width);
+                let header = bounds("header");
+                assert!(header.right() <= width, "{locale:?}: {header:?}");
+                for part in ["back", "about", "update", "identify", "upload"] {
+                    let part = bounds(part);
+                    assert!(
+                        header.left() <= part.left()
+                            && part.right() <= header.right()
+                            && part.bottom() <= header.bottom(),
+                        "{locale:?} {width}: {part:?} leaves {header:?}"
+                    );
+                }
+            });
+        }
+
+        #[test]
+        fn the_actions_end_a_wide_one_and_go_below_in_a_narrow_one() {
+            let mut wide = drawn(px(1500.));
+            let (header, about, last) = (wide("header"), wide("about"), wide("upload"));
+            assert!(header.right() - last.right() < px(22.), "{last:?}");
+            assert!(last.top() < about.bottom());
+            let mut narrow = drawn(px(732.));
+            assert!(narrow("update").top() >= narrow("about").bottom());
         }
     }
 }

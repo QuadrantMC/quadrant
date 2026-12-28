@@ -1,17 +1,22 @@
-//! The Prism Launcher menu on a local modpack card: apply the modpack to an
-//! instance, or unlink an instance it is applied to. The host lists no
-//! instances while the Prism Launcher setting is off, and without instances
-//! the card shows neither the menu nor the "Applied to" line.
+//! The menu of where a local modpack runs: the Minecraft folder and every
+//! Prism Launcher instance. Picking one applies the modpack there, or takes it
+//! away from where it runs. The host lists no instances while the Prism
+//! Launcher setting is off, and without instances there is neither the menu
+//! nor the "Applied to" line.
 
 use std::collections::HashMap;
 
+use gpui::accesskit::Role;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled, Task, Window, div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, popover::Popover};
-use quadrant_core::prism::{PrismInstance, PrismSyncPlan};
+use gpui_component::{Icon, button::Button, h_flex, popover::Popover};
+use quadrant_core::{
+    models::LocalModpack,
+    prism::{PrismInstance, PrismSyncPlan},
+};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -19,10 +24,9 @@ use crate::{
     backend::Backend,
     i18n::{t, t_with},
     loadable::Loadable,
-    ops::{self, Ended, InFlight},
+    ops::{self, Ended, InFlight, Op as _},
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
-    widgets,
+    theme,
 };
 
 /// One change to one instance. Both carry the modpack whose menu it came
@@ -97,14 +101,14 @@ pub fn is_linked(instance: &PrismInstance, modpack: &str) -> bool {
     instance.applied_modpack.as_deref() == Some(modpack)
 }
 
-/// The line under a card naming the instances that run its modpack.
-pub fn applied_to(instances: &[PrismInstance], modpack: &str) -> Option<SharedString> {
+/// The names of the instances that run `modpack`, if any do.
+pub fn running_in(instances: &[PrismInstance], modpack: &str) -> Option<String> {
     let names: Vec<&str> = instances
         .iter()
         .filter(|instance| is_linked(instance, modpack))
         .map(|instance| instance.name.as_str())
         .collect();
-    (!names.is_empty()).then(|| t_with("prismAppliedTo", &[("instances", &names.join(", "))]))
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// An instance's Minecraft version and loader, under its name in the menu.
@@ -238,33 +242,38 @@ impl PrismMenus {
         cx.notify();
     }
 
-    fn pick(&mut self, op: Op, cx: &mut Context<Self>) {
+    fn pick<O: ops::Op>(&mut self, op: O, cx: &mut Context<Self>) {
         self.set_open(None, cx);
         InFlight::start(op, cx);
     }
 
-    /// The "Applied to Prism Launcher" line under a card's metadata.
-    pub fn applied_line(&self, modpack: &str) -> Option<impl IntoElement + use<>> {
-        applied_to(self.instances(), modpack)
-            .map(|text| div().text_color(theme::palette().text_muted).child(text))
+    /// The names of the instances that run `modpack`, if any do.
+    pub fn running(&self, modpack: &str) -> Option<String> {
+        running_in(self.instances(), modpack)
     }
 
-    /// The card's "Prism Launcher" button with its menu, after Apply.
-    pub fn menu(this: &Entity<Self>, modpack: &str, cx: &App) -> Option<AnyElement> {
+    /// "Applied to Prism Launcher: ..." with the instances that run `modpack`.
+    pub fn applied_line(&self, modpack: &str) -> Option<SharedString> {
+        let instances = self.running(modpack)?;
+        Some(t_with("prismAppliedTo", &[("instances", &instances)]))
+    }
+
+    /// `button` with `modpack`'s menu, which opens from its corner `anchor`.
+    pub fn menu(
+        this: &Entity<Self>,
+        modpack: &LocalModpack,
+        button: Button,
+        anchor: Anchor,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (modpack, applied) = (modpack.name.as_str(), modpack.is_applied);
         let menus = this.read(cx);
         if menus.instances().is_empty() {
             return None;
         }
         let open = menus.open.as_deref() == Some(modpack);
         let running_here = menus.ops.read(cx).any(|op| op.modpack() == modpack);
-        let button = widgets::pill_button(
-            element_id("prism-button", modpack),
-            Tone::Neutral,
-            t("prismLauncher"),
-            Some(MdIcon::ViewList),
-            cx,
-        )
-        .loading(running_here);
+        let button = button.loading(running_here);
         let on_open_change = {
             let this = this.clone();
             let modpack = modpack.to_string();
@@ -276,10 +285,12 @@ impl PrismMenus {
         let content = {
             let this = this.clone();
             let modpack = modpack.to_string();
-            move |_: &mut _, _: &mut Window, cx: &mut Context<_>| render_items(&this, &modpack, cx)
+            move |_: &mut _, _: &mut Window, cx: &mut Context<_>| {
+                render_items(&this, &modpack, applied, cx)
+            }
         };
         let popover = Popover::new(element_id("prism-menu", modpack))
-            .anchor(Anchor::TopLeft)
+            .anchor(anchor)
             .offset(px(8.))
             .open(open)
             .on_open_change(on_open_change)
@@ -305,6 +316,7 @@ fn menu_panel<E: Styled>(panel: E) -> E {
 fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::MenuItem)
         .w_full()
         .px_4()
         .py_2()
@@ -313,8 +325,10 @@ fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
             if disabled {
                 this.opacity(0.5)
             } else {
-                this.cursor_pointer()
+                this.tab_index(0)
+                    .cursor_pointer()
                     .hover(|style| style.bg(theme::palette().control))
+                    .focus_visible(|style| style.bg(theme::palette().control))
             }
         })
 }
@@ -323,13 +337,35 @@ fn element_id(kind: &str, modpack: &str) -> ElementId {
     ElementId::Name(format!("{kind}:{modpack}").into())
 }
 
-fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl IntoElement + use<> {
+fn render_items(
+    this: &Entity<PrismMenus>,
+    modpack: &str,
+    applied: bool,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let menus = this.read(cx);
     let plans = match menus.plans.get(modpack) {
         Some(Loadable::Ready(plans)) => plans.as_slice(),
         Some(Loadable::Idle | Loadable::Loading | Loadable::Failed(_)) | None => &[],
     };
     let ops = menus.ops.read(cx);
+    let minecraft = {
+        let op = match applied {
+            true => super::Op::Clear,
+            false => super::Op::Apply(modpack.to_string()),
+        };
+        let busy = InFlight::<super::Op>::is_any(cx, |running| op.waits_for(running));
+        let this = this.clone();
+        menu_item("minecraft-folder", busy)
+            .debug_selector(|| "minecraft-folder".into())
+            .aria_label(t("installedContentMinecraft"))
+            .when(!busy, |item| {
+                item.on_click(move |_, _, cx| {
+                    this.update(cx, |menus, cx| menus.pick(op.clone(), cx))
+                })
+            })
+            .child(place(t("installedContentMinecraft"), applied))
+    };
     let items: Vec<_> = menus
         .instances()
         .iter()
@@ -338,6 +374,7 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
             let busy = ops.waits(&op);
             let this = this.clone();
             menu_item(element_id("prism-instance", &instance.id), busy)
+                .aria_label(instance.name.clone())
                 .flex()
                 .flex_col()
                 .items_start()
@@ -346,16 +383,10 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
                         this.update(cx, |menus, cx| menus.pick(op.clone(), cx))
                     })
                 })
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(instance.name.clone()))
-                        .when(is_linked(instance, modpack), |row| {
-                            row.child(Icon::new(MdIcon::Check).size_5().ml_auto().flex_none())
-                        }),
-                )
+                .child(place(
+                    instance.name.clone().into(),
+                    is_linked(instance, modpack),
+                ))
                 .child(muted(summary(instance)))
                 .children(switch_hint(instance, modpack, plans).map(muted))
         })
@@ -366,7 +397,20 @@ fn render_items(this: &Entity<PrismMenus>, modpack: &str, cx: &App) -> impl Into
         .flex_col()
         .max_h(rems(20.))
         .overflow_y_scroll()
+        .child(minecraft)
         .children(items)
+}
+
+/// Where a modpack can run, ticked while it does.
+fn place(name: SharedString, runs: bool) -> Div {
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(name))
+        .when(runs, |row| {
+            row.child(Icon::new(MdIcon::Check).size_5().ml_auto().flex_none())
+        })
 }
 
 fn muted(text: impl Into<SharedString>) -> impl IntoElement {
@@ -378,7 +422,7 @@ fn muted(text: impl Into<SharedString>) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ops::Op as _, test_app};
+    use crate::test_app;
     use quadrant_core::models::ModLoader;
 
     fn instance(id: &str, version: Option<&str>, applied: Option<&str>) -> PrismInstance {
@@ -408,10 +452,10 @@ mod tests {
             instance("c", None, Some("Alpha")),
         ];
         assert_eq!(
-            applied_to(&instances, "Alpha").unwrap(),
-            "Applied to Prism Launcher: a instance, c instance"
+            running_in(&instances, "Alpha").unwrap(),
+            "a instance, c instance"
         );
-        assert_eq!(applied_to(&instances, "Gamma"), None);
+        assert_eq!(running_in(&instances, "Gamma"), None);
     }
 
     #[test]
@@ -541,10 +585,7 @@ mod tests {
 
         run(apply).unwrap();
         let instances = host.get_prism_instances().unwrap();
-        assert_eq!(
-            applied_to(&instances, "Alpha").unwrap(),
-            "Applied to Prism Launcher: survival"
-        );
+        assert_eq!(running_in(&instances, "Alpha").unwrap(), "survival");
         let mods = survival.join("minecraft/mods");
         assert_eq!(
             std::fs::read_link(&mods).unwrap(),
@@ -554,7 +595,7 @@ mod tests {
         let survival_instance = instances.iter().find(|each| each.id == "survival").unwrap();
         run(Op::toggle("Alpha", survival_instance)).unwrap();
         assert_eq!(
-            applied_to(&host.get_prism_instances().unwrap(), "Alpha"),
+            running_in(&host.get_prism_instances().unwrap(), "Alpha"),
             None
         );
         assert!(!mods.is_symlink());

@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 
-use super::{Camera, Stage, WINDOW, samples};
+use super::{Camera, Stage, samples};
 use crate::route::Route;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
@@ -20,15 +20,14 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
 pub async fn cloud(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.sign_in()?;
     let synced = samples::synced();
-    let first = synced[0].modpack_id.clone();
-    stage.resize_height(1300.)?;
-    stage.modpacks(|page, _, cx| {
-        page.preview_synced(synced, cx);
-        page.toggle_panel(&first, cx);
-    })?;
+    stage.modpacks(|page, _, cx| page.preview_synced(synced, cx))?;
     camera.take(stage, "modpacks-synced.png").await?;
 
-    stage.resize(WINDOW)?;
+    stage.open_details(samples::ALPHA_PACK)?;
+    camera.take(stage, "details-synced.png").await?;
+    stage.modpacks(|page, _, cx| page.toggle_sync_panel(cx))?;
+    camera.take(stage, "details-sync-panel.png").await?;
+    stage.modpacks(|page, _, cx| page.back(cx))?;
     stage.on_modpack(samples::ALPHA_PACK, |page, modpack, window, cx| {
         page.confirm_sync_anyway(modpack, window, cx)
     })?;
