@@ -244,6 +244,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_long_list_leaves_the_buttons_in_the_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| Empty);
+        let window = gpui::size(gpui::px(800.), gpui::px(500.));
+        cx.simulate_resize(window);
+        cx.update(|window, cx| ask(updates(100), window, cx));
+        test_app::at_rest(&mut cx);
+        for button in ["confirm", "cancel"] {
+            let at = cx.debug_bounds(button).expect(button);
+            assert!(at.bottom() <= window.height, "{button}: {at:?}");
+            assert!(at.right() <= window.width, "{button}: {at:?}");
+        }
+    }
+
+    #[gpui::test]
     fn a_failed_update_doesnt_stop_the_others(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = test_app::open(dir.path(), cx, |_, _| Empty);
