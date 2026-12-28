@@ -11,7 +11,7 @@ use gpui::{
     IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{button::Button, v_flex};
+use gpui_component::v_flex;
 use quadrant_core::{account::id::AccountInfo, install::FileChoice, models::LocalModpack};
 use quadrant_host::QuadrantHost;
 
@@ -37,7 +37,7 @@ use crate::{
     session::Session,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Button},
 };
 
 mod checks;

@@ -30,6 +30,9 @@
 //!
 //!   `lively("row", move |heat, _, _| row.bg(mix(fill, hover, heat.hover)))`
 //!
+//!   What is clicked is drawn by it already: `widgets::Button`, and any other
+//!   box through `widgets::glow`. [`lively_while`] is for what may be disabled.
+//!
 //! - [`Ramp`]: the same between gone and there for a view that needs the
 //!   number itself, or has to know when it is over. The view keeps it and asks
 //!   it in `render`; turned back midway it goes on from where it is.
@@ -332,6 +335,11 @@ pub struct Moved {
     offset: Pixels,
 }
 
+/// `child` drawn `offset` below its place.
+pub fn lowered(child: AnyElement, offset: Pixels) -> Moved {
+    Moved { child, offset }
+}
+
 impl Element for Moved {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -527,14 +535,26 @@ pub fn lively<E: IntoElement + 'static>(
     id: impl Into<ElementId>,
     build: impl FnOnce(Heat, &mut Window, &mut App) -> E + 'static,
 ) -> impl IntoElement {
+    lively_while(id, true, build)
+}
+
+/// [`lively`] for what isn't always to be pressed: unless it is `awake` it
+/// leaves the pointer alone, and cools where that was on it.
+pub fn lively_while<E: IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    awake: bool,
+    build: impl FnOnce(Heat, &mut Window, &mut App) -> E + 'static,
+) -> impl IntoElement {
     Lively {
         id: id.into(),
+        awake,
         build: Some(build),
     }
 }
 
 struct Lively<F> {
     id: ElementId,
+    awake: bool,
     build: Option<F>,
 }
 
@@ -578,8 +598,8 @@ where
         });
         let mut touch = state.get();
         let heat = Heat {
-            hover: touch.hover.toward(touch.over, HOVER, window, cx),
-            press: touch.press.toward(touch.pressed, PRESS, window, cx),
+            hover: (touch.hover).toward(touch.over && self.awake, HOVER, window, cx),
+            press: (touch.press).toward(touch.pressed && self.awake, PRESS, window, cx),
         };
         state.set(touch);
         let build = self.build.take().unwrap();
@@ -618,12 +638,15 @@ where
             move |window: &Window| hitbox.is_hovered(window) && !window.last_input_was_touch()
         };
         // A scroll or a new layout moves things under a pointer that rests.
+        let awake = self.awake;
         let mut touch = state.get();
         let now_over = over(window) && !touch.outside;
         if touch.over != now_over {
             touch.over = now_over;
             state.set(touch);
-            window.request_animation_frame();
+            if awake {
+                window.request_animation_frame();
+            }
         }
         let view = window.current_view();
         let change = {
@@ -633,7 +656,7 @@ where
                 let mut touch = before;
                 change(&mut touch);
                 state.set(touch);
-                if (touch.over, touch.pressed) != (before.over, before.pressed) {
+                if awake && (touch.over, touch.pressed) != (before.over, before.pressed) {
                     cx.notify(view);
                 }
             }

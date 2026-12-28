@@ -6,7 +6,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
     Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{button::Button, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::content::{ContentFile, ContentLocation, ContentLocationKind, ContentSection};
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets::{self, Round},
+    widgets::{self, Button, Round},
 };
 use actions::Actions;
 use model::{

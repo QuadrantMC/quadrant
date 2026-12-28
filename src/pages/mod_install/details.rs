@@ -24,7 +24,9 @@ use crate::{
             type_key,
         },
     },
-    remote_images, theme, widgets,
+    remote_images,
+    theme::{self, Colors},
+    widgets,
 };
 
 /// What the providers say about a mod beside its own record.
@@ -100,6 +102,8 @@ impl ModInstallView {
         let item = &self.item;
         let source = source_label(&item.source);
         let type_key = type_key(&item.mod_type);
+        let p = theme::palette();
+        let chip_colors = Colors::new(p.control, p.control_hover, p.text_badge);
         let owners = match &self.details {
             Loadable::Ready(details) => details.owners.clone(),
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
@@ -175,19 +179,18 @@ impl ModInstallView {
                                         let url = site
                                             .map(|site| site.user_url(&owner))
                                             .unwrap_or_default();
-                                        h_flex()
+                                        let chip = h_flex()
                                             .id(("owner", index))
                                             .h_7()
                                             .px_2p5()
                                             .gap_1()
                                             .items_center()
                                             .rounded(theme::radius_pill())
-                                            .bg(theme::palette().control)
-                                            .hover(|this| this.bg(theme::palette().control_hover))
                                             .cursor_pointer()
                                             .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme::palette().text_badge)
+                                            .font_weight(FontWeight::BOLD);
+                                        widgets::glow(chip, chip_colors)
+                                            .raised()
                                             .child(Icon::new(MdIcon::Person).size_3p5())
                                             .child(owner)
                                             .on_click(move |_, _, cx| {

@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use gpui::accesskit::Role;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, Task, Window, div, prelude::FluentBuilder as _, px, rems,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Task,
+    Window, div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, button::Button, h_flex, popover::Popover};
+use gpui_component::{Icon, h_flex, popover::Popover};
 use quadrant_core::{
     models::LocalModpack,
     prism::{PrismInstance, PrismSyncPlan},
@@ -26,7 +26,8 @@ use crate::{
     loadable::Loadable,
     ops::{self, Ended, InFlight, Op as _},
     snackbar::{self, SnackbarKind},
-    theme,
+    theme::{self, Colors},
+    widgets::{self, Button, Glow},
 };
 
 /// One change to one instance. Both carry the modpack whose menu it came
@@ -313,8 +314,9 @@ fn menu_panel<E: Styled>(panel: E) -> E {
 
 /// One entry of such a panel: slate-700 under the pointer, half transparent
 /// while disabled. The layout inside is the caller's.
-fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
-    div()
+fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Glow {
+    let p = theme::palette();
+    let item = div()
         .id(id)
         .role(Role::MenuItem)
         .w_full()
@@ -327,10 +329,10 @@ fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
             } else {
                 this.tab_index(0)
                     .cursor_pointer()
-                    .hover(|style| style.bg(theme::palette().control))
-                    .focus_visible(|style| style.bg(theme::palette().control))
+                    .focus_visible(|style| style.bg(p.control))
             }
-        })
+        });
+    widgets::glow(item, Colors::new(p.control.alpha(0.), p.control, p.text)).still(disabled)
 }
 
 fn element_id(kind: &str, modpack: &str) -> ElementId {

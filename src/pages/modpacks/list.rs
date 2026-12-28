@@ -371,7 +371,7 @@ impl ModpackList {
             )
             .child(
                 widgets::pill_button("create", Tone::Positive, t("newModpack"), None, cx)
-                    .icon(Icon::new(MdIcon::Add).size_5())
+                    .icon(Icon::new(MdIcon::Add).size_4())
                     .on_click(|_, window, cx| form::create(window, cx)),
             )
             .child(more)

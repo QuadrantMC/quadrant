@@ -530,10 +530,10 @@ pub fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
 
 /// A hard line inside a box's edge, all around it when it isn't moved by
 /// `offset`. It takes no room, so a theme with one lays out as a theme without.
-fn inner_line(color: Rgba, width: f32, offset: f32) -> BoxShadow {
+fn inner_line(color: Rgba, width: f32, offset: (f32, f32)) -> BoxShadow {
     BoxShadow {
         color: color.into(),
-        offset: point(px(offset), px(offset)),
+        offset: point(px(offset.0), px(offset.1)),
         blur_radius: px(0.),
         spread_radius: px(width),
         inset: true,
@@ -551,9 +551,56 @@ pub fn edges(sunk: f32) -> Vec<BoxShadow> {
         return Vec::new();
     }
     vec![
-        inner_line(mix(LIGHT, DARK, sunk), 0., bevel),
-        inner_line(mix(DARK, LIGHT, sunk), 0., -bevel),
+        inner_line(mix(LIGHT, DARK, sunk), 0., (bevel, bevel)),
+        inner_line(mix(DARK, LIGHT, sunk), 0., (-bevel, -bevel)),
     ]
+}
+
+/// `fill` while something presses it, as `share` goes to 1: in a theme with a
+/// bevel as dark as the lip below it.
+pub fn pressed(fill: Rgba, share: f32) -> Rgba {
+    if look().bevel == 0. {
+        darker(fill, 0.12 * share)
+    } else {
+        mix(fill, lip(fill), share)
+    }
+}
+
+/// Raises a button filled with `fill` by the theme's bevel: with light edges
+/// around its face, on a lip. As `sunk` goes to 1 the edges fade and
+/// [`pressed`] makes one of face and lip. The lip has its room from a border,
+/// so that the label is centered on the face, and is drawn as a shadow, since a
+/// `Button` gives its border colors of its own.
+pub fn raise<E: Styled>(element: E, fill: Rgba, sunk: f32) -> E {
+    let bevel = look().bevel;
+    if bevel == 0. {
+        return element;
+    }
+    let height = 3. * bevel;
+    let edge = |on_dark: f32, on_light: f32, offset| {
+        let strength = on_dark + (on_light - on_dark) * lightness(fill);
+        inner_line(hex(0xffffff).alpha(strength * (1. - sunk)), 0., offset)
+    };
+    element.border_b(px(height)).shadow(vec![
+        edge(0.2, 0.6, (bevel, bevel)),
+        edge(0.1, 0.4, (-bevel, -bevel - height)),
+        inner_line(lip(fill), 0., (0., -height)),
+    ])
+}
+
+/// What is under a raised button's face. A light fill needs less of a shade.
+fn lip(fill: Rgba) -> Rgba {
+    darker(fill, 0.28 - 0.1 * lightness(fill))
+}
+
+/// Whether `fill` is a dark one, 0, or a light one, 1. Few are between.
+fn lightness(fill: Rgba) -> f32 {
+    let luminance = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+    ((luminance - 0.55) / 0.15).clamp(0., 1.)
+}
+
+fn darker(color: Rgba, share: f32) -> Rgba {
+    mix(color, hex(0x000000).alpha(color.a), share)
 }
 
 /// Fills a card and draws the theme's edges and line inside it.
@@ -561,7 +608,7 @@ pub fn card<E: Styled>(element: E) -> E {
     let p = palette();
     let mut lines = edges(0.);
     if p.card_border.a > 0. {
-        lines.push(inner_line(p.card_border, 1., 0.));
+        lines.push(inner_line(p.card_border, 1., (0., 0.)));
     }
     element.bg(p.card).shadow(lines)
 }
@@ -576,7 +623,7 @@ pub fn field<E: Styled>(element: E) -> E {
     // A border of the field's own would cover part of the line.
     element
         .border_color(p.field_border)
-        .shadow(vec![inner_line(p.field_border, 2., 0.)])
+        .shadow(vec![inner_line(p.field_border, 2., (0., 0.))])
 }
 
 /// Loads Inter and points gpui-component's theme at the palette.
@@ -654,13 +701,19 @@ pub enum Tone {
     Search,
 }
 
-/// A button's fill and its label's color, at rest and hovered.
+/// The fill and the label's color of what is clicked, at rest and hovered.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Colors {
     pub fill: Rgba,
     pub hover: Rgba,
     pub label: Rgba,
     pub hover_label: Rgba,
+}
+
+impl From<Tone> for Colors {
+    fn from(tone: Tone) -> Self {
+        tone.colors()
+    }
 }
 
 impl Colors {

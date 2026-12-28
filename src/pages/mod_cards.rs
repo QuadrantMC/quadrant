@@ -30,7 +30,7 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, mod_card},
     },
     prefs::Prefs,
-    theme::{self, Tone},
+    theme::{self, Colors, Tone},
     widgets,
 };
 
@@ -320,6 +320,11 @@ impl ModCards {
     /// the search finds.
     pub fn search_bar(&self, counts: Option<(usize, usize)>, cx: &App) -> impl IntoElement + use<> {
         let query = self.query(cx);
+        let p = theme::palette();
+        let clear = Colors {
+            hover_label: p.text_bright,
+            ..Colors::new(p.control_hover.alpha(0.), p.control_hover, p.text_muted)
+        };
         let input = Input::new(&self.search)
             .appearance(false)
             .aria_label(t("searchModsInModpack"))
@@ -338,11 +343,7 @@ impl ModCards {
                         .size_7()
                         .rounded(theme::radius_pill())
                         .cursor_pointer()
-                        .text_color(theme::palette().text_muted)
-                        .hover(|this| {
-                            this.bg(theme::palette().control_hover)
-                                .text_color(theme::palette().text_bright)
-                        })
+                        .map(|this| widgets::glow(this, clear))
                         .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
                         .child(Icon::new(MdIcon::Close).size_4())
                         .on_click(self.clear()),

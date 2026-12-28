@@ -8,7 +8,6 @@ use gpui::{
 };
 use gpui_component::{
     Icon,
-    button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
@@ -22,7 +21,7 @@ use crate::{
     i18n::t_with,
     ops::{InFlight, op_button},
     theme::Tone,
-    widgets::{self, Round},
+    widgets::{self, Button, Round},
 };
 
 /// How long an armed delete waits for its confirming click.

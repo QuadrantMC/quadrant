@@ -10,11 +10,10 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rems,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled,
+    StyledImage as _, Window, canvas, div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, button::Button, h_flex, spinner::Spinner, v_flex};
+use gpui_component::{Icon, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
     models::{InstalledMod, LocalModpack, ModSource, ModType, UniversalModFile},
     providers::Project,
@@ -27,8 +26,8 @@ use crate::{
     installs::Running,
     pages::mod_grid::CardSlot,
     prefs::Prefs,
-    theme::{self, Tone},
-    widgets,
+    theme::{self, Colors, Tone},
+    widgets::{self, Button, Glow},
 };
 
 /// A card-sized box that centers a spinner or an error where content will go.
@@ -229,7 +228,7 @@ pub fn mod_card<P: 'static>(
     slot: Option<CardSlot>,
     on_press: OnCardPress<P>,
     cx: &mut Context<P>,
-) -> Stateful<Div> {
+) -> Glow {
     let item = &card.project;
     let actions = card_actions(card, status.installed, status.finished);
     // Where the card was drawn last, for the press to hand on.
@@ -309,6 +308,7 @@ pub fn mod_card<P: 'static>(
         (Some(slot), Some(key)) => slot.heights.apply(slot.part(key, part), true, element),
         _ => element,
     };
+    let p = theme::palette();
     let card = v_flex()
         .id(("mod-card", index))
         .debug_selector(|| format!("mod-{}", item.id))
@@ -316,8 +316,9 @@ pub fn mod_card<P: 'static>(
         .gap_2p5()
         .p_4()
         .rounded(theme::radius_tile())
-        .map(theme::card)
-        .hover(|this| this.bg(theme::palette().card_hover))
+        .map(theme::card);
+    let card = widgets::glow(card, Colors::new(p.card, p.card_hover, p.text))
+        .around_buttons()
         .on_click(move |event, window, cx| {
             if event.click_count() == 2 {
                 open(event, window, cx);
@@ -463,8 +464,8 @@ fn card_button(
     tone: Tone,
     label: impl Into<SharedString>,
     icon: AnyElement,
-) -> Stateful<Div> {
-    widgets::filled_light(id, tone)
+) -> Glow {
+    widgets::filled_light(id, tone, false)
         .h_8()
         .px_5()
         .font_weight(FontWeight::EXTRA_BOLD)
@@ -474,15 +475,16 @@ fn card_button(
 /// The round "open in the web" button on a mod card.
 fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button {
     let p = theme::palette();
-    widgets::filled(id, Tone::Neutral, cx)
+    let mut colors = Tone::Neutral.colors();
+    // A shade of `text`, so it suits this fill only where `text` does.
+    if p.on_neutral == p.text {
+        colors.label = p.text_soft;
+    }
+    widgets::filled(id, colors, cx)
         .size(px(38.))
         // A fixed `w-[38px]`; the button's own rem padding would squeeze
         // the icon out of it at a larger UI scale.
         .p_0()
-        // A shade of `text`, so it suits this fill only where `text` does.
-        .when(p.on_neutral == p.text, |button| {
-            button.text_color(p.text_soft)
-        })
         .child(Icon::new(icon).size_4())
 }
 

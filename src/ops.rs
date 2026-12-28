@@ -9,7 +9,6 @@
 use std::mem::discriminant;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Window};
-use gpui_component::button::Button;
 use quadrant_core::error::ErrorCode;
 use quadrant_host::QuadrantHost;
 
@@ -17,6 +16,7 @@ use crate::{
     backend::Backend,
     i18n::describe,
     snackbar::{self, SnackbarKind},
+    widgets::Button,
 };
 
 pub trait Op: Clone + Send + 'static {

@@ -22,7 +22,6 @@ use std::{
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Global, IntoElement as _, Task, Window,
 };
-use gpui_component::button::Button;
 use quadrant_core::{
     events::Progress,
     settings::{CHANNEL, Channel},
@@ -41,7 +40,7 @@ use crate::{
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
     theme::Tone,
-    widgets::{self, Choice, Picker},
+    widgets::{self, Button, Choice, Picker},
 };
 
 const USER_AGENT: &str = concat!("QuadrantMC/quadrant/v", env!("CARGO_PKG_VERSION"));

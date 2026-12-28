@@ -7,14 +7,14 @@ use gpui::{
     Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{button::Button, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use quadrant_core::models::{LocalModpack, ModLoader};
 
 use crate::{
     assets::MdIcon,
     i18n::{t, t_count, t_with},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Button},
 };
 
 /// The button back from a pack's mods was pressed.

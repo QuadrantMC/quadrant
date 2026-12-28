@@ -4,7 +4,6 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{App, Context, ElementId, Entity, SharedString, Window};
-use gpui_component::button::Button;
 use quadrant_core::{
     events::HostEvent,
     install::modpack::Replaced,
@@ -24,7 +23,7 @@ use crate::{
     ops::{Ended, InFlight},
     snackbar::{self, SnackbarKind},
     theme::Tone,
-    widgets,
+    widgets::{self, Button},
 };
 
 pub struct Installer {

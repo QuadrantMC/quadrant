@@ -2,8 +2,8 @@
 
 use gpui::{
     AnyElement, App, Context, Div, Empty, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, rems,
+    ParentElement as _, Rems, Render, Rgba, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, h_flex, scroll::ScrollableElement as _, select::Select, tooltip::Tooltip, v_flex,
@@ -22,7 +22,8 @@ use crate::{
     i18n::{t, t_with},
     motion,
     pages::mod_ui,
-    theme, widgets,
+    theme::{self, Colors},
+    widgets,
 };
 
 /// `w-79`: the panel, and the space it takes when open.
@@ -54,6 +55,10 @@ impl Render for FiltersPanel {
 impl FiltersPanel {
     fn render_panel(&self, cx: &mut Context<Self>) -> Div {
         let chips = self.chips().len();
+        let collapse = div()
+            .id("collapse-filters")
+            .tooltip(|window, cx| Tooltip::new(t("collapseFilters")).build(window, cx))
+            .cursor_pointer();
         let header = h_flex()
             .flex_none()
             .justify_between()
@@ -86,14 +91,13 @@ impl FiltersPanel {
                     .gap_3()
                     .items_center()
                     .when(chips > 0, |this| {
+                        let clear_all = div()
+                            .id("clear-all")
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer();
                         this.child(
-                            div()
-                                .id("clear-all")
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::palette().text_muted)
-                                .cursor_pointer()
-                                .hover(|this| this.text_color(theme::palette().text_danger))
+                            widgets::glow(clear_all, lit(theme::palette().text_danger))
                                 .child(t("clearAll"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.change(window, cx, Filters::clear_all)
@@ -101,14 +105,7 @@ impl FiltersPanel {
                         )
                     })
                     .child(
-                        div()
-                            .id("collapse-filters")
-                            .tooltip(|window, cx| {
-                                Tooltip::new(t("collapseFilters")).build(window, cx)
-                            })
-                            .text_color(theme::palette().text_muted)
-                            .cursor_pointer()
-                            .hover(|this| this.text_color(theme::palette().text_bright))
+                        widgets::glow(collapse, lit(theme::palette().text_bright))
                             .child(Icon::new(MdIcon::ChevronLeft).size_5())
                             .on_click(cx.listener(|this, _, _, cx| this.set_open(false, cx))),
                     ),
@@ -425,7 +422,7 @@ impl FiltersPanel {
         } else {
             theme::palette().text_soft
         };
-        h_flex()
+        let row = h_flex()
             .id(id)
             .w_full()
             .px_2()
@@ -434,35 +431,46 @@ impl FiltersPanel {
             .items_center()
             .rounded(theme::radius(0.75))
             .when(disabled, |this| this.opacity(0.55))
-            .when(!disabled, |this| {
-                this.cursor_pointer()
-                    .hover(|this| this.bg(theme::palette().option_hover))
-                    .on_click(toggle)
-            })
-            .child(controls::filter_checkbox("check", picked, disabled))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(rems(13.5 / theme::FONT_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(label_color)
-                    .child(category.name.clone()),
+            .when(!disabled, |this| this.cursor_pointer().on_click(toggle));
+        let hover = theme::palette().option_hover;
+        widgets::glow(
+            row,
+            Colors::new(hover.alpha(0.), hover, theme::palette().text),
+        )
+        .still(disabled)
+        .child(controls::filter_checkbox("check", picked, disabled))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(rems(13.5 / theme::FONT_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(label_color)
+                .child(category.name.clone()),
+        )
+        .when_some(category.only_on(), |this, provider| {
+            let label = if provider == Provider::CurseForge {
+                "CF"
+            } else {
+                "MR"
+            };
+            this.child(
+                mod_ui::source_pill(label, &provider.into())
+                    .text_size(px(9.5))
+                    .px_1p5()
+                    .rounded(theme::radius(0.375)),
             )
-            .when_some(category.only_on(), |this, provider| {
-                let label = if provider == Provider::CurseForge {
-                    "CF"
-                } else {
-                    "MR"
-                };
-                this.child(
-                    mod_ui::source_pill(label, &provider.into())
-                        .text_size(px(9.5))
-                        .px_1p5()
-                        .rounded(theme::radius(0.375)),
-                )
-            })
-            .into_any_element()
+        })
+        .into_any_element()
+    }
+}
+
+/// Muted text without a fill, in `label`'s color under the pointer.
+fn lit(label: Rgba) -> Colors {
+    let none = label.alpha(0.);
+    Colors {
+        hover_label: label,
+        ..Colors::new(none, none, theme::palette().text_muted)
     }
 }
 

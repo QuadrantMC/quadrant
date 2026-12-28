@@ -42,7 +42,7 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, Primary},
     },
     prefs::Prefs,
-    theme::{self, Tone},
+    theme::{self, Colors, Tone},
     widgets::{self, Choice},
 };
 
@@ -456,11 +456,16 @@ impl Render for SearchResults {
                     ),
             );
 
+        let p = theme::palette();
+        let chip_colors = Colors {
+            hover_label: p.chip_remove_text,
+            ..Colors::new(p.control, p.chip_remove, p.text_badge)
+        };
         let chip_row = (!chips.is_empty()).then(|| {
             h_flex().flex_none().flex_wrap().gap_2().mb_3p5().children(
                 chips.iter().enumerate().map(|(index, chip)| {
                     let removed = chip.clone();
-                    h_flex()
+                    let button = h_flex()
                         .id(("chip", index))
                         .min_h_8()
                         .max_w_full()
@@ -470,15 +475,11 @@ impl Render for SearchResults {
                         .gap_1p5()
                         .items_center()
                         .rounded(theme::radius_pill())
-                        .bg(theme::palette().control)
-                        .text_color(theme::palette().text_badge)
                         .text_size(rems(12.5 / theme::FONT_SIZE))
                         .font_weight(FontWeight::BOLD)
-                        .cursor_pointer()
-                        .hover(|this| {
-                            this.bg(theme::palette().chip_remove)
-                                .text_color(theme::palette().chip_remove_text)
-                        })
+                        .cursor_pointer();
+                    widgets::glow(button, chip_colors)
+                        .raised()
                         .child(div().min_w_0().truncate().child(chip.label()))
                         .child(Icon::new(MdIcon::Close).flex_none().size_3p5())
                         .on_click(cx.listener(move |this, _, window, cx| {

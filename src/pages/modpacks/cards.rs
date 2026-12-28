@@ -11,7 +11,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
     rems,
 };
-use gpui_component::{Icon, button::Button, h_flex, menu::DropdownMenu as _, v_flex};
+use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
     models::{CloudLink, InstalledModpack, LocalModpack},
@@ -38,8 +38,8 @@ use crate::{
         pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     },
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
-    widgets,
+    theme::{self, Colors, Tone},
+    widgets::{self, Button, Glow},
 };
 
 /// A pack's Details were asked for.
@@ -381,14 +381,15 @@ impl Cards {
             .child(self.cloud_menu(place, pack, cx));
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
-        row(place, id("cloud", &record.modpack_id), about, buttons)
-            .when_some(open, |row, (modpack, link)| {
-                opens(row, &record.name, cx, move || {
-                    OpenMods::Cloud(modpack.clone(), link.clone())
-                })
+        let row = row(place, id("cloud", &record.modpack_id), about, buttons)
+            .children(unreadable_cloud(pack));
+        match open {
+            Some((modpack, link)) => opens(row, &record.name, cx, move || {
+                OpenMods::Cloud(modpack.clone(), link.clone())
             })
-            .children(unreadable_cloud(pack))
-            .into_any_element()
+            .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     fn cloud_menu(
@@ -513,14 +514,16 @@ fn opens(
     name: &str,
     cx: &mut Context<ModpackList>,
     open: impl Fn() -> OpenMods + 'static,
-) -> Stateful<Div> {
+) -> Glow {
     let p = theme::palette();
-    row.role(Role::Button)
+    let row = row
+        .role(Role::Button)
         .aria_label(name.to_string())
         .tab_index(0)
         .cursor_pointer()
-        .hover(|this| this.bg(p.card_hover))
-        .focus_visible(|this| this.bg(p.card_hover))
+        .focus_visible(|this| this.bg(p.card_hover));
+    widgets::glow(row, Colors::new(p.card, p.card_hover, p.text))
+        .around_buttons()
         .on_click(cx.listener(move |list, event: &ClickEvent, _, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) || !list.closes_a_menu() {
                 cx.emit(open());

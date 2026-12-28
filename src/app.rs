@@ -10,7 +10,7 @@ use gpui::{
     WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
     relative, size,
 };
-use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
+use gpui_component::{Icon, Root, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::QuadrantHost;
 
@@ -29,7 +29,7 @@ use crate::{
     snackbar::{self, Snackbar, SnackbarKind},
     theme::{self, Colors, Tone},
     tray,
-    widgets::{self, Round},
+    widgets::{self, Button, Round},
 };
 
 /// The page last picked in the rail, for a window to open on; Apply when

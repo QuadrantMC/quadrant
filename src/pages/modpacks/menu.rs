@@ -4,13 +4,13 @@ use gpui::{
     App, ElementId, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
-use gpui_component::{Icon, button::Button, menu::PopupMenuItem};
+use gpui_component::{Icon, menu::PopupMenuItem};
 
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     theme::{self, Tone},
-    widgets,
+    widgets::{self, Button},
 };
 
 /// The round button that opens such a menu. While something its menu started

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::{
@@ -33,7 +33,7 @@ use crate::{
     prefs::{self, Prefs},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
-    widgets::{self, Choice, Picker, Round},
+    widgets::{self, Choice, Glow, Picker, Round},
 };
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
@@ -762,7 +762,7 @@ fn switch_row(switch: impl IntoElement, label: SharedString) -> impl IntoElement
         .child(div().flex_1().min_w_0().ml_4().child(label))
 }
 
-fn link_button(id: &'static str, tone: Tone, label: SharedString) -> Stateful<Div> {
+fn link_button(id: &'static str, tone: Tone, label: SharedString) -> Glow {
     widgets::block_button(id, tone, label, None)
         .w_auto()
         .max_w_full()

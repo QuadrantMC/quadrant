@@ -21,7 +21,7 @@ use crate::{
     loadable::Loadable,
     pages::installed_content::model::{format_date, format_size},
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Colors, Tone},
     widgets,
 };
 
@@ -317,7 +317,9 @@ impl ModInstallView {
             } else {
                 gpui::transparent_black()
             })
-            .map(theme::card)
+            .map(theme::card);
+        let row = widgets::glow(row, Colors::new(p.card, p.card_hover, p.text))
+            .still(!file.distributable)
             .child(
                 v_flex()
                     .flex_1()
@@ -384,7 +386,6 @@ impl ModInstallView {
         }
         let file = file.clone();
         row.cursor_pointer()
-            .hover(|this| this.bg(theme::palette().card_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 // Pressed again, it goes back to the newest.
                 this.files.pick((!picked).then(|| file.clone()));

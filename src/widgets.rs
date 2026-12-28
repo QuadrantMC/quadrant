@@ -23,8 +23,8 @@ mod toggle;
 
 pub use badge::{badge, synced_badge};
 pub use button::{
-    Round, block_button, cancel_button, colored, disabled_when, filled, filled_light, panel_button,
-    pill_button, resting_light, round_button, search_button, small_pill_button, wide_button,
+    Button, Glow, Round, block_button, cancel_button, colored, disabled_when, filled, filled_light,
+    glow, panel_button, pill_button, round_button, search_button, small_pill_button, wide_button,
 };
 pub use heading::heading;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};

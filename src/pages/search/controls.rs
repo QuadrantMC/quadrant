@@ -4,35 +4,39 @@ use gpui::{
     App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
-use gpui_component::{Icon, button::Button, h_flex};
+use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
     motion,
-    theme::{self, Tone, mix},
-    widgets,
+    theme::{self, Colors, Tone, mix},
+    widgets::{self, Button, Glow},
 };
 
-/// An `h-8` option on `button`, which is blue-600 when it is `picked` and
-/// slate-700 otherwise.
-fn option<E: Styled + IntoElement + ParentElement>(
+/// An option is blue-600 when it is `picked` and slate-700 otherwise.
+fn option_colors(picked: bool) -> Colors {
+    if picked {
+        return Tone::Primary.colors();
+    }
+    Colors {
+        label: theme::palette().text_badge,
+        ..Tone::Control.colors()
+    }
+}
+
+/// An `h-8` option on `button`.
+fn option<E: Styled + ParentElement>(
     button: E,
     label: impl Into<SharedString>,
     icon: Option<MdIcon>,
-    picked: bool,
 ) -> E {
-    button
-        .h_8()
-        .px_3()
-        .font_weight(FontWeight::BOLD)
-        .when(!picked, |this| this.text_color(theme::palette().text_badge))
-        .child(
-            h_flex()
-                .gap_1p5()
-                .text_size(rems(13. / theme::FONT_SIZE))
-                .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
-                .child(label.into()),
-        )
+    button.h_8().px_3().font_weight(FontWeight::BOLD).child(
+        h_flex()
+            .gap_1p5()
+            .text_size(rems(13. / theme::FONT_SIZE))
+            .when_some(icon, |this, icon| this.child(Icon::new(icon).size_4()))
+            .child(label.into()),
+    )
 }
 
 /// An option as a plain element, for Search's many filter options and its
@@ -44,14 +48,9 @@ pub fn option_chip(
     icon: Option<MdIcon>,
     picked: bool,
     disabled: bool,
-) -> Stateful<Div> {
-    let tone = if picked { Tone::Primary } else { Tone::Control };
-    let button = if disabled {
-        widgets::resting_light(id, tone)
-    } else {
-        widgets::filled_light(id, tone)
-    };
-    option(button, label, icon, picked)
+) -> Glow {
+    let button = widgets::filled_light(id, option_colors(picked), disabled);
+    option(button, label, icon)
 }
 
 /// A source toggle: a brand dot and the provider's name, outlined blue
@@ -164,17 +163,16 @@ pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
 /// A round pager button for the first and last page.
 pub fn page_icon_button(id: &'static str, icon: MdIcon, cx: &App) -> Button {
     option(
-        widgets::filled(id, Tone::Control, cx),
+        widgets::filled(id, option_colors(false), cx),
         "",
         Some(icon),
-        false,
     )
     .size_9()
     .px_0()
 }
 
 /// A pager pill for the previous and next page.
-pub fn page_button(id: &'static str, label: SharedString, disabled: bool) -> Stateful<Div> {
+pub fn page_button(id: &'static str, label: SharedString, disabled: bool) -> Glow {
     option_chip(id, label, None, false, disabled).h_9().px_4()
 }
 

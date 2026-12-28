@@ -27,7 +27,7 @@ use crate::{
     i18n::{t, t_with},
     ops::{InFlight, op_button, opener},
     pages::pack_ui,
-    theme::{self, Tone},
+    theme::{self, Colors, Tone},
     widgets,
 };
 
@@ -200,6 +200,7 @@ impl Render for SyncPanel {
         };
         let owners = &pack.record.owners;
         let names: Vec<_> = owners.iter().map(|each| each.username.as_str()).collect();
+        let p = theme::palette();
         let header = h_flex()
             .id("sync-panel")
             .debug_selector(|| "sync-panel".into())
@@ -213,9 +214,10 @@ impl Render for SyncPanel {
             .tab_index(0)
             .rounded(theme::radius_card())
             .cursor_pointer()
-            .hover(|this| this.bg(theme::palette().control))
-            .focus_visible(|this| this.bg(theme::palette().control))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+            .focus_visible(|this| this.bg(p.control))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
+        let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
+        let header = widgets::glow(header, colors)
             .child(div().font_weight(FontWeight::BOLD).child(t("cloudMembers")))
             .child(
                 div()
