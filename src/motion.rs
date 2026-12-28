@@ -542,6 +542,8 @@ struct Lively<F> {
 #[derive(Clone, Copy, Default)]
 struct Touch {
     over: bool,
+    /// The pointer left the window, which goes on giving its last place.
+    outside: bool,
     pressed: bool,
     hover: Ramp,
     press: Ramp,
@@ -609,62 +611,73 @@ where
         window: &mut Window,
         cx: &mut App,
     ) {
+        // A finger that was here stays the pointer's place, as it does for
+        // gpui's own hover.
+        let over = {
+            let hitbox = hitbox.clone();
+            move |window: &Window| hitbox.is_hovered(window) && !window.last_input_was_touch()
+        };
         // A scroll or a new layout moves things under a pointer that rests.
-        let over = hitbox.is_hovered(window);
         let mut touch = state.get();
-        if touch.over != over {
-            touch.over = over;
+        let now_over = over(window) && !touch.outside;
+        if touch.over != now_over {
+            touch.over = now_over;
             state.set(touch);
             window.request_animation_frame();
         }
         let view = window.current_view();
-        let turn = {
+        let change = {
             let state = state.clone();
-            move |over: bool, pressed: bool, cx: &mut App| {
-                let mut touch = state.get();
-                if (touch.over, touch.pressed) != (over, pressed) {
-                    (touch.over, touch.pressed) = (over, pressed);
-                    state.set(touch);
+            move |change: &dyn Fn(&mut Touch), cx: &mut App| {
+                let before = state.get();
+                let mut touch = before;
+                change(&mut touch);
+                state.set(touch);
+                if (touch.over, touch.pressed) != (before.over, before.pressed) {
                     cx.notify(view);
                 }
             }
         };
         window.on_mouse_event({
-            let (state, hitbox, turn) = (state.clone(), hitbox.clone(), turn.clone());
+            let (change, over) = (change.clone(), over.clone());
             move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
+                    let over = over(window);
                     // The button may have come up outside the window.
                     let held = event.pressed_button == Some(MouseButton::Left);
-                    let pressed = state.get().pressed && held;
-                    turn(hitbox.is_hovered(window), pressed, cx);
+                    change(
+                        &|touch| {
+                            touch.outside = false;
+                            touch.over = over;
+                            touch.pressed &= held;
+                        },
+                        cx,
+                    );
                 }
             }
         });
         window.on_mouse_event({
-            let (hitbox, turn) = (hitbox.clone(), turn.clone());
+            let change = change.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture
                     && event.button == MouseButton::Left
-                    && hitbox.is_hovered(window)
+                    && over(window)
                 {
-                    turn(true, true, cx);
+                    change(&|touch| touch.pressed = true, cx);
                 }
             }
         });
         window.on_mouse_event({
-            let (state, turn) = (state.clone(), turn.clone());
-            move |_: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    turn(state.get().over, false, cx);
+            let change = change.clone();
+            move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    change(&|touch| touch.pressed = false, cx);
                 }
             }
         });
-        window.on_mouse_event({
-            let state = state.clone();
-            move |_: &MouseExitEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    turn(false, state.get().pressed, cx);
-                }
+        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture {
+                change(&|touch| (touch.over, touch.outside) = (false, true), cx);
             }
         });
         child.paint(window, cx);
@@ -721,7 +734,12 @@ impl Ramp {
                 let seconds = elapsed.as_secs_f32();
                 let mut at = spring(lasts, bounce).step(from, target, seconds);
                 if bounce == 0. {
-                    at.position = at.position.clamp(0., 1.);
+                    // Turned back, its speed could take it past where it goes.
+                    at.position = if self.on {
+                        at.position.min(1.)
+                    } else {
+                        at.position.max(0.)
+                    };
                 }
                 return at;
             }
@@ -1385,6 +1403,20 @@ mod tests {
         assert!(bounced, "a panel passes its place");
         assert_eq!(last(cx).0, Some(1.));
 
+        // Turned back where it is past its place.
+        change(&view, cx, |state| state.1 = false);
+        at_rest(cx);
+        change(&view, cx, |state| state.1 = true);
+        while last(cx).0.unwrap() <= 1.05 {
+            assert!(frame(cx, MS));
+        }
+        let past = last(cx).0;
+        change(&view, cx, |state| state.1 = false);
+        assert_eq!(last(cx).0, past, "it turns without a jump");
+        at_rest(cx);
+        change(&view, cx, |state| state.1 = true);
+        at_rest(cx);
+
         // Not drawn for a while: at its end with the next frame.
         change(&view, cx, |state| state.1 = false);
         frame(cx, MS * 5000);
@@ -1450,6 +1482,15 @@ mod tests {
         cx.simulate_mouse_up(SECOND, MouseButton::Left, Modifiers::default());
         at_rest(cx);
         assert_eq!(heat(cx).map(|heat| heat.press), [0., 0.]);
+
+        // The window doesn't hear where the pointer goes once it left.
+        cx.simulate_event(MouseExitEvent::default());
+        at_rest(cx);
+        assert_eq!(heat(cx)[1], Heat::default());
+        assert!(!frame(cx, 100 * MS));
+        cx.simulate_mouse_move(SECOND, None, Modifiers::default());
+        at_rest(cx);
+        assert_eq!(heat(cx)[1].hover, 1.);
 
         // Let go outside the window, which nobody hears of until it returns.
         cx.simulate_mouse_down(SECOND, MouseButton::Left, Modifiers::default());
