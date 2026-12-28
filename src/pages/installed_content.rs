@@ -245,11 +245,10 @@ impl InstalledContentPage {
                         }
                     }))
                     .child(
-                        div()
+                        widgets::heading(title.clone())
                             .min_w_0()
                             .text_lg()
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child(title.clone()),
+                            .font_weight(FontWeight::EXTRA_BOLD),
                     )
                     .child(
                         div()
@@ -329,10 +328,9 @@ impl InstalledContentPage {
                     .gap_x_3()
                     .gap_y_1()
                     .child(
-                        div()
+                        widgets::heading(location_title(location))
                             .text_2xl()
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child(location_title(location)),
+                            .font_weight(FontWeight::EXTRA_BOLD),
                     )
                     .when(location.kind == ContentLocationKind::Prism, |this| {
                         this.child(
@@ -498,12 +496,11 @@ impl InstalledContentPage {
             .mx_8()
             .my_4()
             .child(
-                div()
+                widgets::heading(t("installedContent"))
                     .flex_1()
                     .min_w_0()
                     .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(t("installedContent")),
+                    .font_weight(FontWeight::EXTRA_BOLD),
             )
             .child(
                 widgets::round_button(

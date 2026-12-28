@@ -62,7 +62,7 @@ Screenshot mode takes its pictures scene by scene, and `QUADRANT_NATIVE_SCREENSH
 
 ## Color themes
 
-Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark and Ayu Dark. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
+Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark, Ayu Dark and Launcher, which looks like the official Minecraft launcher. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
 
 Your own themes are JSON files in the data folder's `themes` folder. "Open themes folder" makes it, puts an `example.json` with every color in it while it has no theme, and opens it. A file looks like this; `mode` (`dark` or `light`) and `extends` (a built-in's id, Quadrant unless it says) are optional, and any color it leaves out comes from the theme it extends:
 
@@ -79,6 +79,14 @@ A theme has shapes too, taken from the theme it extends when left out. `corners`
 ```json
 { "name": "Dusk", "corners": 0.4, "dividerWidth": 1, "backgroundGradient": { "to": "#4a1259", "angle": 165 }, "colors": { "page": "#1a0b36", "cardBorder": "#ffffff14" } }
 ```
+
+`fonts` gives a theme its own fonts. `text` and `heading` each list 1 to 8 font files that lie beside the theme's file, one per weight; a weight that has no file is drawn with the nearest one. Headings are the page's title, the titles of dialogs and those on the account, settings and installed content pages. `uppercase` puts them in capitals. A file that sets `text` and not `heading` has its headings in `text`:
+
+```json
+{ "name": "Typed", "fonts": { "text": ["Mine-Regular.ttf", "Mine-Bold.ttf"], "heading": ["Mine-Display.otf"], "uppercase": true } }
+```
+
+The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts, and Quadrant looks them over before it uses them. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
 
@@ -192,6 +200,7 @@ Each frame is timed from the window procedure, around the `WM_PAINT` that GPUI's
 ## Assets
 
 - `assets/fonts/Inter.ttf` is Inter, by the Inter Project Authors, under the SIL Open Font License 1.1.
+- `assets/fonts/launcher` holds the Launcher theme's fonts: Noto Sans, by the Noto Project Authors, and Tiny5, by the Tiny5 Project Authors, both under the SIL Open Font License 1.1, whose texts lie beside them. They are cut to the European scripts and renamed; `scripts/make-launcher-fonts.py` makes them from the originals, and its header says how.
 - `assets/icons/*.svg` are Google's Material Design icons, as `react-icons/md` has them, under the Apache License 2.0. `scripts/extract-icons.mjs` regenerates them; its header says how.
 - `locales/en.json` holds the English strings.
 - `packaging/icons` holds Quadrant's app icons.

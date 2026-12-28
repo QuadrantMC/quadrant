@@ -16,6 +16,7 @@ use crate::{
     backend::Backend,
     color_theme::{ThemeId, Themes},
     events::{HostEvents, SettingsChanged},
+    fonts,
     i18n::{self, Locale},
     theme,
 };
@@ -168,7 +169,10 @@ impl Prefs {
 /// already; a rescan can change a theme's colors without changing its id.
 pub fn show_color_theme(id: &ThemeId, cx: &mut App) {
     let wanted = Themes::global(cx).resolve(id);
-    let (look, mode) = (wanted.look, wanted.mode);
+    let (mut look, mode) = (wanted.look, wanted.mode);
+    for set in [&mut look.fonts.text, &mut look.fonts.heading] {
+        *set = fonts::load(set, cx);
+    }
     if *theme::look() != look || gpui_component::Theme::global(cx).mode != mode {
         theme::set_look(look, mode, cx);
     }
@@ -351,6 +355,24 @@ mod tests {
             "the older answer showed: {:?}",
             shown.borrow()
         );
+    }
+
+    #[gpui::test]
+    fn picking_a_theme_changes_the_fonts_everywhere(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open(temp.path(), cx);
+        let mut families = |theme: &str| {
+            cx.update(|_, cx| {
+                Prefs::set_color_theme(ThemeId::new(theme.to_string()), cx);
+                let widgets = gpui_component::Theme::global(cx).font_family.clone();
+                assert_eq!(widgets, theme::text_family());
+                theme::look().fonts
+            })
+        };
+        let launcher = families("launcher");
+        assert_ne!(launcher, theme::Fonts::QUADRANT);
+        assert_eq!(families("quadrant"), theme::Fonts::QUADRANT);
+        assert_eq!(families("launcher"), launcher);
     }
 
     #[gpui::test(iterations = 20)]

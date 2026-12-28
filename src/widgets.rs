@@ -15,6 +15,7 @@
 
 mod badge;
 mod button;
+mod heading;
 mod panel;
 mod picker;
 mod progress;
@@ -25,6 +26,7 @@ pub use button::{
     Round, block_button, cancel_button, colored, disabled_when, filled, filled_light, panel_button,
     pill_button, resting_light, round_button, search_button, small_pill_button, wide_button,
 };
+pub use heading::heading;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};

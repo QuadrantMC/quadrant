@@ -162,6 +162,15 @@ pub fn t_count(key: &str, count: usize, values: &[(&str, &str)]) -> SharedString
     fill(text, &all).into()
 }
 
+/// `text` in capitals, as the chosen language writes them: Turkish has a
+/// capital of its own for the dotted i.
+pub fn uppercase(text: &str) -> SharedString {
+    match locale() {
+        Locale::Turkish => text.replace('i', "İ").to_uppercase().into(),
+        Locale::English | Locale::Ukrainian => text.to_uppercase().into(),
+    }
+}
+
 /// A count the way `Intl.NumberFormat(language, { notation: "compact",
 /// compactDisplay: "short", maximumFractionDigits: 1 })` writes it: "999",
 /// "1.5K" in English, "1,5 B" in Turkish, "1,5 тис." in Ukrainian.
@@ -241,6 +250,17 @@ pub mod tests {
                     code.key()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn capitals_are_the_languages_own() {
+        for (locale, text, capitals) in [
+            (Locale::English, "Installed content", "INSTALLED CONTENT"),
+            (Locale::Turkish, "Giriş yapılıyor", "GİRİŞ YAPILIYOR"),
+            (Locale::Ukrainian, "Її пакунки, ґ", "ЇЇ ПАКУНКИ, Ґ"),
+        ] {
+            in_locale(locale, || assert_eq!(uppercase(text), capitals));
         }
     }
 

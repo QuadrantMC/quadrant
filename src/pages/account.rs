@@ -247,11 +247,10 @@ impl AccountPage {
             .bg(theme::palette().surface)
             .child(widgets::circular_progress("progress"))
             .child(
-                div()
+                widgets::heading(t("loadingAccount"))
                     .mt_6()
                     .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(t("loadingAccount")),
+                    .font_weight(FontWeight::EXTRA_BOLD),
             )
             .child(
                 div()
@@ -278,11 +277,10 @@ impl AccountPage {
             .px_4()
             .items_center()
             .child(
-                div()
+                widgets::heading(t_with("hello", &[("name", &info.name)]))
                     .text_2xl()
                     .text_center()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(t_with("hello", &[("name", &info.name)])),
+                    .font_weight(FontWeight::EXTRA_BOLD),
             )
             .child(
                 v_flex()
@@ -343,15 +341,14 @@ impl AccountPage {
             .max_w(rems(42.))
             .px_4()
             .child(
-                div()
+                widgets::heading(t("signIn"))
                     .my_4()
                     .px_4()
                     .py_2()
                     .rounded(theme::radius_card())
                     .bg(theme::palette().surface)
                     .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(t("signIn")),
+                    .font_weight(FontWeight::EXTRA_BOLD),
             )
             .when_some(warning, |this, warning| {
                 this.child(div().my_4().child(widgets::warning_box(warning)))

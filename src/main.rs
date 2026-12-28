@@ -12,6 +12,7 @@ mod crash;
 mod deep_link;
 mod dialog;
 mod events;
+mod fonts;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
 mod i18n;

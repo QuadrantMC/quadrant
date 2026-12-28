@@ -8,7 +8,6 @@
 //! scale; one in `px` stays the same at every scale.
 
 use std::{
-    borrow::Cow,
     sync::{
         PoisonError, RwLock,
         atomic::{AtomicU32, Ordering},
@@ -19,7 +18,8 @@ use std::{
 use gpui::{App, BoxShadow, Pixels, Rgba, Styled, point, px, rems};
 use gpui_component::{Theme, ThemeMode, ThemeToken};
 
-pub const FONT_FAMILY: &str = "Inter";
+use crate::fonts::{self, FontSet};
+
 /// The root font size at 100% UI scale.
 pub const FONT_SIZE: f32 = 16.8;
 
@@ -275,8 +275,8 @@ pub const FOLLOWS: &[(&str, &str, &str)] = &[
     ("on_search", "on_accent", "search"),
 ];
 
-/// All a theme decides: its colors, what is behind them, its shapes and how it
-/// moves.
+/// All a theme decides: its colors, what is behind them, its shapes, its fonts
+/// and how it moves.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
     pub palette: Palette,
@@ -288,6 +288,7 @@ pub struct Look {
     /// How wide the light and dark edges are that raise a box off the page, in
     /// pixels.
     pub bevel: f32,
+    pub fonts: Fonts,
     pub motion: Motion,
 }
 
@@ -299,7 +300,26 @@ impl Look {
         corners: 1.,
         divider_width: 4.,
         bevel: 0.,
+        fonts: Fonts::QUADRANT,
         motion: Motion::QUADRANT,
+    };
+}
+
+/// What a theme writes in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fonts {
+    pub text: &'static FontSet,
+    /// For `widgets::heading`, which minds that it may lack letters.
+    pub heading: &'static FontSet,
+    /// Whether headings are in capitals.
+    pub uppercase: bool,
+}
+
+impl Fonts {
+    pub const QUADRANT: Self = Self {
+        text: &fonts::INTER,
+        heading: &fonts::INTER,
+        uppercase: false,
     };
 }
 
@@ -338,11 +358,20 @@ impl Motion {
 static LOOK: RwLock<&'static Look> = RwLock::new(&Look::QUADRANT);
 
 pub fn look() -> &'static Look {
+    #[cfg(test)]
+    if let Some(look) = tests::LOOK.get() {
+        return look;
+    }
     *LOOK.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn palette() -> &'static Palette {
     &look().palette
+}
+
+/// The font family of everything but headings.
+pub fn text_family() -> &'static str {
+    look().fonts.text.family()
 }
 
 /// What the system does to what shows through a see-through window.
@@ -439,7 +468,13 @@ pub fn page_cover() -> Option<Rgba> {
 pub fn set_look(look: Look, mode: ThemeMode, cx: &mut App) {
     // Leaked once per switch the user makes; `Prefs` calls this only when
     // the look changes.
-    *LOOK.write().unwrap_or_else(PoisonError::into_inner) = Box::leak(Box::new(look));
+    let look = Box::leak(Box::new(look));
+    #[cfg(test)]
+    tests::LOOK.set(Some(look));
+    #[cfg(not(test))]
+    {
+        *LOOK.write().unwrap_or_else(PoisonError::into_inner) = look;
+    }
     Theme::change(mode, None, cx);
     apply_component_theme(cx);
     cx.refresh_windows();
@@ -538,41 +573,15 @@ pub fn field<E: Styled>(element: E) -> E {
     if p.field_border.a == 0. {
         return element;
     }
-    element.shadow(vec![inner_line(p.field_border, 2., 0.)])
-}
-
-/// Inter's variable font. DirectWrite and Core Text apply its weight axis.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
-    vec![Cow::Borrowed(include_bytes!("../assets/fonts/Inter.ttf"))]
-}
-
-/// Static instances of `Inter.ttf` (opsz 14), one per weight the UI uses.
-/// gpui's cosmic-text backend picks faces by weight and never sets a
-/// variable font's axes, so the variable file would draw every weight as
-/// Regular. Regenerate with
-/// `fonttools varLib.instancer --static --update-name-table -o
-/// assets/fonts/static/Inter-<Name>.ttf assets/fonts/Inter.ttf wght=<w> opsz=14`.
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
-    [
-        &include_bytes!("../assets/fonts/static/Inter-Regular.ttf")[..],
-        include_bytes!("../assets/fonts/static/Inter-Medium.ttf"),
-        include_bytes!("../assets/fonts/static/Inter-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/static/Inter-Bold.ttf"),
-        include_bytes!("../assets/fonts/static/Inter-ExtraBold.ttf"),
-        include_bytes!("../assets/fonts/static/Inter-Black.ttf"),
-    ]
-    .into_iter()
-    .map(Cow::Borrowed)
-    .collect()
+    // A border of the field's own would cover part of the line.
+    element
+        .border_color(p.field_border)
+        .shadow(vec![inner_line(p.field_border, 2., 0.)])
 }
 
 /// Loads Inter and points gpui-component's theme at the palette.
 pub fn install(cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(inter_fonts()) {
-        log::warn!("Falling back to the system font, Inter failed to load: {error:#}");
-    }
+    fonts::load_inter(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     apply_component_theme(cx);
 }
@@ -582,7 +591,7 @@ pub fn install(cx: &mut App) {
 fn apply_component_theme(cx: &mut App) {
     let p = palette();
     Theme::update(cx, |theme| {
-        theme.font_family = FONT_FAMILY.into();
+        theme.font_family = text_family().into();
         theme.font_size = rem();
         theme.radius = rem() * look().corners;
         theme.radius_lg = rem() * 2. * look().corners;
@@ -699,9 +708,23 @@ pub const CURSEFORGE_DOT: u32 = 0xf16436;
 pub const MODRINTH_DOT: u32 = 0x1bd96a;
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use gpui::{rgb, rgba};
+
+    thread_local! {
+        /// The look a test set, so tests running side by side don't see each
+        /// other's.
+        pub static LOOK: std::cell::Cell<Option<&'static Look>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    pub fn in_look<R>(look: Look, f: impl FnOnce() -> R) -> R {
+        LOOK.set(Some(Box::leak(Box::new(look))));
+        let result = f();
+        LOOK.set(None);
+        result
+    }
 
     #[test]
     fn const_hex_matches_gpuis_conversion() {

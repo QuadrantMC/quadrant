@@ -36,6 +36,11 @@ static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
     server
 });
 
+thread_local! {
+    /// The theme [`open`] starts in when it isn't the default one.
+    static THEME: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 /// Opens `build`'s view in a window, with `dir/data` and `dir/mc` as the
 /// data and Minecraft folders.
 pub fn open<V: Render>(
@@ -54,6 +59,9 @@ pub fn open<V: Render>(
         ["", "", ""],
     )
     .unwrap();
+    if let Some(theme) = THEME.get() {
+        host.set_config_value("colorTheme", theme.into()).unwrap();
+    }
     let services = Services::new(host).unwrap();
     cx.update(|cx| services.install(cx));
     let mut view = None;
@@ -77,14 +85,19 @@ pub fn with_real_text() -> TestAppContext {
 }
 
 /// Runs `check` in every language at the width a page has in the smallest
-/// window (800 px) and in a window of the default size.
+/// window (800 px) and in a window of the default size, in the default theme
+/// and in Launcher, which has other fonts.
 #[cfg(target_os = "linux")]
 pub fn at_every_size(check: impl Fn(crate::i18n::Locale, gpui::Pixels)) {
-    for locale in crate::i18n::Locale::ALL {
-        for width in [732., 1082.] {
-            crate::i18n::tests::in_locale(locale, || check(locale, gpui::px(width)));
+    for theme in [None, Some("launcher")] {
+        THEME.set(theme);
+        for locale in crate::i18n::Locale::ALL {
+            for width in [732., 1082.] {
+                crate::i18n::tests::in_locale(locale, || check(locale, gpui::px(width)));
+            }
         }
     }
+    THEME.set(None);
 }
 
 /// Makes the instance `id` in the Prism Launcher folder `prism`, with these
