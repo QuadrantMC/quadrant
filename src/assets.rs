@@ -79,6 +79,7 @@ md_icons! {
     Flag => "flag",
     // Prism Launcher menu
     ViewList => "view-list",
+    MoreHoriz => "more-horiz",
     // Title bar
     MarkEmailRead => "mark-email-read",
     #[cfg_attr(not(feature = "updater"), expect(dead_code))]

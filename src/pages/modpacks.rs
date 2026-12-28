@@ -1,8 +1,9 @@
 //! The Apply page: the list of modpacks, or one modpack's mods. Each part is
-//! a file with its own state: the list (`list`) of cards (`cards`, with the
-//! menus of `prism` and `sync_panel`), the account's cloud packs (`cloud`),
-//! the dialogs that make and edit a modpack (`form`), installing one
-//! (`install`, `review`), and the changes they all start (`op`).
+//! a file with its own state: the list (`list`) of modpacks (`cards`, with the
+//! menus of `menu` and `prism`), the account's cloud packs (`cloud`) and what
+//! a pack's Details say of its copy there (`sync_panel`), the dialogs that make
+//! and edit a modpack (`form`), installing one (`install`, `review`), and the
+//! changes they all start (`op`).
 
 use std::sync::Arc;
 
@@ -34,6 +35,7 @@ mod details;
 mod form;
 mod install;
 mod list;
+mod menu;
 mod op;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;
@@ -280,8 +282,15 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let sync_panel = match &origin {
+            Origin::Cloud(link) => Some(
+                self.list
+                    .update(cx, |list, cx| list.sync_panel(&link.modpack_id, None, cx)),
+            ),
+            Origin::Share(_) => None,
+        };
         let installer = self.installer.clone();
-        let view = cx.new(|cx| SharedPack::new(modpack, origin, installer, window, cx));
+        let view = cx.new(|cx| SharedPack::new(modpack, origin, sync_panel, installer, window, cx));
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Shared {

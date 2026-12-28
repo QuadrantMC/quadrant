@@ -16,6 +16,7 @@ use super::{
     install::Installer,
     op::Op,
     review::{self, Review},
+    sync_panel::SyncPanel,
 };
 use crate::{
     assets::MdIcon,
@@ -45,6 +46,8 @@ pub enum Origin {
 pub struct SharedPack {
     modpack: Rc<InstalledModpack>,
     origin: Origin,
+    /// For a pack of the account's Quadrant Sync.
+    sync_panel: Option<Entity<SyncPanel>>,
     review: Review,
     installer: Entity<Installer>,
     cards: ModCards,
@@ -58,6 +61,7 @@ impl SharedPack {
     pub fn new(
         modpack: InstalledModpack,
         origin: Origin,
+        sync_panel: Option<Entity<SyncPanel>>,
         installer: Entity<Installer>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -71,6 +75,7 @@ impl SharedPack {
             _trusting: trust_own_uploads(&modpack, cx),
             modpack: Rc::new(modpack),
             origin,
+            sync_panel,
             installer,
             cards: mods,
         }
@@ -162,6 +167,7 @@ impl PackView for SharedPack {
         v_flex()
             .w_full()
             .child(header)
+            .children(self.sync_panel.clone())
             .when(mods > 0, |this| {
                 this.child(self.cards.search_bar(self.cards.counts(), cx))
             })
@@ -270,7 +276,7 @@ mod tests {
                 let (_, mut cx) = crate::test_app::open(dir.path(), &mut cx, |window, cx| {
                     let origin = Origin::Share("1234567".into());
                     let installer = cx.new(Installer::new);
-                    SharedPack::new(pack(name, Vec::new()), origin, installer, window, cx)
+                    SharedPack::new(pack(name, Vec::new()), origin, None, installer, window, cx)
                 });
                 cx.simulate_resize(size(page_width, px(500.)));
                 cx.run_until_parked();

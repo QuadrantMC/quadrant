@@ -7,8 +7,8 @@ use std::{cmp::Reverse, sync::Arc};
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{button::Button, v_flex};
@@ -129,11 +129,13 @@ fn headline(modpack: &LocalModpack, mods: usize) -> String {
     line
 }
 
-/// Where else a pack is, as its card in the list says too.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Where else a pack is, as the list says too.
+#[derive(Clone, Default, PartialEq)]
 pub struct Elsewhere {
     /// When its Quadrant Sync copy was synced, if it has one.
     pub synced_at: Option<DateTime<Utc>>,
+    /// Who shares that copy, and what can be done with it.
+    pub sync_panel: Option<AnyView>,
     /// The Prism Launcher instances it is applied to, in a sentence.
     pub prism: Option<SharedString>,
 }
@@ -541,6 +543,11 @@ impl PackView for ModpackView {
             .w_full()
             .child(bar)
             .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
+            .children(
+                self.elsewhere
+                    .as_ref()
+                    .and_then(|elsewhere| elsewhere.sync_panel.clone()),
+            )
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))
             })

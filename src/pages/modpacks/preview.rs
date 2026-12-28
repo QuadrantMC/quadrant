@@ -41,10 +41,11 @@ mod pictures {
             cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
         }
 
-        /// Unfolds or folds the Quadrant Sync panel of a cloud pack.
-        pub fn toggle_panel(&mut self, modpack_id: &str, cx: &mut Context<Self>) {
-            let panels = self.list.read(cx).cards.panels.clone();
-            panels.update(cx, |panels, cx| panels.toggle(modpack_id, cx));
+        /// Unfolds or folds the Quadrant Sync panel of the open Details.
+        pub fn toggle_sync_panel(&mut self, cx: &mut Context<Self>) {
+            if let Some(panel) = self.list.read(cx).sync_panel.clone() {
+                panel.update(cx, |panel, cx| panel.toggle(cx));
+            }
         }
 
         pub fn preview_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {

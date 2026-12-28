@@ -1,10 +1,10 @@
-//! The folding Quadrant Sync panel of a card: the pack's members, whom an
-//! admin can kick, inviting, deleting the cloud copy, and for an installed
+//! The folding Quadrant Sync panel in the Details of a pack: its members, whom
+//! an admin can kick, inviting, deleting the cloud copy, and for an installed
 //! pack a force pull.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, rems,
 };
 use gpui_component::{
@@ -29,92 +29,54 @@ use crate::{
     widgets,
 };
 
-pub struct SyncPanels {
+pub struct SyncPanel {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
-    /// The packs whose panel is unfolded, by cloud modpack id.
-    open: Vec<String>,
+    modpack_id: String,
+    /// The name of the pack on this computer, if it is installed.
+    local_name: Option<String>,
+    open: bool,
 }
 
-impl SyncPanels {
+impl SyncPanel {
     pub fn new(
         cloud: Entity<CloudList>,
         installer: Entity<Installer>,
+        modpack_id: String,
+        local_name: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Signing out folds them all.
-        cx.observe(&cloud, |this, cloud, cx| {
-            let packs = cloud.read(cx).packs();
-            this.open
-                .retain(|id| packs.iter().any(|pack| pack.record.modpack_id == *id));
+        // Signing out folds it.
+        cx.observe(&cloud, |this, _, cx| {
+            this.open &= this.pack(cx).is_some();
+            cx.notify();
         })
         .detach();
+        cx.observe(&installer, |_, _, cx| cx.notify()).detach();
+        InFlight::<Op>::follow(cx);
         Self {
             cloud,
             installer,
-            open: Vec::new(),
+            modpack_id,
+            local_name,
+            open: false,
         }
     }
 
-    /// Unfolds or folds the panel of the pack with `modpack_id`.
-    pub fn toggle(&mut self, modpack_id: &str, cx: &mut Context<Self>) {
-        match self.open.iter().position(|id| id == modpack_id) {
-            Some(index) => {
-                self.open.remove(index);
-            }
-            None => self.open.push(modpack_id.to_string()),
-        }
+    pub fn is_of(&self, modpack_id: &str, local_name: Option<&str>) -> bool {
+        self.modpack_id == modpack_id && self.local_name.as_deref() == local_name
+    }
+
+    fn pack<'a>(&self, cx: &'a App) -> Option<&'a CloudPack> {
+        let packs = self.cloud.read(cx).packs();
+        packs
+            .iter()
+            .find(|pack| pack.record.modpack_id == self.modpack_id)
+    }
+
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.open = !self.open;
         cx.notify();
-    }
-
-    /// The panel of `pack`, which is installed here as `local_name` if it is.
-    pub fn render(
-        &self,
-        pack: &CloudPack,
-        local_name: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = &pack.record.modpack_id;
-        let open = self.open.contains(id);
-        let header = h_flex()
-            .id(element_id("sync-panel", id))
-            .debug_selector(|| "sync-panel".into())
-            .h_12()
-            .p_2()
-            .items_center()
-            .cursor_pointer()
-            .on_click(cx.listener({
-                let id = id.clone();
-                move |this, _, _, cx| this.toggle(&id, cx)
-            }))
-            .child(
-                div()
-                    .ml_2()
-                    .flex_1()
-                    .min_w_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child(t("cloudMembers")),
-            )
-            .child(widgets::fold_arrow(open).size_6());
-        let body = open.then(|| {
-            let members: Vec<_> = pack
-                .record
-                .owners
-                .iter()
-                .map(|member| self.member(&pack.record, member, cx))
-                .collect();
-            v_flex()
-                .p_4()
-                .children(members)
-                .child(self.actions(pack, local_name, cx))
-        });
-        v_flex()
-            .w_full()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().control)
-            .child(header)
-            .children(body)
-            .into_any_element()
     }
 
     fn member(
@@ -131,7 +93,7 @@ impl SyncPanels {
         };
         let kick = self.cloud.read(cx).can_kick(synced, &username).then(|| {
             let button = widgets::pill_button(
-                element_id(&format!("kick-{username}"), &synced.modpack_id),
+                SharedString::from(format!("kick-{username}")),
                 Tone::Kick,
                 t("kick"),
                 None,
@@ -170,19 +132,16 @@ impl SyncPanels {
             .into_any_element()
     }
 
-    fn actions(
-        &self,
-        pack: &CloudPack,
-        local_name: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn actions(&self, pack: &CloudPack, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let id = &pack.record.modpack_id;
-        let force_pull = local_name
+        let force_pull = self
+            .local_name
+            .as_deref()
             .zip(pack.manifest.as_ref().ok())
             .map(|(name, modpack)| {
                 Installer::button(
                     &self.installer,
-                    element_id("force-pull", id),
+                    "force-pull",
                     t("forcePull"),
                     modpack.clone(),
                     name,
@@ -194,28 +153,25 @@ impl SyncPanels {
             });
         let delete = {
             let button = widgets::pill_button(
-                element_id("delete-synced", id),
+                "delete-synced",
                 Tone::Destructive,
-                t("delete"),
+                t("deleteFromSync"),
                 Some(MdIcon::Delete),
                 cx,
             )
             .flex_1()
             .debug_selector(|| "delete-synced".into());
-            let title = t_with("confirmDeleteSyncedModpack", &[("name", &pack.record.name)]);
-            op_button(
+            let record = pack.record.clone();
+            opener(
                 button,
-                Op::DeleteSynced(id.clone()),
-                move |_: &mut Self, op: Op, window, cx| {
-                    let text = t("confirmDeleteSyncedModpackText");
-                    op.confirm(title.clone(), text, t("delete"), window, cx)
-                },
+                |op| matches!(op, Op::DeleteSynced(running) if running == id),
+                move |_: &mut Self, window, cx| ask_delete(&record, window, cx),
                 cx,
             )
         };
         let invite = {
             let button = widgets::pill_button(
-                element_id("invite", id),
+                "invite",
                 Tone::Positive,
                 t("invite"),
                 Some(MdIcon::PersonAdd),
@@ -240,8 +196,75 @@ impl SyncPanels {
     }
 }
 
-fn element_id(what: &str, modpack_id: &str) -> ElementId {
-    ElementId::Name(format!("{what}:{modpack_id}").into())
+impl Render for SyncPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(pack) = self.pack(cx).cloned() else {
+            return div();
+        };
+        let owners = &pack.record.owners;
+        let names: Vec<_> = owners.iter().map(|each| each.username.as_str()).collect();
+        let header = h_flex()
+            .id("sync-panel")
+            .debug_selector(|| "sync-panel".into())
+            .px_4()
+            .py_3()
+            .gap_3()
+            .items_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+            .child(div().font_weight(FontWeight::BOLD).child(t("cloudMembers")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme::palette().text_soft)
+                    .child(names.join(", ")),
+            )
+            .child(widgets::fold_arrow(self.open).size_6());
+        let body = self.open.then(|| {
+            let members: Vec<_> = owners
+                .iter()
+                .map(|member| self.member(&pack.record, member, cx))
+                .collect();
+            v_flex()
+                .px_4()
+                .pb_4()
+                .children(members)
+                .child(self.actions(&pack, cx))
+        });
+        v_flex()
+            .w_full()
+            .mb_5()
+            .rounded(theme::radius_card())
+            .bg(theme::palette().control)
+            .child(header)
+            .children(unreadable_cloud(&pack).map(|notice| div().px_4().pb_4().child(notice)))
+            .children(body)
+    }
+}
+
+/// Why a cloud pack can't be installed or shared, when its mod list can't be
+/// read.
+pub fn unreadable_cloud(pack: &CloudPack) -> Option<impl IntoElement + use<>> {
+    let error = pack.manifest.as_ref().err()?.clone();
+    Some(
+        div()
+            .debug_selector(|| "cloud-unreadable".into())
+            .child(widgets::warning_box(error)),
+    )
+}
+
+/// Asks before the copy in Quadrant Sync is deleted.
+pub fn ask_delete(record: &SyncedModpack, window: &mut Window, cx: &mut App) {
+    Op::DeleteSynced(record.modpack_id.clone()).confirm(
+        t_with("confirmDeleteSyncedModpack", &[("name", &record.name)]),
+        t("confirmDeleteSyncedModpackText"),
+        t("delete"),
+        window,
+        cx,
+    )
 }
 
 /// Asks who to invite to a Quadrant Sync pack, and whether as an admin.
