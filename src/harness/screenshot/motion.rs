@@ -1,17 +1,74 @@
+use std::time::Duration;
+
 use anyhow::{Result, ensure};
 use gpui::{Pixels, Point, point, px};
+use gpui_component::ActiveTheme as _;
 
 use super::{
     Camera, Stage,
+    actions::CORNER,
     mods::{open_first_result, search_resource_packs},
     samples::ALPHA_PACK,
 };
-use crate::route::Route;
+use crate::{
+    color_theme::ThemeId,
+    prefs::Prefs,
+    route::Route,
+    theme::{self, Look, Motion},
+};
 
 /// Inside the second Search result card in a 1150px wide window with the
 /// filters open, on its description. That result is Modrinth's; the first is
 /// CurseForge's, where a mod that forbids downloads by other apps won't open.
 const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
+
+/// The Apply button of the second modpack, in a window of the usual size.
+const APPLY: Point<Pixels> = point(px(947.), px(525.));
+
+/// The Apply button in the default theme and in one with a bevel: its row and
+/// it as the pointer comes, held down, and as the pointer leaves, which starts
+/// nothing. Slowed down, or a picture would take longer than all of it.
+pub async fn buttons(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    for theme in ["quadrant", "launcher"] {
+        let prefs = Prefs {
+            color_theme: ThemeId::new(theme),
+            ..base.clone()
+        };
+        stage.update(|_, cx| {
+            prefs.apply(cx);
+            let motion = Motion {
+                hover: Duration::from_secs(4),
+                ..theme::look().motion
+            };
+            let look = Look {
+                motion,
+                ..*theme::look()
+            };
+            theme::set_look(look, cx.theme().mode, cx);
+        })?;
+        camera
+            .take(stage, &format!("buttons/{theme}-rest.png"))
+            .await?;
+        let name = |what: &str| format!("buttons/{theme}-{what}");
+        let come = |stage: &Stage| stage.point(APPLY);
+        camera
+            .timeline(stage, &name("come"), come, &[1000, 5000])
+            .await?;
+        let press = |stage: &Stage| stage.button_down(APPLY, 1);
+        camera
+            .timeline(stage, &name("press"), press, &[600, 3000])
+            .await?;
+        let leave = |stage: &Stage| {
+            stage.park_pointer()?;
+            stage.button_up(CORNER, 1)
+        };
+        camera
+            .timeline(stage, &name("leave"), leave, &[1200, 7000])
+            .await?;
+    }
+    stage.update(|_, cx| base.apply(cx))
+}
 
 /// Frames from the page transitions: a page entering as it opens, part way
 /// in, and at rest; a pack's Details crossfading in over the list and back;

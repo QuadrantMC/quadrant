@@ -21,6 +21,9 @@ use crate::{
     session::Session,
 };
 
+/// The empty corner above the rail.
+pub const CORNER: Point<Pixels> = point(px(1.), px(1.));
+
 /// One method per page: opens it and runs `f` on it.
 macro_rules! pages {
     ($($method:ident: $variant:ident($page:ty)),* $(,)?) => {$(
@@ -88,23 +91,36 @@ impl Stage {
     /// The left button pressed and released at `position`, as the
     /// `click_count`th press in a row.
     pub fn press(&self, position: Point<Pixels>, click_count: usize) -> Result<()> {
-        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.point(position)?;
+        self.button_down(position, click_count)?;
+        self.button_up(position, click_count)
+    }
+
+    pub fn point(&self, position: Point<Pixels>) -> Result<()> {
+        self.update(|window, cx| move_pointer(position, window, cx))
+    }
+
+    pub fn button_down(&self, position: Point<Pixels>, click_count: usize) -> Result<()> {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        };
         self.update(|window, cx| {
-            move_pointer(position, window, cx);
-            let down = MouseDownEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-                first_mouse: false,
-            };
             window.dispatch_event(PlatformInput::MouseDown(down), cx);
-            let up = MouseUpEvent {
-                button,
-                position,
-                modifiers,
-                click_count,
-            };
+        })
+    }
+
+    pub fn button_up(&self, position: Point<Pixels>, click_count: usize) -> Result<()> {
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count,
+        };
+        self.update(|window, cx| {
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         })
     }
@@ -118,10 +134,10 @@ impl Stage {
         })
     }
 
-    /// Moves the pointer to the empty corner above the rail, so no tooltip
-    /// opens over what a picture shows.
+    /// Moves the pointer to the empty [`CORNER`], so no tooltip opens over what
+    /// a picture shows.
     pub fn park_pointer(&self) -> Result<()> {
-        self.update(|window, cx| move_pointer(point(px(1.), px(1.)), window, cx))
+        self.point(CORNER)
     }
 
     /// Draws one frame, for work a view defers until after it renders.
