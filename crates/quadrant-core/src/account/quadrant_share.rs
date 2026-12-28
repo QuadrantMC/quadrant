@@ -63,7 +63,8 @@ impl<S: SecretStore> AccountClient<S> {
 
     /// Resolves a share code into an installed modpack manifest.
     pub async fn get_quadrant_share_modpack(&self, code: &str) -> Result<InstalledModpack> {
-        log::info!("Fetching shared modpack with code: {code}");
+        // Whoever has the code can read the modpack, so it stays out of the log.
+        log::info!("Fetching a shared modpack");
         let response = self
             .request(&HTTP_CLIENT, Method::GET, "quadrant/share/get")
             .header("Authorization", &self.app.api_key)
