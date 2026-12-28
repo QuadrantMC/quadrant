@@ -573,7 +573,10 @@ pub fn field<E: Styled>(element: E) -> E {
     if p.field_border.a == 0. {
         return element;
     }
-    element.shadow(vec![inner_line(p.field_border, 2., 0.)])
+    // A border of the field's own would cover part of the line.
+    element
+        .border_color(p.field_border)
+        .shadow(vec![inner_line(p.field_border, 2., 0.)])
 }
 
 /// Loads Inter and points gpui-component's theme at the palette.
