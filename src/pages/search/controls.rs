@@ -147,13 +147,17 @@ pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
     motion::gliding(track, id, f32::from(on), move |track, on| {
         // The knob stays in its track however far a theme bounces.
         let on = on.clamp(0., 1.);
-        track.bg(mix(p.control, p.primary, on)).child(
-            div()
-                .size_5()
-                .rounded(theme::radius_pill())
-                .bg(rgb(0xffffff))
-                .ml(rems(1.125 * on)),
-        )
+        let knob = div()
+            .size_5()
+            .rounded(theme::radius_pill())
+            .bg(rgb(0xffffff));
+        let track = track.bg(mix(p.control, p.primary, on));
+        if on == 1. {
+            // At the very end, which rounding could put a pixel off.
+            track.flex().justify_end().child(knob)
+        } else {
+            track.child(knob.ml(rems(1.125 * on)))
+        }
     })
 }
 
