@@ -23,7 +23,7 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
         .relative()
         .w_full()
         .min_h(rems(1.1))
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(p.control)
         .overflow_hidden()
         .child(
@@ -33,7 +33,7 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
                 .bottom_0()
                 .left_0()
                 .w(gpui::relative(percent as f32 / 100.))
-                .rounded_full()
+                .rounded(theme::radius_pill())
                 .bg(fill),
         )
         .child(

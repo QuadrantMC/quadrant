@@ -458,7 +458,7 @@ impl FiltersPanel {
                     mod_ui::source_pill(label, &provider.into())
                         .text_size(px(9.5))
                         .px_1p5()
-                        .rounded_md(),
+                        .rounded(theme::radius(0.375)),
                 )
             })
             .into_any_element()

@@ -22,14 +22,14 @@ pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .flex_shrink_0()
         .h_8()
         .w_16()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(track)
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
         .child(
             div()
                 .size_8()
-                .rounded_full()
+                .rounded(theme::radius_pill())
                 .bg(p.text_soft)
                 .when(on, |thumb| thumb.ml_8()),
         )
@@ -44,7 +44,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.))
+        .rounded(px(3. * theme::look().corners))
         .cursor_pointer()
         .map(|this| {
             let p = theme::palette();

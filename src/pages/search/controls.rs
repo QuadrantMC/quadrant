@@ -126,7 +126,7 @@ pub fn filter_checkbox(picked: bool, disabled: bool) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(7.))
+        .rounded(px(7. * theme::look().corners))
         .border_1()
         .border_color(border)
         .when(picked && !disabled, |this| {
@@ -142,7 +142,7 @@ pub fn filter_switch(on: bool) -> impl IntoElement {
         .w(rems(2.625))
         .h_6()
         .p_0p5()
-        .rounded_full()
+        .rounded(theme::radius_pill())
         .bg(if on {
             theme::palette().primary
         } else {
@@ -150,7 +150,12 @@ pub fn filter_switch(on: bool) -> impl IntoElement {
         })
         .flex()
         .when(on, |this| this.justify_end())
-        .child(div().size_5().rounded_full().bg(rgb(0xffffff)))
+        .child(
+            div()
+                .size_5()
+                .rounded(theme::radius_pill())
+                .bg(rgb(0xffffff)),
+        )
 }
 
 /// A round pager button for the first and last page.
