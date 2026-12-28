@@ -572,7 +572,7 @@ fn rail_marker() -> Option<impl IntoElement> {
 /// line under it where the theme has one.
 fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
     let p = theme::palette();
-    div()
+    widgets::heading(title)
         .id("page-title")
         .relative()
         .min_w_0()
@@ -583,7 +583,6 @@ fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
         .text_lg()
         .font_weight(FontWeight::EXTRA_BOLD)
         .truncate()
-        .child(title.into())
         .when(p.title_line.a > 0., |this| {
             this.child(
                 div()

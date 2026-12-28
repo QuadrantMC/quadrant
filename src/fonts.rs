@@ -50,6 +50,14 @@ impl FontSet {
     pub fn family(&'static self) -> &'static str {
         &self.family
     }
+
+    /// Whether every weight has all the characters of `text`. Inter is the
+    /// last resort, so it counts as having them.
+    pub fn covers(&self, text: &str) -> bool {
+        self.faces
+            .iter()
+            .all(|face| text.chars().all(|char| face.glyph_index(char).is_some()))
+    }
 }
 
 /// Makes a set of `files`, each a name for the error and its bytes, or hands

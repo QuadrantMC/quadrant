@@ -825,15 +825,14 @@ impl Render for SettingsPage {
                     .pb_4()
                     .child(
                         div().my_4().flex().child(
-                            div()
+                            widgets::heading(t("someSettingsRequireReload"))
                                 .min_w_0()
                                 .max_w_full()
                                 .p_3()
                                 .rounded(theme::radius_card())
                                 .bg(theme::palette().surface)
                                 .text_2xl()
-                                .font_weight(FontWeight::EXTRA_BOLD)
-                                .child(t("someSettingsRequireReload")),
+                                .font_weight(FontWeight::EXTRA_BOLD),
                         ),
                     )
                     .child(body),

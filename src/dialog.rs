@@ -151,10 +151,9 @@ impl Ask {
                 .p_8()
                 .w(width(window))
                 .title(
-                    div()
+                    widgets::heading(self.title.clone())
                         .text_xl()
-                        .font_weight(FontWeight::BLACK)
-                        .child(self.title.clone()),
+                        .font_weight(FontWeight::BLACK),
                 )
                 .child(body(window, cx))
                 // `true` would close the dialog and go on to `on_close`.
