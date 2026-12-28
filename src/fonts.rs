@@ -1,0 +1,600 @@
+//! The fonts the app writes in: Inter, and the ones a theme brings.
+//!
+//! A theme names font files that lie beside it, one per weight, and a
+//! [`FontSet`] is what it gets for them. The files are anyone's, so [`set`]
+//! refuses what isn't a whole font before the system's font code sees it.
+//!
+//! gpui finds a font by its family's name and can't forget one, so [`set`]
+//! also gives each set a name made from its bytes. An installed font of the
+//! same name can't be drawn in its place, nor another theme's, and a file that
+//! was edited shows without a restart. The system gets a set only when a theme
+//! that uses it is shown ([`load`]). Sets are kept until the app ends.
+
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    fs,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    io::Read as _,
+    path::Path,
+    sync::{Mutex, PoisonError},
+};
+
+use gpui::{App, Global};
+use ttf_parser::{Face, Tag};
+
+/// The largest font file a theme may bring, in megabytes.
+const MAX_SIZE: u64 = 10;
+
+/// Font files that go by one family name.
+#[derive(Debug)]
+pub struct FontSet {
+    family: Cow<'static, str>,
+    /// Empty for Inter, which gets loaded by itself.
+    faces: Vec<Face<'static>>,
+}
+
+impl PartialEq for FontSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.family == other.family
+    }
+}
+
+/// The bundled Inter, which [`load_inter`] loads.
+pub static INTER: FontSet = FontSet {
+    family: Cow::Borrowed("Inter"),
+    faces: Vec::new(),
+};
+
+impl FontSet {
+    pub fn family(&'static self) -> &'static str {
+        &self.family
+    }
+}
+
+/// Makes a set of `files`, each a name for the error and its bytes, or hands
+/// out the one made of the same bytes before.
+pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
+    static MADE: Mutex<Vec<&'static FontSet>> = Mutex::new(Vec::new());
+    let mut hasher = DefaultHasher::new();
+    for (name, bytes) in &files {
+        check(bytes).map_err(|wrong| format!("{name} {wrong}"))?;
+        bytes.hash(&mut hasher);
+    }
+    let family = format!("Quadrant {:016x}", hasher.finish());
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(set) = made.iter().find(|set| set.family == family) {
+        return Ok(set);
+    }
+    let faces = files
+        .iter()
+        .enumerate()
+        .map(|(index, (name, bytes))| {
+            let renamed = renamed(bytes, &family, index).map(Vec::leak);
+            renamed
+                .and_then(|bytes| Face::parse(bytes, 0).ok())
+                .ok_or_else(|| format!("{name} {DAMAGED}"))
+        })
+        .collect::<Result<_, _>>()?;
+    let set = Box::leak(Box::new(FontSet {
+        family: family.into(),
+        faces,
+    }));
+    made.push(set);
+    Ok(set)
+}
+
+const DAMAGED: &str = "isn't a whole TrueType or OpenType font";
+
+/// What is wrong with a theme's font file. `Face::parse` reads damaged fonts
+/// too, as far as it can, while the systems' own readers trust them more.
+fn check(file: &[u8]) -> Result<(), &'static str> {
+    const MAGICS: [&[u8]; 3] = [&[0, 1, 0, 0], b"OTTO", b"true"];
+    // First, as a collection's header can make `Face::parse` panic.
+    if !MAGICS.iter().any(|magic| file.starts_with(magic)) {
+        return Err(DAMAGED);
+    }
+    let face = Face::parse(file, 0).map_err(|_| DAMAGED)?;
+    let whole = face
+        .raw_face()
+        .table_records
+        .into_iter()
+        .all(|table| u64::from(table.offset) + u64::from(table.length) <= file.len() as u64);
+    if !whole {
+        return Err(DAMAGED);
+    }
+    if face.is_variable() {
+        return Err("is a variable font; give one file per weight");
+    }
+    let drawn = face.tables().glyf.is_some() || face.tables().cff.is_some();
+    if !drawn || face.tables().name.is_none() {
+        return Err(DAMAGED);
+    }
+    // Linux and macOS skip a font without one.
+    if face.glyph_index('m').is_none() {
+        return Err("has no letter \"m\"");
+    }
+    Ok(())
+}
+
+/// `font` with `family` for its family's name: a new name table at its end,
+/// which the old one's record points to. `index` tells the files of a family
+/// apart where they have the same weight.
+fn renamed(font: &[u8], family: &str, index: usize) -> Option<Vec<u8>> {
+    const WEIGHTS: [&str; 9] = [
+        "Thin",
+        "ExtraLight",
+        "Light",
+        "Regular",
+        "Medium",
+        "SemiBold",
+        "Bold",
+        "ExtraBold",
+        "Black",
+    ];
+    let face = Face::parse(font, 0).ok()?;
+    let (record, _) = face
+        .raw_face()
+        .table_records
+        .binary_search_by(|table| table.tag.cmp(&Tag::from_bytes(b"name")))?;
+    let weight = WEIGHTS[usize::from(face.weight().to_number() / 100).clamp(1, 9) - 1];
+
+    // Family, style, full name, PostScript name, and the family and style as
+    // programs that know more than four styles read them.
+    let names = [
+        (1u16, family.to_owned()),
+        (2, "Regular".to_owned()),
+        (4, format!("{family} {weight}")),
+        (6, format!("{}-{index}", family.replace(' ', "-"))),
+        (16, family.to_owned()),
+        (17, weight.to_owned()),
+    ];
+    let mut table = Vec::new();
+    let mut texts: Vec<u8> = Vec::new();
+    for value in [0, names.len(), 6 + 12 * names.len()] {
+        table.extend(u16::try_from(value).ok()?.to_be_bytes());
+    }
+    for (id, name) in names {
+        let start = texts.len();
+        texts.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+        let (start, length) = (
+            u16::try_from(start).ok()?,
+            u16::try_from(texts.len() - start).ok()?,
+        );
+        // For Windows, in Unicode, in English.
+        for value in [3, 1, 0x409, id, length, start] {
+            table.extend(value.to_be_bytes());
+        }
+    }
+    table.extend(texts);
+    let length = u32::try_from(table.len()).ok()?;
+    table.resize(table.len().next_multiple_of(4), 0);
+    let (words, _) = table.as_chunks();
+    let checksum = words.iter().fold(0u32, |sum, word| {
+        sum.wrapping_add(u32::from_be_bytes(*word))
+    });
+
+    let mut font = font.to_vec();
+    font.resize(font.len().next_multiple_of(4), 0);
+    let offset = u32::try_from(font.len()).ok()?;
+    // The header is 12 bytes and a record 16, of which the tag takes 4.
+    let record = 12 + 16 * usize::from(record) + 4;
+    for (field, value) in [checksum, offset, length].into_iter().enumerate() {
+        font[record + 4 * field..][..4].copy_from_slice(&value.to_be_bytes());
+    }
+    font.extend(table);
+    Some(font)
+}
+
+/// Reads the font file `name` of a theme in `folder`.
+pub fn read(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':']) {
+        return Err(format!(
+            "\"{name}\" must be the name of a file beside the theme"
+        ));
+    }
+    let path = folder.join(name);
+    let failed = |error: std::io::Error| format!("{name}: {error}");
+    // Reading a pipe would wait for whoever writes to it.
+    if !fs::metadata(&path).map_err(failed)?.is_file() {
+        return Err(format!("{name} isn't a file"));
+    }
+    let limit = MAX_SIZE * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{name} is larger than {MAX_SIZE} MB"));
+    }
+    Ok(bytes)
+}
+
+/// The font file `name` of a built-in theme.
+pub fn bundled(name: &str) -> Result<Vec<u8>, String> {
+    let bytes: &[u8] = match name {
+        "QuadrantNotoSans-Regular.ttf" => {
+            include_bytes!("../assets/fonts/launcher/QuadrantNotoSans-Regular.ttf")
+        }
+        "QuadrantNotoSans-Medium.ttf" => {
+            include_bytes!("../assets/fonts/launcher/QuadrantNotoSans-Medium.ttf")
+        }
+        "QuadrantNotoSans-Bold.ttf" => {
+            include_bytes!("../assets/fonts/launcher/QuadrantNotoSans-Bold.ttf")
+        }
+        "QuadrantTiny5-Regular.ttf" => {
+            include_bytes!("../assets/fonts/launcher/QuadrantTiny5-Regular.ttf")
+        }
+        _ => return Err(format!("{name} isn't bundled")),
+    };
+    Ok(bytes.to_vec())
+}
+
+/// The families handed to the system so far, and whether it took them.
+#[derive(Default)]
+struct Loaded(HashMap<&'static str, bool>);
+
+impl Global for Loaded {}
+
+impl Loaded {
+    /// `set`, once `add` took each of its files, or else Inter. A set is
+    /// tried once.
+    fn take(
+        &mut self,
+        set: &'static FontSet,
+        mut add: impl FnMut(&'static [u8]) -> gpui::Result<()>,
+    ) -> &'static FontSet {
+        let taken = *self.0.entry(set.family()).or_insert_with(|| {
+            // One at a time: Windows keeps the files that came before a bad
+            // one in the same call from showing.
+            let added = set
+                .faces
+                .iter()
+                .try_for_each(|face| add(face.raw_face().data));
+            added
+                .inspect_err(|error| log::warn!("The system refused a theme's font: {error:#}"))
+                .is_ok()
+        });
+        if taken { set } else { &INTER }
+    }
+}
+
+/// Makes `set` ready to draw with, or answers Inter when the system refuses it.
+pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
+    let text = cx.text_system().clone();
+    cx.default_global::<Loaded>()
+        .take(set, |font| text.add_fonts(vec![Cow::Borrowed(font)]))
+}
+
+pub fn load_inter(cx: &App) {
+    if let Err(error) = cx.text_system().add_fonts(inter_fonts()) {
+        log::warn!("Falling back to the system font, Inter failed to load: {error:#}");
+    }
+}
+
+/// Inter's variable font. DirectWrite and Core Text apply its weight axis.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![Cow::Borrowed(include_bytes!("../assets/fonts/Inter.ttf"))]
+}
+
+/// Static instances of `Inter.ttf` (opsz 14), one per weight the UI uses.
+/// gpui's cosmic-text backend picks faces by weight and never sets a
+/// variable font's axes, so the variable file would draw every weight as
+/// Regular. Regenerate with
+/// `fonttools varLib.instancer --static --update-name-table -o
+/// assets/fonts/static/Inter-<Name>.ttf assets/fonts/Inter.ttf wght=<w> opsz=14`.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
+    [
+        &include_bytes!("../assets/fonts/static/Inter-Regular.ttf")[..],
+        include_bytes!("../assets/fonts/static/Inter-Medium.ttf"),
+        include_bytes!("../assets/fonts/static/Inter-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/static/Inter-Bold.ttf"),
+        include_bytes!("../assets/fonts/static/Inter-ExtraBold.ttf"),
+        include_bytes!("../assets/fonts/static/Inter-Black.ttf"),
+    ]
+    .into_iter()
+    .map(Cow::Borrowed)
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use ttf_parser::RawFace;
+
+    use super::*;
+
+    const TINY5: &str = "QuadrantTiny5-Regular.ttf";
+
+    /// The error of a set of `bytes` alone.
+    fn refused(bytes: Vec<u8>) -> String {
+        set(vec![("a.ttf".into(), bytes)]).unwrap_err()
+    }
+
+    /// Tiny5 with `value` written into its table `tag`, `at` bytes from where
+    /// `place` says.
+    fn patched(tag: &[u8; 4], place: Place, at: usize, value: &[u8]) -> Vec<u8> {
+        let mut font = bundled(TINY5).unwrap();
+        let table = RawFace::parse(&font, 0)
+            .unwrap()
+            .table_records
+            .into_iter()
+            .enumerate()
+            .find(|(_, table)| table.tag == Tag::from_bytes(tag));
+        let (index, table) = table.unwrap();
+        let start = match place {
+            Place::Record => 12 + 16 * index,
+            Place::Table => table.offset as usize,
+        };
+        font[start + at..][..value.len()].copy_from_slice(value);
+        font
+    }
+
+    enum Place {
+        Record,
+        Table,
+    }
+
+    #[test]
+    fn only_whole_static_fonts_make_a_set() {
+        let font = bundled(TINY5).unwrap();
+        let with_start = |start: &[u8]| [start, &font[start.len()..]].concat();
+        // A collection that says it holds four billion fonts, among others.
+        let collection = with_start(b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff");
+        for wrong in [
+            Vec::new(),
+            b"not a font".to_vec(),
+            collection,
+            with_start(b"wOFF"),
+            with_start(b"wOF2"),
+            with_start(&[0, 1, 0, 0, 0xff, 0xff]),
+            patched(b"maxp", Place::Table, 4, &[0, 0]),
+            patched(b"name", Place::Record, 0, b"nama"),
+            patched(b"glyf", Place::Record, 0, b"glyg"),
+        ] {
+            assert_eq!(refused(wrong), format!("a.ttf {DAMAGED}"));
+        }
+        for length in (0..font.len()).step_by(499) {
+            assert_eq!(
+                refused(font[..length].to_vec()),
+                format!("a.ttf {DAMAGED}"),
+                "cut to {length} bytes"
+            );
+        }
+        assert_eq!(
+            refused(patched(b"cmap", Place::Table, 2, &[0, 0])),
+            "a.ttf has no letter \"m\""
+        );
+        assert_eq!(
+            refused(include_bytes!("../assets/fonts/Inter.ttf").to_vec()),
+            "a.ttf is a variable font; give one file per weight"
+        );
+        let second = vec![("a.ttf".into(), font), ("b.ttf".into(), Vec::new())];
+        assert!(set(second).unwrap_err().starts_with("b.ttf"));
+    }
+
+    #[test]
+    fn every_table_must_lie_inside_the_file() {
+        let font = bundled(TINY5).unwrap();
+        let tables = RawFace::parse(&font, 0).unwrap().table_records;
+        let past_the_end = (font.len() as u32 + 1).to_be_bytes();
+        for table in tables {
+            let tag = &table.tag.to_bytes();
+            for (at, value) in [
+                (8, past_the_end),
+                (8, [0xff; 4]),
+                (12, past_the_end),
+                (12, [0xff; 4]),
+            ] {
+                assert_eq!(
+                    refused(patched(tag, Place::Record, at, &value)),
+                    format!("a.ttf {DAMAGED}"),
+                    "{} at {at}",
+                    table.tag
+                );
+            }
+            let mut both = patched(tag, Place::Record, 8, &[0xff; 4]);
+            let record = both.windows(8).position(|at| at[4..] == [0xff; 4]).unwrap() - 4;
+            both[record + 12..][..4].copy_from_slice(&[0xff; 4]);
+            assert_eq!(refused(both), format!("a.ttf {DAMAGED}"));
+        }
+    }
+
+    /// Damage inside a table can't all be seen, but must not end the app.
+    #[test]
+    fn a_damaged_font_is_refused_or_read_without_a_panic() {
+        let font = bundled(TINY5).unwrap();
+        let mut random = 1u64;
+        let mut next = || {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (random >> 33) as usize
+        };
+        for round in 0..600 {
+            let mut font = font.clone();
+            // Half the rounds hit the header and the small tables after it.
+            let reach = if round % 2 == 0 { 2000 } else { font.len() };
+            for _ in 0..8 {
+                font[next() % reach] = next() as u8;
+            }
+            if check(&font).is_ok() {
+                let renamed = renamed(&font, "Quadrant test", 0).unwrap();
+                let face = Face::parse(&renamed, 0).unwrap();
+                let _ = "Aa Її Ğğ"
+                    .chars()
+                    .filter_map(|char| face.glyph_index(char))
+                    .count();
+            }
+        }
+    }
+
+    #[test]
+    fn a_set_goes_by_a_name_made_from_its_bytes() {
+        let files = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (name.to_string(), bundled(name).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let noto = [
+            "QuadrantNotoSans-Regular.ttf",
+            "QuadrantNotoSans-Medium.ttf",
+            "QuadrantNotoSans-Bold.ttf",
+        ];
+        let text = set(files(&noto)).unwrap();
+        assert!(std::ptr::eq(text, set(files(&noto)).unwrap()));
+        let two = set(files(&noto[..2])).unwrap();
+        assert_ne!(text, two);
+        assert_ne!(text.family(), two.family());
+
+        for (face, name) in text.faces.iter().zip(noto) {
+            let file = bundled(name).unwrap();
+            let before = Face::parse(&file, 0).unwrap();
+            assert_eq!(check(face.raw_face().data), Ok(()));
+            assert_eq!(face.weight(), before.weight());
+            assert_eq!(face.number_of_glyphs(), before.number_of_glyphs());
+            assert_eq!(face.glyph_index('Ї'), before.glyph_index('Ї'));
+            let families: Vec<_> = face
+                .names()
+                .into_iter()
+                .filter(|name| matches!(name.name_id, 1 | 16))
+                .filter_map(|name| name.to_string())
+                .collect();
+            assert_eq!(families, [text.family(), text.family()]);
+        }
+    }
+
+    #[test]
+    fn a_theme_reads_only_files_beside_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("themes");
+        fs::create_dir_all(folder.join("folder.ttf")).unwrap();
+        fs::write(temp.path().join("outside.ttf"), "secret").unwrap();
+        fs::write(folder.join("Mine.ttf"), "font").unwrap();
+        assert_eq!(read(&folder, "Mine.ttf"), Ok(b"font".to_vec()));
+
+        let outside = temp.path().join("outside.ttf");
+        for path in [
+            "",
+            ".",
+            "..",
+            "../outside.ttf",
+            "..\\outside.ttf",
+            "folder.ttf/a.ttf",
+            "C:Mine.ttf",
+            outside.to_str().unwrap(),
+        ] {
+            assert_eq!(
+                read(&folder, path),
+                Err(format!(
+                    "\"{path}\" must be the name of a file beside the theme"
+                ))
+            );
+        }
+        assert_eq!(
+            read(&folder, "folder.ttf"),
+            Err("folder.ttf isn't a file".into())
+        );
+        let missing = read(&folder, "gone.ttf").unwrap_err();
+        assert!(missing.starts_with("gone.ttf: "), "{missing}");
+        assert!(read(&folder, "nul\0.ttf").is_err());
+
+        let limit = MAX_SIZE * 1024 * 1024;
+        let large = fs::File::create(folder.join("large.ttf")).unwrap();
+        large.set_len(limit).unwrap();
+        assert_eq!(read(&folder, "large.ttf").unwrap().len() as u64, limit);
+        large.set_len(limit + 1).unwrap();
+        assert_eq!(
+            read(&folder, "large.ttf"),
+            Err("large.ttf is larger than 10 MB".into())
+        );
+    }
+
+    /// Dotfiles are often links, so a link to a font is one, but not a link to
+    /// anything else, such as an endless device.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_what_it_leads_to() {
+        let temp = tempfile::tempdir().unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, temp.path().join(name)).unwrap();
+        };
+        fs::write(temp.path().join("Mine.ttf"), "font").unwrap();
+        link("Mine.ttf", "link.ttf");
+        link("/dev/zero", "device.ttf");
+        link("/", "folder.ttf");
+        link("loop.ttf", "loop.ttf");
+        assert_eq!(read(temp.path(), "link.ttf"), Ok(b"font".to_vec()));
+        for name in ["device.ttf", "folder.ttf"] {
+            assert_eq!(read(temp.path(), name), Err(format!("{name} isn't a file")));
+        }
+        assert!(read(temp.path(), "loop.ttf").is_err());
+    }
+
+    #[test]
+    fn a_set_the_system_refuses_gives_inter() {
+        let file = |name: &str| (name.to_string(), bundled(name).unwrap());
+        let set = set(vec![file("QuadrantNotoSans-Medium.ttf"), file(TINY5)]).unwrap();
+        for (accepts, family, tried) in [(2, set.family(), 2), (1, "Inter", 2), (0, "Inter", 1)] {
+            let mut loaded = Loaded::default();
+            let mut count = 0;
+            for _ in 0..2 {
+                let shown = loaded.take(set, |_| {
+                    count += 1;
+                    if count > accepts {
+                        return Err(std::io::Error::other("refused").into());
+                    }
+                    Ok(())
+                });
+                assert_eq!(shown.family(), family);
+            }
+            assert_eq!(count, tried, "asked once more, it doesn't try again");
+        }
+        assert_eq!(*Loaded::default().take(&INTER, |_| unreachable!()), INTER);
+    }
+
+    /// Such as a theme's file fixed while the app runs.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_set_loaded_late_draws_at_every_weight() {
+        let cx = crate::test_app::with_real_text();
+        let file = |name: &str| (name.to_string(), bundled(name).unwrap());
+        let text = set(vec![
+            file("QuadrantNotoSans-Regular.ttf"),
+            file("QuadrantNotoSans-Bold.ttf"),
+        ])
+        .unwrap();
+        cx.update(|cx| {
+            load_inter(cx);
+            let resolve = |family: &'static str, weight: f32, cx: &App| {
+                let mut font = gpui::font(family);
+                font.weight = gpui::FontWeight(weight);
+                cx.text_system().resolve_font(&font)
+            };
+            let missing = resolve("No such family", 400., cx);
+            for weight in [400., 700., 800.] {
+                assert_eq!(resolve(text.family(), weight, cx), missing);
+            }
+            assert_eq!(load(text, cx), text);
+            let [regular, bold, heavy] =
+                [400., 700., 800.].map(|weight| resolve(text.family(), weight, cx));
+            assert_ne!(regular, missing);
+            assert_ne!(regular, bold);
+            assert_eq!(bold, heavy, "the heaviest it has");
+            let width = |id| {
+                cx.text_system()
+                    .advance(id, gpui::px(1000.), 'm')
+                    .unwrap()
+                    .width
+            };
+            let face = |index: usize| {
+                let face = &text.faces[index];
+                let glyph = face.glyph_index('m').unwrap();
+                f32::from(face.glyph_hor_advance(glyph).unwrap())
+            };
+            // Noto Sans has 1000 units to the em.
+            assert_eq!(f32::from(width(regular)).round(), face(0));
+            assert_eq!(f32::from(width(bold)).round(), face(1));
+        });
+    }
+}

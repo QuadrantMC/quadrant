@@ -5,8 +5,9 @@
 //! `extends` (Quadrant unless it says) and any of the palette's colors under
 //! their camelCase names, as `#rrggbb` or `#rrggbbaa`; the rest come from the
 //! theme it extends, or follow a color the file does set ([`theme::FOLLOWS`]).
-//! `corners`, `dividerWidth`, `bevel`, `backgroundGradient` and each of the
-//! `animations` ([`theme::Motion`]) come from there too.
+//! `corners`, `dividerWidth`, `bevel`, `backgroundGradient`, the `fonts`
+//! ([`crate::fonts`]) and each of the `animations` ([`theme::Motion`]) come
+//! from there too.
 //! `backgroundOpacity` (0 to 1) and `backgroundBlur` say how the desktop shows
 //! through the window, which is opaque without them.
 
@@ -20,7 +21,10 @@ use gpui::{App, Global, Rgba, SharedString, px};
 use gpui_component::ThemeMode;
 use serde_json::{Map, Value};
 
-use crate::theme::{self, Background, Blur, Gradient, Look, Motion, Palette};
+use crate::{
+    fonts::{self, FontSet},
+    theme::{self, Background, Blur, Fonts, Gradient, Look, Motion, Palette},
+};
 
 /// A theme's id as `colorTheme` keeps it: a built-in's slug, or
 /// `custom:<file stem>` for a user's file. Settings sync can bring one this
@@ -93,7 +97,7 @@ static BUILT_IN: LazyLock<Vec<ColorTheme>> = LazyLock::new(|| {
     BUILT_IN_FILES
         .iter()
         .map(|(slug, json)| {
-            parse(ThemeId::new(*slug), json, |_| None)
+            parse(ThemeId::new(*slug), json, |_| None, fonts::bundled)
                 .unwrap_or_else(|error| panic!("built-in theme {slug}: {error}"))
         })
         .collect()
@@ -114,11 +118,12 @@ fn built_in_look(slug: &str) -> Option<Look> {
 }
 
 /// Reads a theme file. `base` resolves `extends`; the built-ins pass none,
-/// so they can only extend Quadrant.
+/// so they can only extend Quadrant. `font` reads the font file of a name.
 pub fn parse(
     id: ThemeId,
     json: &str,
     base: impl Fn(&str) -> Option<Look>,
+    font: impl Fn(&str) -> Result<Vec<u8>, String>,
 ) -> Result<ColorTheme, String> {
     let Value::Object(mut file) = serde_json::from_str::<Value>(json).map_err(|e| e.to_string())?
     else {
@@ -149,6 +154,10 @@ pub fn parse(
     let motion = match file.remove("animations") {
         None => base.motion,
         Some(value) => parse_motion(value, base.motion)?,
+    };
+    let fonts = match file.remove("fonts") {
+        None => base.fonts,
+        Some(value) => parse_fonts(value, base.fonts, font)?,
     };
     let blur = match file.remove("backgroundBlur") {
         None => Blur::None,
@@ -216,6 +225,7 @@ pub fn parse(
             corners,
             divider_width,
             bevel,
+            fonts,
             motion,
         },
     })
@@ -229,6 +239,8 @@ const MAX_BEVEL: f32 = 4.;
 /// pixels.
 const MAX_TIME: f32 = 1000.;
 const MAX_TRAVEL: f32 = 64.;
+/// The most files `fonts` lists for one of its keys.
+const MAX_FONTS: usize = 8;
 
 fn set(palette: &mut Palette, field: &str, color: Rgba) {
     if let Some(slot) = palette.field_mut(field) {
@@ -269,6 +281,51 @@ fn parse_motion(value: Value, base: Motion) -> Result<Motion, String> {
     match keys.keys().next() {
         Some(key) => Err(format!("\"animations\": unknown key \"{key}\"")),
         None => Ok(motion),
+    }
+}
+
+/// Reads `fonts`; what it leaves out stays as in `base`, except that headings
+/// follow a `text` the file sets.
+fn parse_fonts(
+    value: Value,
+    base: Fonts,
+    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<Fonts, String> {
+    let Value::Object(mut keys) = value else {
+        return Err("\"fonts\" must be an object".into());
+    };
+    let mut set = |key: &str| -> Result<Option<&'static FontSet>, String> {
+        let Some(value) = keys.remove(key) else {
+            return Ok(None);
+        };
+        let names = value
+            .as_array()
+            .filter(|names| (1..=MAX_FONTS).contains(&names.len()))
+            .and_then(|names| names.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .ok_or_else(|| {
+                format!("\"{key}\" must list 1 to {MAX_FONTS} font files, got {value}")
+            })?;
+        names
+            .into_iter()
+            .map(|name| Ok((name.to_owned(), read(name)?)))
+            .collect::<Result<_, _>>()
+            .and_then(fonts::set)
+            .map(Some)
+            .map_err(|error| format!("\"{key}\": {error}"))
+    };
+    let (text, heading) = (set("text")?, set("heading")?);
+    let uppercase = match keys.remove("uppercase") {
+        None => base.uppercase,
+        Some(Value::Bool(uppercase)) => uppercase,
+        Some(_) => return Err("\"uppercase\" must be true or false".into()),
+    };
+    match keys.keys().next() {
+        Some(key) => Err(format!("\"fonts\": unknown key \"{key}\"")),
+        None => Ok(Fonts {
+            text: text.unwrap_or(base.text),
+            heading: heading.or(text).unwrap_or(base.heading),
+            uppercase,
+        }),
     }
 }
 
@@ -338,8 +395,8 @@ fn camel_case(snake: &str) -> String {
     camel
 }
 
-/// Quadrant as a theme file that lists every key but `backgroundGradient`,
-/// which it has none of.
+/// Quadrant as a theme file that lists every key but `backgroundGradient` and
+/// `fonts`, which it has none of.
 pub fn example_json(name: &str) -> String {
     let Look {
         palette,
@@ -347,6 +404,7 @@ pub fn example_json(name: &str) -> String {
         corners,
         divider_width,
         bevel,
+        fonts: _,
         motion,
     } = Look::QUADRANT;
     let colors: Map<String, Value> = Palette::FIELDS
@@ -410,7 +468,11 @@ impl Themes {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let loaded = std::fs::read_to_string(&path)
                 .map_err(|error| error.to_string())
-                .and_then(|json| parse(ThemeId::custom(&stem), &json, built_in_look));
+                .and_then(|json| {
+                    parse(ThemeId::custom(&stem), &json, built_in_look, |name| {
+                        fonts::read(folder, name)
+                    })
+                });
             match loaded {
                 Ok(theme) => themes.custom.push(theme),
                 Err(error) => themes.broken.push(BrokenTheme {
@@ -504,9 +566,12 @@ mod tests {
 
     #[test]
     fn the_example_round_trips() {
-        let example = parse(ThemeId::custom("example"), &example_json("Example"), |_| {
-            None
-        })
+        let example = parse(
+            ThemeId::custom("example"),
+            &example_json("Example"),
+            |_| None,
+            fonts::bundled,
+        )
         .unwrap();
         assert_eq!(example.look, Look::QUADRANT);
         assert_eq!(example.name, "Example");
@@ -519,6 +584,7 @@ mod tests {
             ThemeId::custom("mine"),
             r##"{ "name": "Mine", "mode": "light", "extends": "dracula", "colors": { "page": "#000000", "scrim": "#ff000080" } }"##,
             built_in_look,
+            fonts::bundled,
         )
         .unwrap();
         let dracula = built_in_look("dracula").unwrap().palette;
@@ -531,6 +597,7 @@ mod tests {
             ThemeId::custom("plain"),
             r##"{ "name": "Plain" }"##,
             built_in_look,
+            fonts::bundled,
         )
         .unwrap();
         assert_eq!(plain.look, Look::QUADRANT);
@@ -541,7 +608,13 @@ mod tests {
     fn a_theme_says_how_the_desktop_shows_through() {
         let background = |keys: &str| {
             let json = format!(r##"{{ "name": "Glass"{keys} }}"##);
-            parse(ThemeId::custom("glass"), &json, built_in_look).map(|theme| theme.look.background)
+            parse(
+                ThemeId::custom("glass"),
+                &json,
+                built_in_look,
+                fonts::bundled,
+            )
+            .map(|theme| theme.look.background)
         };
         assert_eq!(background(""), Ok(Background::OPAQUE));
         for (name, blur) in [
@@ -572,7 +645,7 @@ mod tests {
     }
 
     fn custom(json: &str) -> Look {
-        parse(ThemeId::custom("mine"), json, built_in_look)
+        parse(ThemeId::custom("mine"), json, built_in_look, fonts::bundled)
             .unwrap()
             .look
     }
@@ -636,7 +709,7 @@ mod tests {
 
         let error = |keys: &str| {
             let json = format!(r##"{{ "name": "A", {keys} }}"##);
-            parse(ThemeId::custom("bad"), &json, built_in_look).unwrap_err()
+            parse(ThemeId::custom("bad"), &json, built_in_look, fonts::bundled).unwrap_err()
         };
         assert!(error(r##""corners": 2"##).contains("corners"));
         assert!(error(r##""dividerWidth": 9"##).contains("dividerWidth"));
@@ -656,7 +729,13 @@ mod tests {
     fn a_theme_says_how_it_moves() {
         let keys = |keys: &str| {
             let json = format!(r##"{{ "name": "A", {keys} }}"##);
-            parse(ThemeId::custom("mine"), &json, built_in_look).map(|theme| theme.look)
+            parse(
+                ThemeId::custom("mine"),
+                &json,
+                built_in_look,
+                fonts::bundled,
+            )
+            .map(|theme| theme.look)
         };
         let look = keys(
             r##""bevel": 1.5, "animations": { "hover": 0, "leave": 80, "bounce": 1, "travel": 8 }"##,
@@ -672,7 +751,14 @@ mod tests {
         };
         assert_eq!(look.motion, told);
 
-        let of_that = |json: &str| parse(ThemeId::custom("child"), json, |_| Some(look));
+        let of_that = |json: &str| {
+            parse(
+                ThemeId::custom("child"),
+                json,
+                |_| Some(look),
+                fonts::bundled,
+            )
+        };
         let child = of_that(
             r##"{ "name": "B", "extends": "a", "animations": { "glide": 300, "leave": 90 } }"##,
         )
@@ -710,6 +796,85 @@ mod tests {
             (r##""animations": 120"##, "\"animations\" must be an object"),
         ] {
             assert_eq!(keys(bad).unwrap_err(), error);
+        }
+    }
+
+    #[test]
+    fn a_theme_brings_its_fonts() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in [
+            "QuadrantNotoSans-Regular.ttf",
+            "QuadrantNotoSans-Bold.ttf",
+            "QuadrantTiny5-Regular.ttf",
+        ] {
+            std::fs::write(temp.path().join(name), fonts::bundled(name).unwrap()).unwrap();
+        }
+        let of = |fonts: &str, base: Look| {
+            let json = format!(r##"{{ "name": "A", "extends": "a", "fonts": {fonts} }}"##);
+            parse(
+                ThemeId::custom("mine"),
+                &json,
+                |_| Some(base),
+                |name| fonts::read(temp.path(), name),
+            )
+            .map(|theme| theme.look)
+        };
+        let text = r##""text": ["QuadrantNotoSans-Regular.ttf", "QuadrantNotoSans-Bold.ttf"]"##;
+        let heading = r##""heading": ["QuadrantTiny5-Regular.ttf"]"##;
+
+        let plain = of(&format!("{{ {text} }}"), Look::QUADRANT).unwrap();
+        assert_ne!(plain.fonts.text, Fonts::QUADRANT.text);
+        assert_eq!(plain.fonts.heading, plain.fonts.text, "headings follow");
+        assert!(!plain.fonts.uppercase);
+
+        let full = format!(r##"{{ {text}, {heading}, "uppercase": true }}"##);
+        let full = of(&full, Look::QUADRANT).unwrap();
+        assert_eq!(full.fonts.text, plain.fonts.text);
+        assert_ne!(full.fonts.heading, full.fonts.text);
+        assert!(full.fonts.uppercase);
+
+        assert_eq!(of("{}", full), Ok(full));
+        let lowercase = Fonts {
+            uppercase: false,
+            ..full.fonts
+        };
+        let kept = of(r##"{ "uppercase": false }"##, full).unwrap();
+        assert_eq!(kept.fonts, lowercase);
+        let retyped = of(&format!("{{ {text} }}"), full).unwrap();
+        assert_eq!(retyped.fonts.heading, full.fonts.text);
+
+        for (bad, error) in [
+            ("[]", "\"fonts\" must be an object"),
+            (
+                r##"{ "body": ["a.ttf"] }"##,
+                "\"fonts\": unknown key \"body\"",
+            ),
+            (
+                r##"{ "text": "Arial" }"##,
+                "\"text\" must list 1 to 8 font files, got \"Arial\"",
+            ),
+            (
+                r##"{ "text": [] }"##,
+                "\"text\" must list 1 to 8 font files, got []",
+            ),
+            (
+                r##"{ "heading": [7] }"##,
+                "\"heading\" must list 1 to 8 font files, got [7]",
+            ),
+            (
+                r##"{ "heading": ["1","2","3","4","5","6","7","8","9"] }"##,
+                "\"heading\" must list 1 to 8 font files, got [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]",
+            ),
+            (
+                r##"{ "text": ["../a.ttf"] }"##,
+                "\"text\": \"../a.ttf\" must be the name of a file beside the theme",
+            ),
+            (
+                r##"{ "uppercase": "yes" }"##,
+                "\"uppercase\" must be true or false",
+            ),
+        ] {
+            assert_eq!(of(bad, Look::QUADRANT).unwrap_err(), error);
         }
     }
 
@@ -840,7 +1005,9 @@ mod tests {
 
     #[test]
     fn errors_name_the_key() {
-        let error = |json: &str| parse(ThemeId::custom("bad"), json, built_in_look).unwrap_err();
+        let error = |json: &str| {
+            parse(ThemeId::custom("bad"), json, built_in_look, fonts::bundled).unwrap_err()
+        };
         assert!(error(r##"{ "name": "A", "colors": { "pgae": "#000000" } }"##).contains("pgae"));
         assert!(error(r##"{ "name": "A", "colors": { "page": "#00000" } }"##).contains("page"));
         assert!(error(r##"{ "name": "A", "colors": { "page": "red" } }"##).contains("page"));
@@ -871,6 +1038,27 @@ mod tests {
         assert_eq!(themes.broken.len(), 1);
         assert_eq!(themes.broken[0].file, "broken.json");
         assert!(themes.broken[0].error.contains("nope"));
+
+        let font = "QuadrantTiny5-Regular.ttf";
+        std::fs::write(
+            folder.join("broken.json"),
+            r##"{ "name": "B", "fonts": { "text": ["Mine.ttf"] } }"##,
+        )
+        .unwrap();
+        std::fs::write(folder.join("Mine.ttf"), "not a font").unwrap();
+        assert_eq!(
+            Themes::scan(&folder).broken[0].error,
+            "\"text\": Mine.ttf isn't a whole TrueType or OpenType font"
+        );
+        std::fs::write(folder.join("Mine.ttf"), fonts::bundled(font).unwrap()).unwrap();
+        let fixed = Themes::scan(&folder);
+        assert_eq!(fixed.broken, []);
+        assert_ne!(fixed.custom[0].look.fonts, Fonts::QUADRANT);
+        assert_eq!(
+            fixed,
+            Themes::scan(&folder),
+            "the same files, the same fonts"
+        );
 
         std::fs::remove_file(folder.join("example.json")).unwrap();
         prepare_folder(&folder).unwrap();

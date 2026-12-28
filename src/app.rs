@@ -620,7 +620,7 @@ impl Render for QuadrantApp {
             // `Root` paints the background; a second coat of a see-through one
             // would hide more than the theme says.
             .text_color(theme::palette().text)
-            .font_family(theme::FONT_FAMILY)
+            .font_family(theme::text_family())
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.step(NavigationDirection::Back, window, cx)),

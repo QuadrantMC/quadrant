@@ -359,6 +359,7 @@ impl RowHeights {
         f32::from(self.0.borrow().width).to_bits().hash(&mut hasher);
         f32::from(crate::theme::rem()).to_bits().hash(&mut hasher);
         crate::i18n::locale().code().hash(&mut hasher);
+        crate::theme::text_family().hash(&mut hasher);
         (columns, extra).hash(&mut hasher);
         for key in card_keys {
             key.hash(&mut hasher);
@@ -498,6 +499,13 @@ mod tests {
             heights.key(3, [1, 2, 3], 0)
         });
         assert_ne!(en_key, uk_key);
+
+        let font = "QuadrantNotoSans-Regular.ttf".to_string();
+        let bytes = crate::fonts::bundled(&font).unwrap();
+        let mut look = crate::theme::Look::QUADRANT;
+        look.fonts.text = crate::fonts::set(vec![(font, bytes)]).unwrap();
+        let other = crate::theme::tests::in_look(look, || heights.key(3, [1, 2, 3], 0));
+        assert_ne!(other, key, "another font");
     }
 
     #[test]
