@@ -8,11 +8,15 @@ use std::{cmp::Reverse, sync::Arc};
 use chrono::{DateTime, Utc};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
-    IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, rems,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, SharedString,
+    Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::v_flex;
-use quadrant_core::{account::id::AccountInfo, install::FileChoice, models::LocalModpack};
+use quadrant_core::{
+    account::id::AccountInfo,
+    install::FileChoice,
+    models::{LocalModpack, UniversalModFile},
+};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -41,6 +45,7 @@ use crate::{
 };
 
 mod checks;
+mod update_all;
 
 use checks::{Unknown, Updates, check_updates, identify};
 
@@ -465,6 +470,40 @@ impl ModpackView {
         files.into_any_element()
     }
 
+    /// Asks which of the found updates to install.
+    pub fn ask_update_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        update_all::ask(self.updates(cx), window, cx);
+    }
+
+    /// The updates found that aren't being installed yet.
+    fn updates(&self, cx: &mut App) -> Vec<update_all::Update> {
+        if !matches!(self.mode, Mode::Updates(_)) {
+            return Vec::new();
+        }
+        let catalog = ModCatalog::global(cx);
+        let catalog = catalog.read(cx);
+        let cards = self.cards.cards().iter();
+        cards
+            .filter(|card| self.running(&card.project.id, cx).is_none())
+            .filter_map(|card| {
+                let Offer::Update(file) = &card.offer else {
+                    return None;
+                };
+                let mut mods = self.modpack.mods.iter();
+                let from = mods
+                    .find(|installed| installed.id == card.project.id)
+                    .and_then(|installed| installed.download_url.rsplit('/').next())
+                    .map(|name| name.replace("%2B", "+").into());
+                Some(update_all::Update {
+                    name: catalog.record(&card.project).name.clone().into(),
+                    from,
+                    to: file.file_name.clone().into(),
+                    request: update_request(card, file, &self.modpack.name),
+                })
+            })
+            .collect()
+    }
+
     /// The header's buttons, for a pack whose manifest can be changed.
     fn actions(&self, cx: &mut Context<Self>) -> Vec<Button> {
         if !changeable(&self.modpack) {
@@ -501,7 +540,13 @@ impl ModpackView {
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_uploads(cx)))
         });
-        [Some(update), identify, upload]
+        let updates = self.updates(cx);
+        let all = (!updates.is_empty()).then(|| {
+            widgets::pill_button("update-all", Tone::Positive, t("updateAll"), None, cx)
+                .debug_selector(|| "update-all".into())
+                .on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
+        });
+        [all, Some(update), identify, upload]
             .into_iter()
             .flatten()
             .collect()
@@ -596,14 +641,9 @@ impl PackView for ModpackView {
         let source = project.source.clone();
         let op = match (press, card.offer.clone()) {
             (CardPress::Delete, _) => ModOp::Delete { modpack, id },
-            (CardPress::Primary(_), Offer::Update(file)) => ModOp::Install(InstallRequest {
-                id,
-                source,
-                mod_type: project.mod_type,
-                file: FileChoice::Resolved(file),
-                modpack: Some(modpack),
-                content_location: None,
-            }),
+            (CardPress::Primary(_), Offer::Update(file)) => {
+                ModOp::Install(update_request(card, &file, &modpack))
+            }
             (CardPress::Select, Offer::Select { download_url }) => ModOp::Register {
                 modpack,
                 id,
@@ -613,6 +653,18 @@ impl PackView for ModpackView {
             _ => return,
         };
         InFlight::start(op, cx);
+    }
+}
+
+/// Installs the newer `file` of `card`'s mod into `modpack`.
+fn update_request(card: &ModCard, file: &UniversalModFile, modpack: &str) -> InstallRequest {
+    InstallRequest {
+        id: card.project.id.clone(),
+        source: card.project.source.clone(),
+        mod_type: card.project.mod_type,
+        file: FileChoice::Resolved(file.clone()),
+        modpack: Some(modpack.into()),
+        content_location: None,
     }
 }
 
@@ -632,7 +684,7 @@ mod tests {
     use super::*;
     use crate::{motion::Clock, pages::mod_ui::Primary};
     use gpui::px;
-    use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile};
+    use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType};
 
     #[test]
     fn uploads_are_offered_only_to_an_account_that_may_upload() {

@@ -111,6 +111,13 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     camera
         .take(stage, "mods/current-modpack-updates.png")
         .await?;
+    stage.current_modpack(|page, window, cx| {
+        if let Some(view) = page.view() {
+            view.update(cx, |view, cx| view.ask_update_all(window, cx));
+        }
+    })?;
+    camera.take(stage, "mods/update-all.png").await?;
+    stage.close_dialogs().await?;
     toggle_updates(stage)
 }
 
