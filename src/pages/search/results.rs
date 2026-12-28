@@ -596,33 +596,7 @@ fn empty_state(
     can_clear: bool,
     cx: &mut Context<SearchResults>,
 ) -> AnyElement {
-    v_flex()
-        .py(rems(4.375))
-        .px_5()
-        .items_center()
-        .justify_center()
-        .text_center()
-        .text_color(theme::palette().text_subtle)
-        .child(
-            Icon::new(icon)
-                .size_12()
-                .text_color(theme::palette().control),
-        )
-        .child(
-            div()
-                .mt_4()
-                .text_size(px(17.))
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .text_color(theme::palette().text_muted)
-                .child(title),
-        )
-        .child(
-            div()
-                .mt_1p5()
-                .max_w(rems(22.5))
-                .text_size(px(13.5))
-                .child(hint),
-        )
+    widgets::empty_state(icon, title, hint)
         .when(can_clear, |this| {
             this.child(
                 widgets::pill_button(

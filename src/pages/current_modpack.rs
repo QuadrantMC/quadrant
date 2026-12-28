@@ -1,17 +1,24 @@
 //! The Current modpack page: the applied modpack in a [`ModpackView`].
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
-use gpui_component::{scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::{
+    assets::MdIcon,
+    i18n::t,
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
-    pages::{mod_ui::waiting, modpack_view::ModpackView},
+    pages::{mod_ui::waiting, modpack_view::ModpackView, modpacks},
+    theme::Tone,
     widgets,
 };
+
+/// The user wants to choose a modpack, which the Apply page is for.
+pub struct ChooseModpack;
 
 pub struct CurrentModpackPage {
     packs: Entity<LocalPacks>,
@@ -21,6 +28,8 @@ pub struct CurrentModpackPage {
     watch: Option<Watch>,
     _packs_changed: Subscription,
 }
+
+impl EventEmitter<ChooseModpack> for CurrentModpackPage {}
 
 impl CurrentModpackPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -77,6 +86,51 @@ impl CurrentModpackPage {
         self.view.as_ref()
     }
 
+    /// The page while no modpack is applied. With `any` modpack here one can be
+    /// chosen, else the first is to be made.
+    fn render_none_applied(&self, any: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (hint, create) = if any {
+            ("noneAppliedHint", Tone::Control)
+        } else {
+            ("noneAppliedNoModpacks", Tone::Positive)
+        };
+        let buttons = h_flex()
+            .mt_6()
+            .gap_2()
+            .flex_wrap()
+            .justify_center()
+            .when(any, |this| {
+                this.child(
+                    widgets::pill_button(
+                        "choose-modpack",
+                        Tone::Primary,
+                        t("chooseAModpack"),
+                        None,
+                        cx,
+                    )
+                    .debug_selector(|| "choose-modpack".into())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChooseModpack))),
+                )
+            })
+            .child(
+                widgets::pill_button("create", create, t("newModpack"), None, cx)
+                    .icon(Icon::new(MdIcon::Add).size_4())
+                    .debug_selector(|| "create".into())
+                    .on_click(|_, window, cx| modpacks::create(window, cx)),
+            );
+        v_flex()
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(
+                v_flex().size_full().justify_center().child(
+                    widgets::empty_state(MdIcon::Description, t("noneApplied"), t(hint))
+                        .debug_selector(|| "none-applied".into())
+                        .child(buttons),
+                ),
+            )
+            .into_any_element()
+    }
+
     /// Focuses the applied modpack's mod search box.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.view() {
@@ -95,7 +149,10 @@ impl Render for CurrentModpackPage {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
             Loadable::Failed(error) => waiting(error.clone().into_any_element()),
-            Loadable::Ready(_) => div().child("-").into_any_element(),
+            Loadable::Ready(packs) => {
+                let any = !packs.is_empty();
+                return self.render_none_applied(any, cx);
+            }
         };
         v_flex()
             .size_full()
@@ -181,6 +238,24 @@ mod tests {
         assert!(!drawn.get());
         apply("Beta", &mut cx);
         assert!(drawn.get());
+    }
+
+    #[gpui::test]
+    fn there_is_no_modpack_to_choose_before_the_first(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, CurrentModpackPage::new);
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        let alpha =
+            crate::pages::search::logic::tests::modpack("Alpha", "1.21.1", ModLoader::Fabric);
+        for (packs, choice) in [(vec![], false), (vec![alpha], true)] {
+            found(Ok(packs), &mut cx);
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("create").is_some());
+            assert_eq!(cx.debug_bounds("choose-modpack").is_some(), choice);
+        }
+        apply("Alpha", &mut cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("none-applied").is_none());
     }
 
     #[gpui::test]

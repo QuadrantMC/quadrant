@@ -15,6 +15,7 @@
 
 mod badge;
 mod button;
+mod empty;
 mod heading;
 mod panel;
 mod picker;
@@ -26,6 +27,7 @@ pub use button::{
     Button, Glow, Round, block_button, cancel_button, colored, disabled_when, filled, filled_light,
     glow, panel_button, pill_button, round_button, search_button, small_pill_button, wide_button,
 };
+pub use empty::empty_state;
 pub use heading::heading;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};

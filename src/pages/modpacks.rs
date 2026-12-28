@@ -48,6 +48,7 @@ mod tests;
 use cards::OpenMods;
 use cloud::CloudPack;
 use details::{Origin, SharedPack};
+pub use form::create;
 use install::Installer;
 use list::ModpackList;
 pub use op::is_installing;

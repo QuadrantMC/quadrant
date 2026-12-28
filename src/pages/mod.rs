@@ -16,7 +16,7 @@ pub mod search;
 mod settings;
 
 pub use account::AccountPage;
-pub use current_modpack::CurrentModpackPage;
+pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
 #[cfg(feature = "screenshot")]

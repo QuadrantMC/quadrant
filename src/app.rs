@@ -21,7 +21,7 @@ use crate::{
     i18n::t,
     motion,
     notifications::panel::NotificationsPanel,
-    pages::Page,
+    pages::{ChooseModpack, Page},
     platform::backdrop,
     prefs::{self, Prefs},
     route::{History, Route},
@@ -294,10 +294,22 @@ impl QuadrantApp {
     }
 
     pub fn page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Page {
-        self.pages
-            .entry(route)
-            .or_insert_with(|| Page::build(route, window, cx))
-            .clone()
+        if let Some(page) = self.pages.get(&route) {
+            return page.clone();
+        }
+        let page = Page::build(route, window, cx);
+        if let Page::CurrentModpack(page) = &page {
+            cx.subscribe_in(page, window, |this, _, _: &ChooseModpack, window, cx| {
+                this.navigate(Route::Modpacks, window, cx);
+                // The list, not the modpack that was open there.
+                if let Page::Modpacks(page) = this.page(Route::Modpacks, window, cx) {
+                    page.update(cx, |page, cx| page.back(cx));
+                }
+            })
+            .detach();
+        }
+        self.pages.insert(route, page.clone());
+        page
     }
 
     /// Drops every built page, so each is built afresh on its next visit.
@@ -711,6 +723,26 @@ mod tests {
             press(at, NavigationDirection::Forward, &mut cx);
             assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
         }
+    }
+
+    #[gpui::test]
+    fn without_an_applied_modpack_the_page_leads_to_the_list(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("mc/modpacks/Alpha")).unwrap();
+        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
+            QuadrantApp::new(Route::CurrentModpack, cx)
+        });
+        test_app::wait_for(&mut cx, "the button", |cx| {
+            cx.debug_bounds("choose-modpack").is_some()
+        });
+        test_app::at_rest(&mut cx);
+        let button = cx.debug_bounds("choose-modpack").unwrap().center();
+        cx.simulate_click(button, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            app.read_with(&cx, |app, _| app.history.current()),
+            Route::Modpacks
+        );
     }
 
     #[gpui::test]
