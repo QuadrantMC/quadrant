@@ -212,7 +212,7 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
         .gap_3()
         .text_sm()
         .text_color(theme::palette().text_soft)
-        .child(widgets::spinner("loading-mods"))
+        .child(widgets::spinner())
         .child(t_with(
             "loadingMods",
             &[

@@ -169,30 +169,11 @@ pub struct QuadrantApp {
     pressed_title_bar: bool,
     snackbar: Entity<Snackbar>,
     notifications: Entity<NotificationsPanel>,
-    /// The open page's entrance, replayed whenever another page opens.
-    entrance: Entrance,
+    /// Counts page changes, so that each page plays its entrance afresh.
+    entrances: usize,
     /// Whether the window opened with the OS title bar. Outside Linux it
     /// keeps what it opened with.
     native_decorations: bool,
-}
-
-/// A page's entrance animation.
-#[derive(Clone, Copy)]
-struct Entrance {
-    /// Counts page changes, so each one plays afresh.
-    id: usize,
-    /// The window's first page, which the content container's own entrance
-    /// carries in too.
-    first: bool,
-}
-
-impl Entrance {
-    fn next(self) -> Self {
-        Self {
-            id: self.id + 1,
-            first: false,
-        }
-    }
 }
 
 impl QuadrantApp {
@@ -207,7 +188,7 @@ impl QuadrantApp {
             pressed_title_bar: false,
             snackbar: snackbar::view(cx),
             notifications: cx.new(NotificationsPanel::new),
-            entrance: Entrance { id: 0, first: true },
+            entrances: 0,
             native_decorations: Prefs::global(cx).native_decorations,
         }
     }
@@ -302,7 +283,7 @@ impl QuadrantApp {
     /// Another page is open in place of `left`: it plays its entrance and,
     /// if it was open before, re-reads its host data.
     fn entered(&mut self, left: Route, window: &mut Window, cx: &mut Context<Self>) {
-        self.entrance = self.entrance.next();
+        self.entrances += 1;
         if let Some(page) = self.pages.get(&left) {
             page.hidden(cx);
         }
@@ -328,9 +309,9 @@ impl QuadrantApp {
     /// The open page, entering from below as it fades in.
     fn render_page(&self, page: AnyView) -> impl IntoElement {
         motion::entering(
-            div().size_full().relative().child(page),
-            ("page-entrance", self.entrance.id),
-            self.entrance.first,
+            div().size_full().child(page),
+            ("page-entrance", self.entrances),
+            motion::PAGE,
         )
     }
 

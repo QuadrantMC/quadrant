@@ -1,6 +1,6 @@
 //! How an install page comes and goes.
 
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 
 use super::OpenedFrom;
 use crate::motion::{self, Clock, HeroFrame};
@@ -37,18 +37,18 @@ impl Transition {
     }
 
     /// This frame of the transition, `None` at rest.
-    pub fn frame(&mut self, window: &mut Window) -> Option<Frame> {
+    pub fn frame(&mut self, window: &Window, cx: &App) -> Option<Frame> {
         let Some(card) = self.card else {
-            let elapsed = self.clock.elapsed(motion::ENTER, window)?;
-            let (offset, opacity) = motion::enter(elapsed, false);
+            let elapsed = self.clock.elapsed(motion::ENTER, window, cx)?;
+            let (offset, opacity) = motion::enter(elapsed);
             return Some(Frame::Entering(offset, opacity));
         };
         let frame = if self.closing {
             // Held at the card until the page is taken away.
-            let elapsed = self.clock.elapsed(motion::HERO_COLLAPSE, window);
+            let elapsed = self.clock.elapsed(motion::HERO_COLLAPSE, window, cx);
             motion::hero_close(elapsed.unwrap_or(motion::HERO_COLLAPSE))
         } else {
-            motion::hero_open(self.clock.elapsed(motion::HERO_OPEN, window)?)
+            motion::hero_open(self.clock.elapsed(motion::HERO_OPEN, window, cx)?)
         };
         Some(Frame::Hero(card, frame))
     }

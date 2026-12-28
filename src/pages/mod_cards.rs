@@ -24,7 +24,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     mod_catalog::{ModCatalog, Tally},
-    motion::{self, Clock},
+    motion::{Cards, Clock},
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, mod_card},
@@ -111,7 +111,7 @@ pub struct ModCards {
     heights: RowHeights,
     entrance: Clock,
     /// Where the entrance puts the cards this frame.
-    frame: Option<(Pixels, f32)>,
+    frame: Cards,
 }
 
 impl ModCards {
@@ -150,7 +150,7 @@ impl ModCards {
             list: GridList::new(ROW_HINT),
             heights: RowHeights::default(),
             entrance: Clock::Pending,
-            frame: None,
+            frame: Cards::default(),
         }
     }
 
@@ -221,7 +221,7 @@ impl ModCards {
         self.learn(cx);
         let width = window.viewport_size().width;
         self.heights.next_frame(width);
-        self.frame = self.entrance.cards(window);
+        self.frame = self.entrance.cards(window, cx);
         let query = self.query(cx);
         self.found = (0..self.cards.len())
             .filter(|&card| query.finds("", [&self.cards[card]]))
@@ -312,11 +312,8 @@ impl ModCards {
     ) -> AnyElement {
         let on_press: OnCardPress<V> =
             Rc::new(|view, press, card, _, _, cx| view.press(press, card, cx));
-        motion::card_at(
-            mod_card(index, card, status, slot, on_press, cx),
-            self.frame,
-        )
-        .into_any_element()
+        let card = mod_card(index, card, status, slot, on_press, cx);
+        self.frame.place(card, 0).into_any_element()
     }
 
     /// The bar that searches the mods, with how many of what the view lists

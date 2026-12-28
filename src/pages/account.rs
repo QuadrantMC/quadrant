@@ -402,11 +402,12 @@ impl AccountPage {
 
 impl Render for AccountPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.render_content(cx).relative();
+        let content = self.render_content(cx);
         if self.entrances == 0 {
             return content.into_any_element();
         }
-        motion::entering(content, ("account-entrance", self.entrances), false).into_any_element()
+        motion::entering(content, ("account-entrance", self.entrances), motion::PAGE)
+            .into_any_element()
     }
 }
 

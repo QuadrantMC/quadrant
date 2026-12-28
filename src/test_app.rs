@@ -8,7 +8,10 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AppContext as _, Context, Entity, Render, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, TestAppContext,
+    VisualTestContext, Window,
+};
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
 
@@ -126,4 +129,66 @@ pub fn wait_for(
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("timed out waiting for {what}");
+}
+
+/// Gives the window its frames until it asks for none, so that all that moves
+/// is at rest.
+#[track_caller]
+pub fn at_rest(cx: &mut VisualTestContext) {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            return;
+        }
+        cx.executor().advance_clock(Duration::from_millis(16));
+    }
+    panic!("something moves without end");
+}
+
+/// A view that draws what a test tells it to, and counts how often.
+pub struct Stage<S> {
+    pub state: S,
+    draw: fn(&mut S, &mut Window, &mut App) -> AnyElement,
+    pub draws: usize,
+}
+
+impl<S: 'static> Render for Stage<S> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
+        (self.draw)(&mut self.state, window, cx)
+    }
+}
+
+pub type View<S> = Entity<Stage<S>>;
+
+/// Opens a window that draws only `draw`.
+pub fn stage<S: 'static>(
+    cx: &mut TestAppContext,
+    state: S,
+    draw: fn(&mut S, &mut Window, &mut App) -> AnyElement,
+) -> (View<S>, &mut VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|_, _| Stage {
+        state,
+        draw,
+        draws: 0,
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// Changes the view's state and draws it.
+pub fn change<S: 'static>(view: &View<S>, cx: &mut VisualTestContext, change: impl FnOnce(&mut S)) {
+    view.update(cx, |view, cx| {
+        change(&mut view.state);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// Draws the frame `after` this one and answers whether one was asked for.
+pub fn frame(cx: &mut VisualTestContext, after: Duration) -> bool {
+    cx.executor().advance_clock(after);
+    let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
+    cx.run_until_parked();
+    asked
 }

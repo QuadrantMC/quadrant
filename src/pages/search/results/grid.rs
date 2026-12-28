@@ -66,18 +66,15 @@ impl SearchResults {
                     row: row_keys[index / columns],
                     first: index % columns == 0,
                 };
-                motion::card_at(
-                    mod_card(
-                        page * PAGE_SIZE + index,
-                        card,
-                        *status,
-                        Some(slot),
-                        on_press.clone(),
-                        cx,
-                    ),
-                    self.card_frame,
-                )
-                .into_any_element()
+                let card = mod_card(
+                    page * PAGE_SIZE + index,
+                    card,
+                    *status,
+                    Some(slot),
+                    on_press.clone(),
+                    cx,
+                );
+                self.card_frame.place(card, 0).into_any_element()
             })
             .collect();
         if further {

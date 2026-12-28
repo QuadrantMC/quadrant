@@ -1,8 +1,8 @@
 //! What shows that something is under way.
 
 use gpui::{
-    Animation, AnimationExt as _, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, Transformation, div, px, rems, svg,
+    BoxShadow, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, div, hsla, prelude::FluentBuilder as _, px, rems, svg,
 };
 
 use crate::{
@@ -10,8 +10,8 @@ use crate::{
     motion, theme,
 };
 
-/// A blue bar labelled with its percent.
-pub fn progress_bar(percent: i32) -> impl IntoElement {
+/// A blue bar labelled with its percent, both of which run up to a new one.
+pub fn progress_bar(id: impl Into<ElementId>, percent: i32) -> impl IntoElement {
     let percent = percent.clamp(0, 100);
     let p = theme::palette();
     let (fill, label) = if percent == 0 {
@@ -19,22 +19,25 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
     } else {
         (p.primary, p.on_primary)
     };
-    div()
+    let bar = div()
         .relative()
         .w_full()
         .min_h(rems(1.1))
         .rounded(theme::radius_pill())
         .bg(p.control)
-        .overflow_hidden()
-        .child(
+        .overflow_hidden();
+    motion::gliding(bar, id, percent as f32 / 100., move |bar, share| {
+        let share = share.clamp(0., 1.);
+        bar.child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left_0()
-                .w(gpui::relative(percent as f32 / 100.))
+                .w(gpui::relative(share))
                 .rounded(theme::radius_pill())
-                .bg(fill),
+                .bg(fill)
+                .debug_selector(|| "filled".into()),
         )
         .child(
             div()
@@ -47,57 +50,56 @@ pub fn progress_bar(percent: i32) -> impl IntoElement {
                 .font_weight(FontWeight::MEDIUM)
                 .text_center()
                 .whitespace_nowrap()
-                .child(format!("{percent}%")),
+                .child(format!("{:.0}%", share * 100.)),
         )
+    })
 }
 
 /// The large spinner, for a page or panel that loads: a `border-8` slate-900
-/// ring with a slate-700 top, `p-16` inside (150.4px across), turning as
-/// [`motion::SPIN`] says. It slides in from 100px right as it mounts and lifts
-/// 5px, with a `shadow-2xl`, under the pointer.
+/// ring with a slate-700 top, `p-16` inside (150.4px across), turning. It fades
+/// in as it mounts, and lifts 5px with a `shadow-2xl` under the pointer.
 pub fn circular_progress(id: impl Into<ElementId>) -> impl IntoElement {
-    let id = id.into();
-    // `border-8` on each side of `p-16`: px around rems.
-    let size = px(8. * 2.) + rems(2. * 4.).to_pixels(theme::rem());
-    let ring = div()
-        .size(size)
-        .rounded_full()
-        .border_8()
-        .border_color(theme::palette().page);
-    let arc = svg()
-        .path(PROGRESS_ARC)
-        .absolute()
-        .top_0()
-        .left_0()
-        .size(size)
-        .text_color(theme::palette().control)
-        .with_animation(
-            (id.clone(), "spin"),
-            Animation::new(motion::SPIN).repeat(),
-            |arc, progress| {
-                arc.with_transformation(Transformation::rotate(gpui::radians(
-                    motion::spin_degrees(progress).to_radians(),
-                )))
-            },
-        );
-    div()
-        .id(id.clone())
-        .relative()
-        .flex_none()
-        .rounded_full()
-        .hover(|this| this.top(px(-5.)).shadow_2xl())
-        .child(ring)
-        .child(arc)
-        .with_animation(
-            (id, "slide"),
-            Animation::new(motion::SPINNER_SLIDE),
-            |this, progress| this.left(motion::SPINNER_SLIDE_FROM * (1. - progress)),
-        )
+    let spinner = motion::lively("lift", |heat, _, _| {
+        // `border-8` on each side of `p-16`: px around rems.
+        let size = px(8. * 2.) + rems(2. * 4.).to_pixels(theme::rem());
+        let ring = div()
+            .size(size)
+            .rounded_full()
+            .border_8()
+            .border_color(theme::palette().page);
+        let arc = svg()
+            .path(PROGRESS_ARC)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(size)
+            .text_color(theme::palette().control);
+        let lifted = div()
+            .relative()
+            .top(px(-5. * heat.hover))
+            .rounded_full()
+            .when(heat.hover > 0., |this| {
+                let color = hsla(0., 0., 0., 0.25 * heat.hover);
+                let shadow = BoxShadow::new(px(0.), px(25.), color);
+                this.shadow(vec![shadow.blur_radius(px(50.)).spread_radius(px(-12.))])
+            })
+            .child(ring)
+            .child(motion::turning_slowly(arc));
+        div().child(lifted)
+    });
+    motion::entering(div().flex_none().child(spinner), id, motion::FADE)
 }
 
 /// The small spinner, as beside "Loading mods…": a `size-6` slate-600
-/// `border-2` ring whose emerald-400 top turns as [`motion::QUICK_SPIN`] says.
-pub fn spinner(id: impl Into<ElementId>) -> impl IntoElement {
+/// `border-2` ring whose emerald-400 top turns.
+pub fn spinner() -> impl IntoElement {
+    let arc = svg()
+        .path(SPINNER_ARC)
+        .absolute()
+        .top(px(-2.))
+        .left(px(-2.))
+        .size_6()
+        .text_color(theme::palette().spinner_arc);
     div()
         .relative()
         .size_6()
@@ -105,22 +107,30 @@ pub fn spinner(id: impl Into<ElementId>) -> impl IntoElement {
         .rounded_full()
         .border_2()
         .border_color(theme::palette().spinner_ring)
-        .child(
-            svg()
-                .path(SPINNER_ARC)
-                .absolute()
-                .top(px(-2.))
-                .left(px(-2.))
-                .size_6()
-                .text_color(theme::palette().spinner_arc)
-                .with_animation(
-                    id,
-                    Animation::new(motion::QUICK_SPIN).repeat(),
-                    |arc, turn| {
-                        arc.with_transformation(Transformation::rotate(gpui::radians(
-                            turn * std::f32::consts::TAU,
-                        )))
-                    },
-                ),
-        )
+        .child(motion::turning_quickly(arc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_app::{at_rest, change, frame, stage};
+
+    #[gpui::test]
+    fn a_bar_runs_up_to_a_new_percent(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = stage(cx, 20, |percent, _, _| {
+            let bar = progress_bar("bar", *percent);
+            div().w(px(200.)).child(bar).into_any_element()
+        });
+        let filled = |cx: &mut gpui::VisualTestContext| {
+            f32::from(cx.debug_bounds("filled").unwrap().size.width)
+        };
+        assert_eq!(filled(cx), 40.);
+        let moment = std::time::Duration::from_millis(50);
+        assert!(!frame(cx, moment));
+        change(&view, cx, |percent| *percent = 80);
+        assert!(frame(cx, moment));
+        assert!(filled(cx) > 40. && filled(cx) < 160., "{}", filled(cx));
+        at_rest(cx);
+        assert_eq!(filled(cx), 160.);
+    }
 }

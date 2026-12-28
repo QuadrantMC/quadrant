@@ -82,7 +82,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - The app's own widgets are in `widgets/`, and `theme.rs` depends on none of them. One that belongs to some page is with that page. A new shade of an existing button is a `Tone`, not another function. Read `widgets.rs` before you use one of gpui-component's.
 - A setting is declared once, in core's `settings.rs`, and read with `host.setting(&settings::NAME)`, so its key and default aren't repeated here. One that is on or off gets a row of `toggles!` in `pages/settings.rs`.
 - Icons are `MdIcon`. Add one by listing it in `scripts/extract-icons.mjs` and the `md_icons!` table in `assets.rs`.
-- Durations, springs and curves live in `motion.rs`. A transition that a view draws frame by frame is timed by a `motion::Clock`.
+- Durations, springs and curves live in `motion.rs`, as shares of the theme's. A view names a `motion::Play` and hands its element to `entering`, `arriving`, `gliding` or `lively`; it times nothing itself.
 - A dialog is a `dialog::Ask`.
 - The spinners are `widgets::circular_progress` for a page, `widgets::spinner` for a line of text, and gpui-component's only in a button.
 - Strings go through `i18n::t`, `t_with` and `t_count`, and a new key goes into all of `locales/{en,uk,tr}.json`. A string kept across frames (an input's placeholder) observes `Prefs` to follow a language change; a fixed select choice is `Choice::translated`.

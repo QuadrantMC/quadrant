@@ -34,7 +34,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::Clock,
+    motion::{Cards, Clock},
     ops::{Ended, InFlight},
     pages::{
         installed_content::op::Op as ContentOp,
@@ -73,7 +73,7 @@ pub struct SearchResults {
     row_heights: RowHeights,
     /// The cards' entrance, and where it puts them this frame.
     entrance: Clock,
-    card_frame: Option<(Pixels, f32)>,
+    card_frame: Cards,
     /// The newest search; replacing it drops a stale one's answer.
     searching: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -160,7 +160,7 @@ impl SearchResults {
             width: WidthProbe::default(),
             row_heights: RowHeights::default(),
             entrance: Clock::Rest,
-            card_frame: None,
+            card_frame: Cards::default(),
             searching: Task::ready(()),
             _subscriptions: subscriptions,
         }
@@ -372,7 +372,7 @@ impl SearchResults {
 impl Render for SearchResults {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.row_heights.next_frame(window.viewport_size().width);
-        self.card_frame = self.entrance.cards(window);
+        self.card_frame = self.entrance.cards(window, cx);
         let panel = self.filters.read(cx);
         let chips = panel.chips();
         let any_source = !panel.active_providers().is_empty();

@@ -17,7 +17,6 @@ use crate::{
     backend::Backend,
     i18n::{compact_count, t, t_with},
     loadable::Loadable,
-    motion,
     pages::{
         mod_grid,
         mod_ui::{
@@ -256,11 +255,8 @@ impl ModInstallView {
             .enumerate()
             .map(|(index, dep)| {
                 let status = self.dependency_status(&dep.project, cx);
-                motion::card_at(
-                    mod_card(index, dep, status, None, on_press.clone(), cx),
-                    self.card_frame,
-                )
-                .into_any_element()
+                let card = mod_card(index, dep, status, None, on_press.clone(), cx);
+                self.card_frame.place(card, 0).into_any_element()
             })
             .collect();
         Some(

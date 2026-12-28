@@ -30,7 +30,7 @@ const WIDTH: Rems = rems(19.75);
 
 impl Render for FiltersPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(elapsed) = self.fold.elapsed(motion::SIDEBAR, window) else {
+        let Some(elapsed) = self.fold.elapsed(motion::SIDEBAR, window, cx) else {
             return match self.open {
                 true => self.render_panel(cx).into_any_element(),
                 false => Empty.into_any_element(),

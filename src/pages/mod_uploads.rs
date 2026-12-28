@@ -759,7 +759,7 @@ impl UnknownModUploads {
                             ),
                     )
                     .when(*state == FileState::Working, |this| {
-                        this.child(widgets::spinner(("upload-working", index)))
+                        this.child(widgets::spinner())
                     })
                     .children(buttons),
             )

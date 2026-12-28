@@ -1,27 +1,849 @@
-//! The app's motion, as tokens and the curves that play them. Every
-//! animation but a spinner's plays once per change and then stops asking for
-//! frames.
+//! The app's motion. This file alone times anything; a view names what moves,
+//! never how long or how far.
 //!
-//! - A page, and an install page opened by a link, comes in as [`enter`] says:
-//!   from 24px below its place and transparent to in place and opaque, with a
-//!   spring for `y` and a 0.3 s ease for the opacity. The content container
-//!   first mounts the same way over 0.1 s keyframes.
-//! - An install page opened from a mod card grows out of it: its details
-//!   through [`reveal`] while the other panels rise and fade in
-//!   ([`hero_open`]). Closing it shrinks it back into the card
-//!   ([`hero_close`]) over the page it was opened from, which comes back as
-//!   it was left, without an entrance.
-//! - Opening and leaving a pack's mods is a 0.25 s [`CROSSFADE`].
-//! - Mod cards come in together, a [`Clock`] per grid.
-//! - Search's filters fold away and out as [`sidebar`] says.
+//! The theme's [`Motion`] is six numbers. A [`Play`] is one way the app moves,
+//! each of its times a share of one of them: [`PAGE`] for what fills the
+//! window, [`PANEL`] for what drops from a button, [`PART`] for a part of a
+//! page, [`FADE`] for what only appears, [`CARD`] for the mod cards, [`GROW`]
+//! for the install page out of its card, [`FOLD`] for what folds away.
+//!
+//! What plays them:
+//!
+//! - [`entering`]: an element that comes in as it mounts. A new id plays it
+//!   again; [`Play::from_above`] turns its way around.
+//!
+//!   `entering(page, ("page", self.shown), PAGE)`
+//!
+//! - [`arriving`]: an element that comes in when `here` turns true while its
+//!   place is on screen, as what a spinner stood for. Mounted with it already
+//!   true, it is at rest.
+//!
+//!   `arriving(match &self.files { .. }, "files", loaded, PART)`
+//!
+//! - [`gliding`]: a number that springs to its new value, as a switch's thumb
+//!   from 0 to 1. It mounts at rest, and may pass its value a little.
+//!
+//!   `gliding(thumb, "thumb", f32::from(on), |thumb, at| thumb.ml(way * at))`
+//!
+//! - [`lively`]: an element built from how much the pointer is on it and
+//!   presses it, from 0 to 1 each.
+//!
+//!   `lively("row", move |heat, _, _| row.bg(mix(fill, hover, heat.hover)))`
+//!
+//! - [`Ramp`]: the same between gone and there for a view that needs the
+//!   number itself, or has to know when it is over. The view keeps it and asks
+//!   it in `render`; turned back midway it goes on from where it is.
+//!
+//!   `let share = self.unfolded.toward(self.open, FOLD, window, cx);`
+//!
+//!   [`Play::at`] makes a place of the share, as for a panel that may be
+//!   closed while it opens: `PANEL.at(share).apply(panel)`.
+//!
+//! - [`Clock`]: the entrance of a grid's cards, one for all of them.
+//!
+//!   `self.cards = self.entrance.cards(window, cx);` and then for each card
+//!   `self.cards.place(card, index)`
+//!
+//! - [`Leaving`]: what the view no longer has, kept until it is gone from the
+//!   screen. It takes no clicks: draw it without handlers and `occlude`.
+//!
+//!   `if let Some((old, placed)) = self.leaving.frame(PAGE, window, cx) {
+//!   placed.apply(draw(old)) }`
+//!
+//! - [`turning_slowly`] and [`turning_quickly`]: the spinners' arcs. The window
+//!   turns them in the frame it has, so nothing is drawn again.
+//!
+//! All of them read the executor's clock, which a test moves with
+//! `advance_clock` or, to the end, with `test_app::at_rest`. Each starts at the
+//! first frame that draws it and asks for frames only while it moves. A time of
+//! zero, and the system's setting to reduce motion, put everything in its place
+//! at once.
+//!
+//! An id has to be unique only within the ids around it. The state behind it
+//! lives while the element is drawn: a list row that was scrolled away comes
+//! back at rest from everything but [`entering`], which plays again.
+//!
+//! Whatever has a place moves on one spring, which is at rest when its time is
+//! over however far the theme lets it bounce; opacity never bounces.
+//!
+//! The install page still grows out of its card through [`reveal`],
+//! [`hero_open`] and [`hero_close`], Search's filters fold as [`sidebar`] says,
+//! the notifications panel drops as [`popover`] says and a pack's mods come in
+//! a [`CROSSFADE`]: times of their own, which the plays are to replace.
+#![allow(
+    dead_code,
+    reason = "Leaving, PANEL, GROW and FOLD wait for the views that still use the times of their own"
+)]
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ContentMask, Element, ElementId,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Rgba, Styled, Window, fill,
-    point, px, size,
+    AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
+    SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg, TimedTransformation,
+    Transformation, Window, fill, point, px, size,
 };
+
+use crate::theme::{self, Motion};
+
+/// A share of one of the theme's times.
+#[derive(Clone, Copy)]
+struct Beat(fn(&Motion) -> Duration, f32);
+
+impl Beat {
+    const fn hover(share: f32) -> Self {
+        Self(|motion| motion.hover, share)
+    }
+
+    const fn glide(share: f32) -> Self {
+        Self(|motion| motion.glide, share)
+    }
+
+    const fn enter(share: f32) -> Self {
+        Self(|motion| motion.enter, share)
+    }
+
+    const fn leave(share: f32) -> Self {
+        Self(|motion| motion.leave, share)
+    }
+
+    fn time(self) -> Duration {
+        (self.0)(&theme::look().motion).mul_f32(self.1)
+    }
+}
+
+/// How long `beat` takes now: no time at all under reduce motion.
+fn lasts(beat: Beat, cx: &App) -> Duration {
+    if cx.reduce_motion() {
+        Duration::ZERO
+    } else {
+        beat.time()
+    }
+}
+
+/// One way the app moves, as shares of what the theme says. Only this module
+/// makes them.
+#[derive(Clone, Copy)]
+pub struct Play {
+    come: Beat,
+    go: Beat,
+    /// How far below its place it starts, as a share of the theme's `travel`;
+    /// below 0 it starts above.
+    travel: f32,
+    /// Its share of the theme's `bounce`. What goes never bounces.
+    bounce: f32,
+}
+
+/// What fills the window or stands over it: a page, a snackbar.
+pub const PAGE: Play = Play {
+    come: Beat::enter(1.),
+    go: Beat::leave(1.),
+    travel: 1.,
+    bounce: 1.,
+};
+
+/// What drops from a button.
+pub const PANEL: Play = Play {
+    come: Beat::enter(0.7),
+    go: Beat::leave(1.),
+    travel: -2. / 3.,
+    bounce: 1.,
+};
+
+/// A part of a page: what a spinner stood for, what was folded, a title.
+pub const PART: Play = Play {
+    come: Beat::enter(0.6),
+    go: Beat::leave(1.),
+    travel: 1. / 3.,
+    bounce: 1.,
+};
+
+/// What appears where it is: an icon, a spinner.
+pub const FADE: Play = Play {
+    come: Beat::enter(0.5),
+    go: Beat::leave(1.),
+    travel: 0.,
+    bounce: 0.,
+};
+
+/// A mod card, which [`Clock::cards`] plays.
+pub const CARD: Play = Play {
+    come: Beat::enter(1.3),
+    go: Beat::leave(1.),
+    travel: 1.,
+    bounce: 1.,
+};
+
+/// The install page out of its card and back. Its panel goes hundreds of
+/// pixels, so it hardly bounces.
+pub const GROW: Play = Play {
+    come: Beat::enter(1.6),
+    go: Beat::leave(1.1),
+    travel: 2. / 3.,
+    bounce: 0.24,
+};
+
+/// What folds away and back, as Search's filters.
+pub const FOLD: Play = Play {
+    come: Beat::glide(1.),
+    go: Beat::glide(1.),
+    travel: 0.,
+    bounce: 0.,
+};
+
+/// What [`gliding`] plays.
+const GLIDE: Play = Play {
+    bounce: 0.5,
+    ..FOLD
+};
+
+/// The pointer over something [`lively`], and pressing it.
+const HOVER: Play = Play {
+    come: Beat::hover(0.75),
+    go: Beat::hover(1.33),
+    travel: 0.,
+    bounce: 0.,
+};
+const PRESS: Play = Play {
+    come: Beat::hover(0.4),
+    go: Beat::hover(1.),
+    ..HOVER
+};
+
+/// How much later than the card before it a mod card comes in, and how many
+/// cards wait that long. The rest come with the last of them.
+const NEXT_CARD: Beat = Beat::enter(0.06);
+const WAITING_CARDS: usize = 6;
+
+impl Play {
+    /// The same from the other side: a [`PAGE`] that comes from above.
+    #[expect(clippy::wrong_self_convention, reason = "it says where from")]
+    pub const fn from_above(self) -> Self {
+        Self {
+            travel: -self.travel,
+            ..self
+        }
+    }
+
+    /// Where something is that is `share` of the way from gone, 0, to there,
+    /// 1, as a [`Ramp`] says.
+    pub fn at(self, share: f32) -> Placed {
+        Placed {
+            offset: self.way() * (1. - share),
+            opacity: share.clamp(0., 1.),
+        }
+    }
+
+    fn way(self) -> Pixels {
+        theme::look().motion.travel * self.travel
+    }
+
+    fn bounce(self) -> f32 {
+        theme::look().motion.bounce * self.bounce
+    }
+
+    /// Where it is `elapsed` into coming, which `lasts` so long.
+    fn coming(self, elapsed: Duration, lasts: Duration) -> Placed {
+        if elapsed >= lasts {
+            return Placed::THERE;
+        }
+        let start = SpringState {
+            position: 1.,
+            velocity: 0.,
+        };
+        let left = spring(lasts, self.bounce()).step(start, 0., elapsed.as_secs_f32());
+        Placed {
+            offset: self.way() * left.position,
+            opacity: ENTER_FADE_EASE.at(elapsed, lasts),
+        }
+    }
+
+    /// Where it is `elapsed` into going back to where it came from.
+    fn going(self, elapsed: Duration, lasts: Duration) -> Placed {
+        let gone = EASE_IN.at(elapsed, lasts);
+        Placed {
+            offset: self.way() * gone,
+            opacity: 1. - gone,
+        }
+    }
+}
+
+/// The spring that is at rest `lasts` after it was let go: critically damped
+/// at a `bounce` of 0, and past its place by an eighth of the way at 0.5. At
+/// that and 350 ms it has a stiffness of 500 and a damping of 25.
+fn spring(lasts: Duration, bounce: f32) -> SpringConfig {
+    let damping = if bounce <= 0.5 {
+        1. - 0.882 * bounce
+    } else {
+        0.559 - 0.618 * (bounce - 0.5)
+    };
+    // Whichever of the two decides it, about 1% of the way is left at the end.
+    let frequency = 7.826_f32.max(4.375 / damping) / lasts.as_secs_f32();
+    SpringConfig::new(frequency * frequency, 2. * damping * frequency, 1.)
+}
+
+/// Until all that came in or changed is at rest, for the harness and tests.
+#[cfg(any(test, feature = "screenshot"))]
+pub fn longest() -> Duration {
+    let last_card = CARD.come.time() + NEXT_CARD.time() * WAITING_CARDS as u32;
+    // A glide ends when it is within a thousandth, not when its time is over.
+    let glide = GLIDE.come.time() * 2;
+    [PAGE, PANEL, PART, FADE, CARD, GROW, FOLD, HOVER, PRESS]
+        .into_iter()
+        .flat_map(|play| [play.come.time(), play.go.time()])
+        .fold(last_card.max(glide), Duration::max)
+}
+
+/// Where a moving element is and how opaque.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    offset: Pixels,
+    opacity: f32,
+}
+
+impl Placed {
+    const THERE: Self = Self {
+        offset: Pixels::ZERO,
+        opacity: 1.,
+    };
+
+    /// `element` there. Its neighbors stay where they are, and it may be
+    /// positioned as it likes. Style it before.
+    pub fn apply<E: Styled + IntoElement>(self, mut element: E) -> Moved {
+        if self.opacity < 1. {
+            let own = element.style().opacity.unwrap_or(1.);
+            element = element.opacity(own * self.opacity);
+        }
+        Moved {
+            child: element.into_any_element(),
+            offset: self.offset,
+        }
+    }
+}
+
+/// An element drawn away from where it is laid out.
+pub struct Moved {
+    child: AnyElement,
+    offset: Pixels,
+}
+
+impl Element for Moved {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_element_offset(point(px(0.), self.offset), |window| {
+            self.child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// `element` coming in as it mounts; a new `id` plays it again.
+pub fn entering<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    play: Play,
+) -> impl IntoElement {
+    Arrival {
+        id: id.into(),
+        element: Some(element),
+        mounts_at_rest: false,
+        here: true,
+        play,
+    }
+}
+
+/// `element` coming in when `here` turns true while it is on screen. Mounted
+/// with it already true, it is at rest, and so it is while `here` is false.
+pub fn arriving<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    here: bool,
+    play: Play,
+) -> impl IntoElement {
+    Arrival {
+        id: id.into(),
+        element: Some(element),
+        mounts_at_rest: true,
+        here,
+        play,
+    }
+}
+
+struct Arrival<E> {
+    id: ElementId,
+    element: Option<E>,
+    mounts_at_rest: bool,
+    here: bool,
+    play: Play,
+}
+
+/// What an [`Arrival`] remembers between frames.
+struct Arrived {
+    here: bool,
+    clock: Clock,
+}
+
+impl<E: Styled + IntoElement + 'static> Element for Arrival<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let lasts = lasts(self.play.come, cx);
+        let elapsed = window.with_element_state(id.unwrap(), |state, window| {
+            let mut state = state.unwrap_or(Arrived {
+                here: self.here && self.mounts_at_rest,
+                clock: Clock::Rest,
+            });
+            if state.here != self.here {
+                state.here = self.here;
+                state.clock = if self.here {
+                    Clock::Pending
+                } else {
+                    Clock::Rest
+                };
+            }
+            (state.clock.elapsed(lasts, window, cx), state)
+        });
+        let placed = elapsed.map_or(Placed::THERE, |elapsed| self.play.coming(elapsed, lasts));
+        let mut child = placed
+            .apply(self.element.take().unwrap())
+            .into_any_element();
+        (child.request_layout(window, cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+/// `element` drawn by `place` at a number that springs to `to`. It mounts at
+/// rest, and on its way it may pass `to` by a few hundredths.
+pub fn gliding<E: IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    to: f32,
+    place: impl FnOnce(E, f32) -> E + 'static,
+) -> impl IntoElement {
+    let lasts = GLIDE.come.time();
+    let animation = if lasts.is_zero() {
+        SpringAnimation::new(spring(Duration::from_secs(1), 0.)).playback(SpringPlayback::Completed)
+    } else {
+        SpringAnimation::new(spring(lasts, GLIDE.bounce()))
+    };
+    element.with_spring(id, animation.to(to), place)
+}
+
+/// How much the pointer is on something and presses it, from 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heat {
+    pub hover: f32,
+    pub press: f32,
+}
+
+/// Builds an element from how much the pointer is on it and presses it. The
+/// pointer is looked for where the element is laid out: what moves under it has
+/// to be inside something that stays.
+pub fn lively<E: IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    build: impl FnOnce(Heat, &mut Window, &mut App) -> E + 'static,
+) -> impl IntoElement {
+    Lively {
+        id: id.into(),
+        build: Some(build),
+    }
+}
+
+struct Lively<F> {
+    id: ElementId,
+    build: Option<F>,
+}
+
+/// What a [`Lively`] remembers between frames, and its listeners change.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    over: bool,
+    pressed: bool,
+    hover: Ramp,
+    press: Ramp,
+}
+
+impl<E, F> Element for Lively<F>
+where
+    E: IntoElement + 'static,
+    F: FnOnce(Heat, &mut Window, &mut App) -> E + 'static,
+{
+    type RequestLayoutState = (AnyElement, Rc<Cell<Touch>>);
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let state = window.with_element_state(id.unwrap(), |state, _| {
+            let state: Rc<Cell<Touch>> = state.unwrap_or_default();
+            (state.clone(), state)
+        });
+        let mut touch = state.get();
+        let heat = Heat {
+            hover: touch.hover.toward(touch.over, HOVER, window, cx),
+            press: touch.press.toward(touch.pressed, PRESS, window, cx),
+        };
+        state.set(touch);
+        let build = self.build.take().unwrap();
+        let mut child = build(heat, window, cx).into_any_element();
+        (child.request_layout(window, cx), (child, state))
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (child, _): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Hitbox {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        child.prepaint(window, cx);
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (child, state): &mut Self::RequestLayoutState,
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // A scroll or a new layout moves things under a pointer that rests.
+        let over = hitbox.is_hovered(window);
+        let mut touch = state.get();
+        if touch.over != over {
+            touch.over = over;
+            state.set(touch);
+            window.request_animation_frame();
+        }
+        let view = window.current_view();
+        let turn = {
+            let state = state.clone();
+            move |over: bool, pressed: bool, cx: &mut App| {
+                let mut touch = state.get();
+                if (touch.over, touch.pressed) != (over, pressed) {
+                    (touch.over, touch.pressed) = (over, pressed);
+                    state.set(touch);
+                    cx.notify(view);
+                }
+            }
+        };
+        window.on_mouse_event({
+            let (state, hitbox, turn) = (state.clone(), hitbox.clone(), turn.clone());
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    // The button may have come up outside the window.
+                    let held = event.pressed_button == Some(MouseButton::Left);
+                    let pressed = state.get().pressed && held;
+                    turn(hitbox.is_hovered(window), pressed, cx);
+                }
+            }
+        });
+        window.on_mouse_event({
+            let (hitbox, turn) = (hitbox.clone(), turn.clone());
+            move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && event.button == MouseButton::Left
+                    && hitbox.is_hovered(window)
+                {
+                    turn(true, true, cx);
+                }
+            }
+        });
+        window.on_mouse_event({
+            let (state, turn) = (state.clone(), turn.clone());
+            move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    turn(state.get().over, false, cx);
+                }
+            }
+        });
+        window.on_mouse_event({
+            let state = state.clone();
+            move |_: &MouseExitEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    turn(false, state.get().pressed, cx);
+                }
+            }
+        });
+        child.paint(window, cx);
+    }
+}
+
+/// How far a view's own thing is between gone and there. Turned back midway it
+/// goes on from where it is, as fast as it was.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ramp {
+    on: bool,
+    /// Where it last turned, and when. `None` at rest.
+    turned: Option<(SpringState, Instant)>,
+}
+
+impl Ramp {
+    /// At rest there, or gone: for what is on screen from the start.
+    pub const fn resting(on: bool) -> Self {
+        Self { on, turned: None }
+    }
+
+    /// Where it is this frame on its way to there, 1, while `on`, and to gone,
+    /// 0, otherwise. With a `play` that bounces it passes 1 before it rests.
+    /// Asks for another frame of the current view until it rests.
+    pub fn toward(&mut self, on: bool, play: Play, window: &Window, cx: &App) -> f32 {
+        if self.on != on {
+            let from = self.step(play, cx);
+            self.on = on;
+            self.turned = Some((from, cx.background_executor().now()));
+        }
+        let share = self.step(play, cx).position;
+        if self.moving() {
+            window.request_animation_frame();
+        }
+        share
+    }
+
+    /// Whether it still moved when it was last asked.
+    pub fn moving(&self) -> bool {
+        self.turned.is_some()
+    }
+
+    fn step(&mut self, play: Play, cx: &App) -> SpringState {
+        let target = f32::from(self.on);
+        let (beat, bounce) = if self.on {
+            (play.come, play.bounce())
+        } else {
+            (play.go, 0.)
+        };
+        let lasts = lasts(beat, cx);
+        if let Some((from, since)) = self.turned {
+            let elapsed = cx.background_executor().now() - since;
+            if elapsed < lasts {
+                let seconds = elapsed.as_secs_f32();
+                let mut at = spring(lasts, bounce).step(from, target, seconds);
+                if bounce == 0. {
+                    at.position = at.position.clamp(0., 1.);
+                }
+                return at;
+            }
+            self.turned = None;
+        }
+        SpringState {
+            position: target,
+            velocity: 0.,
+        }
+    }
+}
+
+/// The clock of a grid's entrance. It starts at the first frame that draws the
+/// grid, however long after the change that is.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Clock {
+    /// Nothing moves.
+    #[default]
+    Rest,
+    /// Starts at the next frame.
+    Pending,
+    Since(Instant),
+}
+
+impl Clock {
+    /// Plays the entrance from its start at the next frame.
+    pub fn restart(&mut self) {
+        *self = Self::Pending;
+    }
+
+    /// How far this frame is into something that `lasts` so long, `None` at
+    /// rest and once it is over. Asks for another frame of the current view
+    /// until then.
+    pub fn elapsed(&mut self, lasts: Duration, window: &Window, cx: &App) -> Option<Duration> {
+        let now = cx.background_executor().now();
+        let since = match *self {
+            Self::Rest => return None,
+            Self::Pending => now,
+            Self::Since(since) => since,
+        };
+        let elapsed = now - since;
+        if elapsed >= lasts || cx.reduce_motion() {
+            *self = Self::Rest;
+            return None;
+        }
+        *self = Self::Since(since);
+        window.request_animation_frame();
+        Some(elapsed)
+    }
+
+    /// Where the entrance puts the grid's cards this frame. A card drawn later,
+    /// scrolled into view, joins the others rather than starting over.
+    pub fn cards(&mut self, window: &Window, cx: &App) -> Cards {
+        let last = CARD.come.time() + NEXT_CARD.time() * WAITING_CARDS as u32;
+        Cards(self.elapsed(last, window, cx))
+    }
+}
+
+/// Where a grid's cards are this frame, as [`Clock::cards`] says.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cards(Option<Duration>);
+
+impl Cards {
+    /// `card` where it is this frame. Each comes in a little after the one
+    /// before, so `index` counts from the first card on screen, 0.
+    pub fn place<E: Styled + IntoElement>(self, card: E, index: usize) -> Moved {
+        self.placed(index).apply(card)
+    }
+
+    fn placed(self, index: usize) -> Placed {
+        self.0.map_or(Placed::THERE, |elapsed| {
+            let waits = NEXT_CARD.time() * index.min(WAITING_CARDS) as u32;
+            CARD.coming(elapsed.saturating_sub(waits), CARD.come.time())
+        })
+    }
+}
+
+/// What is on its way out, kept until it is gone.
+pub struct Leaving<T>(Option<(T, Clock)>);
+
+impl<T> Default for Leaving<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> Leaving<T> {
+    /// Sends `gone` out from the next frame on, in place of what still leaves.
+    pub fn leave(&mut self, gone: T) {
+        self.0 = Some((gone, Clock::Pending));
+    }
+
+    /// What leaves and where it is this frame, on its way back to where `play`
+    /// brings it in from. Drops it once it is over, and asks for another frame
+    /// of the current view until then.
+    pub fn frame(&mut self, play: Play, window: &Window, cx: &App) -> Option<(&T, Placed)> {
+        let lasts = lasts(play.go, cx);
+        let elapsed = self.0.as_mut()?.1.elapsed(lasts, window, cx);
+        if elapsed.is_none() {
+            self.0 = None;
+        }
+        let (gone, _) = self.0.as_ref()?;
+        Some((gone, play.going(elapsed?, lasts)))
+    }
+}
+
+/// The large spinner's `arc`, turning 256° a second.
+pub fn turning_slowly(arc: Svg) -> Svg {
+    turning(arc, Duration::from_micros(1_406_250))
+}
+
+/// The small spinner's `arc`, a turn a second.
+pub fn turning_quickly(arc: Svg) -> Svg {
+    turning(arc, Duration::from_secs(1))
+}
+
+fn turning(arc: Svg, period: Duration) -> Svg {
+    arc.with_timed_transformation(TimedTransformation::rotation(
+        period,
+        Transformation::default(),
+    ))
+}
 
 /// How far below its place a page starts.
 pub const ENTER_OFFSET: Pixels = px(24.);
@@ -37,47 +859,12 @@ pub const ENTER_SPRING: Spring = Spring {
 pub const ENTER_FADE: Duration = Duration::from_millis(300);
 pub const ENTER_FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 
-/// The content container's own entrance on first mount: 0.1 s keyframes,
-/// eased in and out.
-pub const SHELL_ENTER: Duration = Duration::from_millis(100);
-pub const SHELL_ENTER_EASE: CubicBezier = CubicBezier(0.42, 0., 0.58, 1.);
-
 /// A page's entrance: the spring settles within half a pixel by then.
 pub const ENTER: Duration = Duration::from_millis(350);
 
 /// Between a pack's mods and the list: a 0.25 s crossfade, CSS `ease`.
 pub const CROSSFADE: Duration = Duration::from_millis(250);
 pub const CROSSFADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.25, 1.);
-
-/// A mod card's entrance, from [`ENTER_OFFSET`] below its place and
-/// transparent, for both values: an underdamped spring that passes its place
-/// by about a sixth of the way.
-pub const CARD_SPRING: Spring = Spring {
-    stiffness: 100.,
-    damping: 10.,
-    mass: 1.,
-};
-
-/// When the card's spring counts as at rest: opacity within 0.005 of 1,
-/// `y` within half a pixel well before.
-pub const CARD_ENTER: Duration = Duration::from_millis(1100);
-
-/// The large spinner's spin: 3840° over 15s, linear, repeated from 0, so the
-/// ring turns 256° a second and jumps back 120° every 15s.
-pub const SPIN: Duration = Duration::from_secs(15);
-pub const SPIN_DEGREES: f32 = 3840.;
-
-/// The small spinner's spin: a full turn a second, linear.
-pub const QUICK_SPIN: Duration = Duration::from_secs(1);
-
-/// The large spinner's slide in on mount: from 100px right over 0.1s, linear.
-pub const SPINNER_SLIDE: Duration = Duration::from_millis(100);
-pub const SPINNER_SLIDE_FROM: Pixels = px(100.);
-
-/// The spin's angle, in degrees, `progress` through one 15s pass.
-pub fn spin_degrees(progress: f32) -> f32 {
-    SPIN_DEGREES * progress
-}
 
 /// Search's "search further" arrow sliding away: 260px right while fading
 /// out, over 0.075s, eased in.
@@ -335,99 +1122,14 @@ impl Spring {
 }
 
 /// Where an entering page sits and how opaque it is `elapsed` after it
-/// mounted; `first` adds the content container's own first entrance.
-pub fn enter(elapsed: Duration, first: bool) -> (Pixels, f32) {
+/// mounted.
+pub fn enter(elapsed: Duration) -> (Pixels, f32) {
     // Exactly in place at the end, not the spring's last sub-pixel.
     if elapsed >= ENTER {
         return (px(0.), 1.);
     }
-    let mut offset = ENTER_OFFSET * ENTER_SPRING.remaining(elapsed);
-    let mut opacity = ENTER_FADE_EASE.at(elapsed, ENTER_FADE);
-    if first {
-        let shell = SHELL_ENTER_EASE.at(elapsed, SHELL_ENTER);
-        offset += ENTER_OFFSET * (1. - shell);
-        opacity *= shell;
-    }
-    (offset, opacity)
-}
-
-/// Where an entering mod card sits and how opaque it is `elapsed` after it
-/// mounted. Opacity overshoots with `y` and is clamped.
-pub fn card_enter(elapsed: Duration) -> (Pixels, f32) {
-    if elapsed >= CARD_ENTER {
-        return (px(0.), 1.);
-    }
-    let remaining = CARD_SPRING.remaining(elapsed);
-    (ENTER_OFFSET * remaining, (1. - remaining).clamp(0., 1.))
-}
-
-/// The clock of a transition a view plays. It starts at the first frame that
-/// draws the transition, however long after the change that is.
-#[derive(Clone, Copy, Debug, Default)]
-pub enum Clock {
-    /// Nothing moves.
-    #[default]
-    Rest,
-    /// Starts at the next frame.
-    Pending,
-    Since(Instant),
-}
-
-impl Clock {
-    /// Plays the transition from its start at the next frame.
-    pub fn restart(&mut self) {
-        *self = Self::Pending;
-    }
-
-    /// How far this frame is into a transition that `lasts` so long, `None`
-    /// at rest and once it is over. Asks for another frame of the current view
-    /// until then.
-    pub fn elapsed(&mut self, lasts: Duration, window: &mut Window) -> Option<Duration> {
-        let elapsed = match *self {
-            Self::Rest => return None,
-            Self::Pending => {
-                *self = Self::Since(Instant::now());
-                Duration::ZERO
-            }
-            Self::Since(started) => started.elapsed(),
-        };
-        if elapsed >= lasts {
-            *self = Self::Rest;
-            return None;
-        }
-        window.request_animation_frame();
-        Some(elapsed)
-    }
-
-    /// Where the entrance of a list's mod cards puts them this frame, all of
-    /// them together from the one the list appeared or got new results. A card
-    /// drawn later, scrolled into view, joins at the same point rather than
-    /// starting over.
-    pub fn cards(&mut self, window: &mut Window) -> Option<(Pixels, f32)> {
-        self.elapsed(CARD_ENTER, window).map(card_enter)
-    }
-}
-
-/// `card` where an entrance's [`Clock::cards`] puts it.
-pub fn card_at<E: Styled>(card: E, frame: Option<(Pixels, f32)>) -> E {
-    match frame {
-        Some((offset, opacity)) => card.relative().top(offset).opacity(opacity),
-        None => card,
-    }
-}
-
-/// `element` entering as a page does: from [`ENTER_OFFSET`] below and
-/// transparent. A new `id` plays it again. `element` must be positioned
-/// relative, so the offset moves it without moving its neighbours.
-pub fn entering<E: IntoElement + Styled + 'static>(
-    element: E,
-    id: impl Into<ElementId>,
-    first: bool,
-) -> impl IntoElement {
-    element.with_animation(id, Animation::new(ENTER), move |this, progress| {
-        let (offset, opacity) = enter(ENTER.mul_f32(progress), first);
-        this.top(offset).opacity(opacity)
-    })
+    let offset = ENTER_OFFSET * ENTER_SPRING.remaining(elapsed);
+    (offset, ENTER_FADE_EASE.at(elapsed, ENTER_FADE))
 }
 
 /// How far above its place the notifications panel starts and ends.
@@ -455,54 +1157,447 @@ pub fn popover(elapsed: Duration, entering: bool) -> (Pixels, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::cell::RefCell;
 
-    /// Records what a clock says each time it is drawn.
-    struct Moving {
-        clock: Clock,
-        seen: Vec<Option<Duration>>,
+    use gpui::{
+        InteractiveElement as _, Modifiers, ParentElement as _, TestAppContext, VisualTestContext,
+        div, prelude::FluentBuilder as _, svg,
+    };
+
+    use super::*;
+    use crate::{
+        test_app::{View, at_rest, change, frame, stage},
+        theme::{Look, tests::in_look},
+    };
+
+    const MS: Duration = Duration::from_millis(1);
+
+    fn top(cx: &mut VisualTestContext, name: &'static str) -> f32 {
+        cx.debug_bounds(name).expect(name).origin.y.into()
     }
 
-    const LASTS: Duration = Duration::from_millis(40);
+    fn moving(motion: Motion) -> Look {
+        Look {
+            motion,
+            ..Look::QUADRANT
+        }
+    }
 
-    impl gpui::Render for Moving {
-        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            self.seen.push(self.clock.elapsed(LASTS, window));
-            gpui::Empty
+    /// No kind of motion takes any time.
+    const STILL: Motion = Motion {
+        hover: Duration::ZERO,
+        glide: Duration::ZERO,
+        enter: Duration::ZERO,
+        leave: Duration::ZERO,
+        ..Motion::QUADRANT
+    };
+
+    /// Runs `check` where nothing may take time: with every time at zero, and
+    /// with reduce motion.
+    fn without_motion(cx: &mut TestAppContext, check: fn(&mut TestAppContext)) {
+        in_look(moving(STILL), || check(cx));
+        cx.update(|cx| cx.set_reduce_motion(true));
+        check(cx);
+    }
+
+    #[test]
+    fn the_spring_is_quadrants_and_settles_in_its_time_at_every_bounce() {
+        let quadrant = spring(350 * MS, 0.5);
+        assert!((quadrant.stiffness - 500.).abs() < 0.5, "{quadrant:?}");
+        assert!((quadrant.damping - 25.).abs() < 0.05, "{quadrant:?}");
+
+        let start = SpringState {
+            position: 1.,
+            velocity: 0.,
+        };
+        let mut passed = -1.;
+        for bounce in 0..=20 {
+            let spring = spring(MS * 1000, bounce as f32 / 20.);
+            let left = |ms: u32| spring.step(start, 0., ms as f32 / 1000.).position;
+            assert!(left(1000).abs() < 0.016, "{bounce}: {}", left(1000));
+            let furthest = -(0..1000).map(left).fold(f32::MAX, f32::min);
+            assert!(furthest > passed, "more bounce goes further: {bounce}");
+            passed = furthest;
+        }
+        assert!(passed > 0.4 && passed < 0.5, "{passed}");
+    }
+
+    #[test]
+    fn a_play_comes_from_its_side_and_goes_back_there() {
+        let travel = theme::look().motion.travel;
+        for (play, from) in [
+            (PAGE, travel),
+            (PAGE.from_above(), -travel),
+            (PANEL, travel * (-2. / 3.)),
+            (FADE, px(0.)),
+        ] {
+            let gone = Placed {
+                offset: from,
+                opacity: 0.,
+            };
+            let near = |placed: Placed, to: Placed| {
+                (placed.offset - to.offset).abs() < px(0.01)
+                    && (placed.opacity - to.opacity).abs() < 1e-3
+            };
+            assert!(near(play.coming(Duration::ZERO, 100 * MS), gone));
+            assert_eq!(play.coming(100 * MS, 100 * MS), Placed::THERE);
+            assert!(near(play.going(Duration::ZERO, 100 * MS), Placed::THERE));
+            assert!(near(play.going(100 * MS, 100 * MS), gone));
+            assert_eq!((play.at(0.), play.at(1.)), (gone, Placed::THERE));
+            assert_eq!(play.at(1.1).opacity, 1., "a bounce doesn't reach opacity");
         }
     }
 
     #[gpui::test]
-    fn a_clock_starts_as_it_is_drawn_and_asks_for_frames_until_it_ends(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let clock = Clock::Rest;
-        let seen = Vec::new();
-        let (view, cx) = cx.add_window_view(|_, _| Moving { clock, seen });
-        let mut frame = |change: fn(&mut Clock)| {
-            view.update(cx, |view, cx| {
-                change(&mut view.clock);
-                cx.notify();
-            });
-            cx.run_until_parked();
-            let seen = view.update(cx, |view, _| view.seen.pop().unwrap());
-            let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
-            (seen, asked)
-        };
-        assert_eq!(frame(|_| {}), (None, false), "at rest");
-        assert_eq!(frame(Clock::restart), (Some(Duration::ZERO), true));
-        std::thread::sleep(LASTS);
-        assert_eq!(frame(|_| {}).0, None, "over");
-        assert_eq!(frame(|_| {}), (None, false), "nothing asks for frames");
+    fn an_entrance_plays_as_it_mounts_and_again_with_a_new_id(cx: &mut TestAppContext) {
+        let (view, cx) = stage(cx, 0usize, |id, _, _| {
+            entering(div().size_4().debug_selector(|| "it".into()), *id, PAGE).into_any_element()
+        });
+        for id in 0..2 {
+            change(&view, cx, |state| *state = id);
+            assert_eq!(top(cx, "it"), 24.);
+            assert!(frame(cx, 50 * MS));
+            assert!(top(cx, "it") > 0. && top(cx, "it") < 24.);
+            at_rest(cx);
+            assert_eq!(top(cx, "it"), 0.);
+            assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+        }
     }
 
-    #[test]
-    fn eases_start_at_zero_and_end_at_one() {
-        for ease in [ENTER_FADE_EASE, SHELL_ENTER_EASE, CROSSFADE_EASE] {
-            assert!(ease.ease(0.).abs() < 1e-3);
-            assert!((ease.ease(1.) - 1.).abs() < 1e-3);
-            assert!(ease.ease(0.5) > 0.3 && ease.ease(0.5) < 0.9);
+    #[gpui::test]
+    fn a_layer_keeps_its_own_place_and_moves_from_there(cx: &mut TestAppContext) {
+        let (_, cx) = stage(cx, (), |_, _, _| {
+            let layer = div().absolute().top(px(100.)).size_4();
+            entering(layer.debug_selector(|| "it".into()), "it", PANEL).into_any_element()
+        });
+        assert_eq!(top(cx, "it"), 84.);
+        at_rest(cx);
+        assert_eq!(top(cx, "it"), 100.);
+    }
+
+    #[gpui::test]
+    fn what_arrives_plays_only_where_its_place_was_empty(cx: &mut TestAppContext) {
+        /// Whether the element is drawn, and whether what it waits for is here.
+        type State = (bool, bool);
+        let (view, cx) = stage(cx, (true, true) as State, |(drawn, here), _, _| {
+            let it = div().size_4().debug_selector(|| "it".into());
+            div()
+                .when(*drawn, |this| this.child(arriving(it, "it", *here, PAGE)))
+                .into_any_element()
+        });
+        assert_eq!(top(cx, "it"), 0., "it was here as it mounted");
+        assert!(!frame(cx, MS));
+
+        change(&view, cx, |state| state.1 = false);
+        assert_eq!(top(cx, "it"), 0., "what stands for it is at rest");
+        assert!(!frame(cx, MS));
+
+        change(&view, cx, |state| state.1 = true);
+        assert_eq!(top(cx, "it"), 24.);
+        assert!(frame(cx, 50 * MS));
+        assert!(top(cx, "it") < 24.);
+
+        // Scrolled away in the middle, it comes back at rest.
+        change(&view, cx, |state| state.0 = false);
+        change(&view, cx, |state| state.0 = true);
+        assert_eq!(top(cx, "it"), 0.);
+        frame(cx, MS);
+        assert!(!frame(cx, MS));
+    }
+
+    /// Where a glide between 0 and 1 is, for each of two side by side.
+    type Glides = (Rc<RefCell<[f32; 2]>>, [f32; 2]);
+
+    fn glides(cx: &mut TestAppContext) -> (View<Glides>, &mut VisualTestContext) {
+        stage(cx, Glides::default(), |(seen, to), _, _| {
+            let cells = to.iter().enumerate().map(|(index, to)| {
+                let seen = seen.clone();
+                gliding(div(), ("glide", index), *to, move |cell, at| {
+                    seen.borrow_mut()[index] = at;
+                    cell
+                })
+            });
+            div().children(cells).into_any_element()
+        })
+    }
+
+    #[gpui::test]
+    fn a_glide_mounts_at_rest_and_turns_back_from_where_it_is(cx: &mut TestAppContext) {
+        let (view, cx) = glides(cx);
+        let at = |cx: &VisualTestContext| view.read_with(cx, |view, _| *view.state.0.borrow());
+        assert!(!frame(cx, MS));
+
+        change(&view, cx, |state| state.1[0] = 1.);
+        assert_eq!(at(cx), [0., 0.], "it starts from where it was");
+        assert!(frame(cx, 60 * MS));
+        let [midway, other] = at(cx);
+        assert!(midway > 0.2 && midway < 0.9, "{midway}");
+        assert_eq!(other, 0., "the one beside it stays");
+
+        change(&view, cx, |state| state.1[0] = 0.);
+        assert_eq!(at(cx)[0], midway, "it turns without a jump");
+        frame(cx, MS);
+        assert!((at(cx)[0] - midway).abs() < 0.05);
+        at_rest(cx);
+        assert_eq!(at(cx), [0., 0.]);
+
+        // Not drawn for a while: at its end with the next frame.
+        change(&view, cx, |state| state.1[0] = 1.);
+        assert!(frame(cx, MS * 5000));
+        assert_eq!(at(cx), [1., 0.]);
+        assert!(!frame(cx, MS));
+    }
+
+    #[gpui::test]
+    fn a_ramp_turns_back_midway_without_a_jump(cx: &mut TestAppContext) {
+        // PANEL bounces, FOLD doesn't.
+        type State = (Ramp, bool, Play, Vec<f32>);
+        let state: State = (Ramp::default(), false, FOLD, Vec::new());
+        let (view, cx) = stage(cx, state, |(ramp, on, play, seen), window, cx| {
+            seen.push(ramp.toward(*on, *play, window, cx));
+            div().into_any_element()
+        });
+        let last = |cx: &VisualTestContext| {
+            view.read_with(cx, |view, _| (view.state.3.last().copied(), view.state.0))
+        };
+        assert!(!frame(cx, MS));
+        for play in [FOLD, PANEL] {
+            change(&view, cx, |state| (state.1, state.2) = (true, play));
+            assert_eq!(last(cx).0, Some(0.), "it starts from where it was");
+            assert!(last(cx).1.moving());
+            assert!(frame(cx, 60 * MS));
+            let midway = last(cx).0.unwrap();
+            assert!(midway > 0.2 && midway < 0.9, "{midway}");
+
+            change(&view, cx, |state| state.1 = false);
+            assert_eq!(last(cx).0, Some(midway), "it turns without a jump");
+            frame(cx, MS);
+            let after = last(cx).0.unwrap();
+            assert!((after - midway).abs() < 0.05, "{midway} to {after}");
+            at_rest(cx);
+            assert_eq!(last(cx).0, Some(0.));
+            assert!(!last(cx).1.moving());
         }
+
+        change(&view, cx, |state| (state.1, state.3) = (true, Vec::new()));
+        at_rest(cx);
+        let bounced = view.read_with(cx, |view, _| view.state.3.iter().any(|&at| at > 1.));
+        assert!(bounced, "a panel passes its place");
+        assert_eq!(last(cx).0, Some(1.));
+
+        // Not drawn for a while: at its end with the next frame.
+        change(&view, cx, |state| state.1 = false);
+        frame(cx, MS * 5000);
+        assert_eq!(last(cx).0, Some(0.));
+        assert!(!last(cx).1.moving());
+        assert!(!frame(cx, MS));
+
+        change(&view, cx, |state| {
+            state.0 = Ramp::resting(true);
+            state.1 = true;
+        });
+        assert_eq!(last(cx).0, Some(1.), "there from the start");
+        assert!(!frame(cx, MS));
+    }
+
+    /// Where two boxes of 40 px side by side draw what a test reads: how warm
+    /// each is.
+    type Boxes = Rc<RefCell<[Heat; 2]>>;
+
+    fn boxes(cx: &mut TestAppContext) -> (View<Boxes>, &mut VisualTestContext) {
+        let (view, cx) = stage(cx, Boxes::default(), |seen, _, _| {
+            let boxes = [0, 1].map(|index| {
+                let seen = seen.clone();
+                lively(("box", index), move |heat, _, _| {
+                    seen.borrow_mut()[index] = heat;
+                    div().size(px(40.))
+                })
+            });
+            div().flex().children(boxes).into_any_element()
+        });
+        cx.simulate_mouse_move(point(px(300.), px(300.)), None, Modifiers::default());
+        at_rest(cx);
+        (view, cx)
+    }
+
+    const FIRST: gpui::Point<Pixels> = point(px(10.), px(10.));
+    const SECOND: gpui::Point<Pixels> = point(px(50.), px(10.));
+
+    #[gpui::test]
+    fn what_is_lively_answers_the_pointer_alone_and_rests(cx: &mut TestAppContext) {
+        let (view, cx) = boxes(cx);
+        let heat = |cx: &VisualTestContext| view.read_with(cx, |view, _| *view.state.borrow());
+        assert_eq!(heat(cx), [Heat::default(); 2]);
+
+        cx.simulate_mouse_move(FIRST, None, Modifiers::default());
+        assert!(frame(cx, 30 * MS));
+        let [first, second] = heat(cx);
+        assert!(first.hover > 0. && first.hover < 1., "{first:?}");
+        assert_eq!((first.press, second), (0., Heat::default()));
+
+        // On to the box beside it: the first cools from where it is.
+        cx.simulate_mouse_move(SECOND, None, Modifiers::default());
+        assert_eq!(heat(cx)[0].hover, first.hover);
+        at_rest(cx);
+        assert_eq!(heat(cx).map(|heat| heat.hover), [0., 1.]);
+        let draws = view.read_with(cx, |view, _| view.draws);
+        assert!(!frame(cx, 100 * MS));
+        assert_eq!(view.read_with(cx, |view, _| view.draws), draws);
+
+        cx.simulate_mouse_down(SECOND, MouseButton::Left, Modifiers::default());
+        at_rest(cx);
+        assert_eq!(heat(cx).map(|heat| heat.press), [0., 1.]);
+        cx.simulate_mouse_up(SECOND, MouseButton::Left, Modifiers::default());
+        at_rest(cx);
+        assert_eq!(heat(cx).map(|heat| heat.press), [0., 0.]);
+
+        // Let go outside the window, which nobody hears of until it returns.
+        cx.simulate_mouse_down(SECOND, MouseButton::Left, Modifiers::default());
+        cx.simulate_event(MouseExitEvent::default());
+        cx.simulate_mouse_move(FIRST, None, Modifiers::default());
+        at_rest(cx);
+        assert_eq!(heat(cx)[1], Heat::default());
+    }
+
+    #[gpui::test]
+    fn cards_come_in_one_after_another_and_all_rest(cx: &mut TestAppContext) {
+        type State = (Clock, Cards);
+        let (view, cx) = stage(cx, State::default(), |(clock, cards), window, cx| {
+            *cards = clock.cards(window, cx);
+            div().into_any_element()
+        });
+        let placed = |cx: &VisualTestContext, index| {
+            view.read_with(cx, |view, _| view.state.1.placed(index))
+        };
+        assert_eq!(placed(cx, 0), Placed::THERE);
+        assert!(!frame(cx, MS));
+
+        change(&view, cx, |state| state.0.restart());
+        assert_eq!(placed(cx, 0).offset, px(24.));
+        assert!(frame(cx, 30 * MS));
+        assert!(placed(cx, 0).opacity > placed(cx, 1).opacity);
+        assert!(placed(cx, 1).opacity > placed(cx, 2).opacity);
+        assert_eq!(placed(cx, 2).offset, px(24.), "it still waits");
+        assert_eq!(placed(cx, 6), placed(cx, 60), "the rest come together");
+
+        cx.executor().advance_clock(longest() - 30 * MS);
+        assert!(frame(cx, Duration::ZERO));
+        assert_eq!(placed(cx, 60), Placed::THERE);
+        assert!(!frame(cx, MS), "nothing asks for frames");
+    }
+
+    #[gpui::test]
+    fn what_leaves_is_dropped_once_it_is_gone(cx: &mut TestAppContext) {
+        type State = (Leaving<&'static str>, Option<(&'static str, Placed)>);
+        let (view, cx) = stage(cx, State::default(), |(leaving, seen), window, cx| {
+            let frame = leaving.frame(PAGE, window, cx);
+            *seen = frame.map(|(gone, placed)| (*gone, placed));
+            div().into_any_element()
+        });
+        let seen = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.state.1);
+        assert_eq!(seen(cx), None);
+
+        change(&view, cx, |state| state.0.leave("old"));
+        let (gone, placed) = seen(cx).unwrap();
+        assert_eq!(gone, "old");
+        assert!(placed.opacity > 0.99 && placed.offset < px(0.1));
+        assert!(frame(cx, 150 * MS));
+        let (_, placed) = seen(cx).unwrap();
+        assert!(placed.opacity < 0.6 && placed.offset > px(10.));
+
+        change(&view, cx, |state| state.0.leave("newer"));
+        assert!(matches!(seen(cx), Some(("newer", placed)) if placed.opacity > 0.99));
+        at_rest(cx);
+        assert_eq!(seen(cx), None);
+        assert!(view.read_with(cx, |view, _| view.state.0.0.is_none()));
+        assert!(!frame(cx, MS));
+    }
+
+    #[gpui::test]
+    fn nothing_moves_without_time_or_with_reduce_motion(cx: &mut TestAppContext) {
+        without_motion(cx, |cx| {
+            type State = (bool, Ramp, Clock, Leaving<()>, bool);
+            let (view, cx) = stage(cx, State::default(), |state, window, cx| {
+                let (on, ramp, clock, leaving, still) = state;
+                let share = ramp.toward(*on, PANEL, window, cx);
+                *still = share == f32::from(*on)
+                    && clock.cards(window, cx).placed(3) == Placed::THERE
+                    && leaving.frame(PAGE, window, cx).is_none();
+                let it = |name: &'static str| div().size_4().debug_selector(move || name.into());
+                div()
+                    .child(entering(it("enters"), usize::from(*on), PAGE))
+                    .child(arriving(it("arrives"), "arrives", *on, PAGE))
+                    .child(gliding(it("glides"), "glides", f32::from(*on), |it, at| {
+                        it.ml(px(100. * at))
+                    }))
+                    .into_any_element()
+            });
+            assert!(!frame(cx, MS));
+            change(&view, cx, |(on, _, clock, leaving, _)| {
+                *on = true;
+                clock.restart();
+                leaving.leave(());
+            });
+            assert!(view.read_with(cx, |view, _| view.state.4));
+            // Each 1rem box right under the one before.
+            assert_eq!(top(cx, "enters"), 0.);
+            assert_eq!(top(cx, "arrives"), 16.);
+            let glides = cx.debug_bounds("glides").unwrap();
+            assert_eq!(glides.origin.x, px(100.));
+            assert!(!frame(cx, MS), "nothing asks for frames");
+        });
+        without_motion(cx, |cx| {
+            let (view, cx) = boxes(cx);
+            cx.simulate_mouse_move(FIRST, None, Modifiers::default());
+            let heat = view.read_with(cx, |view, _| *view.state.borrow());
+            assert_eq!(heat[0].hover, 1.);
+            assert!(!frame(cx, MS), "nothing asks for frames");
+        });
+    }
+
+    #[gpui::test]
+    fn a_spinner_turns_without_drawing_the_window(cx: &mut TestAppContext) {
+        let (view, cx) = stage(cx, (), |_, _, _| {
+            div()
+                .child(turning_slowly(svg().size_4()))
+                .child(turning_quickly(svg().size_4()))
+                .into_any_element()
+        });
+        let draws = view.read_with(cx, |view, _| view.draws);
+        for _ in 0..5 {
+            assert!(!frame(cx, 100 * MS));
+        }
+        assert_eq!(view.read_with(cx, |view, _| view.draws), draws);
+    }
+
+    #[gpui::test]
+    fn everything_rests_by_the_longest_time(cx: &mut TestAppContext) {
+        let slowest = Motion {
+            hover: MS * 1000,
+            glide: MS * 1000,
+            enter: MS * 1000,
+            leave: MS * 1000,
+            bounce: 1.,
+            travel: px(64.),
+        };
+        let square = Motion {
+            bounce: 0.,
+            ..Motion::QUADRANT
+        };
+        for motion in [Motion::QUADRANT, square, slowest] {
+            in_look(moving(motion), || {
+                let (view, cx) = glides(cx);
+                // As far as the rail's marker goes.
+                change(&view, cx, |state| state.1 = [1., 5.]);
+                frame(cx, longest());
+                assert_eq!(
+                    view.read_with(cx, |view, _| *view.state.0.borrow()),
+                    [1., 5.]
+                );
+                assert!(!frame(cx, MS), "{motion:?}");
+            });
+        }
+        assert!(longest() < 600 * MS, "{:?}", longest());
     }
 
     #[test]
@@ -524,22 +1619,6 @@ mod tests {
         let (offset, opacity) = popover(Duration::ZERO, false);
         assert!(offset.abs() < px(1e-3) && (opacity - 1.).abs() < 1e-3);
         assert_eq!(popover(ENTER, false), (-POPOVER_OFFSET, 0.));
-    }
-
-    #[test]
-    fn a_card_springs_up_past_its_place_and_settles() {
-        let (offset, opacity) = card_enter(Duration::ZERO);
-        assert_eq!((offset, opacity), (ENTER_OFFSET, 0.));
-        // Fully opaque at the spring's first pass, about 0.24s in.
-        assert!(card_enter(Duration::from_millis(200)).1 < 1.);
-        assert_eq!(card_enter(Duration::from_millis(260)).1, 1.);
-        let deepest = (0..1100)
-            .map(|ms| f32::from(card_enter(Duration::from_millis(ms)).0))
-            .fold(f32::MAX, f32::min);
-        assert!(deepest < -3. && deepest > -5., "{deepest}");
-        let near_rest = CARD_SPRING.remaining(CARD_ENTER - Duration::from_millis(10));
-        assert!(near_rest.abs() < 0.005, "{near_rest}");
-        assert_eq!(card_enter(CARD_ENTER), (px(0.), 1.));
     }
 
     #[test]
@@ -582,13 +1661,5 @@ mod tests {
         assert!(width > 0.1 && opacity.abs() < 1e-3, "{width} {opacity}");
         let (width, opacity) = sidebar(SIDEBAR, true);
         assert!(width > 0.999 && opacity > 0.999);
-    }
-
-    #[test]
-    fn a_page_enters_from_below_and_transparent() {
-        let (offset, opacity) = enter(Duration::ZERO, true);
-        assert_eq!(offset, ENTER_OFFSET * 2.);
-        assert!(opacity < 1e-3);
-        assert_eq!(enter(ENTER, false), (px(0.), 1.));
     }
 }

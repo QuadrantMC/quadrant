@@ -40,7 +40,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::{self, Clock},
+    motion::{self, Cards, Clock},
     ops::{Ended, InFlight},
     pages::{
         install_location::{LocationPicker, is_pack},
@@ -122,7 +122,7 @@ pub struct ModInstallView {
     transition: Transition,
     /// The dependency cards' entrance, and where it puts them this frame.
     entrance: Clock,
-    card_frame: Option<(Pixels, f32)>,
+    card_frame: Cards,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -206,7 +206,7 @@ impl ModInstallView {
             scroll: ScrollHandle::new(),
             transition,
             entrance: Clock::Rest,
-            card_frame: None,
+            card_frame: Cards::default(),
             _subscriptions: subscriptions,
         };
         view.follow_install(cx);
@@ -347,8 +347,8 @@ impl ModInstallView {
 impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
-        self.card_frame = self.entrance.cards(window);
-        let (entering, hero) = match self.transition.frame(window) {
+        self.card_frame = self.entrance.cards(window, cx);
+        let (entering, hero) = match self.transition.frame(window, cx) {
             Some(Frame::Entering(offset, opacity)) => (Some((offset, opacity)), None),
             Some(Frame::Hero(card, frame)) => (None, Some((card, frame))),
             None => (None, None),

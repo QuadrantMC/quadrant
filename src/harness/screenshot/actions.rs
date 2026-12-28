@@ -144,7 +144,7 @@ impl Stage {
     /// a visible window would: a list hinting its rows at a new width, a grid
     /// following it.
     pub async fn settle_frames(&self) -> Result<()> {
-        self.timer(motion::CARD_ENTER + Duration::from_millis(100))
+        self.timer(motion::longest() + Duration::from_millis(100))
             .await;
         self.park_pointer()?;
         for _ in 0..3 {

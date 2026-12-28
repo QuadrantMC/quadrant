@@ -27,7 +27,9 @@ impl Camera {
         // at rest.
         stage.park_pointer()?;
         stage.draw()?;
-        stage.timer(motion::ENTER + Duration::from_millis(50)).await;
+        stage
+            .timer(motion::longest() + Duration::from_millis(50))
+            .await;
         self.take_now(stage, name)
     }
 

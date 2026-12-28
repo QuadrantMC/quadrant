@@ -13,6 +13,7 @@ use crate::{
     i18n::{t, t_with},
     installs::ModOp,
     loadable::Loadable,
+    motion,
     ops::opener,
     pages::mod_ui::source_label,
     theme::{self, Tone},
@@ -60,13 +61,13 @@ impl ModInstallView {
                 )
                 .child(control)
         };
+        let loading = matches!(self.pickers, Loadable::Idle | Loadable::Loading);
         let body = match &self.pickers {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_4()
                 .justify_center()
-                .child(widgets::circular_progress("progress"))
-                .into_any_element(),
-            Loadable::Failed(error) => div().child(error.clone()).into_any_element(),
+                .child(widgets::circular_progress("progress")),
+            Loadable::Failed(error) => div().child(error.clone()),
             Loadable::Ready(_) => v_flex()
                 .gap_3()
                 .children(
@@ -94,8 +95,7 @@ impl ModInstallView {
                         .read(cx)
                         .select()
                         .map(|select| field("installedContentInstallTo", picker(select))),
-                )
-                .into_any_element(),
+                ),
         };
         let install_tone = if can_install {
             Tone::Positive
@@ -107,7 +107,7 @@ impl ModInstallView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(body)
+            .child(motion::arriving(body, "pickers", !loading, motion::PART))
             .when(!item.distributable, |this| {
                 this.child(widgets::warning_note(t("thirdPartyDownloadDisabled")))
             })
@@ -117,8 +117,8 @@ impl ModInstallView {
                 this.child(
                     v_flex()
                         .gap_1p5()
-                        .child(widgets::progress_bar(self.progress.download))
-                        .child(widgets::progress_bar(self.progress.install)),
+                        .child(widgets::progress_bar("downloaded", self.progress.download))
+                        .child(widgets::progress_bar("installed", self.progress.install)),
                 )
             })
             .child(
