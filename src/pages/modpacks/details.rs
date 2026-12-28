@@ -25,7 +25,7 @@ use crate::{
     pages::{
         mod_cards::{ModCards, PackView},
         mod_ui::{ModCard, Offer},
-        pack_ui::{Back, back_button, header_bar, summary},
+        pack_ui::{Back, Badge, about, back_button, cloud_date, header_bar, summary},
     },
     report::{PackOrigin, REPORT_EMAIL, report_link},
     snackbar::{self, SnackbarKind},
@@ -102,6 +102,15 @@ impl PackView for SharedPack {
         };
         let mods = modpack.mods.len();
         let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
+        let about = match link {
+            Some(link) => about(
+                summary,
+                [Badge::Cloud, Badge::Synced],
+                [cloud_date(link.synced_at)],
+            )
+            .into_any_element(),
+            None => summary.into_any_element(),
+        };
         let download = Installer::button(
             &self.installer,
             "shared-download",
@@ -137,7 +146,7 @@ impl PackView for SharedPack {
             );
         });
         let tally = self.cards.tally();
-        let header = header_bar(Some(back_button(cx)), summary, [download, report])
+        let header = header_bar(Some(back_button(cx)), about, [download, report])
             .debug_selector(|| "shared-header".into())
             .when(tally.pending > 0, |this| {
                 this.child(loading_status(tally.found, tally.asked))

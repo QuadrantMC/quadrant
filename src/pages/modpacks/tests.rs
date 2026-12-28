@@ -245,6 +245,34 @@ fn a_card_opens_the_mods_of_its_modpack(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn details_say_where_else_their_pack_is(cx: &mut gpui::TestAppContext) {
+    const BADGES: [&str; 4] = [
+        "badge-applied",
+        "badge-local",
+        "badge-cloud",
+        "badge-synced",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("details-0", &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local"]);
+    // They follow the account's packs while they are open.
+    show_cloud(&page, cloud("Pack", "two", 1), &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local", "badge-synced"]);
+    show_cloud(&page, cloud("Elsewhere", "one", 1), &mut cx);
+    assert_eq!(drawn(&BADGES, &mut cx), ["badge-local"]);
+}
+
+#[gpui::test]
+fn a_sync_packs_details_say_so(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    press("cloud-details-1", &mut cx);
+    let badges = ["badge-local", "badge-cloud", "badge-synced"];
+    assert_eq!(drawn(&badges, &mut cx), ["badge-cloud", "badge-synced"]);
+}
+
+#[gpui::test]
 fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);

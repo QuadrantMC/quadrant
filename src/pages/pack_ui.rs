@@ -1,16 +1,20 @@
-//! What the pages that show one modpack share: the bar over its mods, and what
-//! they say of a pack whose manifest can't be read.
+//! What the pages that show one modpack share: the bar over its mods, where
+//! they say the pack is and when it was synced, and what they say of one whose
+//! manifest can't be read.
 
+use chrono::{DateTime, Local, Utc};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div,
+    Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, div,
 };
 use gpui_component::{button::Button, h_flex, v_flex};
 use quadrant_core::models::{LocalModpack, ModLoader};
 
 use crate::{
+    assets::MdIcon,
     i18n::{t, t_with},
-    theme, widgets,
+    theme::{self, Tone},
+    widgets,
 };
 
 /// The button back from a pack's mods was pressed.
@@ -27,11 +31,92 @@ pub fn summary(name: &str, mod_loader: ModLoader, version: &str, mods: usize) ->
     format!("{name} | {mod_loader} | {version} | {count}")
 }
 
-/// The bar over a pack's mods: the way back, then the summary and the pack's
-/// actions centred in what is left.
+/// "Quadrant Sync version: Saturday, 09/19/26, 14:11"
+pub fn cloud_date(synced_at: DateTime<Utc>) -> SharedString {
+    t_with("cloudSyncDate", &[("date", &sync_date(synced_at))])
+}
+
+/// "Local version: Saturday, 09/19/26, 14:11", once `modpack` was synced.
+pub fn local_date(modpack: &LocalModpack) -> Option<SharedString> {
+    let date = sync_date(modpack.synced_at()?);
+    Some(t_with("localSyncDate", &[("date", &date)]))
+}
+
+/// "Saturday, 09/19/26, 14:11", on this computer's clock.
+fn sync_date(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local).format("%A, %D, %H:%M").to_string()
+}
+
+/// The badges a header has under its summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Applied,
+    Local,
+    Cloud,
+    Synced,
+}
+
+impl Badge {
+    fn element(self) -> Div {
+        let p = theme::palette();
+        // The bar has the fill a card's Local badge has.
+        let inset = Tone::Inset.colors();
+        let (name, label, icon, fill, text) = match self {
+            Self::Applied => {
+                let done = Tone::Done.colors();
+                let label = t("applied");
+                ("applied", label, MdIcon::Check, done.fill, done.label)
+            }
+            Self::Local => {
+                let label = t("badgeLocal");
+                ("local", label, MdIcon::Computer, inset.fill, inset.label)
+            }
+            Self::Cloud => {
+                let (fill, text) = (p.cloud_badge_fill, p.cloud_badge_text);
+                ("cloud", t("badgeCloud"), MdIcon::Cloud, fill, text)
+            }
+            Self::Synced => {
+                return widgets::synced_badge(t("badgeSynced"))
+                    .debug_selector(|| "badge-synced".into());
+            }
+        };
+        widgets::badge(label, Some(icon), fill, text).debug_selector(|| format!("badge-{name}"))
+    }
+}
+
+/// What a header says of its pack: the summary, then where the pack is as
+/// badges and `lines`.
+pub fn about(
+    summary: String,
+    badges: impl IntoIterator<Item = Badge>,
+    lines: impl IntoIterator<Item = SharedString>,
+) -> Div {
+    let badges = badges.into_iter().map(Badge::element);
+    v_flex()
+        .items_center()
+        .gap_1()
+        .child(summary)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_2()
+                .children(badges),
+        )
+        .children(lines.into_iter().map(|line| {
+            div()
+                .text_sm()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme::palette().text_soft)
+                .child(line)
+        }))
+}
+
+/// The bar over a pack's mods: the way back, then what `about` says of the
+/// pack and the pack's actions centred in what is left.
 pub fn header_bar(
     back: Option<Button>,
-    summary: impl Into<SharedString>,
+    about: impl IntoElement,
     actions: impl IntoIterator<Item = Button>,
 ) -> Div {
     let row = h_flex().w_full().items_center().children(back).child(
@@ -47,7 +132,7 @@ pub fn header_bar(
             .items_center()
             .gap_x_4()
             .gap_y_2()
-            .child(div().min_w_0().text_center().child(summary.into()))
+            .child(div().min_w_0().text_center().child(about))
             .children(actions),
     );
     v_flex()
@@ -99,8 +184,7 @@ mod tests {
     /// unknown mods has.
     mod header {
         use gpui::{
-            App, Bounds, InteractiveElement as _, Pixels, Render, TestAppContext,
-            VisualTestContext, Window, px, rems, size,
+            App, Bounds, Pixels, Render, TestAppContext, VisualTestContext, Window, px, rems, size,
         };
 
         use super::super::*;

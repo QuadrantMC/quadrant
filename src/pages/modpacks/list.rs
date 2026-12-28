@@ -17,7 +17,9 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::{
-    account::quadrant_sync::pair_modpacks, links::parse_share_code, models::LocalModpack,
+    account::quadrant_sync::{Modpack, pair_modpacks},
+    links::parse_share_code,
+    models::LocalModpack,
     modpacks::listing_order,
 };
 
@@ -38,7 +40,7 @@ use crate::{
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
     ops::{self, InFlight, op_button},
-    pages::mod_grid::HintedList,
+    pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Round},
@@ -152,6 +154,19 @@ impl ModpackList {
         let mut locals: Vec<Arc<LocalModpack>> = local.listed().cloned().collect();
         locals.sort_by(|a, b| listing_order(a, b));
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
+    }
+
+    /// Where the local modpack `name` is besides this computer.
+    pub fn elsewhere(&mut self, name: &str, cx: &App) -> Elsewhere {
+        self.prepare(cx);
+        let synced_at = self.packs.iter().find_map(|pack| match pack {
+            Modpack::Both(local, cloud) if local.name == name => Some(cloud.record.synced_at()),
+            _ => None,
+        });
+        Elsewhere {
+            synced_at,
+            prism: self.cards.prism.read(cx).applied_line(name),
+        }
     }
 
     /// The toolbar, the share banner, a failed Sync listing, then the cards of

@@ -5,11 +5,11 @@
 
 use std::{cmp::Reverse, sync::Arc};
 
-use chrono::Local;
+use chrono::{DateTime, Local, Utc};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement as _, Rems, Render, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
-    rems,
+    ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{button::Button, v_flex};
 use quadrant_core::{account::id::AccountInfo, install::FileChoice, models::LocalModpack};
@@ -29,7 +29,10 @@ use crate::{
         mod_grid,
         mod_ui::{CardPress, CardStatus, ModCard, Offer, waiting},
         mod_uploads::UnknownModUploads,
-        pack_ui::{Back, back_button, changeable, header_bar, summary, unreadable_notice},
+        pack_ui::{
+            Back, Badge, about, back_button, changeable, cloud_date, header_bar, local_date,
+            summary, unreadable_notice,
+        },
     },
     session::Session,
     snackbar::{self, SnackbarKind},
@@ -114,7 +117,7 @@ fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
     cards
 }
 
-/// The header's line about `modpack`, with the date of its last sync once
+/// Current modpack's line about `modpack`, with the date of its last sync once
 /// there is one.
 fn headline(modpack: &LocalModpack, mods: usize) -> String {
     let mut line = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
@@ -126,10 +129,43 @@ fn headline(modpack: &LocalModpack, mods: usize) -> String {
     line
 }
 
+/// Where else a pack is, as its card in the list says too.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Elsewhere {
+    /// When its Quadrant Sync copy was synced, if it has one.
+    pub synced_at: Option<DateTime<Utc>>,
+    /// The Prism Launcher instances it is applied to, in a sentence.
+    pub prism: Option<SharedString>,
+}
+
+/// A Details header's text about `modpack`, of which it counts `mods`.
+fn details(modpack: &LocalModpack, elsewhere: &Elsewhere, mods: usize) -> impl IntoElement + use<> {
+    let badges = [
+        (modpack.is_applied, Badge::Applied),
+        (true, Badge::Local),
+        (elsewhere.synced_at.is_some(), Badge::Synced),
+    ];
+    let badges = badges
+        .into_iter()
+        .filter_map(|(has, badge)| has.then_some(badge));
+    let dates: Vec<_> = [local_date(modpack), elsewhere.synced_at.map(cloud_date)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let dates = (!dates.is_empty()).then(|| dates.join(" | ").into());
+    let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
+    about(
+        summary,
+        badges,
+        dates.into_iter().chain(elsewhere.prism.clone()),
+    )
+}
+
 pub struct ModpackView {
     modpack: Arc<LocalModpack>,
-    /// Shows a way back, for a Details view.
-    back: bool,
+    /// For the Details of a pack, which have a way back and say where else the
+    /// pack is.
+    elsewhere: Option<Elsewhere>,
     mode: Mode,
     cards: ModCards,
     installs: Entity<Installs>,
@@ -146,7 +182,7 @@ impl ModpackView {
     /// Follows its pack's manifest in [`LocalPacks`] for as long as it lives.
     pub fn new(
         modpack: Arc<LocalModpack>,
-        back: bool,
+        elsewhere: Option<Elsewhere>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -177,7 +213,7 @@ impl ModpackView {
         .detach();
         Self {
             modpack,
-            back,
+            elsewhere,
             mode: Mode::Mods { stale: true },
             cards: ModCards::new(window, cx),
             installs,
@@ -188,6 +224,15 @@ impl ModpackView {
 
     pub fn modpack(&self) -> &LocalModpack {
         &self.modpack
+    }
+
+    /// Shows where else the pack of these Details is now.
+    pub fn show_elsewhere(&mut self, elsewhere: Elsewhere, cx: &mut Context<Self>) {
+        let elsewhere = Some(elsewhere);
+        if self.elsewhere != elsewhere {
+            self.elsewhere = elsewhere;
+            cx.notify();
+        }
     }
 
     /// Whether there is something to search in what the view lists.
@@ -484,11 +529,17 @@ impl PackView for ModpackView {
             }) => Some((self.found_files(unknowns, cx).len(), unknowns.len())),
             _ => self.cards.counts(),
         };
-        let back = self.back.then(|| back_button(cx));
         let actions = self.actions(cx);
+        let bar = match &self.elsewhere {
+            Some(elsewhere) => {
+                let about = details(&self.modpack, elsewhere, mods);
+                header_bar(Some(back_button(cx)), about, actions)
+            }
+            None => header_bar(None, headline(&self.modpack, mods), actions),
+        };
         v_flex()
             .w_full()
-            .child(header_bar(back, headline(&self.modpack, mods), actions))
+            .child(bar)
             .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))
@@ -735,7 +786,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<ModpackView>, gpui::VisualTestContext) {
         let (view, cx) = crate::test_app::open(dir, cx, |window, cx| {
-            ModpackView::new(Arc::new(modpack), false, window, cx)
+            ModpackView::new(Arc::new(modpack), None, window, cx)
         });
         cx.simulate_resize(gpui::size(px(1082.), px(900.)));
         cx.run_until_parked();

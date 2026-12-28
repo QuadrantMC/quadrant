@@ -112,6 +112,11 @@ impl ModpacksPage {
             },
         )
         .detach();
+        cx.observe(&list, |this, _, cx| this.follow_details(cx))
+            .detach();
+        let prism = list.read(cx).cards.prism.clone();
+        cx.observe(&prism, |this, _, cx| this.follow_details(cx))
+            .detach();
         Self {
             list,
             installer,
@@ -239,13 +244,25 @@ impl ModpacksPage {
         }
     }
 
+    /// Has open Details say where else their pack is now.
+    fn follow_details(&mut self, cx: &mut Context<Self>) {
+        if let View::Details { view, .. } = &self.view {
+            let name = view.read(cx).modpack().name.clone();
+            let elsewhere = self.list.update(cx, |list, cx| list.elsewhere(&name, cx));
+            view.update(cx, |view, cx| view.show_elsewhere(elsewhere, cx));
+        }
+    }
+
     pub fn open_details(
         &mut self,
         modpack: Arc<LocalModpack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.new(|cx| ModpackView::new(modpack, true, window, cx));
+        let elsewhere = self
+            .list
+            .update(cx, |list, cx| list.elsewhere(&modpack.name, cx));
+        let view = cx.new(|cx| ModpackView::new(modpack, Some(elsewhere), window, cx));
         let events = cx.subscribe(&view, |this, _, _: &Back, cx| this.show(View::List, cx));
         self.show(
             View::Details {

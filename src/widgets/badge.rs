@@ -1,7 +1,7 @@
 //! Small rounded labels.
 
 use gpui::{
-    Div, FontWeight, IntoElement, ParentElement as _, Rgba, SharedString, Styled as _,
+    Div, FontWeight, ParentElement as _, Rgba, SharedString, Styled as _,
     prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{Icon, h_flex};
@@ -24,7 +24,7 @@ pub fn badge(label: impl Into<SharedString>, icon: Option<MdIcon>, fill: Rgba, t
 }
 
 /// The Synced badge of a modpack with a Quadrant Sync record.
-pub fn synced_badge(label: impl Into<SharedString>) -> impl IntoElement {
+pub fn synced_badge(label: impl Into<SharedString>) -> Div {
     let p = theme::palette();
     badge(
         label,

@@ -243,10 +243,9 @@ impl PrismMenus {
         InFlight::start(op, cx);
     }
 
-    /// The "Applied to Prism Launcher" line under a card's metadata.
-    pub fn applied_line(&self, modpack: &str) -> Option<impl IntoElement + use<>> {
+    /// "Applied to Prism Launcher: ..." with the instances that run `modpack`.
+    pub fn applied_line(&self, modpack: &str) -> Option<SharedString> {
         applied_to(self.instances(), modpack)
-            .map(|text| div().text_color(theme::palette().text_muted).child(text))
     }
 
     /// The card's "Prism Launcher" button with its menu, after Apply.

@@ -3,7 +3,6 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use chrono::{DateTime, Local, Utc};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
@@ -30,7 +29,7 @@ use crate::{
     ops::{InFlight, op_button, opener, start},
     pages::{
         dialog_choice,
-        pack_ui::{changeable, unreadable_notice},
+        pack_ui::{changeable, cloud_date, local_date, unreadable_notice},
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -85,7 +84,7 @@ impl Cards {
         let mut facts = metadata_line(modpack);
         if let Some(cloud) = cloud {
             facts.push_str(" | ");
-            facts.push_str(&cloud_date(cloud));
+            facts.push_str(&cloud_date(cloud.record.synced_at()));
         }
         let panel = cloud.map(|cloud| {
             self.panels.update(cx, |panels, cx| {
@@ -95,7 +94,7 @@ impl Cards {
         card(&modpack.name, badge, cloud.is_some(), facts)
             .children(unreadable_notice(modpack).map(|notice| div().my_2().child(notice)))
             .children(cloud.and_then(unreadable_cloud))
-            .children(self.prism.read(cx).applied_line(&modpack.name))
+            .children(self.prism.read(cx).applied_line(&modpack.name).map(muted))
             .child(self.local_actions(place, modpack, cx))
             .children(panel)
             .into_any_element()
@@ -218,7 +217,7 @@ impl Cards {
         if let Ok(modpack) = &pack.manifest {
             facts.push(mod_count(modpack.mods.len()));
         }
-        facts.push(cloud_date(pack));
+        facts.push(cloud_date(pack.record.synced_at()).to_string());
         // Nothing can be done with a pack whose mods can't be read.
         let actions = pack
             .manifest
@@ -314,7 +313,12 @@ fn card(name: &str, badge: impl IntoElement, synced: bool, facts: String) -> Div
                     this.child(widgets::synced_badge(t("badgeSynced")))
                 }),
         )
-        .child(div().text_color(theme::palette().text_muted).child(facts))
+        .child(muted(facts))
+}
+
+/// A line of facts under a card's heading.
+fn muted(line: impl IntoElement) -> Div {
+    div().text_color(theme::palette().text_muted).child(line)
 }
 
 /// The row of a card's buttons.
@@ -354,25 +358,15 @@ fn metadata_line(modpack: &LocalModpack) -> String {
         modpack.mod_loader,
         mod_count(modpack.mods.len())
     );
-    if let Some(at) = modpack.synced_at() {
+    if let Some(date) = local_date(modpack) {
         line.push_str(" | ");
-        line.push_str(&t_with("localSyncDate", &[("date", &sync_date(at))]));
+        line.push_str(&date);
     }
     line
 }
 
 fn mod_count(mods: usize) -> String {
     t_with("modCount", &[("amount", &mods.to_string())]).to_string()
-}
-
-fn cloud_date(pack: &CloudPack) -> String {
-    let date = sync_date(pack.record.synced_at());
-    t_with("cloudSyncDate", &[("date", &date)]).to_string()
-}
-
-/// "Saturday, 09/19/26, 14:11", on this computer's clock.
-fn sync_date(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local).format("%A, %D, %H:%M").to_string()
 }
 
 /// Asks where to save the export of the modpack `name`, then exports there.

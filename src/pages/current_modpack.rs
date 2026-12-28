@@ -68,8 +68,7 @@ impl CurrentModpackPage {
             }
             shown.update(cx, |view, cx| view.close_uploads(cx));
         }
-        self.view =
-            applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, false, window, cx)));
+        self.view = applied.map(|modpack| cx.new(|cx| ModpackView::new(modpack, None, window, cx)));
         cx.notify();
     }
 
