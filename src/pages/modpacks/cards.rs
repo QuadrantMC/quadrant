@@ -136,10 +136,11 @@ impl Cards {
                     .gap_2()
                     .child(mods)
                     .children(self.newer_copy(place, modpack, cloud, cx))
+                    .children(self.first_sync(place, modpack, cloud, cx))
                     .children(runs_in)
                     .child(share)
                     .child(stop)
-                    .child(self.local_menu(place, modpack, true, cx)),
+                    .child(self.local_menu(place, modpack, cloud, true, cx)),
             );
         // Around the card, so as not to cover the edges a theme gives it.
         div()
@@ -161,8 +162,9 @@ impl Cards {
     ) -> AnyElement {
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
+            .children(self.first_sync(place, modpack, cloud, cx))
             .child(self.apply(place, modpack, cx))
-            .child(self.local_menu(place, modpack, false, cx));
+            .child(self.local_menu(place, modpack, cloud, false, cx));
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let prism = self.prism.read(cx).applied_line(&modpack.name);
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
@@ -231,28 +233,62 @@ impl Cards {
         Some(button.debug_selector(move || format!("newer-copy-{place}")))
     }
 
-    /// The ⋯ menu of a modpack on this computer. The applied one's card has
-    /// some of it as buttons.
+    /// Whether to offer putting `modpack` in Quadrant Sync, where the account
+    /// doesn't have it yet. From then on its changes are synced by themselves.
+    fn offers_first_sync(
+        &self,
+        modpack: &LocalModpack,
+        cloud: Option<&CloudPack>,
+        cx: &App,
+    ) -> bool {
+        cloud.is_none() && changeable(modpack) && self.cloud.read(cx).knows_every_pack()
+    }
+
+    fn first_sync(
+        &self,
+        place: usize,
+        modpack: &Arc<LocalModpack>,
+        cloud: Option<&CloudPack>,
+        cx: &mut Context<ModpackList>,
+    ) -> Option<Button> {
+        if !self.offers_first_sync(modpack, cloud, cx) {
+            return None;
+        }
+        let id = id("first-sync", &modpack.name);
+        let icon = Some(MdIcon::CloudUpload);
+        let button = widgets::pill_button(id, Tone::Neutral, t("sync"), icon, cx)
+            .debug_selector(move || format!("first-sync-{place}"));
+        let op = Op::Sync {
+            modpack: modpack.clone(),
+            overwrite: false,
+        };
+        Some(op_button(button, op, start, cx))
+    }
+
+    /// The ⋯ menu of a modpack on this computer, without what its row or, if
+    /// it is `applied`, its card has as a button.
     fn local_menu(
         &self,
         place: usize,
         modpack: &Arc<LocalModpack>,
+        cloud: Option<&CloudPack>,
         applied: bool,
         cx: &mut Context<ModpackList>,
     ) -> impl IntoElement + use<> {
         let name = &modpack.name;
+        let first_sync = self.offers_first_sync(modpack, cloud, cx);
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::Update { from: running, .. } | Op::Export { name: running, .. } => running == name,
             Op::Delete(running) => running == name,
             Op::Share(running) => !applied && running == name,
-            Op::Sync { modpack, .. } => modpack.name == *name,
+            Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
             _ => false,
         });
         let button = menu::button(id("more", name), Tone::Neutral, Some(name), busy, cx)
             .debug_selector(move || format!("more-{place}"));
         let list = cx.entity();
         let modpack = modpack.clone();
-        let syncs = self.cloud.read(cx).account().is_some();
+        let syncs = !first_sync && self.cloud.read(cx).account().is_some();
         button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let broken = !changeable(&modpack);
             menu.when(!applied, |menu| {

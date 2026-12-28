@@ -484,10 +484,15 @@ fn the_buttons_stay_on_their_cards() {
             last_synced: 1,
             ..(*local("Pack", Some("one"))).clone()
         };
-        show_local(vec![applied(name), synced], &mut cx);
+        let unsynced = (*local("Unsynced", None)).clone();
+        show_local(vec![applied(name), synced, unsynced], &mut cx);
         for (card, buttons) in [
-            ("applied-pack", vec!["see-mods", "stop-using", "more-0"]),
+            (
+                "applied-pack",
+                vec!["see-mods", "first-sync-0", "stop-using", "more-0"],
+            ),
             ("pack-1", vec!["newer-copy-1", "apply-1", "more-1"]),
+            ("pack-2", vec!["first-sync-2", "apply-2", "more-2"]),
         ] {
             let card = cx.debug_bounds(card).expect(card);
             assert!(card.right() <= width, "{locale:?}: {card:?}");
@@ -522,6 +527,45 @@ fn a_newer_copy_in_quadrant_sync_is_offered(cx: &mut gpui::TestAppContext) {
         let shown = drawn(&PARTS, &mut cx);
         assert_eq!(shown.len(), if offered { 2 } else { 0 }, "{last_synced}");
     }
+}
+
+#[gpui::test]
+fn a_modpack_that_isnt_in_quadrant_sync_has_a_sync_button(cx: &mut gpui::TestAppContext) {
+    const PARTS: [&str; 2] = ["first-sync-0", "first-sync-1"];
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    let packs = vec![applied("Applied"), (*local("Pack", None)).clone()];
+    show_local(packs.clone(), &mut cx);
+    assert!(drawn(&PARTS, &mut cx).is_empty(), "nobody is signed in");
+
+    cx.update(|_, cx| {
+        Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account(), cx));
+    });
+    crate::test_app::wait_for(&mut cx, "the failed listing", |cx| {
+        cx.debug_bounds("sync-failed").is_some()
+    });
+    assert!(drawn(&PARTS, &mut cx).is_empty(), "they may be in Sync");
+
+    show_cloud(&page, cloud("Elsewhere", "one", 1), &mut cx);
+    assert_eq!(drawn(&PARTS, &mut cx), PARTS);
+    press("more-1", &mut cx);
+    assert!(cx.debug_bounds("menu-share").is_some());
+    assert!(cx.debug_bounds("menu-sync").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    show_cloud(&page, cloud("Pack", "one", 1), &mut cx);
+    assert_eq!(drawn(&PARTS, &mut cx), ["first-sync-0"]);
+    let unreadable = LocalModpack {
+        manifest_error: Some("expected value".into()),
+        ..packs[0].clone()
+    };
+    show_local(vec![unreadable, packs[1].clone()], &mut cx);
+    assert!(drawn(&PARTS, &mut cx).is_empty());
+    show_local(packs, &mut cx);
+    let sync = starts("first-sync-0", &mut cx);
+    assert!(sync[0].starts_with("Sync {"), "{sync:?}");
+    assert!(sync[0].ends_with("overwrite: false }"), "{sync:?}");
 }
 
 #[gpui::test]
