@@ -2,10 +2,11 @@
 //! an admin can kick, inviting, deleting the cloud copy, and for an installed
 //! pack a force pull.
 
+use gpui::accesskit::Role;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, rems,
+    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
@@ -25,6 +26,7 @@ use crate::{
     dialog::Ask,
     i18n::{t, t_with},
     ops::{InFlight, op_button, opener},
+    pages::pack_ui,
     theme::{self, Tone},
     widgets,
 };
@@ -94,7 +96,7 @@ impl SyncPanel {
         let kick = self.cloud.read(cx).can_kick(synced, &username).then(|| {
             let button = widgets::pill_button(
                 SharedString::from(format!("kick-{username}")),
-                Tone::Kick,
+                Tone::Destructive,
                 t("kick"),
                 None,
                 cx,
@@ -125,7 +127,7 @@ impl SyncPanel {
             .p_2()
             .items_center()
             .rounded(theme::radius_pill())
-            .bg(theme::palette().surface)
+            .bg(theme::palette().control)
             .font_weight(FontWeight::BOLD)
             .child(div().flex_1().min_w_0().px_4().child(label))
             .children(kick)
@@ -154,7 +156,7 @@ impl SyncPanel {
         let delete = {
             let button = widgets::pill_button(
                 "delete-synced",
-                Tone::Destructive,
+                Tone::DestructiveControl,
                 t("deleteFromSync"),
                 Some(MdIcon::Delete),
                 cx,
@@ -210,7 +212,14 @@ impl Render for SyncPanel {
             .py_3()
             .gap_3()
             .items_center()
+            .role(Role::Button)
+            .aria_label(t("cloudMembers"))
+            .aria_expanded(self.open)
+            .tab_index(0)
+            .rounded(theme::radius_card())
             .cursor_pointer()
+            .hover(|this| this.bg(theme::palette().control))
+            .focus_visible(|this| this.bg(theme::palette().control))
             .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
             .child(div().font_weight(FontWeight::BOLD).child(t("cloudMembers")))
             .child(
@@ -235,10 +244,7 @@ impl Render for SyncPanel {
                 .child(self.actions(&pack, cx))
         });
         v_flex()
-            .w_full()
-            .mb_5()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().control)
+            .map(pack_ui::over_the_mods)
             .child(header)
             .children(unreadable_cloud(&pack).map(|notice| div().px_4().pb_4().child(notice)))
             .children(body)

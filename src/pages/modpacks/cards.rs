@@ -4,15 +4,17 @@
 
 use std::{rc::Rc, sync::Arc};
 
+use gpui::accesskit::Role;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems,
+    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    rems,
 };
 use gpui_component::{Icon, button::Button, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
-    models::{CloudLink, InstalledModpack, LocalModpack, ModLoader},
+    models::{CloudLink, InstalledModpack, LocalModpack},
 };
 
 use super::{
@@ -28,11 +30,12 @@ use super::{
 };
 use crate::{
     assets::MdIcon,
-    i18n::{describe, t, t_count, t_with},
+    i18n::{describe, t, t_with},
+    local_packs::LocalPacks,
     ops::{InFlight, op_button, start},
     pages::{
         dialog_choice,
-        pack_ui::{changeable, unreadable_notice},
+        pack_ui::{self, Badge, changeable, facts, local_facts, muted, unreadable_notice},
     },
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -76,8 +79,6 @@ impl Cards {
             Modpack::Both(local, cloud) => (local, Some(cloud)),
             Modpack::Cloud(_) => unreachable!("only a local modpack is applied"),
         };
-        let done = Tone::Done.colors();
-        let applied = widgets::badge(t("applied"), Some(MdIcon::Check), done.fill, done.label);
         let runs = match self.prism.read(cx).running(&modpack.name) {
             Some(instances) => t_with("runsInMinecraftAndPrism", &[("instances", &instances)]),
             None => t("runsInMinecraft"),
@@ -96,7 +97,8 @@ impl Cards {
                     t("changeWhereItRuns"),
                     Some(MdIcon::ExpandMore),
                     cx,
-                );
+                )
+                .debug_selector(|| "change-where".into());
                 PrismMenus::menu(&self.prism, modpack, button, Anchor::TopLeft, cx)
             })
             .flatten();
@@ -112,30 +114,20 @@ impl Cards {
                     .debug_selector(|| "stop-using".into());
             op_button(button, Op::Clear, start, cx)
         };
-        v_flex()
-            .debug_selector(|| "applied-pack".into())
-            .mx_5()
+        let badges = [Badge::Applied.element()]
+            .into_iter()
+            .chain(cloud.map(|cloud| sync_badge(modpack, cloud)));
+        let card = v_flex()
             .p_5()
             .gap_1()
-            .rounded(theme::radius_card())
+            .rounded(theme::radius_card().to_pixels(theme::rem()) - OUTLINE)
             .map(theme::card)
-            .border_2()
-            .border_color(theme::palette().positive)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(applied)
-                    .children(cloud.map(|cloud| sync_badge(modpack, cloud))),
-            )
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(modpack.name.clone()),
-            )
-            .child(muted(local_facts(modpack)))
-            .child(muted(runs))
+            .child(pack_ui::about(
+                &modpack.name,
+                local_facts(modpack),
+                badges,
+                [runs],
+            ))
             .children(notices(modpack, cloud))
             .child(
                 h_flex()
@@ -148,7 +140,15 @@ impl Cards {
                     .child(share)
                     .child(stop)
                     .child(self.local_menu(place, modpack, true, cx)),
-            )
+            );
+        // Around the card, so as not to cover the edges a theme gives it.
+        div()
+            .debug_selector(|| "applied-pack".into())
+            .mx_5()
+            .rounded(theme::radius_card())
+            .border(OUTLINE)
+            .border_color(theme::palette().positive)
+            .child(card)
             .into_any_element()
     }
 
@@ -167,10 +167,12 @@ impl Cards {
         let prism = self.prism.read(cx).applied_line(&modpack.name);
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
         let open = modpack.clone();
-        row(place, about, buttons)
-            .cursor_pointer()
-            .hover(|this| this.bg(theme::palette().card_hover))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenMods::Local(open.clone()))))
+        row(place, id("pack", &modpack.name), about, buttons)
+            .map(|row| {
+                opens(row, &modpack.name, cx, move || {
+                    OpenMods::Local(open.clone())
+                })
+            })
             .children(notices(modpack, cloud))
             .into_any_element()
     }
@@ -185,17 +187,19 @@ impl Cards {
     ) -> impl IntoElement + use<> {
         let elsewhere = changeable(modpack)
             .then(|| {
-                let button = widgets::filled(("apply-to", place), Tone::Positive, cx)
+                let button = widgets::filled(id("apply-to", &modpack.name), Tone::Positive, cx)
+                    .debug_selector(move || format!("apply-to-{place}"))
                     .h_10()
                     .px_2()
                     .rounded_l(px(0.))
                     .child(Icon::new(MdIcon::ExpandMore).size_5())
-                    .accessibility_label(t("chooseWhere"))
+                    .accessibility_label(t_with("chooseWhereFor", &[("name", &modpack.name)]))
                     .tooltip(t("chooseWhere"));
                 PrismMenus::menu(&self.prism, modpack, button, Anchor::TopRight, cx)
             })
             .flatten();
-        let apply = widgets::pill_button(("apply", place), Tone::Positive, t("apply"), None, cx)
+        let id = id("apply", &modpack.name);
+        let apply = widgets::pill_button(id, Tone::Positive, t("apply"), None, cx)
             .debug_selector(move || format!("apply-{place}"))
             .when(elsewhere.is_some(), |this| this.pr_3().rounded_r(px(0.)));
         h_flex()
@@ -217,7 +221,7 @@ impl Cards {
         let manifest = cloud.manifest.as_ref().ok()?;
         let button = Installer::button(
             &self.installer,
-            ("newer-copy", place),
+            id("newer-copy", &modpack.name),
             t("getNewerCopy"),
             manifest.clone(),
             &modpack.name,
@@ -244,44 +248,48 @@ impl Cards {
             Op::Sync { modpack, .. } => modpack.name == *name,
             _ => false,
         });
-        let button = menu::button(("more", place), Tone::Neutral, busy, cx)
+        let button = menu::button(id("more", name), Tone::Neutral, Some(name), busy, cx)
             .debug_selector(move || format!("more-{place}"));
         let list = cx.entity();
         let modpack = modpack.clone();
         let syncs = self.cloud.read(cx).account().is_some();
         button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let broken = !changeable(&modpack);
-            let start = |op: Op| {
-                move |_: &mut _, cx: &mut App| {
-                    InFlight::start(op.clone(), cx);
-                }
-            };
             menu.when(!applied, |menu| {
                 let (list, modpack) = (list.clone(), modpack.clone());
                 menu.item(menu::entry("menu-details", "details", MdIcon::Info, {
                     move |_, cx| {
-                        let open = OpenMods::Local(modpack.clone());
+                        let open = OpenMods::Local(as_it_is_now(&modpack, cx));
                         list.update(cx, |_, cx| cx.emit(open));
                     }
                 }))
             })
             .item({
                 let modpack = modpack.clone();
-                let edit =
-                    move |window: &mut _, cx: &mut _| form::edit(modpack.clone(), window, cx);
-                menu::entry("menu-edit", "editModpack", MdIcon::Edit, edit).disabled(broken)
+                menu::entry(
+                    "menu-edit",
+                    "editModpack",
+                    MdIcon::Edit,
+                    move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
+                )
+                .disabled(broken)
             })
             .when(syncs, |menu| {
-                let op = Op::Sync {
-                    modpack: modpack.clone(),
-                    overwrite: false,
-                };
-                let sync = menu::entry("menu-sync", "syncNow", MdIcon::Sync, start(op));
+                let modpack = modpack.clone();
+                let sync = menu::entry("menu-sync", "syncNow", MdIcon::Sync, move |_, cx| {
+                    let op = Op::Sync {
+                        modpack: as_it_is_now(&modpack, cx),
+                        overwrite: false,
+                    };
+                    InFlight::start(op, cx);
+                });
                 menu.item(sync.disabled(broken))
             })
             .when(!applied, |menu| {
                 let op = Op::Share(modpack.name.clone());
-                let share = menu::entry("menu-share", "share", MdIcon::Share, start(op));
+                let share = menu::entry("menu-share", "share", MdIcon::Share, move |_, cx| {
+                    InFlight::start(op.clone(), cx);
+                });
                 menu.item(share.disabled(broken))
             })
             .item({
@@ -302,8 +310,8 @@ impl Cards {
         })
     }
 
-    /// The row of a Quadrant Sync pack that isn't installed here. Nothing but
-    /// deleting it can be done with one whose mods can't be read.
+    /// The row of a Quadrant Sync pack that isn't installed here. One whose
+    /// mods can't be read has no Details.
     fn cloud_only(
         &self,
         place: usize,
@@ -323,7 +331,7 @@ impl Cards {
         let download = manifest.map(|modpack| {
             Installer::button(
                 &self.installer,
-                ("cloud-download", place),
+                id("cloud-download", &record.modpack_id),
                 t("download"),
                 modpack.clone(),
                 &modpack.name,
@@ -336,13 +344,12 @@ impl Cards {
             .children(download)
             .child(self.cloud_menu(place, pack, cx));
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
-        row(place, about(&record.name, Some(badge), facts), buttons)
-            .when_some(open, |this, (modpack, link)| {
-                this.cursor_pointer()
-                    .hover(|this| this.bg(theme::palette().card_hover))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(OpenMods::Cloud(modpack.clone(), link.clone()))
-                    }))
+        let about = about(&record.name, Some(badge), facts);
+        row(place, id("cloud", &record.modpack_id), about, buttons)
+            .when_some(open, |row, (modpack, link)| {
+                opens(row, &record.name, cx, move || {
+                    OpenMods::Cloud(modpack.clone(), link.clone())
+                })
             })
             .children(unreadable_cloud(pack))
             .into_any_element()
@@ -358,9 +365,11 @@ impl Cards {
         let busy = InFlight::<Op>::is_any(cx, |op| match op {
             Op::ShareRaw(running) => running.name == record.name,
             Op::DeleteSynced(running) => *running == record.modpack_id,
+            Op::Invite { modpack_id, .. } => *modpack_id == record.modpack_id,
             _ => false,
         });
-        let button = menu::button(("more", place), Tone::Neutral, busy, cx)
+        let id = id("cloud-more", &record.modpack_id);
+        let button = menu::button(id, Tone::Neutral, Some(&record.name), busy, cx)
             .debug_selector(move || format!("more-{place}"));
         let list = cx.entity();
         let pack = pack.clone();
@@ -381,8 +390,12 @@ impl Cards {
                         InFlight::start(Op::ShareRaw(Box::new((*shared).clone())), cx);
                     }
                 }))
-                .separator()
             })
+            .item(menu::entry("menu-invite", "invite", MdIcon::PersonAdd, {
+                let id = record.modpack_id.clone();
+                move |window, cx| sync_panel::ask_invite(id.clone(), window, cx)
+            }))
+            .separator()
             .item(menu::danger_entry(
                 "menu-delete-synced",
                 "deleteFromSync",
@@ -392,10 +405,30 @@ impl Cards {
     }
 }
 
+/// How thick the line around the applied modpack's card is.
+const OUTLINE: Pixels = px(2.);
+
+/// The id of a pack's `part`. It stays the pack's when the rows change places.
+fn id(part: &str, pack: &str) -> SharedString {
+    format!("{part}:{pack}").into()
+}
+
+/// `modpack` as it was read last. A menu keeps the one it was opened with.
+fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> {
+    let packs = LocalPacks::global(cx);
+    packs
+        .read(cx)
+        .named(&modpack.name)
+        .unwrap_or(modpack)
+        .clone()
+}
+
 /// Whether the copy in Quadrant Sync was synced after `modpack` was, as the
-/// host decides when it is told of a push.
+/// host decides when it is told of a push. A modpack that never was only has
+/// the same name.
 fn is_newer(cloud: &CloudPack, modpack: &LocalModpack) -> bool {
-    cloud.record.synced_at().timestamp() > modpack.last_synced / 1000
+    let synced = modpack.synced_at();
+    synced.is_some_and(|synced| cloud.record.synced_at().timestamp() > synced.timestamp())
 }
 
 fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
@@ -415,9 +448,9 @@ fn sync_badge(modpack: &LocalModpack, cloud: &CloudPack) -> Div {
 
 /// A pack's row: what it is, then its buttons, which move below that where
 /// both don't fit side by side.
-fn row(place: usize, about: Div, buttons: Div) -> Stateful<Div> {
+fn row(place: usize, id: SharedString, about: Div, buttons: Div) -> Stateful<Div> {
     v_flex()
-        .id(("pack", place))
+        .id(id)
         .debug_selector(move || format!("pack-{place}"))
         .mx_5()
         .py_3()
@@ -436,6 +469,27 @@ fn row(place: usize, about: Div, buttons: Div) -> Stateful<Div> {
                 .child(about.flex_1().flex_basis(rems(14.)).min_w_0())
                 .child(buttons),
         )
+}
+
+/// Has a press on `row`, or Enter on it, open the Details of the pack `name`.
+fn opens(
+    row: Stateful<Div>,
+    name: &str,
+    cx: &mut Context<ModpackList>,
+    open: impl Fn() -> OpenMods + 'static,
+) -> Stateful<Div> {
+    let p = theme::palette();
+    row.role(Role::Button)
+        .aria_label(name.to_string())
+        .tab_index(0)
+        .cursor_pointer()
+        .hover(|this| this.bg(p.card_hover))
+        .focus_visible(|this| this.bg(p.card_hover))
+        .on_click(cx.listener(move |list, event: &ClickEvent, _, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) || !list.closes_a_menu() {
+                cx.emit(open());
+            }
+        }))
 }
 
 /// A row's buttons. A press between them isn't one on the row.
@@ -462,13 +516,6 @@ fn about(name: &str, badge: Option<Div>, facts: String) -> Div {
     v_flex().child(heading).child(muted(facts))
 }
 
-fn muted(line: impl IntoElement) -> Div {
-    div()
-        .text_sm()
-        .text_color(theme::palette().text_muted)
-        .child(line)
-}
-
 /// Why `modpack` can't be changed, or its copy in Quadrant Sync can't be
 /// installed.
 fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> Vec<AnyElement> {
@@ -476,21 +523,6 @@ fn notices(modpack: &LocalModpack, cloud: Option<&CloudPack>) -> Vec<AnyElement>
     let cloud = cloud.and_then(unreadable_cloud);
     let cloud = cloud.map(IntoElement::into_any_element);
     local.into_iter().chain(cloud).collect()
-}
-
-fn local_facts(modpack: &LocalModpack) -> String {
-    let mods = Some(modpack.mods.len());
-    facts(modpack.mod_loader, &modpack.version, mods)
-}
-
-/// "Fabric · 1.21.1 · 3 mods", or without the mods when they can't be read.
-fn facts(loader: ModLoader, version: &str, mods: Option<usize>) -> String {
-    let mut line = format!("{loader} · {version}");
-    if let Some(mods) = mods {
-        line.push_str(" · ");
-        line.push_str(&t_count("packMods", mods, &[]));
-    }
-    line
 }
 
 /// Asks where to save the export of the modpack `name`, then exports there.
@@ -509,17 +541,4 @@ fn export(name: String, cx: &mut App) {
         }),
     })
     .detach();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn facts_count_the_mods_that_can_be_read() {
-        let line = |mods| facts(ModLoader::Fabric, "1.21.1", mods);
-        assert_eq!(line(Some(0)), "Fabric · 1.21.1 · 0 mods");
-        assert_eq!(line(Some(1)), "Fabric · 1.21.1 · 1 mod");
-        assert_eq!(line(None), "Fabric · 1.21.1");
-    }
 }

@@ -8,21 +8,32 @@ use gpui_component::{Icon, button::Button, menu::PopupMenuItem};
 
 use crate::{
     assets::MdIcon,
-    i18n::t,
+    i18n::{t, t_with},
     theme::{self, Tone},
     widgets,
 };
 
 /// The round button that opens such a menu. While something its menu started
-/// runs, `busy`, it is a spinner and opens nothing.
-pub fn button(id: impl Into<ElementId>, tone: Tone, busy: bool, cx: &App) -> Button {
+/// runs, `busy`, it is a spinner and opens nothing. Screen readers say which
+/// `pack` it is for.
+pub fn button(
+    id: impl Into<ElementId>,
+    tone: Tone,
+    pack: Option<&str>,
+    busy: bool,
+    cx: &App,
+) -> Button {
+    let label = match pack {
+        Some(name) => t_with("moreActionsFor", &[("name", name)]),
+        None => t("moreActions"),
+    };
     widgets::filled(id, tone, cx)
         .size_10()
         .loading(busy)
         .when(!busy, |this| {
             this.child(Icon::new(MdIcon::MoreHoriz).size_5())
         })
-        .accessibility_label(t("moreActions"))
+        .accessibility_label(label)
         .tooltip(t("moreActions"))
 }
 
@@ -52,7 +63,10 @@ fn item(
     danger: bool,
     press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PopupMenuItem {
-    let color = danger.then(|| theme::palette().text_danger);
+    // Lighter than the danger text, or darker in a light theme: a highlighted
+    // entry's fill is close to it.
+    let p = theme::palette();
+    let color = danger.then(|| theme::mix(p.text_danger, p.text, 0.35));
     let icon = Icon::new(icon).when_some(color, |icon, color| icon.text_color(color));
     PopupMenuItem::element(move |_, _| {
         div()

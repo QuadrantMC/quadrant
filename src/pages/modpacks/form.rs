@@ -200,7 +200,7 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
     let (title, name_label) = if is_create {
         (t("createModpack"), t("name"))
     } else {
-        (t("update"), t("chooseModpack"))
+        (t("editModpack"), t("chooseModpack"))
     };
     let body = {
         let form = form.clone();

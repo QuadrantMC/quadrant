@@ -26,7 +26,7 @@ use crate::{
     pages::{
         mod_cards::{ModCards, PackView},
         mod_ui::{ModCard, Offer},
-        pack_ui::{Back, Badge, about, back_button, cloud_date, header_bar, summary},
+        pack_ui::{Back, Badge, about, back_button, cloud_date, facts, header_bar},
     },
     report::{PackOrigin, REPORT_EMAIL, report_link},
     snackbar::{self, SnackbarKind},
@@ -85,6 +85,11 @@ impl SharedPack {
         self.modpack.name.clone().into()
     }
 
+    /// Whether it is the account's Quadrant Sync pack with this id.
+    pub fn is_synced_as(&self, modpack_id: &str) -> bool {
+        matches!(&self.origin, Origin::Cloud(link) if link.modpack_id == modpack_id)
+    }
+
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modpack.mods.is_empty() {
             self.cards.focus_search(window, cx);
@@ -97,8 +102,8 @@ impl PackView for SharedPack {
         &self.cards
     }
 
-    /// The header bar with a way back to the list and the download beside the
-    /// summary, then the search box.
+    /// The header bar with a way back to the list and the download, then the
+    /// search box.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let modpack = &self.modpack;
         let (link, share_code) = match &self.origin {
@@ -106,16 +111,13 @@ impl PackView for SharedPack {
             Origin::Share(code) => (None, Some(code.as_str())),
         };
         let mods = modpack.mods.len();
-        let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
-        let about = match link {
-            Some(link) => about(
-                summary,
-                [Badge::Cloud, Badge::Synced],
-                [cloud_date(link.synced_at)],
-            )
-            .into_any_element(),
-            None => summary.into_any_element(),
-        };
+        let badges = link.map(|_| [Badge::Cloud, Badge::Synced].map(Badge::element));
+        let about = about(
+            &modpack.name,
+            facts(modpack.mod_loader, &modpack.version, Some(mods)),
+            badges.into_iter().flatten(),
+            link.map(|link| cloud_date(link.synced_at)),
+        );
         let download = Installer::button(
             &self.installer,
             "shared-download",
@@ -135,7 +137,7 @@ impl PackView for SharedPack {
         );
         let report = widgets::pill_button(
             "shared-report",
-            Tone::Inset,
+            Tone::Control,
             t("reportContent"),
             Some(MdIcon::Flag),
             cx,
@@ -222,7 +224,6 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
     h_flex()
         .debug_selector(|| "loading-mods".into())
         .mt_4()
-        .justify_center()
         .items_center()
         .gap_3()
         .text_sm()

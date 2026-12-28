@@ -5,7 +5,7 @@
 
 use std::{cmp::Reverse, sync::Arc};
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     IntoElement, ParentElement as _, Rems, Render, SharedString, Styled as _, Task, Window, div,
@@ -30,8 +30,8 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, Offer, waiting},
         mod_uploads::UnknownModUploads,
         pack_ui::{
-            Back, Badge, about, back_button, changeable, cloud_date, header_bar, local_date,
-            summary, unreadable_notice,
+            Back, Badge, about, back_button, changeable, cloud_date, facts, header_bar, local_date,
+            unreadable_notice,
         },
     },
     session::Session,
@@ -117,18 +117,6 @@ fn installed_cards(modpack: &LocalModpack) -> Vec<ModCard> {
     cards
 }
 
-/// Current modpack's line about `modpack`, with the date of its last sync once
-/// there is one.
-fn headline(modpack: &LocalModpack, mods: usize) -> String {
-    let mut line = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
-    if let Some(at) = modpack.synced_at() {
-        let date = at.with_timezone(&Local).format("%a, %D, %H:%M").to_string();
-        line.push_str(" | ");
-        line.push_str(&t_with("localSyncDate", &[("date", &date)]));
-    }
-    line
-}
-
 /// Where else a pack is, as the list says too.
 #[derive(Clone, Default, PartialEq)]
 pub struct Elsewhere {
@@ -140,26 +128,38 @@ pub struct Elsewhere {
     pub prism: Option<SharedString>,
 }
 
-/// A Details header's text about `modpack`, of which it counts `mods`.
-fn details(modpack: &LocalModpack, elsewhere: &Elsewhere, mods: usize) -> impl IntoElement + use<> {
+/// What the header says of `modpack`, of which it counts `mods`. Only Details
+/// say where `elsewhere` it is.
+fn details(
+    modpack: &LocalModpack,
+    elsewhere: Option<&Elsewhere>,
+    mods: usize,
+) -> impl IntoElement + use<> {
+    let here = local_date(modpack);
+    let in_sync = elsewhere.and_then(|elsewhere| elsewhere.synced_at);
+    let synced = match elsewhere {
+        Some(_) => in_sync.is_some(),
+        None => here.is_some(),
+    };
     let badges = [
         (modpack.is_applied, Badge::Applied),
-        (true, Badge::Local),
-        (elsewhere.synced_at.is_some(), Badge::Synced),
+        (elsewhere.is_some(), Badge::Local),
+        (synced, Badge::Synced),
     ];
     let badges = badges
         .into_iter()
-        .filter_map(|(has, badge)| has.then_some(badge));
-    let dates: Vec<_> = [local_date(modpack), elsewhere.synced_at.map(cloud_date)]
+        .filter_map(|(has, badge)| has.then(|| badge.element()));
+    let dates: Vec<_> = [here, in_sync.map(cloud_date)]
         .into_iter()
         .flatten()
         .collect();
-    let dates = (!dates.is_empty()).then(|| dates.join(" | ").into());
-    let summary = summary(&modpack.name, modpack.mod_loader, &modpack.version, mods);
+    let dates = (!dates.is_empty()).then(|| dates.join(" · ").into());
+    let prism = elsewhere.and_then(|elsewhere| elsewhere.prism.clone());
     about(
-        summary,
+        &modpack.name,
+        facts(modpack.mod_loader, &modpack.version, Some(mods)),
         badges,
-        dates.into_iter().chain(elsewhere.prism.clone()),
+        dates.into_iter().chain(prism),
     )
 }
 
@@ -483,7 +483,7 @@ impl ModpackView {
         let identify = self.modpack.unknown_mods.then(|| {
             widgets::pill_button(
                 "identify",
-                Tone::Inset,
+                Tone::Control,
                 t("identifyUnknownMods"),
                 Some(MdIcon::PermIdentity),
                 cx,
@@ -493,7 +493,7 @@ impl ModpackView {
         let upload = uploads.then(|| {
             widgets::pill_button(
                 "upload-unknown",
-                Tone::Inset,
+                Tone::Control,
                 t("uploadUnknownMods"),
                 Some(MdIcon::CloudUpload),
                 cx,
@@ -531,23 +531,25 @@ impl PackView for ModpackView {
             }) => Some((self.found_files(unknowns, cx).len(), unknowns.len())),
             _ => self.cards.counts(),
         };
-        let actions = self.actions(cx);
-        let bar = match &self.elsewhere {
-            Some(elsewhere) => {
-                let about = details(&self.modpack, elsewhere, mods);
-                header_bar(Some(back_button(cx)), about, actions)
-            }
-            None => header_bar(None, headline(&self.modpack, mods), actions),
-        };
+        let elsewhere = self.elsewhere.as_ref();
+        // Taking the synced copy changes the mods, not the updates or files
+        // found among them.
+        let sync_panel = elsewhere
+            .filter(|_| matches!(self.mode, Mode::Mods { .. }))
+            .and_then(|elsewhere| elsewhere.sync_panel.clone());
+        let bar = header_bar(
+            elsewhere.is_some().then(|| back_button(cx)),
+            details(&self.modpack, elsewhere, mods),
+            self.actions(cx),
+        );
         v_flex()
             .w_full()
             .child(bar)
-            .children(unreadable_notice(&self.modpack).map(|notice| div().mb_5().child(notice)))
             .children(
-                self.elsewhere
-                    .as_ref()
-                    .and_then(|elsewhere| elsewhere.sync_panel.clone()),
+                unreadable_notice(&self.modpack)
+                    .map(|notice| div().ml_2().mr_4().mb_5().child(notice)),
             )
+            .children(sync_panel)
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))
             })
@@ -701,7 +703,6 @@ mod tests {
         assert_eq!(cards[0].project.name, "Sodium");
         assert_eq!(cards[0].project.url, "https://modrinth.com/mod/sodium");
         assert!(matches!(cards[0].offer, Offer::Delete));
-        assert_eq!(headline(&pack, 2), "Alpha | Fabric | 1.21.1 | 2 Mod(s)");
     }
 
     #[gpui::test]

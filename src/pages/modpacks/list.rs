@@ -10,7 +10,7 @@ use gpui::{
     Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
-    Icon, h_flex,
+    GlobalState, Icon, h_flex,
     input::{Input, InputEvent, InputState},
     menu::DropdownMenu as _,
     scroll::ScrollableElement as _,
@@ -68,6 +68,9 @@ pub struct ModpackList {
     rows: Vec<Row>,
     /// Virtualized: only the cards on screen are drawn.
     list: HintedList,
+    /// A menu was open when the mouse was pressed last, so that press closes it
+    /// and does nothing to the row under it.
+    closes_a_menu: bool,
 }
 
 /// One item of the list.
@@ -133,7 +136,12 @@ impl ModpackList {
             packs: Vec::new(),
             rows: Vec::new(),
             list: HintedList::new(ROW_HINT),
+            closes_a_menu: false,
         }
+    }
+
+    pub(super) fn closes_a_menu(&self) -> bool {
+        self.closes_a_menu
     }
 
     /// Has the next frame make the rows again.
@@ -279,7 +287,7 @@ impl ModpackList {
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::palette().text_muted)
-                    .child(t(name));
+                    .child(widgets::heading(t(name)));
                 self.in_panel(ix, heading.into_any_element())
             }
             Some(&Row::Pack(place)) => {
@@ -314,7 +322,9 @@ impl ModpackList {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = cx.entity();
-        let more = menu::button("list-menu", Tone::Control, false, cx)
+        // The applied modpack's card has this as a button.
+        let applied = self.local.read(cx).applied().is_some();
+        let more = menu::button("list-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "list-menu".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let list = list.clone();
@@ -335,6 +345,17 @@ impl ModpackList {
                         })
                     },
                 ))
+                .when(!applied, |menu| {
+                    let clear = |_: &mut _, cx: &mut App| {
+                        InFlight::start(Op::Clear, cx);
+                    };
+                    menu.item(menu::entry(
+                        "menu-clear",
+                        "stopUsingAny",
+                        MdIcon::Close,
+                        clear,
+                    ))
+                })
             });
         h_flex()
             .flex_wrap()
@@ -405,6 +426,10 @@ impl Render for ModpackList {
         div()
             .size_full()
             .relative()
+            // Before the open menu hears of the press and closes.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.closes_a_menu = GlobalState::is_in_deferred_context(cx);
+            }))
             .child(
                 list(
                     self.list.state.clone(),

@@ -166,6 +166,13 @@ impl ModpacksPage {
                 self.sync_conflicts.push(modpack.clone());
                 cx.notify();
             }
+            (Op::DeleteSynced(id), Ok(_)) => {
+                if let View::Shared { view, .. } = &self.view
+                    && view.read(cx).is_synced_as(id)
+                {
+                    self.show(View::List, cx);
+                }
+            }
             _ => {}
         }
     }

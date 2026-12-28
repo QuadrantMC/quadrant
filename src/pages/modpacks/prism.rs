@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use gpui::accesskit::Role;
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -315,6 +316,7 @@ fn menu_panel<E: Styled>(panel: E) -> E {
 fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::MenuItem)
         .w_full()
         .px_4()
         .py_2()
@@ -323,8 +325,10 @@ fn menu_item(id: impl Into<ElementId>, disabled: bool) -> Stateful<Div> {
             if disabled {
                 this.opacity(0.5)
             } else {
-                this.cursor_pointer()
+                this.tab_index(0)
+                    .cursor_pointer()
                     .hover(|style| style.bg(theme::palette().control))
+                    .focus_visible(|style| style.bg(theme::palette().control))
             }
         })
 }
@@ -354,6 +358,7 @@ fn render_items(
         let this = this.clone();
         menu_item("minecraft-folder", busy)
             .debug_selector(|| "minecraft-folder".into())
+            .aria_label(t("installedContentMinecraft"))
             .when(!busy, |item| {
                 item.on_click(move |_, _, cx| {
                     this.update(cx, |menus, cx| menus.pick(op.clone(), cx))
@@ -369,6 +374,7 @@ fn render_items(
             let busy = ops.waits(&op);
             let this = this.clone();
             menu_item(element_id("prism-instance", &instance.id), busy)
+                .aria_label(instance.name.clone())
                 .flex()
                 .flex_col()
                 .items_start()
