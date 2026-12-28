@@ -30,4 +30,4 @@ pub use heading::heading;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
-pub use toggle::{checkbox, setting_switch};
+pub use toggle::{checkbox, setting_switch, tick};

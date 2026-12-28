@@ -379,7 +379,7 @@ impl FiltersPanel {
                             .text_color(theme::palette().text_soft)
                             .child(t("openSourceOnly")),
                     )
-                    .child(controls::filter_switch(open_source))
+                    .child(controls::filter_switch("switch", open_source))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let categories = this.categories().to_vec();
                         this.change(window, cx, |filters| {
@@ -438,7 +438,7 @@ impl FiltersPanel {
                     .hover(|this| this.bg(theme::palette().option_hover))
                     .on_click(toggle)
             })
-            .child(controls::filter_checkbox(picked, disabled))
+            .child(controls::filter_checkbox("check", picked, disabled))
             .child(
                 div()
                     .flex_1()

@@ -8,7 +8,8 @@ use gpui_component::{Icon, button::Button, h_flex};
 
 use crate::{
     assets::MdIcon,
-    theme::{self, Tone},
+    motion,
+    theme::{self, Tone, mix},
     widgets,
 };
 
@@ -111,51 +112,49 @@ pub fn filter_label(label: impl Into<SharedString>) -> impl IntoElement {
 
 /// A filter checkbox: a `rounded-[7px]` square, filled blue with a check
 /// when picked.
-pub fn filter_checkbox(picked: bool, disabled: bool) -> impl IntoElement {
+pub fn filter_checkbox(id: impl Into<ElementId>, picked: bool, disabled: bool) -> impl IntoElement {
     let p = theme::palette();
-    let border = if disabled {
-        p.control
-    } else if picked {
-        p.primary
-    } else {
-        p.text_subtle
-    };
-    div()
+    let square = div()
         .flex_none()
         .size_5()
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(7. * theme::look().corners))
-        .border_1()
-        .border_color(border)
-        .when(picked && !disabled, |this| {
-            this.bg(p.primary)
-                .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_primary))
-        })
+        .border_1();
+    let picked = f32::from(picked && !disabled);
+    motion::gliding(square, id, picked, move |square, picked| {
+        let border = if disabled { p.control } else { p.text_subtle };
+        let square = square.border_color(mix(border, p.primary, picked));
+        if picked <= 0. {
+            return square;
+        }
+        square
+            .bg(p.primary.alpha(p.primary.a * picked.min(1.)))
+            .children(widgets::tick(picked, rems(0.75), p.on_primary))
+    })
 }
 
 /// An on/off switch: a white knob on slate-700, or on blue-600 when on.
-pub fn filter_switch(on: bool) -> impl IntoElement {
-    div()
+pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
+    let p = theme::palette();
+    let track = div()
         .flex_none()
         .w(rems(2.625))
         .h_6()
         .p_0p5()
-        .rounded(theme::radius_pill())
-        .bg(if on {
-            theme::palette().primary
-        } else {
-            theme::palette().control
-        })
-        .flex()
-        .when(on, |this| this.justify_end())
-        .child(
+        .rounded(theme::radius_pill());
+    motion::gliding(track, id, f32::from(on), move |track, on| {
+        // The knob stays in its track however far a theme bounces.
+        let on = on.clamp(0., 1.);
+        track.bg(mix(p.control, p.primary, on)).child(
             div()
                 .size_5()
                 .rounded(theme::radius_pill())
-                .bg(rgb(0xffffff)),
+                .bg(rgb(0xffffff))
+                .ml(rems(1.125 * on)),
         )
+    })
 }
 
 /// A round pager button for the first and last page.

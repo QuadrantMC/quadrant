@@ -1,59 +1,119 @@
 //! What is either on or off.
 
 use gpui::{
-    Div, ElementId, InteractiveElement as _, ParentElement as _, Stateful, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    Div, ElementId, InteractiveElement as _, ParentElement as _, Rems, Rgba, Stateful, Styled,
+    Transformation, div, prelude::FluentBuilder as _, px, rems, size,
 };
 use gpui_component::Icon;
 
-use crate::{assets::MdIcon, theme};
+use crate::{
+    assets::MdIcon,
+    motion,
+    theme::{self, mix},
+};
 
 /// An on/off switch: an `h-8 w-16` slate-700 track that turns emerald-800 when
-/// on, with a `size-8` slate-300 thumb.
+/// on, with a `size-8` slate-300 thumb that slides across.
 pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     let p = theme::palette();
-    let (track, hover) = if on {
-        (p.switch_on, p.switch_on_hover)
-    } else {
-        (p.control, p.control_hover)
-    };
     div()
         .id(id)
         .flex_shrink_0()
         .h_8()
         .w_16()
-        .rounded(theme::radius_pill())
-        .bg(track)
-        .hover(move |style| style.bg(hover))
         .cursor_pointer()
-        .child(
-            div()
-                .size_8()
-                .rounded(theme::radius_pill())
-                .bg(p.text_soft)
-                .when(on, |thumb| thumb.ml_8()),
-        )
+        .child(motion::lively("track", move |heat, _, _| {
+            let track = div().size_full().rounded(theme::radius_pill());
+            motion::gliding(track, "on", f32::from(on), move |track, on| {
+                // The thumb stays in its track however far a theme bounces.
+                let on = on.clamp(0., 1.);
+                let rest = mix(p.control, p.switch_on, on);
+                let hover = mix(p.control_hover, p.switch_on_hover, on);
+                track.bg(mix(rest, hover, heat.hover)).child(
+                    div()
+                        .size_8()
+                        .rounded(theme::radius_pill())
+                        .bg(p.text_soft)
+                        .debug_selector(|| "thumb".into())
+                        .ml(rems(2. * on)),
+                )
+            })
+        }))
 }
 
 /// A `w-5 h-5` checkbox, emerald-600 when checked.
 pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
+    let p = theme::palette();
+    let square = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3. * theme::look().corners));
+    let square = motion::gliding(square, "checked", f32::from(checked), |square, checked| {
+        square
+            // Light in every theme while it isn't checked.
+            .bg(mix(p.on_accent, p.positive, checked))
+            .when(checked < 1., |this| {
+                this.border_1()
+                    .border_color(mix(p.text_muted, p.positive, checked))
+            })
+            .children(tick(checked, rems(1.), p.on_positive))
+    });
     div()
         .id(id)
         .flex_shrink_0()
         .size_5()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(3. * theme::look().corners))
         .cursor_pointer()
-        .map(|this| {
-            let p = theme::palette();
-            if checked {
-                this.bg(p.positive)
-                    .child(Icon::new(MdIcon::Check).size_4().text_color(p.on_positive))
-            } else {
-                // Light in every theme.
-                this.bg(p.on_accent).border_1().border_color(p.text_muted)
-            }
-        })
+        .child(square)
+}
+
+/// The tick of a checkbox that is `checked` so far, growing as it fades in.
+pub fn tick(checked: f32, length: Rems, color: Rgba) -> Option<Icon> {
+    let grown = 0.6 + 0.4 * checked;
+    (checked > 0.).then(|| {
+        Icon::new(MdIcon::Check)
+            .size(length)
+            .text_color(color)
+            .opacity(checked.min(1.))
+            .transform(Transformation::scale(size(grown, grown)))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_app::{at_rest, change, frame, stage};
+    use gpui::IntoElement as _;
+
+    #[gpui::test]
+    fn a_switch_slides_and_a_check_grows_only_as_they_change(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = stage(cx, true, |on, _, _| {
+            // Away from the pointer, which is at the window's corner.
+            div()
+                .pl(px(100.))
+                .child(setting_switch("switch", *on))
+                .child(checkbox("check", *on))
+                .into_any_element()
+        });
+        let thumb = |cx: &mut gpui::VisualTestContext| {
+            f32::from(cx.debug_bounds("thumb").unwrap().origin.x) - 100.
+        };
+        assert_eq!(thumb(cx), 32., "on from the start");
+        let moment = std::time::Duration::from_millis(50);
+        assert!(!frame(cx, moment));
+        change(&view, cx, |on| *on = false);
+        assert!(frame(cx, moment));
+        assert!(thumb(cx) > 0. && thumb(cx) < 32., "{}", thumb(cx));
+        at_rest(cx);
+        assert_eq!(thumb(cx), 0.);
+        assert!(!frame(cx, moment));
+    }
+
+    #[test]
+    fn a_tick_is_there_as_soon_as_it_grows() {
+        let color = theme::palette().on_positive;
+        assert!(tick(0., rems(1.), color).is_none());
+        assert!(tick(0.1, rems(1.), color).is_some());
+    }
 }
