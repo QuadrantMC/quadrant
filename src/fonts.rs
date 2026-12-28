@@ -590,6 +590,20 @@ mod tests {
         assert_eq!(*inter, INTER);
     }
 
+    /// Linux reads the letters of this font from a table of letters without an
+    /// m, and says nothing of it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_set_the_system_silently_skips_gives_inter() {
+        let mut font = patched(b"cmap", Place::Table, 24, &[0, 4]);
+        let whole = bundled(TINY5).unwrap();
+        let cmap = font.iter().zip(&whole).position(|(new, old)| new != old);
+        // The first of the two tables now starts at the 4 just written.
+        font[cmap.unwrap() - 25 + 11] = 24;
+        let set = set(vec![("a.ttf".into(), font)]).unwrap();
+        crate::test_app::with_real_text().update(|cx| assert_eq!(*load(set, cx), INTER));
+    }
+
     /// Such as a theme's file fixed while the app runs.
     #[cfg(target_os = "linux")]
     #[test]
