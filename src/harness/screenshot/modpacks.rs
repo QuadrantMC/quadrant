@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use super::{Camera, Stage, WINDOW, samples::ALPHA_PACK};
-use crate::{backend::Backend, harness::stage::BETA_PACK, route::Route};
+use crate::{backend::Backend, harness::stage::BETA_PACK, local_packs::LocalPacks, route::Route};
 use gpui::{px, size};
 use quadrant_core::settings;
 
@@ -36,7 +36,23 @@ pub async fn list(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.close_dialogs().await?;
 
     stage.open_details(ALPHA_PACK)?;
-    camera.take(stage, "details.png").await
+    camera.take(stage, "details.png").await?;
+
+    stage.show(Route::CurrentModpack)?;
+    let cleared = stage.update(|_, cx| {
+        Backend::global(cx).run(cx, |host| async move { host.clear_applied_modpack().await })
+    })?;
+    cleared.await?;
+    stage.update(|_, cx| LocalPacks::changed(cx))?;
+    camera.take(stage, "current-modpack-none.png").await?;
+    let applied = stage.update(|_, cx| {
+        Backend::global(cx).run(cx, |host| async move {
+            host.frontend_apply_modpack(ALPHA_PACK.into())
+        })
+    })?;
+    applied.await?;
+    stage.update(|_, cx| LocalPacks::changed(cx))?;
+    stage.show(Route::Modpacks)
 }
 
 /// A pack's Details: its header scrolls away with the mods, and back leaves

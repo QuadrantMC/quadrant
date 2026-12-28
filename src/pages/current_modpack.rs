@@ -7,6 +7,8 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 
+use quadrant_core::modpacks::FREE_MODPACK;
+
 use crate::{
     assets::MdIcon,
     i18n::t,
@@ -66,7 +68,9 @@ impl CurrentModpackPage {
     /// Points the view at the applied modpack, which it then follows by
     /// itself. Another pack gets a view of its own.
     fn show_applied(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let applied = self.packs.read(cx).applied().cloned();
+        // The empty pack that stands in for none isn't the user's.
+        let applied = self.packs.read(cx).applied();
+        let applied = applied.filter(|pack| pack.name != FREE_MODPACK).cloned();
         if let Some(shown) = &self.view {
             let name = &shown.read(cx).modpack().name;
             if applied
@@ -149,8 +153,8 @@ impl Render for CurrentModpackPage {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
             Loadable::Failed(error) => waiting(error.clone().into_any_element()),
-            Loadable::Ready(packs) => {
-                let any = !packs.is_empty();
+            Loadable::Ready(_) => {
+                let any = self.packs.read(cx).listed().next().is_some();
                 return self.render_none_applied(any, cx);
             }
         };
@@ -253,9 +257,12 @@ mod tests {
             assert!(cx.debug_bounds("create").is_some());
             assert_eq!(cx.debug_bounds("choose-modpack").is_some(), choice);
         }
-        apply("Alpha", &mut cx);
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("none-applied").is_none());
+        for (applied, none) in [("Alpha", false), (FREE_MODPACK, true)] {
+            apply(applied, &mut cx);
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("none-applied").is_some(), none, "{applied}");
+        }
+        assert!(cx.debug_bounds("choose-modpack").is_none());
     }
 
     #[gpui::test]
