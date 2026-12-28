@@ -4,7 +4,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, list, prelude::FluentBuilder as _, px,
+    Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{button::Button, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::content::{ContentFile, ContentLocation, ContentLocationKind, ContentSection};
@@ -233,7 +233,7 @@ impl InstalledContentPage {
                     .id(Control::CopyAll(section.clone()).id("fold"))
                     .min_w_0()
                     .flex_1()
-                    .flex_basis(gpui::rems(12.))
+                    .flex_basis(rems(12.))
                     .items_center()
                     .gap_x_3()
                     .cursor_pointer()
@@ -255,7 +255,7 @@ impl InstalledContentPage {
                             .text_color(theme::palette().text_muted)
                             .child(files.len().to_string()),
                     )
-                    .child(widgets::fold_arrow(open).size_5()),
+                    .child(widgets::fold_arrow("arrow", open, rems(1.25))),
             )
             .when(!files.is_empty(), |this| {
                 this.children(self.copy_menu(Control::CopyAll(section.clone()), cx))
@@ -364,7 +364,7 @@ impl InstalledContentPage {
                     cx.notify();
                 }))
                 .child(header)
-                .child(widgets::fold_arrow(open).size_6())
+                .child(widgets::fold_arrow("arrow", open, rems(1.5)))
                 .into_any_element()
         } else {
             header.into_any_element()

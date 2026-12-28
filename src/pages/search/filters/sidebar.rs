@@ -331,9 +331,10 @@ impl FiltersPanel {
                                     .child(section.title()),
                             )
                             .child(
-                                widgets::fold_arrow(folded)
-                                    .size(rems(1.0625))
-                                    .text_color(theme::palette().text_muted),
+                                div()
+                                    .flex_none()
+                                    .text_color(theme::palette().text_muted)
+                                    .child(widgets::fold_arrow("arrow", folded, rems(1.0625))),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 match this.folded.iter().position(|h| h == &header) {

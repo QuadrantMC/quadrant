@@ -95,7 +95,7 @@ impl SyncPanels {
                     .font_weight(FontWeight::BOLD)
                     .child(t("cloudMembers")),
             )
-            .child(widgets::fold_arrow(open).size_6());
+            .child(widgets::fold_arrow("arrow", open, rems(1.5)));
         let body = open.then(|| {
             let members: Vec<_> = pack
                 .record

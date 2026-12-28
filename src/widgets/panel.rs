@@ -1,13 +1,13 @@
 //! The boxes that content and warnings stand in.
 
 use gpui::{
-    Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, rems,
+    Div, ElementId, FontWeight, IntoElement, ParentElement as _, Rems, SharedString, Styled as _,
+    div, rems,
 };
 
 use gpui_component::Icon;
 
-use crate::{assets::MdIcon, theme};
+use crate::{assets::MdIcon, motion, theme};
 
 /// A `rounded-[28px]` slate-800 panel, as the filters, results and install
 /// panels are drawn.
@@ -17,11 +17,15 @@ pub fn panel() -> Div {
         .bg(theme::palette().surface)
 }
 
-/// The arrow beside a heading that folds, pointing up when `turned`.
-pub fn fold_arrow(turned: bool) -> Icon {
-    Icon::new(MdIcon::ExpandMore).when(turned, |icon| {
-        icon.rotate(gpui::radians(std::f32::consts::PI))
-    })
+/// The arrow beside a heading that folds, in the color of the text around it.
+/// It turns to point up when `turned`.
+pub fn fold_arrow(id: impl Into<ElementId>, turned: bool, size: Rems) -> impl IntoElement {
+    motion::gliding(
+        Icon::new(MdIcon::ExpandMore).size(size),
+        id,
+        f32::from(turned),
+        |icon, turned| icon.rotate(gpui::radians(turned * std::f32::consts::PI)),
+    )
 }
 
 /// An amber note, as for "already installed" and the source lock.
