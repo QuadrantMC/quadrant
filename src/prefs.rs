@@ -357,6 +357,24 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn picking_a_theme_changes_the_fonts_everywhere(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, mut cx) = open(temp.path(), cx);
+        let mut families = |theme: &str| {
+            cx.update(|_, cx| {
+                Prefs::set_color_theme(ThemeId::new(theme.to_string()), cx);
+                let widgets = gpui_component::Theme::global(cx).font_family.clone();
+                assert_eq!(widgets, theme::text_family());
+                theme::look().fonts
+            })
+        };
+        let launcher = families("launcher");
+        assert_ne!(launcher, theme::Fonts::QUADRANT);
+        assert_eq!(families("quadrant"), theme::Fonts::QUADRANT);
+        assert_eq!(families("launcher"), launcher);
+    }
+
     #[gpui::test(iterations = 20)]
     fn the_newest_of_overlapping_reloads_shows(cx: &mut TestAppContext) {
         let temp = tempfile::tempdir().unwrap();

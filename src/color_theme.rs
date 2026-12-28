@@ -70,7 +70,7 @@ pub struct BrokenTheme {
     pub error: SharedString,
 }
 
-const BUILT_IN_FILES: [(&str, &str); 9] = [
+const BUILT_IN_FILES: [(&str, &str); 10] = [
     ("quadrant", include_str!("../assets/themes/quadrant.json")),
     ("dracula", include_str!("../assets/themes/dracula.json")),
     (
@@ -89,6 +89,7 @@ const BUILT_IN_FILES: [(&str, &str); 9] = [
         include_str!("../assets/themes/gruvbox-dark.json"),
     ),
     ("ayu-dark", include_str!("../assets/themes/ayu-dark.json")),
+    ("launcher", include_str!("../assets/themes/launcher.json")),
 ];
 
 /// The built-ins in the picker's order, Quadrant first. Each lists every
@@ -520,6 +521,7 @@ pub fn prepare_folder(folder: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{self, Locale, tests::in_locale};
 
     fn keys(json: &str) -> Vec<String> {
         let file: Value = serde_json::from_str(json).unwrap();
@@ -552,7 +554,8 @@ mod tests {
                 "vaporwave",
                 "light",
                 "gruvbox-dark",
-                "ayu-dark"
+                "ayu-dark",
+                "launcher"
             ]
         );
         assert_eq!(built_in()[6].mode, ThemeMode::Light);
@@ -875,6 +878,26 @@ mod tests {
             ),
         ] {
             assert_eq!(of(bad, Look::QUADRANT).unwrap_err(), error);
+        }
+    }
+
+    #[test]
+    fn the_launcher_fonts_have_every_letter_of_the_app() {
+        let fonts = built_in_look("launcher").unwrap().fonts;
+        assert_ne!(fonts.text, fonts.heading);
+        assert!(fonts.uppercase);
+        for (locale, strings) in [
+            (Locale::English, include_str!("../locales/en.json")),
+            (Locale::Ukrainian, include_str!("../locales/uk.json")),
+            (Locale::Turkish, include_str!("../locales/tr.json")),
+        ] {
+            let strings: Map<String, Value> = serde_json::from_str(strings).unwrap();
+            for text in strings.values().filter_map(Value::as_str) {
+                let capitals = in_locale(locale, || i18n::uppercase(text));
+                assert!(fonts.text.covers(text), "text: {text}");
+                assert!(fonts.text.covers(&capitals), "text: {capitals}");
+                assert!(fonts.heading.covers(&capitals), "heading: {capitals}");
+            }
         }
     }
 

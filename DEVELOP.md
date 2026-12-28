@@ -62,7 +62,7 @@ Screenshot mode takes its pictures scene by scene, and `QUADRANT_NATIVE_SCREENSH
 
 ## Color themes
 
-Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark and Ayu Dark. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
+Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark, Ayu Dark and Launcher, which looks like the official Minecraft launcher. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
 
 Your own themes are JSON files in the data folder's `themes` folder. "Open themes folder" makes it, puts an `example.json` with every color in it while it has no theme, and opens it. A file looks like this; `mode` (`dark` or `light`) and `extends` (a built-in's id, Quadrant unless it says) are optional, and any color it leaves out comes from the theme it extends:
 
