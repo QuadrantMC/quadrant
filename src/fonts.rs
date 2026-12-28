@@ -74,16 +74,20 @@ pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
     if let Some(set) = made.iter().find(|set| set.family == family) {
         return Ok(set);
     }
-    let faces = files
+    let files = files
         .iter()
         .enumerate()
         .map(|(index, (name, bytes))| {
-            let renamed = renamed(bytes, &family, index).map(Vec::leak);
-            renamed
-                .and_then(|bytes| Face::parse(bytes, 0).ok())
+            renamed(bytes, &family, index)
+                .filter(|bytes| Face::parse(bytes, 0).is_ok())
                 .ok_or_else(|| format!("{name} {DAMAGED}"))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    // Only a set that is kept is leaked, or each rescan would leak a broken one.
+    let faces = files
+        .into_iter()
+        .filter_map(|bytes| Face::parse(bytes.leak(), 0).ok())
+        .collect();
     let set = Box::leak(Box::new(FontSet {
         family: family.into(),
         faces,
@@ -103,12 +107,13 @@ fn check(file: &[u8]) -> Result<(), &'static str> {
         return Err(DAMAGED);
     }
     let face = Face::parse(file, 0).map_err(|_| DAMAGED)?;
-    let whole = face
-        .raw_face()
-        .table_records
+    let tables = face.raw_face().table_records;
+    let whole = tables
         .into_iter()
         .all(|table| u64::from(table.offset) + u64::from(table.length) <= file.len() as u64);
-    if !whole {
+    // The systems look a table up by halves, so one out of order is lost.
+    let sorted = tables.into_iter().is_sorted_by(|a, b| a.tag < b.tag);
+    if !whole || !sorted {
         return Err(DAMAGED);
     }
     if face.is_variable() {
@@ -245,21 +250,27 @@ struct Loaded(HashMap<&'static str, bool>);
 impl Global for Loaded {}
 
 impl Loaded {
-    /// `set`, once `add` took each of its files, or else Inter. A set is
-    /// tried once.
+    /// `set`, once `add` took each of its files and `found` says that the
+    /// system has it, or else Inter. A set is tried once.
     fn take(
         &mut self,
         set: &'static FontSet,
         mut add: impl FnMut(&'static [u8]) -> gpui::Result<()>,
+        found: impl FnOnce() -> bool,
     ) -> &'static FontSet {
+        if set.faces.is_empty() {
+            return set;
+        }
         let taken = *self.0.entry(set.family()).or_insert_with(|| {
             // One at a time: Windows keeps the files that came before a bad
             // one in the same call from showing.
-            let added = set
-                .faces
+            set.faces
                 .iter()
-                .try_for_each(|face| add(face.raw_face().data));
-            added
+                .try_for_each(|face| add(face.raw_face().data))
+                .and_then(|()| {
+                    anyhow::ensure!(found(), "it can't be found by its name");
+                    Ok(())
+                })
                 .inspect_err(|error| log::warn!("The system refused a theme's font: {error:#}"))
                 .is_ok()
         });
@@ -270,8 +281,17 @@ impl Loaded {
 /// Makes `set` ready to draw with, or answers Inter when the system refuses it.
 pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
     let text = cx.text_system().clone();
-    cx.default_global::<Loaded>()
-        .take(set, |font| text.add_fonts(vec![Cow::Borrowed(font)]))
+    cx.default_global::<Loaded>().take(
+        set,
+        |font| text.add_fonts(vec![Cow::Borrowed(font)]),
+        // Linux says nothing when it can't read a file, and gpui would draw in
+        // whichever font it finds.
+        || {
+            let id = text.resolve_font(&gpui::font(set.family()));
+            let found = text.get_font_for_id(id);
+            found.is_some_and(|font| font.family == set.family())
+        },
+    )
 }
 
 pub fn load_inter(cx: &App) {
@@ -350,10 +370,14 @@ mod tests {
         let with_start = |start: &[u8]| [start, &font[start.len()..]].concat();
         // A collection that says it holds four billion fonts, among others.
         let collection = with_start(b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff");
+        let mut unsorted = font.clone();
+        let (first, second) = unsorted[12..].split_at_mut(16);
+        first.swap_with_slice(&mut second[..16]);
         for wrong in [
             Vec::new(),
             b"not a font".to_vec(),
             collection,
+            unsorted,
             with_start(b"wOFF"),
             with_start(b"wOF2"),
             with_start(&[0, 1, 0, 0, 0xff, 0xff]),
@@ -543,22 +567,27 @@ mod tests {
     fn a_set_the_system_refuses_gives_inter() {
         let file = |name: &str| (name.to_string(), bundled(name).unwrap());
         let set = set(vec![file("QuadrantNotoSans-Medium.ttf"), file(TINY5)]).unwrap();
-        for (accepts, family, tried) in [(2, set.family(), 2), (1, "Inter", 2), (0, "Inter", 1)] {
+        for (accepts, found, family, tried) in [
+            (2, true, set.family(), 2),
+            (2, false, "Inter", 2),
+            (1, true, "Inter", 2),
+            (0, true, "Inter", 1),
+        ] {
             let mut loaded = Loaded::default();
             let mut count = 0;
             for _ in 0..2 {
-                let shown = loaded.take(set, |_| {
+                let add = |_: &'static [u8]| {
                     count += 1;
-                    if count > accepts {
-                        return Err(std::io::Error::other("refused").into());
-                    }
+                    anyhow::ensure!(count <= accepts, "refused");
                     Ok(())
-                });
+                };
+                let shown = loaded.take(set, add, || found);
                 assert_eq!(shown.family(), family);
             }
             assert_eq!(count, tried, "asked once more, it doesn't try again");
         }
-        assert_eq!(*Loaded::default().take(&INTER, |_| unreachable!()), INTER);
+        let inter = Loaded::default().take(&INTER, |_| unreachable!(), || unreachable!());
+        assert_eq!(*inter, INTER);
     }
 
     /// Such as a theme's file fixed while the app runs.
