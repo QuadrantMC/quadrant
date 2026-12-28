@@ -58,6 +58,9 @@ pub struct CloudList {
 struct Synced {
     account: AccountInfo,
     packs: Vec<CloudPack>,
+    /// Whether a listing has found `packs`. Before one has, a pack that isn't
+    /// among them may still be in Quadrant Sync.
+    listed: bool,
     /// Why the last listing failed. The packs an earlier one found stay.
     failed: Option<SharedString>,
     listing: Reload,
@@ -99,6 +102,12 @@ impl CloudList {
         self.synced.as_ref().map_or(&[], |synced| &synced.packs)
     }
 
+    /// Whether a pack that isn't among [`Self::packs`] isn't in the account's
+    /// Quadrant Sync.
+    pub fn knows_every_pack(&self) -> bool {
+        self.synced.as_ref().is_some_and(|synced| synced.listed)
+    }
+
     /// Why packs may be missing or out of date.
     pub fn failed(&self) -> Option<&SharedString> {
         self.synced.as_ref()?.failed.as_ref()
@@ -129,6 +138,7 @@ impl CloudList {
             None => Synced {
                 account,
                 packs: Vec::new(),
+                listed: false,
                 failed: None,
                 listing: Reload::default(),
             },
@@ -166,7 +176,10 @@ impl CloudList {
         };
         synced.failed = None;
         match found {
-            Ok(records) => synced.packs = records.into_iter().map(CloudPack::from).collect(),
+            Ok(records) => {
+                synced.packs = records.into_iter().map(CloudPack::from).collect();
+                synced.listed = true;
+            }
             Err(error) => {
                 let error = describe(error);
                 synced.failed = Some(t_with("syncRefreshFailed", &[("error", &error)]));
