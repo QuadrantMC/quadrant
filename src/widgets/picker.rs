@@ -131,11 +131,9 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
 
     pub fn field(&self) -> Div {
         div().w_full().max_w(rems(20.)).child(
-            Select::new(&self.state)
-                .appearance(false)
+            theme::field(Select::new(&self.state).appearance(false))
                 .h_10()
-                .rounded(theme::radius_pill())
-                .bg(theme::palette().control),
+                .rounded(theme::radius_pill()),
         )
     }
 }

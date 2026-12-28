@@ -473,12 +473,16 @@ fn card_button(
 
 /// The round "open in the web" button on a mod card.
 fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button {
+    let p = theme::palette();
     widgets::filled(id, Tone::Neutral, cx)
         .size(px(38.))
         // A fixed `w-[38px]`; the button's own rem padding would squeeze
         // the icon out of it at a larger UI scale.
         .p_0()
-        .text_color(theme::palette().text_soft)
+        // A shade of `text`, so it suits this fill only where `text` does.
+        .when(p.on_neutral == p.text, |button| {
+            button.text_color(p.text_soft)
+        })
         .child(Icon::new(icon).size_4())
 }
 

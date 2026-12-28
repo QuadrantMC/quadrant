@@ -72,13 +72,21 @@ Your own themes are JSON files in the data folder's `themes` folder. "Open theme
 
 Colors are `#rrggbb` or `#rrggbbaa`, under the names `example.json` lists. The folder is read again whenever Settings loads; a file that doesn't load is named under the picker with what is wrong with it. The built-ins are the same format, in `assets/themes`.
 
-Some colors follow another one when a file sets only that other one, so a theme can start small: `card` takes `page`, `neutral` takes `surface`, `action` (Share and Update) takes `primary`, `divider` and `titleFill` take `control`, and the labels (`onPrimary`, `onPositive` and the rest) take `onAccent`. `FOLLOWS` in `src/theme.rs` lists them all. Three are see-through in Quadrant and add something where a theme gives them a color: `cardBorder` draws a line around cards, `chrome` is laid over the background of the rail and the title bar, and `disabled` fills buttons that can't be pressed.
+Some colors follow another one when a file sets only that other one, so a theme can start small: `card` takes `page`, `neutral` takes `surface`, `action` (Share and Update) takes `primary`, `divider` and `titleFill` take `control`, `titleBar` takes `chrome`, the labels (`onPrimary`, `onPositive` and the rest) take `onAccent`, and `onNeutral`, the label on the grey buttons, takes `text`. `FOLLOWS` in `src/theme.rs` lists them all. Some are see-through in Quadrant and add something where a theme gives them a color: `cardBorder` draws a line around cards, `chrome` is laid over the background of the rail and the title bar (`titleBar` sets the title bar apart), `disabled` fills buttons that can't be pressed, `railMarker` draws a bar at the left edge of the open page's button in the rail, `titleLine` a short line under the page's title, and `fieldBorder` a line inside text fields and pickers.
 
-A theme has shapes too, taken from the theme it extends when left out. `corners` is how round everything is, from 0 (square) to 1 (Quadrant's), and `dividerWidth` is the width in pixels, 0 to 8, of the line beside the rail and under the title bar. `backgroundGradient` runs the window's background from `page` to a second color; `angle` is in degrees, 180 (top to bottom) unless it says:
+A theme has shapes too, taken from the theme it extends when left out. `corners` is how round everything is, from 0 (square) to 1 (Quadrant's), and `dividerWidth` is the width in pixels, 0 to 8, of the line beside the rail and under the title bar. `bevel`, 0 (Quadrant's) to 4 pixels, gives cards and the rail's buttons a light edge at the top left and a dark one at the bottom right; the open page's button has them the other way round, as if pressed in. `backgroundGradient` runs the window's background from `page` to a second color; `angle` is in degrees, 180 (top to bottom) unless it says:
 
 ```json
 { "name": "Dusk", "corners": 0.4, "dividerWidth": 1, "backgroundGradient": { "to": "#4a1259", "angle": 165 }, "colors": { "page": "#1a0b36", "cardBorder": "#ffffff14" } }
 ```
+
+`animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
+
+```json
+{ "name": "Calm", "animations": { "hover": 120, "glide": 240, "enter": 350, "leave": 200, "bounce": 0.5, "travel": 24 } }
+```
+
+`hover` is how long a button or a card takes to answer the pointer, `glide` how long something takes to its new place, as a switch does, `enter` how long a page takes to come in, and `leave` how long something takes to go. Smaller things take a share of a page's time. `bounce` is how far things pass their place before they rest, from 0 (not at all) to 1, and `travel` how many pixels a page moves as it comes in, 0 to 64; at 0 it only fades.
 
 A theme can also let the desktop show through the window. `backgroundOpacity` is a number from 0 (invisible) to 1 (opaque, the default), and `backgroundBlur` is what the system makes of what shows through: `none` (the default), `mica`, `micaAlt` or `acrylic`. An opaque background hides the blur, so set both:
 

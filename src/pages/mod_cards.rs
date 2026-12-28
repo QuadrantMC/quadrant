@@ -355,7 +355,7 @@ impl ModCards {
             .pl_3p5()
             .pr_3()
             .rounded(theme::radius_pill())
-            .bg(theme::palette().control)
+            .map(theme::field)
             .text_sm()
             .font_weight(FontWeight::BOLD);
         let counts = counts.filter(|_| !query.words.is_empty());

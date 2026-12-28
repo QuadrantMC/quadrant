@@ -17,18 +17,22 @@ use crate::{
 };
 
 /// A fully rounded button in `colors`.
-pub fn colored(id: impl Into<ElementId>, (fill, hover, label): Colors, cx: &App) -> Button {
+pub fn colored(id: impl Into<ElementId>, colors: Colors, cx: &App) -> Button {
+    let hover_label = colors.hover_label;
     let variant = ButtonCustomVariant::new(cx)
-        .color(fill.into())
-        .hover(hover.into())
-        .active(hover.into())
-        .foreground(label.into());
+        .color(colors.fill.into())
+        .hover(colors.hover.into())
+        .active(colors.hover.into())
+        .foreground(colors.label.into())
+        .hover_foreground(hover_label.into());
     Button::new(id)
         .custom(variant)
         .rounded(ButtonRounded::Size(theme::radius_pill()))
+        // A custom variant has no label color of its own for a press.
+        .active(move |style| style.text_color(hover_label))
         // A custom variant paints its resting color at 20% strength; the
         // explicit background restores the solid fill, and hover still wins.
-        .bg(fill)
+        .bg(colors.fill)
 }
 
 /// For [`FluentBuilder::map`]: disables a button while `disabled`, in the
@@ -51,7 +55,7 @@ pub fn filled(id: impl Into<ElementId>, tone: Tone, cx: &App) -> Button {
 
 /// [`filled_light`] as a disabled `Button` draws it: no hover, no press.
 pub fn resting_light(id: impl Into<ElementId>, tone: Tone) -> Stateful<Div> {
-    let (fill, _, label) = tone.colors();
+    let colors = tone.colors();
     div()
         .id(id)
         .role(gpui::accesskit::Role::Button)
@@ -63,8 +67,8 @@ pub fn resting_light(id: impl Into<ElementId>, tone: Tone) -> Stateful<Div> {
         .whitespace_nowrap()
         .line_height(gpui::relative(1.25))
         .rounded(theme::radius_pill())
-        .bg(fill)
-        .text_color(label)
+        .bg(colors.fill)
+        .text_color(colors.label)
 }
 
 /// [`filled`]'s pill as a plain element: laid out, colored and pressed as
@@ -72,10 +76,12 @@ pub fn resting_light(id: impl Into<ElementId>, tone: Tone) -> Stateful<Div> {
 /// do without: a focus handle, made again each time the card is shown, and
 /// the variant's colors worked out on every frame.
 pub fn filled_light(id: impl Into<ElementId>, tone: Tone) -> Stateful<Div> {
-    let (_, hover, label) = tone.colors();
+    let Colors {
+        hover, hover_label, ..
+    } = tone.colors();
     resting_light(id, tone)
-        .hover(move |this| this.bg(hover).text_color(label))
-        .active(move |this| this.bg(hover).text_color(label))
+        .hover(move |this| this.bg(hover).text_color(hover_label))
+        .active(move |this| this.bg(hover).text_color(hover_label))
         .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
             // As a `Button`: a press neither moves focus nor selects text.
             window.prevent_default();
@@ -208,7 +214,12 @@ pub fn block_button(
     label: impl Into<SharedString>,
     icon: Option<MdIcon>,
 ) -> Stateful<Div> {
-    let (fill, hover, label_color) = tone.colors();
+    let Colors {
+        fill,
+        hover,
+        label: label_color,
+        hover_label,
+    } = tone.colors();
     h_flex()
         .id(id)
         .w_full()
@@ -216,7 +227,7 @@ pub fn block_button(
         .gap_2()
         .rounded(theme::radius_card())
         .bg(fill)
-        .hover(move |style| style.bg(hover))
+        .hover(move |style| style.bg(hover).text_color(hover_label))
         .text_color(label_color)
         .cursor_pointer()
         .font_weight(FontWeight::EXTRA_BOLD)

@@ -164,10 +164,9 @@ impl ModInstallView {
 }
 
 fn picker<E: Styled + IntoElement>(select: E) -> AnyElement {
-    select
+    theme::field(select)
         .h_10()
         .rounded(theme::radius_pill())
-        .bg(theme::palette().control)
         .text_sm()
         .font_weight(FontWeight::BOLD)
         .into_any_element()

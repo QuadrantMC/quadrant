@@ -5,20 +5,22 @@
 //! `extends` (Quadrant unless it says) and any of the palette's colors under
 //! their camelCase names, as `#rrggbb` or `#rrggbbaa`; the rest come from the
 //! theme it extends, or follow a color the file does set ([`theme::FOLLOWS`]).
-//! `corners`, `dividerWidth` and `backgroundGradient` come from there too.
+//! `corners`, `dividerWidth`, `bevel`, `backgroundGradient` and each of the
+//! `animations` ([`theme::Motion`]) come from there too.
 //! `backgroundOpacity` (0 to 1) and `backgroundBlur` say how the desktop shows
 //! through the window, which is opaque without them.
 
 use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
+    time::Duration,
 };
 
-use gpui::{App, Global, Rgba, SharedString};
+use gpui::{App, Global, Rgba, SharedString, px};
 use gpui_component::ThemeMode;
 use serde_json::{Map, Value};
 
-use crate::theme::{self, Background, Blur, Gradient, Look, Palette};
+use crate::theme::{self, Background, Blur, Gradient, Look, Motion, Palette};
 
 /// A theme's id as `colorTheme` keeps it: a built-in's slug, or
 /// `custom:<file stem>` for a user's file. Settings sync can bring one this
@@ -143,6 +145,11 @@ pub fn parse(
     let corners = number(&mut file, "corners", 1.)?.unwrap_or(base.corners);
     let divider_width =
         number(&mut file, "dividerWidth", MAX_DIVIDER_WIDTH)?.unwrap_or(base.divider_width);
+    let bevel = number(&mut file, "bevel", MAX_BEVEL)?.unwrap_or(base.bevel);
+    let motion = match file.remove("animations") {
+        None => base.motion,
+        Some(value) => parse_motion(value, base.motion)?,
+    };
     let blur = match file.remove("backgroundBlur") {
         None => Blur::None,
         Some(value) => Blur::ALL
@@ -208,12 +215,20 @@ pub fn parse(
             },
             corners,
             divider_width,
+            bevel,
+            motion,
         },
     })
 }
 
 /// The widest `dividerWidth`, in pixels.
 const MAX_DIVIDER_WIDTH: f32 = 8.;
+/// The widest `bevel`, in pixels.
+const MAX_BEVEL: f32 = 4.;
+/// The longest time of `animations`, in milliseconds, and the longest way, in
+/// pixels.
+const MAX_TIME: f32 = 1000.;
+const MAX_TRAVEL: f32 = 64.;
 
 fn set(palette: &mut Palette, field: &str, color: Rgba) {
     if let Some(slot) = palette.field_mut(field) {
@@ -231,6 +246,29 @@ fn number(file: &mut Map<String, Value>, key: &str, max: f32) -> Result<Option<f
         _ => Err(format!(
             "\"{key}\" must be a number from 0 to {max}, got {value}"
         )),
+    }
+}
+
+/// Reads `animations`; what it leaves out stays as in `base`.
+fn parse_motion(value: Value, base: Motion) -> Result<Motion, String> {
+    let Value::Object(mut keys) = value else {
+        return Err("\"animations\" must be an object".into());
+    };
+    let mut time = |key: &str, base: Duration| -> Result<Duration, String> {
+        let given = number(&mut keys, key, MAX_TIME)?;
+        Ok(given.map_or(base, |ms| Duration::from_millis(ms.round() as u64)))
+    };
+    let motion = Motion {
+        hover: time("hover", base.hover)?,
+        glide: time("glide", base.glide)?,
+        enter: time("enter", base.enter)?,
+        leave: time("leave", base.leave)?,
+        bounce: number(&mut keys, "bounce", 1.)?.unwrap_or(base.bounce),
+        travel: number(&mut keys, "travel", MAX_TRAVEL)?.map_or(base.travel, px),
+    };
+    match keys.keys().next() {
+        Some(key) => Err(format!("\"animations\": unknown key \"{key}\"")),
+        None => Ok(motion),
     }
 }
 
@@ -308,6 +346,8 @@ pub fn example_json(name: &str) -> String {
         background,
         corners,
         divider_width,
+        bevel,
+        motion,
     } = Look::QUADRANT;
     let colors: Map<String, Value> = Palette::FIELDS
         .iter()
@@ -320,6 +360,15 @@ pub fn example_json(name: &str) -> String {
         "backgroundBlur": background.blur.as_str(),
         "corners": corners,
         "dividerWidth": divider_width,
+        "bevel": bevel,
+        "animations": {
+            "hover": motion.hover.as_millis() as u64,
+            "glide": motion.glide.as_millis() as u64,
+            "enter": motion.enter.as_millis() as u64,
+            "leave": motion.leave.as_millis() as u64,
+            "bounce": motion.bounce,
+            "travel": f32::from(motion.travel),
+        },
         "colors": colors,
     });
     serde_json::to_string_pretty(&file).unwrap_or_default() + "\n"
@@ -551,6 +600,13 @@ mod tests {
         );
         assert_eq!(refilled.on_positive, base.on_accent);
 
+        let bar = custom(
+            r##"{ "name": "A", "extends": "nord", "colors": { "chrome": "#010101", "neutral": "#020202" } }"##,
+        )
+        .palette;
+        assert_eq!(bar.title_bar, gpui::rgb(0x010101));
+        assert_eq!(bar.on_neutral, base.text);
+
         let told = custom(
             r##"{ "name": "A", "extends": "nord", "colors": { "page": "#010101", "card": "#020202" } }"##,
         )
@@ -593,6 +649,67 @@ mod tests {
         ] {
             let error = error(&format!(r##""backgroundGradient": {gradient}"##));
             assert!(error.contains("backgroundGradient"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_theme_says_how_it_moves() {
+        let keys = |keys: &str| {
+            let json = format!(r##"{{ "name": "A", {keys} }}"##);
+            parse(ThemeId::custom("mine"), &json, built_in_look).map(|theme| theme.look)
+        };
+        let look = keys(
+            r##""bevel": 1.5, "animations": { "hover": 0, "leave": 80, "bounce": 1, "travel": 8 }"##,
+        )
+        .unwrap();
+        assert_eq!(look.bevel, 1.5);
+        let told = Motion {
+            hover: Duration::ZERO,
+            leave: Duration::from_millis(80),
+            bounce: 1.,
+            travel: px(8.),
+            ..Motion::QUADRANT
+        };
+        assert_eq!(look.motion, told);
+
+        let of_that = |json: &str| parse(ThemeId::custom("child"), json, |_| Some(look));
+        let child = of_that(
+            r##"{ "name": "B", "extends": "a", "animations": { "glide": 300, "leave": 90 } }"##,
+        )
+        .unwrap()
+        .look;
+        assert_eq!(child.bevel, 1.5);
+        let inherited = Motion {
+            glide: Duration::from_millis(300),
+            leave: Duration::from_millis(90),
+            ..told
+        };
+        assert_eq!(child.motion, inherited);
+
+        for (bad, error) in [
+            (
+                r##""bevel": 5"##,
+                "\"bevel\" must be a number from 0 to 4, got 5",
+            ),
+            (
+                r##""animations": { "enter": 5000 }"##,
+                "\"enter\" must be a number from 0 to 1000, got 5000",
+            ),
+            (
+                r##""animations": { "bounce": "high" }"##,
+                "\"bounce\" must be a number from 0 to 1, got \"high\"",
+            ),
+            (
+                r##""animations": { "travel": -1 }"##,
+                "\"travel\" must be a number from 0 to 64, got -1",
+            ),
+            (
+                r##""animations": { "speed": 2 }"##,
+                "\"animations\": unknown key \"speed\"",
+            ),
+            (r##""animations": 120"##, "\"animations\" must be an object"),
+        ] {
+            assert_eq!(keys(bad).unwrap_err(), error);
         }
     }
 
@@ -639,8 +756,10 @@ mod tests {
             }
             for (what, label, fill) in [
                 ("badge", p.text_badge, p.control),
-                ("neutral", p.text, p.neutral),
-                ("neutral hover", p.text, p.neutral_hover),
+                ("neutral", p.on_neutral, p.neutral),
+                ("neutral hover", p.on_neutral, p.neutral_hover),
+                ("control", p.text, p.control),
+                ("control hover", p.text, p.control_hover),
                 (
                     "open page",
                     p.text,
@@ -652,7 +771,7 @@ mod tests {
                 ("hovered content", p.text, p.rail_installed_content),
                 ("hovered account", p.text, p.rail_account),
                 ("hovered settings", p.text, p.rail_settings),
-                ("title", p.text, on(on(p.page, p.chrome), p.title_fill)),
+                ("title", p.text, on(on(p.page, p.title_bar), p.title_fill)),
                 ("primary", p.on_primary, p.primary),
                 ("primary hover", p.on_primary, p.primary_hover),
                 ("action", p.on_action, p.action),
@@ -663,7 +782,6 @@ mod tests {
                 ("danger", p.on_danger, p.destructive_hover),
                 ("danger hover", p.on_danger, p.danger_hover),
                 ("alert hover", p.on_danger, p.alert_hover),
-                ("delete hover", p.text, p.destructive_hover),
                 ("search", p.on_search, p.search),
                 ("search hover", p.on_search, p.search_hover),
                 ("caution", p.on_accent, p.caution),

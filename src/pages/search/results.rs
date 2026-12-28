@@ -356,6 +356,7 @@ impl SearchResults {
                         .pl_3p5()
                         .pr_4()
                         .rounded(theme::radius_pill())
+                        .map(theme::field)
                         .bg(theme::palette().surface)
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM),
@@ -448,6 +449,7 @@ impl Render for SearchResults {
                             .h_9()
                             .px_2()
                             .rounded(theme::radius_pill())
+                            .map(theme::field)
                             .bg(theme::palette().surface)
                             .text_size(rems(13.5 / theme::FONT_SIZE))
                             .font_weight(FontWeight::BOLD),

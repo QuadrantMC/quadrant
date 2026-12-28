@@ -8,7 +8,7 @@ use gpui::{
     MouseButton, NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent,
     SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowControlArea,
     WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
-    size,
+    relative, size,
 };
 use gpui_component::{Icon, Root, button::Button, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
@@ -27,7 +27,7 @@ use crate::{
     route::{History, Route},
     sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
-    theme::{self, Tone},
+    theme::{self, Colors, Tone},
     tray,
     widgets::{self, Round},
 };
@@ -351,13 +351,19 @@ impl QuadrantApp {
                     )
                     .children(Route::ALL.map(|route| {
                         let label = route.label();
-                        rail_button(route, route == current, cx)
+                        let open = route == current;
+                        let button = rail_button(route, open, cx)
                             .accessibility_label(label.clone())
                             .tooltip(label)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 remember_page(route, cx);
                                 this.navigate(route, window, cx)
-                            }))
+                            }));
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(button)
+                            .children(rail_marker().filter(|_| open))
                     })),
             )
             .bg(theme::palette().chrome)
@@ -428,7 +434,7 @@ impl QuadrantApp {
             .gap_3()
             .px_4()
             .py_2()
-            .bg(theme::palette().chrome)
+            .bg(theme::palette().title_bar)
             .border_b(px(theme::look().divider_width))
             .border_color(theme::palette().divider)
             .window_control_area(WindowControlArea::Drag)
@@ -540,24 +546,56 @@ fn rail_button(route: Route, active: bool, cx: &App) -> Button {
     } else {
         p.rail_button
     };
-    widgets::colored(route.id(), (base, accent, p.text), cx)
+    widgets::colored(route.id(), Colors::new(base, accent, p.text), cx)
         .size_12()
+        .shadow(theme::edges(if active { 1. } else { 0. }))
         .child(Icon::new(route.icon()).size_6())
 }
 
-/// A pill showing the open page's title, top left of the title bar.
+/// The bar at the left of the open page's button, inside its edge, where the
+/// theme has one.
+fn rail_marker() -> Option<impl IntoElement> {
+    let fill = theme::palette().rail_marker;
+    (fill.a > 0.).then(|| {
+        div()
+            .absolute()
+            .left(px(theme::look().bevel))
+            .top(relative(0.5))
+            .mt(px(-10.))
+            .w(px(4.))
+            .h(px(20.))
+            .bg(fill)
+    })
+}
+
+/// A pill showing the open page's title, top left of the title bar, with a
+/// line under it where the theme has one.
 fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
+    let p = theme::palette();
     div()
         .id("page-title")
+        .relative()
         .min_w_0()
         .px_4()
         .py_1p5()
         .rounded(theme::radius_pill())
-        .bg(theme::palette().title_fill)
+        .bg(p.title_fill)
         .text_lg()
         .font_weight(FontWeight::EXTRA_BOLD)
         .truncate()
         .child(title.into())
+        .when(p.title_line.a > 0., |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(relative(0.5))
+                    .ml(px(-10.))
+                    .w(px(20.))
+                    .h(px(3.))
+                    .bg(p.title_line),
+            )
+        })
 }
 
 /// The self-updater's button, while it has something to show.

@@ -251,7 +251,7 @@ impl FiltersPanel {
             v_flex()
                 .mb_6()
                 .child(controls::filter_label(t("installedContentInstallTo")))
-                .child(picker(select).bg(theme::palette().control)),
+                .child(picker(select)),
         )
     }
 
@@ -259,7 +259,7 @@ impl FiltersPanel {
         v_flex()
             .mb_6()
             .child(controls::filter_label(t("minecraftVersion")))
-            .child(picker(Select::new(&self.version_picker)).bg(theme::palette().control))
+            .child(picker(Select::new(&self.version_picker)))
     }
 
     /// Only mods have a loader, so the section is absent for packs.
@@ -467,7 +467,7 @@ impl FiltersPanel {
 
 /// A sidebar select: an `h-11` pill.
 fn picker<E: gpui::Styled>(select: E) -> E {
-    select
+    theme::field(select)
         .h(rems(2.75))
         .px_2()
         .rounded(theme::radius_pill())

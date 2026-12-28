@@ -300,10 +300,7 @@ impl ModpacksPage {
 
 /// The look of a text field or select: an `h-10` slate-700 pill.
 fn pill<E: Styled>(control: E) -> E {
-    control
-        .h_10()
-        .rounded(theme::radius_pill())
-        .bg(theme::palette().control)
+    theme::field(control.h_10().rounded(theme::radius_pill()))
 }
 
 impl Render for ModpacksPage {

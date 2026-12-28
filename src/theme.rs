@@ -13,9 +13,10 @@ use std::{
         PoisonError, RwLock,
         atomic::{AtomicU32, Ordering},
     },
+    time::Duration,
 };
 
-use gpui::{App, BoxShadow, Rgba, Styled, point, px, rems};
+use gpui::{App, BoxShadow, Pixels, Rgba, Styled, point, px, rems};
 use gpui_component::{Theme, ThemeMode, ThemeToken};
 
 pub const FONT_FAMILY: &str = "Inter";
@@ -111,18 +112,26 @@ palette! {
     card_border: hexa(0x00000000),
     /// Over the window background, behind the rail and the title bar; none here.
     chrome: hexa(0x00000000),
+    /// The same behind the title bar alone, for a theme that sets it apart
+    /// from the rail.
+    title_bar: hexa(0x00000000),
     /// slate-700: the line between those and the page.
     divider: hex(0x334155),
     /// slate-700: behind the open page's name in the title bar.
     title_fill: hex(0x334155),
+    /// A short line under that name; none here.
+    title_line: hexa(0x00000000),
     /// slate-800: panels, dialogs and menus.
     surface: hex(0x1e293b),
     /// slate-800: neutral buttons.
     neutral: hex(0x1e293b),
     neutral_hover: hex(0x334155),
+    on_neutral: hex(0xf8fafc),
     /// slate-800, and slate-700 for the open page: the rail's buttons.
     rail_button: hex(0x1e293b),
     rail_button_active: hex(0x334155),
+    /// A bar at the left edge of the open page's button; none here.
+    rail_marker: hexa(0x00000000),
     /// A button that can't be pressed; transparent leaves it its own fill.
     disabled: hexa(0x00000000),
     /// slate-700: inputs, badges, title pill, round buttons, rules, and the
@@ -130,6 +139,8 @@ palette! {
     control: hex(0x334155),
     /// slate-600: hovered controls.
     control_hover: hex(0x475569),
+    /// A line inside text fields and pickers; none here.
+    field_border: hexa(0x00000000),
     /// slate-50
     text: hex(0xf8fafc),
     /// slate-400
@@ -245,10 +256,12 @@ palette! {
 /// follower stands after it.
 pub const FOLLOWS: &[(&str, &str, &str)] = &[
     ("card", "page", ""),
+    ("title_bar", "chrome", ""),
     ("divider", "control", ""),
     ("title_fill", "control", ""),
     ("neutral", "surface", ""),
     ("neutral_hover", "control", ""),
+    ("on_neutral", "text", "neutral"),
     ("rail_button", "neutral", ""),
     ("rail_button_active", "neutral_hover", ""),
     ("rail_settings", "text_muted", ""),
@@ -262,7 +275,8 @@ pub const FOLLOWS: &[(&str, &str, &str)] = &[
     ("on_search", "on_accent", "search"),
 ];
 
-/// All a theme decides: its colors, what is behind them and its shapes.
+/// All a theme decides: its colors, what is behind them, its shapes and how it
+/// moves.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
     pub palette: Palette,
@@ -271,6 +285,10 @@ pub struct Look {
     pub corners: f32,
     /// The line between the page and the rail and title bar.
     pub divider_width: f32,
+    /// How wide the light and dark edges are that raise a box off the page, in
+    /// pixels.
+    pub bevel: f32,
+    pub motion: Motion,
 }
 
 impl Look {
@@ -280,6 +298,37 @@ impl Look {
         background: Background::OPAQUE,
         corners: 1.,
         divider_width: 4.,
+        bevel: 0.,
+        motion: Motion::QUADRANT,
+    };
+}
+
+/// How a theme moves. A time of zero turns its kind of motion off.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Motion {
+    /// What a button or a card takes to answer the pointer.
+    pub hover: Duration,
+    /// What something takes to its new place.
+    pub glide: Duration,
+    /// What a page takes to come in; smaller things take a share of it.
+    pub enter: Duration,
+    /// What something takes to go.
+    pub leave: Duration,
+    /// How far things pass their place before they rest, from 0, not at all,
+    /// to 1.
+    pub bounce: f32,
+    /// How far a page moves as it comes in; smaller things move a share of it.
+    pub travel: Pixels,
+}
+
+impl Motion {
+    pub const QUADRANT: Self = Self {
+        hover: Duration::from_millis(120),
+        glide: Duration::from_millis(240),
+        enter: Duration::from_millis(350),
+        leave: Duration::from_millis(200),
+        bounce: 0.5,
+        travel: px(24.),
     };
 }
 
@@ -427,21 +476,69 @@ pub fn radius_pill() -> gpui::Pixels {
     }
 }
 
-/// Fills a card and draws the theme's line around it, inside its edge, so
-/// that a theme with one lays out as a theme without.
+/// `from` with `share` of the way to `to` gone.
+pub fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
+    if share <= 0. {
+        return from;
+    }
+    if share >= 1. {
+        return to;
+    }
+    let mix = |from: f32, to: f32| from + (to - from) * share;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
+
+/// A hard line inside a box's edge, all around it when it isn't moved by
+/// `offset`. It takes no room, so a theme with one lays out as a theme without.
+fn inner_line(color: Rgba, width: f32, offset: f32) -> BoxShadow {
+    BoxShadow {
+        color: color.into(),
+        offset: point(px(offset), px(offset)),
+        blur_radius: px(0.),
+        spread_radius: px(width),
+        inset: true,
+    }
+}
+
+/// The edges that raise a box by the theme's bevel, light at the top left and
+/// dark at the bottom right. As `sunk` goes to 1 they trade places. Empty
+/// without a bevel.
+pub fn edges(sunk: f32) -> Vec<BoxShadow> {
+    const LIGHT: Rgba = hexa(0xffffff29);
+    const DARK: Rgba = hexa(0x00000073);
+    let bevel = look().bevel;
+    if bevel == 0. {
+        return Vec::new();
+    }
+    vec![
+        inner_line(mix(LIGHT, DARK, sunk), 0., bevel),
+        inner_line(mix(DARK, LIGHT, sunk), 0., -bevel),
+    ]
+}
+
+/// Fills a card and draws the theme's edges and line inside it.
 pub fn card<E: Styled>(element: E) -> E {
     let p = palette();
-    let element = element.bg(p.card);
-    if p.card_border.a == 0. {
+    let mut lines = edges(0.);
+    if p.card_border.a > 0. {
+        lines.push(inner_line(p.card_border, 1., 0.));
+    }
+    element.bg(p.card).shadow(lines)
+}
+
+/// Fills a text field or a picker and draws the theme's line inside it.
+pub fn field<E: Styled>(element: E) -> E {
+    let p = palette();
+    let element = element.bg(p.control);
+    if p.field_border.a == 0. {
         return element;
     }
-    element.shadow(vec![BoxShadow {
-        color: p.card_border.into(),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: px(1.),
-        inset: true,
-    }])
+    element.shadow(vec![inner_line(p.field_border, 2., 0.)])
 }
 
 /// Inter's variable font. DirectWrite and Core Text apply its weight axis.
@@ -480,7 +577,7 @@ pub fn install(cx: &mut App) {
     apply_component_theme(cx);
 }
 
-/// gpui-component's fonts, shapes and colors after ours. `Theme::change`
+/// gpui-component's fonts, shapes, motion and colors after ours. `Theme::change`
 /// loads its own registered theme, so this follows each change of mode.
 fn apply_component_theme(cx: &mut App) {
     let p = palette();
@@ -490,6 +587,10 @@ fn apply_component_theme(cx: &mut App) {
         theme.radius = rem() * look().corners;
         theme.radius_lg = rem() * 2. * look().corners;
         theme.shadow = false;
+        // What its dialogs come and go by.
+        let motion = look().motion;
+        theme.motion.duration_normal = motion.enter.mul_f32(0.7);
+        theme.motion.distance_short = rems(motion.travel / px(FONT_SIZE) / 3.);
         let colors = &mut theme.colors;
         colors.foreground = p.text.into();
         colors.muted = p.surface.into();
@@ -543,25 +644,52 @@ pub enum Tone {
     Search,
 }
 
-/// A button's resting fill, its hovered fill and its label's color.
-pub type Colors = (Rgba, Rgba, Rgba);
+/// A button's fill and its label's color, at rest and hovered.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Colors {
+    pub fill: Rgba,
+    pub hover: Rgba,
+    pub label: Rgba,
+    pub hover_label: Rgba,
+}
+
+impl Colors {
+    /// With one label color for both fills.
+    pub fn new(fill: Rgba, hover: Rgba, label: Rgba) -> Self {
+        Self {
+            fill,
+            hover,
+            label,
+            hover_label: label,
+        }
+    }
+}
 
 impl Tone {
     pub fn colors(self) -> Colors {
         let p = palette();
         match self {
-            Self::Primary => (p.action, p.action_hover, p.on_action),
-            Self::Positive => (p.positive, p.positive_hover, p.on_positive),
-            Self::Done => (p.positive_done, p.positive_done, p.on_positive_done),
-            Self::Neutral => (p.neutral, p.neutral_hover, p.text),
-            Self::Inset => (p.neutral, p.control_hover, p.text),
-            Self::Destructive => (p.neutral, p.destructive_hover, p.text),
-            Self::Danger => (p.destructive_hover, p.danger_hover, p.on_danger),
-            Self::Control => (p.control, p.control_hover, p.text),
-            Self::Alert => (p.destructive_hover, p.alert_hover, p.on_danger),
-            Self::Scrim => (p.scrim, p.scrim_hover, p.on_accent),
-            Self::Kick => (p.control, p.destructive_hover, p.text),
-            Self::Search => (p.search, p.search_hover, p.on_search),
+            Self::Primary => Colors::new(p.action, p.action_hover, p.on_action),
+            Self::Positive => Colors::new(p.positive, p.positive_hover, p.on_positive),
+            Self::Done => Colors::new(p.positive_done, p.positive_done, p.on_positive_done),
+            Self::Neutral => Colors::new(p.neutral, p.neutral_hover, p.on_neutral),
+            Self::Inset => Colors {
+                hover_label: p.text,
+                ..Colors::new(p.neutral, p.control_hover, p.on_neutral)
+            },
+            Self::Destructive => Colors {
+                hover_label: p.on_danger,
+                ..Colors::new(p.neutral, p.destructive_hover, p.on_neutral)
+            },
+            Self::Danger => Colors::new(p.destructive_hover, p.danger_hover, p.on_danger),
+            Self::Control => Colors::new(p.control, p.control_hover, p.text),
+            Self::Alert => Colors::new(p.destructive_hover, p.alert_hover, p.on_danger),
+            Self::Scrim => Colors::new(p.scrim, p.scrim_hover, p.on_accent),
+            Self::Kick => Colors {
+                hover_label: p.on_danger,
+                ..Colors::new(p.control, p.destructive_hover, p.text)
+            },
+            Self::Search => Colors::new(p.search, p.search_hover, p.on_search),
         }
     }
 }
@@ -583,5 +711,18 @@ mod tests {
         for value in [0x0206174d, 0xffffff0d, 0x00000000, 0xf8717166] {
             assert_eq!(hexa(value), rgba(value));
         }
+    }
+
+    #[test]
+    fn a_mix_starts_and_ends_on_its_two_colors() {
+        let (from, to) = (hexa(0x20406080), hexa(0xf0c0a010));
+        for share in [-0.2, 0.] {
+            assert_eq!(mix(from, to, share), from);
+        }
+        for share in [1., 1.3] {
+            assert_eq!(mix(from, to, share), to);
+        }
+        let halfway = mix(hexa(0x00000000), hexa(0x204060fe), 0.5);
+        assert_eq!(halfway, hexa(0x1020307f));
     }
 }
