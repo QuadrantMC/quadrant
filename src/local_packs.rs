@@ -85,7 +85,7 @@ impl LocalPacks {
         })
     }
 
-    /// Every modpack, with the scratch one "Clear" applies, or why they can't
+    /// Every modpack, with the scratch one "Stop using" applies, or why they can't
     /// be read now. The other methods go by the last time they could.
     pub fn packs(&self) -> &Loadable<Vec<Arc<LocalModpack>>> {
         &self.packs

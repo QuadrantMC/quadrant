@@ -31,7 +31,7 @@ pub enum Op {
     Apply(String),
     Delete(String),
     Create(NewModpack),
-    /// Replaces the applied modpack with an empty one, for the "Clear" button.
+    /// Replaces the applied modpack with an empty one, for "Stop using".
     Clear,
     /// Renames a modpack or changes its version or loader.
     Update {
