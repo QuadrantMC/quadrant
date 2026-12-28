@@ -120,7 +120,7 @@ impl Cards {
         let card = v_flex()
             .p_5()
             .gap_1()
-            .rounded(theme::radius_card().to_pixels(theme::rem()) - OUTLINE)
+            .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
             .map(theme::card)
             .child(pack_ui::about(
                 &modpack.name,
