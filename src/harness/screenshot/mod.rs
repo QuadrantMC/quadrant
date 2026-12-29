@@ -83,6 +83,8 @@ enum Scene {
     Panels,
     /// Frames of the pages and of what comes in on them, slowed down.
     Pages,
+    /// Frames of the mod cards, an install page and the filters, slowed down.
+    Cards,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -111,6 +113,7 @@ impl Scene {
         Scene::Buttons,
         Scene::Panels,
         Scene::Pages,
+        Scene::Cards,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -137,6 +140,7 @@ impl Scene {
             Scene::Buttons => "buttons",
             Scene::Panels => "panels",
             Scene::Pages => "pages",
+            Scene::Cards => "cards",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -177,6 +181,7 @@ impl Scene {
             Scene::Buttons => motion::buttons(stage, camera).await,
             Scene::Panels => motion::panels(stage, camera).await,
             Scene::Pages => motion::pages(stage, camera).await,
+            Scene::Cards => motion::cards(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,

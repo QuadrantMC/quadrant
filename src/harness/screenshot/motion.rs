@@ -223,6 +223,63 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.update(|_, cx| base.apply(cx))
 }
 
+/// In the default theme and in one that doesn't bounce, slowed down: an install
+/// page growing out of its card, turned back midway, opened again before it is
+/// gone and closing; the filters folding away and turned back; the results
+/// coming in as Search is shown again, scrolled down; and those of another
+/// search, whose icons are still to load.
+pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let press = |stage: &Stage| stage.press(SECOND_RESULT, 2);
+    let back = |stage: &Stage| stage.search(|page, _, cx| page.back(cx)).map(drop);
+    let filters =
+        |open| move |stage: &Stage| stage.search(|page, _, cx| page.set_filters_open(open, cx));
+    for (theme, query) in [("quadrant", "sodium"), ("launcher", "lithium")] {
+        search_resource_packs(stage).await?;
+        slowed_down(stage, theme, &base)?;
+        let name = |what: &str| format!("cards/{theme}-{what}");
+        camera.take(stage, &name("search-rest.png")).await?;
+        camera
+            .timeline(stage, &name("grow"), press, &[600, 1500])
+            .await?;
+        camera
+            .timeline(stage, &name("turned"), back, &[400])
+            .await?;
+        camera
+            .timeline(stage, &name("again"), press, &[600, 1500, 2500, 9000])
+            .await?;
+        camera
+            .timeline(stage, &name("shrink"), back, &[300, 900, 1800, 6000])
+            .await?;
+
+        camera
+            .timeline(stage, &name("fold"), filters(false), &[600, 1200])
+            .await?;
+        camera
+            .timeline(stage, &name("unfold"), filters(true), &[600, 6000])
+            .await?;
+
+        stage.wheel(-450.)?;
+        camera.take(stage, &name("scrolled-rest.png")).await?;
+        stage.show(Route::Modpacks)?;
+        let shown = |stage: &Stage| stage.show(Route::Search);
+        camera
+            .timeline(stage, &name("shown"), shown, &[900, 1700, 2600, 12000])
+            .await?;
+        let search =
+            |stage: &Stage| stage.search(|page, window, cx| page.set_query(query, window, cx));
+        camera
+            .timeline(
+                stage,
+                &name("found"),
+                search,
+                &[1000, 1800, 2600, 3400, 15000],
+            )
+            .await?;
+    }
+    stage.update(|_, cx| base.apply(cx))
+}
+
 /// Frames from the page transitions: a page entering as it opens, part way
 /// in, and at rest; a pack's Details coming in over the list and back;
 /// and a mod's install page entering from Search and Search entering again
