@@ -44,7 +44,7 @@ pub(super) struct Job<'a> {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum AnyProfile {
-    Old(OldProfile),
+    Old(Box<OldProfile>),
     Current(Box<Profile>),
 }
 
@@ -88,7 +88,7 @@ pub(super) async fn install(job: &Job<'_>, address: String) -> Result<Made> {
             read_entry::<AnyProfile>(&mut open(&path)?, "install_profile.json")
         });
         match profile.await?? {
-            AnyProfile::Old(profile) => install_old(job, &installer, profile).await,
+            AnyProfile::Old(profile) => install_old(job, &installer, *profile).await,
             AnyProfile::Current(profile) => install_current(job, &installer, &profile).await,
         }
     }
