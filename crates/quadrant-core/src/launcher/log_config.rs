@@ -11,6 +11,7 @@ use super::{
     library::Library,
     version::{LogConfig, LogConfigFile},
 };
+use crate::models::{LogLevel, LogLine};
 
 /// The configuration for a version with an affected Log4j whose file names
 /// none, which are two snapshots of 1.8.
@@ -29,22 +30,6 @@ pub(super) fn fix_for(libraries: &[Library]) -> Option<LogConfig> {
             },
         },
     })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogLevel {
-    Error,
-    Warning,
-    Info,
-    Debug,
-}
-
-/// A line of the game's log as people read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogLine {
-    /// `None` for what something printed past the log.
-    pub level: Option<LogLevel>,
-    pub text: String,
 }
 
 /// Turns what the game prints into the lines of its log. With Mojang's
@@ -89,6 +74,20 @@ impl LogReader {
     }
 }
 
+/// A line that [`LogReader`] made earlier, read from where it was kept. Only the
+/// first line of a message says what level it has.
+pub fn kept(line: &str) -> LogLine {
+    let level = || {
+        let (thread, _) = line.strip_prefix('[')?.split_once("]: ")?;
+        let (_, level) = thread.split_once("] [")?.1.rsplit_once('/')?;
+        Some(LogLevel::parse(level))
+    };
+    LogLine {
+        level: level(),
+        text: line.to_string(),
+    }
+}
+
 fn printed(line: &str) -> LogLine {
     LogLine {
         level: None,
@@ -98,12 +97,7 @@ fn printed(line: &str) -> LogLine {
 
 fn read_event(event: &str) -> Option<Vec<LogLine>> {
     let (head, body) = event.split_once('>')?;
-    let level = match attribute(head, "level")?.as_str() {
-        "FATAL" | "ERROR" => LogLevel::Error,
-        "WARN" => LogLevel::Warning,
-        "INFO" => LogLevel::Info,
-        _ => LogLevel::Debug,
-    };
+    let level = LogLevel::parse(&attribute(head, "level")?);
     let time = attribute(head, "timestamp")?.parse().ok()?;
     let time = chrono::DateTime::from_timestamp_millis(time)?.with_timezone(&chrono::Local);
     let start = format!(
@@ -199,6 +193,16 @@ in two]]></log4j:Message>
                 .iter()
                 .all(|line| line.0 == Some(LogLevel::Error))
         );
+    }
+
+    #[test]
+    fn a_kept_line_still_has_its_level() {
+        let level = |line| kept(line).level;
+        assert_eq!(level("[00:00:00] [main/WARN]: a"), Some(LogLevel::Warning));
+        assert_eq!(level("[00:00:00] [IO/1/ERROR]: a"), Some(LogLevel::Error));
+        for line in ["", "\tat a.b(C.java:1)", "[main] a: b", "[a]: [b/WARN]"] {
+            assert_eq!(level(line), None, "{line}");
+        }
     }
 
     #[test]

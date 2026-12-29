@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::{
     assets::{self, Assets},
-    files::{self, Check, Transfer},
+    files::{self, Check},
     java::{self, Java},
     library::{self, LibraryFile},
     log_config, natives,
@@ -12,29 +12,10 @@ use super::{
     shared::Shared,
     version::{JavaRequirement, Version},
 };
-use crate::{Result, models::JavaChoice};
-
-/// What an install is getting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    /// The files that say what a version needs.
-    Version,
-    /// The mod loader's own files, and what its installer makes of them.
-    Loader,
-    /// The game and its libraries.
-    Game,
-    Assets,
-    Java,
-    /// Mesa, for who wants Zink on Windows.
-    Graphics,
-}
-
-/// How far an install has come.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InstallProgress {
-    pub step: Step,
-    pub transfer: Transfer,
-}
+use crate::{
+    Result,
+    models::{InstallProgress, JavaChoice, Step, Transfer},
+};
 
 /// Who hears of an [`InstallProgress`]. Called from any thread, a few times a
 /// second.

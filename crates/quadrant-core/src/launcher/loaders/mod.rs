@@ -22,8 +22,8 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    files::{Check, Transfer},
-    install::{InstallProgress, Installed, OnProgress, Step, install_version},
+    files::Check,
+    install::{Installed, OnProgress, install_version},
     instance::{InstanceLoader, LoaderVersion},
     shared::Shared,
 };
@@ -31,7 +31,7 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found, is_temporary},
     fs::write_file_atomically,
-    models::ModLoader,
+    models::{InstallProgress, ModLoader, Step, Transfer},
 };
 use record::Record;
 

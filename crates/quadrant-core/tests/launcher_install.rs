@@ -16,7 +16,7 @@ use quadrant_core::{
     Result,
     launcher::{
         files::{Check, FileJob, fetch_all},
-        install::{InstallProgress, Installed, install_java, install_version},
+        install::{Installed, install_java, install_version},
         java::{self, Java},
         library,
         manifest::{RECENT, VersionList},
@@ -25,7 +25,7 @@ use quadrant_core::{
         sources::Sources,
         version::{JavaRequirement, Version},
     },
-    models::JavaChoice,
+    models::{InstallProgress, JavaChoice},
 };
 
 fn data_dir() -> PathBuf {

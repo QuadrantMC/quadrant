@@ -1,5 +1,6 @@
 //! Instances and the folder they are kept in: `<data_dir>/instances/<id>` has
-//! an `instance.json`, and the game's own folder `minecraft`.
+//! an `instance.json`, the game's own folder `minecraft`, and `run`, where the
+//! host keeps what it knows of the last start.
 
 use std::{
     io::ErrorKind,
@@ -23,6 +24,7 @@ use crate::{
 };
 
 const FILE: &str = "instance.json";
+const RUN: &str = "run";
 /// The version of the file that this Quadrant writes. A higher one is from a
 /// later Quadrant that changed what a field means, and isn't touched.
 const FORMAT: u32 = 1;
@@ -164,6 +166,26 @@ impl Instances {
         Ok(GameDir::instance(&self.folder(id)?))
     }
 
+    /// Where the host keeps what is about one start of the instance. A copy of
+    /// the instance goes without it.
+    pub fn run_folder(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.folder(id)?.join(RUN))
+    }
+
+    /// The instances that the modpack `pack` of `mc_folder` is applied to.
+    pub fn running_pack(&self, mc_folder: &Path, pack: &str) -> Result<Vec<String>> {
+        let mut ids = self.ids()?;
+        ids.retain(|id| {
+            let applied = self
+                .game_dir(id)
+                .ok()
+                .and_then(|dir| dir.applied_pack(mc_folder));
+            applied.as_deref() == Some(pack)
+        });
+        ids.sort();
+        Ok(ids)
+    }
+
     pub fn list(&self) -> Result<InstanceList> {
         let mut list = InstanceList::default();
         for id in self.ids()? {
@@ -255,6 +277,7 @@ impl Instances {
         copy_folder(&from, &partial.0, &|path| {
             let game = path.strip_prefix("minecraft").ok();
             path == Path::new(FILE)
+                || path == Path::new(RUN)
                 || game.is_some_and(|path| {
                     path == Path::new("logs") || path == Path::new("crash-reports")
                 })
@@ -497,6 +520,10 @@ mod tests {
         std::fs::create_dir_all(game.join("logs")).unwrap();
 
         instances.apply_modpack(&id, &mc_folder, "alpha").unwrap();
+        let running = |pack| instances.running_pack(&mc_folder, pack).unwrap();
+        assert_eq!(running("alpha"), ["a"]);
+        assert!(running("beta").is_empty());
+        std::fs::create_dir_all(instances.run_folder(&id).unwrap()).unwrap();
         let applied = |id: &str| instances.game_dir(id).unwrap().applied_pack(&mc_folder);
         assert_eq!(applied(&id).as_deref(), Some("alpha"));
         assert_eq!(
@@ -512,6 +539,7 @@ mod tests {
             b"world"
         );
         assert!(!copied.join("logs").exists());
+        assert!(!instances.run_folder(copy.id()).unwrap().exists());
         instances.delete(copy.id()).unwrap();
         assert!(pack.join("mod.jar").is_file());
 

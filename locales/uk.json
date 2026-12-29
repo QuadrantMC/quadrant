@@ -308,6 +308,7 @@
   "errorUploadOnCurseforge": "Цей файл опубліковано на CurseForge, тому його не можна вивантажити. Додайте його звідти.",
   "errorUploadNotChecked": "Quadrant не зміг перевірити, чи є цей файл на Modrinth або CurseForge, тому його не вивантажено. Спробуйте ще раз пізніше.",
   "errorInstanceMissing": "Цього інстансу більше не існує.",
+  "errorInstanceRunning": "Цей інстанс запущено або встановлюється. Спочатку зупиніть його.",
   "errorInstanceUnreadable": "Не вдалося прочитати налаштування цього інстансу. Можливо, вони пошкоджені або створені новішою версією Quadrant.",
   "errorInvalidInstanceName": "Інстансу потрібна назва до 100 символів.",
   "errorGameVersionMissing": "У Minecraft немає версії з такою назвою.",

@@ -160,6 +160,8 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
     let title = match location.kind {
         ContentLocationKind::Minecraft => "Minecraft".to_string(),
         ContentLocationKind::Prism => format!("Prism: {}", location.name),
+        #[cfg(feature = "launcher")]
+        ContentLocationKind::Instance => format!("Instance: {}", location.name),
     };
     let mut text = format!("{title} [{}]\n{}", location.id, location.path);
     if !with_files {

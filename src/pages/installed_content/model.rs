@@ -486,6 +486,8 @@ pub fn location_title(location: &ContentLocation) -> SharedString {
     match location.kind {
         ContentLocationKind::Minecraft => t("installedContentMinecraft"),
         ContentLocationKind::Prism => location.name.clone().into(),
+        #[cfg(feature = "launcher")]
+        ContentLocationKind::Instance => location.name.clone().into(),
     }
 }
 

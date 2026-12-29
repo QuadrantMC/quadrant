@@ -26,6 +26,7 @@ use crate::{
     download::{PartialDownload, fetch_with},
     error::ErrorCode,
     fs::{Digests, copy_hashing, write_file_atomically},
+    models::Transfer,
 };
 
 /// How a file proves to be the right one.
@@ -93,16 +94,6 @@ pub enum Check {
     Quick,
     /// By their hash, to repair what something else has changed.
     Full,
-}
-
-/// How much of a set of files is there.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Transfer {
-    pub files_done: u64,
-    pub files: u64,
-    /// Only of the files that were missing and whose size is known.
-    pub bytes_done: u64,
-    pub bytes: u64,
 }
 
 /// Who hears of a [`Transfer`]. Called from any thread, a few times a second.

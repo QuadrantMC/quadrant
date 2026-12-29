@@ -31,6 +31,8 @@ pub fn option_label(location: &ContentLocation) -> SharedString {
     match location.kind {
         ContentLocationKind::Minecraft => title,
         ContentLocationKind::Prism => t_with("installedContentPrismOption", &[("name", &title)]),
+        #[cfg(feature = "launcher")]
+        ContentLocationKind::Instance => title,
     }
 }
 

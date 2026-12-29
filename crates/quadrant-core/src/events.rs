@@ -1,8 +1,13 @@
 //! What the backend tells whoever shows it, as it happens.
 
+#[cfg(feature = "launcher")]
+mod launcher;
+
 use serde::Serialize;
 
 use crate::models::{Notification, QuadrantShareSubmissionResponse};
+#[cfg(feature = "launcher")]
+pub use launcher::{GameEnd, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader};
 
 /// How much of some work is done.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -117,6 +122,9 @@ pub enum HostEvent {
     SyncedModpacksChanged {
         modpack_id: Option<String>,
     },
+    /// Something about one of Quadrant's own instances.
+    #[cfg(feature = "launcher")]
+    Instance(InstanceEvent),
 }
 
 #[cfg(test)]

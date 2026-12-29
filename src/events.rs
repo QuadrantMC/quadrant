@@ -107,6 +107,8 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::NotificationsChanged(_)
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. } => {}
+        #[cfg(feature = "launcher")]
+        HostEvent::Instance(_) => {}
     }
 }
 

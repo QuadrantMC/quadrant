@@ -300,6 +300,7 @@
   "errorUploadOnCurseforge": "Bu dosya CurseForge'da yayımlanmış, bu yüzden yüklenemez. Onu oradan ekle.",
   "errorUploadNotChecked": "Quadrant bu dosyanın Modrinth veya CurseForge'da olup olmadığını kontrol edemediği için dosya yüklenmedi. Lütfen daha sonra tekrar dene.",
   "errorInstanceMissing": "Bu instance artık mevcut değil.",
+  "errorInstanceRunning": "Bu instance çalışıyor ya da kuruluyor. Önce onu durdurun.",
   "errorInstanceUnreadable": "Bu instance'ın ayarları okunamıyor. Bozulmuş ya da daha yeni bir Quadrant sürümünden kalmış olabilir.",
   "errorInvalidInstanceName": "Bir instance'ın en fazla 100 karakterlik bir adı olmalı.",
   "errorGameVersionMissing": "Bu adda bir Minecraft sürümü yok.",

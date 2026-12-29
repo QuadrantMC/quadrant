@@ -1,8 +1,8 @@
 //! The resource packs and shader packs installed in a game directory: listing
 //! them, copying them into another game directory, and deleting them.
 //!
-//! A [`GameDir`] is either the Minecraft folder or a Prism Launcher
-//! instance's, so a location is identified by a string a host can hand back
+//! A [`GameDir`] is the Minecraft folder, a Prism Launcher instance's or that of
+//! one of Quadrant's own instances, so a location is identified by a string a host can hand back
 //! later ([`parse_location_id`]) instead of by a filesystem path.
 
 use crate::{
@@ -23,6 +23,8 @@ use std::{
 pub const MINECRAFT_LOCATION_ID: &str = "minecraft";
 
 const PRISM_LOCATION_PREFIX: &str = "prism:";
+#[cfg(feature = "launcher")]
+const INSTANCE_LOCATION_PREFIX: &str = "instance:";
 
 /// One installed resource pack or shader pack, as it sits on disk.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,9 @@ pub struct ContentFile {
 pub enum ContentLocationKind {
     Minecraft,
     Prism,
+    /// Quadrant itself, for its own instances.
+    #[cfg(feature = "launcher")]
+    Instance,
 }
 
 /// What one content type holds in a game directory.
@@ -57,7 +62,8 @@ pub struct ContentSection {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentLocation {
-    /// [`MINECRAFT_LOCATION_ID`], or the [`prism_location_id`] of an instance.
+    /// [`MINECRAFT_LOCATION_ID`], or the id of an instance that
+    /// [`prism_location_id`] or `instance_location_id` made.
     pub id: String,
     pub kind: ContentLocationKind,
     /// Display name, empty for the Minecraft folder so a frontend localizes it.
@@ -71,6 +77,8 @@ pub struct ContentLocation {
 pub enum LocationRef<'a> {
     Minecraft,
     Prism(&'a str),
+    #[cfg(feature = "launcher")]
+    Instance(&'a str),
 }
 
 /// The location id of a Prism instance.
@@ -78,11 +86,21 @@ pub fn prism_location_id(instance_id: &str) -> String {
     format!("{PRISM_LOCATION_PREFIX}{instance_id}")
 }
 
+/// The location id of one of Quadrant's own instances.
+#[cfg(feature = "launcher")]
+pub fn instance_location_id(instance_id: &str) -> String {
+    format!("{INSTANCE_LOCATION_PREFIX}{instance_id}")
+}
+
 /// Reads a location id, or `None` when it names neither the Minecraft folder
 /// nor an instance.
 pub fn parse_location_id(id: &str) -> Option<LocationRef<'_>> {
     if id == MINECRAFT_LOCATION_ID {
         return Some(LocationRef::Minecraft);
+    }
+    #[cfg(feature = "launcher")]
+    if let Some(instance_id) = id.strip_prefix(INSTANCE_LOCATION_PREFIX) {
+        return (!instance_id.is_empty()).then_some(LocationRef::Instance(instance_id));
     }
     id.strip_prefix(PRISM_LOCATION_PREFIX)
         .filter(|instance_id| !instance_id.is_empty())
@@ -444,7 +462,21 @@ mod tests {
                 Some(LocationRef::Prism(instance_id))
             );
         }
-        for id in ["", "prism", "prism:", "Minecraft", "minecraft:alpha"] {
+        #[cfg(feature = "launcher")]
+        assert_eq!(
+            parse_location_id(&instance_location_id("alpha")),
+            Some(LocationRef::Instance("alpha"))
+        );
+        #[cfg(not(feature = "launcher"))]
+        assert_eq!(parse_location_id("instance:alpha"), None);
+        for id in [
+            "",
+            "instance:",
+            "prism",
+            "prism:",
+            "Minecraft",
+            "minecraft:alpha",
+        ] {
             assert_eq!(parse_location_id(id), None, "{id:?}");
         }
     }

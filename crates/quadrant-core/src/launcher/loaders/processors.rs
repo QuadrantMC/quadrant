@@ -21,7 +21,7 @@ use crate::{
     Result,
     error::ErrorCode,
     launcher::{
-        files::{self, Check, OnTransfer, Transfer},
+        files::{self, Check, OnTransfer},
         java::{self, Java},
         library::{Library, MavenName},
         natives::PartialFolder,
@@ -30,7 +30,7 @@ use crate::{
         shared::Shared,
         version::JavaRequirement,
     },
-    models::JavaChoice,
+    models::{JavaChoice, Transfer},
 };
 
 /// `install_profile.json` since Minecraft 1.12.2.

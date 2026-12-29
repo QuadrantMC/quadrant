@@ -1,5 +1,6 @@
 //! How an instance is started: the choices that the settings have for every
-//! instance and that each instance can make for itself.
+//! instance and that each instance can make for itself. And what is told of one
+//! while it is installed and runs.
 
 use std::fmt;
 
@@ -92,6 +93,70 @@ pub enum QuickPlay {
     Server {
         address: String,
     },
+}
+
+/// What an install is getting.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    /// The files that say what a version needs.
+    Version,
+    /// The mod loader's own files, and what its installer makes of them.
+    Loader,
+    /// The game and its libraries.
+    Game,
+    Assets,
+    Java,
+    /// Mesa, for who wants Zink on Windows.
+    Graphics,
+}
+
+/// How much of a set of files is there.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transfer {
+    pub files_done: u64,
+    pub files: u64,
+    /// Only of the files that were missing and whose size is known.
+    pub bytes_done: u64,
+    pub bytes: u64,
+}
+
+/// How far an install has come.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub step: Step,
+    pub transfer: Transfer,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Error,
+    Warning,
+    Info,
+    Debug,
+}
+
+impl LogLevel {
+    /// Reads the name that Log4j has for one.
+    pub fn parse(name: &str) -> Self {
+        match name {
+            "FATAL" | "ERROR" => Self::Error,
+            "WARN" => Self::Warning,
+            "INFO" => Self::Info,
+            _ => Self::Debug,
+        }
+    }
+}
+
+/// A line of the game's log as people read it.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    /// `None` for what something printed past the log.
+    pub level: Option<LogLevel>,
+    pub text: String,
 }
 
 macro_rules! into_value {

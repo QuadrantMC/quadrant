@@ -20,7 +20,7 @@ use quadrant_core::{
     launcher::{
         command::{GameCommand, Player, Start},
         files::Check,
-        install::{InstallProgress, Installed, install_java, install_version},
+        install::{Installed, install_java, install_version},
         instance::{InstanceLoader, LoaderVersion},
         loaders::{self, InstalledGame},
         log_config::LogReader,
@@ -28,7 +28,10 @@ use quadrant_core::{
         options::{InstanceOptions, StartOptions},
         shared::Shared,
     },
-    models::ModLoader::{self, *},
+    models::{
+        InstallProgress,
+        ModLoader::{self, *},
+    },
 };
 
 fn data_dir() -> PathBuf {

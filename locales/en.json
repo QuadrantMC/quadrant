@@ -300,6 +300,7 @@
   "errorUploadOnCurseforge": "This file is published on CurseForge, so it can't be uploaded. Add it from there instead.",
   "errorUploadNotChecked": "Quadrant couldn't check whether this file is on Modrinth or CurseForge, so it wasn't uploaded. Please try again later.",
   "errorInstanceMissing": "This instance no longer exists.",
+  "errorInstanceRunning": "This instance is running or being installed. Stop it first.",
   "errorInstanceUnreadable": "This instance's settings can't be read. They may be damaged or from a newer Quadrant.",
   "errorInvalidInstanceName": "An instance needs a name of up to 100 characters.",
   "errorGameVersionMissing": "Minecraft has no version with this name.",

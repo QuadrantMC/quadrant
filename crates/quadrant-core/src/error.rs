@@ -71,10 +71,11 @@ pub enum ErrorCode {
     JavaUnavailable,
     JavaUnusable,
     InvalidArguments,
+    InstanceRunning,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 63] = [
+    pub const ALL: [ErrorCode; 64] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -138,6 +139,7 @@ impl ErrorCode {
         Self::JavaUnavailable,
         Self::JavaUnusable,
         Self::InvalidArguments,
+        Self::InstanceRunning,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -205,6 +207,7 @@ impl ErrorCode {
             Self::JavaUnavailable => "errorJavaUnavailable",
             Self::JavaUnusable => "errorJavaUnusable",
             Self::InvalidArguments => "errorInvalidArguments",
+            Self::InstanceRunning => "errorInstanceRunning",
         }
     }
 
@@ -308,6 +311,15 @@ pub fn is_temporary(error: &anyhow::Error) -> bool {
     matches!(
         ErrorCode::classify(error),
         Some(ErrorCode::Timeout | ErrorCode::RateLimited | ErrorCode::Server | ErrorCode::Network)
+    )
+}
+
+/// Whether an error means that a server couldn't be reached or wasn't working,
+/// rather than that it refused something.
+pub fn is_unreachable(error: &anyhow::Error) -> bool {
+    matches!(
+        ErrorCode::classify(error),
+        Some(ErrorCode::Timeout | ErrorCode::Server | ErrorCode::Network)
     )
 }
 

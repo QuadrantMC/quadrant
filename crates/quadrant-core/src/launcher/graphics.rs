@@ -18,7 +18,7 @@ use sha1::{Digest as _, Sha1};
 
 use super::{
     files::{self, Check, Expected, FileJob},
-    install::{InstallProgress, OnProgress, Step},
+    install::OnProgress,
     java::Java,
     natives::PartialFolder,
     platform::{Arch, Os, Platform},
@@ -27,7 +27,7 @@ use super::{
 use crate::{
     Result,
     error::ErrorCode,
-    models::{EnvVar, GraphicsChoice},
+    models::{EnvVar, GraphicsChoice, InstallProgress, Step},
 };
 
 /// The build of Mesa for Windows. To update it, take the hash that GitHub's
