@@ -35,6 +35,18 @@ pub fn follow_theme(window: &mut Window, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// Whether this system draws Mica: Windows 11 does from 22H2 on.
+pub fn has_mica() -> bool {
+    #[cfg(windows)]
+    {
+        static HAS: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| material::build().is_some_and(|build| build >= 22621));
+        *HAS
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Only Windows has Mica. Elsewhere any material is the system's blur.
 fn appearance(see_through: bool, blur: Blur) -> WindowBackgroundAppearance {
     match blur {
@@ -77,14 +89,39 @@ mod material {
     use gpui::{App, Window, WindowAppearance};
     use gpui_component::Theme;
     use windows::{
-        Win32::Graphics::Dwm::{
-            DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-            DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+        Win32::{
+            Graphics::Dwm::{
+                DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+            },
+            System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
         },
-        core::BOOL,
+        core::{BOOL, w},
     };
 
     use crate::theme::{self, Blur};
+
+    /// The build number of this Windows. The calls that tell its version name
+    /// an older one to a program without a manifest for it.
+    pub fn build() -> Option<u32> {
+        let mut text = [0u16; 16];
+        let mut size = size_of_val(&text) as u32;
+        unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+                w!("CurrentBuildNumber"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        }
+        .ok()
+        .ok()?;
+        let text = String::from_utf16_lossy(&text);
+        text.trim_end_matches('\0').parse().ok()
+    }
 
     /// Whether this Windows has Mica to clear: 11 22H2 and later do.
     pub fn clear_mica(window: &Window) -> bool {

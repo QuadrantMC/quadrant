@@ -18,6 +18,7 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     fonts,
     i18n::{self, Locale},
+    platform::backdrop,
     theme,
 };
 
@@ -173,6 +174,7 @@ pub fn show_color_theme(id: &ThemeId, cx: &mut App) {
     for set in [&mut look.fonts.text, &mut look.fonts.heading] {
         *set = fonts::load(set, cx);
     }
+    look.background = look.background.on_a_system(backdrop::has_mica());
     if *theme::look() != look || gpui_component::Theme::global(cx).mode != mode {
         theme::set_look(look, mode, cx);
     }
