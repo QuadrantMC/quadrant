@@ -175,7 +175,7 @@ identifier = "dev.mrquantumoff.mcmodpackmanager"
 publisher = "MrQuantumOFF (Demir Yerli)"
 copyright = "Copyright © 2026 MrQuantumOFF (Demir Yerli)"
 category = "Utility"
-long-description = "This is a powerful tool to manage your Minecraft: Java Edition mods. With this app you can easily install mods, resourcepacks, shaders. You can also share your modpacks with your friends, and you can back up your modpacks to the cloud!"
+long-description = "This is a powerful tool to manage your Minecraft: Java Edition mods. With this app you can easily install mods, resourcepacks, shaders. You can also share your modpacks with your friends, and you can back up your modpacks to the cloud! Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
 license-file = "LICENSE"
 icons = [
   "packaging/icons/32x32.png",
