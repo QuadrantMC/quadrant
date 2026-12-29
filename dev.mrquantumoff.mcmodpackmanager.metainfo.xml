@@ -49,6 +49,24 @@
 
   <releases>
 
+    <release date="2026-12-29" version="27.1.1~preview.4" type="development">
+      <description>
+        <p>A new color theme, Launcher, looks like the official Minecraft launcher</p>
+        <p>Two more, Fluent and Fluent Light, look like Windows 11, with Mica behind the window where Windows has it</p>
+        <p>A color theme of your own can bring its own fonts and set how fast things move</p>
+        <p>Pages, panels, cards, buttons and pictures move more smoothly, and turn back midway when you change your mind</p>
+        <p>A modpack's page grows out of its card and shrinks back into it, as a mod's does, and going back no longer stutters</p>
+        <p>Mod cards are tidier: the sources have a row of their own and the downloads are by the buttons</p>
+        <p>The Apply page is redesigned: the applied modpack is on top, with a short row for each other one</p>
+        <p>Update all updates the mods you pick in a modpack at once, after showing you each one</p>
+        <p>Modpacks that aren't in Quadrant Sync yet show a Sync button when you're signed in</p>
+        <p>A modpack's details say whether it is applied and synced, and the Current modpack page says what to do when none is applied</p>
+        <p>Modpacks that are being downloaded show their progress on the Apply page</p>
+        <p>Streamer mode, in the settings, hides your Quadrant ID details and other people's names</p>
+        <p>Share codes no longer end up in the log</p>
+      </description>
+    </release>
+
     <release date="2026-12-27" version="27.1.1~preview.3" type="development">
       <description>
         <p>Every color theme but Quadrant is redrawn, with raised cards, calmer buttons and text that is easier to read</p>
