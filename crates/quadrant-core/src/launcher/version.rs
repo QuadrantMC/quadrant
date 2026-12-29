@@ -207,7 +207,7 @@ impl Version {
     }
 
     /// The version that `chain` describes, from the loader down to Minecraft.
-    fn merge(chain: Vec<(String, VersionFile)>) -> Result<Self> {
+    pub(super) fn merge(chain: Vec<(String, VersionFile)>) -> Result<Self> {
         let missing = |id: &str, what: &str| untrusted(format!("the version {id:?} has no {what}"));
         let mut chain = chain.into_iter().rev();
         let (minecraft, root) = chain.next().ok_or_else(|| missing("", "file"))?;

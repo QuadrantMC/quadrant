@@ -117,22 +117,19 @@ pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
     .await?;
     match process(work, &processors, &java).await? {
         Processed::Right(made) => return Ok(made),
-        // Made by the system's zlib-ng, most likely.
-        Processed::Wrong(what) if platform.os == Os::Linux => log::warn!("{what}"),
-        Processed::Wrong(what) => return Err(wrong(what)),
+        Processed::Wrong(what) => log::warn!("{what}"),
     }
-    let temurin = java::install_temurin(shared, java.major, platform, work.report).await?;
-    let Some(temurin) = temurin else {
-        return Err(ErrorCode::JavaUnavailable.into());
+    // Made by the system's zlib-ng, most likely.
+    let temurin = match platform.os {
+        Os::Linux => java::install_temurin(shared, java.major, platform, work.report).await?,
+        _ => None,
     };
-    match process(work, &processors, &temurin).await? {
-        Processed::Right(made) => Ok(made),
-        Processed::Wrong(what) => Err(wrong(what)),
+    if let Some(java) = temurin
+        && let Processed::Right(made) = process(work, &processors, &java).await?
+    {
+        return Ok(made);
     }
-}
-
-fn wrong(what: String) -> anyhow::Error {
-    anyhow!(what).context(ErrorCode::LoaderInstallFailed)
+    Err(ErrorCode::LoaderInstallFailed.into())
 }
 
 enum Processed {

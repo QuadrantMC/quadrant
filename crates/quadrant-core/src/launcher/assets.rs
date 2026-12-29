@@ -40,11 +40,11 @@ pub struct Assets {
     pub root: PathBuf,
     /// `${assets_index_name}`.
     pub index: String,
-    layout: Layout,
+    pub(super) layout: Layout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Layout {
+pub(super) enum Layout {
     Objects,
     Virtual(PathBuf),
     Resources,

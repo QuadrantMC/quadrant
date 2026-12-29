@@ -365,4 +365,6 @@ pub fn delete_replaced(shared: &Shared, is_used: impl Fn(ModLoader, &str, &str) 
 }
 
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
