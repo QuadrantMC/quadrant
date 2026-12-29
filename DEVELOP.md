@@ -88,7 +88,7 @@ A theme has shapes too, taken from the theme it extends when left out. `corners`
 { "name": "Typed", "fonts": { "text": ["Mine-Regular.ttf", "Mine-Bold.ttf"], "heading": ["Mine-Display.otf"], "uppercase": true } }
 ```
 
-The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts, and Quadrant looks them over before it uses them. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
+The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
 

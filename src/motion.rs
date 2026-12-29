@@ -1761,6 +1761,48 @@ mod tests {
     }
 
     #[test]
+    fn only_this_file_times_a_motion() {
+        const TIMES: [&str; 9] = [
+            "with_animation",
+            "with_spring",
+            "with_timed_transformation",
+            "Animation::new",
+            "request_animation_frame",
+            "look().motion",
+            ".hover(",
+            ".active(",
+            "group_hover(",
+        ];
+        // What gpui-component draws itself is told how there.
+        const TELLS_IT: [(&str, &str); 3] = [
+            ("theme.rs", "look().motion"),
+            ("widgets/button.rs", ".hover("),
+            ("widgets/button.rs", ".active("),
+        ];
+        fn scan(dir: &std::path::Path, src: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.strip_prefix(src).unwrap().to_str().unwrap();
+                let name = name.replace('\\', "/");
+                if path.is_dir() {
+                    if name != "harness" {
+                        scan(&path, src, found);
+                    }
+                } else if name.ends_with(".rs") && name != "motion.rs" {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let times = TIMES.iter().filter(|times| text.contains(**times));
+                    let times = times.filter(|times| !TELLS_IT.contains(&(&name, times)));
+                    found.extend(times.map(|times| format!("{name}: {times}")));
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        scan(&src, &src, &mut found);
+        assert!(found.is_empty(), "use a primitive of motion.rs: {found:?}");
+    }
+
+    #[test]
     fn a_reveal_starts_at_the_card_and_ends_at_the_panel() {
         let card = Bounds::new(point(px(400.), px(300.)), size(px(380.), px(167.)));
         let panel = Bounds::new(point(px(120.), px(110.)), size(px(900.), px(420.)));
