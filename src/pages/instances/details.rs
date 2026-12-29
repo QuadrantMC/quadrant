@@ -28,6 +28,7 @@ use crate::{
         play,
     },
     local_packs::LocalPacks,
+    motion,
     ops::InFlight,
     pages::{pack_ui::about, search::controls::option_chip},
     theme::{self, Tone},
@@ -92,6 +93,9 @@ pub struct Details {
     /// in the list.
     known: Option<InstanceInfo>,
     tab: Tab,
+    /// Whether another tab was chosen, so that this one comes in. The first one
+    /// comes with the page.
+    changed_tab: bool,
     game: Entity<GameForm>,
     options: Entity<OptionsForm>,
     log: Entity<LogView>,
@@ -138,6 +142,7 @@ impl Details {
             instances,
             known,
             tab: Tab::Overview,
+            changed_tab: false,
             game,
             options,
             modpack,
@@ -155,6 +160,7 @@ impl Details {
     }
 
     pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.changed_tab |= self.tab != tab;
         self.tab = tab;
         if tab == Tab::LaunchOptions {
             self.read_worlds(cx);
@@ -229,7 +235,6 @@ impl Details {
             .mx_4()
             .my_4()
             .p_5()
-            .gap_3()
             .rounded(theme::radius_card())
             .map(theme::card)
             .bg(theme::palette().surface)
@@ -249,7 +254,16 @@ impl Details {
                     )
                     .child(h_flex().gap_2().child(play).child(menu::button(info, cx))),
             )
-            .children(play::activity(info))
+            .child(play::activity(info, |line| line.pt_3()))
+    }
+
+    /// `tab`, under the row of tabs, coming in if it was chosen there.
+    fn arrive(&self, tab: Div) -> AnyElement {
+        let tab = tab.flex_1().min_h_0();
+        if !self.changed_tab {
+            return tab.into_any_element();
+        }
+        motion::entering(tab, ("tab", self.tab as usize), motion::PART).into_any_element()
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -428,17 +442,8 @@ impl Render for Details {
             .child(self.render_header(&info, cx))
             .child(self.render_tabs(cx));
         if self.tab == Tab::Log {
-            return page
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .pl_4()
-                        .pr_4()
-                        .pb_4()
-                        .child(self.log.clone()),
-                )
-                .into_any_element();
+            let log = div().px_4().pb_4().child(self.log.clone());
+            return page.child(self.arrive(log)).into_any_element();
         }
         let cards = match self.tab {
             Tab::Overview => self.render_overview(&info, window, cx),
@@ -456,15 +461,12 @@ impl Render for Details {
                 note.into_iter().chain(groups).collect()
             }
         };
-        page.child(
-            div().flex_1().min_h_0().relative().child(
-                div()
-                    .id(self.tab.label())
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(v_flex().px_4().pb_6().gap(px(16.)).children(cards)),
-            ),
-        )
-        .into_any_element()
+        let cards = div()
+            .id(self.tab.label())
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(v_flex().px_4().pb_6().gap(px(16.)).children(cards));
+        page.child(self.arrive(div().relative().child(cards)))
+            .into_any_element()
     }
 }

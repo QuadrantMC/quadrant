@@ -3,14 +3,14 @@
 use chrono::{DateTime, Local, Utc};
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_host::launcher::InstanceInfo;
 
-use super::{InstancesPage, create, menu};
+use super::{InstancesPage, New, card_id, create, menu};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_count, t_with},
@@ -19,6 +19,7 @@ use crate::{
         play::{self, activity},
     },
     loadable::Loadable,
+    motion,
     pages::{mod_grid::auto_fill_columns, pack_ui::muted},
     theme::{self, Colors, Tone},
     widgets,
@@ -54,7 +55,14 @@ impl InstancesPage {
                     .grid()
                     .grid_cols(columns(width) as u16)
                     .gap(GAP)
-                    .children(list.instances.iter().map(|info| card(info, cx)));
+                    .children(list.instances.iter().enumerate().map(|(index, info)| {
+                        let card = self.standing(info, cx);
+                        let card = self.entrance.place(card, index);
+                        // The grid's cell, which the card fills.
+                        self.coming.place(cell().child(card), |new| {
+                            matches!(new, New::Some(ids) if ids.iter().any(|id| id == info.instance.id()))
+                        })
+                    }));
                 v_flex()
                     .gap_4()
                     .child(toolbar(list.instances.len(), cx))
@@ -68,8 +76,29 @@ impl InstancesPage {
                     .into_any_element()
             }
         };
-        div().px_6().py_4().child(content)
+        let content = div().px_6().py_4().child(content);
+        self.coming.place(content, |new| matches!(new, New::All))
     }
+
+    /// The card of an instance, which its page grows out of and shrinks back
+    /// into.
+    fn standing(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Div {
+        let id = card_id(info.instance.id(), cx);
+        let (placed, seen, drawn) = (card(info, cx), self.seen.clone(), id.clone());
+        cell().child(motion::standing(
+            &id,
+            placed,
+            || card(info, cx),
+            move || {
+                seen.borrow_mut().insert(drawn);
+            },
+        ))
+    }
+}
+
+/// A box that stretches what is in it both ways.
+fn cell() -> Div {
+    div().min_w_0().grid().grid_cols(1)
 }
 
 fn create_button(cx: &App) -> widgets::Button {
@@ -178,8 +207,7 @@ fn card(info: &InstanceInfo, cx: &mut Context<InstancesPage>) -> AnyElement {
         .child(
             v_flex()
                 .mt_auto()
-                .gap_3()
-                .children(activity(info))
+                .child(activity(info, |line| line.pb_3()))
                 .child(apart(button)),
         )
         .into_any_element()

@@ -127,7 +127,7 @@ impl App {
         });
         let details = self.details_view().unwrap();
         details.update(&mut self.cx, |details, cx| details.show_tab(tab, cx));
-        self.cx.run_until_parked();
+        test_app::at_rest(&mut self.cx);
     }
 
     fn details_view(&self) -> Option<Entity<Details>> {
@@ -451,6 +451,83 @@ fn an_instance_binds_its_modpack_on_its_page(cx: &mut TestAppContext) {
     app.wait("no binding", |app| {
         !app.shown(&id).unwrap().is_bound_to("Pack")
     });
+}
+
+const MS: std::time::Duration = std::time::Duration::from_millis(1);
+
+#[gpui::test]
+fn an_instance_grows_out_of_its_card_and_turns_back_midway(cx: &mut TestAppContext) {
+    use crate::test_app::{at_rest, frame};
+    let mut app = App::open(cx);
+    let id = app.make("Survival", InstanceOptions::default());
+    app.make("Vanilla", InstanceOptions::default());
+    app.cx.update(|_, cx| cx.set_reduce_motion(false));
+    at_rest(&mut app.cx);
+    const CARD: &str = "instance-Survival";
+    let place = |app: &mut App| app.cx.debug_bounds(CARD).expect(CARD);
+    let open = |app: &mut App| {
+        let page = app.page.clone();
+        app.cx.update(|window, cx| {
+            page.update(cx, |page, cx| page.open(id.clone(), window, cx));
+        });
+        app.cx.run_until_parked();
+    };
+    let back = |app: &mut App| {
+        let page = app.page.clone();
+        page.update(&mut app.cx, |page, cx| assert!(page.back(cx)));
+        app.cx.run_until_parked();
+    };
+
+    let card = place(&mut app);
+    open(&mut app);
+    assert_eq!(place(&mut app), card, "it starts as the card");
+    assert!(frame(&mut app.cx, 40 * MS));
+    let midway = place(&mut app);
+    assert!(midway.size.width > card.size.width, "the card grows");
+    back(&mut app);
+    assert_eq!(place(&mut app), midway, "it shrinks from where it is");
+    assert!(frame(&mut app.cx, 20 * MS));
+    open(&mut app);
+    at_rest(&mut app.cx);
+    assert!(app.cx.debug_bounds(CARD).is_none(), "the list is gone");
+    assert!(app.shows("play-open"));
+    assert!(!frame(&mut app.cx, 40 * MS), "nothing asks for frames");
+    back(&mut app);
+    at_rest(&mut app.cx);
+    assert_eq!(app.cx.debug_bounds("play-open"), None);
+    assert_eq!(place(&mut app), card, "it is the card again");
+
+    // Hidden midway, it is there when the page is shown again.
+    open(&mut app);
+    assert!(frame(&mut app.cx, 40 * MS));
+    let page = app.page.clone();
+    page.update(&mut app.cx, |page, cx| {
+        page.hidden();
+        cx.notify();
+    });
+    app.cx.run_until_parked();
+    // The one that was asked for before.
+    frame(&mut app.cx, MS);
+    assert!(!frame(&mut app.cx, 40 * MS));
+    assert!(app.cx.debug_bounds(CARD).is_none());
+}
+
+#[gpui::test]
+fn a_new_instance_a_tab_and_an_install_come_in(cx: &mut TestAppContext) {
+    use crate::test_app::{at_rest, comes_in};
+    let mut app = App::open(cx);
+    app.make("Survival", InstanceOptions::default());
+    app.cx.update(|_, cx| cx.set_reduce_motion(false));
+    at_rest(&mut app.cx);
+    app.make("Vanilla", InstanceOptions::default());
+    assert!(comes_in("instance-Vanilla", &mut app.cx) < 0., "from above");
+
+    app.report("Vanilla", InstanceChange::Installing(assets()));
+    comes_in("filled", &mut app.cx);
+    app.show("Vanilla", Tab::Overview);
+    let details = app.details_view().unwrap();
+    details.update(&mut app.cx, |details, cx| details.show_tab(Tab::Java, cx));
+    comes_in("follow-memory", &mut app.cx);
 }
 
 fn assets() -> InstallProgress {

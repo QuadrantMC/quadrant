@@ -141,7 +141,7 @@ impl Page {
     pub fn hidden(&self, cx: &mut App) {
         match self {
             #[cfg(feature = "launcher")]
-            Self::Instances(_) => {}
+            Self::Instances(page) => page.update(cx, |page, _| page.hidden()),
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::Search(page) => page.update(cx, |page, cx| page.hidden(cx)),

@@ -1,8 +1,8 @@
 //! What every Play button does and shows.
 
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, div,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
@@ -21,6 +21,7 @@ use crate::{
     i18n::{t, t_with},
     loadable::Loadable,
     local_packs::LocalPacks,
+    motion,
     ops::InFlight,
     pages::{ChooseFor, choose_instance, minecraft, muted},
     route::Route,
@@ -224,9 +225,16 @@ fn face(name: &str, state: &InstanceState, busy: bool, cx: &App) -> Button {
         )
 }
 
-/// What the instance does now, if anything: under its facts and over the
-/// button.
-pub fn activity(info: &InstanceInfo) -> Option<AnyElement> {
+/// What the instance does now, under its facts and over the button. It comes in
+/// as that begins, with the room that `spaced` gives it.
+pub fn activity(info: &InstanceInfo, spaced: fn(Div) -> Div) -> impl IntoElement + use<> {
+    let line = activity_line(info);
+    let is_busy = line.is_some();
+    let place = div().when(is_busy, spaced).children(line);
+    motion::arriving(place, "activity", is_busy, motion::PART)
+}
+
+fn activity_line(info: &InstanceInfo) -> Option<AnyElement> {
     match &info.state {
         InstanceState::Idle => None,
         InstanceState::Installing { progress } => {
@@ -260,7 +268,7 @@ pub fn activity(info: &InstanceInfo) -> Option<AnyElement> {
 /// What the instance that plays the modpack `pack` does now, if anything.
 pub fn modpack_activity(pack: &str, cx: &mut App) -> Option<AnyElement> {
     let instances = Instances::global(cx);
-    activity(instances.read(cx).playing(pack)?)
+    activity_line(instances.read(cx).playing(pack)?)
 }
 
 /// What an install does now.
