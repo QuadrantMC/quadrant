@@ -200,7 +200,7 @@ pub fn type_key(mod_type: &ModType) -> &'static str {
 pub type OnCardPress<P> = Rc<dyn Fn(&mut P, CardPress, &ModCard, &mut Window, &mut Context<P>)>;
 
 /// What decides a card's height besides its width: the rows that can wrap
-/// (the chips; the downloads, the buttons and their labels).
+/// (the chips; the buttons and their labels).
 /// The name keeps to one line and the description to two.
 pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     let item = &card.project;
@@ -234,8 +234,8 @@ pub fn opening_card<P: 'static>(
     motion::standing(&id, placed, flying, || {}).into_any_element()
 }
 
-/// A mod card: icon, name, chips for its providers, description, and in the
-/// bottom row its downloads on the left and its actions on the right.
+/// A mod card: icon, name with its downloads, chips for its providers,
+/// description, and its actions on the right of the bottom row.
 /// In a grid that keeps its row heights (`slot`), a card and its header
 /// take their heights from earlier frames while nothing that decides them
 /// changed, so each lays out once.
@@ -358,11 +358,30 @@ fn mod_card<P: 'static>(
                         .min_w_0()
                         .gap(px(1.))
                         .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BLACK)
-                                .truncate()
-                                .child(item.name.clone()),
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_base()
+                                        .font_weight(FontWeight::BLACK)
+                                        .truncate()
+                                        .child(item.name.clone()),
+                                )
+                                // No provider counts an uploaded file's downloads.
+                                .when(item.source != ModSource::Quadrant, |this| {
+                                    this.child(
+                                        h_flex()
+                                            .debug_selector(|| format!("mod-downloads-{}", item.id))
+                                            .flex_none()
+                                            .gap_0p5()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme::palette().text_muted)
+                                            .child(Icon::new(MdIcon::Download).size_3p5())
+                                            .child(compact_count(downloads)),
+                                    )
+                                }),
                         )
                         // Wraps rather than spilling out of a narrow card.
                         .child(sized(
@@ -408,20 +427,6 @@ fn mod_card<P: 'static>(
                 .gap_2()
                 .items_center()
                 .justify_end()
-                // No provider counts an uploaded file's downloads.
-                .when(item.source != ModSource::Quadrant, |this| {
-                    this.child(
-                        h_flex()
-                            .debug_selector(|| format!("mod-downloads-{}", item.id))
-                            .mr_auto()
-                            .gap_1()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::palette().text_muted)
-                            .child(Icon::new(MdIcon::Download).size_3p5())
-                            .child(compact_count(downloads)),
-                    )
-                })
                 .children(buttons),
         );
     match slot {
@@ -430,7 +435,7 @@ fn mod_card<P: 'static>(
     }
 }
 
-/// The card's top part (icon, name, chips, description), as a part of
+/// The card's top part (icon, name, downloads, chips, description), as a part of
 /// [`CardSlot::part`].
 const HEADER: u64 = 1;
 
