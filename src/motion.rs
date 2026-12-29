@@ -158,6 +158,12 @@ pub const PAGE: Play = Play {
     bounce: 1.,
 };
 
+/// What the next of its kind waits for, as a snackbar that is replaced.
+pub const MAKE_WAY: Play = Play {
+    go: Beat::leave(0.5),
+    ..PAGE
+};
+
 /// What drops from a button.
 pub const PANEL: Play = Play {
     come: Beat::enter(0.7),

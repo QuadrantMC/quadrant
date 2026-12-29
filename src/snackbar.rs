@@ -1,6 +1,7 @@
 //! The app's snackbar: one message at a time, bottom left, replaced by the
 //! next and hidden after a timeout or by its clear button. It leaves as it
-//! came, while the next one comes in over it.
+//! came, and the next one comes in once it is gone, so that the words of two
+//! are never over each other.
 
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
-    motion::{Leaving, PAGE, Ramp},
+    motion::{Leaving, MAKE_WAY, PAGE, Play, Ramp},
     theme::{self, Palette, Tone},
     widgets::{self, Round},
 };
@@ -186,7 +187,7 @@ impl Snackbar {
 
     /// Replaces whatever is up and returns the new snackbar's generation.
     fn replace(&mut self, kind: SnackbarKind, message: Message, cx: &App) -> u64 {
-        self.hide(cx);
+        self.hide(MAKE_WAY, cx);
         self.generation += 1;
         self.shown = Some(Shown {
             generation: self.generation,
@@ -217,17 +218,17 @@ impl Snackbar {
     }
 
     /// Sends the snackbar that is up away.
-    fn hide(&mut self, cx: &App) {
+    fn hide(&mut self, play: Play, cx: &App) {
         if let Some(shown) = self.shown.take() {
             let up = std::mem::take(&mut self.up);
-            self.leaving.leave(shown, up, PAGE, cx);
+            self.leaving.leave(shown, up, play, cx);
         }
     }
 
     /// Hides the snackbar if it is still the one from `generation`.
     fn expire(&mut self, generation: u64, cx: &mut Context<Self>) {
         if generation == self.generation {
-            self.hide(cx);
+            self.hide(PAGE, cx);
             cx.notify();
         }
     }
@@ -235,7 +236,7 @@ impl Snackbar {
     /// Hides whatever is up, for screenshots.
     #[cfg(feature = "screenshot")]
     pub fn preview_gone(&mut self, cx: &mut Context<Self>) {
-        self.hide(cx);
+        self.hide(PAGE, cx);
         cx.notify();
     }
 }
@@ -338,7 +339,8 @@ impl Render for Snackbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let leaving = self.leaving.frame(window, cx);
         let leaving = leaving.map(|(gone, placed)| placed.apply(gone.draw(window, cx)));
-        let shown = self.shown.as_ref().map(|shown| {
+        let shown = self.shown.as_ref().filter(|_| leaving.is_none());
+        let shown = shown.map(|shown| {
             let placed = PAGE.at(self.up.toward(true, PAGE, window, cx));
             placed.apply(shown.draw(window, cx))
         });
@@ -400,7 +402,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_snackbar_leaves_as_it_came_and_the_next_one_comes_meanwhile(cx: &mut TestAppContext) {
+    fn a_snackbar_leaves_as_it_came_and_the_next_one_comes_after_it(cx: &mut TestAppContext) {
         let (page, cx) = page(cx);
         assert!(!frame(cx, MS), "nothing asks for frames");
         put_up("first", cx);
@@ -416,14 +418,15 @@ mod tests {
 
         put_up("second", cx);
         assert_eq!(cx.update(|_, cx| text(cx)), Some("second".into()));
-        assert_eq!(clear(1, cx), Some(rest));
-        assert_eq!(clear(2, cx).unwrap().y, start.y);
+        assert_eq!((clear(1, cx), clear(2, cx)), (Some(rest), None));
         assert!(frame(cx, 50 * MS));
-        let (old, new) = (clear(1, cx).unwrap(), clear(2, cx).unwrap());
+        let old = clear(1, cx).unwrap();
         assert!(old.y > rest.y && old.y < start.y);
-        assert!(new.y > rest.y && new.y < start.y);
+        assert_eq!(clear(2, cx), None);
+        assert!(frame(cx, 50 * MS));
+        assert_eq!((clear(1, cx), clear(2, cx).unwrap().y), (None, start.y));
         at_rest(cx);
-        assert_eq!((clear(1, cx), clear(2, cx).unwrap().y), (None, rest.y));
+        assert_eq!(clear(2, cx).unwrap().y, rest.y);
 
         // Cleared, it lets through at once what is clicked where it was.
         let button = clear(2, cx).unwrap();
