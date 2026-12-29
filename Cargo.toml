@@ -268,3 +268,12 @@ xkeyboard-config = "*"
 ca-certificates = "*"
 vulkan-loader = "*"
 xdg-utils = "*"
+
+# Without this a frame takes a debug build longer than a refresh, so that what
+# moves stutters: these lay out, shape and draw all of it.
+[profile.dev.package]
+gpui = { opt-level = 3 }
+gpui-base = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+taffy = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
