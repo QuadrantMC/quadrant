@@ -263,46 +263,90 @@ fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-fn a_modpacks_mods_come_over_the_list_and_turn_back_midway(cx: &mut gpui::TestAppContext) {
+fn a_modpacks_mods_grow_out_of_its_card_and_turn_back_midway(cx: &mut gpui::TestAppContext) {
+    use crate::test_app::{at_rest, frame};
+    const MS: std::time::Duration = std::time::Duration::from_millis(1);
+    for (row, header) in [("pack-0", "pack-header"), ("pack-1", "shared-header")] {
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+        let cx = &mut cx;
+        at_rest(cx);
+        let bar = |cx: &mut gpui::VisualTestContext| cx.debug_bounds(header).map(|bar| bar.top());
+        let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+        let back = |cx: &mut gpui::VisualTestContext| {
+            page.update(cx, |page, cx| assert!(page.back(cx)));
+            cx.run_until_parked();
+        };
+
+        let card = cx.debug_bounds(row).unwrap().top();
+        press(row, cx);
+        assert_eq!(bar(cx), Some(card), "it starts as the card");
+        assert!(frame(cx, 40 * MS));
+        let midway = bar(cx).unwrap();
+        assert!(midway < card, "it rises: {midway} after {card}");
+        assert!(cx.debug_bounds(row).is_some(), "over the list");
+        let below =
+            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sync-panel").map(|it| it.top());
+        let below_midway = below(cx);
+
+        // Back at once: it shrinks from where it is, and the list has the clicks.
+        back(cx);
+        assert_eq!(bar(cx), Some(midway));
+        assert!(frame(cx, 20 * MS));
+        assert!(bar(cx).is_some());
+        press("pack-0", cx);
+        assert_eq!(title(cx), Some("Pack".into()));
+        at_rest(cx);
+        back(cx);
+        at_rest(cx);
+        assert_eq!(bar(cx), None);
+
+        press(row, cx);
+        at_rest(cx);
+        assert!(bar(cx).unwrap() < midway);
+        assert!(
+            below(cx).is_none() || below(cx) < below_midway,
+            "what is below rises with it"
+        );
+        assert!(cx.debug_bounds(row).is_none(), "the list is gone");
+        assert!(!frame(cx, 40 * MS), "nothing asks for frames");
+
+        // It finds its card where that is by now.
+        cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(900.)));
+        at_rest(cx);
+        back(cx);
+        assert!(frame(cx, 200 * MS));
+        let (bar_now, card) = (bar(cx).unwrap(), cx.debug_bounds(row).unwrap().top());
+        assert!((bar_now - card).abs() < gpui::px(8.), "{bar_now} by {card}");
+        at_rest(cx);
+
+        press(row, cx);
+        at_rest(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        back(cx);
+        assert_eq!(bar(cx), None);
+        assert!(cx.debug_bounds(row).is_some());
+    }
+}
+
+#[gpui::test]
+fn mods_without_a_card_on_screen_come_up_over_the_list(cx: &mut gpui::TestAppContext) {
     use crate::test_app::{at_rest, frame};
     const MS: std::time::Duration = std::time::Duration::from_millis(1);
     let dir = tempfile::tempdir().unwrap();
-    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    let (page, mut cx) = open_list(None, dir.path(), cx);
     at_rest(&mut cx);
-    let mods =
-        |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sync-panel").map(|panel| panel.top());
-    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
-
-    press("pack-1", &mut cx);
-    let start = mods(&mut cx).unwrap();
+    let bar = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("pack-header").unwrap().top();
+    page.update_in(&mut cx, |page, window, cx| {
+        page.open_details(local("Unlisted", None), window, cx)
+    });
+    cx.run_until_parked();
+    let start = bar(&mut cx);
     assert!(frame(&mut cx, 40 * MS));
-    let midway = mods(&mut cx).unwrap();
-    assert!(midway < start, "they rise: {midway} after {start}");
-    assert!(cx.debug_bounds("pack-1").is_some(), "over the list");
-
-    // Back at once: they sink from where they are, and the list has the clicks.
-    page.update(&mut cx, |page, cx| page.back(cx));
-    cx.run_until_parked();
-    assert_eq!(mods(&mut cx), Some(midway));
-    assert!(frame(&mut cx, 20 * MS));
-    assert!(mods(&mut cx).is_some());
-    press("pack-0", &mut cx);
-    assert_eq!(title(&cx), Some("Pack".into()));
-
-    page.update(&mut cx, |page, cx| page.back(cx));
+    assert!(bar(&mut cx) < start);
     at_rest(&mut cx);
-    assert!(cx.debug_bounds("pack-0").is_some());
-    press("pack-1", &mut cx);
-    at_rest(&mut cx);
-    let rest = mods(&mut cx).unwrap();
-    assert!((start - rest - gpui::px(8.)).abs() < gpui::px(1.));
-    assert!(cx.debug_bounds("pack-1").is_none(), "the list is gone");
-    assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
-
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    page.update(&mut cx, |page, cx| page.back(cx));
-    cx.run_until_parked();
-    assert_eq!(mods(&mut cx), None);
+    assert!((start - bar(&mut cx) - gpui::px(8.)).abs() < gpui::px(1.));
 }
 
 #[gpui::test]

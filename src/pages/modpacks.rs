@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use quadrant_core::{
     account::quadrant_sync::Modpack,
@@ -22,9 +22,9 @@ use crate::{
     dialog::{self, Ask},
     i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
-    motion::{FADE, PART, Ramp},
+    motion::{FADE, GROW, Grown, PART, Ramp},
     ops::{Ended, InFlight},
-    pages::{modpack_view::ModpackView, pack_ui::Back},
+    pages::{mod_cards::PackView as _, modpack_view::ModpackView, pack_ui::Back},
     snackbar::{self, SnackbarKind},
     theme,
 };
@@ -80,6 +80,33 @@ impl View {
             View::Shared { view, .. } => view.clone().into_any_element(),
         }
     }
+
+    /// The pack whose mods it shows.
+    fn pack(&self, cx: &App) -> Option<SharedString> {
+        match self {
+            View::List => None,
+            View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
+            View::Shared { view, .. } => Some(view.read(cx).name()),
+        }
+    }
+
+    /// Whether the bar with the pack's name, which grows out of its card, is on
+    /// screen.
+    fn shows_header(&self, cx: &App) -> bool {
+        match self {
+            View::List => false,
+            View::Details { view, .. } => view.read(cx).mod_cards().shows_header(),
+            View::Shared { view, .. } => view.read(cx).mod_cards().shows_header(),
+        }
+    }
+
+    fn grow(&self, grown: Grown, cx: &mut App) {
+        match self {
+            View::List => {}
+            View::Details { view, .. } => view.update(cx, |view, _| view.grow(grown)),
+            View::Shared { view, .. } => view.update(cx, |view, _| view.grow(grown)),
+        }
+    }
 }
 
 pub struct ModpacksPage {
@@ -90,6 +117,9 @@ pub struct ModpacksPage {
     leaving: Option<View>,
     /// How far a pack's mods are over the list, or over another pack's.
     over: Ramp,
+    /// The card in the list that a pack's mods grow out of or shrink back into.
+    /// Those without one, as a link's, come up over the list instead.
+    card: Option<Bounds<Pixels>>,
     /// Held while the page is shown.
     watch: Option<Watch>,
     /// The syncs the cloud refused for being older, waiting for the page to be
@@ -126,6 +156,7 @@ impl ModpacksPage {
             view: View::List,
             leaving: None,
             over: Ramp::default(),
+            card: None,
             watch: Some(LocalPacks::watch(cx)),
             sync_conflicts: Vec::new(),
         }
@@ -211,6 +242,13 @@ impl ModpacksPage {
             if !matches!(left, View::List) && !matches!(self.view, View::List) {
                 self.over = Ramp::default();
             }
+            let from_list = matches!(left, View::List);
+            let pack = if from_list { &self.view } else { &left };
+            let grows = from_list || matches!(self.view, View::List) && left.shows_header(cx);
+            self.card = pack
+                .pack(cx)
+                .filter(|_| grows)
+                .and_then(|name| self.list.update(cx, |list, cx| list.card_of(&name, cx)));
             self.leaving = Some(left);
         }
         cx.notify();
@@ -218,11 +256,7 @@ impl ModpacksPage {
 
     /// What the title bar names while a pack's mods are open: the pack.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
-        match &self.view {
-            View::List => None,
-            View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
-            View::Shared { view, .. } => Some(view.read(cx).name()),
-        }
+        self.view.pack(cx)
     }
 
     /// Goes back from a pack's mods to the list; false when already there.
@@ -341,13 +375,31 @@ impl Render for ModpacksPage {
                 page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
             });
         }
-        // A pack's mods come up over the list and sink away from it, and turn
-        // back wherever they are.
+        // A pack's mods grow out of its card over the list and shrink back into
+        // it, and turn back wherever they are.
         let to_list = matches!(self.view, View::List);
-        let share = self.over.toward(!to_list, PART, window, cx);
+        let play = if self.card.is_some() { GROW } else { PART };
+        let share = self.over.toward(!to_list, play, window, cx);
         if !self.over.moving() {
             self.leaving = None;
         }
+        let pack = match &self.leaving {
+            Some(leaving) if to_list => leaving,
+            _ => &self.view,
+        };
+        // The list goes on under them, and may scroll or be laid out anew.
+        if let Some(card) = &mut self.card
+            && self.leaving.is_some()
+            && let Some(name) = pack.pack(cx)
+        {
+            let now = self.list.update(cx, |list, cx| list.card_of(&name, cx));
+            *card = now.unwrap_or(*card);
+        }
+        let grown = match self.card.filter(|_| self.leaving.is_some()) {
+            Some(card) => Grown::out_of(card, share),
+            None => Grown::THERE,
+        };
+        pack.grow(grown, cx);
         let current = self.view.element(&self.list);
         let Some(leaving) = &self.leaving else {
             return current;
@@ -363,6 +415,10 @@ impl Render for ModpacksPage {
         let covers = layer()
             .occlude()
             .when_some(cover, |this, cover| this.bg(cover));
+        let place = match self.card {
+            Some(_) => GROW.at(1.),
+            None => PART.at(share),
+        };
         div()
             .size_full()
             .relative()
@@ -372,11 +428,7 @@ impl Render for ModpacksPage {
                     .child(under),
             )
             .child(FADE.at(share).reachable(!to_list).apply(covers))
-            .child(
-                PART.at(share)
-                    .reachable(!to_list)
-                    .apply(layer().child(over)),
-            )
+            .child(place.reachable(!to_list).apply(layer().child(over)))
             .into_any_element()
     }
 }

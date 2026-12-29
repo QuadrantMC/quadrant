@@ -91,7 +91,9 @@ pub async fn cloud(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.modpacks(|page, _, cx| page.toggle_sync_panel(cx))?;
     camera.take(stage, "details-sync-panel.png").await?;
     streamer_mode(stage, true)?;
-    camera.take(stage, "details-sync-panel-streamer-mode.png").await?;
+    camera
+        .take(stage, "details-sync-panel-streamer-mode.png")
+        .await?;
     streamer_mode(stage, false)?;
     stage.modpacks(|page, _, cx| page.back(cx))?;
     stage.on_modpack(samples::ALPHA_PACK, |page, modpack, window, cx| {

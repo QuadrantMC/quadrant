@@ -93,11 +93,11 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
-    LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Rgba, SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg,
-    TimedTransformation, Transformation, Window, fill, point, px, size,
+    AbsoluteLength, AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Div,
+    Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, SpringAnimation, SpringConfig, SpringPlayback,
+    SpringState, Styled, Svg, TimedTransformation, Transformation, Window, fill, point, px, size,
 };
 
 use crate::theme::{self, Motion};
@@ -358,6 +358,7 @@ impl Placed {
         Moved {
             child: element.into_any_element(),
             offset: self.offset,
+            below: None,
             reachable: self.reachable,
         }
     }
@@ -367,6 +368,8 @@ impl Placed {
 pub struct Moved {
     child: AnyElement,
     offset: Pixels,
+    /// How much lower still something is drawn that is laid out before it.
+    below: Option<Rc<Cell<Pixels>>>,
     reachable: bool,
 }
 
@@ -375,6 +378,7 @@ pub fn lowered(child: AnyElement, offset: Pixels) -> Moved {
     Moved {
         child,
         offset,
+        below: None,
         reachable: true,
     }
 }
@@ -413,7 +417,8 @@ impl Element for Moved {
         // The pointer finds nothing of what is laid out in an empty mask. It is
         // painted under the mask around it all the same.
         let mask = (!self.reachable).then(ContentMask::default);
-        window.with_element_offset(point(px(0.), self.offset), |window| {
+        let below = self.below.as_ref().map_or(px(0.), |below| below.get());
+        window.with_element_offset(point(px(0.), self.offset + below), |window| {
             window.with_content_mask(mask, |window| self.child.prepaint(window, cx));
         });
     }
@@ -1035,27 +1040,77 @@ const FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 /// so the content inside never stretches. The child draws no background of
 /// its own; this paints `background` with `radius` corners behind the
 /// window.
-pub struct Reveal {
+struct Reveal {
     child: AnyElement,
     origin: Bounds<Pixels>,
     remaining: f32,
     background: Rgba,
     radius: Pixels,
+    sunk: Rc<Cell<Pixels>>,
 }
 
-pub fn reveal(
-    child: impl IntoElement,
-    origin: Bounds<Pixels>,
-    remaining: f32,
-    background: Rgba,
-    radius: Pixels,
-) -> Reveal {
-    Reveal {
-        child: child.into_any_element(),
-        origin,
-        remaining,
-        background,
-        radius,
+/// How much of its way the panel of a [`Grown`] page has gone when the rest of
+/// the page starts to come in. On the way back that is gone by then.
+const REST_WAITS: f32 = 0.4;
+
+/// Where the parts of a page are that grows out of a card and shrinks back into
+/// it: its first panel starts as large as the card, the rest fades in later.
+#[derive(Clone)]
+pub struct Grown {
+    /// The card, and how much of the way back to it is left. `None` in place.
+    from: Option<(Bounds<Pixels>, f32)>,
+    /// How far the bottom of the panel is below its place this frame.
+    sunk: Option<Rc<Cell<Pixels>>>,
+    rest: Placed,
+}
+
+impl Grown {
+    pub const THERE: Self = Self {
+        from: None,
+        sunk: None,
+        rest: Placed::THERE,
+    };
+
+    /// `share` of the way out of `card`, as a [`Ramp`] says that plays [`GROW`].
+    pub fn out_of(card: Bounds<Pixels>, share: f32) -> Self {
+        let rest = (share - REST_WAITS) / (1. - REST_WAITS);
+        Self {
+            from: Some((card, (1. - share).min(1.))),
+            sunk: Some(Rc::default()),
+            rest: GROW.at(rest.max(0.)),
+        }
+    }
+
+    /// The page's first panel, on [`theme::Palette::surface`] with `radius`
+    /// corners.
+    pub fn panel(&self, panel: Div, radius: impl Into<AbsoluteLength>) -> AnyElement {
+        let Some((card, remaining)) = self.from else {
+            return panel.into_any_element();
+        };
+        let panel = panel.bg(gpui::transparent_black());
+        let radius = radius.into().to_pixels(theme::rem());
+        Reveal {
+            child: panel.into_any_element(),
+            origin: card,
+            remaining,
+            background: theme::palette().surface,
+            radius,
+            sunk: self.sunk.clone().unwrap_or_default(),
+        }
+        .into_any_element()
+    }
+
+    /// Any other part of the page.
+    pub fn rest(&self, part: Div) -> Moved {
+        self.rest.apply(part)
+    }
+
+    /// A part under the panel, which it rises with. Lay it out after that.
+    pub fn below(&self, part: Div) -> Moved {
+        Moved {
+            below: self.sunk.clone(),
+            ..self.rest(part)
+        }
     }
 }
 
@@ -1108,6 +1163,8 @@ impl Element for Reveal {
     ) -> Bounds<Pixels> {
         let shown = reveal_window(bounds, self.origin, self.remaining);
         let offset = shown.origin - bounds.origin;
+        self.sunk
+            .set((shown.bottom() - bounds.bottom()).max(px(0.)));
         window.with_element_offset(offset, |window| {
             window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
                 self.child.prepaint(window, cx)

@@ -35,7 +35,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::{Entrance, reveal},
+    motion::Entrance,
     ops::{Ended, InFlight},
     pages::{
         install_location::{LocationPicker, is_pack},
@@ -346,25 +346,11 @@ impl Render for ModInstallView {
         if self.transition.over() {
             cx.emit(InstallViewEvent::Close);
         }
-        let details = self.render_details(
-            window_width,
-            frame.details.is_some(),
-            Prefs::global(cx).clip_icons,
-        );
-        let details = match frame.details {
-            Some((card, remaining)) => reveal(
-                details,
-                card,
-                remaining,
-                theme::palette().surface,
-                theme::radius_panel(),
-            )
-            .into_any_element(),
-            None => details.into_any_element(),
-        };
+        let details = self.render_details(window_width, Prefs::global(cx).clip_icons);
+        let details = frame.parts.panel(details, theme::radius_panel());
         // They come in after the details start growing, and fade out as those
         // shrink.
-        let rest = |panel: gpui::Div| frame.rest.apply(panel);
+        let rest = |panel: gpui::Div| frame.parts.rest(panel);
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
             widgets::cancel_button("cancel", t("cancel"), cx)

@@ -5,9 +5,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
@@ -197,6 +197,18 @@ impl ModpackList {
         let mut locals: Vec<Arc<LocalModpack>> = local.listed().cloned().collect();
         locals.sort_by(|a, b| listing_order(a, b));
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
+    }
+
+    /// Where the card of the pack `name` is, or was before other views covered
+    /// the list. `None` for one that wasn't on screen or is gone.
+    pub fn card_of(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        self.prepare(cx);
+        let mut packs = self.packs.iter();
+        let listed = packs.any(|pack| match pack {
+            Modpack::Local(local) | Modpack::Both(local, _) => local.name == name,
+            Modpack::Cloud(cloud) => cloud.record.name == name,
+        });
+        self.cards.drawn_at(name).filter(|_| listed)
     }
 
     /// Where the local modpack `name` is besides this computer.
@@ -461,6 +473,7 @@ impl ModpackList {
 impl Render for ModpackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(cx);
+        self.cards.next_frame();
         self.coming.frame(window, cx);
         div()
             .size_full()

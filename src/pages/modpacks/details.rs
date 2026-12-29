@@ -102,6 +102,10 @@ impl PackView for SharedPack {
         &self.cards
     }
 
+    fn mod_cards_mut(&mut self) -> &mut ModCards {
+        &mut self.cards
+    }
+
     /// The header bar with a way back to the list and the download, then the
     /// search box.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -166,13 +170,17 @@ impl PackView for SharedPack {
                         .child(review::warnings("shared-review", &self.review)),
                 )
             });
-        v_flex()
+        let grown = self.cards.grown();
+        let below = v_flex()
             .w_full()
-            .child(header)
             .children(self.sync_panel.clone())
             .when(mods > 0, |this| {
                 this.child(self.cards.search_bar(self.cards.counts(), cx))
-            })
+            });
+        v_flex()
+            .w_full()
+            .child(grown.panel(header, theme::radius_card()))
+            .child(grown.below(below))
             .into_any_element()
     }
 

@@ -2,14 +2,14 @@
 //! other in a short row. Pressing a row opens its Details, and what is rarely
 //! done with a pack is in its ⋯ menu.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::accesskit::Role;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    rems,
+    Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
@@ -52,6 +52,8 @@ pub struct Cards {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
+    /// Where the last frame that drew any drew each card, by its pack's name.
+    drawn: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
 }
 
 impl Cards {
@@ -60,7 +62,27 @@ impl Cards {
             prism: cx.new(PrismMenus::new),
             cloud,
             installer,
+            drawn: Rc::default(),
         }
+    }
+
+    /// Forgets where the cards were, before they are drawn again.
+    pub fn next_frame(&self) {
+        self.drawn.borrow_mut().clear();
+    }
+
+    /// Where the card of the pack `name` was drawn, if it was on screen.
+    pub fn drawn_at(&self, name: &str) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().get(name).copied()
+    }
+
+    /// Notes where the card it is put in is drawn, that of the pack `name`.
+    fn note_place(&self, name: &str) -> impl IntoElement + use<> {
+        let (drawn, name) = (self.drawn.clone(), name.to_string());
+        let note = move |bounds, _: &mut _, _: &mut _| {
+            drawn.borrow_mut().insert(name, bounds);
+        };
+        canvas(note, |_, _, _, _| {}).absolute().inset_0()
     }
 
     /// The row of `pack`, whose parts `place` tells from the other rows'.
@@ -122,6 +144,7 @@ impl Cards {
             .gap_1()
             .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
             .map(theme::card)
+            .child(self.note_place(&modpack.name))
             .child(pack_ui::about(
                 &modpack.name,
                 local_facts(modpack),
@@ -176,6 +199,7 @@ impl Cards {
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
         let open = modpack.clone();
         row(place, id("pack", &modpack.name), about, buttons)
+            .child(self.note_place(&modpack.name))
             .map(|row| {
                 opens(row, &modpack.name, cx, move || {
                     OpenMods::Local(open.clone())
@@ -209,7 +233,8 @@ impl Cards {
         let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
         let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
         let about = about(&modpack.name, badge, facts);
-        let row = row(place, id("pack", &modpack.name), about, buttons());
+        let row = row(place, id("pack", &modpack.name), about, buttons())
+            .child(self.note_place(&modpack.name));
         let open = cloud.and_then(|cloud| {
             let manifest = cloud.manifest.as_ref().ok()?.clone();
             Some((manifest, cloud.record.link()))
@@ -442,6 +467,7 @@ impl Cards {
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
         let row = row(place, id("cloud", &record.modpack_id), about, buttons)
+            .child(self.note_place(&record.name))
             .children(unreadable_cloud(pack));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {
