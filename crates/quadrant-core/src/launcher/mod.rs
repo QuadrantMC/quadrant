@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod files;
+pub mod graphics;
 pub mod install;
 pub mod instance;
 pub mod java;
