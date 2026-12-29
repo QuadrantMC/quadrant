@@ -3,15 +3,13 @@
 //! takes its place. Dropping the future of [`fetch_all`] cancels it, which
 //! leaves nothing half-written under a real name.
 
+mod meter;
+
 use std::{
     collections::HashSet,
     marker::PhantomData,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context as _, anyhow};
@@ -28,6 +26,7 @@ use crate::{
     fs::{Digests, copy_hashing, write_file_atomically},
     models::Transfer,
 };
+use meter::{Counted, Meter};
 
 /// How a file proves to be the right one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,11 +199,7 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
     let folder = job.path.parent().context("a file needs a folder")?;
     tokio::fs::create_dir_all(folder).await?;
     let partial = PartialDownload(partial_path(&job.path));
-    let mut counted = Counted {
-        meter,
-        bytes: 0,
-        kept: false,
-    };
+    let mut counted = Counted::new(meter);
     let mut on_bytes = |bytes| counted.set(bytes);
     let to = &partial.0;
     let right = match &job.expected {
@@ -231,8 +226,7 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
     tokio::task::spawn_blocking(move || move_into_place(&from, &to))
         .await?
         .with_context(|| format!("couldn't write {name}"))?;
-    counted.kept = true;
-    meter.file_done();
+    counted.keep();
     Ok(())
 }
 
@@ -291,6 +285,13 @@ pub(super) fn partial_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.part"))
 }
 
+/// Whether [`partial_path`] made the name of `path`.
+pub(super) fn is_partial(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.and_then(|name| name.strip_prefix('.')?.strip_suffix(".part"))
+        .is_some_and(|name| uuid::Uuid::try_parse(name).is_ok())
+}
+
 pub(super) fn make_executable(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -303,85 +304,6 @@ pub(super) fn make_executable(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
-}
-
-/// Adds up what the downloads that run side by side have received.
-struct Meter<'a> {
-    report: OnTransfer<'a>,
-    files: u64,
-    bytes: u64,
-    files_done: AtomicU64,
-    bytes_done: AtomicU64,
-    reported: Mutex<Option<Instant>>,
-}
-
-impl<'a> Meter<'a> {
-    fn new(jobs: &[FileJob], report: OnTransfer<'a>) -> Self {
-        let meter = Self {
-            report,
-            files: jobs.len() as u64,
-            bytes: jobs.iter().filter_map(|job| job.size).sum(),
-            files_done: AtomicU64::new(0),
-            bytes_done: AtomicU64::new(0),
-            reported: Mutex::new(None),
-        };
-        meter.tell(true);
-        meter
-    }
-
-    fn file_done(&self) {
-        let done = self.files_done.fetch_add(1, Ordering::Relaxed) + 1;
-        self.tell(done == self.files);
-    }
-
-    fn tell(&self, always: bool) {
-        const PAUSE: Duration = Duration::from_millis(50);
-        let mut reported = self
-            .reported
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !always && reported.is_some_and(|reported| reported.elapsed() < PAUSE) {
-            return;
-        }
-        *reported = Some(Instant::now());
-        (self.report)(Transfer {
-            files_done: self.files_done.load(Ordering::Relaxed),
-            files: self.files,
-            bytes_done: self.bytes_done.load(Ordering::Relaxed).min(self.bytes),
-            bytes: self.bytes,
-        });
-    }
-}
-
-/// The bytes of one download in the meter. A download that starts over or
-/// fails takes them out again.
-struct Counted<'a, 'b> {
-    meter: &'a Meter<'b>,
-    bytes: u64,
-    kept: bool,
-}
-
-impl Counted<'_, '_> {
-    fn set(&mut self, bytes: u64) {
-        let done = &self.meter.bytes_done;
-        if bytes >= self.bytes {
-            done.fetch_add(bytes - self.bytes, Ordering::Relaxed);
-        } else {
-            done.fetch_sub(self.bytes - bytes, Ordering::Relaxed);
-        }
-        self.bytes = bytes;
-        self.meter.tell(false);
-    }
-}
-
-impl Drop for Counted<'_, '_> {
-    fn drop(&mut self) {
-        if !self.kept {
-            self.meter
-                .bytes_done
-                .fetch_sub(self.bytes, Ordering::Relaxed);
-        }
-    }
 }
 
 /// Reads a list from `path`, or from `url` when the copy there is older than
@@ -503,7 +425,7 @@ mod tests {
         // Listed twice, as version files do.
         jobs.push(jobs[0].clone());
 
-        let transfers = Mutex::new(Vec::new());
+        let transfers = std::sync::Mutex::new(Vec::new());
         fetch_all(jobs.clone(), Check::Quick, &|transfer| {
             transfers.lock().unwrap().push(transfer)
         })

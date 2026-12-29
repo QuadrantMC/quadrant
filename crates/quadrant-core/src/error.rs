@@ -72,10 +72,12 @@ pub enum ErrorCode {
     JavaUnusable,
     InvalidArguments,
     InstanceRunning,
+    /// The modpack an instance plays with is gone.
+    InstanceModpackMissing,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 64] = [
+    pub const ALL: [ErrorCode; 65] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -140,6 +142,7 @@ impl ErrorCode {
         Self::JavaUnusable,
         Self::InvalidArguments,
         Self::InstanceRunning,
+        Self::InstanceModpackMissing,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -208,6 +211,7 @@ impl ErrorCode {
             Self::JavaUnusable => "errorJavaUnusable",
             Self::InvalidArguments => "errorInvalidArguments",
             Self::InstanceRunning => "errorInstanceRunning",
+            Self::InstanceModpackMissing => "errorInstanceModpackMissing",
         }
     }
 

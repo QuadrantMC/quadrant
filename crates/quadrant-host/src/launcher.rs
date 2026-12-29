@@ -28,8 +28,9 @@ mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
+    fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, Once, PoisonError},
     time::SystemTime,
 };
 
@@ -37,6 +38,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{InstanceChange, InstanceEvent, RunningGame},
+    game_dir::StrayMods,
     launcher::{
         instance::{Instance, InstanceLoader, Instances, LoaderVersion, NewInstance},
         loaders,
@@ -79,7 +81,20 @@ pub struct InstanceInfo {
     pub instance: Instance,
     /// The modpack that is applied to it.
     pub modpack: Option<String>,
+    /// What that is made for, where the instance has another Minecraft version
+    /// or loader. Its mods most likely don't load then.
+    pub made_for: Option<PackGame>,
+    /// Without a modpack, where its mods come from if they aren't its own.
+    pub stray_mods: Option<StrayMods>,
     pub state: InstanceState,
+}
+
+impl InstanceInfo {
+    /// Orders the instances of a modpack: the greatest is the one to play it
+    /// with.
+    pub fn suits_its_modpack(&self) -> impl Ord + use<> {
+        (self.made_for.is_none(), self.instance.last_played)
+    }
 }
 
 /// Every instance.
@@ -110,6 +125,8 @@ struct Inner {
     /// The instances whose game another process started, and that are watched
     /// for its end.
     watched: Mutex<HashSet<String>>,
+    /// Whether what is left of deleted instances was looked for.
+    cleaned: Once,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -134,6 +151,7 @@ impl Launcher {
                 jobs: Mutex::default(),
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
+                cleaned: Once::new(),
             }),
         }
     }
@@ -147,6 +165,14 @@ impl Launcher {
     /// Needs a Tokio runtime, as does [`Self::get`], to hear of the end of
     /// games that another Quadrant started.
     pub fn list(&self) -> Result<InstanceInfos> {
+        self.inner.cleaned.call_once(|| {
+            let instances = self.inner.instances.clone();
+            std::thread::spawn(move || {
+                if let Err(error) = instances.delete_leftovers() {
+                    log::warn!("Couldn't delete what is left of instances: {error:#}");
+                }
+            });
+        });
         let list = self.inner.instances.list()?;
         let instances = list.instances.into_iter();
         Ok(InstanceInfos {
@@ -164,14 +190,18 @@ impl Launcher {
     fn describe(&self, instance: Instance) -> Result<InstanceInfo> {
         let mc_folder = self.inner.config.minecraft_folder()?;
         let state = self.state(instance.id())?;
+        // Finding out the state can have counted the time of a game.
+        let instance = self.inner.instances.get(instance.id())?;
+        let game_dir = self.inner.instances.game_dir(instance.id())?;
+        let modpack = game_dir.applied_pack(&mc_folder);
+        let game = modpack
+            .as_ref()
+            .and_then(|modpack| PackGame::of(&mc_folder, modpack).ok());
         Ok(InstanceInfo {
-            modpack: self
-                .inner
-                .instances
-                .game_dir(instance.id())?
-                .applied_pack(&mc_folder),
-            // Finding out the state can have counted the time of a game.
-            instance: self.inner.instances.get(instance.id())?,
+            made_for: game.filter(|game| !game.runs_in(&instance)),
+            stray_mods: game_dir.stray_mods(&mc_folder),
+            modpack,
+            instance,
             state,
         })
     }
@@ -244,14 +274,15 @@ impl Launcher {
     }
 
     /// The instance to play a modpack with: the one that runs it and was played
-    /// last, or a new one of the modpack's name.
+    /// last, those with the game it is made for first, or a new one of the
+    /// modpack's name.
     pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
         let Inner { instances, .. } = &*self.inner;
         let mc_folder = self.inner.config.minecraft_folder()?;
         let running = instances.running_pack(&mc_folder, modpack)?;
-        let running = running.iter().filter_map(|id| instances.get(id).ok());
-        if let Some(instance) = running.max_by_key(|instance| instance.last_played) {
-            return Ok(instance);
+        let running = running.iter().filter_map(|id| self.get(id).ok());
+        if let Some(info) = running.max_by_key(InstanceInfo::suits_its_modpack) {
+            return Ok(info.instance);
         }
         let game = PackGame::of(&mc_folder, modpack)?;
         let instance = self.create(NewInstance {
@@ -334,9 +365,20 @@ fn newest(kind: ModLoader) -> InstanceLoader {
 }
 
 /// The game that a modpack is made for.
-struct PackGame {
-    minecraft_version: String,
-    loader: Option<ModLoader>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackGame {
+    pub minecraft_version: String,
+    pub loader: Option<ModLoader>,
+}
+
+impl fmt::Display for PackGame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.loader {
+            Some(loader) => write!(f, "{loader} {}", self.minecraft_version),
+            None => write!(f, "Minecraft {}", self.minecraft_version),
+        }
+    }
 }
 
 impl PackGame {
@@ -353,6 +395,16 @@ impl PackGame {
             minecraft_version: version.to_string(),
             loader,
         })
+    }
+
+    /// Quilt runs Fabric's mods too, and a modpack that names no loader leaves
+    /// it open.
+    fn runs_in(&self, instance: &Instance) -> bool {
+        let loader = instance.loader.as_ref().map(|loader| loader.kind);
+        self.minecraft_version == instance.minecraft_version
+            && (self.loader.is_none()
+                || self.loader == loader
+                || (self.loader, loader) == (Some(ModLoader::Fabric), Some(ModLoader::Quilt)))
     }
 
     /// Leaves the choice of a loader's version where it still can be meant.

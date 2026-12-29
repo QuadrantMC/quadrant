@@ -119,6 +119,23 @@ pub(super) fn on_its_own(command: &mut tokio::process::Command) {
     }
 }
 
+/// Lets `command` print when nobody reads that any more, since the pipes break
+/// when Quadrant closes. Java copes by itself, but a wrapper around it would be
+/// killed by the first line it prints then.
+pub(super) fn outlives_its_reader(command: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    // SAFETY: `signal` is one of the few functions that may be called between
+    // `fork` and `exec`. The program inherits that the signal is ignored.
+    unsafe {
+        command.pre_exec(|| match libc::signal(libc::SIGPIPE, libc::SIG_IGN) {
+            libc::SIG_ERR => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Kept {
     Same,

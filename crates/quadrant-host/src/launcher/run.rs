@@ -150,7 +150,8 @@ async fn wait(
 }
 
 /// The newest report of a crash since `since`: the game's own, or Java's when
-/// that itself crashed.
+/// that itself crashed. Users show these to others, so Java's, which has the
+/// whole command line, loses the access token first.
 pub(super) fn crash_report(game_folder: &Path, since: SystemTime) -> Option<PathBuf> {
     let files = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
     let reports = files(game_folder.join("crash-reports"));
@@ -163,5 +164,38 @@ pub(super) fn crash_report(game_folder: &Path, since: SystemTime) -> Option<Path
         let written = file.metadata().ok()?.modified().ok()?;
         (written >= since).then(|| (written, file.path()))
     });
-    written.max().map(|(_, path)| path)
+    let (_, path) = written.max()?;
+    let is_javas = path.parent() == Some(game_folder);
+    match is_javas.then(|| forget_token(&path)).unwrap_or(Ok(())) {
+        Ok(()) => Some(path),
+        Err(error) => {
+            log::warn!("Not offering {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+/// What the token comes after in a command line: the option since 1.6, and what
+/// older versions have in its place.
+const BEFORE_TOKEN: [&str; 2] = ["--accessToken ", "token:"];
+const HIDDEN: &str = "********";
+
+fn forget_token(report: &Path) -> std::io::Result<()> {
+    let written = std::fs::read(report)?;
+    let text = String::from_utf8_lossy(&written);
+    let without = BEFORE_TOKEN.iter().fold(text.to_string(), |text, before| {
+        let mut parts = text.split(before);
+        let mut without = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            let end = part.find(|c: char| c.is_whitespace() || c == ':');
+            without.push_str(before);
+            without.push_str(HIDDEN);
+            without.push_str(&part[end.unwrap_or(part.len())..]);
+        }
+        without
+    });
+    if without == text {
+        return Ok(());
+    }
+    quadrant_core::fs::write_file_atomically(report, without)
 }

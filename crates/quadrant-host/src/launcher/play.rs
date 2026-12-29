@@ -13,6 +13,7 @@ use anyhow::{Context as _, anyhow};
 use chrono::Utc;
 use quadrant_core::{
     account::minecraft::MinecraftError,
+    error::ErrorCode,
     events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
     launcher::{
         command::{self, GameCommand, Start},
@@ -30,11 +31,11 @@ use quadrant_core::{
 use tokio::process::{Child, Command};
 
 use super::{
-    InstanceState, Launcher,
+    InstanceInfo, InstanceState, Launcher,
     hooks::Hooks,
     lock,
     output::{Lines, Output},
-    process::{Process, on_its_own},
+    process::{Process, on_its_own, outlives_its_reader},
     record::Record,
     run::Running,
     slot::Slot,
@@ -160,6 +161,15 @@ impl Launcher {
         let id = &slot.id;
         let instances = &self.inner.instances;
         let instance = instances.get(id)?;
+        let info = self.describe(instance.clone())?;
+        if let Some(stray) = &info.stray_mods
+            && !stray.is_there
+            && instance.loader.is_some()
+        {
+            // A world that is opened without its mods can lose what they put
+            // into it.
+            return Err(PlayError::Failed(ErrorCode::InstanceModpackMissing.into()));
+        }
         let is_demo = options.demo;
         let options = instance.options.resolve(&self.inner.config.entries()?)?;
         let mut player = match is_demo {
@@ -197,7 +207,7 @@ impl Launcher {
         let output = Arc::new(Output::create(&run_folder)?);
         lock(&self.inner.outputs).insert(id.clone(), output.clone());
         let (lines, following) = Lines::follow(self.clone(), id.clone(), output);
-        for warning in warnings(&options, &prepared) {
+        for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
         let java = &graphics.java.program;
@@ -355,6 +365,7 @@ impl Launcher {
         let javas = java::delete_replaced(shared, &[]);
         // After the Javas, whose copies go with them.
         let mesa = graphics::delete_replaced(shared);
+        shared.delete_unfinished();
         if loaders + javas + mesa > 0 {
             log::info!(
                 "Deleted what updates replaced: {loaders} loaders, {javas} Javas, {mesa} of Mesa"
@@ -365,10 +376,13 @@ impl Launcher {
 }
 
 /// What the user should find in the log when the game doesn't work.
-fn warnings(options: &StartOptions, prepared: &Prepared) -> Vec<String> {
+fn warnings(info: &InstanceInfo, options: &StartOptions, prepared: &Prepared) -> Vec<String> {
     let Prepared { game, graphics, .. } = prepared;
     let version = &game.game.version;
     let mut warnings = Vec::new();
+    if let (Some(modpack), Some(made_for)) = (&info.modpack, &info.made_for) {
+        warnings.push(format!("The modpack {modpack} is made for {made_for}"));
+    }
     if let Some(loader) = game.loader.as_ref().filter(|loader| loader.is_fallback) {
         warnings.push(format!(
             "The newest loader couldn't be fetched, so this is the installed {}",
@@ -400,6 +414,7 @@ fn warnings(options: &StartOptions, prepared: &Prepared) -> Vec<String> {
 fn spawn(command: &GameCommand) -> quadrant_core::Result<Child> {
     let mut process = Command::new(&command.program);
     on_its_own(&mut process);
+    outlives_its_reader(&mut process);
     process
         .args(&command.arguments)
         .envs(

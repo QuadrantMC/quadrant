@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{paths, sources::Sources};
+use super::{files, paths, sources::Sources};
 use crate::Result;
 
 /// Where the shared files are, and where missing ones come from.
@@ -80,5 +80,53 @@ impl Shared {
 
     pub fn mesa(&self) -> PathBuf {
         self.root.join("mesa")
+    }
+
+    /// Deletes what installs that were cut short have left, as when the
+    /// computer loses its power. Don't call it while something is installed.
+    pub fn delete_unfinished(&self) {
+        let mut folders = vec![self.root.clone()];
+        while let Some(folder) = folders.pop() {
+            let entries = std::fs::read_dir(&folder).into_iter().flatten();
+            for entry in entries.flatten() {
+                let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                let path = entry.path();
+                let deleted = match (files::is_partial(&path), is_folder) {
+                    (true, true) => std::fs::remove_dir_all(&path),
+                    (true, false) => std::fs::remove_file(&path),
+                    (false, true) => {
+                        folders.push(path);
+                        continue;
+                    }
+                    (false, false) => continue,
+                };
+                if let Err(error) = deleted {
+                    log::warn!("Couldn't delete {}: {error}", path.display());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_unfinished_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Shared::new(dir.path());
+        shared.delete_unfinished();
+        let library = shared.libraries().join("a/1/a-1.jar");
+        let natives = files::partial_path(&shared.natives().join("1.8.9-x64"));
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(natives.join("deep")).unwrap();
+        for file in [&library, &files::partial_path(&library)] {
+            std::fs::write(file, "jar").unwrap();
+        }
+        shared.delete_unfinished();
+        let left = std::fs::read_dir(library.parent().unwrap()).unwrap();
+        assert_eq!(left.count(), 1);
+        assert!(library.is_file() && !natives.exists());
     }
 }

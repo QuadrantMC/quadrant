@@ -8,7 +8,7 @@ default = []
 curseforge = ["quadrant-core/curseforge"]
 # Minecraft accounts and starting the game. Without it the host neither offers
 # them nor asks Quadrant ID for access to a Minecraft account.
-launcher = ["quadrant-core/launcher", "dep:rustix", "dep:sysinfo"]
+launcher = ["quadrant-core/launcher", "dep:libc", "dep:rustix", "dep:sysinfo"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.
@@ -48,6 +48,8 @@ tokio = { workspace = true, features = ["test-util"] }
 zip = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
+# Lets a game's wrapper print after Quadrant closed.
+libc = { version = "0.2", optional = true }
 # Ends a game with everything it started.
 rustix = { version = "1", features = ["process"], optional = true }
 

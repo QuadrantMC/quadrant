@@ -2,6 +2,8 @@
 //! an `instance.json`, the game's own folder `minecraft`, and `run`, where the
 //! host keeps what it knows of the last start.
 
+mod folders;
+
 use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -22,6 +24,7 @@ use crate::{
     models::ModLoader,
     pack_dir::{PackDir, lock_packs},
 };
+use folders::{Leftover, copy_folder};
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -42,12 +45,6 @@ pub enum LoaderVersion {
     Exact {
         version: String,
     },
-}
-
-impl LoaderVersion {
-    pub fn is_exactly(&self, wanted: &str) -> bool {
-        matches!(self, Self::Exact { version } if version == wanted)
-    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -278,9 +275,8 @@ impl Instances {
 
         // Copied under a name that is no instance yet, and without the lock,
         // so that others can change theirs meanwhile.
-        std::fs::create_dir_all(&self.folder)?;
-        let partial = Leftover(self.hidden_folder());
-        copy_folder(&from, &partial.0, &|path| {
+        let partial = self.hidden_folder(&self.lock()?)?;
+        copy_folder(&from, &partial.folder, &|path| {
             let game = path.strip_prefix("minecraft").ok();
             path == Path::new(FILE)
                 || path == Path::new(RUN)
@@ -290,25 +286,46 @@ impl Instances {
         })?;
         let _lock = self.lock()?;
         copy.id = self.free_id(name)?;
-        std::fs::write(partial.0.join(FILE), serde_json::to_vec_pretty(&copy)?)?;
-        std::fs::rename(&partial.0, self.folder.join(&copy.id))?;
+        std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&copy)?)?;
+        std::fs::rename(&partial.folder, self.folder.join(&copy.id))?;
         Ok(copy)
     }
 
     /// Deletes an instance with its worlds and its own mods. A modpack that is
     /// applied to it stays.
     pub fn delete(&self, id: &str) -> Result<()> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
         let folder = self.folder(id)?;
         // Renamed first: it either is gone at once, or is still whole because
         // something uses it.
-        let hidden = self.hidden_folder();
-        std::fs::rename(folder, &hidden)?;
+        let hidden = self.hidden_folder(&lock)?;
+        std::fs::rename(folder, &hidden.folder)?;
         log::info!("Deleting the instance {id:?}");
-        // Links in it are deleted and not followed.
-        if let Err(error) = std::fs::remove_dir_all(&hidden) {
-            log::warn!("Couldn't delete all of {}: {error}", hidden.display());
+        Ok(())
+    }
+
+    /// Deletes what a copy or a deletion that was cut short has left, which is
+    /// also what another program had open. This can take a while.
+    pub fn delete_leftovers(&self) -> Result<()> {
+        if !self.folder.is_dir() {
+            return Ok(());
         }
+        let lock = self.lock()?;
+        let entries = std::fs::read_dir(&self.folder)?.flatten();
+        let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
+        let leftovers: Vec<_> = names
+            .filter_map(|name| {
+                let name = name.strip_prefix('.')?;
+                let name = name.strip_suffix(".lock").unwrap_or(name);
+                uuid::Uuid::try_parse(name).ok()?;
+                Some(name.to_string())
+            })
+            // One whose lock is taken is in use.
+            .filter_map(|name| Leftover::take(&self.folder, &name).ok())
+            .collect();
+        // Nobody has to wait for the rest.
+        drop(lock);
+        drop(leftovers);
         Ok(())
     }
 
@@ -366,44 +383,11 @@ impl Instances {
         free.context("there are no numbers left")
     }
 
-    fn hidden_folder(&self) -> PathBuf {
+    /// A name for a folder that is no instance, or no longer.
+    fn hidden_folder(&self, _lock: &InstancesLock) -> Result<Leftover> {
         let name = uuid::Uuid::new_v4().simple().to_string();
-        self.folder.join(format!(".{name}"))
+        Ok(Leftover::take(&self.folder, &name)?)
     }
-}
-
-/// An unfinished copy, deleted when it doesn't get its name.
-struct Leftover(PathBuf);
-
-impl Drop for Leftover {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Copies `from` to `to` except for the paths in it that `skip` names. A link
-/// is copied as one, so a modpack or a shared folder isn't doubled.
-fn copy_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
-    let mut folders = vec![PathBuf::new()];
-    while let Some(folder) = folders.pop() {
-        std::fs::create_dir_all(to.join(&folder))?;
-        for entry in std::fs::read_dir(from.join(&folder))? {
-            let entry = entry?;
-            let path = folder.join(entry.file_name());
-            if skip(&path) {
-                continue;
-            }
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
-                crate::game_dir::copy_link(&entry.path(), &to.join(&path))?;
-            } else if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file() {
-                std::fs::copy(entry.path(), to.join(&path))?;
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -507,6 +491,26 @@ mod tests {
             assert_eq!(code(instances.get(id)), "errorInstanceMissing", "{id:?}");
             assert_eq!(code(instances.delete(id)), "errorInstanceMissing", "{id:?}");
         }
+    }
+
+    #[test]
+    fn what_was_cut_short_is_deleted_later() {
+        let (dir, instances) = instances();
+        instances.delete_leftovers().unwrap();
+        instances.create(new("a")).unwrap();
+        let folder = dir.path().join("instances");
+        let in_use = instances.hidden_folder(&instances.lock().unwrap()).unwrap();
+        let left = folder.join(".0123456789abcdef0123456789abcdef");
+        for hidden in [&in_use.folder, &left] {
+            std::fs::create_dir_all(hidden.join("minecraft/saves")).unwrap();
+        }
+        std::fs::create_dir(folder.join(".mine")).unwrap();
+        instances.delete_leftovers().unwrap();
+        assert!(in_use.folder.is_dir() && !left.exists());
+        assert!(folder.join(".mine").is_dir() && instances.get("a").is_ok());
+        drop(in_use);
+        // `.mine`, the instance and the lock.
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3);
     }
 
     #[cfg(unix)]

@@ -54,6 +54,15 @@ pub struct GameDir {
     backups: PathBuf,
 }
 
+/// What a game loads its mods from where that is neither its own folder nor an
+/// applied modpack.
+#[cfg(feature = "launcher")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrayMods {
+    pub target: PathBuf,
+    pub is_there: bool,
+}
+
 impl GameDir {
     pub fn minecraft(mc_folder: &Path) -> Self {
         Self {
@@ -108,6 +117,20 @@ impl GameDir {
             return None;
         }
         Some(target.file_name()?.to_str()?.to_string())
+    }
+
+    /// Where `mods` leads when it is a link and no modpack of `mc_folder` is
+    /// applied: to a pack that is gone, or to another Minecraft folder.
+    #[cfg(feature = "launcher")]
+    pub fn stray_mods(&self, mc_folder: &Path) -> Option<StrayMods> {
+        if self.applied_pack(mc_folder).is_some() {
+            return None;
+        }
+        let target = self.mods().read_link().ok()?;
+        Some(StrayMods {
+            is_there: self.mods().is_dir(),
+            target,
+        })
     }
 
     pub(crate) fn runs(&self, pack: &PackDir) -> bool {

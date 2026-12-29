@@ -31,6 +31,7 @@ mkdir -p logs; echo log >logs/latest.log
 case "$PLAY" in
   crash) mkdir -p crash-reports; echo why >crash-reports/crash-1.txt; exit 255;;
   wait) trap 'echo saved; exit 0' TERM; echo ready; while :; do sleep 0.05; done;;
+  java-crash) echo "java_command: Main --accessToken secret --x token:secret:id" >hs_err_pid1.log; exit 134;;
   stubborn) trap '' TERM; echo ready; while :; do sleep 0.05; done;;
 esac
 "#;
@@ -284,6 +285,16 @@ async fn a_crash_comes_with_its_report() {
             .ends_with("crash-reports/crash-1.txt")
     );
 
+    // Java's own report has the command line.
+    games.does("java-crash");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    games.demo().await.unwrap();
+    let report = games.end().await.crash_report.unwrap();
+    assert_eq!(
+        fs::read_to_string(&report).unwrap(),
+        "java_command: Main --accessToken ******** --x token:********:id\n"
+    );
+
     // An older report isn't this game's.
     games.does("quick");
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -385,6 +396,36 @@ async fn an_install_is_cancelled() {
     };
     let (played, ()) = tokio::join!(games.demo(), stop);
     assert!(matches!(played, Err(PlayError::Cancelled)), "{played:?}");
+}
+
+#[test]
+fn a_wrapper_can_print_after_quadrant_closed() {
+    let first = tokio::runtime::Runtime::new().unwrap();
+    let games = first.block_on(async {
+        let games = Games::new();
+        let path = games.folders.path().join("wrapper");
+        // The shell's own `echo`, which the signal would end.
+        let script = "#!/bin/sh\n\"$@\" &\necho ready\n\
+            for i in 1 2 3 4 5 6 7 8; do sleep 0.1; echo more; done 2>/dev/null\n\
+            touch survived\n";
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let wrapper = Some(path.to_str().unwrap().to_string());
+        games
+            .launcher
+            .edit("a", |instance| instance.options.wrapper = wrapper)
+            .unwrap();
+        games.demo().await.unwrap();
+        games.until_printed("ready").await;
+        games
+    });
+    first.shutdown_background();
+    let survived = games.launcher.game_folder("a").unwrap().join("survived");
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while !survived.exists() {
+        assert!(std::time::Instant::now() < until, "the wrapper was ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -561,4 +602,38 @@ async fn a_modpack_gives_its_game_only_when_asked() {
     assert_eq!(get().instance.loader, Some(newest(ModLoader::Fabric)));
     launcher.detach_modpack("a").await.unwrap();
     assert_eq!(get().modpack, None);
+}
+
+#[tokio::test]
+async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    let get = || launcher.get(&id).unwrap();
+    assert_eq!((get().made_for, get().stray_mods), (None, None));
+
+    let game = (Some("1.20.1".to_string()), Some(ModLoader::Forge));
+    host.update_modpack(PACK.to_string(), None, game.0, game.1)
+        .await
+        .unwrap();
+    let made_for = get().made_for.unwrap();
+    assert_eq!(made_for.to_string(), "Forge 1.20.1");
+    // Its worlds are in there, so it isn't changed behind the user's back.
+    assert_eq!(launcher.for_modpack(PACK).unwrap().id(), id);
+    launcher.apply_modpack(&id, PACK, true).await.unwrap();
+    assert_eq!(get().made_for, None);
+
+    // Deleted in a file manager.
+    let pack = quadrant_core::models::modpack_path(&folders.mc_folder, PACK);
+    fs::remove_dir_all(&pack).unwrap();
+    let info = get();
+    let stray = info.stray_mods.unwrap();
+    assert_eq!((info.modpack, stray.is_there), (None, false));
+    assert_eq!(stray.target, pack);
+    let played = launcher.play(&id, PlayOptions { demo: true }).await;
+    assert_eq!(code(played), "errorInstanceModpackMissing");
+    launcher.detach_modpack(&id).await.unwrap();
+    assert_eq!(get().stray_mods, None);
 }

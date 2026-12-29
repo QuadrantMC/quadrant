@@ -16,6 +16,9 @@ pub fn json(info: &InstanceInfo) -> Value {
     let mut value = json!(info.instance);
     value["id"] = json!(info.instance.id());
     value["modpack"] = json!(info.modpack);
+    value["modpackMadeFor"] = json!(info.made_for);
+    let stray = info.stray_mods.as_ref();
+    value["strayMods"] = json!(stray.map(|stray| &stray.target));
     value["state"] = json!(info.state);
     value
 }
@@ -88,11 +91,7 @@ pub fn one(info: &InstanceInfo, folder: &Path) -> String {
         ["id", instance.id()].map(str::to_string),
         ["minecraft", &instance.minecraft_version].map(str::to_string),
         ["loader".to_string(), loader(instance)],
-        [
-            "modpack",
-            info.modpack.as_deref().unwrap_or("none, its own mods"),
-        ]
-        .map(str::to_string),
+        ["modpack".to_string(), modpack(info)],
         ["folder".to_string(), folder.display().to_string()],
         ["state".to_string(), state(&info.state)],
         ["played".to_string(), duration(instance.seconds_played)],
@@ -119,6 +118,20 @@ pub fn one(info: &InstanceInfo, folder: &Path) -> String {
     chosen("opens", options.quick_play.as_ref().map(quick_play));
     chosen("graphics", options.graphics.map(graphics));
     table(&rows)
+}
+
+fn modpack(info: &InstanceInfo) -> String {
+    match (&info.modpack, &info.made_for, &info.stray_mods) {
+        (Some(modpack), Some(game), _) => format!("{modpack}, which is made for {game}"),
+        (Some(modpack), None, _) => modpack.clone(),
+        (None, _, Some(stray)) if stray.is_there => {
+            format!("none, its mods are in {}", stray.target.display())
+        }
+        (None, _, Some(stray)) => {
+            format!("gone, it was in {}", stray.target.display())
+        }
+        (None, _, None) => "none, its own mods".to_string(),
+    }
 }
 
 fn java(java: &JavaChoice) -> String {
