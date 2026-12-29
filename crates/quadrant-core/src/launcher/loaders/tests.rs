@@ -363,3 +363,20 @@ async fn replaced_versions_go_unless_an_instance_wants_them() {
     assert!(is_there("fabric-1-1.12.2") && !is_there("fabric-2-1.12.2"));
     assert!(is_there("1.12.2"));
 }
+
+#[tokio::test]
+async fn forge_is_a_beta_until_a_version_is_recommended() {
+    let servers = Servers::new();
+    let list = "<version>1.12.2-14.23.5.2864</version><version>1.5.2-7.8.1.738</version>";
+    let path = "/forge/net/minecraftforge/forge/maven-metadata.xml";
+    servers.has(path, list);
+    let marks =
+        r#"{"promos": {"1.12.2-recommended": "14.23.5.2859", "1.5.2-latest": "7.8.1.738"}}"#;
+    servers.has("/forge-marks.json", marks);
+    let shared = servers.shared();
+    for (minecraft, stable) in [("1.12.2", true), ("1.5.2", false)] {
+        let listed = versions(&shared, ModLoader::Forge, minecraft, AT_START).await;
+        let listed = listed.unwrap();
+        assert_eq!((listed[0].stable, listed[0].recommended), (stable, false));
+    }
+}

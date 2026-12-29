@@ -54,6 +54,8 @@ pub(super) async fn forge_versions(
             let recommended = marks.promos.get(&format!("{minecraft}-recommended"));
             for loader in &mut listed {
                 loader.recommended = Some(&loader.version) == recommended;
+                // Forge calls itself a beta in the game until then.
+                loader.stable = recommended.is_some();
             }
         }
         Err(error) => log::warn!("Couldn't find out which Forge is recommended: {error:#}"),

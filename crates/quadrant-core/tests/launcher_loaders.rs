@@ -60,7 +60,6 @@ async fn install(minecraft: &str, kind: ModLoader, version: LoaderVersion) -> In
     for progress in steps.into_inner().unwrap() {
         println!("  {progress:?}");
     }
-    assert!(!loader.is_fallback);
     installed
 }
 
@@ -68,7 +67,9 @@ async fn install(minecraft: &str, kind: ModLoader, version: LoaderVersion) -> In
 /// there, and puts its command together.
 async fn check(minecraft: &str, kind: ModLoader, version: LoaderVersion) {
     let InstalledGame { game, loader } = install(minecraft, kind, version).await;
-    let version = loader.unwrap().version;
+    let loader = loader.unwrap();
+    assert!(!loader.is_fallback);
+    let version = loader.version;
     let started = Instant::now();
     let again = install(minecraft, kind, LoaderVersion::Exact { version }).await;
     println!("  again in {:?}", started.elapsed());
