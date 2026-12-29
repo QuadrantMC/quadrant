@@ -52,8 +52,9 @@ pub struct Cards {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
-    /// Where the last frame that drew any drew each card, by its pack's name.
-    drawn: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// Where the last frame that drew the list drew each card, by its id.
+    /// `None` until the list is drawn again after other views covered it.
+    drawn: Rc<RefCell<Option<HashMap<SharedString, Bounds<Pixels>>>>>,
 }
 
 impl Cards {
@@ -68,19 +69,34 @@ impl Cards {
 
     /// Forgets where the cards were, before they are drawn again.
     pub fn next_frame(&self) {
-        self.drawn.borrow_mut().clear();
+        *self.drawn.borrow_mut() = Some(HashMap::new());
     }
 
-    /// Where the card of the pack `name` was drawn, if it was on screen.
-    pub fn drawn_at(&self, name: &str) -> Option<Bounds<Pixels>> {
-        self.drawn.borrow().get(name).copied()
+    /// Forgets that the cards were drawn, as other views covered them since.
+    pub fn uncover(&self) {
+        *self.drawn.borrow_mut() = None;
     }
 
-    /// Notes where the card it is put in is drawn, that of the pack `name`.
-    fn note_place(&self, name: &str) -> impl IntoElement + use<> {
-        let (drawn, name) = (self.drawn.clone(), name.to_string());
+    pub fn were_drawn(&self) -> bool {
+        self.drawn.borrow().is_some()
+    }
+
+    /// Where the card of `pack` was drawn, if it was on screen.
+    pub fn drawn_at(&self, pack: &Pack) -> Option<Bounds<Pixels>> {
+        let id = match pack {
+            Modpack::Local(local) | Modpack::Both(local, _) => id("pack", &local.name),
+            Modpack::Cloud(cloud) => id("cloud", &cloud.record.modpack_id),
+        };
+        self.drawn.borrow().as_ref()?.get(&id).copied()
+    }
+
+    /// Notes where the card with `id` is drawn, in which it is put.
+    fn note_place(&self, id: SharedString) -> impl IntoElement + use<> {
+        let drawn = self.drawn.clone();
         let note = move |bounds, _: &mut _, _: &mut _| {
-            drawn.borrow_mut().insert(name, bounds);
+            if let Some(drawn) = &mut *drawn.borrow_mut() {
+                drawn.insert(id, bounds);
+            }
         };
         canvas(note, |_, _, _, _| {}).absolute().inset_0()
     }
@@ -144,7 +160,7 @@ impl Cards {
             .gap_1()
             .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
             .map(theme::card)
-            .child(self.note_place(&modpack.name))
+            .child(self.note_place(id("pack", &modpack.name)))
             .child(pack_ui::about(
                 &modpack.name,
                 local_facts(modpack),
@@ -199,7 +215,7 @@ impl Cards {
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
         let open = modpack.clone();
         row(place, id("pack", &modpack.name), about, buttons)
-            .child(self.note_place(&modpack.name))
+            .child(self.note_place(id("pack", &modpack.name)))
             .map(|row| {
                 opens(row, &modpack.name, cx, move || {
                     OpenMods::Local(open.clone())
@@ -221,20 +237,29 @@ impl Cards {
         cx: &mut Context<ModpackList>,
     ) -> AnyElement {
         let ops = InFlight::<Op>::global(cx);
-        let shared = ops.read(cx).iter().find_map(|op| match op {
+        let install = ops.read(cx).iter().find_map(|op| match op {
             Op::Install {
-                modpack: coming, ..
-            } if coming.name == modpack.name => {
-                let mods = Some(coming.mods.len());
-                Some(facts(coming.mod_loader, &coming.version, mods))
-            }
+                modpack: coming,
+                link,
+            } if coming.name == modpack.name => Some((coming, link)),
             _ => None,
+        });
+        let shared = install.map(|(coming, _)| {
+            let mods = Some(coming.mods.len());
+            facts(coming.mod_loader, &coming.version, mods)
+        });
+        // One from a share code may only have the name of a synced one.
+        let cloud = cloud.filter(|cloud| {
+            install.is_none_or(|(_, link)| {
+                let from = link.as_ref().map(|link| &link.modpack_id);
+                from == Some(&cloud.record.modpack_id)
+            })
         });
         let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
         let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
         let about = about(&modpack.name, badge, facts);
         let row = row(place, id("pack", &modpack.name), about, buttons())
-            .child(self.note_place(&modpack.name));
+            .child(self.note_place(id("pack", &modpack.name)));
         let open = cloud.and_then(|cloud| {
             let manifest = cloud.manifest.as_ref().ok()?.clone();
             Some((manifest, cloud.record.link()))
@@ -467,7 +492,7 @@ impl Cards {
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
         let row = row(place, id("cloud", &record.modpack_id), about, buttons)
-            .child(self.note_place(&record.name))
+            .child(self.note_place(id("cloud", &record.modpack_id)))
             .children(unreadable_cloud(pack));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {

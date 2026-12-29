@@ -113,6 +113,14 @@ enum New {
     Packs(Vec<String>),
 }
 
+/// The pack whose mods are shown over the list.
+pub enum Shown {
+    /// The one on this computer with this name.
+    Local(String),
+    /// The one in Quadrant Sync with this id.
+    Cloud(String),
+}
+
 impl EventEmitter<OpenMods> for ModpackList {}
 
 impl ModpackList {
@@ -199,16 +207,20 @@ impl ModpackList {
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
     }
 
-    /// Where the card of the pack `name` is, or was before other views covered
-    /// the list. `None` for one that wasn't on screen or is gone.
-    pub fn card_of(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    /// Where the card of `shown` was in the last frame that drew the list.
+    /// `None` for one that wasn't on screen or is gone.
+    pub fn card_of(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         self.prepare(cx);
-        let mut packs = self.packs.iter();
-        let listed = packs.any(|pack| match pack {
-            Modpack::Local(local) | Modpack::Both(local, _) => local.name == name,
-            Modpack::Cloud(cloud) => cloud.record.name == name,
-        });
-        self.cards.drawn_at(name).filter(|_| listed)
+        let pack = self.packs.iter().find(|pack| match (pack, shown) {
+            (Modpack::Local(local) | Modpack::Both(local, _), Shown::Local(name)) => {
+                local.name == *name
+            }
+            (Modpack::Cloud(cloud) | Modpack::Both(_, cloud), Shown::Cloud(id)) => {
+                cloud.record.modpack_id == *id
+            }
+            _ => false,
+        })?;
+        self.cards.drawn_at(pack)
     }
 
     /// Where the local modpack `name` is besides this computer.

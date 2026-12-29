@@ -85,9 +85,12 @@ impl SharedPack {
         self.modpack.name.clone().into()
     }
 
-    /// Whether it is the account's Quadrant Sync pack with this id.
-    pub fn is_synced_as(&self, modpack_id: &str) -> bool {
-        matches!(&self.origin, Origin::Cloud(link) if link.modpack_id == modpack_id)
+    /// The id it has in the account's Quadrant Sync, if it is from there.
+    pub fn synced_as(&self) -> Option<&str> {
+        match &self.origin {
+            Origin::Cloud(link) => Some(&link.modpack_id),
+            Origin::Share(_) => None,
+        }
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {

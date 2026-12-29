@@ -50,7 +50,7 @@ use cloud::CloudPack;
 use details::{Origin, SharedPack};
 pub use form::create;
 use install::Installer;
-use list::ModpackList;
+use list::{ModpackList, Shown};
 pub use op::is_installing;
 use op::{Op, Outcome};
 
@@ -87,6 +87,19 @@ impl View {
             View::List => None,
             View::Details { view, .. } => Some(view.read(cx).modpack().name.clone().into()),
             View::Shared { view, .. } => Some(view.read(cx).name()),
+        }
+    }
+
+    /// The pack in the list it was opened from. One a share code names isn't in
+    /// there.
+    fn card(&self, cx: &App) -> Option<Shown> {
+        match self {
+            View::List => None,
+            View::Details { view, .. } => Some(Shown::Local(view.read(cx).modpack().name.clone())),
+            View::Shared { view, .. } => {
+                let id = view.read(cx).synced_as()?;
+                Some(Shown::Cloud(id.to_string()))
+            }
         }
     }
 
@@ -201,7 +214,7 @@ impl ModpacksPage {
             }
             (Op::DeleteSynced(id), Ok(_)) => {
                 if let View::Shared { view, .. } = &self.view
-                    && view.read(cx).is_synced_as(id)
+                    && view.read(cx).synced_as() == Some(id)
                 {
                     self.show(View::List, cx);
                 }
@@ -245,10 +258,14 @@ impl ModpacksPage {
             let from_list = matches!(left, View::List);
             let pack = if from_list { &self.view } else { &left };
             let grows = from_list || matches!(self.view, View::List) && left.shows_header(cx);
-            self.card = pack
-                .pack(cx)
-                .filter(|_| grows)
-                .and_then(|name| self.list.update(cx, |list, cx| list.card_of(&name, cx)));
+            let shown = pack.card(cx).filter(|_| grows);
+            self.card = self.list.update(cx, |list, cx| {
+                let card = shown.and_then(|shown| list.card_of(&shown, cx));
+                if !from_list {
+                    list.cards.uncover();
+                }
+                card
+            });
             self.leaving = Some(left);
         }
         cx.notify();
@@ -387,13 +404,12 @@ impl Render for ModpacksPage {
             Some(leaving) if to_list => leaving,
             _ => &self.view,
         };
-        // The list goes on under them, and may scroll or be laid out anew.
-        if let Some(card) = &mut self.card
-            && self.leaving.is_some()
-            && let Some(name) = pack.pack(cx)
-        {
-            let now = self.list.update(cx, |list, cx| list.card_of(&name, cx));
-            *card = now.unwrap_or(*card);
+        // By now the card may be elsewhere in the list, or off screen.
+        if self.card.is_some() && self.leaving.is_some() && self.list.read(cx).cards.were_drawn() {
+            let shown = pack.card(cx);
+            self.card = self.list.update(cx, |list, cx| {
+                shown.and_then(|shown| list.card_of(&shown, cx))
+            });
         }
         let grown = match self.card.filter(|_| self.leaving.is_some()) {
             Some(card) => Grown::out_of(card, share),

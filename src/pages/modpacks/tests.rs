@@ -331,6 +331,30 @@ fn a_modpacks_mods_grow_out_of_its_card_and_turn_back_midway(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn mods_shrink_only_into_a_card_that_is_still_on_screen(cx: &mut gpui::TestAppContext) {
+    use crate::test_app::{at_rest, frame};
+    const MS: std::time::Duration = std::time::Duration::from_millis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(None, dir.path(), cx);
+    let cx = &mut cx;
+    let packs = |names: &[&str]| -> Vec<LocalModpack> {
+        let pack = |name: &&str| (*local(name, None)).clone();
+        names.iter().map(pack).collect()
+    };
+    show_local(packs(&["Pack"]), cx);
+    at_rest(cx);
+    press("pack-0", cx);
+    at_rest(cx);
+    let rest = cx.debug_bounds("pack-header").unwrap().top();
+    show_local(packs(&["Other"]), cx);
+    page.update(cx, |page, cx| assert!(page.back(cx)));
+    cx.run_until_parked();
+    assert!(frame(cx, 100 * MS));
+    let sunk = cx.debug_bounds("pack-header").unwrap().top() - rest;
+    assert!(sunk < gpui::px(9.), "it sinks where it is: {sunk}");
+}
+
+#[gpui::test]
 fn mods_without_a_card_on_screen_come_up_over_the_list(cx: &mut gpui::TestAppContext) {
     use crate::test_app::{at_rest, frame};
     const MS: std::time::Duration = std::time::Duration::from_millis(1);
