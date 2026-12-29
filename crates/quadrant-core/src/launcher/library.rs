@@ -116,9 +116,15 @@ impl MavenName {
     /// What two versions of the same library have in common. Only one of them
     /// may be on the classpath.
     fn identity(&self) -> (String, String, Option<String>, String) {
+        // The jar with all of ASM is another version of ASM itself. Fabric
+        // refuses to start when it finds both.
+        let artifact = match self.artifact.as_str() {
+            "asm-all" if self.group == "org.ow2.asm" => "asm",
+            artifact => artifact,
+        };
         (
             self.group.clone(),
-            self.artifact.clone(),
+            artifact.to_string(),
             self.classifier.clone(),
             self.extension.clone(),
         )
@@ -294,6 +300,21 @@ pub fn pick(shared: &Shared, libraries: &[Library], platform: &Platform) -> Resu
         }
     }
     Ok(picked)
+}
+
+/// The own file of each of `libraries`, whatever version of one another has.
+/// These are for an installer, whose tools don't share a classpath.
+pub(super) fn files_of(
+    shared: &Shared,
+    libraries: &[Library],
+    platform: &Platform,
+) -> Result<Vec<LibraryFile>> {
+    let none = Features::new();
+    let needed = libraries
+        .iter()
+        .filter(|library| rules::allow(&library.rules, platform, &none));
+    let files = needed.map(|library| library.file(shared, library.name.clone()));
+    files.filter_map(Result::transpose).collect()
 }
 
 /// Whether `name` is a natives jar for another system or processor. The rules
@@ -609,6 +630,20 @@ mod tests {
                 ),
                 (None, Some(1), sha1),
             ]
+        );
+    }
+
+    #[test]
+    fn all_of_asm_does_not_join_a_loaders_asm() {
+        let libraries = libraries(json!([
+            {"name": "org.ow2.asm:asm:9.9"},
+            {"name": "org.ow2.asm:asm-tree:9.9"},
+            {"name": "org.ow2.asm:asm-all:4.1"},
+        ]));
+        let (classpath, _) = names(&libraries, &platform(Os::Linux, Arch::X64));
+        assert_eq!(
+            classpath,
+            ["org.ow2.asm:asm:9.9", "org.ow2.asm:asm-tree:9.9"]
         );
     }
 

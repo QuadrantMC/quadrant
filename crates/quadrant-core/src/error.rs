@@ -64,13 +64,17 @@ pub enum ErrorCode {
     GameVersionMissing,
     GameVersionUnsupported,
     LoaderFilesMissing,
+    LoaderUnavailable,
+    LoaderInstallFailed,
+    DemoUnavailable,
+    ZinkUnavailable,
     JavaUnavailable,
     JavaUnusable,
     InvalidArguments,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 59] = [
+    pub const ALL: [ErrorCode; 63] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -127,6 +131,10 @@ impl ErrorCode {
         Self::GameVersionMissing,
         Self::GameVersionUnsupported,
         Self::LoaderFilesMissing,
+        Self::LoaderUnavailable,
+        Self::LoaderInstallFailed,
+        Self::DemoUnavailable,
+        Self::ZinkUnavailable,
         Self::JavaUnavailable,
         Self::JavaUnusable,
         Self::InvalidArguments,
@@ -190,6 +198,10 @@ impl ErrorCode {
             Self::GameVersionMissing => "errorGameVersionMissing",
             Self::GameVersionUnsupported => "errorGameVersionUnsupported",
             Self::LoaderFilesMissing => "errorLoaderFilesMissing",
+            Self::LoaderUnavailable => "errorLoaderUnavailable",
+            Self::LoaderInstallFailed => "errorLoaderInstallFailed",
+            Self::DemoUnavailable => "errorDemoUnavailable",
+            Self::ZinkUnavailable => "errorZinkUnavailable",
             Self::JavaUnavailable => "errorJavaUnavailable",
             Self::JavaUnusable => "errorJavaUnusable",
             Self::InvalidArguments => "errorInvalidArguments",
@@ -238,7 +250,7 @@ impl ErrorCode {
         }
     }
 
-    fn classify(error: &anyhow::Error) -> Option<Self> {
+    pub(crate) fn classify(error: &anyhow::Error) -> Option<Self> {
         // A code attached with `.context(code)` is only reachable through
         // anyhow's own downcast, not through the `chain()` of causes.
         if let Some(code) = error.downcast_ref::<Self>() {

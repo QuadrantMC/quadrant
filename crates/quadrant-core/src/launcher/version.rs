@@ -144,7 +144,7 @@ pub struct VersionFile {
     #[serde(default)]
     arguments: Arguments,
     #[serde(default)]
-    libraries: Vec<Library>,
+    pub(super) libraries: Vec<Library>,
     asset_index: Option<AssetIndexFile>,
     downloads: Option<Downloads>,
     java_version: Option<JavaRequirement>,
@@ -160,6 +160,8 @@ pub struct Version {
     pub minecraft: String,
     pub kind: VersionKind,
     pub main_class: String,
+    /// The one of the Minecraft version, whatever a loader starts first.
+    pub minecraft_main_class: String,
     /// The whole command line of versions before 1.13, split at spaces. A
     /// loader's replaces Minecraft's.
     pub legacy_arguments: Option<String>,
@@ -209,6 +211,9 @@ impl Version {
         let missing = |id: &str, what: &str| untrusted(format!("the version {id:?} has no {what}"));
         let mut chain = chain.into_iter().rev();
         let (minecraft, root) = chain.next().ok_or_else(|| missing("", "file"))?;
+        let main_class = root
+            .main_class
+            .ok_or_else(|| missing(&minecraft, "main class"))?;
         let mut merged = Self {
             client: root
                 .downloads
@@ -217,9 +222,8 @@ impl Version {
             asset_index: root
                 .asset_index
                 .ok_or_else(|| missing(&minecraft, "assets"))?,
-            main_class: root
-                .main_class
-                .ok_or_else(|| missing(&minecraft, "main class"))?,
+            minecraft_main_class: main_class.clone(),
+            main_class,
             id: minecraft.clone(),
             minecraft,
             kind: root.kind.unwrap_or(VersionKind::Unknown),
@@ -236,7 +240,12 @@ impl Version {
             if let Some(main_class) = file.main_class {
                 merged.main_class = main_class;
             }
-            if file.minecraft_arguments.is_some() {
+            // A loader for an old version can also have all of its arguments as
+            // a list, as Babric does. Most lists only add to the line.
+            let has_all = file.arguments.game.iter().any(|argument| {
+                matches!(argument, Argument::Plain(value) if value == "${auth_player_name}")
+            });
+            if file.minecraft_arguments.is_some() || has_all {
                 merged.legacy_arguments = file.minecraft_arguments;
             }
             merged.game_arguments.extend(file.arguments.game);
@@ -376,6 +385,20 @@ mod tests {
         );
         assert_eq!(arguments(&version.jvm_arguments, &[]), "-Da -Db");
         assert_eq!(arguments(&version.default_jvm_arguments, &[]), "-Xmx2G");
+    }
+
+    #[test]
+    fn a_loaders_list_of_all_arguments_replaces_the_line() {
+        let babric = json!({
+            "id": "babric",
+            "inheritsFrom": "1.12.2",
+            "arguments": {"game": ["${auth_player_name}", "${auth_session}"]},
+        });
+        let version = merge(&[babric, minecraft()]).unwrap();
+        assert_eq!(version.legacy_arguments, None);
+        let ornithe = json!({"id": "ornithe", "inheritsFrom": "1.12.2", "arguments": {"game": [], "jvm": ["-Dx=1"]}});
+        let version = merge(&[ornithe, minecraft()]).unwrap();
+        assert!(version.legacy_arguments.is_some());
     }
 
     #[test]

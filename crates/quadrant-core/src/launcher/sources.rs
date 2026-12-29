@@ -27,6 +27,20 @@ pub struct Sources {
     pub libraries: String,
     /// Has LWJGL's own builds, which Mojang doesn't offer for ARM on Linux.
     pub maven_central: String,
+    /// The lists and version files of the loaders that work like Fabric.
+    pub fabric: String,
+    pub quilt: String,
+    pub legacy_fabric: String,
+    pub ornithe: String,
+    pub babric: String,
+    /// The Maven repository with Forge's versions and installers.
+    pub forge: String,
+    /// Which versions of Forge are recommended.
+    pub forge_marks: String,
+    /// The Maven repository with NeoForge's versions and installers.
+    pub neoforge: String,
+    /// The releases of Mesa's OpenGL for Windows.
+    pub mesa: String,
 }
 
 impl Default for Sources {
@@ -38,6 +52,15 @@ impl Default for Sources {
             assets: "https://resources.download.minecraft.net".into(),
             libraries: "https://libraries.minecraft.net".into(),
             maven_central: "https://repo1.maven.org/maven2".into(),
+            fabric: "https://meta.fabricmc.net/v2".into(),
+            quilt: "https://meta.quiltmc.org/v3".into(),
+            legacy_fabric: "https://meta.legacyfabric.net/v2".into(),
+            ornithe: "https://meta.ornithemc.net/v3".into(),
+            babric: "https://meta.babric.glass-launcher.net/v2".into(),
+            forge: "https://maven.minecraftforge.net".into(),
+            forge_marks: "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json".into(),
+            neoforge: "https://maven.neoforged.net".into(),
+            mesa: "https://github.com/pal1000/mesa-dist-win/releases/download".into(),
         }
     }
 }
@@ -53,6 +76,15 @@ impl Sources {
             assets: format!("{base}/assets"),
             libraries: format!("{base}/libraries"),
             maven_central: format!("{base}/central"),
+            fabric: format!("{base}/fabric"),
+            quilt: format!("{base}/quilt"),
+            legacy_fabric: format!("{base}/legacy-fabric"),
+            ornithe: format!("{base}/ornithe"),
+            babric: format!("{base}/babric"),
+            forge: format!("{base}/forge"),
+            forge_marks: format!("{base}/forge-marks.json"),
+            neoforge: format!("{base}/neoforge"),
+            mesa: format!("{base}/mesa"),
         }
     }
 }
@@ -69,6 +101,21 @@ const HOSTS: &[(&str, &str)] = &[
     ("repo1.maven.org", "/maven2/"),
     ("api.adoptium.net", "/"),
     ("github.com", "/adoptium/"),
+    ("github.com", "/pal1000/mesa-dist-win/"),
+    ("meta.fabricmc.net", "/"),
+    ("maven.fabricmc.net", "/"),
+    ("meta.quiltmc.org", "/"),
+    ("maven.quiltmc.org", "/"),
+    ("meta.legacyfabric.net", "/"),
+    ("maven.legacyfabric.net", "/"),
+    ("repo.legacyfabric.net", "/"),
+    ("meta.ornithemc.net", "/"),
+    ("maven.ornithemc.net", "/"),
+    ("meta.babric.glass-launcher.net", "/"),
+    ("maven.glass-launcher.net", "/"),
+    ("maven.minecraftforge.net", "/"),
+    ("files.minecraftforge.net", "/"),
+    ("maven.neoforged.net", "/"),
     // Where GitHub sends whoever asks for a release's file.
     (
         "objects.githubusercontent.com",
@@ -191,6 +238,15 @@ mod tests {
             &sources.assets,
             &sources.libraries,
             &format!("{}/x.jar", sources.maven_central),
+            &sources.fabric,
+            &sources.quilt,
+            &sources.legacy_fabric,
+            &sources.ornithe,
+            &sources.babric,
+            &sources.forge,
+            &sources.forge_marks,
+            &sources.neoforge,
+            &format!("{}/x.7z", sources.mesa),
         ] {
             assert!(trusted(address).is_ok(), "{address}");
         }

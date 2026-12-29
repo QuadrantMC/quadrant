@@ -92,6 +92,7 @@ fn offline() -> Shared {
             assets: nobody.clone(),
             libraries: nobody.clone(),
             maven_central: nobody,
+            ..Sources::default()
         },
     )
 }

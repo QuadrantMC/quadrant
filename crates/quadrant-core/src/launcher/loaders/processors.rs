@@ -1,0 +1,382 @@
+//! The programs an installer of Forge or NeoForge runs to make the patched
+//! game out of Mojang's.
+//!
+//! They work in a folder of their own that looks like the shared one, and what
+//! they made goes to the libraries once all of them are done. So a cancelled
+//! install leaves nothing there.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use anyhow::{Context as _, anyhow};
+use serde::Deserialize;
+use sha1::Sha1;
+
+use super::archive;
+use crate::{
+    Result,
+    error::ErrorCode,
+    launcher::{
+        files::{self, Check, OnTransfer, Transfer},
+        java::{self, Java},
+        library::{Library, MavenName},
+        natives::PartialFolder,
+        paths::{self, untrusted},
+        platform::Platform,
+        shared::Shared,
+        version::JavaRequirement,
+    },
+    models::JavaChoice,
+};
+
+/// `install_profile.json` since Minecraft 1.12.2.
+#[derive(Deserialize)]
+pub(super) struct Profile {
+    pub spec: u32,
+    pub minecraft: String,
+    /// Where in the installer the version file is.
+    pub json: String,
+    /// What the names in `{}` mean.
+    #[serde(default)]
+    data: BTreeMap<String, Sided>,
+    #[serde(default)]
+    processors: Vec<Processor>,
+    /// Of the processors, and what the game looks for by itself.
+    #[serde(default)]
+    pub libraries: Vec<Library>,
+}
+
+#[derive(Deserialize)]
+struct Sided {
+    client: String,
+}
+
+#[derive(Deserialize)]
+struct Processor {
+    jar: MavenName,
+    #[serde(default)]
+    classpath: Vec<MavenName>,
+    #[serde(default)]
+    args: Vec<String>,
+    /// Files, and the SHA-1 each has to have.
+    #[serde(default)]
+    outputs: BTreeMap<String, String>,
+    sides: Option<Vec<String>>,
+}
+
+impl Processor {
+    fn is_for_client(&self) -> bool {
+        self.sides
+            .as_ref()
+            .is_none_or(|sides| sides.iter().any(|side| side == "client"))
+    }
+}
+
+pub(super) struct Work<'a> {
+    pub shared: &'a Shared,
+    pub profile: &'a Profile,
+    pub installer: &'a Path,
+    /// Mojang's jar.
+    pub game: &'a Path,
+    pub java: (&'a JavaRequirement, &'a Platform),
+    /// The libraries of the profile, which are there already.
+    pub listed: &'a HashSet<String>,
+    pub report: OnTransfer<'a>,
+}
+
+/// Longer than any of them takes on a slow computer.
+const PATIENCE: Duration = Duration::from_secs(30 * 60);
+
+/// Runs the processors for a client, and returns the files in the libraries
+/// that come from them.
+pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
+    let processors: Vec<_> = work
+        .profile
+        .processors
+        .iter()
+        .filter(|processor| processor.is_for_client())
+        .collect();
+    if processors.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (required, platform) = work.java;
+    let automatic = JavaChoice::Automatic;
+    let shared = work.shared;
+    let java = java::install(
+        shared,
+        &automatic,
+        required,
+        platform,
+        Check::Quick,
+        work.report,
+    )
+    .await?;
+    let mut bench = Bench::new(work)?;
+    let tell = |done: usize| {
+        (work.report)(Transfer {
+            files_done: done as u64,
+            files: processors.len() as u64,
+            ..Transfer::default()
+        });
+    };
+    for (index, processor) in processors.iter().enumerate() {
+        tell(index);
+        let outputs = bench.outputs(processor)?;
+        if !outputs.is_empty() && outputs.iter().all(|output| output.is_in(work.shared)) {
+            bench
+                .reused
+                .extend(outputs.into_iter().map(|output| output.path));
+            continue;
+        }
+        bench.run(processor, &java).await?;
+        for output in outputs {
+            let found = files::hash::<Sha1>(&bench.libraries().join(&output.path));
+            if found.ok().as_deref() != Some(&output.sha1) {
+                let error = anyhow!("{} made a wrong {}", processor.jar, output.path);
+                return Err(error.context(ErrorCode::LoaderInstallFailed));
+            }
+        }
+    }
+    tell(processors.len());
+    bench.finish()
+}
+
+/// A file that a processor makes.
+struct Output {
+    path: String,
+    sha1: String,
+}
+
+impl Output {
+    fn is_in(&self, shared: &Shared) -> bool {
+        files::has_hash::<Sha1>(&shared.libraries().join(&self.path), &self.sha1)
+    }
+}
+
+enum Meaning {
+    Library(MavenName),
+    Text(String),
+}
+
+/// Where the processors work.
+struct Bench<'a> {
+    work: &'a Work<'a>,
+    folder: PartialFolder,
+    names: HashMap<&'a str, Meaning>,
+    /// What an earlier install made that is right for this one.
+    reused: HashSet<String>,
+}
+
+impl<'a> Bench<'a> {
+    fn new(work: &'a Work<'a>) -> Result<Self> {
+        let folder = PartialFolder::beside(&work.shared.loaders().join("processors"))?;
+        std::fs::create_dir(folder.0.join("libraries"))?;
+        let mut names = HashMap::new();
+        let mut archive = archive::open(work.installer)?;
+        for (name, sided) in &work.profile.data {
+            let value = sided.client.as_str();
+            let meaning = if let Some(library) = bracketed(value, '[', ']') {
+                Meaning::Library(library.parse()?)
+            } else if let Some(text) = bracketed(value, '\'', '\'') {
+                Meaning::Text(text.to_string())
+            } else {
+                // A file in the installer.
+                let entry = value.trim_start_matches('/');
+                let file = folder.0.join("data").join(paths::relative(entry)?);
+                archive::extract(&mut archive, entry, &file)?;
+                Meaning::Text(text_of(&file)?)
+            };
+            names.insert(name.as_str(), meaning);
+        }
+        let libraries = folder.0.join("libraries");
+        for (name, value) in [
+            ("SIDE", "client".to_string()),
+            ("MINECRAFT_JAR", text_of(work.game)?),
+            ("MINECRAFT_VERSION", work.profile.minecraft.clone()),
+            ("INSTALLER", text_of(work.installer)?),
+            ("ROOT", text_of(&folder.0)?),
+            ("LIBRARY_DIR", text_of(&libraries)?),
+        ] {
+            names.insert(name, Meaning::Text(value));
+        }
+        Ok(Self {
+            work,
+            folder,
+            names,
+            reused: HashSet::new(),
+        })
+    }
+
+    fn libraries(&self) -> PathBuf {
+        self.folder.0.join("libraries")
+    }
+
+    /// Where a library is that is there, or where one that is made goes.
+    fn library(&self, name: &MavenName) -> Result<PathBuf> {
+        let path = name.path();
+        if self.work.listed.contains(&path) || self.reused.contains(&path) {
+            return Ok(self.work.shared.libraries().join(paths::relative(&path)?));
+        }
+        let file = self.libraries().join(paths::relative(&path)?);
+        std::fs::create_dir_all(file.parent().context("a library has a folder")?)?;
+        Ok(file)
+    }
+
+    /// What `argument` means: `[library]`, or text with names in `{}` and
+    /// quotes in it.
+    fn read(&self, argument: &str) -> Result<String> {
+        if let Some(library) = bracketed(argument, '[', ']') {
+            return text_of(&self.library(&library.parse()?)?);
+        }
+        let mut read = String::new();
+        let mut characters = argument.chars();
+        while let Some(character) = characters.next() {
+            let end = match character {
+                '\\' => {
+                    read.extend(characters.next());
+                    continue;
+                }
+                '{' => '}',
+                '\'' => '\'',
+                _ => {
+                    read.push(character);
+                    continue;
+                }
+            };
+            let rest = characters.as_str();
+            let (inner, after) = rest
+                .split_once(end)
+                .ok_or_else(|| untrusted(format!("the argument {argument:?} has no end")))?;
+            characters = after.chars();
+            if end == '\'' {
+                read.push_str(inner);
+                continue;
+            }
+            match self.names.get(inner) {
+                Some(Meaning::Text(text)) => read.push_str(text),
+                Some(Meaning::Library(name)) => read.push_str(&text_of(&self.library(name)?)?),
+                None => return Err(untrusted(format!("nobody knows what {inner:?} is"))),
+            }
+        }
+        Ok(read)
+    }
+
+    /// The files of `processor` with a known hash.
+    fn outputs(&self, processor: &Processor) -> Result<Vec<Output>> {
+        let outputs = processor.outputs.iter().map(|(file, sha1)| {
+            let library = match bracketed(file, '{', '}').and_then(|name| self.names.get(name)) {
+                Some(Meaning::Library(name)) => Some(name.clone()),
+                _ => bracketed(file, '[', ']').map(str::parse).transpose()?,
+            };
+            let library: MavenName =
+                library.ok_or_else(|| untrusted(format!("{file:?} is no library to make")))?;
+            Ok(Output {
+                path: library.path(),
+                sha1: self.read(sha1)?.to_ascii_lowercase(),
+            })
+        });
+        outputs.collect()
+    }
+
+    async fn run(&self, processor: &Processor, java: &Java) -> Result<()> {
+        let failed = |what: String| {
+            anyhow!("{} {what}", processor.jar).context(ErrorCode::LoaderInstallFailed)
+        };
+        let jars = std::iter::once(&processor.jar).chain(&processor.classpath);
+        let jars: Vec<_> = jars.map(|name| self.library(name)).collect::<Result<_>>()?;
+        let main_class = main_class(&jars[0])?;
+        let arguments = processor.args.iter().map(|argument| self.read(argument));
+        let arguments: Vec<_> = arguments.collect::<Result<_>>()?;
+        log::info!("Running {} {arguments:?}", processor.jar);
+        let mut command = tokio::process::Command::new(&java.program);
+        command
+            .arg("-cp")
+            .arg(std::env::join_paths(&jars)?)
+            .arg(main_class)
+            .args(arguments)
+            .current_dir(&self.folder.0)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let output = tokio::time::timeout(PATIENCE, command.output())
+            .await
+            .map_err(|_| failed("takes too long".to_string()))??;
+        if !output.status.success() {
+            let printed = [output.stdout, output.stderr].concat();
+            let printed = String::from_utf8_lossy(&printed);
+            let lines: Vec<_> = printed.lines().collect();
+            let last = lines[lines.len().saturating_sub(30)..].join("\n");
+            return Err(failed(format!("ended with {}:\n{last}", output.status)));
+        }
+        Ok(())
+    }
+
+    /// Moves what was made into the libraries.
+    fn finish(self) -> Result<Vec<String>> {
+        let mut made = Vec::new();
+        files_in(&self.libraries(), "", &mut made)?;
+        for path in &made {
+            let from = self.libraries().join(path);
+            let to = self.work.shared.libraries().join(paths::relative(path)?);
+            std::fs::create_dir_all(to.parent().context("a library has a folder")?)?;
+            if let Err(error) = std::fs::rename(&from, &to) {
+                // Windows keeps the file of a game that runs, which is fine
+                // when it is the same.
+                let same = files::hash::<Sha1>(&from)?;
+                if !files::has_hash::<Sha1>(&to, &same) {
+                    return Err(error.into());
+                }
+            }
+        }
+        made.extend(self.reused.iter().cloned());
+        Ok(made)
+    }
+}
+
+fn files_in(folder: &Path, path: &str, found: &mut Vec<String>) -> Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = if path.is_empty() {
+            name
+        } else {
+            format!("{path}/{name}")
+        };
+        if entry.file_type()?.is_dir() {
+            files_in(&entry.path(), &path, found)?;
+        } else {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn bracketed(text: &str, start: char, end: char) -> Option<&str> {
+    text.strip_prefix(start)?.strip_suffix(end)
+}
+
+fn text_of(path: &Path) -> Result<String> {
+    let text = path.to_str();
+    Ok(text
+        .with_context(|| format!("{} isn't Unicode", path.display()))?
+        .to_string())
+}
+
+/// What `java -jar` would start.
+fn main_class(jar: &Path) -> Result<String> {
+    let mut archive = archive::open(jar)?;
+    let entry = archive.by_name("META-INF/MANIFEST.MF");
+    let manifest = std::io::read_to_string(entry.context(ErrorCode::BadResponse)?)?;
+    // A long line goes on in the next one after a space.
+    let manifest = manifest.replace("\r\n", "\n").replace("\n ", "");
+    manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("Main-Class:"))
+        .map(|class| class.trim().to_string())
+        .ok_or_else(|| untrusted(format!("{} is no program", jar.display())))
+}

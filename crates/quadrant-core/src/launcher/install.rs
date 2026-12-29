@@ -7,7 +7,7 @@ use super::{
     files::{self, Check, Transfer},
     java::{self, Java},
     library::{self, LibraryFile},
-    natives,
+    log_config, natives,
     platform::Platform,
     shared::Shared,
     version::{JavaRequirement, Version},
@@ -19,10 +19,14 @@ use crate::{Result, models::JavaChoice};
 pub enum Step {
     /// The files that say what a version needs.
     Version,
+    /// The mod loader's own files, and what its installer makes of them.
+    Loader,
     /// The game and its libraries.
     Game,
     Assets,
     Java,
+    /// Mesa, for who wants Zink on Windows.
+    Graphics,
 }
 
 /// How far an install has come.
@@ -44,6 +48,7 @@ pub struct Installed {
     pub platform: Platform,
     /// Without the game's own jar, which comes last.
     pub libraries: Vec<LibraryFile>,
+    /// Minecraft's, or a loader's own copy of it.
     pub client_jar: PathBuf,
     /// `${natives_directory}`.
     pub natives: PathBuf,
@@ -53,7 +58,8 @@ pub struct Installed {
 }
 
 /// Installs the version `id` for this computer. A loader's version file has to
-/// be there already.
+/// be there already, which is what [`loaders::install`](super::loaders::install)
+/// sees to. It calls this too.
 pub async fn install_version(
     shared: &Shared,
     id: &str,
@@ -75,7 +81,10 @@ async fn install_version_on(
         step: Step::Version,
         transfer: Transfer::default(),
     });
-    let version = Version::load(shared, id).await?;
+    let mut version = Version::load(shared, id).await?;
+    if version.log_config.is_none() {
+        version.log_config = log_config::fix_for(&version.libraries);
+    }
     let platform = library::platform_for(&version.libraries, computer)?;
     let picked = library::pick(shared, &version.libraries, &platform)?;
 
@@ -90,6 +99,12 @@ async fn install_version_on(
         log_config = Some(path);
     }
     files::fetch_all(jobs, check, &step(Step::Game)).await?;
+    let own_jar = shared.client_jar(id)?;
+    let client_jar = if own_jar.is_file() {
+        own_jar
+    } else {
+        client_jar
+    };
     let natives = natives::unpack(shared, id, &platform, &picked.natives, check).await?;
     let assets = assets::install(shared, &version.asset_index, check, &step(Step::Assets)).await?;
     Ok(Installed {

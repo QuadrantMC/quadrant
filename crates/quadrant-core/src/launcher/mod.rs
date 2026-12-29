@@ -17,6 +17,8 @@ pub mod install;
 pub mod instance;
 pub mod java;
 pub mod library;
+pub mod loaders;
+pub mod log_config;
 pub mod manifest;
 pub mod natives;
 pub mod options;

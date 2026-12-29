@@ -166,9 +166,13 @@ fn is_there(job: &FileJob, check: Check) -> bool {
 }
 
 pub(super) fn has_hash<D: Digest + Default + Send>(path: &Path, hash: &str) -> bool {
-    std::fs::File::open(path)
-        .and_then(|mut file| copy_hashing::<Hex<D>>(&mut file, &mut std::io::sink()))
-        .is_ok_and(|found| found == hash)
+    self::hash::<D>(path).is_ok_and(|found| found == hash)
+}
+
+/// The hash of the file at `path`, in lowercase hex.
+pub(super) fn hash<D: Digest + Default + Send>(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    copy_hashing::<Hex<D>>(&mut file, &mut std::io::sink())
 }
 
 /// One digest, in lowercase hex.
@@ -372,7 +376,22 @@ pub(super) async fn cached_list<T: DeserializeOwned>(
     path: &Path,
     max_age: Duration,
 ) -> Result<T> {
-    let copy = read_json::<T>(path);
+    cached(url, path, max_age, |answer| {
+        Ok(serde_json::from_slice(answer)?)
+    })
+    .await
+}
+
+/// [`cached_list`] for a list that `read` understands.
+pub(super) async fn cached<T>(
+    url: &str,
+    path: &Path,
+    max_age: Duration,
+    read: impl Fn(&[u8]) -> Result<T>,
+) -> Result<T> {
+    let copy = std::fs::read(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|copy| read(&copy));
     // A copy from the future is as good as an old one.
     let age = path
         .metadata()
@@ -386,7 +405,7 @@ pub(super) async fn cached_list<T: DeserializeOwned>(
     }
     let answer = async {
         let answer = sources::get(url).await?;
-        let list = serde_json::from_slice(&answer)
+        let list = read(&answer)
             .with_context(|| format!("{url} answered something else"))
             .context(ErrorCode::BadResponse)?;
         Ok::<_, anyhow::Error>((answer, list))
