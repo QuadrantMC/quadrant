@@ -12,9 +12,9 @@ mod transition;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, rems,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
@@ -35,14 +35,13 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::Entrance,
+    motion::{CardId, Entrance},
     ops::{Ended, InFlight},
     pages::{
         install_location::{LocationPicker, is_pack},
         mod_grid,
     },
     prefs::Prefs,
-    theme,
     widgets::{self, Choice},
 };
 
@@ -65,8 +64,8 @@ pub struct OpenInstall {
 
 #[derive(Clone)]
 pub enum OpenedFrom {
-    /// The mod's card, which was there in the window.
-    Card(Bounds<Pixels>),
+    /// The mod's card.
+    Card(CardId),
     /// A link, which may name the file to install. The page then doesn't ask
     /// for a version or loader.
     Link { file_id: Option<String> },
@@ -219,6 +218,11 @@ impl ModInstallView {
         self.transition.closing()
     }
 
+    /// Whether the page is still on its way out of its card.
+    pub fn growing(&self) -> bool {
+        self.transition.growing()
+    }
+
     /// Leaves the page: one that grew out of a card first shrinks back into it,
     /// any other leaves at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -342,15 +346,11 @@ impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
         self.entrance.frame(window, cx);
-        let frame = self.transition.frame(window, cx);
+        let place = self.transition.frame(window, cx);
         if self.transition.over() {
             cx.emit(InstallViewEvent::Close);
         }
         let details = self.render_details(window_width, Prefs::global(cx).clip_icons);
-        let details = frame.parts.panel(details, theme::radius_panel());
-        // They come in after the details start growing, and fade out as those
-        // shrink.
-        let rest = |panel: gpui::Div| frame.parts.rest(panel);
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
             widgets::cancel_button("cancel", t("cancel"), cx)
@@ -366,7 +366,7 @@ impl Render for ModInstallView {
             .px_4()
             .pt_2()
             .pb_5()
-            .child(rest(cancel))
+            .child(cancel)
             // `lg:grid-cols-[minmax(0,1fr)_22rem]`: the form beside the
             // details from Tailwind's `lg` up, below them before that.
             .child(
@@ -386,19 +386,16 @@ impl Render for ModInstallView {
                             .min_w_0()
                             .gap_3()
                             .child(details)
-                            .children(self.render_files(cx).map(|files| rest(div().child(files))))
-                            .children(
-                                self.render_deps(window_width, cx)
-                                    .map(|deps| rest(div().child(deps))),
-                            ),
+                            .children(self.render_files(cx))
+                            .children(self.render_deps(window_width, cx)),
                     )
-                    .child(rest(
+                    .child(
                         div()
                             .when(wide, |this| this.w(rems(22.)).flex_none())
                             .child(self.render_form(cx)),
-                    )),
+                    ),
             );
-        frame.page.apply(page)
+        self.transition.draw(place.apply(page))
     }
 }
 

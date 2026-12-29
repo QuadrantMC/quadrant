@@ -6,7 +6,7 @@ mod grid;
 mod preview;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     point, prelude::FluentBuilder as _, px, rems,
@@ -34,7 +34,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::{Entrance, PART, arriving},
+    motion::{CardId, Entrance, PART, arriving},
     ops::{Ended, InFlight},
     pages::{
         installed_content::op::Op as ContentOp,
@@ -52,7 +52,7 @@ type Answers = (Vec<Answer>, Option<Provider>);
 /// A card asks for its mod's install page.
 pub struct CardOpened {
     pub card: ModCard,
-    pub bounds: Bounds<Pixels>,
+    pub id: CardId,
 }
 
 pub struct SearchResults {
@@ -282,13 +282,7 @@ impl SearchResults {
         .detach();
     }
 
-    fn press(
-        &self,
-        press: CardPress,
-        card: &ModCard,
-        bounds: Bounds<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    fn press(&self, press: CardPress, card: &ModCard, cx: &mut Context<Self>) {
         let filters = self.filters.read(cx);
         match press {
             CardPress::Primary(Primary::Download)
@@ -306,7 +300,8 @@ impl SearchResults {
             CardPress::Primary(Primary::Download | Primary::Installed) | CardPress::Open => {
                 if card.project.distributable {
                     let card = card.clone();
-                    cx.emit(CardOpened { card, bounds });
+                    let id = CardId::of(card.project.id.clone(), cx);
+                    cx.emit(CardOpened { card, id });
                 }
             }
             CardPress::Primary(Primary::Update) | CardPress::Delete | CardPress::Select => {}
@@ -905,8 +900,8 @@ pub mod tests {
         page.update(&mut cx, |page, cx| {
             page.results.update(cx, |results, cx| {
                 let download = CardPress::Primary(Primary::Download);
-                results.press(download, &card(&sodium), Bounds::default(), cx);
-                results.press(CardPress::Open, &card(&sodium), Bounds::default(), cx);
+                results.press(download, &card(&sodium), cx);
+                results.press(CardPress::Open, &card(&sodium), cx);
             });
             assert!(card_downloads(page, cx));
         });
@@ -943,7 +938,7 @@ pub mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
-    fn place(name: &'static str, cx: &mut gpui::VisualTestContext) -> Bounds<Pixels> {
+    fn place(name: &'static str, cx: &mut gpui::VisualTestContext) -> gpui::Bounds<Pixels> {
         cx.debug_bounds(name).expect(name)
     }
 
@@ -968,59 +963,83 @@ pub mod tests {
     fn an_install_page_grows_out_of_its_card_and_turns_back_anywhere(
         cx: &mut gpui::TestAppContext,
     ) {
-        const PAGE: &str = "install-details";
+        const PAGE: &str = "mod-install";
+        const CARD: &str = "mod-Sodium-id";
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx, _) = with_sodium(dir.path(), cx);
         let cx = &mut cx;
         test_app::at_rest(cx);
-        let card = place("mod-Sodium-id", cx);
-        let left = |cx: &mut gpui::VisualTestContext| f32::from(place(PAGE, cx).left());
+        let card = place(CARD, cx);
         let back = |cx: &mut gpui::VisualTestContext| {
             page.update(cx, |page, cx| assert!(page.back(cx)));
             cx.run_until_parked();
         };
         let open_page = |cx: &gpui::VisualTestContext| page.read_with(cx, details);
 
-        double_click("mod-Sodium-id", cx);
+        double_click(CARD, cx);
         let opened = open_page(cx).expect("the install page opens");
-        assert_eq!(place(PAGE, cx).origin, card.origin);
+        assert_eq!(place(CARD, cx), card, "it starts as the card");
         assert!(frame(cx, 80 * MS));
-        let growing = left(cx);
+        let growing = place(CARD, cx);
+        assert!(
+            growing.size.width > card.size.width,
+            "the card itself grows"
+        );
         // Back before it has grown.
         back(cx);
-        assert_eq!(left(cx), growing, "it turns without a jump");
+        assert_eq!(place(CARD, cx), growing, "it turns without a jump");
         assert!(open_page(cx).is_none(), "the results are back at once");
         assert!(frame(cx, 120 * MS));
-        let shrinking = left(cx);
-        assert!(shrinking > growing && shrinking < card.left().into());
+        let shrinking = place(CARD, cx);
+        assert!(shrinking.size.width < growing.size.width);
+        assert!(shrinking.size.width > card.size.width);
 
-        // And opened again before it is gone, through the page that closes.
-        double_click("mod-Sodium-id", cx);
+        // And opened again before it is gone, by the card that flies.
+        double_click(CARD, cx);
         assert_eq!(open_page(cx).as_ref(), Some(&opened), "the same page");
-        assert_eq!(left(cx), shrinking, "it turns without a jump");
+        assert_eq!(place(CARD, cx), shrinking, "it turns without a jump");
+        // All the way out, without a jump where the page takes over.
+        let mut last = shrinking.left();
+        while frame(cx, 10 * MS) {
+            let now = cx.debug_bounds(PAGE).unwrap_or_else(|| place(CARD, cx));
+            let now = now.left();
+            assert!((last - now).abs() < px(60.), "{last} to {now}");
+            last = now;
+        }
         test_app::at_rest(cx);
-        let rest = left(cx);
-        assert!(rest < growing);
+        let rest = place(PAGE, cx);
         assert!(!frame(cx, 50 * MS), "nothing asks for frames");
-        assert!(cx.debug_bounds("mod-Sodium-id").is_none(), "it covers them");
+        assert!(cx.debug_bounds(CARD).is_none(), "it covers them");
 
         back(cx);
-        assert!(frame(cx, 40 * MS));
-        assert!(left(cx) < card.left().into());
-        assert_eq!(place("mod-Sodium-id", cx), card, "the results are at rest");
-        test_app::at_rest(cx);
+        assert_eq!(place(PAGE, cx), rest, "it leaves from where it is");
+        assert!(frame(cx, 100 * MS));
+        assert!(place(CARD, cx).size.width > card.size.width);
+        // All the way, and never away from it.
+        let mut last = place(CARD, cx);
+        while frame(cx, 10 * MS) {
+            let now = place(CARD, cx);
+            assert!(now.size.width <= last.size.width && now.size.width >= card.size.width);
+            // As far down as it is across.
+            let across = (now.size.width - card.size.width) / (rest.size.width - card.size.width);
+            let down = (now.size.height - card.size.height) / (rest.size.height - card.size.height);
+            assert!((across - down).abs() < 0.02, "{across} across, {down} down");
+            last = now;
+        }
+        assert_eq!(place(CARD, cx), card, "it is the card again");
+        assert!((last.origin - card.origin).magnitude() < 2., "{last:?}");
         assert!(cx.debug_bounds(PAGE).is_none());
         assert!(!frame(cx, 50 * MS), "nothing asks for frames");
 
         cx.update(|_, cx| cx.set_reduce_motion(true));
-        double_click("mod-Sodium-id", cx);
-        assert_eq!(left(cx), rest);
+        double_click(CARD, cx);
+        assert_eq!(place(PAGE, cx), rest);
         // What is under the pointer now answers it.
         frame(cx, MS);
         assert!(!frame(cx, MS));
         back(cx);
         assert!(cx.debug_bounds(PAGE).is_none());
-        assert_eq!(place("mod-Sodium-id", cx), card);
+        assert_eq!(place(CARD, cx), card);
     }
 
     #[gpui::test]
@@ -1260,9 +1279,8 @@ pub mod tests {
     ) {
         let card = card(project);
         page.update(cx, |page, cx| {
-            page.results.update(cx, |results, cx| {
-                results.press(press, &card, Bounds::default(), cx)
-            });
+            page.results
+                .update(cx, |results, cx| results.press(press, &card, cx));
         });
     }
 

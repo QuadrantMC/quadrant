@@ -2,17 +2,15 @@
 //! card and what it is made of.
 
 use std::{
-    cell::Cell,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
     sync::Arc,
 };
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, Bounds, Context, Div, ElementId, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, SharedString,
-    StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rems,
+    AbsoluteLength, AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Rems, SharedString, StatefulInteractiveElement as _, Styled,
+    StyledImage as _, Window, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
@@ -25,6 +23,7 @@ use crate::{
     assets::MdIcon,
     i18n::{compact_count, t},
     installs::Running,
+    motion::{self, CardId, Entrance},
     pages::mod_grid::CardSlot,
     prefs::Prefs,
     remote_images,
@@ -197,13 +196,11 @@ pub fn type_key(mod_type: &ModType) -> &'static str {
     }
 }
 
-/// What a card's press runs: the press, the card and where it was on screen,
-/// which an install page it opens grows out of.
-pub type OnCardPress<P> =
-    Rc<dyn Fn(&mut P, CardPress, &ModCard, Bounds<Pixels>, &mut Window, &mut Context<P>)>;
+/// What a card's press runs.
+pub type OnCardPress<P> = Rc<dyn Fn(&mut P, CardPress, &ModCard, &mut Window, &mut Context<P>)>;
 
 /// What decides a card's height besides its width: the rows that can wrap
-/// (the chips; the downloads, the buttons and their labels).
+/// (the chips; the buttons and their labels).
 /// The name keeps to one line and the description to two.
 pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     let item = &card.project;
@@ -218,12 +215,31 @@ pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     hasher.finish()
 }
 
-/// A mod card: icon, name, chips for its providers, description, and in the
-/// bottom row its downloads on the left and its actions on the right.
+/// The [`mod_card`] at `index` where `entrance` puts it, which its install page
+/// grows out of and shrinks back into.
+pub fn opening_card<P: 'static>(
+    index: usize,
+    card: &ModCard,
+    status: CardStatus,
+    slot: Option<CardSlot>,
+    on_press: OnCardPress<P>,
+    entrance: (&Entrance, usize),
+    cx: &mut Context<P>,
+) -> AnyElement {
+    let (entrance, place) = entrance;
+    let placed = mod_card(index, card, status, slot, on_press.clone(), cx);
+    let placed = entrance.place(placed, place);
+    let id = CardId::of(card.project.id.clone(), cx);
+    let flying = || mod_card(index, card, status, None, on_press, cx).into_any_element();
+    motion::standing(&id, placed, flying, || {}).into_any_element()
+}
+
+/// A mod card: icon, name with its downloads, chips for its providers,
+/// description, and its actions on the right of the bottom row.
 /// In a grid that keeps its row heights (`slot`), a card and its header
 /// take their heights from earlier frames while nothing that decides them
 /// changed, so each lays out once.
-pub fn mod_card<P: 'static>(
+fn mod_card<P: 'static>(
     index: usize,
     card: &ModCard,
     status: CardStatus,
@@ -233,14 +249,11 @@ pub fn mod_card<P: 'static>(
 ) -> Glow {
     let item = &card.project;
     let actions = card_actions(card, status.installed, status.finished);
-    // Where the card was drawn last, for the press to hand on.
-    let origin = Rc::new(Cell::new(Bounds::default()));
     let press = |what: CardPress| {
         let on_press = on_press.clone();
         let card = card.clone();
-        let origin = origin.clone();
         cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            on_press(this, what, &card, origin.get(), window, cx)
+            on_press(this, what, &card, window, cx)
         })
     };
     let mut buttons: Vec<AnyElement> = Vec::new();
@@ -328,11 +341,6 @@ pub fn mod_card<P: 'static>(
                 open(event, window, cx);
             }
         })
-        .child(
-            canvas(move |bounds, _, _| origin.set(bounds), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
-        )
         .child(sized(
             HEADER,
             h_flex()
@@ -350,11 +358,30 @@ pub fn mod_card<P: 'static>(
                         .min_w_0()
                         .gap(px(1.))
                         .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BLACK)
-                                .truncate()
-                                .child(item.name.clone()),
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_base()
+                                        .font_weight(FontWeight::BLACK)
+                                        .truncate()
+                                        .child(item.name.clone()),
+                                )
+                                // No provider counts an uploaded file's downloads.
+                                .when(item.source != ModSource::Quadrant, |this| {
+                                    this.child(
+                                        h_flex()
+                                            .debug_selector(|| format!("mod-downloads-{}", item.id))
+                                            .flex_none()
+                                            .gap_0p5()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme::palette().text_muted)
+                                            .child(Icon::new(MdIcon::Download).size_3p5())
+                                            .child(compact_count(downloads)),
+                                    )
+                                }),
                         )
                         // Wraps rather than spilling out of a narrow card.
                         .child(sized(
@@ -400,20 +427,6 @@ pub fn mod_card<P: 'static>(
                 .gap_2()
                 .items_center()
                 .justify_end()
-                // No provider counts an uploaded file's downloads.
-                .when(item.source != ModSource::Quadrant, |this| {
-                    this.child(
-                        h_flex()
-                            .debug_selector(|| format!("mod-downloads-{}", item.id))
-                            .mr_auto()
-                            .gap_1()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::palette().text_muted)
-                            .child(Icon::new(MdIcon::Download).size_3p5())
-                            .child(compact_count(downloads)),
-                    )
-                })
                 .children(buttons),
         );
     match slot {
@@ -422,7 +435,7 @@ pub fn mod_card<P: 'static>(
     }
 }
 
-/// The card's top part (icon, name, chips, description), as a part of
+/// The card's top part (icon, name, downloads, chips, description), as a part of
 /// [`CardSlot::part`].
 const HEADER: u64 = 1;
 

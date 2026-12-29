@@ -272,60 +272,51 @@ fn a_modpacks_mods_grow_out_of_its_card_and_turn_back_midway(cx: &mut gpui::Test
         let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
         let cx = &mut cx;
         at_rest(cx);
-        let bar = |cx: &mut gpui::VisualTestContext| cx.debug_bounds(header).map(|bar| bar.top());
+        let place = |name, cx: &mut gpui::VisualTestContext| cx.debug_bounds(name).expect(name);
         let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
         let back = |cx: &mut gpui::VisualTestContext| {
             page.update(cx, |page, cx| assert!(page.back(cx)));
             cx.run_until_parked();
         };
 
-        let card = cx.debug_bounds(row).unwrap().top();
+        let card = place(row, cx);
         press(row, cx);
-        assert_eq!(bar(cx), Some(card), "it starts as the card");
+        assert_eq!(place(row, cx), card, "it starts as the card");
         assert!(frame(cx, 40 * MS));
-        let midway = bar(cx).unwrap();
-        assert!(midway < card, "it rises: {midway} after {card}");
-        assert!(cx.debug_bounds(row).is_some(), "over the list");
-        let below =
-            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sync-panel").map(|it| it.top());
-        let below_midway = below(cx);
+        let midway = place(row, cx);
+        assert!(midway.size.height > card.size.height, "the card grows");
 
-        // Back at once: it shrinks from where it is, and the list has the clicks.
+        // Back at once: it shrinks from where it is, and can be pressed again.
         back(cx);
-        assert_eq!(bar(cx), Some(midway));
+        assert_eq!(place(row, cx), midway);
         assert!(frame(cx, 20 * MS));
-        assert!(bar(cx).is_some());
-        press("pack-0", cx);
-        assert_eq!(title(cx), Some("Pack".into()));
-        at_rest(cx);
-        back(cx);
-        at_rest(cx);
-        assert_eq!(bar(cx), None);
-
         press(row, cx);
+        assert!(title(cx).is_some());
         at_rest(cx);
-        assert!(bar(cx).unwrap() < midway);
-        assert!(
-            below(cx).is_none() || below(cx) < below_midway,
-            "what is below rises with it"
-        );
         assert!(cx.debug_bounds(row).is_none(), "the list is gone");
         assert!(!frame(cx, 40 * MS), "nothing asks for frames");
+        back(cx);
+        at_rest(cx);
+        assert_eq!(cx.debug_bounds(header), None);
+        assert_eq!(place(row, cx), card, "it is the card again");
 
         // It finds its card where that is by now.
+        press(row, cx);
+        at_rest(cx);
         cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(900.)));
         at_rest(cx);
         back(cx);
-        assert!(frame(cx, 450 * MS));
-        let (bar_now, card) = (bar(cx).unwrap(), cx.debug_bounds(row).unwrap().top());
-        assert!((bar_now - card).abs() < gpui::px(8.), "{bar_now} by {card}");
+        assert!(frame(cx, 320 * MS));
+        let last = place(row, cx);
         at_rest(cx);
+        let card = place(row, cx);
+        assert!(last != card && (last.origin - card.origin).magnitude() < 20.);
 
         press(row, cx);
         at_rest(cx);
         cx.update(|_, cx| cx.set_reduce_motion(true));
         back(cx);
-        assert_eq!(bar(cx), None);
+        assert_eq!(cx.debug_bounds(header), None);
         assert!(cx.debug_bounds(row).is_some());
     }
 }
@@ -741,6 +732,7 @@ fn details_say_where_else_their_pack_is(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
     press("pack-0", &mut cx);
+    crate::test_app::at_rest(&mut cx);
     assert_eq!(drawn(&BADGES, &mut cx), ["badge-local"]);
     // They follow the account's packs while they are open.
     show_cloud(&page, cloud("Pack", "two", 1), &mut cx);
@@ -754,6 +746,7 @@ fn a_sync_packs_details_say_so(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
     press("pack-1", &mut cx);
+    crate::test_app::at_rest(&mut cx);
     let badges = ["badge-local", "badge-cloud", "badge-synced"];
     assert_eq!(drawn(&badges, &mut cx), ["badge-cloud", "badge-synced"]);
 }
@@ -871,6 +864,7 @@ fn deleting_a_synced_pack_and_kicking_a_member_ask_first(cx: &mut gpui::TestAppC
         }
         let (_, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
         press("pack-0", &mut cx);
+        crate::test_app::at_rest(&mut cx);
         press("sync-panel", &mut cx);
         press(button, &mut cx);
         assert!(asks(&mut cx), "{button}");
@@ -917,6 +911,7 @@ fn a_cloud_pack_that_cant_be_read_says_so_and_isnt_offered(cx: &mut gpui::TestAp
         cx.run_until_parked();
         if name == "Pack" {
             press("pack-0", &mut cx);
+            crate::test_app::at_rest(&mut cx);
             press("sync-panel", &mut cx);
             assert_eq!(cx.debug_bounds("cloud-unreadable").is_some(), broken);
             assert_eq!(cx.debug_bounds("force-pull").is_some(), !broken);

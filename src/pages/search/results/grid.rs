@@ -22,7 +22,7 @@ use crate::{
     motion::gliding,
     pages::{
         mod_grid::CardSlot,
-        mod_ui::{CardStatus, ModCard, OnCardPress, card_key, mod_card},
+        mod_ui::{CardStatus, ModCard, OnCardPress, card_key, opening_card},
     },
     theme, widgets,
 };
@@ -35,7 +35,7 @@ impl SearchResults {
         let pages = page_count(found.shown.len());
         let page = self.page.min(pages - 1);
         let on_press: OnCardPress<Self> =
-            Rc::new(|this, press, card, bounds, _, cx| this.press(press, card, bounds, cx));
+            Rc::new(|this, press, card, _, cx| this.press(press, card, cx));
         let columns = result_columns(self.width.width());
         let shown: Vec<(&ModCard, CardStatus)> = found
             .shown
@@ -68,15 +68,15 @@ impl SearchResults {
                     row: row_keys[index / columns],
                     first: index % columns == 0,
                 };
-                let card = mod_card(
+                opening_card(
                     page * PAGE_SIZE + index,
                     card,
                     *status,
                     Some(slot),
                     on_press.clone(),
+                    (&self.entrance, index),
                     cx,
-                );
-                self.entrance.place(card, index).into_any_element()
+                )
             })
             .collect();
         if further {

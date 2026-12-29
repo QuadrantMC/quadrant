@@ -598,10 +598,6 @@ impl PackView for ModpackView {
         &self.cards
     }
 
-    fn mod_cards_mut(&mut self) -> &mut ModCards {
-        &mut self.cards
-    }
-
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let cards = self.cards.cards();
         let mods = match &self.mode {
@@ -633,7 +629,6 @@ impl PackView for ModpackView {
             self.actions(cx),
         )
         .debug_selector(|| "pack-header".into());
-        let grown = self.cards.grown();
         let below = v_flex()
             .w_full()
             .children(
@@ -644,11 +639,7 @@ impl PackView for ModpackView {
             .when(self.searchable(), |this| {
                 this.child(self.cards.search_bar(counts, cx))
             });
-        v_flex()
-            .w_full()
-            .child(grown.panel(bar, theme::radius_card()))
-            .child(grown.below(below))
-            .into_any_element()
+        v_flex().w_full().child(bar).child(below).into_any_element()
     }
 
     fn empty(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

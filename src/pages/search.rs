@@ -11,8 +11,9 @@ pub mod logic;
 mod results;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{links::ModLink, models::ModType, providers::Project};
@@ -26,7 +27,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
-    motion::{FADE, Ramp},
+    motion::{self, FADE, Ramp},
     pages::{
         mod_install::{OpenInstall, OpenedFrom},
         mod_ui::{ModCard, Offer},
@@ -50,8 +51,8 @@ impl SearchPage {
         let filters = cx.new(|cx| FiltersPanel::new(window, cx));
         let results = cx.new(|cx| SearchResults::new(filters.clone(), window, cx));
         let card_opened = cx.subscribe_in(&results, window, |this, _, card, window, cx| {
-            let CardOpened { card, bounds } = card;
-            this.open_details(card.clone(), OpenedFrom::Card(*bounds), window, cx);
+            let CardOpened { card, id } = card;
+            this.open_details(card.clone(), OpenedFrom::Card(id.clone()), window, cx);
         });
         Self {
             filters,
@@ -169,9 +170,10 @@ impl SearchPage {
 
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let uncovered = self.install_pages.read(cx).uncovers(cx);
+        let pages = self.install_pages.read(cx);
+        let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
-        let page = (share > 0.).then(|| {
+        let page = (share > 0. || grows).then(|| {
             let search_bar = self
                 .results
                 .update(cx, |results, cx| results.search_bar(cx));
@@ -187,12 +189,21 @@ impl Render for SearchPage {
                     .child(self.filters.clone())
                     .child(self.results.clone()),
             );
-            FADE.at(share).reachable(uncovered).apply(page)
+            let page = match uncovered {
+                true => page,
+                false => motion::without_keys(page),
+            };
+            FADE.at(share).apply(page)
         });
         div()
             .size_full()
             .relative()
             .children(page)
+            // Keeps the pointer off the results. An empty mask would too, but
+            // the card that a page grows out of has to know where it shows.
+            .when(!uncovered, |this| {
+                this.child(div().absolute().inset_0().occlude())
+            })
             .child(self.install_pages.clone())
     }
 }
@@ -282,7 +293,7 @@ mod tests {
         let open = |cx: &mut gpui::VisualTestContext| {
             page.update_in(cx, |page, window, cx| {
                 let mod_ = result("Iris", ModSource::Online, 10, "2026-01-01");
-                let from = OpenedFrom::Card(gpui::Bounds::default());
+                let from = OpenedFrom::Card(Default::default());
                 page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
             });
             cx.run_until_parked();

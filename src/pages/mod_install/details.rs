@@ -17,10 +17,11 @@ use crate::{
     backend::Backend,
     i18n::{compact_count, t, t_with},
     loadable::Loadable,
+    motion::CardId,
     pages::{
         mod_grid,
         mod_ui::{
-            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, mod_card, source_label,
+            self, CardPress, CardStatus, ModCard, Offer, OnCardPress, opening_card, source_label,
             type_key,
         },
     },
@@ -236,7 +237,7 @@ impl ModInstallView {
         if deps.is_empty() {
             return None;
         }
-        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, origin, _, cx| match press {
+        let on_press: OnCardPress<Self> = Rc::new(|this, press, card, _, cx| match press {
             CardPress::Primary(_) | CardPress::Open => {
                 cx.emit(InstallViewEvent::Open(OpenInstall {
                     item: card.project.clone(),
@@ -244,7 +245,7 @@ impl ModInstallView {
                     keeps_source: false,
                     target: this.explicit_target.clone(),
                     location: this.opener_location.clone(),
-                    from: OpenedFrom::Card(origin),
+                    from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
                 }))
             }
             CardPress::Delete | CardPress::Select => {}
@@ -254,8 +255,8 @@ impl ModInstallView {
             .enumerate()
             .map(|(index, dep)| {
                 let status = self.dependency_status(&dep.project, cx);
-                let card = mod_card(index, dep, status, None, on_press.clone(), cx);
-                self.entrance.place(card, index).into_any_element()
+                let entrance = (&self.entrance, index);
+                opening_card(index, dep, status, None, on_press.clone(), entrance, cx)
             })
             .collect();
         Some(
