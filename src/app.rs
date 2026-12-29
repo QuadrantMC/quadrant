@@ -1,16 +1,18 @@
+//! The window: the page rail (`rail`), the title bar with its `title`, and the
+//! open page, which comes in from below or, up the rail, from above.
+
 use std::collections::HashMap;
 
 use anyhow::Result;
 use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Decorations,
-    DispatchPhase, Entity, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent,
-    SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowHandle, WindowOptions, actions, canvas, div, point, prelude::FluentBuilder as _, px,
-    relative, size,
+    DispatchPhase, Entity, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    NavigationDirection, ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, Task,
+    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
+    canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
-use gpui_component::{Icon, Root, h_flex, v_flex};
+use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::QuadrantHost;
 
@@ -19,7 +21,7 @@ use crate::{
     backend::Backend,
     deep_link,
     i18n::t,
-    motion,
+    motion::{self, PAGE},
     notifications::panel::NotificationsPanel,
     pages::{ChooseModpack, Page},
     platform::backdrop,
@@ -27,10 +29,15 @@ use crate::{
     route::{History, Route},
     sign_in,
     snackbar::{self, Snackbar, SnackbarKind},
-    theme::{self, Colors, Tone},
+    theme::{self, Tone},
     tray,
-    widgets::{self, Button, Round},
+    widgets::{self, Round},
 };
+
+mod rail;
+mod title;
+
+use title::Title;
 
 /// The page last picked in the rail, for a window to open on; Apply when
 /// nothing readable is saved.
@@ -171,6 +178,10 @@ pub struct QuadrantApp {
     notifications: Entity<NotificationsPanel>,
     /// Counts page changes, so that each page plays its entrance afresh.
     entrances: usize,
+    /// Whether the open page is further up the rail than the one before it, and
+    /// so comes from above.
+    from_above: bool,
+    title: Title,
     /// Whether the window opened with the OS title bar. Outside Linux it
     /// keeps what it opened with.
     native_decorations: bool,
@@ -189,6 +200,8 @@ impl QuadrantApp {
             snackbar: snackbar::view(cx),
             notifications: cx.new(NotificationsPanel::new),
             entrances: 0,
+            from_above: false,
+            title: Title::new((start, false)),
             native_decorations: Prefs::global(cx).native_decorations,
         }
     }
@@ -284,6 +297,7 @@ impl QuadrantApp {
     /// if it was open before, re-reads its host data.
     fn entered(&mut self, left: Route, window: &mut Window, cx: &mut Context<Self>) {
         self.entrances += 1;
+        self.from_above = self.history.current() < left;
         if let Some(page) = self.pages.get(&left) {
             page.hidden(cx);
         }
@@ -318,54 +332,17 @@ impl QuadrantApp {
         self.pages.clear();
     }
 
-    /// The open page, entering from below as it fades in.
+    /// The open page, which fades in as it comes to its place.
     fn render_page(&self, page: AnyView) -> impl IntoElement {
+        let page = div()
+            .debug_selector(|| "page".into())
+            .size_full()
+            .child(page);
         motion::entering(
-            div().size_full().child(page),
+            page,
             ("page-entrance", self.entrances),
-            motion::PAGE,
+            PAGE.from_above_if(self.from_above),
         )
-    }
-
-    fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = self.history.current();
-        h_flex()
-            .h_full()
-            .child(
-                v_flex()
-                    .mx_2()
-                    .gap_2()
-                    .justify_center()
-                    // Leave room for macOS traffic lights at (12, 12) on
-                    // short windows or large UI scales.
-                    .when(
-                        cfg!(target_os = "macos") && !self.native_decorations,
-                        |this| this.pt_8(),
-                    )
-                    .children(Route::ALL.map(|route| {
-                        let label = route.label();
-                        let open = route == current;
-                        let button = rail_button(route, open, cx)
-                            .accessibility_label(label.clone())
-                            .tooltip(label)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                remember_page(route, cx);
-                                this.navigate(route, window, cx)
-                            }));
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(button)
-                            .children(rail_marker().filter(|_| open))
-                    })),
-            )
-            .bg(theme::palette().chrome)
-            .child(
-                div()
-                    .w(px(theme::look().divider_width))
-                    .h_full()
-                    .bg(theme::palette().divider),
-            )
     }
 
     /// Whether the app draws the window buttons, which it doesn't where the
@@ -409,14 +386,16 @@ impl QuadrantApp {
     }
 
     fn render_title_bar(
-        &self,
+        &mut self,
         page: &Page,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let title = page
-            .title(cx)
-            .unwrap_or_else(|| self.history.current().label());
+    ) -> impl IntoElement + use<> {
+        let route = self.history.current();
+        let opened = page.title(cx);
+        let place = (route, opened.is_some());
+        let title = opened.unwrap_or_else(|| route.label());
+        let title = self.title.render(title, place, window, cx);
         watched(h_flex(), "bar")
             .id("title-bar")
             .w_full()
@@ -453,7 +432,7 @@ impl QuadrantApp {
                     }
                 }))
             })
-            .child(title_pill(title))
+            .child(title)
             .child(
                 watched(h_flex(), "cluster")
                     .flex_shrink_0()
@@ -522,74 +501,6 @@ fn watched(row: gpui::Div, name: &'static str) -> gpui::Div {
     row
 }
 
-/// A rail button: slate-800, slate-700 when it is the open page, and the
-/// page's accent on hover.
-fn rail_button(route: Route, active: bool, cx: &App) -> Button {
-    let p = theme::palette();
-    let accent = match route {
-        Route::Modpacks => p.rail_modpacks,
-        Route::CurrentModpack => p.rail_current_modpack,
-        Route::Search => p.rail_search,
-        Route::InstalledContent => p.rail_installed_content,
-        Route::Account => p.rail_account,
-        Route::Settings => p.rail_settings,
-    };
-    let base = if active {
-        p.rail_button_active
-    } else {
-        p.rail_button
-    };
-    widgets::colored(route.id(), Colors::new(base, accent, p.text), cx)
-        .size_12()
-        .shadow(theme::edges(if active { 1. } else { 0. }))
-        .child(Icon::new(route.icon()).size_6())
-}
-
-/// The bar at the left of the open page's button, inside its edge, where the
-/// theme has one.
-fn rail_marker() -> Option<impl IntoElement> {
-    let fill = theme::palette().rail_marker;
-    (fill.a > 0.).then(|| {
-        div()
-            .absolute()
-            .left(px(theme::look().bevel))
-            .top(relative(0.5))
-            .mt(px(-10.))
-            .w(px(4.))
-            .h(px(20.))
-            .bg(fill)
-    })
-}
-
-/// A pill showing the open page's title, top left of the title bar, with a
-/// line under it where the theme has one.
-fn title_pill(title: impl Into<SharedString>) -> impl IntoElement {
-    let p = theme::palette();
-    widgets::heading(title)
-        .id("page-title")
-        .relative()
-        .min_w_0()
-        .px_4()
-        .py_1p5()
-        .rounded(theme::radius_pill())
-        .bg(p.title_fill)
-        .text_lg()
-        .font_weight(FontWeight::EXTRA_BOLD)
-        .truncate()
-        .when(p.title_line.a > 0., |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(relative(0.5))
-                    .ml(px(-10.))
-                    .w(px(20.))
-                    .h(px(3.))
-                    .bg(p.title_line),
-            )
-        })
-}
-
 /// The self-updater's button, while it has something to show.
 fn update_button(cx: &App) -> Option<AnyElement> {
     #[cfg(feature = "updater")]
@@ -606,6 +517,9 @@ impl Render for QuadrantApp {
         #[cfg(feature = "perf")]
         crate::harness::perf::frame_drawn();
         let page = self.page(self.history.current(), window, cx);
+        // macOS draws its window buttons over the rail, which reaches them in a
+        // low window or at a large UI scale.
+        let below_controls = cfg!(target_os = "macos") && !self.native_decorations;
         let root = h_flex()
             .id("quadrant")
             .size_full()
@@ -623,7 +537,7 @@ impl Render for QuadrantApp {
                     this.step(NavigationDirection::Forward, window, cx)
                 }),
             )
-            .child(self.render_rail(cx))
+            .child(rail::rail(self.history.current(), below_controls, cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -648,6 +562,8 @@ impl Render for QuadrantApp {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
@@ -691,9 +607,7 @@ mod tests {
         };
         let (page, rail) = (point(px(400.), px(300.)), point(px(4.), px(4.)));
         let press = |at, button, cx: &mut VisualTestContext| {
-            // Until the views' crossfade is over, the page takes no presses.
-            cx.executor().advance_clock(motion::CROSSFADE);
-            cx.run_until_parked();
+            test_app::at_rest(cx);
             cx.simulate_mouse_down(at, MouseButton::Navigate(button), Modifiers::default());
             cx.run_until_parked();
         };
@@ -723,6 +637,66 @@ mod tests {
             press(at, NavigationDirection::Forward, &mut cx);
             assert_eq!(open_page(&mut cx), (Route::Modpacks, None));
         }
+    }
+
+    #[gpui::test]
+    fn a_page_and_its_title_come_from_where_they_are_in_the_rail(cx: &mut TestAppContext) {
+        const MS: Duration = Duration::from_millis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let (app, mut cx) =
+            test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(Route::Search, cx));
+        test_app::at_rest(&mut cx);
+        let tops = |cx: &mut VisualTestContext| {
+            ["page", "page-title"].map(|name| cx.debug_bounds(name).expect(name).top())
+        };
+        let rest = tops(&mut cx);
+        type Go = fn(&mut QuadrantApp, &mut Window, &mut Context<QuadrantApp>);
+        let ways: [(Go, bool); 4] = [
+            (
+                |app, window, cx| app.navigate(Route::Settings, window, cx),
+                false,
+            ),
+            (
+                |app, window, cx| app.navigate(Route::Account, window, cx),
+                true,
+            ),
+            // Back to a page further down.
+            (
+                |app, window, cx| app.step(NavigationDirection::Back, window, cx),
+                false,
+            ),
+            (
+                |app, window, cx| app.step(NavigationDirection::Back, window, cx),
+                true,
+            ),
+        ];
+        for (index, (go, from_above)) in ways.into_iter().enumerate() {
+            app.update_in(&mut cx, go);
+            cx.run_until_parked();
+            let start = tops(&mut cx);
+            assert!(test_app::frame(&mut cx, 30 * MS));
+            let midway = tops(&mut cx);
+            for part in 0..2 {
+                assert_eq!(start[part] < rest[part], from_above, "{index}");
+                let (before, after) = (start[part] - rest[part], midway[part] - rest[part]);
+                assert!(
+                    after.abs() < before.abs(),
+                    "{index}: {after} after {before}"
+                );
+            }
+            test_app::at_rest(&mut cx);
+            assert_eq!(tops(&mut cx), rest, "{index}");
+            assert!(
+                !test_app::frame(&mut cx, 40 * MS),
+                "nothing asks for frames"
+            );
+        }
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        app.update_in(&mut cx, |app, window, cx| {
+            app.navigate(Route::Settings, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(tops(&mut cx), rest);
     }
 
     #[gpui::test]

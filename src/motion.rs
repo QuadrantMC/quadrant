@@ -10,7 +10,7 @@
 //! What plays them:
 //!
 //! - [`entering`]: an element that comes in as it mounts. A new id plays it
-//!   again; [`Play::from_above`] turns its way around.
+//!   again; [`Play::from_above_if`] turns its way around.
 //!
 //!   `entering(page, ("page", self.shown), PAGE)`
 //!
@@ -229,12 +229,13 @@ const NEXT_CARD: Beat = Beat::enter(0.06);
 const WAITING_CARDS: usize = 6;
 
 impl Play {
-    /// The same from the other side: a [`PAGE`] that comes from above.
+    /// The same, from the other side when `above`: a [`PAGE`] then comes from
+    /// above, as one does that is further up the rail.
     #[expect(clippy::wrong_self_convention, reason = "it says where from")]
-    #[allow(dead_code, reason = "waits for the pages to know their direction")]
-    pub const fn from_above(self) -> Self {
+    pub const fn from_above_if(self, above: bool) -> Self {
+        let side = if above { -1. } else { 1. };
         Self {
-            travel: -self.travel,
+            travel: side * self.travel,
             ..self
         }
     }
@@ -1274,7 +1275,7 @@ mod tests {
         let travel = theme::look().motion.travel;
         for (play, from) in [
             (PAGE, travel),
-            (PAGE.from_above(), -travel),
+            (PAGE.from_above_if(true), -travel),
             (PANEL, travel * (-2. / 3.)),
             (FADE, px(0.)),
         ] {

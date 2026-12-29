@@ -3,7 +3,7 @@ use gpui::{ElementId, SharedString};
 use crate::{assets::MdIcon, i18n::t};
 
 /// A top-level page, in rail order.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Route {
     Modpacks,
     CurrentModpack,
