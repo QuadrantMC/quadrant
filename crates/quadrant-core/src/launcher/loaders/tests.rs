@@ -126,6 +126,9 @@ async fn replaced_versions_go_unless_an_instance_wants_them() {
     let is_there = |id: &str| Path::new(&shared.version_file(id).unwrap()).exists();
     assert!(is_there("fabric-1-1.12.2") && !is_there("fabric-2-1.12.2"));
     assert!(is_there("1.12.2"));
+    // Those that are left and nothing else.
+    let natives = std::fs::read_dir(shared.natives()).unwrap();
+    assert_eq!(natives.count(), 2);
 }
 
 #[tokio::test]

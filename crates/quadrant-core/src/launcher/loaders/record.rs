@@ -12,7 +12,7 @@ use crate::{
     fs::write_file_atomically,
     launcher::{
         files::{self, Check, Expected, FileJob},
-        paths,
+        natives, paths,
         shared::Shared,
     },
     models::ModLoader,
@@ -101,6 +101,7 @@ impl Record {
         if let Some(folder) = shared.version_file(&self.id)?.parent() {
             std::fs::remove_dir_all(folder)?;
         }
+        natives::delete(shared, &self.id)?;
         for file in &self.files {
             if file.made && !kept.contains(&file.path) {
                 let path = shared.libraries().join(paths::relative(&file.path)?);

@@ -13,7 +13,7 @@ use super::{
     files::Check,
     library::NativesJar,
     paths::{self, untrusted},
-    platform::Platform,
+    platform::{Arch, Platform},
     shared::Shared,
 };
 use crate::{Result, error::ErrorCode};
@@ -63,6 +63,22 @@ pub async fn unpack(
         Ok(folder)
     })
     .await?
+}
+
+/// Deletes what [`unpack`] made for the version `id`.
+pub fn delete(shared: &Shared, id: &str) -> Result<()> {
+    for entry in shared.natives().read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rest = name
+            .strip_prefix(id)
+            .and_then(|rest| rest.strip_prefix('-'));
+        let arch = rest.and_then(|rest| rest.split('-').next());
+        if arch.and_then(Arch::parse).is_some() {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn unpack_jar(jar: &NativesJar, folder: &Path) -> Result<()> {

@@ -134,7 +134,8 @@ async fn real_versions_install_with_their_java() {
         assert_eq!(again.client_jar, installed.client_jar);
         assert_eq!(same_java, java);
     }
-    let missing = install(&offline(), "1.7.10", Check::Quick).await;
+    // None of these tests installs it, or one with the same assets.
+    let missing = install(&offline(), "1.14.4", Check::Quick).await;
     println!("offline and not there: {:#}", missing.err().unwrap());
 }
 
