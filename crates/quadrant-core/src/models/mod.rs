@@ -3,10 +3,14 @@
 //! have them.
 
 mod account;
+#[cfg(feature = "launcher")]
+mod launcher;
 mod modpacks;
 mod mods;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
+#[cfg(feature = "launcher")]
+pub use launcher::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, QuickPlay};
 pub use modpacks::{
     InstalledModpack, LocalModpack, NO_VERSION, SyncInfo, modpack_path, quadrant_version,
     set_quadrant_version, stated_version,

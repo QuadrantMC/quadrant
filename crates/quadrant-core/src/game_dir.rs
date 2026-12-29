@@ -45,7 +45,7 @@ impl ContentKind {
     }
 }
 
-/// The Minecraft folder or the game folder of a Prism Launcher instance. A
+/// The Minecraft folder or the game folder of an instance. A
 /// modpack is applied to one by making its `mods` a link to the pack's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameDir {
@@ -71,6 +71,16 @@ impl GameDir {
         } else {
             current
         };
+        Self {
+            backups: root.clone(),
+            root,
+        }
+    }
+
+    /// The game folder of one of Quadrant's own instances.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn instance(instance_dir: &Path) -> Self {
+        let root = instance_dir.join("minecraft");
         Self {
             backups: root.clone(),
             root,
@@ -180,6 +190,17 @@ fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
 #[cfg(not(target_os = "windows"))]
 fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
+}
+
+/// Makes `to` a link to where the link `from` leads.
+#[cfg(feature = "launcher")]
+pub(crate) fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    let target = from.read_link()?;
+    #[cfg(target_os = "windows")]
+    if !from.is_dir() {
+        return std::os::windows::fs::symlink_file(target, to);
+    }
+    create_link(&target, to)
 }
 
 /// Removes a link and leaves what it points at. Windows keeps links to folders

@@ -94,13 +94,22 @@ pub(crate) struct Hasher {
     sha512: Sha512,
 }
 
-impl Hasher {
-    pub fn update(&mut self, bytes: &[u8]) {
+/// Takes the hashes of a file while its bytes go by.
+pub(crate) trait Digests: Default + Send {
+    type Hashes;
+    fn update(&mut self, bytes: &[u8]);
+    fn finish(self) -> Self::Hashes;
+}
+
+impl Digests for Hasher {
+    type Hashes = Hashes;
+
+    fn update(&mut self, bytes: &[u8]) {
         self.sha1.update(bytes);
         self.sha512.update(bytes);
     }
 
-    pub fn finish(self) -> Hashes {
+    fn finish(self) -> Hashes {
         Hashes {
             sha1: hex::encode(self.sha1.finalize()),
             sha512: hex::encode(self.sha512.finalize()),
@@ -109,11 +118,11 @@ impl Hasher {
 }
 
 /// Copies `reader` into `writer` and hashes the bytes copied.
-pub(crate) fn copy_hashing(
+pub(crate) fn copy_hashing<D: Digests>(
     reader: &mut impl Read,
     writer: &mut impl Write,
-) -> std::io::Result<Hashes> {
-    let mut hasher = Hasher::default();
+) -> std::io::Result<D::Hashes> {
+    let mut hasher = D::default();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let read = match reader.read(&mut buffer) {
@@ -130,7 +139,7 @@ pub(crate) fn copy_hashing(
 
 /// Hashes a file on disk, read in chunks.
 pub(crate) fn hash_file(path: &Path) -> std::io::Result<Hashes> {
-    copy_hashing(&mut std::fs::File::open(path)?, &mut std::io::sink())
+    copy_hashing::<Hasher>(&mut std::fs::File::open(path)?, &mut std::io::sink())
 }
 
 /// Lowercase hex SHA-512 of a payload, the `sha512` a modpack entry records.

@@ -2,6 +2,8 @@
 //! type, its default and what settings sync does with it. The config a first
 //! start writes, the cloud copy and every read follow from the declaration.
 
+#[cfg(feature = "launcher")]
+use crate::models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice};
 use crate::{config::get_mc_folder, providers::Provider};
 use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -306,8 +308,50 @@ settings! {
     /// `minecraft` changes it, since turning it on forgets that key.
     #[cfg(feature = "launcher")]
     ASK_MINECRAFT_PASSWORD: bool = Setting::new("askMinecraftPassword", || false);
+    // How instances start that don't say otherwise. They are about this
+    // computer, and some run programs, so none may ever be synced.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_JAVA: JavaChoice =
+        Setting::new("launcherJava", JavaChoice::default).left_unset();
+    /// In MB. Unset, the game or Java picks.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_MIN_MEMORY: Option<u64> =
+        Setting::new("launcherMinMemory", || None).accepting(is_memory);
+    /// In MB. Unset, Quadrant or the game picks one that suits the computer.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_MAX_MEMORY: Option<u64> =
+        Setting::new("launcherMaxMemory", || None).accepting(is_memory);
+    /// As typed: `launcher::options::split_arguments` reads it.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_JVM_ARGS: String = Setting::new("launcherJvmArgs", String::new).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_GAME_ARGS: String = Setting::new("launcherGameArgs", String::new).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_ENV: Vec<EnvVar> = Setting::new("launcherEnv", Vec::new)
+        .left_unset()
+        .accepting(|env| env.iter().all(EnvVar::is_usable));
+    /// What the game's own command is handed to, such as `gamemoderun`.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_WRAPPER: String = Setting::new("launcherWrapper", String::new).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_PRE_LAUNCH: String = Setting::new("launcherPreLaunch", String::new).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_POST_EXIT: String = Setting::new("launcherPostExit", String::new).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_WINDOW: GameWindow = Setting::new("launcherWindow", GameWindow::default)
+        .left_unset()
+        .accepting(GameWindow::is_usable);
+    #[cfg(feature = "launcher")]
+    LAUNCHER_GRAPHICS: GraphicsChoice =
+        Setting::new("launcherGraphics", GraphicsChoice::default).left_unset();
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
+}
+
+/// From what Java starts with to the 2 TB no computer has.
+#[cfg(feature = "launcher")]
+pub(crate) fn is_memory(megabytes: &Option<u64>) -> bool {
+    megabytes.is_none_or(|megabytes| (16..=2 * 1024 * 1024).contains(&megabytes))
 }
 
 fn is_short(text: &Option<String>) -> bool {

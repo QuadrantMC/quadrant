@@ -1,0 +1,205 @@
+//! The folder the game loads its own programs from. Versions before 1.19 need
+//! theirs unpacked there, later ones unpack into it themselves.
+
+use std::{
+    io::{Read as _, Write as _},
+    path::{Path, PathBuf},
+};
+
+use anyhow::Context as _;
+use sha1::{Digest, Sha1};
+
+use super::{
+    files::Check,
+    library::NativesJar,
+    paths::{self, untrusted},
+    platform::Platform,
+    shared::Shared,
+};
+use crate::{Result, error::ErrorCode};
+
+/// Unpacks `jars` for the version `id` and returns the folder they are in. The
+/// folder's name follows from the jars, so one that is there is complete, and
+/// only a full check unpacks it again.
+pub async fn unpack(
+    shared: &Shared,
+    id: &str,
+    platform: &Platform,
+    jars: &[NativesJar],
+    check: Check,
+) -> Result<PathBuf> {
+    let mut name = format!("{}-{}", paths::file_name(id)?, platform.arch.name());
+    if !jars.is_empty() {
+        let mut hasher = Sha1::new();
+        for jar in jars {
+            hasher.update(format!("{:?}{:?}", jar.file, jar.exclude));
+        }
+        name.push('-');
+        name.push_str(&hex::encode(hasher.finalize())[..12]);
+    }
+    let folder = shared.natives().join(name);
+    let again = check == Check::Full && !jars.is_empty();
+    if folder.is_dir() && !again {
+        return Ok(folder);
+    }
+    let jars = jars.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let parent = folder.parent().context("the natives need a folder")?;
+        std::fs::create_dir_all(parent)?;
+        let partial = PartialFolder::beside(&folder)?;
+        for jar in &jars {
+            unpack_jar(jar, &partial.0)
+                .with_context(|| format!("couldn't unpack {}", jar.file.name))?;
+        }
+        if again && folder.is_dir() {
+            // Windows keeps the folder of a game that runs. Then it was good
+            // enough to start that one.
+            let old = PartialFolder(super::files::partial_path(&folder));
+            if let Err(error) = std::fs::rename(&folder, &old.0) {
+                log::warn!("Keeping the natives in {}: {error}", folder.display());
+            }
+        }
+        partial.finish(&folder)?;
+        Ok(folder)
+    })
+    .await?
+}
+
+fn unpack_jar(jar: &NativesJar, folder: &Path) -> Result<()> {
+    let file = std::fs::File::open(&jar.file.job.path)?;
+    let mut archive =
+        zip::ZipArchive::new(std::io::BufReader::new(file)).context(ErrorCode::BadResponse)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).context(ErrorCode::BadResponse)?;
+        let name = entry.name().context(ErrorCode::BadResponse)?.into_owned();
+        let excluded = jar.exclude.iter().any(|start| name.starts_with(start));
+        if entry.is_dir() || excluded {
+            continue;
+        }
+        if entry.is_symlink() {
+            return Err(untrusted(format!("{name:?} is a link")));
+        }
+        let path = folder.join(paths::relative(&name)?);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::File::create(path)?;
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = entry.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read])?;
+        }
+    }
+    Ok(())
+}
+
+/// A folder that is being filled, removed unless it is finished.
+pub(super) struct PartialFolder(pub PathBuf);
+
+impl PartialFolder {
+    pub fn beside(folder: &Path) -> Result<Self> {
+        let partial = super::files::partial_path(folder);
+        std::fs::create_dir(&partial)?;
+        Ok(Self(partial))
+    }
+
+    /// Gives it its real name. Another one that was faster is as good.
+    pub fn finish(self, folder: &Path) -> Result<()> {
+        match std::fs::rename(&self.0, folder) {
+            Err(_) if folder.is_dir() => Ok(()),
+            result => Ok(result?),
+        }
+    }
+}
+
+impl Drop for PartialFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launcher::{
+        files::{Expected, FileJob},
+        library::LibraryFile,
+        platform::{Arch, Os},
+    };
+    use tempfile::tempdir;
+
+    fn jar(folder: &Path, files: &[&str]) -> NativesJar {
+        let path = folder.join("natives.jar");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for file in files {
+            archive
+                .start_file(*file, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(file.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        NativesJar {
+            file: LibraryFile {
+                name: "org.lwjgl:lwjgl:2:natives-linux".parse().unwrap(),
+                job: FileJob {
+                    url: None,
+                    path,
+                    size: None,
+                    expected: Expected::Sidecar,
+                    executable: false,
+                },
+            },
+            exclude: vec!["META-INF/".to_string()],
+        }
+    }
+
+    fn linux() -> Platform {
+        Platform {
+            os: Os::Linux,
+            arch: Arch::X64,
+            os_version: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn natives_are_unpacked_once_without_what_is_excluded() {
+        let dir = tempdir().unwrap();
+        let shared = Shared::new(dir.path());
+        let jar = jar(dir.path(), &["liblwjgl.so", "META-INF/MANIFEST.MF"]);
+        let unpack = async |check| {
+            unpack(&shared, "1.8.9", &linux(), &[jar.clone()], check)
+                .await
+                .unwrap()
+        };
+        let folder = unpack(Check::Quick).await;
+        assert_eq!(
+            std::fs::read(folder.join("liblwjgl.so")).unwrap(),
+            b"liblwjgl.so"
+        );
+        assert!(!folder.join("META-INF").exists());
+
+        std::fs::write(folder.join("liblwjgl.so"), "kept").unwrap();
+        assert_eq!(unpack(Check::Quick).await, folder);
+        assert_eq!(std::fs::read(folder.join("liblwjgl.so")).unwrap(), b"kept");
+        assert_eq!(unpack(Check::Full).await, folder);
+        assert_eq!(
+            std::fs::read(folder.join("liblwjgl.so")).unwrap(),
+            b"liblwjgl.so"
+        );
+        assert_eq!(std::fs::read_dir(shared.natives()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_jar_can_not_write_outside_its_folder() {
+        let dir = tempdir().unwrap();
+        let shared = Shared::new(dir.path());
+        let jar = jar(dir.path(), &["../../evil.so"]);
+        let unpacked = unpack(&shared, "1.8.9", &linux(), &[jar], Check::Quick).await;
+        assert!(unpacked.is_err());
+        assert_eq!(std::fs::read_dir(shared.natives()).unwrap().count(), 0);
+        assert!(!dir.path().join("evil.so").exists());
+    }
+}

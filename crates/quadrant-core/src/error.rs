@@ -58,10 +58,19 @@ pub enum ErrorCode {
     UploadOnModrinth,
     UploadOnCurseforge,
     UploadNotChecked,
+    InstanceMissing,
+    InstanceUnreadable,
+    InvalidInstanceName,
+    GameVersionMissing,
+    GameVersionUnsupported,
+    LoaderFilesMissing,
+    JavaUnavailable,
+    JavaUnusable,
+    InvalidArguments,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 50] = [
+    pub const ALL: [ErrorCode; 59] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -112,6 +121,15 @@ impl ErrorCode {
         Self::UploadOnModrinth,
         Self::UploadOnCurseforge,
         Self::UploadNotChecked,
+        Self::InstanceMissing,
+        Self::InstanceUnreadable,
+        Self::InvalidInstanceName,
+        Self::GameVersionMissing,
+        Self::GameVersionUnsupported,
+        Self::LoaderFilesMissing,
+        Self::JavaUnavailable,
+        Self::JavaUnusable,
+        Self::InvalidArguments,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -166,6 +184,15 @@ impl ErrorCode {
             Self::UploadOnModrinth => "errorUploadOnModrinth",
             Self::UploadOnCurseforge => "errorUploadOnCurseforge",
             Self::UploadNotChecked => "errorUploadNotChecked",
+            Self::InstanceMissing => "errorInstanceMissing",
+            Self::InstanceUnreadable => "errorInstanceUnreadable",
+            Self::InvalidInstanceName => "errorInvalidInstanceName",
+            Self::GameVersionMissing => "errorGameVersionMissing",
+            Self::GameVersionUnsupported => "errorGameVersionUnsupported",
+            Self::LoaderFilesMissing => "errorLoaderFilesMissing",
+            Self::JavaUnavailable => "errorJavaUnavailable",
+            Self::JavaUnusable => "errorJavaUnusable",
+            Self::InvalidArguments => "errorInvalidArguments",
         }
     }
 

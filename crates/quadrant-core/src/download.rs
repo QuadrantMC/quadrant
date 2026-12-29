@@ -5,7 +5,7 @@ use crate::{
     Result, cache,
     error::{ErrorCode, is_temporary},
     events::Progress,
-    fs::{Hasher, Hashes, hash_file, is_portable_file_name},
+    fs::{Digests, Hasher, Hashes, hash_file, is_portable_file_name},
     http::{check_status, provider_http_client},
     models::{ModSource, UniversalModFile},
 };
@@ -160,9 +160,9 @@ pub(crate) async fn get_file(
     Ok(file_path)
 }
 
-/// A download in the cache folder that is not in the cache yet, removed if
-/// the download fails or its future is dropped.
-struct PartialDownload(PathBuf);
+/// A download that is not in its place yet, removed if the download fails or
+/// its future is dropped.
+pub(crate) struct PartialDownload(pub PathBuf);
 
 impl Drop for PartialDownload {
     fn drop(&mut self) {
@@ -181,9 +181,19 @@ const RETRY_DELAYS: [Duration; 2] = if cfg!(any(test, feature = "test-support"))
 /// arrived. What may go away by itself is tried again from the start, so
 /// `on_bytes` can go back to a smaller number. A server that refuses the file
 /// is [`ErrorCode::DownloadRefused`].
-pub(crate) async fn fetch(url: &str, to: &Path, mut on_bytes: impl FnMut(u64)) -> Result<Hashes> {
+pub(crate) async fn fetch(url: &str, to: &Path, on_bytes: impl FnMut(u64)) -> Result<Hashes> {
+    fetch_with::<Hasher>(provider_http_client(), url, to, on_bytes).await
+}
+
+/// [`fetch`] through a client of the caller's, with the hashes it wants.
+pub(crate) async fn fetch_with<D: Digests>(
+    client: &reqwest::Client,
+    url: &str,
+    to: &Path,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<D::Hashes> {
     for delay in RETRY_DELAYS {
-        match fetch_once(url, to, &mut on_bytes).await {
+        match fetch_once::<D>(client, url, to, &mut on_bytes).await {
             Err(error) if is_temporary(&error) => {
                 log::warn!("A download failed and is tried again: {error:#}");
                 tokio::time::sleep(delay).await;
@@ -191,14 +201,19 @@ pub(crate) async fn fetch(url: &str, to: &Path, mut on_bytes: impl FnMut(u64)) -
             result => return result,
         }
     }
-    fetch_once(url, to, &mut on_bytes).await
+    fetch_once::<D>(client, url, to, &mut on_bytes).await
 }
 
-async fn fetch_once(url: &str, to: &Path, on_bytes: &mut impl FnMut(u64)) -> Result<Hashes> {
-    let response = provider_http_client().get(url).send().await?;
+async fn fetch_once<D: Digests>(
+    client: &reqwest::Client,
+    url: &str,
+    to: &Path,
+    on_bytes: &mut impl FnMut(u64),
+) -> Result<D::Hashes> {
+    let response = client.get(url).send().await?;
     let mut body = check_status(response, ErrorCode::DownloadRefused)?.bytes_stream();
     let mut file = tokio::fs::File::create(to).await?;
-    let mut hasher = Hasher::default();
+    let mut hasher = D::default();
     let mut received = 0;
     while let Some(chunk) = body.next().await {
         // reqwest calls a body that stops halfway one it can't decode.

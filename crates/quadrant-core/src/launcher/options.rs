@@ -1,0 +1,242 @@
+//! The options an instance starts with: its own where it has some, and the
+//! settings' for the rest.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Result,
+    error::ErrorCode,
+    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, QuickPlay},
+    settings::{self, Values},
+};
+
+/// What an instance chose itself. `None` follows the settings.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstanceOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java: Option<JavaChoice>,
+    /// In MB, as is the other one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_memory: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_memory: Option<u64>,
+    /// As typed: [`split_arguments`] reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jvm_args: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_args: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env: Option<Vec<EnvVar>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrapper: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pre_launch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_exit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<GameWindow>,
+    /// The one option without a setting, since a world or a server belongs to
+    /// an instance. `None` opens the title screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_play: Option<QuickPlay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<GraphicsChoice>,
+}
+
+/// What the game is really started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartOptions {
+    pub java: JavaChoice,
+    pub min_memory: Option<u64>,
+    /// Unset, the version's own arguments for Java say, or else
+    /// [`suggested_memory`](super::platform::suggested_memory).
+    pub max_memory: Option<u64>,
+    pub jvm_args: Vec<String>,
+    pub game_args: Vec<String>,
+    pub env: Vec<EnvVar>,
+    pub wrapper: Vec<String>,
+    pub pre_launch: Vec<String>,
+    pub post_exit: Vec<String>,
+    pub window: GameWindow,
+    pub quick_play: Option<QuickPlay>,
+    pub graphics: GraphicsChoice,
+}
+
+impl InstanceOptions {
+    /// These options with the settings in `values` for what isn't chosen.
+    pub fn resolve(&self, values: &Values) -> Result<StartOptions> {
+        let chosen = self.clone();
+        let line = |own: Option<String>, setting: &settings::Setting<String>| {
+            split_arguments(&own.unwrap_or_else(|| setting.read(values)))
+        };
+        let max_memory = chosen
+            .max_memory
+            .or_else(|| settings::LAUNCHER_MAX_MEMORY.read(values));
+        Ok(StartOptions {
+            java: chosen
+                .java
+                .unwrap_or_else(|| settings::LAUNCHER_JAVA.read(values)),
+            // The two may come from different places, and Java doesn't start
+            // with more at first than it may have at most.
+            min_memory: chosen
+                .min_memory
+                .or_else(|| settings::LAUNCHER_MIN_MEMORY.read(values))
+                .map(|min| max_memory.map_or(min, |max| min.min(max))),
+            max_memory,
+            jvm_args: line(chosen.jvm_args, &settings::LAUNCHER_JVM_ARGS)?,
+            game_args: line(chosen.game_args, &settings::LAUNCHER_GAME_ARGS)?,
+            env: chosen
+                .env
+                .unwrap_or_else(|| settings::LAUNCHER_ENV.read(values)),
+            wrapper: line(chosen.wrapper, &settings::LAUNCHER_WRAPPER)?,
+            pre_launch: line(chosen.pre_launch, &settings::LAUNCHER_PRE_LAUNCH)?,
+            post_exit: line(chosen.post_exit, &settings::LAUNCHER_POST_EXIT)?,
+            window: chosen
+                .window
+                .unwrap_or_else(|| settings::LAUNCHER_WINDOW.read(values)),
+            quick_play: chosen.quick_play,
+            graphics: chosen
+                .graphics
+                .unwrap_or_else(|| settings::LAUNCHER_GRAPHICS.read(values)),
+        })
+    }
+
+    /// Whether every option can be used, so that a mistake shows when it is
+    /// typed and not when the game starts.
+    pub fn check(&self) -> Result<()> {
+        let lines = [
+            &self.jvm_args,
+            &self.game_args,
+            &self.wrapper,
+            &self.pre_launch,
+            &self.post_exit,
+        ];
+        for line in lines.into_iter().flatten() {
+            split_arguments(line)?;
+        }
+        let env = self.env.iter().flatten().all(EnvVar::is_usable);
+        let window = self.window.is_none_or(|window| window.is_usable());
+        let memory = [self.min_memory, self.max_memory]
+            .into_iter()
+            .flatten()
+            .all(|megabytes| settings::is_memory(&Some(megabytes)));
+        if !(env && window && memory) {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        Ok(())
+    }
+}
+
+/// Splits what was typed at the spaces outside of quotes. A backslash stays
+/// one, as in Windows' paths, except before a quote, which it makes a part of
+/// the argument.
+pub fn split_arguments(typed: &str) -> Result<Vec<String>> {
+    let mut arguments = Vec::new();
+    let mut current: Option<String> = None;
+    let mut quote = None;
+    let mut characters = typed.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\0' => return Err(ErrorCode::InvalidArguments.into()),
+            '\\' if characters
+                .peek()
+                .is_some_and(|next| matches!(next, '"' | '\'')) =>
+            {
+                current.get_or_insert_default().extend(characters.next());
+            }
+            _ if quote == Some(character) => quote = None,
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(character);
+                current.get_or_insert_default();
+            }
+            _ if quote.is_none() && character.is_whitespace() => arguments.extend(current.take()),
+            _ => current.get_or_insert_default().push(character),
+        }
+    }
+    if quote.is_some() {
+        return Err(ErrorCode::InvalidArguments.into());
+    }
+    arguments.extend(current);
+    Ok(arguments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn arguments_are_split_as_typed() {
+        for (typed, arguments) in [
+            ("", &[][..]),
+            ("  -Xss1M\n-Da=b ", &["-Xss1M", "-Da=b"]),
+            (r#"-Da="b c" 'd "e"'"#, &["-Da=b c", r#"d "e""#]),
+            (
+                r"C:\Tools\run.exe \\server\x",
+                &[r"C:\Tools\run.exe", r"\\server\x"],
+            ),
+            (r#""" \"a"#, &["", "\"a"]),
+        ] {
+            assert_eq!(split_arguments(typed).unwrap(), arguments, "{typed}");
+        }
+        for typed in ["\"a", "it's", "a\0b"] {
+            assert!(split_arguments(typed).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn an_instances_own_options_win_over_the_settings() {
+        let values = json!({
+            "launcherMaxMemory": 2048,
+            "launcherJvmArgs": "-Da=1 -Db=2",
+            "launcherGraphics": "zink",
+            "launcherEnv": [{"name": "A", "value": "1"}],
+        });
+        let values = values.as_object().unwrap();
+        let followed = InstanceOptions::default().resolve(values).unwrap();
+        assert_eq!(followed.max_memory, Some(2048));
+        assert_eq!(followed.jvm_args, ["-Da=1", "-Db=2"]);
+        assert_eq!(followed.graphics, GraphicsChoice::Zink);
+        assert_eq!(followed.env.len(), 1);
+        assert_eq!(followed.java, JavaChoice::Automatic);
+
+        let own = InstanceOptions {
+            min_memory: Some(4096),
+            jvm_args: Some(String::new()),
+            env: Some(Vec::new()),
+            graphics: Some(GraphicsChoice::Default),
+            ..Default::default()
+        };
+        let own = own.resolve(values).unwrap();
+        assert_eq!(own.min_memory, Some(2048));
+        assert!(own.jvm_args.is_empty() && own.env.is_empty());
+        assert_eq!(own.graphics, GraphicsChoice::Default);
+    }
+
+    #[test]
+    fn an_option_that_can_not_work_is_refused() {
+        let env = |name: &str| InstanceOptions {
+            env: Some(vec![EnvVar {
+                name: name.to_string(),
+                value: String::new(),
+            }]),
+            ..Default::default()
+        };
+        assert!(env("A").check().is_ok());
+        assert!(env("A=B").check().is_err());
+        let window = InstanceOptions {
+            window: Some(GameWindow::Size {
+                width: 0,
+                height: 480,
+            }),
+            ..Default::default()
+        };
+        assert!(window.check().is_err());
+        let memory = InstanceOptions {
+            max_memory: Some(1),
+            ..Default::default()
+        };
+        assert!(memory.check().is_err());
+    }
+}

@@ -1,0 +1,28 @@
+//! Playing Minecraft: instances, and everything one needs to start.
+//!
+//! An [`instance`] is a game folder of its own with a Minecraft version, a
+//! loader and its [`options`]. What the versions need is [`shared`] by all
+//! instances: [`install`] gets a version's files and [`java`] its Java. Both
+//! look at what is there first, so they are also what every start of the game
+//! goes through, and without missing files they need no network.
+//!
+//! Version files, lists, archives and `instance.json` are untrusted: a path in
+//! one has to pass [`paths`], an address [`sources`], and a file its hash.
+//!
+//! To cancel something, drop its future.
+
+pub mod assets;
+pub mod files;
+pub mod install;
+pub mod instance;
+pub mod java;
+pub mod library;
+pub mod manifest;
+pub mod natives;
+pub mod options;
+mod paths;
+pub mod platform;
+pub mod rules;
+pub mod shared;
+pub mod sources;
+pub mod version;

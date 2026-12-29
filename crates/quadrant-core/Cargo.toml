@@ -7,7 +7,15 @@ edition = "2024"
 default = []
 curseforge = []
 # Minecraft accounts and starting the game. Without it this crate has neither.
-launcher = ["dep:argon2", "dep:chacha20poly1305", "dep:unicode-normalization", "dep:zeroize"]
+launcher = [
+    "dep:argon2",
+    "dep:chacha20poly1305",
+    "dep:regex",
+    "dep:sysinfo",
+    "dep:tar",
+    "dep:unicode-normalization",
+    "dep:zeroize",
+]
 # The seams this crate's own tests use, for another crate's tests to enable in
 # its dev-dependencies: the mod providers and the mod cache moved by an
 # environment variable, and no HTTP connection kept between tests. Never for a
@@ -30,6 +38,7 @@ http-cache-reqwest = { workspace = true }
 log = { workspace = true }
 moka = { workspace = true }
 once_cell = { workspace = true }
+regex = { workspace = true, optional = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 rss = { workspace = true }
@@ -37,6 +46,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
+sysinfo = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 tokio = { workspace = true }
 unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true }

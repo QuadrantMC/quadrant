@@ -1,0 +1,622 @@
+//! Getting many files at once: what is there already stays, and everything
+//! else arrives under another name, is checked against its hash and only then
+//! takes its place. Dropping the future of [`fetch_all`] cancels it, which
+//! leaves nothing half-written under a real name.
+
+use std::{
+    collections::HashSet,
+    marker::PhantomData,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
+};
+
+use anyhow::{Context as _, anyhow};
+use futures::{StreamExt as _, TryStreamExt as _};
+use serde::de::DeserializeOwned;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+
+use super::sources;
+use crate::{
+    Result,
+    download::{PartialDownload, fetch_with},
+    error::ErrorCode,
+    fs::{Digests, copy_hashing, write_file_atomically},
+};
+
+/// How a file proves to be the right one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expected {
+    /// Lowercase hex.
+    Sha1(String),
+    /// Lowercase hex.
+    Sha256(String),
+    /// Its list has no hash, so the repository's own `.sha1` beside the file
+    /// has to do.
+    Sidecar,
+}
+
+impl Expected {
+    /// A SHA-1 a list gave, which it may have written in capitals.
+    pub(super) fn sha1(hash: &str) -> Result<Self> {
+        if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(super::paths::untrusted(format!("{hash:?} is no SHA-1")));
+        }
+        Ok(Self::Sha1(hash.to_ascii_lowercase()))
+    }
+}
+
+/// One file that has to be on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileJob {
+    /// `None` for a file only a loader's installer makes. It is checked, but
+    /// can't be fetched.
+    pub url: Option<String>,
+    pub path: PathBuf,
+    pub size: Option<u64>,
+    pub expected: Expected,
+    /// Whether it is a program. Only Unix keeps note of that.
+    pub executable: bool,
+}
+
+/// How closely files that are there already are looked at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Check {
+    /// By their size, for every start of the game. A file gets its name only
+    /// after its hash was right.
+    #[default]
+    Quick,
+    /// By their hash, to repair what something else has changed.
+    Full,
+}
+
+/// How much of a set of files is there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Transfer {
+    pub files_done: u64,
+    pub files: u64,
+    /// Only of the files that were missing and whose size is known.
+    pub bytes_done: u64,
+    pub bytes: u64,
+}
+
+/// Who hears of a [`Transfer`]. Called from any thread, a few times a second.
+pub type OnTransfer<'a> = &'a (dyn Fn(Transfer) + Send + Sync);
+
+const AT_ONCE: usize = 16;
+
+/// Makes sure that all of `jobs` are on the disk.
+pub async fn fetch_all(jobs: Vec<FileJob>, check: Check, report: OnTransfer<'_>) -> Result<()> {
+    let missing = tokio::task::spawn_blocking(move || missing(jobs, check)).await?;
+    let meter = Meter::new(&missing, report);
+    futures::stream::iter(&missing)
+        .map(|job| fetch(job, &meter))
+        .buffer_unordered(AT_ONCE)
+        .try_collect::<Vec<()>>()
+        .await?;
+    Ok(())
+}
+
+/// Which of `jobs` still have to be fetched, each path once.
+fn missing(mut jobs: Vec<FileJob>, check: Check) -> Vec<FileJob> {
+    let mut seen = HashSet::new();
+    jobs.retain(|job| seen.insert(job.path.clone()));
+    if jobs.is_empty() {
+        return jobs;
+    }
+    // Hashing the assets of one version takes a single core over a second.
+    let threads = std::thread::available_parallelism().map_or(1, |threads| threads.get().min(8));
+    let share = jobs.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = jobs
+            .chunks(share)
+            .map(|jobs| {
+                scope.spawn(move || {
+                    let missing = jobs.iter().filter(|job| !is_there(job, check));
+                    missing.cloned().collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+fn is_there(job: &FileJob, check: Check) -> bool {
+    let Ok(metadata) = job.path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() || job.size.is_some_and(|size| size != metadata.len()) {
+        return false;
+    }
+    let right = match (&job.expected, check) {
+        (Expected::Sidecar, _) => metadata.len() > 0,
+        (_, Check::Quick) if job.size.is_some() => true,
+        (Expected::Sha1(hash), _) => has_hash::<Sha1>(&job.path, hash),
+        (Expected::Sha256(hash), _) => has_hash::<Sha256>(&job.path, hash),
+    };
+    right && (!job.executable || make_executable(&job.path).is_ok())
+}
+
+pub(super) fn has_hash<D: Digest + Default + Send>(path: &Path, hash: &str) -> bool {
+    std::fs::File::open(path)
+        .and_then(|mut file| copy_hashing::<Hex<D>>(&mut file, &mut std::io::sink()))
+        .is_ok_and(|found| found == hash)
+}
+
+/// One digest, in lowercase hex.
+struct Hex<D>(D, PhantomData<D>);
+
+impl<D: Digest + Default> Default for Hex<D> {
+    fn default() -> Self {
+        Self(D::default(), PhantomData)
+    }
+}
+
+impl<D: Digest + Default + Send> Digests for Hex<D> {
+    type Hashes = String;
+
+    fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    fn finish(self) -> String {
+        hex::encode(self.0.finalize())
+    }
+}
+
+async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
+    let name = job.path.display();
+    let Some(url) = &job.url else {
+        return Err(anyhow!("{name} is missing").context(ErrorCode::LoaderFilesMissing));
+    };
+    let url = sources::trusted(url)?;
+    let folder = job.path.parent().context("a file needs a folder")?;
+    tokio::fs::create_dir_all(folder).await?;
+    let partial = PartialDownload(partial_path(&job.path));
+    let mut counted = Counted {
+        meter,
+        bytes: 0,
+        kept: false,
+    };
+    let mut on_bytes = |bytes| counted.set(bytes);
+    let to = &partial.0;
+    let right = match &job.expected {
+        Expected::Sha1(hash) => &download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash,
+        Expected::Sha256(hash) => {
+            &download::<Sha256>(url.as_str(), to, &mut on_bytes).await? == hash
+        }
+        Expected::Sidecar => {
+            let hash = sidecar(url.as_str()).await?;
+            download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash
+        }
+    };
+    if !right {
+        return Err(anyhow!("{url} isn't the file it should be").context(ErrorCode::Checksum));
+    }
+    if job.executable {
+        make_executable(to)?;
+    }
+    tokio::fs::rename(to, &job.path)
+        .await
+        .with_context(|| format!("couldn't write {name}"))?;
+    counted.kept = true;
+    meter.file_done();
+    Ok(())
+}
+
+async fn download<D: Digest + Default + Send>(
+    url: &str,
+    to: &Path,
+    on_bytes: &mut (dyn FnMut(u64) + Send),
+) -> Result<String> {
+    fetch_with::<Hex<D>>(sources::client(), url, to, on_bytes)
+        .await
+        .map_err(|error| {
+            let redirected = error
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_redirect);
+            let error = if redirected {
+                error.context(ErrorCode::UnsafeDownload)
+            } else {
+                error
+            };
+            error.context(format!("couldn't download {url}"))
+        })
+}
+
+/// What the repository says the SHA-1 of the file at `url` is.
+async fn sidecar(url: &str) -> Result<String> {
+    let answer = sources::get(&format!("{url}.sha1")).await?;
+    let answer = String::from_utf8_lossy(&answer);
+    // Some repositories write the file's name after it.
+    let hash = answer.split_whitespace().next().unwrap_or_default();
+    match Expected::sha1(hash)? {
+        Expected::Sha1(hash) => Ok(hash),
+        _ => unreachable!("sha1 makes no other"),
+    }
+}
+
+/// A name of its own beside `path`, so that two downloads of the same file
+/// don't write into each other and the rename stays on one disk.
+pub(super) fn partial_path(path: &Path) -> PathBuf {
+    let name = uuid::Uuid::new_v4().simple().to_string();
+    path.with_file_name(format!(".{name}.part"))
+}
+
+pub(super) fn make_executable(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = path.metadata()?.permissions().mode();
+        if mode & 0o111 != 0o111 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o755))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Adds up what the downloads that run side by side have received.
+struct Meter<'a> {
+    report: OnTransfer<'a>,
+    files: u64,
+    bytes: u64,
+    files_done: AtomicU64,
+    bytes_done: AtomicU64,
+    reported: Mutex<Option<Instant>>,
+}
+
+impl<'a> Meter<'a> {
+    fn new(jobs: &[FileJob], report: OnTransfer<'a>) -> Self {
+        let meter = Self {
+            report,
+            files: jobs.len() as u64,
+            bytes: jobs.iter().filter_map(|job| job.size).sum(),
+            files_done: AtomicU64::new(0),
+            bytes_done: AtomicU64::new(0),
+            reported: Mutex::new(None),
+        };
+        meter.tell(true);
+        meter
+    }
+
+    fn file_done(&self) {
+        let done = self.files_done.fetch_add(1, Ordering::Relaxed) + 1;
+        self.tell(done == self.files);
+    }
+
+    fn tell(&self, always: bool) {
+        const PAUSE: Duration = Duration::from_millis(50);
+        let mut reported = self
+            .reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !always && reported.is_some_and(|reported| reported.elapsed() < PAUSE) {
+            return;
+        }
+        *reported = Some(Instant::now());
+        (self.report)(Transfer {
+            files_done: self.files_done.load(Ordering::Relaxed),
+            files: self.files,
+            bytes_done: self.bytes_done.load(Ordering::Relaxed).min(self.bytes),
+            bytes: self.bytes,
+        });
+    }
+}
+
+/// The bytes of one download in the meter. A download that starts over or
+/// fails takes them out again.
+struct Counted<'a, 'b> {
+    meter: &'a Meter<'b>,
+    bytes: u64,
+    kept: bool,
+}
+
+impl Counted<'_, '_> {
+    fn set(&mut self, bytes: u64) {
+        let done = &self.meter.bytes_done;
+        if bytes >= self.bytes {
+            done.fetch_add(bytes - self.bytes, Ordering::Relaxed);
+        } else {
+            done.fetch_sub(self.bytes - bytes, Ordering::Relaxed);
+        }
+        self.bytes = bytes;
+        self.meter.tell(false);
+    }
+}
+
+impl Drop for Counted<'_, '_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.meter
+                .bytes_done
+                .fetch_sub(self.bytes, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Reads a list from `path`, or from `url` when the copy there is older than
+/// `max_age`. An old copy is better than none, so it also answers when the
+/// server doesn't.
+pub(super) async fn cached_list<T: DeserializeOwned>(
+    url: &str,
+    path: &Path,
+    max_age: Duration,
+) -> Result<T> {
+    let copy = read_json::<T>(path);
+    // A copy from the future is as good as an old one.
+    let age = path
+        .metadata()
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+    if age.is_some_and(|age| age < max_age)
+        && let Ok(copy) = copy
+    {
+        return Ok(copy);
+    }
+    let answer = async {
+        let answer = sources::get(url).await?;
+        let list = serde_json::from_slice(&answer)
+            .with_context(|| format!("{url} answered something else"))
+            .context(ErrorCode::BadResponse)?;
+        Ok::<_, anyhow::Error>((answer, list))
+    };
+    match (answer.await, copy) {
+        (Ok((answer, list)), _) => {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            write_file_atomically(path, answer)?;
+            Ok(list)
+        }
+        (Err(error), Ok(copy)) => {
+            log::warn!("Using the last copy of {url}: {error:#}");
+            Ok(copy)
+        }
+        (Err(error), Err(_)) => Err(error),
+    }
+}
+
+pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    serde_json::from_slice(&std::fs::read(path)?)
+        .with_context(|| format!("{} can't be read", path.display()))
+        .context(ErrorCode::BadResponse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::user_facing;
+    use httpmock::prelude::*;
+    use tempfile::tempdir;
+
+    /// SHA-1 of `jar`.
+    const JAR: &str = "f4c2e19dc8d1e80eb05ea2a18ecb4f53dbaa7f3e";
+
+    fn job(server: &MockServer, folder: &Path, name: &str, expected: Expected) -> FileJob {
+        FileJob {
+            url: Some(server.url(format!("/{name}"))),
+            path: folder.join("deep").join(name),
+            size: Some(3),
+            expected,
+            executable: false,
+        }
+    }
+
+    fn jar_hash() -> Expected {
+        Expected::Sha1(hex::encode(Sha1::digest("jar")))
+    }
+
+    fn files_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn code(jobs: Vec<FileJob>) -> String {
+        let error = fetch_all(jobs, Check::Quick, &|_| {}).await.unwrap_err();
+        user_facing(error).to_string()
+    }
+
+    #[tokio::test]
+    async fn only_missing_and_wrong_files_are_fetched() {
+        let server = MockServer::start();
+        let served = server.mock(|when, then| {
+            when.method(GET);
+            then.status(200).body("jar");
+        });
+        let dir = tempdir().unwrap();
+        let mut jobs: Vec<_> = ["a", "b", "c"]
+            .map(|name| job(&server, dir.path(), name, jar_hash()))
+            .into();
+        jobs[1].expected = Expected::Sha256(hex::encode(Sha256::digest("jar")));
+        jobs[2].executable = true;
+        // Listed twice, as version files do.
+        jobs.push(jobs[0].clone());
+
+        let transfers = Mutex::new(Vec::new());
+        fetch_all(jobs.clone(), Check::Quick, &|transfer| {
+            transfers.lock().unwrap().push(transfer)
+        })
+        .await
+        .unwrap();
+        served.assert_calls(3);
+        assert_eq!(files_in(&dir.path().join("deep")), ["a", "b", "c"]);
+        let last = *transfers.lock().unwrap().last().unwrap();
+        assert_eq!((last.files_done, last.files), (3, 3));
+        assert_eq!((last.bytes_done, last.bytes), (9, 9));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |job: &FileJob| job.path.metadata().unwrap().permissions().mode() & 0o111;
+            assert_eq!((mode(&jobs[0]), mode(&jobs[2])), (0, 0o111));
+        }
+
+        // The same size with other contents is only seen by a full check.
+        std::fs::write(&jobs[0].path, "war").unwrap();
+        fetch_all(jobs.clone(), Check::Quick, &|_| {})
+            .await
+            .unwrap();
+        served.assert_calls(3);
+        fetch_all(jobs.clone(), Check::Full, &|_| {}).await.unwrap();
+        served.assert_calls(4);
+        assert_eq!(std::fs::read(&jobs[0].path).unwrap(), b"jar");
+        std::fs::write(&jobs[1].path, "short").unwrap();
+        fetch_all(jobs, Check::Quick, &|_| {}).await.unwrap();
+        served.assert_calls(5);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_file_never_gets_its_name() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET);
+            then.status(200).body("bad");
+        });
+        let dir = tempdir().unwrap();
+        let wrong = job(&server, dir.path(), "a", jar_hash());
+        std::fs::create_dir(dir.path().join("deep")).unwrap();
+        std::fs::write(&wrong.path, "older").unwrap();
+        assert_eq!(code(vec![wrong.clone()]).await, "errorChecksum");
+        assert_eq!(std::fs::read(&wrong.path).unwrap(), b"older");
+        assert_eq!(files_in(&dir.path().join("deep")), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_without_a_hash_needs_the_one_beside_it() {
+        let server = MockServer::start();
+        for (name, body) in [
+            ("/a", "jar".to_string()),
+            (
+                "/a.sha1",
+                format!("{}  a.jar\n", hex::encode(Sha1::digest("jar"))),
+            ),
+            ("/b", "jar".to_string()),
+            ("/b.sha1", JAR.to_string()),
+            ("/c", "jar".to_string()),
+        ] {
+            server.mock(|when, then| {
+                when.method(GET).path(name);
+                then.status(200).body(body);
+            });
+        }
+        let dir = tempdir().unwrap();
+        let job = |name| job(&server, dir.path(), name, Expected::Sidecar);
+        fetch_all(vec![job("a")], Check::Quick, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(code(vec![job("b")]).await, "errorChecksum");
+        assert_eq!(code(vec![job("c")]).await, "errorNotFound");
+        assert_eq!(files_in(&dir.path().join("deep")), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_leads_only_to_known_hosts() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET);
+            then.status(302).header("location", "https://example.com/a");
+        });
+        let dir = tempdir().unwrap();
+        let jobs = vec![job(&server, dir.path(), "a", jar_hash())];
+        assert_eq!(code(jobs).await, "errorUnsafeDownload");
+    }
+
+    #[tokio::test]
+    async fn an_installers_own_file_is_not_fetched() {
+        let server = MockServer::start();
+        let dir = tempdir().unwrap();
+        let mut made = job(&server, dir.path(), "a", jar_hash());
+        made.url = None;
+        assert_eq!(code(vec![made]).await, "errorLoaderFilesMissing");
+    }
+
+    #[tokio::test]
+    async fn cancelling_leaves_nothing_behind() {
+        // Sends the start of the file and never the rest.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sent, started) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt as _;
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let head = "HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\nsome";
+            connection.write_all(head.as_bytes()).await.unwrap();
+            sent.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let dir = tempdir().unwrap();
+        let stuck = FileJob {
+            url: Some(format!("http://{address}/a")),
+            path: dir.path().join("a"),
+            size: Some(1000),
+            expected: jar_hash(),
+            executable: false,
+        };
+        let received = tokio::sync::Notify::new();
+        let report = |transfer: Transfer| {
+            if transfer.bytes_done > 0 {
+                received.notify_one();
+            }
+        };
+        tokio::select! {
+            result = fetch_all(vec![stuck], Check::Quick, &report) => panic!("{result:?}"),
+            _ = async {
+                started.await.unwrap();
+                // The report of the first bytes may fall into the pause after
+                // the one of the start, so don't insist on it.
+                let _ = tokio::time::timeout(Duration::from_millis(300), received.notified()).await;
+                assert_eq!(files_in(dir.path()).len(), 1);
+            } => {}
+        }
+        server.abort();
+        assert_eq!(files_in(dir.path()), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn an_old_list_answers_while_the_server_does_not() {
+        let server = MockServer::start();
+        let mut answer = server.mock(|when, then| {
+            when.method(GET);
+            then.status(200).body("[1]");
+        });
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lists").join("a.json");
+        let url = server.url("/a.json");
+        let hour = Duration::from_secs(3600);
+        let ask = async |max_age| cached_list::<Vec<i32>>(&url, &path, max_age).await;
+
+        assert_eq!(ask(hour).await.unwrap(), [1]);
+        assert_eq!(ask(hour).await.unwrap(), [1]);
+        answer.assert_calls(1);
+        answer.delete();
+        let mut nonsense = server.mock(|when, then| {
+            when.method(GET);
+            then.status(200).body("<html>");
+        });
+        assert_eq!(ask(Duration::ZERO).await.unwrap(), [1]);
+        nonsense.assert_calls(1);
+        std::fs::write(&path, "damaged").unwrap();
+        let error = user_facing(ask(hour).await.unwrap_err());
+        assert_eq!(error.to_string(), "errorBadResponse");
+        nonsense.delete();
+        server.mock(|when, then| {
+            when.method(GET);
+            then.status(200).body("[2]");
+        });
+        assert_eq!(ask(hour).await.unwrap(), [2]);
+    }
+}

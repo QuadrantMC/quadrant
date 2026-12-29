@@ -1,0 +1,172 @@
+//! Eclipse Temurin, for the platforms that Mojang has no Java for.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use serde::Deserialize;
+
+use super::{Java, Record, build_folder, folders_in};
+use crate::{
+    Result,
+    error::ErrorCode,
+    launcher::{
+        files::{self, Check, Expected, FileJob, OnTransfer},
+        manifest::RELAXED,
+        natives::PartialFolder,
+        paths::{self, untrusted},
+        platform::{Arch, Os, Platform},
+        shared::Shared,
+    },
+};
+
+#[derive(Debug, Clone, Deserialize)]
+struct Asset {
+    release_name: String,
+    binary: Binary,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Binary {
+    package: Package,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Package {
+    /// SHA-256.
+    checksum: String,
+    link: String,
+    name: String,
+    size: u64,
+}
+
+pub(super) struct Build {
+    major: u32,
+    asset: Asset,
+}
+
+/// Temurin's newest build of `major`, or `None` when it has none for
+/// `platform`.
+pub(super) async fn find(
+    shared: &Shared,
+    major: u32,
+    platform: &Platform,
+) -> Result<Option<Build>> {
+    let os = match platform.os {
+        Os::Linux => "linux",
+        Os::MacOs => "mac",
+        Os::Windows => "windows",
+    };
+    let arch = match platform.arch {
+        Arch::X86 => "x86",
+        Arch::X64 => "x64",
+        Arch::Arm => "arm",
+        Arch::Arm64 => "aarch64",
+    };
+    // A few versions exist only with the compiler.
+    for image in ["jre", "jdk"] {
+        let url = format!(
+            "{}/v3/assets/latest/{major}/hotspot?os={os}&architecture={arch}&image_type={image}&vendor=eclipse",
+            shared.sources.adoptium
+        );
+        let path = shared
+            .runtimes()
+            .join(format!("temurin-{major}-{image}-{os}-{arch}.json"));
+        let assets = match files::cached_list::<Vec<Asset>>(&url, &path, RELAXED).await {
+            // How it answers for a version it never had.
+            Err(error) if crate::error::is_not_found(&error) => Vec::new(),
+            assets => assets?,
+        };
+        if let Some(asset) = assets.into_iter().next() {
+            return Ok(Some(Build { major, asset }));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) async fn install(
+    shared: &Shared,
+    build: &Build,
+    platform: &Platform,
+    check: Check,
+    report: OnTransfer<'_>,
+) -> Result<Java> {
+    let Asset {
+        release_name,
+        binary: Binary { package },
+    } = &build.asset;
+    let parent = build_folder(shared, &format!("temurin-{}", build.major), platform);
+    let folder = parent.join(paths::file_name(release_name)?);
+    if check == Check::Quick
+        && let Some(java) = Record::read(&folder, platform)
+    {
+        return Ok(java);
+    }
+    let archive = FileJob {
+        url: Some(package.link.clone()),
+        path: parent.join(paths::file_name(&package.name)?),
+        size: Some(package.size),
+        expected: Expected::Sha256(package.checksum.to_ascii_lowercase()),
+        executable: false,
+    };
+    let path = archive.path.clone();
+    files::fetch_all(vec![archive], Check::Full, report).await?;
+
+    let record = Record {
+        major: build.major,
+        version: release_name
+            .trim_start_matches("jdk")
+            .trim_start_matches('-')
+            .to_string(),
+        vendor: "Eclipse Temurin".to_string(),
+        program: String::new(),
+    };
+    let (runs_on, to) = (platform.clone(), folder.clone());
+    tokio::task::spawn_blocking(move || {
+        let result = unpack(&path, &to, record, &runs_on);
+        let _ = std::fs::remove_file(&path);
+        result
+    })
+    .await??;
+    Record::read(&folder, platform)
+        .ok_or_else(|| untrusted(format!("{release_name} has no program")))
+}
+
+/// Unpacks `archive` to `folder` and writes its `record`.
+fn unpack(archive: &Path, folder: &Path, mut record: Record, platform: &Platform) -> Result<()> {
+    let partial = PartialFolder::beside(folder)?;
+    let file = std::io::BufReader::new(std::fs::File::open(archive)?);
+    // Both keep every entry inside the folder.
+    if archive
+        .extension()
+        .is_some_and(|extension| extension == "zip")
+    {
+        zip::ZipArchive::new(file)
+            .and_then(|mut archive| archive.extract(&partial.0))
+            .context(ErrorCode::BadResponse)?;
+    } else {
+        tar::Archive::new(flate2::read::GzDecoder::new(file)).unpack(&partial.0)?;
+    }
+    record.program = find_program(&partial.0, platform)
+        .ok_or_else(|| untrusted(format!("{} has no Java", archive.display())))?;
+    if folder.is_dir() {
+        // A repair. Without the record the old one is no Java any more.
+        let _ = std::fs::remove_file(Record::path(folder));
+        std::fs::remove_dir_all(folder)?;
+    }
+    partial.finish(folder)?;
+    record.write(folder)
+}
+
+/// The `java` program, with slashes. Everything is in a folder named after the
+/// release, and on macOS in `Contents/Home` in there.
+fn find_program(unpacked: &Path, platform: &Platform) -> Option<String> {
+    folders_in(unpacked).into_iter().find_map(|top| {
+        let homes: [PathBuf; 2] = [top.clone(), top.join("Contents").join("Home")];
+        homes.into_iter().find_map(|home| {
+            let program = home.join("bin").join(platform.os.java_program());
+            let parts = program.strip_prefix(unpacked).ok()?.iter();
+            let parts: Option<Vec<_>> = parts.map(|part| part.to_str()).collect();
+            program.is_file().then_some(parts?.join("/"))
+        })
+    })
+}

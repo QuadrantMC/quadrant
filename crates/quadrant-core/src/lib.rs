@@ -44,6 +44,7 @@
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
+//! - `launcher`: with the feature of that name, instances and what they need to start
 //! - [`telemetry`]: telemetry payload construction and submission
 //!
 //! # Host Responsibilities
@@ -124,6 +125,8 @@ pub mod http;
 pub mod install;
 pub mod install_defaults;
 mod jar;
+#[cfg(feature = "launcher")]
+pub mod launcher;
 pub mod links;
 pub mod models;
 pub mod modpacks;

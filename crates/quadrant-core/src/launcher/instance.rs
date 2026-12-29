@@ -1,0 +1,378 @@
+//! Instances and the folder they are kept in: `<data_dir>/instances/<id>` has
+//! an `instance.json`, and the game's own folder `minecraft`.
+
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use anyhow::Context as _;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::options::InstanceOptions;
+use crate::{
+    Result,
+    error::ErrorCode,
+    fs::{is_portable_file_name, lock_file, write_file_atomically},
+    game_dir::GameDir,
+    models::ModLoader,
+    pack_dir::{PackDir, lock_packs},
+};
+
+const FILE: &str = "instance.json";
+/// The version of the file that this Quadrant writes. A higher one is from a
+/// later Quadrant that changed what a field means, and isn't touched.
+const FORMAT: u32 = 1;
+const MAX_NAME: usize = 100;
+
+/// Which version of a loader an instance runs.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum LoaderVersion {
+    /// The newest one for the Minecraft version, looked for at every start.
+    #[default]
+    Latest,
+    /// The newest one that the loader's makers recommend.
+    Recommended,
+    Exact {
+        version: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceLoader {
+    #[serde(rename = "type")]
+    pub kind: ModLoader,
+    #[serde(default)]
+    pub version: LoaderVersion,
+}
+
+/// One instance, as its file has it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Instance {
+    format: u32,
+    /// The name of its folder, which stays when the name changes.
+    #[serde(skip)]
+    id: String,
+    pub name: String,
+    pub minecraft_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<InstanceLoader>,
+    #[serde(default)]
+    pub options: InstanceOptions,
+    pub created: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub seconds_played: u64,
+    /// What a later Quadrant wrote and this one doesn't know.
+    #[serde(flatten)]
+    others: Map<String, Value>,
+}
+
+impl Instance {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Counts a game that ran from `started` for `seconds`.
+    pub fn played(&mut self, started: DateTime<Utc>, seconds: u64) {
+        self.last_played = Some(self.last_played.map_or(started, |last| last.max(started)));
+        self.seconds_played = self.seconds_played.saturating_add(seconds);
+    }
+
+    fn check(&self) -> Result<()> {
+        let length = self.name.trim().chars().count();
+        if length == 0 || length > MAX_NAME || self.name.contains(char::is_control) {
+            return Err(ErrorCode::InvalidInstanceName.into());
+        }
+        // It becomes a folder among the versions.
+        if !is_portable_file_name(&self.minecraft_version) {
+            return Err(ErrorCode::GameVersionMissing.into());
+        }
+        self.options.check()
+    }
+}
+
+/// What a new instance is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewInstance {
+    pub name: String,
+    pub minecraft_version: String,
+    pub loader: Option<InstanceLoader>,
+    pub options: InstanceOptions,
+}
+
+/// All instances of a data folder.
+#[derive(Debug, Clone)]
+pub struct Instances {
+    folder: PathBuf,
+}
+
+/// Held for every change, so that none starts from a state another one has
+/// since replaced. The app and the CLI both make some.
+struct InstancesLock {
+    _file: std::fs::File,
+    _guard: MutexGuard<'static, ()>,
+}
+
+/// The instances of a folder.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceList {
+    /// By their names.
+    pub instances: Vec<Instance>,
+    /// The ids of those whose file can't be read.
+    pub unreadable: Vec<String>,
+}
+
+impl Instances {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            folder: data_dir.join("instances"),
+        }
+    }
+
+    fn lock(&self) -> Result<InstancesLock> {
+        static CHANGES: Mutex<()> = Mutex::new(());
+        let guard = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+        std::fs::create_dir_all(&self.folder)?;
+        Ok(InstancesLock {
+            _file: lock_file(&self.folder.join(".instances.lock"))?,
+            _guard: guard,
+        })
+    }
+
+    /// The folder of an instance that exists.
+    pub fn folder(&self, id: &str) -> Result<PathBuf> {
+        let missing = || anyhow::Error::from(ErrorCode::InstanceMissing);
+        if !is_portable_file_name(id) || id.starts_with('.') {
+            return Err(missing());
+        }
+        let folder = self.folder.join(id);
+        if !folder.join(FILE).is_file() {
+            return Err(missing());
+        }
+        Ok(folder)
+    }
+
+    pub fn game_dir(&self, id: &str) -> Result<GameDir> {
+        Ok(GameDir::instance(&self.folder(id)?))
+    }
+
+    pub fn list(&self) -> Result<InstanceList> {
+        let mut list = InstanceList::default();
+        for id in self.ids()? {
+            match self.get(&id) {
+                Ok(instance) => list.instances.push(instance),
+                Err(error) => {
+                    log::warn!("The instance {id:?} can't be read: {error:#}");
+                    list.unreadable.push(id);
+                }
+            }
+        }
+        list.instances
+            .sort_by_cached_key(|instance| (instance.name.to_lowercase(), instance.id.clone()));
+        list.unreadable.sort();
+        Ok(list)
+    }
+
+    fn ids(&self) -> Result<Vec<String>> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let names = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok());
+        Ok(names.filter(|name| self.folder(name).is_ok()).collect())
+    }
+
+    pub fn get(&self, id: &str) -> Result<Instance> {
+        let text = std::fs::read(self.folder(id)?.join(FILE))?;
+        let mut instance: Instance =
+            serde_json::from_slice(&text).context(ErrorCode::InstanceUnreadable)?;
+        if instance.format > FORMAT {
+            return Err(ErrorCode::InstanceUnreadable.into());
+        }
+        instance.id = id.to_string();
+        Ok(instance)
+    }
+
+    pub fn create(&self, new: NewInstance) -> Result<Instance> {
+        let _lock = self.lock()?;
+        let instance = Instance {
+            format: FORMAT,
+            id: self.free_id(&new.name)?,
+            name: new.name.trim().to_string(),
+            minecraft_version: new.minecraft_version,
+            loader: new.loader,
+            options: new.options,
+            created: Utc::now(),
+            last_played: None,
+            seconds_played: 0,
+            others: Map::new(),
+        };
+        instance.check()?;
+        let folder = self.folder.join(&instance.id);
+        std::fs::create_dir_all(GameDir::instance(&folder).root())?;
+        self.write(&instance)?;
+        log::info!("Created the instance {:?}", instance.id);
+        Ok(instance)
+    }
+
+    /// Makes `change` in the instance as it is on the disk now.
+    pub fn edit(&self, id: &str, change: impl FnOnce(&mut Instance)) -> Result<Instance> {
+        let _lock = self.lock()?;
+        let mut instance = self.get(id)?;
+        change(&mut instance);
+        instance.name = instance.name.trim().to_string();
+        instance.check()?;
+        self.write(&instance)?;
+        Ok(instance)
+    }
+
+    /// A copy called `name` with the same worlds, mods and options. A modpack
+    /// that is applied is applied to the copy too. This can take a while.
+    pub fn duplicate(&self, id: &str, name: &str) -> Result<Instance> {
+        let from = self.folder(id)?;
+        let mut copy = self.get(id)?;
+        copy.name = name.trim().to_string();
+        copy.created = Utc::now();
+        copy.last_played = None;
+        copy.seconds_played = 0;
+        copy.check()?;
+
+        // Copied under a name that is no instance yet, and without the lock,
+        // so that others can change theirs meanwhile.
+        std::fs::create_dir_all(&self.folder)?;
+        let partial = Leftover(self.hidden_folder());
+        copy_folder(&from, &partial.0, &|path| {
+            let game = path.strip_prefix("minecraft").ok();
+            path == Path::new(FILE)
+                || game.is_some_and(|path| {
+                    path == Path::new("logs") || path == Path::new("crash-reports")
+                })
+        })?;
+        let _lock = self.lock()?;
+        copy.id = self.free_id(name)?;
+        std::fs::write(partial.0.join(FILE), serde_json::to_vec_pretty(&copy)?)?;
+        std::fs::rename(&partial.0, self.folder.join(&copy.id))?;
+        Ok(copy)
+    }
+
+    /// Deletes an instance with its worlds and its own mods. A modpack that is
+    /// applied to it stays.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let folder = self.folder(id)?;
+        // Renamed first: it either is gone at once, or is still whole because
+        // something uses it.
+        let hidden = self.hidden_folder();
+        std::fs::rename(folder, &hidden)?;
+        log::info!("Deleting the instance {id:?}");
+        // Links in it are deleted and not followed.
+        if let Err(error) = std::fs::remove_dir_all(&hidden) {
+            log::warn!("Couldn't delete all of {}: {error}", hidden.display());
+        }
+        Ok(())
+    }
+
+    /// Makes the instance run the modpack `pack` of `mc_folder`. Its own mods
+    /// are set aside until [`Self::detach_modpack`].
+    pub fn apply_modpack(&self, id: &str, mc_folder: &Path, pack: &str) -> Result<()> {
+        let game_dir = self.game_dir(id)?;
+        let pack = PackDir::open(mc_folder, pack)?;
+        game_dir.link(&pack.lock()?, &pack)
+    }
+
+    /// Gives the instance its own `mods` folder back.
+    pub fn detach_modpack(&self, id: &str, mc_folder: &Path) -> Result<()> {
+        let game_dir = self.game_dir(id)?;
+        let lock = lock_packs(mc_folder)?;
+        game_dir.unlink(&lock)?;
+        std::fs::create_dir_all(game_dir.root())?;
+        game_dir.restore_mods(&lock)?;
+        Ok(())
+    }
+
+    fn write(&self, instance: &Instance) -> Result<()> {
+        let path = self.folder.join(&instance.id).join(FILE);
+        Ok(write_file_atomically(
+            path,
+            serde_json::to_vec_pretty(instance)?,
+        )?)
+    }
+
+    /// A folder's name made from `name` that no instance has. Only of letters
+    /// that every system, and Java 8 on Windows, can have in a path.
+    fn free_id(&self, name: &str) -> Result<String> {
+        let mut id = String::new();
+        for character in name.chars() {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '_') {
+                id.push(character);
+            } else if !id.ends_with('-') {
+                id.push('-');
+            }
+        }
+        id.truncate(40);
+        let mut id = id.trim_matches(['-', '.']).to_string();
+        if !is_portable_file_name(&id) {
+            id = "instance".to_string();
+        }
+        // Any folder counts, and some systems take `A` and `a` for the same.
+        let taken: Vec<_> = std::fs::read_dir(&self.folder)?
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+            .collect();
+        let numbered = (2..).map(|number| format!("{id}-{number}"));
+        let free = std::iter::once(id.clone())
+            .chain(numbered)
+            .find(|id| !taken.contains(&id.to_lowercase()));
+        free.context("there are no numbers left")
+    }
+
+    fn hidden_folder(&self) -> PathBuf {
+        let name = uuid::Uuid::new_v4().simple().to_string();
+        self.folder.join(format!(".{name}"))
+    }
+}
+
+/// An unfinished copy, deleted when it doesn't get its name.
+struct Leftover(PathBuf);
+
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Copies `from` to `to` except for the paths in it that `skip` names. A link
+/// is copied as one, so a modpack or a shared folder isn't doubled.
+fn copy_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        std::fs::create_dir_all(to.join(&folder))?;
+        for entry in std::fs::read_dir(from.join(&folder))? {
+            let entry = entry?;
+            let path = folder.join(entry.file_name());
+            if skip(&path) {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                crate::game_dir::copy_link(&entry.path(), &to.join(&path))?;
+            } else if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                std::fs::copy(entry.path(), to.join(&path))?;
+            }
+        }
+    }
+    Ok(())
+}

@@ -5,7 +5,7 @@ use crate::{
     download::{download_file_name, get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{copy_hashing, write_atomically},
+    fs::{Hasher, copy_hashing, write_atomically},
     game_dir::{ContentKind, GameDir},
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
     modpacks::enrich::enrich_installed_mod,
@@ -221,7 +221,7 @@ fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     let mut source_file = std::fs::File::open(file)?;
     let mut sha512 = String::new();
     write_atomically(target, |target| {
-        sha512 = copy_hashing(&mut source_file, target)?.sha512;
+        sha512 = copy_hashing::<Hasher>(&mut source_file, target)?.sha512;
         Ok(())
     })?;
     Ok(sha512)
