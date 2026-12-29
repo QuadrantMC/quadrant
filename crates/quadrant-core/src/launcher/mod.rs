@@ -12,6 +12,7 @@
 //! To cancel something, drop its future.
 
 pub mod assets;
+pub mod command;
 pub mod files;
 pub mod graphics;
 pub mod install;
