@@ -693,8 +693,10 @@ fn signing_out_folds_the_sync_panel(cx: &mut gpui::TestAppContext) {
     let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
     press("pack-1", &mut cx);
     assert!(cx.debug_bounds("delete-synced").is_none());
+    crate::test_app::at_rest(&mut cx);
     press("sync-panel", &mut cx);
-    assert!(cx.debug_bounds("delete-synced").is_some());
+    let from = crate::test_app::comes_in("delete-synced", &mut cx);
+    assert!((from - 8.).abs() < 1., "{from}");
     let session = cx.update(|_, cx| Session::global(cx));
     // The test account has no token, so a check finds nobody signed in.
     session.update(&mut cx, |session, cx| session.refresh(cx));
