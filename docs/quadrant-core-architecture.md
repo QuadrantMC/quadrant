@@ -121,7 +121,7 @@ It also runs the background work of a signed-in account, and keeps its Minecraft
 Installed apps, synced settings and modpacks on disk depend on these, so they stay as they are:
 
 - `config.json` and its keys
-- the keyring service `dev.mrquantumoff.mcmodpackmanager` with its keys `accountToken`, `refreshToken` and `minecraftDataKey`
+- the keyring service `dev.mrquantumoff.mcmodpackmanager` with its keys `accountToken`, `refreshToken`, `minecraftDataKey` and `minecraftPlayer`
 - the envelope that a Minecraft password locks the saved sign-in in, described in [envelope.rs](../crates/quadrant-core/src/account/minecraft/envelope.rs)
 - the modpack layout in the Minecraft folder: `modpacks/<name>/modConfigV2.json` (`modConfig.json` in a pack last saved by an old version), `modpacks/<name>/quadrantSync.json` and the applied `mods` link or folder
 

@@ -149,7 +149,18 @@ Settings' "Launch at login" registers the app through the `auto-launch` crate, t
 
 ## Instances
 
-Only in a build with the feature `launcher`. An instance is `instances/<id>` in the data folder: `instance.json`, the game folder `minecraft`, and `run`, which exists once it was played. What instances share (versions, libraries, assets, Java) is in `launcher`.
+Only in a build with the feature `launcher`. An instance is `instances/<id>` in the data folder: `instance.json`, the game folder `minecraft`, and `run`, which exists once it was played. What instances share is in `launcher`:
+
+| Folder | What it holds |
+| --- | --- |
+| `versions/<id>` | a Minecraft version's file and its jar |
+| `loaders` | one file for each installed version of a loader, with what it added and the hashes of what its installer made |
+| `libraries`, `assets` | as in Minecraft's own launcher |
+| `natives` | unpacked, for each version and kind of processor |
+| `runtimes` | the Javas from Mojang and Adoptium |
+| `mesa` | Mesa for Windows, and the copies of Java it is put into |
+
+Everything there can be downloaded again. "Repair" in an instance's menu (`quadrantmc instance install ID --repair`) compares every file it needs with its hash and replaces what differs. A start only checks that files are there with the right size. Loaders and versions of Mesa that no instance needs any more are deleted after an install.
 
 `run/game.json` names the game that runs by its process id and start time, and `run/lock` keeps two Quadrants from installing or starting the same instance. The game doesn't end with Quadrant: the next Quadrant, the app or `quadrantmc`, finds it by that file, shows it as running, can stop it, and counts its play time up to the last line of the game's own `latest.log`. What the game prints after Quadrant closed, its exit code and the post-exit command are lost.
 
@@ -157,7 +168,32 @@ Only in a build with the feature `launcher`. An instance is `instances/<id>` in 
 
 The app shows them on the Instances page, the first in the rail (`src/pages/instances.rs`), and a modpack's card has a Play button, which starts the instance that has the modpack or makes one. Each group of options, such as Java or the window, follows the settings until the instance gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. Deleting an instance names the worlds that are lost with it.
 
-Zink draws the game's OpenGL through Vulkan. Minecraft 26 and later would use Vulkan by themselves, so with Zink they are started with OpenGL chosen for them.
+An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and its page and the modpack's Play button offer to follow. If the modpack is deleted, an instance with a loader doesn't start until it gets another one or its own mods.
+
+### Where the files come from
+
+`launcher/sources.rs` in quadrant-core has every address and the list of hosts that files may come from, whatever a version file says; redirects to other hosts aren't followed. A new source also goes into section 9 of `PRIVACY_POLICY.md`. A file is checked against the hash its publisher states, where there is one.
+
+### Loaders
+
+Fabric, Quilt, Legacy Fabric, Ornithe and Babric answer with a version file of their own. Forge and NeoForge have installers, whose steps Quadrant runs itself (`loaders/installer.rs`), except for Forge before Minecraft 1.5.2, which has none and isn't offered. An instance on "Latest" or "Recommended" looks for a newer version at every start and installs it first. If that fails, the game starts with the version it had, and the app says so.
+
+These loaders that Quadrant knows from mod sites can't be chosen for an instance:
+
+- LiteLoader: its list of versions answered with an error (500) when this was written, and it ended with 1.12.2.
+- Rift, Risugami's ModLoader and NilLoader: for old versions only, and Quadrant knows no list of their versions that it could install from.
+- BTA (Better than Adventure): a game of its own, not a loader for a version in Mojang's list.
+- Java agents: not a loader. `-javaagent:` works among the arguments for Java.
+
+### Java
+
+"Automatic" takes the major version that the Minecraft version asks for: Mojang's build, or Adoptium's Temurin where Mojang has none, such as on Linux with an ARM processor. A chosen major version is downloaded the same way, and a path is used as it is.
+
+### Zink
+
+Zink draws the game's OpenGL through Vulkan. On Linux it is part of the system's Mesa and turned on with variables for the game. On Windows, Quadrant downloads Mesa and puts it beside a copy of Java, because Windows looks there for `opengl32.dll` first. macOS and Windows on ARM have no Mesa to use. Minecraft 26 and later would use Vulkan by themselves, so with Zink they are started with OpenGL chosen for them.
+
+To see whether it is used, look at the renderer in F3 or in the log: it starts with `zink Vulkan`.
 
 ## Taskbar progress
 

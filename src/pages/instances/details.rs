@@ -2,12 +2,12 @@
 //! a tab.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
     div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
-use quadrant_core::launcher::{instance::Instance, manifest::is_older};
+use quadrant_core::launcher::instance::Instance;
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
@@ -262,20 +262,13 @@ impl Details {
     }
 
     /// What is wrong with the instance's mods, and how to mend it.
-    fn render_notes(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (name, text, button, label, op) = match (&info.modpack, &info.made_for) {
-            (Some(pack), Some(game)) => (
-                "modpack-elsewhere",
-                mismatch::text(pack, &game.to_string(), &info.instance),
-                "take-game",
-                "modpackTakeGame",
-                Op::ApplyModpack {
-                    id: self.id.clone(),
-                    pack: pack.clone(),
-                    take_game: true,
-                },
-            ),
-            _ => {
+    fn render_note(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (name, text, button, label, op) = match mismatch::note(info) {
+            Some(text) => {
+                let op = mismatch::take_game(info);
+                ("other-game", text, "take-game", "modpackTakeGame", op)
+            }
+            None => {
                 let stray = info.stray_mods.as_ref()?;
                 let text = if stray.is_there {
                     let path = stray.target.display().to_string();
@@ -289,21 +282,28 @@ impl Details {
                 ("stray-mods", text, "own-mods", "instanceOwnMods", op)
             }
         };
-        let older = info.made_for.as_ref().is_some_and(|game| {
-            is_older(&game.minecraft_version, &info.instance.minecraft_version)
-        });
         let busy = InFlight::<Op>::global(cx).read(cx).waits(&op);
+        let info = info.clone();
         let button = widgets::pill_button(button, Tone::Control, t(label), None, cx)
             .debug_selector(move || button.into())
             .loading(busy)
-            .on_click(move |_, _, cx| {
-                InFlight::start(op.clone(), cx);
+            .on_click(move |_, window, cx| {
+                if info.made_for.is_none() {
+                    InFlight::start(op.clone(), cx);
+                    return;
+                }
+                let op = op.clone();
+                let then = move |take, _: &mut Window, cx: &mut App| {
+                    if take {
+                        InFlight::start(op.clone(), cx);
+                    }
+                };
+                mismatch::ask_about(&info, then, window, cx);
             });
         let note = v_flex()
             .debug_selector(move || name.into())
             .gap_3()
             .child(widgets::warning_box(text))
-            .children(older.then(mismatch::older_warning))
             .child(h_flex().child(button));
         Some(note.into_any_element())
     }
@@ -349,7 +349,7 @@ impl Details {
         let folder = ui::section(t("gameFolder"))
             .child(ui::hint(t("gameFolderHint")))
             .child(h_flex().child(open));
-        let notes = self.render_notes(info, cx).into_iter();
+        let notes = self.render_note(info, cx).into_iter();
         notes
             .chain([played, modpack, folder].map(section))
             .collect()

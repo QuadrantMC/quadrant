@@ -130,7 +130,9 @@ quadrantmc instance stop ID [--force]
 quadrantmc instance logs ID [-n LINES | --folder]
 ```
 
-The options of `create` and `set` say how the game starts: `--java auto|MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS` and `--graphics default|zink`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. `--world` and `--server` are unset with `quick-play`.
+The options of `create` and `set` say how the game starts: `--java auto|MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS` and `--graphics default|zink`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
+
+`show` also says when the instance's modpack is made for another Minecraft version or loader (`modpackMadeFor` in JSON), and when its mods come from a folder that isn't its modpack's or no longer exists (`strayMods`). `--no-modpack` gives it its own mods back. `play` refuses to start an instance with a loader whose modpack was deleted, because worlds lose the blocks of mods that are missing.
 
 `play` downloads what is missing, starts the game and prints its log on stderr until it ends. It fails when the game crashed. Ctrl+C asks the game to save and end, and a second one ends it at once. With `--detach` the command returns once the game runs, and the game goes on without it. What the game prints from then on, its exit code and the post-exit command are lost. The game's own files in `logs` stay. `stop` ends a game that the app or another command started too.
 

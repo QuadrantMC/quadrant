@@ -645,12 +645,14 @@ fn what_is_wrong_with_the_modpack_is_said_and_mended(cx: &mut TestAppContext) {
     app.show(&id, Tab::Overview);
     app.pick("instance-modpack", 1);
     app.click("keep-game");
-    app.wait_shown("modpack-elsewhere");
+    app.wait_shown("other-game");
     app.click("take-game");
+    assert!(app.shows("older-version"), "its worlds may not survive it");
+    app.click("confirm");
     app.wait("its game", |app| {
         app.instance(&id).minecraft_version == "1.20.1"
     });
-    app.wait("no note", |app| !app.shows("modpack-elsewhere"));
+    app.wait("no note", |app| !app.shows("other-game"));
 
     std::fs::remove_dir_all(app.dir.path().join("mc/modpacks/Pack")).unwrap();
     app.cx.update(|_, cx| Instances::changed(cx));

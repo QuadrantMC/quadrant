@@ -7,8 +7,11 @@ use gpui::{
     Window, div,
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
-use quadrant_core::launcher::{instance::Instance, manifest::is_older};
-use quadrant_host::launcher::{InstanceInfo, PackGame};
+use quadrant_core::{
+    launcher::{instance::Instance, manifest::is_older},
+    models::ModLoader,
+};
+use quadrant_host::launcher::InstanceInfo;
 
 use super::{Op, Target, play::play};
 use crate::{
@@ -19,11 +22,22 @@ use crate::{
     widgets,
 };
 
+fn game(loader: Option<ModLoader>, minecraft: &str) -> SharedString {
+    let loader = loader.map_or_else(|| t("vanilla"), |loader| loader.to_string().into());
+    format!("{loader} · {minecraft}").into()
+}
+
 /// "Fabric · 1.21.1"
 pub fn facts(instance: &Instance) -> SharedString {
-    let loader = instance.loader.as_ref();
-    let loader = loader.map_or_else(|| t("vanilla"), |loader| loader.kind.to_string().into());
-    format!("{loader} · {}", instance.minecraft_version).into()
+    let loader = instance.loader.as_ref().map(|loader| loader.kind);
+    game(loader, &instance.minecraft_version)
+}
+
+/// What the modpack of `info` needs, if that is something else.
+pub fn note(info: &InstanceInfo) -> Option<SharedString> {
+    let needs = info.made_for.as_ref()?;
+    let needs = game(needs.loader, &needs.minecraft_version);
+    Some(text(info.modpack.as_deref()?, &needs, &info.instance))
 }
 
 /// What the modpack `pack` needs, and what `instance` is.
@@ -79,30 +93,46 @@ pub fn ask(
     );
 }
 
-/// Plays the modpack of `info`, which is made for `game`, once the user said
-/// with which of the two.
-pub(super) fn ask_and_play(
+/// Makes the instance what its modpack needs.
+pub fn take_game(info: &InstanceInfo) -> Op {
+    Op::ApplyModpack {
+        id: info.instance.id().to_string(),
+        pack: info.modpack.clone().unwrap_or_default(),
+        take_game: true,
+    }
+}
+
+/// [`ask`] about the modpack of `info`, if it needs something else.
+pub fn ask_about(
     info: &InstanceInfo,
-    game: &PackGame,
+    then: impl Fn(bool, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let (Some(text), Some(game)) = (note(info), &info.made_for) {
+        ask(
+            text,
+            &game.minecraft_version,
+            &info.instance,
+            then,
+            window,
+            cx,
+        );
+    }
+}
+
+/// Plays the modpack of `info` once the user said with which of the two games.
+pub(super) fn ask_and_play(info: &InstanceInfo, window: &mut Window, cx: &mut App) {
     let id = info.instance.id().to_string();
-    let pack = info.modpack.clone().unwrap_or_default();
-    let text = text(&pack, &game.to_string(), &info.instance);
+    let take_game = take_game(info);
     let then = move |take: bool, window: &mut Window, cx: &mut App| {
         let target = Target::Instance(id.clone());
         if !take {
             return play(target, false, window, cx);
         }
-        let op = Op::ApplyModpack {
-            id: id.clone(),
-            pack: pack.clone(),
-            take_game: true,
-        };
         let handle = window.window_handle();
         InFlight::start_then(
-            op,
+            take_game.clone(),
             move |result, cx| {
                 if result.is_ok() {
                     let _ = handle.update(cx, |_, window, cx| play(target, false, window, cx));
@@ -111,6 +141,5 @@ pub(super) fn ask_and_play(
             cx,
         );
     };
-    let minecraft = &game.minecraft_version;
-    ask(text, minecraft, &info.instance, then, window, cx);
+    ask_about(info, then, window, cx);
 }

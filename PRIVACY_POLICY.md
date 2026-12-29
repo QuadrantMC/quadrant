@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 27 December 2026
+**Effective date:** 29 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -224,6 +224,20 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
 - **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only from versions of the app that offer it. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
+- **Where Minecraft and mod loaders come from:** only from versions of the app that can start Minecraft themselves, which have an Instances page. The app downloads the game and what it runs with straight from those who publish it, and asks them which versions there are when you open the Instances page's version lists or start an instance. They receive your IP address, which files you ask for, and that Quadrant asks for them. The app sends them nothing about you, your accounts or your mods.
+  - **Mojang:** `piston-meta.mojang.com`, `piston-data.mojang.com`, `launchermeta.mojang.com`, `launcher.mojang.com`, `libraries.minecraft.net` and `resources.download.minecraft.net`, for the game, its libraries, its sounds and languages, and Java.
+  - **Eclipse Adoptium:** `api.adoptium.net` and its releases on GitHub, for a Java that Mojang doesn't have for your computer.
+  - **Maven Central:** `repo1.maven.org`, for libraries that Mojang doesn't have for computers with an ARM processor.
+  - **The mod loader you choose.** The list of loaders asks all of these which versions they have:
+    - Fabric: `meta.fabricmc.net`, `maven.fabricmc.net`
+    - Quilt: `meta.quiltmc.org`, `maven.quiltmc.org`
+    - Forge: `files.minecraftforge.net`, `maven.minecraftforge.net`
+    - NeoForge: `maven.neoforged.net`
+    - Legacy Fabric: `meta.legacyfabric.net`, `maven.legacyfabric.net`, `repo.legacyfabric.net`
+    - Ornithe: `meta.ornithemc.net`, `maven.ornithemc.net`
+    - Babric: `meta.babric.glass-launcher.net`, `maven.glass-launcher.net`
+  - **Mesa for Windows** (`github.com/pal1000/mesa-dist-win`): only if you turn on Zink on Windows.
+- **Minecraft itself**, once it runs, connects to Mojang's services and to the servers you play on, as it does from any launcher. Mods can connect to more.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 
 The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only in versions that offer it, and only if you connect one yourself.
@@ -232,7 +246,13 @@ The app does not use crash reporting, advertising or any other analytics service
 
 The app stores its settings, your installation ID and a download cache in its data folder on your computer. Cached files are removed after 30 days by default; you can change this in Settings.
 
-The app also creates and changes files in your Minecraft folder, which is how it installs mods, modpacks, resource packs and shaders. When you apply a modpack, the app replaces your `mods` folder with a link to that modpack, and backs up an existing `mods` folder first. Logs are printed to the console only. They are never saved to a file or uploaded.
+The app also creates and changes files in your Minecraft folder, which is how it installs mods, modpacks, resource packs and shaders. When you apply a modpack, the app replaces your `mods` folder with a link to that modpack, and backs up an existing `mods` folder first. The app prints its own logs to the console only. They are never saved to a file or uploaded.
+
+Versions of the app that can start Minecraft also keep the following on your computer. None of it is uploaded.
+
+- Your instances, each with its game folder and options, in the data folder. Your worlds are in there, and deleting an instance deletes them. Next to them are the game's files, mod loaders and Java, which all instances share.
+- What the game printed the last two times you played an instance, up to 8 MB each, as files in the instance's folder. The app takes the access token of your Minecraft session out first. The game writes your player name there, and possibly chat messages and server addresses. The files go when they are replaced or you delete the instance. The game keeps logs and crash reports of its own in its folder. If Java itself crashes, the app takes the access token out of Java's report before showing it to you.
+- Your Minecraft name and ID (UUID), in your operating system's secure credential store, so that you can play when you are offline. They are deleted when your sign-in to Quadrant ID ends or you disconnect the Minecraft account. While a game runs, the name is also in a file in the instance's folder.
 
 ## 11. Websites
 

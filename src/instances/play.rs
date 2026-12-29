@@ -104,8 +104,8 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
     let state = state.unwrap_or_default();
     // Who plays the modpack expects its game. The instance's page says itself
     // that it has another.
-    let mismatched = info.filter(|_| matches!(target, Target::Modpack(_)));
-    let mismatched = mismatched.and_then(|info| Some((info.made_for.clone()?, info)));
+    let mismatched =
+        info.filter(|info| matches!(target, Target::Modpack(_)) && info.made_for.is_some());
     // Two things may start the same instance: it, and its modpack.
     let target = id.clone().map_or(target, Target::Instance);
     let (kind, tone, label, icon) = match &state {
@@ -139,7 +139,7 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
                 .child(div().child(t(label))),
         )
         .on_click(move |_, window, cx| match (&op, &mismatched) {
-            (Op::Play { .. }, Some((game, info))) => mismatch::ask_and_play(info, game, window, cx),
+            (Op::Play { .. }, Some(info)) => mismatch::ask_and_play(info, window, cx),
             (Op::Play { target, demo }, None) => play(target.clone(), *demo, window, cx),
             (op, _) => {
                 InFlight::start(op.clone(), cx);

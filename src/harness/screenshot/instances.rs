@@ -19,7 +19,7 @@ use quadrant_core::{
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{InstanceInfo, InstanceInfos, InstanceState},
+    launcher::{InstanceInfo, InstanceInfos, InstanceState, PackGame},
 };
 
 use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, samples, settings::apply};
@@ -153,6 +153,17 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
+    // The same instance, had its modpack moved on.
+    let mut moved = made.clone();
+    moved.instances[0].made_for = Some(PackGame {
+        minecraft_version: "1.20.1".into(),
+        loader: Some(ModLoader::Fabric),
+    });
+    preview(stage, moved)?;
+    stage.instances(|page, _, cx| page.preview_tab(Tab::Overview, cx))?;
+    camera
+        .take(stage, &format!("instance-moved{suffix}.png"))
+        .await?;
     show_states(stage, made)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
     let small = stage.update(|window, _| window.viewport_size())?;
@@ -289,6 +300,10 @@ fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
             ..info.clone()
         };
     }
+    preview(stage, infos)
+}
+
+fn preview(stage: &Stage, infos: InstanceInfos) -> Result<()> {
     stage.update(|_, cx| {
         Instances::global(cx).update(cx, |instances, cx| instances.preview(infos, cx))
     })
