@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Progress;
 use crate::models::{InstallProgress, LogLine, ModLoader, Transfer};
@@ -31,7 +31,7 @@ pub enum InstanceChange {
 }
 
 /// A game that runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningGame {
     pub started: DateTime<Utc>,
@@ -43,7 +43,7 @@ pub struct RunningGame {
 }
 
 /// The loader that an instance's choice came to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningLoader {
     pub kind: ModLoader,
@@ -53,7 +53,7 @@ pub struct RunningLoader {
 }
 
 /// Whom the game was started for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum PlayingAs {
     Player {

@@ -18,22 +18,37 @@ use quadrant_core::{
     prism,
 };
 
+#[cfg(feature = "launcher")]
+use quadrant_core::{content::instance_location_id, launcher::instance::Instances};
+
 use crate::{config_store::ConfigStore, prism::PrismLauncher};
 
 /// How a game directory is turned into a listing entry, which is either with
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
 
-/// The game directories Quadrant installs into: the Minecraft folder, and each
-/// Prism instance while the `prismLauncher` setting is on.
+/// The game directories Quadrant installs into: the Minecraft folder, each
+/// Prism instance while the `prismLauncher` setting is on, and Quadrant's own
+/// instances.
 pub(crate) struct InstalledContent {
     config: ConfigStore,
     prism: PrismLauncher,
+    #[cfg(feature = "launcher")]
+    instances: Instances,
 }
 
 impl InstalledContent {
-    pub(crate) fn new(config: ConfigStore, prism: PrismLauncher) -> Self {
-        Self { config, prism }
+    pub(crate) fn new(
+        config: ConfigStore,
+        prism: PrismLauncher,
+        #[cfg(feature = "launcher")] instances: Instances,
+    ) -> Self {
+        Self {
+            config,
+            prism,
+            #[cfg(feature = "launcher")]
+            instances,
+        }
     }
 
     pub(crate) fn locations(&self, include_files: bool) -> Result<Vec<ContentLocation>> {
@@ -48,6 +63,11 @@ impl InstalledContent {
             "",
             &GameDir::minecraft(&self.config.minecraft_folder()?),
         )];
+        #[cfg(feature = "launcher")]
+        match self.instance_locations(describe) {
+            Ok(instances) => locations.extend(instances),
+            Err(error) => log::warn!("Ignoring instances while listing content: {error}"),
+        }
         // An unreadable Prism folder must not cost the user the Minecraft
         // listing, which is the one every install has.
         match self.prism_locations(describe) {
@@ -55,6 +75,42 @@ impl InstalledContent {
             Err(error) => log::warn!("Ignoring Prism instances while listing content: {error}"),
         }
         Ok(locations)
+    }
+
+    #[cfg(feature = "launcher")]
+    fn instance_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
+        let list = self.instances.list()?;
+        list.instances
+            .iter()
+            .map(|instance| {
+                Ok(describe(
+                    &instance_location_id(instance.id()),
+                    ContentLocationKind::Instance,
+                    &instance.name,
+                    &self.instances.game_dir(instance.id())?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Quadrant's own instances that a modpack is applied to are among `dirs`
+    /// afterwards. The Minecraft folder is there when nothing runs the modpack,
+    /// so it goes if one of them does.
+    #[cfg(feature = "launcher")]
+    fn add_instances_running(&self, modpack: &str, dirs: &mut Vec<GameDir>) -> Result<()> {
+        let mc_folder = self.config.minecraft_folder()?;
+        let running = self.instances.running_pack(&mc_folder, modpack)?;
+        if running.is_empty() {
+            return Ok(());
+        }
+        let minecraft = GameDir::minecraft(&mc_folder);
+        if minecraft.applied_pack(&mc_folder).as_deref() != Some(modpack) {
+            dirs.retain(|dir| *dir != minecraft);
+        }
+        for id in running {
+            dirs.push(self.instances.game_dir(&id)?);
+        }
+        Ok(())
     }
 
     fn prism_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
@@ -81,6 +137,8 @@ impl InstalledContent {
         match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
             LocationRef::Minecraft => Ok(GameDir::minecraft(&self.config.minecraft_folder()?)),
             LocationRef::Prism(instance_id) => self.prism.game_dir(instance_id),
+            #[cfg(feature = "launcher")]
+            LocationRef::Instance(instance_id) => self.instances.game_dir(instance_id),
         }
     }
 
@@ -132,7 +190,11 @@ impl InstalledContent {
             (Some(location_id), _) => vec![self.game_dir(location_id)?],
             (None, Some(modpack)) => {
                 let instances_dir = self.prism.instances_dir()?;
-                prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack)
+                #[cfg_attr(not(feature = "launcher"), expect(unused_mut))]
+                let mut dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
+                #[cfg(feature = "launcher")]
+                self.add_instances_running(modpack, &mut dirs)?;
+                dirs
             }
             (None, None) => vec![GameDir::minecraft(&mc_folder)],
         };

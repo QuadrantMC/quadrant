@@ -8,7 +8,7 @@ default = []
 curseforge = ["quadrant-core/curseforge"]
 # Minecraft accounts and starting the game. Without it the host neither offers
 # them nor asks Quadrant ID for access to a Minecraft account.
-launcher = ["quadrant-core/launcher"]
+launcher = ["quadrant-core/launcher", "dep:rustix", "dep:sysinfo"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.
@@ -33,6 +33,7 @@ reqwest = { workspace = true, optional = true }
 rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sysinfo = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
 url = { workspace = true }
@@ -44,6 +45,10 @@ quadrant-core = { path = "../quadrant-core", features = ["test-support"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 zip = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Ends a game with everything it started.
+rustix = { version = "1", features = ["process"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { workspace = true }

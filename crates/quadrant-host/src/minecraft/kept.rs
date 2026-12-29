@@ -1,15 +1,21 @@
 //! What this computer keeps of a connected Minecraft account: the session in
-//! memory and the data key in the keyring.
+//! memory, and the data key and the verified player in the keyring.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use quadrant_core::{
-    account::minecraft::{Connection, envelope::DataKey, secret::Secret, xbox::MinecraftSession},
+    account::minecraft::{
+        Connection,
+        envelope::DataKey,
+        secret::Secret,
+        xbox::{MinecraftSession, Profile},
+    },
     error::ErrorCode,
     ports::{SecretStore as _, SettingsStore as _},
     settings::ASK_MINECRAFT_PASSWORD,
 };
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::Result;
@@ -21,6 +27,23 @@ use crate::{
 /// The keyring entry of the data key: the id of the Quadrant account, a colon
 /// and the key.
 const DATA_KEY: &str = "minecraftDataKey";
+
+/// The keyring entry of the [`Verified`] player, as JSON.
+const PLAYER: &str = "minecraftPlayer";
+
+/// A player who had a Minecraft session on this computer, which proves that the
+/// game is theirs. It is in the keyring rather than in a file, so that nobody
+/// takes it for something to edit.
+#[derive(Serialize, Deserialize)]
+struct Verified {
+    /// [`LAST_LOGIN`] of the sign-in to Quadrant ID it belongs to. A build
+    /// without Minecraft accounts signs out and in without deleting this.
+    login: Option<String>,
+    /// The connection it belongs to, as in [`State::session_of`].
+    connected_at: DateTime<Utc>,
+    uuid: String,
+    name: String,
+}
 
 /// The account a data key is for, which is part of what it encrypts, and the
 /// key.
@@ -100,6 +123,7 @@ impl Kept {
             None => {
                 state.session = None;
                 self.delete_key();
+                self.delete_player();
             }
             Some(connection) => {
                 let replaced = state.session_of != Some(connection.connected_at);
@@ -111,6 +135,12 @@ impl Kept {
                 state
                     .session
                     .take_if(|session| replaced || is_another(session));
+                if self
+                    .stored_player()
+                    .is_some_and(|player| player.connected_at != connection.connected_at)
+                {
+                    self.delete_player();
+                }
             }
         }
     }
@@ -122,7 +152,9 @@ impl Kept {
         state.sign_in += 1;
         state.changes += 1;
         state.session = None;
-        self.secrets.delete_secret(DATA_KEY)
+        self.secrets
+            .delete_secret(PLAYER)
+            .and(self.secrets.delete_secret(DATA_KEY))
     }
 
     pub(super) fn keep_session(
@@ -132,18 +164,75 @@ impl Kept {
         connection: &Connection,
     ) -> Result<()> {
         let mut state = self.state_of(sign_in)?;
+        self.keep_player(&Verified {
+            login: state.login.clone(),
+            connected_at: connection.connected_at,
+            uuid: session.profile.uuid.to_string(),
+            name: session.profile.name.clone(),
+        });
         state.session = Some(session);
         state.session_of = Some(connection.connected_at);
         state.changes += 1;
         Ok(())
     }
 
-    /// Forgets the session and the key of a connection that is gone.
+    /// Forgets everything of a connection that is gone.
     pub(super) fn forget_connection(&self, sign_in: u64) {
         if let Ok(mut state) = self.state_of(sign_in) {
             state.session = None;
             state.changes += 1;
             self.delete_key();
+            self.delete_player();
+        }
+    }
+
+    /// Forgets what a password locked meanwhile. Who the player is stays true.
+    pub(super) fn lock(&self, sign_in: u64) {
+        if let Ok(mut state) = self.state_of(sign_in) {
+            state.session = None;
+            state.changes += 1;
+            self.delete_key();
+        }
+    }
+
+    /// Forgets who the player is once Microsoft or Minecraft refused them.
+    pub(super) fn forget_player(&self, sign_in: u64) {
+        if let Ok(_state) = self.state_of(sign_in) {
+            self.delete_player();
+        }
+    }
+
+    /// Whoever last had a session for the account that is signed in now.
+    pub(super) fn player(&self) -> Option<Profile> {
+        let state = self.state();
+        let player = self.stored_player()?;
+        if player.login != state.login {
+            return None;
+        }
+        Some(Profile {
+            uuid: Uuid::parse_str(&player.uuid).ok()?,
+            name: player.name,
+        })
+    }
+
+    /// Without it there is no playing offline, which is no reason to fail.
+    fn keep_player(&self, player: &Verified) {
+        let kept = serde_json::to_string(player)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| self.secrets.set_secret(PLAYER, &text));
+        if let Err(error) = kept {
+            log::warn!("Couldn't keep who plays Minecraft: {error:#}");
+        }
+    }
+
+    fn stored_player(&self) -> Option<Verified> {
+        let text = self.secrets.get_secret(PLAYER).ok()??;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn delete_player(&self) {
+        if let Err(error) = self.secrets.delete_secret(PLAYER) {
+            log::warn!("Couldn't delete who plays Minecraft: {error:#}");
         }
     }
 

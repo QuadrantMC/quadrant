@@ -1,0 +1,355 @@
+//! Quadrant's own instances: keeping them, installing what they need, and the
+//! games that run.
+//!
+//! [`Launcher::play`] does everything between the button and the game, and
+//! [`HostEvent::Instance`](quadrant_core::events::HostEvent) tells of it. One
+//! thing at a time happens to an instance, whichever Quadrant process does it:
+//! starting it, or changing it with [`Launcher::delete`] and the like, while
+//! something else is under way fails with `InstanceRunning`.
+//!
+//! A game is a process of its own and goes on when Quadrant closes. The next
+//! one finds it by its [`record`], can stop it, and counts the time played.
+//! Only what the game prints, its exit code and the command after it are lost
+//! then.
+//!
+//! What the user typed for an instance, commands included, runs as it is. So
+//! nothing imported, shared or synced may ever get into one.
+
+mod hooks;
+mod others;
+mod output;
+mod play;
+mod process;
+mod record;
+mod run;
+mod slot;
+#[cfg(all(test, unix))]
+mod tests;
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use quadrant_core::{
+    Result,
+    error::ErrorCode,
+    events::{InstanceChange, InstanceEvent, RunningGame},
+    launcher::{
+        instance::{Instance, InstanceLoader, Instances, LoaderVersion, NewInstance},
+        loaders,
+        options::InstanceOptions,
+        shared::Shared,
+    },
+    models::{InstallProgress, LogLine, ModLoader, stated_version},
+    pack_dir::PackDir,
+    ports::EventSink as _,
+};
+use serde::Serialize;
+
+use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
+
+pub use play::{PlayError, PlayOptions};
+pub use slot::Stop;
+
+use output::Output;
+use slot::Job;
+
+/// What an instance does at the moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum InstanceState {
+    #[default]
+    Idle,
+    Installing {
+        /// `None` until there is something to tell.
+        progress: Option<InstallProgress>,
+    },
+    Running {
+        game: RunningGame,
+    },
+}
+
+/// An instance as a frontend shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstanceInfo {
+    pub instance: Instance,
+    /// The modpack that is applied to it.
+    pub modpack: Option<String>,
+    pub state: InstanceState,
+}
+
+/// Every instance.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceInfos {
+    /// By their names.
+    pub instances: Vec<InstanceInfo>,
+    /// The ids of those whose file can't be read.
+    pub unreadable: Vec<String>,
+}
+
+/// All copies are the same launcher.
+#[derive(Clone)]
+pub struct Launcher {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    instances: Instances,
+    shared: Shared,
+    config: ConfigStore,
+    events: Events,
+    minecraft: Arc<Minecraft>,
+    /// What this process does, by the ids of the instances.
+    jobs: Mutex<HashMap<String, Arc<Job>>>,
+    /// What each instance's last start here printed.
+    outputs: Mutex<HashMap<String, Arc<Output>>>,
+    /// The instances whose game another process started, and that are watched
+    /// for its end.
+    watched: Mutex<HashSet<String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Launcher {
+    pub(crate) fn new(
+        instances: Instances,
+        shared: Shared,
+        config: ConfigStore,
+        events: Events,
+        minecraft: Arc<Minecraft>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                instances,
+                shared,
+                config,
+                events,
+                minecraft,
+                jobs: Mutex::default(),
+                outputs: Mutex::default(),
+                watched: Mutex::default(),
+            }),
+        }
+    }
+
+    /// The files that all instances use. Core's lists of Minecraft versions,
+    /// loaders and Javas ask for it.
+    pub fn shared(&self) -> &Shared {
+        &self.inner.shared
+    }
+
+    /// Needs a Tokio runtime, as does [`Self::get`], to hear of the end of
+    /// games that another Quadrant started.
+    pub fn list(&self) -> Result<InstanceInfos> {
+        let list = self.inner.instances.list()?;
+        let instances = list.instances.into_iter();
+        Ok(InstanceInfos {
+            instances: instances
+                .map(|instance| self.describe(instance))
+                .collect::<Result<_>>()?,
+            unreadable: list.unreadable,
+        })
+    }
+
+    pub fn get(&self, id: &str) -> Result<InstanceInfo> {
+        self.describe(self.inner.instances.get(id)?)
+    }
+
+    fn describe(&self, instance: Instance) -> Result<InstanceInfo> {
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let state = self.state(instance.id())?;
+        Ok(InstanceInfo {
+            modpack: self
+                .inner
+                .instances
+                .game_dir(instance.id())?
+                .applied_pack(&mc_folder),
+            // Finding out the state can have counted the time of a game.
+            instance: self.inner.instances.get(instance.id())?,
+            state,
+        })
+    }
+
+    pub fn create(&self, new: NewInstance) -> Result<Instance> {
+        self.inner.instances.create(new)
+    }
+
+    /// Changes what the instance is and how it starts. A game that runs keeps
+    /// what it was started with.
+    pub fn edit(&self, id: &str, change: impl FnOnce(&mut Instance)) -> Result<Instance> {
+        self.inner.instances.edit(id, change)
+    }
+
+    /// See [`Instances::duplicate`].
+    pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
+        let slot = self.claim(id).await?;
+        let instances = self.inner.instances.clone();
+        let from = id.to_string();
+        let copy = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            instances.duplicate(&from, &name)
+        });
+        copy.await?
+    }
+
+    /// Deletes the instance with its worlds, and nothing of a modpack that is
+    /// applied to it.
+    pub async fn delete(&self, id: &str) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        // Windows doesn't move a folder with an open file in it.
+        slot.unlock_file();
+        lock(&self.inner.outputs).remove(id);
+        let instances = self.inner.instances.clone();
+        let id = id.to_string();
+        let deleted = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            instances.delete(&id)
+        });
+        deleted.await?
+    }
+
+    /// The folder the game runs in.
+    pub fn game_folder(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.inner.instances.game_dir(id)?.root().to_path_buf())
+    }
+
+    /// Makes the instance run a modpack, and with `take_game` also the modpack's
+    /// Minecraft version and loader.
+    pub async fn apply_modpack(&self, id: &str, modpack: &str, take_game: bool) -> Result<()> {
+        let _slot = self.claim(id).await?;
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let game = take_game
+            .then(|| PackGame::of(&mc_folder, modpack))
+            .transpose()?;
+        self.inner
+            .instances
+            .apply_modpack(id, &mc_folder, modpack)?;
+        if let Some(game) = game {
+            self.edit(id, |instance| game.give(instance))?;
+        }
+        Ok(())
+    }
+
+    /// Gives the instance its own mods back.
+    pub async fn detach_modpack(&self, id: &str) -> Result<()> {
+        let _slot = self.claim(id).await?;
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        self.inner.instances.detach_modpack(id, &mc_folder)
+    }
+
+    /// The instance to play a modpack with: the one that runs it and was played
+    /// last, or a new one of the modpack's name.
+    pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
+        let Inner { instances, .. } = &*self.inner;
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let running = instances.running_pack(&mc_folder, modpack)?;
+        let running = running.iter().filter_map(|id| instances.get(id).ok());
+        if let Some(instance) = running.max_by_key(|instance| instance.last_played) {
+            return Ok(instance);
+        }
+        let game = PackGame::of(&mc_folder, modpack)?;
+        let instance = self.create(NewInstance {
+            name: modpack.chars().take(100).collect(),
+            minecraft_version: game.minecraft_version,
+            loader: game.loader.map(newest),
+            options: InstanceOptions::default(),
+        })?;
+        let applied = instances.apply_modpack(instance.id(), &mc_folder, modpack);
+        if let Err(error) = applied {
+            // Without the modpack it is not what anybody asked for.
+            instances.delete(instance.id())?;
+            return Err(error);
+        }
+        Ok(instance)
+    }
+
+    /// The last lines that the instance's last start printed, the newest last.
+    pub fn log(&self, id: &str) -> Result<Vec<LogLine>> {
+        let folder = self.inner.instances.run_folder(id)?;
+        let printed = lock(&self.inner.outputs).get(id).cloned();
+        Ok(printed.map_or_else(|| output::read_kept(&folder), |output| output.lines()))
+    }
+
+    fn tell(&self, id: &str, change: InstanceChange) {
+        self.inner
+            .events
+            .publish(quadrant_core::events::HostEvent::Instance(InstanceEvent {
+                instance: id.to_string(),
+                change,
+            }));
+    }
+
+    /// The instances with this modpack, for [`Self::follow_modpack`].
+    pub(crate) fn running_pack(&self, modpack: &str) -> Vec<String> {
+        let running = self
+            .inner
+            .config
+            .minecraft_folder()
+            .and_then(|mc_folder| self.inner.instances.running_pack(&mc_folder, modpack));
+        running.unwrap_or_else(|error| {
+            log::warn!("Couldn't look for instances with {modpack:?}: {error:#}");
+            Vec::new()
+        })
+    }
+
+    /// Keeps `instances` with their modpack after it got the name `to`, or
+    /// gives them their own mods back after it was deleted. As for Prism's
+    /// instances, one that can't follow is only logged.
+    pub(crate) fn follow_modpack(&self, instances: &[String], to: Option<&str>) {
+        for id in instances {
+            let mc_folder = self.inner.config.minecraft_folder();
+            let followed = mc_folder.and_then(|mc_folder| match to {
+                Some(name) => self.inner.instances.apply_modpack(id, &mc_folder, name),
+                None => self.inner.instances.detach_modpack(id, &mc_folder),
+            });
+            if let Err(error) = followed {
+                log::warn!("The instance {id:?} lost its modpack: {error:#}");
+            }
+        }
+    }
+}
+
+fn newest(kind: ModLoader) -> InstanceLoader {
+    InstanceLoader {
+        kind,
+        version: LoaderVersion::Latest,
+    }
+}
+
+/// The game that a modpack is made for.
+struct PackGame {
+    minecraft_version: String,
+    loader: Option<ModLoader>,
+}
+
+impl PackGame {
+    fn of(mc_folder: &Path, modpack: &str) -> Result<Self> {
+        let manifest = PackDir::open(mc_folder, modpack)?.manifest()?;
+        let manifest = manifest.ok_or(ErrorCode::GameVersionMissing)?;
+        let version = stated_version(&manifest.version).ok_or(ErrorCode::GameVersionMissing)?;
+        let loader = match manifest.mod_loader {
+            ModLoader::Unknown => None,
+            loader if loaders::OFFERED.contains(&loader) => Some(loader),
+            _ => return Err(ErrorCode::LoaderUnavailable.into()),
+        };
+        Ok(Self {
+            minecraft_version: version.to_string(),
+            loader,
+        })
+    }
+
+    /// Leaves the choice of a loader's version where it still can be meant.
+    fn give(self, instance: &mut Instance) {
+        let same_version = instance.minecraft_version == self.minecraft_version;
+        let chosen = instance.loader.take().filter(|chosen| {
+            let is_exact = matches!(chosen.version, LoaderVersion::Exact { .. });
+            Some(chosen.kind) == self.loader && (same_version || !is_exact)
+        });
+        instance.loader = chosen.or_else(|| self.loader.map(newest));
+        instance.minecraft_version = self.minecraft_version;
+    }
+}

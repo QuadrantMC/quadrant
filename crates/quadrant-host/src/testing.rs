@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "launcher")]
+use quadrant_core::launcher::instance::Instances;
 use quadrant_core::{
     account::{client::AppCredentials, quadrant_sync::SyncedModpack},
     events::HostEvent,
@@ -100,7 +102,17 @@ impl Folders {
     }
 
     pub(crate) fn content(&self) -> InstalledContent {
-        InstalledContent::new(self.config.clone(), self.prism())
+        InstalledContent::new(
+            self.config.clone(),
+            self.prism(),
+            #[cfg(feature = "launcher")]
+            self.instances(),
+        )
+    }
+
+    #[cfg(feature = "launcher")]
+    pub(crate) fn instances(&self) -> Instances {
+        Instances::new(&self.path().join("data"))
     }
 
     /// A host on these folders. A second one is like another process.

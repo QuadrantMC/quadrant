@@ -2,15 +2,17 @@
 //! through the browser, its optional password, and Minecraft sessions.
 //!
 //! Core's [`account::minecraft`](quadrant_core::account::minecraft) says what
-//! the API keeps. This module keeps two things on this computer:
+//! the API keeps. This module keeps three things on this computer:
 //!
 //! - the Minecraft session, only in memory
+//! - who the player of the last session was, in the keyring, so that they can
+//!   play without a network ([`Minecraft::player`])
 //! - the key of a connection with a password, in the keyring, so that the
 //!   password is asked for once per computer. With
 //!   [`Minecraft::ask_every_time`] it is not kept, and every new session needs
 //!   [`Minecraft::unlock`].
 //!
-//! Both are gone after signing out of Quadrant ID or signing in again. The
+//! All are gone after signing out of Quadrant ID or signing in again. The
 //! password itself is never kept.
 //!
 //! A frontend shows [`Minecraft::status`] and reads it again after each change
@@ -27,7 +29,7 @@ use quadrant_core::{
         secret::{Password, Secret},
         xbox::{self, MinecraftSession, Profile},
     },
-    error::ErrorCode,
+    error::{ErrorCode, is_unreachable},
 };
 use serde::Serialize;
 use url::Url;
@@ -73,6 +75,15 @@ impl From<MinecraftError> for ConnectError {
     fn from(error: MinecraftError) -> Self {
         Self::Minecraft(error)
     }
+}
+
+/// Who the game can be started for.
+#[derive(Debug, Clone)]
+pub enum Player {
+    Online(MinecraftSession),
+    /// The player of the last session here, because a server that is needed for
+    /// a new one can't be reached.
+    Offline(Profile),
 }
 
 /// What a frontend shows of the Minecraft account.
@@ -330,6 +341,30 @@ impl Minecraft {
         }
     }
 
+    /// [`Self::session`], or the player it was last for on this computer while
+    /// there is no network. Any refusal stays one, and after one that says the
+    /// game isn't this account's, there is no offline play either.
+    pub async fn player(&self) -> Result<Player> {
+        let sign_in = self.kept.sign_in();
+        let error = match self.session().await {
+            Ok(session) => return Ok(Player::Online(session)),
+            Err(error) => error,
+        };
+        match &error {
+            MinecraftError::Failed(reason) if is_unreachable(reason) => {
+                if let Some(player) = self.kept.player() {
+                    log::warn!("Playing offline: {error}");
+                    return Ok(Player::Offline(player));
+                }
+            }
+            MinecraftError::NotConnected
+            | MinecraftError::ReconnectNeeded
+            | MinecraftError::NoMinecraft => self.kept.forget_player(sign_in),
+            _ => {}
+        }
+        Err(error)
+    }
+
     /// Finds out whether Microsoft and Minecraft still accept the account, with
     /// a new session even while the last one is good. The API has the player's
     /// name afterwards.
@@ -345,7 +380,7 @@ impl Minecraft {
                 Ok(())
             }
             Err(MinecraftError::PasswordRequired) => {
-                self.kept.forget_connection(sign_in);
+                self.kept.lock(sign_in);
                 Err(MinecraftError::PasswordRequired)
             }
             Err(error) => Err(error),
@@ -1207,6 +1242,74 @@ mod tests {
         setup.fake.cloud().enabled = false;
         let status = setup.minecraft().status().await.unwrap();
         assert!(!status.enabled && status.connection.is_none());
+    }
+
+    /// The name to play offline with.
+    async fn offline(host: &QuadrantHost) -> Option<String> {
+        match host.minecraft().player().await {
+            Ok(Player::Offline(player)) => Some(player.name),
+            Ok(Player::Online(_)) => panic!("there was a session"),
+            Err(_) => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_player_plays_offline() {
+        let setup = Setup::new();
+        connect(setup.minecraft(), None).await.unwrap();
+        let (folders, other) = other_computer();
+        setup.fake.cloud().microsoft_down = true;
+        assert_eq!(offline(&other).await, None, "never seen here");
+
+        setup.fake.cloud().microsoft_down = false;
+        let player = other.minecraft().player().await.unwrap();
+        assert!(matches!(player, Player::Online(session) if session.profile.name == "Notch"));
+
+        // As after a restart, without the session in memory.
+        setup.fake.cloud().microsoft_down = true;
+        assert_eq!(offline(&folders.host()).await.as_deref(), Some("Notch"));
+
+        // Another sign-in, by a build that knows nothing of the player here.
+        folders.set(&crate::keyring::LAST_LOGIN, Some("next".to_string()));
+        assert_eq!(offline(&folders.host()).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_or_the_end_of_the_connection_ends_offline_play() {
+        let setup = Setup::new();
+        connect(setup.minecraft(), None).await.unwrap();
+        let known = async || {
+            let (folders, host) = other_computer();
+            host.minecraft().session().await.unwrap();
+            (folders, host)
+        };
+        let (signed_out, host) = known().await;
+        host.clear_account_token().await.unwrap();
+        signed_out.sign_in();
+        let (refused, _) = known().await;
+        let (told, _) = known().await;
+
+        setup.fake.cloud().revoked = true;
+        let refusal = refused.host().minecraft().player().await;
+        assert!(matches!(refusal, Err(MinecraftError::ReconnectNeeded)));
+        setup.fake.cloud().revoked = false;
+        setup.minecraft().disconnect().await.unwrap();
+        told.host().minecraft().status().await.unwrap();
+
+        // Something else is connected by now, and nothing answers.
+        setup
+            .fake
+            .cloud()
+            .connect(Protection::Server, "refresh".to_string());
+        setup.fake.cloud().microsoft_down = true;
+        for folders in [&signed_out, &refused, &told] {
+            assert_eq!(offline(&folders.host()).await, None);
+        }
+        assert_eq!(
+            offline(&setup.fixture.host).await,
+            None,
+            "disconnected here"
+        );
     }
 
     #[tokio::test]

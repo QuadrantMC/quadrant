@@ -44,6 +44,12 @@ pub enum LoaderVersion {
     },
 }
 
+impl LoaderVersion {
+    pub fn is_exactly(&self, wanted: &str) -> bool {
+        matches!(self, Self::Exact { version } if version == wanted)
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceLoader {

@@ -60,7 +60,9 @@ impl QuadrantHost {
         mod_loader: Option<ModLoader>,
     ) -> Result<()> {
         let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
-        update_modpack(
+        #[cfg(feature = "launcher")]
+        let instances = self.inner.launcher.running_pack(&modpack_source);
+        let updated = update_modpack(
             &self.get_minecraft_folder()?,
             self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
             &modpack_source,
@@ -69,17 +71,34 @@ impl QuadrantHost {
                 version,
                 mod_loader,
             },
-        )?;
+        );
+        // It can also fail after the rename.
+        #[cfg(feature = "launcher")]
+        if modpack != modpack_source && self.is_gone(&modpack_source)? {
+            let launcher = &self.inner.launcher;
+            launcher.follow_modpack(&instances, Some(&modpack));
+        }
+        updated?;
         self.inner.pushes.push_change(&modpack).await;
         Ok(())
     }
 
     pub async fn delete_modpack(&self, name: String) -> Result<()> {
+        #[cfg(feature = "launcher")]
+        let instances = self.inner.launcher.running_pack(&name);
         delete_modpack(
             &self.get_minecraft_folder()?,
             self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
             &name,
-        )
+        )?;
+        #[cfg(feature = "launcher")]
+        self.inner.launcher.follow_modpack(&instances, None);
+        Ok(())
+    }
+
+    #[cfg(feature = "launcher")]
+    fn is_gone(&self, modpack: &str) -> Result<bool> {
+        Ok(!quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack).is_dir())
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {

@@ -1,0 +1,410 @@
+//! From the button to the game: who plays, what is missing, the command before
+//! it, and the process.
+
+use std::{
+    fmt,
+    fs::{File, TryLockError},
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context as _, anyhow};
+use chrono::Utc;
+use quadrant_core::{
+    account::minecraft::MinecraftError,
+    events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
+    launcher::{
+        command::{self, GameCommand, Start},
+        files::Check,
+        graphics::{self, Graphics},
+        install::install_java,
+        instance::Instance,
+        loaders::{self, InstalledGame},
+        options::StartOptions,
+    },
+    models::{GraphicsChoice, InstallProgress, LogLevel},
+    ports::SettingsStore as _,
+};
+use tokio::process::{Child, Command};
+
+use super::{
+    InstanceState, Launcher,
+    hooks::Hooks,
+    lock,
+    output::{Lines, Output},
+    process::{Process, on_its_own},
+    record::Record,
+    run::Running,
+    slot::Slot,
+};
+use crate::minecraft::Player;
+
+/// How a game is started, on top of what its instance says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayOptions {
+    /// Starts the demo that the game itself limits, which takes no account.
+    pub demo: bool,
+}
+
+/// Why no game started. Each program has its own words for the first three.
+#[derive(Debug)]
+pub enum PlayError {
+    /// There is no Minecraft session. With `PasswordRequired`,
+    /// [`Minecraft::unlock`](crate::minecraft::Minecraft::unlock) gets one, and
+    /// then playing works. With `NotConnected` only the demo does.
+    Account(MinecraftError),
+    /// [`Launcher::stop`] was called.
+    Cancelled,
+    /// The command before the game failed, with this exit code if it has one.
+    PreLaunch(Option<i32>),
+    Failed(anyhow::Error),
+}
+
+impl fmt::Display for PlayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Account(error) => error.fmt(f),
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::PreLaunch(Some(code)) => {
+                write!(
+                    f,
+                    "the command before the game failed with exit code {code}"
+                )
+            }
+            Self::PreLaunch(None) => f.write_str("the command before the game was ended"),
+            Self::Failed(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl From<anyhow::Error> for PlayError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// `PlayError` is no `std::error::Error`, so that this can keep the
+/// [`ErrorCode`](quadrant_core::error::ErrorCode) of a failure that has one.
+impl From<PlayError> for anyhow::Error {
+    fn from(error: PlayError) -> Self {
+        match error {
+            PlayError::Failed(error) => error,
+            PlayError::Account(error) => error.into(),
+            error => anyhow!("{error}"),
+        }
+    }
+}
+
+type Result<T, E = PlayError> = std::result::Result<T, E>;
+
+/// Everything an instance needs, on the disk.
+struct Prepared {
+    game: InstalledGame,
+    graphics: Graphics,
+    /// Keeps [`Launcher::tidy`] away until the game's record is there.
+    _installing: File,
+}
+
+impl Launcher {
+    /// Starts the instance's game: gets a Minecraft session, finds the versions
+    /// its choices mean, installs what is missing, and runs the user's command
+    /// before it. Returns when the game's process runs, which goes on by
+    /// itself. Dropping the future or [`Self::stop`] cancels all of it.
+    ///
+    /// The Minecraft account is looked at first, so that nothing is downloaded
+    /// for somebody who can't play.
+    pub async fn play(&self, id: &str, options: PlayOptions) -> Result<RunningGame> {
+        let mut slot = self.claim(id).await?;
+        self.now_installing(&mut slot, None);
+        let job = slot.job.clone();
+        let running = tokio::select! {
+            biased;
+            () = job.asked_to_stop() => return Err(PlayError::Cancelled),
+            running = self.start(&slot, &options) => running?,
+        };
+        // Nothing here waits anymore, so the game can't be lost.
+        let game = running.record.game.clone();
+        slot.farewell = None;
+        *lock(&slot.job.state) = InstanceState::Running { game: game.clone() };
+        self.tell(id, InstanceChange::Started(game.clone()));
+        tokio::spawn(self.clone().follow(slot, running));
+        Ok(game)
+    }
+
+    /// Installs what the instance needs without starting it. [`Check::Full`]
+    /// also replaces files that something has changed.
+    pub async fn install(&self, id: &str, check: Check) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        self.now_installing(&mut slot, None);
+        let job = slot.job.clone();
+        let install = async {
+            let instance = self.inner.instances.get(id)?;
+            let options = instance.options.resolve(&self.inner.config.entries()?)?;
+            self.prepare(&slot, &instance, &options, check).await
+        };
+        tokio::select! {
+            biased;
+            () = job.asked_to_stop() => Err(PlayError::Cancelled),
+            installed = install => installed.map(drop),
+        }
+    }
+
+    fn now_installing(&self, slot: &mut Slot, progress: Option<InstallProgress>) {
+        *lock(&slot.job.state) = InstanceState::Installing { progress };
+        slot.farewell = Some(InstanceChange::NotInstalling);
+    }
+
+    async fn start(&self, slot: &Slot, options: &PlayOptions) -> Result<Running> {
+        let id = &slot.id;
+        let instances = &self.inner.instances;
+        let instance = instances.get(id)?;
+        let is_demo = options.demo;
+        let options = instance.options.resolve(&self.inner.config.entries()?)?;
+        let mut player = match is_demo {
+            true => None,
+            false => Some(self.player().await?),
+        };
+
+        let prepared = self
+            .prepare(slot, &instance, &options, Check::Quick)
+            .await?;
+        // A download can outlast a session.
+        if let Some(Player::Online(session)) = &player
+            && !session.is_fresh()
+        {
+            player = Some(self.player().await?);
+        }
+        let Prepared { game, graphics, .. } = &prepared;
+        let game_folder = self.game_folder(id)?;
+        game.game.assets.place(&game_folder).await?;
+        let command = GameCommand::new(&Start {
+            shared: &self.inner.shared,
+            game: &game.game,
+            java: &graphics.java,
+            env: &graphics.env,
+            options: &options,
+            player: match &player {
+                Some(Player::Online(session)) => command::Player::Online(session),
+                Some(Player::Offline(profile)) => command::Player::Offline(profile),
+                None => command::Player::Demo,
+            },
+            game_folder: &game_folder,
+        })?;
+
+        let run_folder = instances.run_folder(id)?;
+        let output = Arc::new(Output::create(&run_folder)?);
+        lock(&self.inner.outputs).insert(id.clone(), output.clone());
+        let (lines, following) = Lines::follow(self.clone(), id.clone(), output);
+        for warning in warnings(&options, &prepared) {
+            lines.note(LogLevel::Warning, warning).await;
+        }
+        let java = &graphics.java.program;
+        let hooks = Hooks::new(&instance, &instances.folder(id)?, &game_folder, java);
+        let ended = hooks.run(&options.pre_launch, &options, &lines).await?;
+        if ended != Some(0) {
+            return Err(PlayError::PreLaunch(ended));
+        }
+
+        log::info!("Starting {id:?}: {command:?}");
+        let child = spawn(&command)?;
+        let started = Instant::now();
+        let game = RunningGame {
+            started: Utc::now(),
+            player: match &player {
+                Some(Player::Online(session)) => PlayingAs::Player {
+                    name: session.profile.name.clone(),
+                },
+                Some(Player::Offline(profile)) => PlayingAs::Offline {
+                    name: profile.name.clone(),
+                },
+                None => PlayingAs::Demo,
+            },
+            minecraft_version: instance.minecraft_version.clone(),
+            loader: game.loader.as_ref().map(|loader| RunningLoader {
+                kind: loader.kind,
+                version: loader.version.clone(),
+                is_fallback: loader.is_fallback,
+            }),
+            java: graphics.java.major,
+        };
+        // From here on there is a game, whatever else fails.
+        let process = child.id().and_then(Process::of);
+        let record = Record {
+            process: process.unwrap_or_default(),
+            game,
+        };
+        if let Err(error) = record.write(&run_folder) {
+            log::warn!("Another Quadrant won't know that {id:?} runs: {error:#}");
+        }
+        if let Err(error) = self.edit(id, |instance| instance.played(record.game.started, 0)) {
+            log::warn!("Couldn't note that {id:?} was played: {error:#}");
+        }
+        Ok(Running {
+            child,
+            record,
+            started,
+            command: Arc::new(command),
+            options,
+            hooks,
+            lines,
+            following,
+        })
+    }
+
+    async fn player(&self) -> Result<Player> {
+        let player = self.inner.minecraft.player().await;
+        player.map_err(|error| match error {
+            MinecraftError::Failed(error) => PlayError::Failed(error),
+            error => PlayError::Account(error),
+        })
+    }
+
+    /// Installs or finds everything the instance needs.
+    async fn prepare(
+        &self,
+        slot: &Slot,
+        instance: &Instance,
+        options: &StartOptions,
+        check: Check,
+    ) -> Result<Prepared> {
+        let shared = &self.inner.shared;
+        let installing = self.lock_shared_files().await?;
+        let report = |progress: InstallProgress| {
+            *lock(&slot.job.state) = InstanceState::Installing {
+                progress: Some(progress),
+            };
+            self.tell(&slot.id, InstanceChange::Installing(progress));
+        };
+        let (minecraft, loader) = (&instance.minecraft_version, instance.loader.as_ref());
+        let game = loaders::install(shared, minecraft, loader, check, &report).await?;
+        let java = install_java(
+            shared,
+            &options.java,
+            &game.game.version.java,
+            &game.game.platform,
+            check,
+            &report,
+        )
+        .await?;
+        let platform = &game.game.platform;
+        let graphics =
+            graphics::prepare(shared, options.graphics, &java, platform, check, &report).await?;
+        Ok(Prepared {
+            game,
+            graphics,
+            _installing: installing,
+        })
+    }
+
+    fn shared_lock(&self) -> std::io::Result<File> {
+        std::fs::create_dir_all(self.shared().root())?;
+        File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.shared().root().join(".lock"))
+    }
+
+    /// Any number of installs go on at the same time, but not while
+    /// [`Self::tidy`] deletes something.
+    async fn lock_shared_files(&self) -> Result<File> {
+        let file = self.shared_lock().map_err(anyhow::Error::from)?;
+        loop {
+            match file.try_lock_shared() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(TryLockError::Error(error)) => return Err(anyhow::Error::from(error).into()),
+            }
+        }
+    }
+
+    /// Deletes the loaders and Javas that updates have replaced, unless
+    /// something is being installed or a game runs that could need them. The
+    /// next game that ends gets another chance.
+    pub(super) fn tidy(&self) -> quadrant_core::Result<()> {
+        let file = self.shared_lock()?;
+        if file.try_lock().is_err() {
+            return Ok(());
+        }
+        let list = self.inner.instances.list()?;
+        let ids = list.instances.iter().map(Instance::id);
+        for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
+            let record = Record::read(&self.inner.instances.run_folder(id)?);
+            if record.is_some_and(|record| record.is_running()) {
+                return Ok(());
+            }
+        }
+        // What an unreadable instance wants isn't known.
+        if !list.unreadable.is_empty() {
+            return Ok(());
+        }
+        let loaders = loaders::delete_replaced(self.shared(), |kind, minecraft, version| {
+            list.instances.iter().any(|instance| {
+                instance.minecraft_version == minecraft
+                    && instance.loader.as_ref().is_some_and(|loader| {
+                        loader.kind == kind && loader.version.is_exactly(version)
+                    })
+            })
+        });
+        let javas = quadrant_core::launcher::java::delete_replaced(self.shared(), &[]);
+        if loaders + javas > 0 {
+            log::info!("Deleted {loaders} replaced loaders and {javas} replaced Javas");
+        }
+        Ok(())
+    }
+}
+
+/// What the user should find in the log when the game doesn't work.
+fn warnings(options: &StartOptions, prepared: &Prepared) -> Vec<String> {
+    let Prepared { game, graphics, .. } = prepared;
+    let version = &game.game.version;
+    let mut warnings = Vec::new();
+    if let Some(loader) = game.loader.as_ref().filter(|loader| loader.is_fallback) {
+        warnings.push(format!(
+            "The newest loader couldn't be fetched, so this is the installed {}",
+            loader.version
+        ));
+    }
+    if !version.java.accepts(graphics.java.major) {
+        warnings.push(format!(
+            "Minecraft {} is made for Java {} and may not work with Java {}",
+            version.minecraft, version.java.major, graphics.java.major
+        ));
+    }
+    if options.graphics == GraphicsChoice::Zink
+        && let Some(problem) = graphics::zink_problem(&game.game.platform)
+    {
+        warnings.push(format!("Zink may not work here: {problem:?}"));
+    }
+    if let Some(quick_play) = &options.quick_play
+        && !command::supports_quick_play(version, &game.game.platform, quick_play)
+    {
+        warnings.push(format!(
+            "Minecraft {} can't open a world or server by itself",
+            version.minecraft
+        ));
+    }
+    warnings
+}
+
+fn spawn(command: &GameCommand) -> quadrant_core::Result<Child> {
+    let mut process = Command::new(&command.program);
+    on_its_own(&mut process);
+    process
+        .args(&command.arguments)
+        .envs(
+            command
+                .env
+                .iter()
+                .map(|variable| (&variable.name, &variable.value)),
+        )
+        .current_dir(&command.folder)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("{} can't be run", command.program.display()))
+}

@@ -9,6 +9,8 @@ mod config_store;
 mod content;
 mod events;
 mod keyring;
+#[cfg(feature = "launcher")]
+pub mod launcher;
 mod loopback;
 #[cfg(feature = "launcher")]
 pub mod minecraft;
@@ -55,13 +57,17 @@ use config_store::ConfigStore;
 use content::InstalledContent;
 use events::Events;
 use keyring::Account;
-#[cfg(feature = "launcher")]
-use minecraft::Minecraft;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
 use pack_updates::PackUpdates;
 use prism::PrismLauncher;
 use session::Session;
+#[cfg(feature = "launcher")]
+use {
+    launcher::Launcher,
+    minecraft::Minecraft,
+    quadrant_core::launcher::{instance::Instances, shared::Shared},
+};
 
 static LOGGER_INIT: Once = Once::new();
 
@@ -119,6 +125,8 @@ struct QuadrantHostInner {
     events: Events,
     #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
+    #[cfg(feature = "launcher")]
+    launcher: Launcher,
     session: Arc<Session>,
 }
 
@@ -171,10 +179,25 @@ impl QuadrantHost {
             config_store.clone(),
             options.user_agent.clone(),
         ));
+        #[cfg(feature = "launcher")]
+        let instances = Instances::new(&options.data_dir);
+        #[cfg(feature = "launcher")]
+        let launcher = Launcher::new(
+            instances.clone(),
+            Shared::new(&options.data_dir),
+            config_store.clone(),
+            events.clone(),
+            minecraft.clone(),
+        );
 
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
-                content: InstalledContent::new(config_store.clone(), prism.clone()),
+                content: InstalledContent::new(
+                    config_store.clone(),
+                    prism.clone(),
+                    #[cfg(feature = "launcher")]
+                    instances,
+                ),
                 prism,
                 pushes: PackPushes::new(
                     account.clone(),
@@ -192,6 +215,8 @@ impl QuadrantHost {
                 )),
                 #[cfg(feature = "launcher")]
                 minecraft,
+                #[cfg(feature = "launcher")]
+                launcher,
                 notifications,
                 account,
                 events,
@@ -216,6 +241,12 @@ impl QuadrantHost {
     #[cfg(feature = "launcher")]
     pub fn minecraft(&self) -> &Minecraft {
         &self.inner.minecraft
+    }
+
+    /// Quadrant's own instances and their games.
+    #[cfg(feature = "launcher")]
+    pub fn launcher(&self) -> &Launcher {
+        &self.inner.launcher
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
@@ -313,8 +344,8 @@ impl QuadrantHost {
     }
 
     /// Every place installed resource packs and shader packs can live: the
-    /// Minecraft folder, plus one location per Prism instance while the
-    /// `prismLauncher` setting is on.
+    /// Minecraft folder, one location per Prism instance while the
+    /// `prismLauncher` setting is on, and one per instance of Quadrant's own.
     ///
     /// With `include_files` false the pack folders are never read, which is
     /// what a caller that only needs the ids and names of the locations pays
