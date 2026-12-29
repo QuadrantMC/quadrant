@@ -18,6 +18,7 @@ use crate::{
     loadable::Loadable,
     motion::{PAGE, PART, arriving, entering},
     ops::{self, InFlight, op_button},
+    prefs::Prefs,
     session::Session,
     sign_in,
     snackbar::{self, SnackbarKind},
@@ -262,7 +263,7 @@ impl AccountPage {
     }
 
     fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> Div {
-        let line = |label: &str, value: String| {
+        let line = |label: &str, value: SharedString| {
             div()
                 .w_full()
                 .p_2()
@@ -277,7 +278,7 @@ impl AccountPage {
             .px_4()
             .items_center()
             .child(
-                widgets::heading(t_with("hello", &[("name", &info.name)]))
+                widgets::heading(t_with("hello", &[("name", &Prefs::hide(&info.name, cx))]))
                     .text_2xl()
                     .text_center()
                     .font_weight(FontWeight::EXTRA_BOLD),
@@ -289,7 +290,7 @@ impl AccountPage {
                     .mt_4()
                     .gap_4()
                     .children(
-                        account_lines(info)
+                        account_lines(info, cx)
                             .into_iter()
                             .map(|(label, value)| line(label, value)),
                     )
@@ -476,15 +477,15 @@ impl AccountPage {
 /// The account page's lines, by locale key. The API sends an empty email to
 /// a token without the email scope, which the desktop sign-in doesn't ask
 /// for, so that line is left out rather than shown blank.
-fn account_lines(info: &AccountInfo) -> Vec<(&'static str, String)> {
+fn account_lines(info: &AccountInfo, cx: &App) -> Vec<(&'static str, SharedString)> {
     let mut lines = Vec::with_capacity(4);
     if !info.email.is_empty() {
-        lines.push(("email", info.email.clone()));
+        lines.push(("email", Prefs::hide(&info.email, cx)));
     }
     lines.extend([
-        ("username", info.login.clone()),
-        ("syncLimit", info.quadrant_sync_limit.to_string()),
-        ("shareLimit", info.quadrant_share_limit.to_string()),
+        ("username", Prefs::hide(&info.login, cx)),
+        ("syncLimit", info.quadrant_sync_limit.to_string().into()),
+        ("shareLimit", info.quadrant_share_limit.to_string().into()),
     ]);
     lines
 }
@@ -506,20 +507,39 @@ mod tests {
         }
     }
 
-    fn labels(info: &AccountInfo) -> Vec<&'static str> {
-        account_lines(info)
-            .into_iter()
-            .map(|(label, _)| label)
-            .collect()
-    }
-
-    #[test]
-    fn an_empty_email_has_no_line() {
-        assert_eq!(labels(&info("")), ["username", "syncLimit", "shareLimit"]);
-        assert_eq!(
-            labels(&info("alex@example.com")),
-            ["email", "username", "syncLimit", "shareLimit"]
-        );
+    #[gpui::test]
+    fn an_empty_email_has_no_line_and_streamer_mode_hides_who_it_is(cx: &mut gpui::TestAppContext) {
+        let lines = |email, streamer_mode, cx: &mut App| {
+            cx.set_global(Prefs {
+                streamer_mode,
+                ..Prefs::default()
+            });
+            account_lines(&info(email), cx)
+        };
+        cx.update(|cx| {
+            let line = |label, value: &'static str| (label, SharedString::from(value));
+            let limits = [line("syncLimit", "2"), line("shareLimit", "3")];
+            assert_eq!(
+                lines("", false, cx),
+                [&[line("username", "alex")], &limits[..]].concat()
+            );
+            assert_eq!(
+                lines("alex@example.com", false, cx),
+                [
+                    &[line("email", "alex@example.com"), line("username", "alex")],
+                    &limits[..]
+                ]
+                .concat()
+            );
+            assert_eq!(
+                lines("alex@example.com", true, cx),
+                [
+                    &[line("email", "••••••"), line("username", "••••••")],
+                    &limits[..]
+                ]
+                .concat()
+            );
+        });
     }
 
     #[gpui::test]

@@ -24,6 +24,7 @@ use crate::{
     i18n::{t, t_with},
     motion::{FADE, PANEL, Placed, Play, RING, Ramp},
     ops::{InFlight, op_button},
+    prefs::Prefs,
     snackbar::{self, HistoryEntry, Snackbar, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Round},
@@ -266,7 +267,7 @@ impl NotificationsPanel {
                 .text_center()
                 .rounded(theme::radius_card())
                 .bg(theme::palette().control)
-                .child(div().w_full().child(text(&notice.body)))
+                .child(div().w_full().child(text(&notice.body, cx)))
                 .when_some(buttons, |this, buttons| {
                     this.child(h_flex().w_full().my_2().justify_center().child(buttons))
                 })
@@ -458,13 +459,20 @@ impl Render for NotificationsPanel {
     }
 }
 
-/// A notification as the panel words it.
-fn text(body: &Body) -> SharedString {
+/// A notification as the panel words it. The server's own words may name
+/// anyone, so streamer mode shows none of them.
+fn text(body: &Body, cx: &App) -> SharedString {
     match body {
+        Body::Text(_) | Body::ModpackUpdate { .. } if Prefs::global(cx).streamer_mode => {
+            t("hiddenNotification")
+        }
         Body::Text(text) | Body::ModpackUpdate { text, .. } => text.clone().into(),
         Body::Invite { inviter, .. } => t_with(
             "invited",
-            &[("name", inviter.as_deref().unwrap_or_default())],
+            &[(
+                "name",
+                &Prefs::hide(inviter.as_deref().unwrap_or_default(), cx),
+            )],
         ),
     }
 }
@@ -763,16 +771,38 @@ mod tests {
         assert_eq!(swing(1.), 0.);
     }
 
-    #[test]
-    fn an_invite_names_the_inviter() {
+    #[gpui::test]
+    fn an_invite_names_the_inviter_but_not_in_streamer_mode(cx: &mut TestAppContext) {
         let invite = Body::Invite {
             modpack_id: "pack-1".into(),
             inviter: Some("sam".into()),
         };
-        assert_eq!(
-            text(&invite),
-            "You have been invited to collaborate on a Quadrant Sync modpack by sam"
-        );
+        let update = Body::ModpackUpdate {
+            text: "sam updated Alpha".into(),
+            by: Some("sam".into()),
+            modpack: None,
+        };
+        let shown = |streamer_mode, cx: &mut App| {
+            cx.set_global(Prefs {
+                streamer_mode,
+                ..Prefs::default()
+            });
+            [&invite, &update].map(|body| text(body, cx).to_string())
+        };
+        cx.update(|cx| {
+            let invited = "You have been invited to collaborate on a Quadrant Sync modpack by";
+            assert_eq!(
+                shown(false, cx),
+                [format!("{invited} sam"), "sam updated Alpha".into()]
+            );
+            assert_eq!(
+                shown(true, cx),
+                [
+                    format!("{invited} ••••••"),
+                    "Streamer mode hides this notification".into()
+                ]
+            );
+        });
     }
 
     #[test]

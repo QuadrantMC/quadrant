@@ -218,6 +218,10 @@ settings! {
     /// How many files Modrinth served, for the usage report.
     MODRINTH_USAGE: i64 = Setting::new("modrinthUsage", || 0);
     DEV_MODE: bool = Setting::new("devMode", || false);
+    /// Whether the names, usernames and email addresses of Quadrant IDs are
+    /// kept off the screen. Only for this computer, which may be the one that
+    /// streams.
+    STREAMER_MODE: bool = Setting::new("streamerMode", || false);
     /// Names this installation in the usage report and to Quadrant Share.
     HARDWARE_ID: String = Setting::new("hardwareId", String::new)
         .starting_as(|| Uuid::now_v7().to_string());
@@ -397,6 +401,7 @@ mod tests {
                 "curseforgeUsage": 0,
                 "modrinthUsage": 0,
                 "devMode": false,
+                "streamerMode": false,
                 "rssFeeds": true,
                 "silentNews": false,
                 "autoQuadrantSync": true,
@@ -516,6 +521,7 @@ mod tests {
             "appPaths",
             "searchFilters",
             "oauthState",
+            "streamerMode",
         ] {
             assert!(!synced(key), "{key}");
         }
