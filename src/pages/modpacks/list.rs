@@ -2,10 +2,10 @@
 //! Share code typed there brings up, the applied modpack in a large card, then
 //! a row per modpack, those of this computer first.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
@@ -41,6 +41,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
+    motion::{CARD, Coming, PART},
     ops::InFlight,
     pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
@@ -64,6 +65,10 @@ pub struct ModpackList {
     stale: bool,
     /// Every modpack in the list's order, whether the search finds it or not.
     packs: Vec<Pack>,
+    /// Whether the local modpacks were read when `packs` was made last; `None`
+    /// before the first time.
+    was_read: Option<bool>,
+    coming: Coming<New>,
     /// What the list's items are, as of the last frame.
     rows: Vec<Row>,
     /// Virtualized: only the cards on screen are drawn.
@@ -100,6 +105,14 @@ impl Row {
     }
 }
 
+/// What just came into the list.
+enum New {
+    /// The modpacks, in place of the spinner or an error.
+    All,
+    /// The modpacks of these names, which were just made or applied.
+    Packs(Vec<String>),
+}
+
 impl EventEmitter<OpenMods> for ModpackList {}
 
 impl ModpackList {
@@ -134,6 +147,8 @@ impl ModpackList {
             cloud,
             stale: true,
             packs: Vec::new(),
+            was_read: None,
+            coming: Coming::default(),
             rows: Vec::new(),
             list: HintedList::new(ROW_HINT),
             closes_a_menu: false,
@@ -254,7 +269,19 @@ impl ModpackList {
             return;
         }
         let rows = if std::mem::take(&mut self.stale) {
-            self.packs = self.read_packs(cx);
+            let packs = self.read_packs(cx);
+            let read = matches!(self.local.read(cx).packs(), Loadable::Ready(_));
+            match self.was_read.replace(read) {
+                Some(true) if read => {
+                    let new = new_packs(&self.packs, &packs);
+                    if !new.is_empty() {
+                        self.coming.come(New::Packs(new), CARD);
+                    }
+                }
+                Some(false) if read => self.coming.come(New::All, PART),
+                _ => {}
+            }
+            self.packs = packs;
             self.read_rows(cx)
         } else {
             self.rows.clone()
@@ -275,10 +302,10 @@ impl ModpackList {
                 .debug_selector(|| "sync-failed".into())
                 .child(widgets::warning_box(error.clone()))
                 .into_any_element(),
-            Some(Row::Status) => self.in_panel(ix, self.render_status(cx)),
+            Some(Row::Status) => self.in_panel(ix, div().child(self.render_status(cx))),
             Some(&Row::Applied(place)) => {
                 let card = self.cards.applied(place, &self.packs[place], cx);
-                self.in_panel(ix, div().pt_5().child(card).into_any_element())
+                self.in_panel(ix, div().pt_5().child(card))
             }
             Some(&Row::Heading(name)) => {
                 let heading = div()
@@ -288,18 +315,27 @@ impl ModpackList {
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::palette().text_muted)
                     .child(widgets::heading(t(name)));
-                self.in_panel(ix, heading.into_any_element())
+                self.in_panel(ix, heading)
             }
             Some(&Row::Pack(place)) => {
                 let row = self.cards.row(place, &self.packs[place], cx);
-                self.in_panel(ix, div().pt_2().child(row).into_any_element())
+                self.in_panel(ix, div().pt_2().child(row))
             }
         }
     }
 
     /// The item at `ix` on the panel around the modpacks, of which it is a
     /// slice.
-    fn in_panel(&self, ix: usize, content: AnyElement) -> AnyElement {
+    fn in_panel(&self, ix: usize, content: Div) -> AnyElement {
+        let content = self
+            .coming
+            .place(content, |new| match (new, &self.rows[ix]) {
+                (New::All, _) => true,
+                (New::Packs(names), Row::Applied(place) | Row::Pack(place)) => {
+                    local(&self.packs[*place]).is_some_and(|pack| names.contains(&pack.name))
+                }
+                _ => false,
+            });
         let first = !self.rows[ix - 1].on_panel();
         let last = ix + 1 == self.rows.len();
         div()
@@ -421,8 +457,9 @@ impl ModpackList {
 }
 
 impl Render for ModpackList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(cx);
+        self.coming.frame(window, cx);
         div()
             .size_full()
             .relative()
@@ -440,6 +477,31 @@ impl Render for ModpackList {
             .child(self.list.probe(cx.entity_id()))
             .vertical_scrollbar(&self.list.state)
     }
+}
+
+/// The modpack of `pack` on this computer.
+fn local(pack: &Pack) -> Option<&LocalModpack> {
+    match pack {
+        Modpack::Local(local) | Modpack::Both(local, _) => Some(local),
+        Modpack::Cloud(_) => None,
+    }
+}
+
+/// The names of what is in `now` and wasn't in `before`, or wasn't applied.
+fn new_packs(before: &[Pack], now: &[Pack]) -> Vec<String> {
+    let before: HashMap<&str, bool> = before
+        .iter()
+        .filter_map(local)
+        .map(|pack| (pack.name.as_str(), pack.is_applied))
+        .collect();
+    now.iter()
+        .filter_map(local)
+        .filter(|pack| match before.get(pack.name.as_str()) {
+            Some(was_applied) => pack.is_applied && !was_applied,
+            None => true,
+        })
+        .map(|pack| pack.name.clone())
+        .collect()
 }
 
 fn open_folder(cx: &mut App) {
@@ -491,6 +553,73 @@ mod tests {
     use gpui::ListOffset;
     use quadrant_core::models::ModLoader;
 
+    fn pack(name: &str, is_applied: bool) -> LocalModpack {
+        LocalModpack {
+            name: name.into(),
+            version: "1.21.1".into(),
+            mod_loader: ModLoader::Fabric,
+            mods: Vec::new(),
+            unknown_mods: false,
+            is_applied,
+            last_synced: 0,
+            modpack_id: None,
+            manifest_error: None,
+        }
+    }
+
+    #[gpui::test]
+    fn the_modpacks_come_in_once_read_and_then_only_a_new_one(cx: &mut gpui::TestAppContext) {
+        use crate::test_app::{at_rest, comes_in, frame};
+        const MS: std::time::Duration = std::time::Duration::from_millis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
+            let installer = cx.new(Installer::new);
+            ModpackList::new(installer, window, cx)
+        });
+        let found = |packs: Vec<LocalModpack>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
+            });
+            cx.run_until_parked();
+        };
+        let top = |name: &'static str, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(name).expect(name).top()
+        };
+        let (alpha, beta, gamma) = (
+            pack("Alpha", false),
+            pack("Beta", false),
+            pack("Gamma", false),
+        );
+        assert!(cx.debug_bounds("list-status").is_some());
+        found(vec![alpha.clone(), gamma.clone()], &mut cx);
+        assert!((comes_in("pack-0", &mut cx) - 8.).abs() < 1.);
+
+        // Another version of one, then one that was made just now.
+        let mut newer = gamma.clone();
+        newer.version = "1.21.4".into();
+        found(vec![alpha.clone(), newer.clone()], &mut cx);
+        assert!(!frame(&mut cx, MS));
+        let first = top("pack-0", &mut cx);
+        found(vec![alpha.clone(), beta, newer.clone()], &mut cx);
+        frame(&mut cx, MS);
+        let last = top("pack-2", &mut cx);
+        assert_eq!(top("pack-0", &mut cx), first);
+        assert!((comes_in("pack-1", &mut cx) - 24.).abs() < 1.);
+        assert_eq!(top("pack-2", &mut cx), last);
+
+        // The applied one, as its large card.
+        found(vec![alpha, pack("Beta", true), newer], &mut cx);
+        let row = top("pack-1", &mut cx);
+        assert!((comes_in("applied-pack", &mut cx) - 24.).abs() < 1.);
+        assert_eq!(top("pack-1", &mut cx), row);
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        found(vec![pack("Delta", true)], &mut cx);
+        let place = top("applied-pack", &mut cx);
+        at_rest(&mut cx);
+        assert_eq!(top("applied-pack", &mut cx), place);
+    }
+
     #[gpui::test]
     fn another_order_of_the_modpacks_leaves_the_scroll_position(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -499,17 +628,7 @@ mod tests {
             ModpackList::new(installer, window, cx)
         });
         let mut show = |applied: usize| {
-            let packs = (0..20).map(|number| LocalModpack {
-                name: format!("Pack {number:02}"),
-                version: "1.21.1".into(),
-                mod_loader: ModLoader::Fabric,
-                mods: Vec::new(),
-                unknown_mods: false,
-                is_applied: number == applied,
-                last_synced: 0,
-                modpack_id: None,
-                manifest_error: None,
-            });
+            let packs = (0..20).map(|number| pack(&format!("Pack {number:02}"), number == applied));
             let packs = Ok(packs.collect());
             cx.update(|_, cx| {
                 LocalPacks::global(cx).update(cx, |local, cx| local.found(packs, cx));

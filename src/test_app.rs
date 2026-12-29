@@ -145,6 +145,23 @@ pub fn at_rest(cx: &mut VisualTestContext) {
     panic!("something moves without end");
 }
 
+/// Checks that `name`, which this frame draws for the first time, is on its way
+/// to a place where it then rests, and returns how far below that it starts.
+#[track_caller]
+pub fn comes_in(name: &'static str, cx: &mut VisualTestContext) -> f32 {
+    let top =
+        |cx: &mut VisualTestContext| -> f32 { cx.debug_bounds(name).expect(name).top().into() };
+    let start = top(cx);
+    assert!(frame(cx, Duration::from_millis(40)), "{name} moves");
+    let midway = top(cx);
+    at_rest(cx);
+    let rest = top(cx);
+    assert!(!frame(cx, Duration::from_millis(40)), "{name} rests");
+    let (before, after) = ((start - rest).abs(), (midway - rest).abs());
+    assert!(after > 0. && after < before, "{start}, {midway}, {rest}");
+    start - rest
+}
+
 /// A view that draws what a test tells it to, and counts how often.
 pub struct Stage<S> {
     pub state: S,

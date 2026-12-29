@@ -48,6 +48,14 @@
 //!   `self.cards = self.entrance.cards(window, cx);` and then for each card
 //!   `self.cards.place(card, index)`
 //!
+//! - [`Coming`]: what is new in a list whose rows are drawn only while they are
+//!   on screen, where [`arriving`] has no place that stays. The view says what
+//!   it is and which rows are part of it.
+//!
+//!   `self.coming.come(New::All, PART);`, in `render`
+//!   `self.coming.frame(window, cx);` and then for each row
+//!   `self.coming.place(row, |new| new.has(name))`
+//!
 //! - [`Leaving`]: what the view no longer has, kept until it is gone from the
 //!   screen. It goes from where its [`Ramp`] had brought it, and what is under
 //!   it gets the clicks.
@@ -864,6 +872,46 @@ impl Cards {
     }
 }
 
+/// What came last among the rows of a list, which is to say `T`.
+pub struct Coming<T>(Option<(T, Play, Ramp, Placed)>);
+
+impl<T> Default for Coming<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T> Coming<T> {
+    /// Brings `new` in from the next frame on. What came before it is in its
+    /// place at once.
+    pub fn come(&mut self, new: T, play: Play) {
+        self.0 = Some((new, play, Ramp::default(), play.at(0.)));
+    }
+
+    /// Moves it on, before the rows are drawn, and asks for another frame of the
+    /// current view until it is there.
+    pub fn frame(&mut self, window: &Window, cx: &App) {
+        if let Some((_, play, shown, placed)) = &mut self.0 {
+            *placed = play.at(shown.toward(true, *play, window, cx));
+            if !shown.moving() {
+                self.0 = None;
+            }
+        }
+    }
+
+    /// `element` where it is this frame: on its way if it `is_new`, else in its
+    /// place.
+    pub fn place<E: Styled + IntoElement>(
+        &self,
+        element: E,
+        is_new: impl FnOnce(&T) -> bool,
+    ) -> Moved {
+        let coming = self.0.as_ref().filter(|(new, ..)| is_new(new));
+        let placed = coming.map_or(Placed::THERE, |&(.., placed)| placed);
+        placed.apply(element)
+    }
+}
+
 /// What is on its way out, kept until it is gone.
 pub struct Leaving<T>(Option<(T, Ramp, Play)>);
 
@@ -1564,6 +1612,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn what_is_new_comes_in_among_rows_that_stay(cx: &mut TestAppContext) {
+        /// What is new, and how many of the two rows are drawn.
+        type State = (Coming<&'static str>, usize);
+        let (view, cx) = stage(cx, State::default(), |(coming, drawn), window, cx| {
+            coming.frame(window, cx);
+            let rows = ["old", "new"].into_iter().take(*drawn).map(|name| {
+                let row = div().size_4().debug_selector(move || name.into());
+                coming.place(row, |new| *new == name)
+            });
+            div().children(rows).into_any_element()
+        });
+        assert!(!frame(cx, MS));
+        change(&view, cx, |state| {
+            state.0.come("new", PAGE);
+            state.1 = 1;
+        });
+        assert!(frame(cx, 40 * MS));
+        // Scrolled into view in the middle, it joins its own entrance.
+        change(&view, cx, |state| state.1 = 2);
+        assert_eq!(top(cx, "old"), 0.);
+        assert!(top(cx, "new") > 16. && top(cx, "new") < 40.);
+        at_rest(cx);
+        assert_eq!((top(cx, "old"), top(cx, "new")), (0., 16.));
+        assert!(view.read_with(cx, |view, _| view.state.0.0.is_none()));
+        assert!(!frame(cx, MS), "nothing asks for frames");
+    }
+
+    #[gpui::test]
     fn what_leaves_goes_from_where_it_is_until_it_is_gone(cx: &mut TestAppContext) {
         #[derive(Default)]
         struct State {
@@ -1669,13 +1745,15 @@ mod tests {
     #[gpui::test]
     fn nothing_moves_without_time_or_with_reduce_motion(cx: &mut TestAppContext) {
         without_motion(cx, |cx| {
-            type State = (bool, Ramp, Clock, Leaving<()>, bool);
+            type State = (bool, Ramp, Clock, Leaving<()>, Coming<()>, bool);
             let (view, cx) = stage(cx, State::default(), |state, window, cx| {
-                let (on, ramp, clock, leaving, still) = state;
+                let (on, ramp, clock, leaving, coming, still) = state;
+                coming.frame(window, cx);
                 let share = ramp.toward(*on, PANEL, window, cx);
                 *still = share == f32::from(*on)
                     && clock.cards(window, cx).placed(3) == Placed::THERE
-                    && leaving.frame(window, cx).is_none();
+                    && leaving.frame(window, cx).is_none()
+                    && coming.0.is_none();
                 let it = |name: &'static str| div().size_4().debug_selector(move || name.into());
                 div()
                     .child(entering(it("enters"), usize::from(*on), PAGE))
@@ -1687,14 +1765,15 @@ mod tests {
             });
             assert!(!frame(cx, MS));
             view.update(cx, |view, cx| {
-                let (on, _, clock, leaving, _) = &mut view.state;
+                let (on, _, clock, leaving, coming, _) = &mut view.state;
                 *on = true;
                 clock.restart();
                 leaving.leave((), Ramp::resting(true), PAGE, cx);
+                coming.come((), PAGE);
                 cx.notify();
             });
             cx.run_until_parked();
-            assert!(view.read_with(cx, |view, _| view.state.4));
+            assert!(view.read_with(cx, |view, _| view.state.5));
             // Each 1rem box right under the one before.
             assert_eq!(top(cx, "enters"), 0.);
             assert_eq!(top(cx, "arrives"), 16.);
