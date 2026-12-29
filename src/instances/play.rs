@@ -1,7 +1,8 @@
 //! What every Play button does and shows.
 
 use gpui::{
-    App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window, div,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, Window, div,
 };
 use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
@@ -10,7 +11,7 @@ use quadrant_core::{
     events::{PlayingAs, RunningGame},
     models::{InstallProgress, Step},
 };
-use quadrant_host::launcher::InstanceState;
+use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{Instances, Op, Outcome, Target};
 use crate::{
@@ -19,10 +20,10 @@ use crate::{
     dialog::Ask,
     i18n::{t, t_with},
     ops::InFlight,
-    pages::minecraft,
+    pages::{minecraft, muted},
     route::Route,
     snackbar::{self, SnackbarKind},
-    theme::Tone,
+    theme::{self, Tone},
     widgets::{self, Button},
 };
 
@@ -125,7 +126,7 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
         .debug_selector(move || selector)
         .h_10()
         .px_4()
-        .font_weight(gpui::FontWeight::EXTRA_BOLD)
+        .font_weight(FontWeight::EXTRA_BOLD)
         .loading(busy)
         .child(
             h_flex()
@@ -141,8 +142,47 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
         })
 }
 
+/// What the instance does now, if anything: under its facts and over the
+/// button.
+pub fn activity(info: &InstanceInfo) -> Option<AnyElement> {
+    match &info.state {
+        InstanceState::Idle => None,
+        InstanceState::Installing { progress } => {
+            let percent = progress.map_or(0, |progress| progress.transfer.progress().percent());
+            let id = SharedString::from(format!("install:{}", info.instance.id()));
+            let bar = v_flex()
+                .w_full()
+                .gap_1p5()
+                .child(muted(progress_line(*progress)))
+                .child(widgets::progress_bar(id, i32::from(percent)));
+            Some(bar.into_any_element())
+        }
+        InstanceState::Running { game } => {
+            let line = h_flex()
+                .gap_2()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(
+                    div()
+                        .flex_none()
+                        .size_2()
+                        .rounded_full()
+                        .bg(theme::palette().positive),
+                )
+                .child(div().min_w_0().child(running_line(game)));
+            Some(line.into_any_element())
+        }
+    }
+}
+
+/// What the instance of the modpack `pack` does now, if anything.
+pub fn modpack_activity(pack: &str, cx: &mut App) -> Option<AnyElement> {
+    let instances = Instances::global(cx);
+    activity(instances.read(cx).of_modpack(pack)?)
+}
+
 /// What an install does now.
-pub fn progress_line(progress: Option<InstallProgress>) -> SharedString {
+fn progress_line(progress: Option<InstallProgress>) -> SharedString {
     let Some(InstallProgress { step, .. }) = progress else {
         return t("installPreparing");
     };
@@ -157,7 +197,7 @@ pub fn progress_line(progress: Option<InstallProgress>) -> SharedString {
 }
 
 /// Who plays, and how.
-pub fn running_line(game: &RunningGame) -> SharedString {
+fn running_line(game: &RunningGame) -> SharedString {
     match &game.player {
         PlayingAs::Player { name } => t_with("playingAs", &[("name", name)]),
         PlayingAs::Offline { name } => t_with("playingOfflineAs", &[("name", name)]),

@@ -32,6 +32,8 @@ pub use instances::Tab as InstanceTab;
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
 pub use modpacks::{ModpacksPage, is_installing};
+#[cfg(feature = "launcher")]
+pub use pack_ui::muted;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
 

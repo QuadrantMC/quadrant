@@ -129,6 +129,7 @@ impl Cards {
                 [runs],
             ))
             .children(notices(modpack, cloud))
+            .children(play_activity(&modpack.name, cx).map(|line| div().pt_3().child(line)))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -177,6 +178,7 @@ impl Cards {
                     OpenMods::Local(open.clone())
                 })
             })
+            .children(play_activity(&modpack.name, cx))
             .children(notices(modpack, cloud))
             .into_any_element()
     }
@@ -456,6 +458,17 @@ fn play_button(place: usize, name: &str, cx: &mut App) -> Option<Button> {
     #[cfg(not(feature = "launcher"))]
     {
         let _ = (place, name, cx);
+        None
+    }
+}
+
+/// What the game or the install that [`play_button`] started does now.
+fn play_activity(name: &str, cx: &mut App) -> Option<AnyElement> {
+    #[cfg(feature = "launcher")]
+    return crate::instances::play::modpack_activity(name, cx);
+    #[cfg(not(feature = "launcher"))]
+    {
+        let _ = (name, cx);
         None
     }
 }

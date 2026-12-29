@@ -124,6 +124,11 @@ impl ModpackList {
         cx.observe(&local, |this, _, cx| this.relist(cx)).detach();
         let cloud = cx.new(CloudList::new);
         cx.observe(&cloud, |this, _, cx| this.relist(cx)).detach();
+        #[cfg(feature = "launcher")]
+        {
+            let instances = crate::instances::Instances::global(cx);
+            cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+        }
         MinecraftVersions::refresh(cx);
         Self {
             search,

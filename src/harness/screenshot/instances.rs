@@ -56,6 +56,9 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     let id = made.instances[0].instance.id().to_string();
     print_log(stage, &id)?;
     camera.take(stage, "instances.png").await?;
+    stage.modpacks(|page, _, cx| page.revalidate(cx))?;
+    camera.take(stage, "instances-modpacks.png").await?;
+    stage.show(Route::Instances)?;
     details(stage, camera, &made, "").await?;
     looks(stage, camera, &made).await?;
 
@@ -128,6 +131,16 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
             stage.resize(small)?;
         }
     }
+    let forge = made.instances[1].instance.id().to_string();
+    stage.instances(|page, window, cx| {
+        page.open(forge, window, cx);
+        page.preview_tab(Tab::Version, cx);
+    })?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera
+        .take(stage, &format!("instance-forge{suffix}.png"))
+        .await?;
+    stage.instances(|page, window, cx| page.open(id.clone(), window, cx))?;
     stage.instances(|page, window, cx| page.preview_delete(&first, window, cx))?;
     camera
         .take(stage, &format!("instance-delete{suffix}.png"))
@@ -269,6 +282,7 @@ fn show_states(stage: &Stage, made: &InstanceInfos) -> Result<()> {
         },
     ];
     let mut infos = made.clone();
+    infos.instances[1].modpack = Some(crate::harness::stage::BETA_PACK.to_string());
     for (info, state) in infos.instances.iter_mut().zip(states) {
         *info = InstanceInfo {
             state,

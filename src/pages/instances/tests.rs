@@ -375,6 +375,23 @@ fn a_modpack_is_played_from_its_card(cx: &mut TestAppContext) {
     let made = app.shown("Pack").unwrap();
     assert_eq!(made.minecraft_version, "1.20.1");
     assert_eq!(made.loader, Some(fabric(LoaderVersion::Latest)));
+
+    app.click("cancel");
+    app.report("Pack", InstanceChange::Installing(assets()));
+    app.wait_shown("cancel-pack-0");
+    assert!(app.shows("filled"), "how far it is");
+}
+
+fn assets() -> InstallProgress {
+    InstallProgress {
+        step: Step::Assets,
+        transfer: Transfer {
+            files_done: 1,
+            files: 2,
+            bytes_done: 1,
+            bytes: 2,
+        },
+    }
 }
 
 /// Games that really start, with a script for Java.
@@ -645,16 +662,7 @@ fn the_settings_have_what_every_instance_follows(cx: &mut TestAppContext) {
 fn what_a_game_does_is_shown_as_it_happens(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     let id = app.make("Survival", InstanceOptions::default());
-    let progress = InstallProgress {
-        step: Step::Assets,
-        transfer: Transfer {
-            files_done: 1,
-            files: 2,
-            bytes_done: 1,
-            bytes: 2,
-        },
-    };
-    app.report(&id, InstanceChange::Installing(progress));
+    app.report(&id, InstanceChange::Installing(assets()));
     assert!(app.shows("cancel-Survival") && !app.shows("play-Survival"));
     app.report(&id, InstanceChange::NotInstalling);
     assert!(app.shows("play-Survival"));

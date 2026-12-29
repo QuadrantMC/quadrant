@@ -13,7 +13,7 @@ use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use super::{
     dialogs,
     game::{Game, GameForm},
-    list::{activity, facts, last_played, time_played},
+    list::{facts, last_played, time_played},
     log_view::LogView,
     menu,
     options::{OptionsForm, Subject},
@@ -202,7 +202,7 @@ impl Details {
                     )
                     .child(h_flex().gap_2().child(play).child(menu::button(info, cx))),
             )
-            .children(activity(info))
+            .children(play::activity(info))
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

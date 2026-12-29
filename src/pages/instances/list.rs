@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::launcher::instance::Instance;
-use quadrant_host::launcher::{InstanceInfo, InstanceState};
+use quadrant_host::launcher::InstanceInfo;
 
 use super::{InstancesPage, create, menu};
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     i18n::{t, t_count, t_with},
     instances::{
         Target,
-        play::{self, progress_line, running_line},
+        play::{self, activity},
     },
     loadable::Loadable,
     pages::{mod_grid::auto_fill_columns, pack_ui::muted},
@@ -125,39 +125,6 @@ pub fn last_played(at: Option<DateTime<Utc>>) -> SharedString {
         1 => t("playedYesterday"),
         days @ 2..=30 => t_count("playedDaysAgo", days as usize, &[]),
         _ => t_with("playedOn", &[("date", &day.format("%Y-%m-%d").to_string())]),
-    }
-}
-
-/// What the instance does now, if anything: under its facts and over the
-/// button.
-pub fn activity(info: &InstanceInfo) -> Option<AnyElement> {
-    match &info.state {
-        InstanceState::Idle => None,
-        InstanceState::Installing { progress } => {
-            let percent = progress.map_or(0, |progress| progress.transfer.progress().percent());
-            let id = SharedString::from(format!("install:{}", info.instance.id()));
-            let bar = v_flex()
-                .w_full()
-                .gap_1p5()
-                .child(muted(progress_line(*progress)))
-                .child(widgets::progress_bar(id, i32::from(percent)));
-            Some(bar.into_any_element())
-        }
-        InstanceState::Running { game } => {
-            let line = h_flex()
-                .gap_2()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(
-                    div()
-                        .flex_none()
-                        .size_2()
-                        .rounded_full()
-                        .bg(theme::palette().positive),
-                )
-                .child(div().min_w_0().child(running_line(game)));
-            Some(line.into_any_element())
-        }
     }
 }
 
