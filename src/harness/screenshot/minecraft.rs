@@ -4,8 +4,13 @@
 use anyhow::{Context as _, Result};
 use gpui::{Context, Window, px, size};
 
-use super::{Camera, Stage, WINDOW};
-use crate::pages::{MinecraftPreview, MinecraftSection};
+use super::{Camera, Stage, WINDOW, settings::apply};
+use crate::{
+    color_theme,
+    i18n::Locale,
+    pages::{MinecraftPreview, MinecraftSection},
+    prefs::Prefs,
+};
 
 pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
     let show = |preview| on_minecraft(stage, |section, _, cx| section.preview(preview, cx));
@@ -43,7 +48,48 @@ pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
         section.preview_change_password(window, cx)
     })?;
     camera.take(stage, "minecraft-change-password.png").await?;
-    stage.close_dialogs().await
+    stage.close_dialogs().await?;
+    looks(stage, camera).await
+}
+
+/// The fullest card and its dialog in a light theme, in one with edges of its
+/// own, and in Ukrainian.
+async fn looks(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let ukrainian = Prefs {
+        locale: Locale::Ukrainian,
+        ..base.clone()
+    };
+    let themes = color_theme::built_in()
+        .iter()
+        .filter(|theme| ["light", "launcher"].contains(&theme.id.as_str()))
+        .map(|theme| {
+            let prefs = Prefs {
+                color_theme: theme.id.clone(),
+                ..base.clone()
+            };
+            (theme.id.as_str(), prefs)
+        });
+    for (name, prefs) in themes.chain([("uk", ukrainian)]) {
+        apply(stage, prefs)?;
+        stage.resize_height(1000.)?;
+        on_minecraft(stage, |section, _, cx| {
+            section.preview(MinecraftPreview::Locked, cx)
+        })?;
+        camera
+            .take(stage, &format!("minecraft-locked-{name}.png"))
+            .await?;
+        stage.resize(size(px(800.), px(600.)))?;
+        on_minecraft(stage, |section, window, cx| {
+            section.preview_change_password(window, cx)
+        })?;
+        camera
+            .take(stage, &format!("minecraft-dialog-{name}.png"))
+            .await?;
+        stage.close_dialogs().await?;
+    }
+    stage.resize(WINDOW)?;
+    apply(stage, base)
 }
 
 fn on_minecraft(

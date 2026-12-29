@@ -20,7 +20,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
 }
 
 /// Shows `prefs` without saving them.
-fn apply(stage: &Stage, prefs: Prefs) -> Result<()> {
+pub fn apply(stage: &Stage, prefs: Prefs) -> Result<()> {
     stage.update(|_, cx| prefs.apply(cx))
 }
 
