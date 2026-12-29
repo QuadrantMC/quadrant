@@ -1,7 +1,7 @@
 //! What an instance does, also when another Quadrant process started its game:
 //! the command line, or the app before it was closed.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use quadrant_core::{
     Result,
@@ -25,7 +25,7 @@ impl Launcher {
             self.watch(id, &record);
             return Ok(InstanceState::Running { game: record.game });
         }
-        self.settle_unless_locked(id)?;
+        self.settle_unless_locked(id, None)?;
         Ok(InstanceState::Idle)
     }
 
@@ -47,7 +47,7 @@ impl Launcher {
             let folder = launcher.inner.instances.run_folder(&id);
             let stopped = folder.is_ok_and(|folder| record.was_stopped(&folder));
             let before = launcher.inner.instances.get(&id);
-            if let Err(error) = launcher.settle_unless_locked(&id) {
+            if let Err(error) = launcher.settle_unless_locked(&id, Some(SystemTime::now())) {
                 log::warn!("Couldn't count the last game of {id:?}: {error:#}");
             }
             let after = launcher.inner.instances.get(&id);
@@ -93,7 +93,7 @@ impl Launcher {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        self.settle_unless_locked(id)
+        self.settle_unless_locked(id, Some(SystemTime::now()))
     }
 
     /// Waits until what this process does with the instance is over. Returns

@@ -131,7 +131,7 @@ impl Launcher {
             if record.is_running() {
                 return Err(ErrorCode::InstanceRunning.into());
             }
-            self.settle(id, &record);
+            self.settle(id, &record, None);
         }
         Ok(slot)
     }

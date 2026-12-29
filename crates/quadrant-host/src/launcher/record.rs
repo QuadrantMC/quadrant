@@ -68,15 +68,16 @@ impl Record {
 }
 
 impl Launcher {
-    /// Counts the time of a game that ended while no Quadrant watched it.
-    /// Whoever calls this holds the instance's lock.
-    pub(super) fn settle(&self, id: &str, record: &Record) {
+    /// Counts the time of a game that another process started. `end` is when
+    /// it ended, if that was seen. Whoever calls this holds the instance's lock.
+    pub(super) fn settle(&self, id: &str, record: &Record, end: Option<SystemTime>) {
         let settled = (|| {
             let game_folder = self.game_folder(id)?;
             let run_folder = self.inner.instances.run_folder(id)?;
             let started = record.game.started;
             // It wrote its log until the end, more or less.
-            let seconds = last_sign(&game_folder, &run_folder).map_or(0, |last| {
+            let last = last_sign(&game_folder, &run_folder).max(end);
+            let seconds = last.map_or(0, |last| {
                 let last = chrono::DateTime::<chrono::Utc>::from(last);
                 u64::try_from((last - started).num_seconds()).unwrap_or(0)
             });
@@ -90,14 +91,14 @@ impl Launcher {
     }
 
     /// [`Self::settle`], unless another process has the instance and does it.
-    pub(super) fn settle_unless_locked(&self, id: &str) -> Result<()> {
+    pub(super) fn settle_unless_locked(&self, id: &str, end: Option<SystemTime>) -> Result<()> {
         let folder = self.inner.instances.run_folder(id)?;
         let Some(_lock) = try_lock(&folder)? else {
             return Ok(());
         };
         // Read again under the lock, since another one can have been faster.
         match Record::read(&folder) {
-            Some(record) if !record.is_running() => self.settle(id, &record),
+            Some(record) if !record.is_running() => self.settle(id, &record, end),
             _ => {}
         }
         Ok(())

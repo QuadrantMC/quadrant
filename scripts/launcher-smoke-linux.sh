@@ -8,6 +8,7 @@
 # `none` is a loader too. zink needs lavapipe: LAVAPIPE is a folder with its
 # library and an lvp.json that describes it.
 # DETACH=1 ends the CLI after the start and stops the game from another one.
+# INTERRUPT=1 stops it with Ctrl+C in the CLI that plays.
 # SMOKE_DATA is where the data is kept, so that the next run downloads less.
 set -euo pipefail
 if [ $# -lt 2 ]; then
@@ -84,8 +85,13 @@ for _ in $(seq 120); do
 done
 ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :7 -frames:v 1 /mnt/out/title.png
 echo "title screen: $reached; state: $(instance .state.kind)" >>/mnt/out/result
-quadrantmc instance stop "$ID" >/mnt/out/stop.log 2>&1
-echo "stop exited with $?" >>/mnt/out/result
+if [ -n "$INTERRUPT" ]; then
+  # Not the shell around it.
+  kill -INT $(ps --ppid $playing -o pid=)
+else
+  quadrantmc instance stop "$ID" >/mnt/out/stop.log 2>&1
+  echo "stop exited with $?" >>/mnt/out/result
+fi
 if [ -n "$playing" ]; then wait $playing; echo "play exited with $?" >>/mnt/out/result; fi
 echo "state after: $(instance .state.kind); played: $(instance .secondsPlayed) s" >>/mnt/out/result
 cp "$log" /mnt/out/game.log
@@ -106,7 +112,7 @@ bwrap --ro-bind / / --dev /dev --tmpfs /home --dir /home/alex \
   --setenv PATH "$PATH" --setenv HOME /home/alex --setenv USER alex --setenv LANG en_US.UTF-8 \
   --setenv XDG_RUNTIME_DIR "/run/user/$UID" --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv __GLX_VENDOR_LIBRARY_NAME mesa \
   --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
-  --setenv ALSOFT_DRIVERS null --setenv DATA "$data/data" --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv SETTLE "${SETTLE:-30}" \
+  --setenv ALSOFT_DRIVERS null --setenv DATA "$data/data" --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv INTERRUPT "${INTERRUPT:-}" --setenv SETTLE "${SETTLE:-30}" \
   "${extra[@]}" --chdir /mnt \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "$session" >"$out/session.log" 2>&1 || true
 [ -s "$out/result" ] || { tail -30 "$out/session.log"; exit 1; }

@@ -66,7 +66,9 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
     let game = started.map_err(in_words)?;
     ctx.out.note(describe(&game));
     if args.detach {
-        return Report::new(&game, |_| format!("{id} runs."));
+        let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
+        let log = log.display();
+        return Report::new(&game, |_| format!("{id} runs. Its log is {log}."));
     }
 
     let end = tokio::select! {
