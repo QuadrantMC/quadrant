@@ -575,6 +575,7 @@ impl Render for MinecraftSection {
         let card = v_flex()
             .debug_selector(|| "minecraft-section".into())
             .w_full()
+            .mt_4()
             .p_4()
             .gap_3()
             .rounded(theme::radius_card())

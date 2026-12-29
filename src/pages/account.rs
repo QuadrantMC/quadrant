@@ -359,14 +359,17 @@ impl AccountPage {
                             .debug_selector(|| "manage-uploads".into())
                             .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                         )
-                    })
-                    .map(|this| {
-                        #[cfg(feature = "launcher")]
-                        let this = this
-                            .children(self.minecraft.as_ref().map(|(_, section)| section.clone()));
-                        this
                     }),
             )
+            .map(|this| {
+                // Not among the lines: it takes no room while it is empty.
+                #[cfg(feature = "launcher")]
+                let this =
+                    this.children(self.minecraft.as_ref().map(|(_, section)| {
+                        div().w_full().max_w(rems(32.)).child(section.clone())
+                    }));
+                this
+            })
             .child(
                 h_flex()
                     .w_full()

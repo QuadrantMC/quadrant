@@ -12,6 +12,14 @@ use crate::{
     prefs::Prefs,
 };
 
+/// Shows the card with nothing connected, in place of the answer that isn't
+/// asked for.
+pub fn offer(stage: &Stage) -> Result<()> {
+    on_minecraft(stage, |section, _, cx| {
+        section.preview(MinecraftPreview::Unconnected, cx)
+    })
+}
+
 pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
     let show = |preview| on_minecraft(stage, |section, _, cx| section.preview(preview, cx));
     // The whole card, below the account's lines.

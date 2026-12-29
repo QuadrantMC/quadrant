@@ -13,6 +13,8 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.account(|page, _, cx| page.sign_in(cx))?;
     camera.take(stage, "account-sign-in-failed.png").await?;
     stage.sign_in()?;
+    #[cfg(feature = "launcher")]
+    super::minecraft::offer(stage)?;
     camera.take(stage, "account-signed-in.png").await?;
     #[cfg(feature = "launcher")]
     super::minecraft::card(stage, camera).await?;
