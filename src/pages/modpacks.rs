@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
 use quadrant_core::{
     account::quadrant_sync::Modpack,
@@ -22,7 +22,7 @@ use crate::{
     dialog::{self, Ask},
     i18n::{self, t, t_with},
     local_packs::{LocalPacks, Watch},
-    motion,
+    motion::{FADE, PART, Ramp},
     ops::{Ended, InFlight},
     pages::{modpack_view::ModpackView, pack_ui::Back},
     snackbar::{self, SnackbarKind},
@@ -86,10 +86,10 @@ pub struct ModpacksPage {
     list: Entity<ModpackList>,
     installer: Entity<Installer>,
     view: View,
-    /// The view the last change of view left, fading out under the new one
-    /// until the crossfade ends, and the crossfade's number.
-    leaving: Option<(View, usize)>,
-    leaving_done: Task<()>,
+    /// The view the last change left, until the one there now is in its place.
+    leaving: Option<View>,
+    /// How far a pack's mods are over the list, or over another pack's.
+    over: Ramp,
     /// Held while the page is shown.
     watch: Option<Watch>,
     /// The syncs the cloud refused for being older, waiting for the page to be
@@ -125,7 +125,7 @@ impl ModpacksPage {
             installer,
             view: View::List,
             leaving: None,
-            leaving_done: Task::ready(()),
+            over: Ramp::default(),
             watch: Some(LocalPacks::watch(cx)),
             sync_conflicts: Vec::new(),
         }
@@ -141,6 +141,7 @@ impl ModpacksPage {
     /// open pack's upload panel closes.
     pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
+        self.leaving = None;
         self.installer
             .update(cx, |installer, _| installer.drop_questions());
         if let View::Details { view, .. } = &self.view {
@@ -207,15 +208,10 @@ impl ModpacksPage {
             view.update(cx, |view, cx| view.close_uploads(cx));
         }
         if std::mem::discriminant(&left) != std::mem::discriminant(&self.view) {
-            let crossfade = self.leaving.as_ref().map_or(0, |(_, id)| id + 1);
-            self.leaving = Some((left, crossfade));
-            self.leaving_done = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(motion::CROSSFADE).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.leaving = None;
-                    cx.notify();
-                });
-            });
+            if !matches!(left, View::List) && !matches!(self.view, View::List) {
+                self.over = Ramp::default();
+            }
+            self.leaving = Some(left);
         }
         cx.notify();
     }
@@ -345,42 +341,41 @@ impl Render for ModpacksPage {
                 page.update(cx, |page, cx| page.confirm_sync_anyway(modpack, window, cx))
             });
         }
+        // A pack's mods come up over the list and sink away from it, and turn
+        // back wherever they are.
+        let to_list = matches!(self.view, View::List);
+        let share = self.over.toward(!to_list, PART, window, cx);
+        if !self.over.moving() {
+            self.leaving = None;
+        }
         let current = self.view.element(&self.list);
-        let Some((leaving, crossfade)) = &self.leaving else {
+        let Some(leaving) = &self.leaving else {
             return current;
         };
-        // The new view fades in over the old one, on a background that hides
-        // it. Without one that could, the old one fades out.
+        let leaving = leaving.element(&self.list);
+        let (under, over) = match to_list {
+            true => (current, leaving),
+            false => (leaving, current),
+        };
+        let layer = || div().absolute().inset_0();
+        // Hides what is under. Without a color that could, that fades instead.
         let cover = theme::page_cover();
+        let covers = layer()
+            .occlude()
+            .when_some(cover, |this, cover| this.bg(cover));
         div()
             .size_full()
             .relative()
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(leaving.element(&self.list))
-                    .with_animation(
-                        ("crossfade-out", *crossfade),
-                        Animation::new(motion::CROSSFADE),
-                        move |this, progress| {
-                            let gone = motion::CROSSFADE_EASE.ease(progress);
-                            this.when(cover.is_none(), |this| this.opacity(1. - gone))
-                        },
-                    ),
+                layer()
+                    .when(cover.is_none(), |this| this.opacity(1. - share.min(1.)))
+                    .child(under),
             )
+            .child(FADE.at(share).reachable(!to_list).apply(covers))
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .when_some(cover, |this, cover| this.bg(cover))
-                    .occlude()
-                    .child(current)
-                    .with_animation(
-                        ("crossfade", *crossfade),
-                        Animation::new(motion::CROSSFADE),
-                        |this, progress| this.opacity(motion::CROSSFADE_EASE.ease(progress)),
-                    ),
+                PART.at(share)
+                    .reachable(!to_list)
+                    .apply(layer().child(over)),
             )
             .into_any_element()
     }

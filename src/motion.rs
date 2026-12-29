@@ -72,9 +72,8 @@
 //! over however far the theme lets it bounce; opacity never bounces.
 //!
 //! The install page still grows out of its card through [`reveal`],
-//! [`hero_open`] and [`hero_close`], Search's filters fold as [`sidebar`] says
-//! and a pack's mods come in a [`CROSSFADE`]: times of their own, which the
-//! plays are to replace.
+//! [`hero_open`] and [`hero_close`], and Search's filters fold as [`sidebar`]
+//! says: times of their own, which the plays are to replace.
 
 use std::{
     cell::Cell,
@@ -932,10 +931,6 @@ pub const ENTER_FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 
 /// A page's entrance: the spring settles within half a pixel by then.
 pub const ENTER: Duration = Duration::from_millis(350);
-
-/// Between a pack's mods and the list: a 0.25 s crossfade, CSS `ease`.
-pub const CROSSFADE: Duration = Duration::from_millis(250);
-pub const CROSSFADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.25, 1.);
 
 /// Search's "search further" arrow sliding away: 260px right while fading
 /// out, over 0.075s, eased in.
