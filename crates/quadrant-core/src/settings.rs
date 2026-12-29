@@ -295,6 +295,10 @@ settings! {
     LAST_USED_VERSION: Option<String> = Setting::new("lastUsedVersion", || None);
     LAST_USED_LOADER: Option<String> = Setting::new("lastUsedAPI", || None);
     LAST_USED_MODPACK: Option<String> = Setting::new("lastUsedModpack", || None);
+    /// Whether the Minecraft password is asked for at each new session, rather
+    /// than its key kept in this computer's keyring. quadrant-host's
+    /// `minecraft` changes it, since turning it on forgets that key.
+    ASK_MINECRAFT_PASSWORD: bool = Setting::new("askMinecraftPassword", || false);
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -411,6 +415,7 @@ mod tests {
                 "syncSettings": true,
                 "lastSettingsUpdated": "1970-01-01T00:00:00+00:00",
                 "collectUserData": true,
+                "askMinecraftPassword": false,
             })
         );
     }

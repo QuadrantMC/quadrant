@@ -24,6 +24,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub, Discord or Microsoft account you connect, plus whatever you choose to sync or share.
 - Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub**, **Discord** or **Microsoft**. We then store which GitHub, Discord or Microsoft account is connected to your Quadrant ID (its ID and username, which for Microsoft is the account's email address). If you create your account with GitHub or Discord, you can also use the email address the provider has verified as your account's email address.
+- You can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
 ## 2. Usage statistics
@@ -100,6 +101,23 @@ If your provider account's verified email address already belongs to a Quadrant 
 
 Because your browser is sent to the provider, GitHub, Discord or Microsoft receives your IP address and browser details directly, as on any visit to it, and learns that you signed in to Quadrant ID and when. We do not send them any of your Quadrant data. Their handling of your data is covered by the [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement), the [Discord Privacy Policy](https://discord.com/privacy) and the [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement). Disconnecting a provider deletes our record of the connection. To also withdraw the permission you gave, remove Quadrant ID from the authorized apps in your GitHub, Discord or Microsoft settings.
 
+### Connecting a Minecraft account
+
+You can connect the Microsoft account you play Minecraft with to your Quadrant ID from the app. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once it is connected, every computer signed in to your Quadrant ID can start a Minecraft session without another Microsoft sign-in.
+
+- **What we ask Microsoft for:** permission to sign in to Xbox Live as you and to keep that permission while you are away (the `XboxLive.signin` and `offline_access` permissions). Minecraft accounts use Xbox Live to sign in. We don't get your Microsoft password, and this permission doesn't cover your mail or files.
+- **What we store:** a saved sign-in (a Microsoft refresh token), encrypted; whether it has a password; your Minecraft name and ID (UUID), so we can show which account is connected; whether Microsoft still accepts the sign-in; and when it was connected and last changed.
+- **What Quadrant can do with it:** without a password, our server can decrypt the saved sign-in and use it to renew it with Microsoft. It does so when one of your computers asks for a Minecraft session, and gives that computer a short-lived Microsoft access token. The encryption key is kept apart from the database, so a copy of the database alone is of no use to anyone. But we, or someone who took over our server, could use the saved sign-in.
+- **The optional Minecraft password:** it protects your saved Minecraft sign-in. The app encrypts the sign-in on your computer before we store it, and the password never leaves your computer. We can't read what we store then. There are limits:
+  - Our server still handles the readable sign-in in memory when you connect the account and each time a computer renews it, because Microsoft only accepts it together with our app's secret. It doesn't store or log it. So this is not end-to-end encryption.
+  - A short or common password can be guessed by someone who has both our database and our encryption key.
+  - We can't recover a forgotten password. Connect the Minecraft account again instead.
+- **On your computer:** the Minecraft session is kept in memory only. With a password, the key that opens the saved sign-in is stored in your operating system's secure credential store, unless you choose to be asked every time. The password itself is never stored. The key is deleted when your sign-in to Quadrant ID ends or you disconnect the account.
+- **Who else is involved:** your browser signs in at Microsoft, which receives your IP address and browser details directly. The app then contacts Xbox Live and Minecraft's services (Mojang) from your own computer, as described in section 9. Our server contacts only Microsoft, to exchange and renew the sign-in, and sends it nothing else about you.
+- **Disconnecting:** you can disconnect the account in the app or on your account page at any time, which deletes the saved sign-in from our database. To also withdraw the permission at Microsoft, remove Quadrant from the apps with access to your Microsoft account.
+
+We send you a security notice when a Minecraft account is connected and when its Minecraft password is turned off.
+
 ### Security features
 
 - **Passkeys:** we store your passkey's public key, the label you give it, and when it was created and last used. Your private key never leaves your device. We do not collect information about your device or authenticator.
@@ -125,7 +143,7 @@ When you start signing in with GitHub, Discord or Microsoft, the account pages s
 
 For the same round trip, and also when you connect a provider from your account page, the page keeps the provider you chose, whether you are signing in or connecting, the page to return to and your "remember me" choice in your browser's session storage. It is removed when you return from the provider, or, if you still have to enter a two-factor code or finish creating your account, once you are signed in. If you do not finish, it is cleared when you close the tab.
 
-In the app, your sign-in tokens are stored in your operating system's secure credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). They are removed and revoked when you sign out.
+In the app, your sign-in tokens are stored in your operating system's secure credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). They are removed and revoked when you sign out. The key for a Minecraft password, if you use one, is stored there too (see "Connecting a Minecraft account").
 
 ## 5. Quadrant Sync, settings sync and mod uploads
 
@@ -172,8 +190,9 @@ From your account page you can:
 
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub, Discord or Microsoft account;
-- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), app grants, shares, and the list of mods you uploaded;
-- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, two-factor settings, notifications, app grants, synced settings, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
+- **disconnect** your Minecraft account;
+- **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft account (name, ID, date and whether it has a password, without the saved sign-in), app grants, shares, and the list of mods you uploaded;
+- **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft account and its saved sign-in, two-factor settings, notifications, app grants, synced settings, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
 
 Usage statistics are tied to an installation, not to an account. Deleting your account does not delete them; turn them off in the app as described in section 2. Notifications that other members already received about your activity in a shared modpack remain in their accounts. A mod file you uploaded stays available if another account uploaded the same file.
 
@@ -187,10 +206,11 @@ We share data only as described in this policy:
 - **Cloudflare:** our API and file storage are served through Cloudflare, which processes requests to them (including your IP address) to deliver and protect the service. usequadrant.dev is served through Cloudflare too, and uses Cloudflare Web Analytics, as described in section 11.
 - **ipinfo.io:** may receive the IP address of a sign-in to look up its country, as described in section 4.
 - **GitHub, Discord and Microsoft:** only if you choose to sign in with or connect one of them. Your browser is sent to the provider, so the provider receives your IP address and browser details directly, as on any visit to it. Our server then exchanges a one-time code with the provider to read the details listed in section 4. That request comes from our server and contains our app's ID and secret, the code and our return address. The provider learns that you signed in to Quadrant ID and when; we send it none of your Quadrant data.
+- **Microsoft, for Minecraft:** only if you connect a Minecraft account. Our server sends Microsoft the one-time code or the saved sign-in together with our app's ID and secret, and nothing else about you. Microsoft learns when you connect the account and when a sign-in is renewed.
 - **Vercel:** hosts mrquantumoff.dev and runs Vercel Web Analytics and Speed Insights on it. These collect aggregated page-view and performance data without cookies.
 - **Apps you authorize:** receive only the information you approve (see section 6).
 - **Other Quadrant users:** can see your username, the display name used in shared modpacks, and the content of modpacks you sync with them or share codes for. Anyone with the link can download the mod files you upload.
-- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, group membership, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub, Discord or Microsoft accounts, or the contents of your synced modpacks or settings.
+- **Quadrant administrators:** can view and manage account details (email address, username, display name, whether two-factor authentication is on, your passkeys' labels and dates, group membership, and the mod files you uploaded) to provide support and enforce the [Terms of Service](https://usequadrant.dev/terms). The administrator tools do not show your connected GitHub, Discord, Microsoft or Minecraft accounts, or the contents of your synced modpacks or settings.
 - **Legal requirements:** we may disclose information if the law requires it.
 
 ## 9. Third-party services the app connects to
@@ -201,9 +221,10 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **CurseForge** (`curseforge.com`, `forgecdn.net`): the same, using file fingerprints.
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
+- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 
-The app does not use crash reporting, advertising or any other analytics services, and it does not connect to Mojang or Microsoft accounts.
+The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only if you connect one yourself.
 
 ## 10. Data stored on your device
 
@@ -226,7 +247,7 @@ The app also creates and changes files in your Minecraft folder, which is how it
 
 The Quadrant API logs each request's method, path, response status and duration, for operating and debugging the service. **It does not log IP addresses or query strings.** IP addresses are held in memory for up to an hour to limit abuse, for example to cap repeated sign-in attempts. Our hosting and network providers (Cloudflare and Vercel) may keep their own request logs under their privacy policies.
 
-All connections to our services use HTTPS. Passwords are hashed with Argon2id, and app secrets and refresh tokens are stored only as hashes. Sign-ins from some regions may be blocked for security or legal reasons.
+All connections to our services use HTTPS. Passwords are hashed with Argon2id, and app secrets and Quadrant ID refresh tokens are stored only as hashes. The saved sign-in of a connected Minecraft account can't be a hash, because it has to be used again. It is encrypted with a key that is not in the database. Sign-ins from some regions may be blocked for security or legal reasons.
 
 No system is perfectly secure. If you find a vulnerability, please report it as described in our [security policy](https://github.com/QuadrantMC/quadrant/blob/next/SECURITY.md).
 
@@ -240,6 +261,8 @@ No system is perfectly secure. If you find a vulnerability, please report it as 
 - **Banned files:** the record described in section 5 is kept until the ban is lifted. The file itself is not kept.
 - **Reports:** the emails are kept for as long as we need them to handle the report and any dispute about it.
 - **Connected GitHub, Discord and Microsoft accounts:** kept until you disconnect them or delete your account.
+- **Connected Minecraft account:** its saved sign-in, name and ID are kept until you disconnect it or delete your account. Renewing or connecting again replaces the saved sign-in. An account that turns out not to have Minecraft is disconnected again straight away.
+- **Unfinished Minecraft connections:** stop working after 10 minutes.
 - **Unfinished GitHub, Discord or Microsoft sign-ins:** held in server memory only and never written to our database. They stop working after 10 to 15 minutes and are cleared from memory when the next such sign-in starts or the server restarts. This includes the provider details of an account you have not finished creating. Wrong two-factor codes entered during a provider sign-in are counted in memory per account for 15 minutes.
 - **App authorization codes:** deleted after 10 minutes.
 - **Access tokens:** expire after one hour.

@@ -695,7 +695,7 @@ pub enum Tone {
     /// red-700 that turns red-600 on hover: the bell with unread notifications.
     Alert,
     /// slate-700 that turns red-700 on hover, on a slate-800 panel: kicking a
-    /// Quadrant Sync member.
+    /// Quadrant Sync member, disconnecting Minecraft.
     DestructiveControl,
     /// sky-700: the Search button.
     Search,

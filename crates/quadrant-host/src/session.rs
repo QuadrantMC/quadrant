@@ -8,18 +8,19 @@ use quadrant_core::{
     error::is_signed_out,
     events::HostEvent,
     ports::{EventSink as _, SettingsStore as _},
-    settings::{self, Setting},
+    settings,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::interval};
 use uuid::Uuid;
 
 use crate::{
-    config_store::ConfigStore, events::Events, keyring::Account, notifications::Notifications,
+    config_store::ConfigStore,
+    events::Events,
+    keyring::{Account, LAST_LOGIN},
+    minecraft::Minecraft,
+    notifications::Notifications,
 };
 
-/// A new value for each sign-in, for the other Quadrant processes that share
-/// this folder. The tokens can't tell them, since a refresh replaces those too.
-const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
 const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// How often the background work checks whether the access token is there and
 /// due for a proactive refresh. Refresh timing is governed by the stored
@@ -33,6 +34,7 @@ pub(crate) struct Session {
     config: ConfigStore,
     events: Events,
     notifications: Arc<Notifications>,
+    minecraft: Arc<Minecraft>,
     /// The background work while it runs. Signing in or out replaces it, so
     /// nothing of one account reaches the next.
     work: Mutex<Option<JoinHandle<()>>>,
@@ -44,12 +46,14 @@ impl Session {
         config: ConfigStore,
         events: Events,
         notifications: Arc<Notifications>,
+        minecraft: Arc<Minecraft>,
     ) -> Self {
         Self {
             account,
             config,
             events,
             notifications,
+            minecraft,
             work: Mutex::default(),
         }
     }
@@ -61,10 +65,23 @@ impl Session {
         }
     }
 
+    /// The app also calls this when it finds nobody signed in, at its start or
+    /// before the work noticed. Then the Minecraft account goes too.
     pub(crate) async fn stop_work(&self) {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
+        self.forget_minecraft_once_signed_out();
+    }
+
+    /// While someone is signed in, a key here may be the one of another
+    /// process's sign-in.
+    fn forget_minecraft_once_signed_out(&self) {
+        if matches!(self.account.is_signed_in(), Ok(false))
+            && let Err(error) = self.minecraft.forget()
+        {
+            log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
+        }
     }
 
     /// Asks the server to end the session, then deletes the local tokens. A
@@ -75,10 +92,11 @@ impl Session {
         let was_working = end(&mut work).await;
         self.notifications.forget();
         let signed_out = self.account.sign_out().await;
+        let forgotten = self.minecraft.forget();
         if was_working {
             *work = Some(self.spawn_work());
         }
-        signed_out
+        signed_out.and(forgotten)
     }
 
     /// Finishes a sign-in with the code the browser came back with.
@@ -96,6 +114,9 @@ impl Session {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         // This may be another account than the last one.
+        if let Err(error) = self.minecraft.forget() {
+            log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
+        }
         let mut work = self.work.lock().await;
         let was_working = end(&mut work).await;
         self.notifications.forget();
@@ -128,6 +149,7 @@ impl Session {
             }
             log::info!("The session has ended");
             self.notifications.forget();
+            self.forget_minecraft_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }
     }
@@ -407,6 +429,42 @@ mod tests {
         account_changed(&mut events).await;
 
         assert_eq!(place_in_the_history(&fixture), None);
+    }
+
+    /// The app stops the workers once it finds nobody signed in, at its start
+    /// too, and never starts them for a signed-out user.
+    #[tokio::test]
+    async fn a_session_the_server_ended_leaves_no_minecraft_key() {
+        let fixture = Fixture::new();
+        fixture.server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(400)
+                .json_body(json!({ "error": "invalid_grant" }));
+        });
+        let secrets = fixture.folders.secrets();
+        let has_key = || secrets.get_secret("minecraftDataKey").unwrap().is_some();
+        let keep_key = || {
+            secrets
+                .set_secret("minecraftDataKey", "user-1:key")
+                .unwrap()
+        };
+        let host = &fixture.host;
+
+        keep_key();
+        host.start_background_workers().await.unwrap();
+        host.stop_background_workers().await.unwrap();
+        assert!(has_key(), "someone is still signed in");
+
+        host.start_background_workers().await.unwrap();
+        host.account().refresh().await.unwrap_err();
+        host.stop_background_workers().await.unwrap();
+        assert!(!has_key());
+
+        // `quadrantmc` found it out while the app was closed.
+        keep_key();
+        let started_again = fixture.folders.host();
+        started_again.stop_background_workers().await.unwrap();
+        assert!(!has_key());
     }
 
     /// `quadrantmc` shares the keyring and tells a running app nothing.

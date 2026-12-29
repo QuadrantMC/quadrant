@@ -1,8 +1,8 @@
-//! Signing in to Quadrant ID through the browser. A one-shot listener on
-//! 127.0.0.1 takes the answer; a `quadrantnext://login` link can bring it too,
-//! to this process or to another one that shares the config.
+//! Signing in to Quadrant ID through the browser. A [`Loopback`] on 127.0.0.1
+//! takes the answer; a `quadrantnext://login` link can bring it too, to this
+//! process or to another one that shares the config.
 
-use std::{future::Future, ops::RangeInclusive, time::Duration};
+use std::future::Future;
 
 use quadrant_core::{
     Result,
@@ -11,27 +11,19 @@ use quadrant_core::{
     ports::SettingsStore as _,
     settings::Setting,
 };
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
-    net::{TcpListener, TcpStream},
-    time::timeout,
-};
 use url::Url;
 use uuid::Uuid;
 
-use crate::QuadrantHost;
+use crate::{
+    QuadrantHost,
+    loopback::{Loopback, Name},
+};
+
+pub use crate::loopback::{AnswerPages, NoAnswer, PORTS};
 
 const AUTHORIZE_URL: &str = "https://mrquantumoff.dev/account/oauth2/authorize";
 const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
-     settings:read settings:write notifications:read";
-/// The ports of the redirect URIs registered for the Quadrant client.
-pub const PORTS: RangeInclusive<u16> = 4000..=4005;
-/// How long a sign-in waits for the browser before giving up.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// How long one connection gets to send its request, so an idle connection a
-/// browser opens ahead of time can't hold up the answer behind it.
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_REQUEST_HEAD: usize = 16 * 1024;
+     settings:read settings:write notifications:read minecraft:access";
 
 /// The config keys of the sign-in under way. They are in the shared config
 /// because a login link can reach another process than the one that opened the
@@ -64,13 +56,16 @@ impl From<anyhow::Error> for SignInError {
     }
 }
 
-/// What the browser tab says once it has brought an answer.
-#[derive(Clone, Debug)]
-pub struct AnswerPages {
-    pub signed_in: String,
-    pub denied: String,
-    /// For an answer to another sign-in, such as a stale tab's.
-    pub foreign: String,
+impl From<NoAnswer> for SignInError {
+    fn from(reason: NoAnswer) -> Self {
+        match reason {
+            NoAnswer::PortsBusy => Self::PortsBusy,
+            NoAnswer::TimedOut => Self::TimedOut,
+            NoAnswer::Cancelled => Self::Cancelled,
+            NoAnswer::Denied(reason) => Self::Denied(reason),
+            NoAnswer::Failed(error) => Self::Failed(error),
+        }
+    }
 }
 
 impl QuadrantHost {
@@ -87,26 +82,18 @@ impl QuadrantHost {
         if options.oauth_client_id.is_empty() || options.oauth_client_secret.is_empty() {
             return Err(SignInError::NoCredentials);
         }
-        let mut listener = None;
-        for port in PORTS {
-            listener = TcpListener::bind(("127.0.0.1", port)).await.ok();
-            if listener.is_some() {
-                break;
-            }
-        }
-        let listener = listener.ok_or(SignInError::PortsBusy)?;
+        let listener = Loopback::start(Name::Address).await?;
         self.sign_in_on(listener, open, cancelled, pages).await
     }
 
     async fn sign_in_on(
         &self,
-        listener: TcpListener,
+        listener: Loopback,
         open: impl FnOnce(&Url),
         cancelled: impl Future<Output = ()>,
         pages: AnswerPages,
     ) -> Result<(), SignInError> {
-        let port = listener.local_addr().map_err(anyhow::Error::from)?.port();
-        let redirect_uri = format!("http://127.0.0.1:{port}");
+        let redirect_uri = format!("http://127.0.0.1:{}", listener.port());
         let Pkce {
             verifier,
             challenge,
@@ -118,14 +105,7 @@ impl QuadrantHost {
             &pending.state,
             &challenge,
         ));
-        let answer = timeout(
-            ANSWER_TIMEOUT,
-            wait_for_answer(listener, &pending.state, &pages),
-        );
-        let code = tokio::select! {
-            code = answer => code.map_err(|_| SignInError::TimedOut)??,
-            () = cancelled => return Err(SignInError::Cancelled),
-        };
+        let code = listener.code(&pending.state, &pages, cancelled).await?;
         self.oauth2_login(code, redirect_uri, Some(verifier))
             .await?;
         Ok(())
@@ -201,98 +181,19 @@ fn authorize_url(client_id: &str, redirect_uri: &str, state: &str, challenge: &s
     .expect("the authorize URL is a valid base")
 }
 
-/// Answers requests until the one that brings this sign-in's code.
-async fn wait_for_answer(
-    listener: TcpListener,
-    state: &str,
-    pages: &AnswerPages,
-) -> Result<String, SignInError> {
-    loop {
-        let (mut stream, _) = listener.accept().await.map_err(anyhow::Error::from)?;
-        let Ok(Some(target)) = timeout(READ_TIMEOUT, read_request_target(&mut stream)).await else {
-            continue;
-        };
-        let Some(answer) = parse_answer(&target) else {
-            // Such as the browser's favicon fetch.
-            respond(&mut stream, "404 Not Found", "").await;
-            continue;
-        };
-        // Refusing it and waiting on keeps a stale tab from cancelling this one.
-        if answer.state.as_deref() != Some(state) {
-            respond(&mut stream, "400 Bad Request", &page(&pages.foreign)).await;
-            continue;
-        }
-        let shown = if answer.outcome.is_ok() {
-            &pages.signed_in
-        } else {
-            &pages.denied
-        };
-        respond(&mut stream, "200 OK", &page(shown)).await;
-        return answer.outcome.map_err(SignInError::Denied);
-    }
-}
-
-/// What Quadrant ID sends the browser back with.
-struct Answer {
-    state: Option<String>,
-    /// The code, or the error it was refused with.
-    outcome: std::result::Result<String, String>,
-}
-
-/// Reads a request target like `/?code=..&state=..`.
-fn parse_answer(target: &str) -> Option<Answer> {
-    let url = Url::parse("http://127.0.0.1").ok()?.join(target).ok()?;
-    let param = |name: &str| {
-        url.query_pairs()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.into_owned())
-    };
-    let outcome = match param("error") {
-        Some(error) => Err(error),
-        None => Ok(param("code")?),
-    };
-    Some(Answer {
-        state: param("state"),
-        outcome,
-    })
-}
-
-async fn read_request_target(stream: &mut TcpStream) -> Option<String> {
-    let mut head = Vec::new();
-    let mut buffer = [0u8; 1024];
-    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-        let read = stream.read(&mut buffer).await.ok()?;
-        if read == 0 || head.len() > MAX_REQUEST_HEAD {
-            break;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    }
-    let head = String::from_utf8_lossy(&head);
-    let mut request_line = head.lines().next()?.split_whitespace();
-    let _method = request_line.next()?;
-    request_line.next().map(str::to_string)
-}
-
-async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-}
-
-fn page(message: &str) -> String {
-    format!("<html><body><h1>{message}</h1></body></html>")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use quadrant_core::ports::SecretStore as _;
-    use tokio::{sync::oneshot, task::JoinHandle};
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::TcpStream,
+        sync::oneshot,
+        task::JoinHandle,
+    };
 
-    use crate::{QuadrantHostOptions, testing::Fixture};
+    use crate::{QuadrantHostOptions, loopback::READ_TIMEOUT, testing::Fixture};
 
     /// A sign-in whose browser has been opened.
     struct Attempt {
@@ -304,8 +205,8 @@ mod tests {
 
     impl Attempt {
         async fn start(host: &QuadrantHost) -> Self {
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-            let port = listener.local_addr().unwrap().port();
+            let listener = Loopback::on(0, Name::Address).await.unwrap();
+            let port = listener.port();
             let (opened, url) = oneshot::channel();
             let (cancel, cancelled) = oneshot::channel::<()>();
             let host = host.clone();

@@ -110,13 +110,16 @@ quadrantmc prism detach INSTANCE
 
 Locations are `minecraft` or `prism:<instance>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
 
-### Quadrant ID, notifications and Sync
+### Quadrant ID, Minecraft, notifications and Sync
 
 ```sh
 quadrantmc account login [--no-browser]
 quadrantmc account logout
 quadrantmc account info
 quadrantmc account open | register
+
+quadrantmc minecraft status
+quadrantmc minecraft disconnect [--yes]
 
 quadrantmc notifications list [--all]
 quadrantmc notifications read ID
@@ -134,6 +137,8 @@ quadrantmc sync share MODPACK_ID
 ```
 
 `account login` signs in the way the app does. It opens the browser and prints the link, then waits up to five minutes for the redirect on the first free port of `127.0.0.1:4000` to `4005`. The login lands in the OS keyring, so the desktop app is signed in too, and `account logout` signs both out.
+
+`minecraft status` shows the Minecraft account connected to your Quadrant ID, whether its saved sign-in has a password and whether this computer still needs it. `minecraft disconnect` deletes the saved sign-in for every computer. It asks first, and without a terminal to ask on it needs `--yes`. Both need a sign-in made since Quadrant has Minecraft accounts; an older one gets "sign in to Quadrant ID again", which `account login` does. Connecting an account and its password are in the app only.
 
 `notifications list` hides what the app hides: modpack update notices when they are turned off, and ones for updates you made yourself. `--all` shows them. `notifications watch` prints new notifications until Ctrl+C or until the sign-in ends, one JSON object per line under `--json`. It does so by running the desktop app's background workers, which change state, not only read it. Settings sync may pull the cloud settings over the local ones or push the local ones. When `autoQuadrantSync` is on, modpacks with a remote update get it applied. The notification cursor, which the desktop app shares, moves forward: an app that is already running and signed in still shows every notification, but one started later may not show those printed before.
 
@@ -211,4 +216,4 @@ quadrantmc --json modpack list | jq '.[].name'
 
 ## Not in the CLI
 
-These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page.
+These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account, its password and Minecraft sessions are in the app only too.

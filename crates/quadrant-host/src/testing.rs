@@ -33,8 +33,10 @@ use crate::{
 };
 
 mod cloud;
+mod minecraft;
 
 pub(crate) use cloud::{ApiBase, Fixture};
+pub(crate) use minecraft::{FakeMinecraft, JEB, NOTCH};
 
 /// The one modpack here, and its id in the cloud once it is synced.
 pub(crate) const PACK: &str = "pack";

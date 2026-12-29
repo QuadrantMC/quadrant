@@ -4,10 +4,16 @@ use std::sync::{Mutex, PoisonError};
 
 use anyhow::anyhow;
 use keyring_core::{Entry, Error as KeyringError, set_default_store};
-use quadrant_core::{Result, account::client::AccountClient, ports::SecretStore};
+use quadrant_core::{
+    Result, account::client::AccountClient, ports::SecretStore, settings::Setting,
+};
 
 /// Core's client for whoever is signed in on this computer.
 pub(crate) type Account = AccountClient<KeyringSecretStore>;
+
+/// A new value for each sign-in, for the other Quadrant processes that share
+/// this folder. The tokens can't tell them, since a refresh replaces those too.
+pub(crate) const LAST_LOGIN: Setting<Option<String>> = Setting::new("lastLogin", || None);
 
 /// Only success is remembered: the Secret Service can come up after an app
 /// that starts with the session, and a later call should find it.
@@ -94,7 +100,7 @@ fn init_store() -> std::result::Result<(), KeyringError> {
 }
 
 /// Keeps every entry in memory from here on, so no test reaches a real keyring.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn use_memory() {
     static MEMORY: std::sync::Once = std::sync::Once::new();
     MEMORY.call_once(|| {

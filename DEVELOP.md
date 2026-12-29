@@ -122,6 +122,24 @@ On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typi
 
 To try it from a build, put both files under a scratch folder's `krunner/dbusplugins` and `dbus-1/services`, point `Exec` at `target/debug/quadrantmc --data-dir ... krunner <command>`, and start `krunner` in a `dbus-run-session` with that folder first in `XDG_DATA_DIRS`.
 
+## Minecraft account
+
+Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead, unless it is off.
+
+Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made. A password under 8 characters gets a note and is accepted.
+
+Once connected, the card shows the player's name and whether a password protects the saved sign-in. From there:
+
+- Check renews the sign-in with Microsoft and Minecraft, even while a session is good. Where the password is asked for every time, it takes the password. It is called "Try again" while the player's name is unknown.
+- A computer that doesn't have the key yet offers Unlock, and so does one whose key is from before another computer changed the password. The dialog stays open after a wrong password or a lost connection.
+- "Add a password" and "Connect again" both go through Microsoft again. Connecting again is also the way out of a forgotten password, and says so when the new connection would lose the password it had.
+- Changing the password and turning it off take the current one, whether or not this computer is unlocked.
+- Disconnect asks first, because it is for all computers.
+
+A failure is told in a snackbar. One that needs something from the user, such as making an Xbox profile, also stays on the card until something works or another computer changes the connection. When Microsoft no longer accepts the sign-in, only connecting again and disconnecting are left. Only a renewal finds that out: a check, unlocking, or a new session. The server remembers it for the other computers, except for a connection with a password, where it can't know.
+
+What the server and the app each keep is in quadrant-core's `account::minecraft` and quadrant-host's `minecraft`. The scene `account` takes the pictures of the card, with made-up accounts.
+
 ## Launch at login
 
 Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
@@ -165,6 +183,18 @@ Versions are `YY.MM.REVISION` with the update channel as the pre-release: `27.1.
 The repository's `.github/workflows/release.yml` checks the tag against `Cargo.toml` and refuses any other form. It runs `scripts/package.sh` for Linux x64 and arm64 (deb, AppImage, rpm), Windows x64 and arm64 (NSIS) and macOS arm64 (an ad-hoc signed `.app` in a dmg, plus `.app.tar.gz` for the updater), signs every updater artifact with Tauri's signer, uploads it all to the release, and assembles `latest.json`. A `preview` release is a GitHub pre-release. A `stable` one then goes to Flathub (`packaging/flatpak`), the AUR (`packaging/aur`), WinGet (`.github/winget`) and the Microsoft Store (`packaging/msstore`), whose bundle is built separately, without the `updater` feature. Each store has its own workflow, which can be run again by hand: `gh workflow run <flatpak|aur|winget|msstore>.yml -f tag=v27.2.0-stable`. For a tag whose files lie elsewhere, as up to v27.1.0-stable, add `--ref <tag>` to run the workflow it came with. `msstore.yml` also takes an `-msstore` tag, for a build only the Store gets, without a release. Every release then starts the publishing workflow of [qdrnt-linux](https://github.com/mrquantumoff/qdrnt-linux), whose `[qdrnt]` pacman repository carries `quadrant-bin` and `quadrant-preview-bin`. Without `TAURI_SIGNING_PRIVATE_KEY` it skips signing and `latest.json`.
 
 On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
+
+### The first release with Minecraft accounts
+
+The app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So the order matters:
+
+1. Apply the API's SQL for `quadrant_minecraft_accounts` by hand.
+2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
+3. Deploy the website, whose admin pages offer the scope only from then on.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
+5. Release the app. One released before step 4 can't sign in to Quadrant ID at all.
+
+Whoever was signed in before has a token without the scope. Everything else keeps working for them, and Minecraft asks them to sign in again (`MinecraftError::SignInAgain`).
 
 Secrets:
 
