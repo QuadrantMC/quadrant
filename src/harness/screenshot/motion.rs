@@ -1,19 +1,24 @@
 use std::time::Duration;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use gpui::{Pixels, Point, point, px};
 use gpui_component::ActiveTheme as _;
+use quadrant_core::events::HostEvent;
 
 use super::{
     Camera, Stage,
     actions::CORNER,
     mods::{open_first_result, search_resource_packs},
-    samples::ALPHA_PACK,
+    samples::{self, ALPHA_PACK},
+    title_bar::parts,
 };
 use crate::{
     color_theme::ThemeId,
+    events::HostEvents,
+    notifications::Notifications,
     prefs::Prefs,
     route::Route,
+    snackbar::{self, Snack, Snackbar, SnackbarKind},
     theme::{self, Look, Motion},
 };
 
@@ -31,22 +36,7 @@ const APPLY: Point<Pixels> = point(px(947.), px(525.));
 pub async fn buttons(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     for theme in ["quadrant", "launcher"] {
-        let prefs = Prefs {
-            color_theme: ThemeId::new(theme),
-            ..base.clone()
-        };
-        stage.update(|_, cx| {
-            prefs.apply(cx);
-            let motion = Motion {
-                hover: Duration::from_secs(4),
-                ..theme::look().motion
-            };
-            let look = Look {
-                motion,
-                ..*theme::look()
-            };
-            theme::set_look(look, cx.theme().mode, cx);
-        })?;
+        slowed_down(stage, theme, &base)?;
         camera
             .take(stage, &format!("buttons/{theme}-rest.png"))
             .await?;
@@ -67,6 +57,95 @@ pub async fn buttons(stage: &Stage, camera: &Camera) -> Result<()> {
             .timeline(stage, &name("leave"), leave, &[1200, 7000])
             .await?;
     }
+    stage.update(|_, cx| base.apply(cx))
+}
+
+/// Shows `theme` with every kind of motion taking four seconds, so that a
+/// picture takes a small share of it.
+fn slowed_down(stage: &Stage, theme: &str, base: &Prefs) -> Result<()> {
+    let prefs = Prefs {
+        color_theme: ThemeId::new(theme),
+        ..base.clone()
+    };
+    let slow = Duration::from_secs(4);
+    stage.update(|_, cx| {
+        prefs.apply(cx);
+        let motion = Motion {
+            hover: slow,
+            glide: slow,
+            enter: slow,
+            leave: slow,
+            ..theme::look().motion
+        };
+        let look = Look {
+            motion,
+            ..*theme::look()
+        };
+        theme::set_look(look, cx.theme().mode, cx);
+    })
+}
+
+/// In the default theme and in one that doesn't bounce, slowed down: a
+/// snackbar coming, another taking its place, and that one leaving; the
+/// notifications panel dropping, turned back midway and closing; and the bell
+/// ringing.
+pub async fn panels(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    stage.sign_in()?;
+    let bell = parts("controls").first().context("no bell")?.center();
+    for theme in ["quadrant", "launcher"] {
+        slowed_down(stage, theme, &base)?;
+        let name = |what: &str| format!("panels/{theme}-{what}");
+        let show = |kind, text: &'static str| {
+            let snack = Snack {
+                kind,
+                message: text.into(),
+                timeout: Duration::from_secs(60),
+                remember: true,
+            };
+            move |stage: &Stage| stage.update(|_, cx| snackbar::present(cx, snack))
+        };
+        let first = show(SnackbarKind::Success, "Modpack applied");
+        camera
+            .timeline(stage, &name("snackbar-come"), first, &[400, 1200, 5000])
+            .await?;
+        let second = show(SnackbarKind::Error, "Couldn't delete the modpack");
+        camera
+            .timeline(stage, &name("snackbar-next"), second, &[400, 1000, 5000])
+            .await?;
+        let hide = |stage: &Stage| {
+            stage.update(|_, cx| snackbar::view(cx).update(cx, Snackbar::preview_gone))
+        };
+        camera
+            .timeline(stage, &name("snackbar-leave"), hide, &[600, 1500, 5000])
+            .await?;
+
+        let ring = |stage: &Stage| {
+            let event = HostEvent::NotificationsChanged(samples::notifications());
+            stage.update(|_, cx| HostEvents::global(cx).update(cx, |_, cx| cx.emit(event)))
+        };
+        camera
+            .timeline(stage, &name("bell"), ring, &[500, 1700, 9000])
+            .await?;
+        let press = |stage: &Stage| stage.press(bell, 1);
+        let beside = |stage: &Stage| stage.press(point(px(400.), px(400.)), 1);
+        camera
+            .timeline(stage, &name("panel-open"), press, &[400, 900])
+            .await?;
+        camera
+            .timeline(stage, &name("panel-turned"), beside, &[300])
+            .await?;
+        camera
+            .timeline(stage, &name("panel-again"), press, &[400, 6000])
+            .await?;
+        camera
+            .timeline(stage, &name("panel-close"), beside, &[400, 1000, 5000])
+            .await?;
+        stage.update(|_, cx| {
+            Notifications::global(cx).update(cx, |this, cx| this.preview(vec![], vec![], cx))
+        })?;
+    }
+    stage.sign_out()?;
     stage.update(|_, cx| base.apply(cx))
 }
 

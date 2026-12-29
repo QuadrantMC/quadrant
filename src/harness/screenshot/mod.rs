@@ -79,6 +79,8 @@ enum Scene {
     Motion,
     /// Frames of a button as the pointer comes, presses it and goes.
     Buttons,
+    /// Frames of the snackbar, the notifications panel and the ringing bell.
+    Panels,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -105,6 +107,7 @@ impl Scene {
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
+        Scene::Panels,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -129,6 +132,7 @@ impl Scene {
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
+            Scene::Panels => "panels",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -167,6 +171,7 @@ impl Scene {
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
+            Scene::Panels => motion::panels(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,
