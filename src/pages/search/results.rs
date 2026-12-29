@@ -1020,6 +1020,10 @@ pub mod tests {
         while frame(cx, 10 * MS) {
             let now = place(CARD, cx);
             assert!(now.size.width <= last.size.width && now.size.width >= card.size.width);
+            // As far down as it is across.
+            let across = (now.size.width - card.size.width) / (rest.size.width - card.size.width);
+            let down = (now.size.height - card.size.height) / (rest.size.height - card.size.height);
+            assert!((across - down).abs() < 0.02, "{across} across, {down} down");
             last = now;
         }
         assert_eq!(place(CARD, cx), card, "it is the card again");

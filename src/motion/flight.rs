@@ -382,7 +382,7 @@ impl<F: FnOnce() + 'static> Element for Standing<F> {
         // Drawn after all else, so once the page says where it is, and over it.
         let (_, opacity) = way.opacity();
         // A grid stretches what is in it both ways.
-        let card = div().grid().size_full().opacity(opacity).child(flying);
+        let card = div().grid().grid_cols(1).grid_rows(1).size_full().opacity(opacity).child(flying);
         let mut flying = Flying {
             card: card.into_any_element(),
             way,
