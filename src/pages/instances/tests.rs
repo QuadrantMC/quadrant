@@ -408,7 +408,8 @@ case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
 echo "arguments: $*"
 trap 'echo saved; exit 0' TERM
 echo ready
-while :; do sleep 0.05; done
+# Until the test is over, even if it failed.
+while [ -e "$0" ]; do sleep 0.05; done
 "#;
 
     fn script(app: &App) -> InstanceOptions {
