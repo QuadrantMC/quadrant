@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
     Result,
-    error::{ErrorCode, is_temporary},
+    error::{ErrorCode, is_not_found, is_temporary},
     fs::write_file_atomically,
     models::ModLoader,
 };
@@ -225,17 +225,13 @@ async fn install_wanted(
     while let Some(loader) = candidates.next() {
         match install_listed(shared, minecraft, wanted.kind, loader, check, report).await {
             // Quilt's server lists some versions it then doesn't have.
-            Err(error) if candidates.peek().is_some() && is_missing(&error) => {
+            Err(error) if candidates.peek().is_some() && is_not_found(&error) => {
                 log::warn!("{:?} {} is listed but missing", wanted.kind, loader.version);
             }
             result => return result,
         }
     }
     Err(ErrorCode::LoaderUnavailable.into())
-}
-
-fn is_missing(error: &anyhow::Error) -> bool {
-    ErrorCode::classify(error) == Some(ErrorCode::NotFound)
 }
 
 async fn install_listed(

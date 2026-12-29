@@ -2,10 +2,7 @@
 //! two kinds: since Minecraft 1.12.2 it lists [`processors`] that make the
 //! patched game, and before that it only holds the loader's jar.
 
-use std::{
-    collections::HashSet,
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 use anyhow::Context as _;
 use serde::Deserialize;

@@ -142,6 +142,22 @@ async fn install_wanted(
     Err(ErrorCode::JavaUnavailable.into())
 }
 
+/// Eclipse's Java `major`, or `None` when there is none for `platform`. It
+/// brings its own zlib, while Mojang's for Linux uses the system's. That may be
+/// zlib-ng, which compresses to other bytes than the zlib everybody else has.
+pub(super) async fn install_temurin(
+    shared: &Shared,
+    major: u32,
+    platform: &Platform,
+    report: OnTransfer<'_>,
+) -> Result<Option<Java>> {
+    let Some(build) = adoptium::find(shared, major, platform).await? else {
+        return Ok(None);
+    };
+    let java = adoptium::install(shared, &build, platform, Check::Quick, report).await?;
+    Ok(Some(java))
+}
+
 /// The major versions that can be chosen for `platform`, the newest first.
 pub async fn available_majors(shared: &Shared, platform: &Platform) -> Result<Vec<u32>> {
     let mut majors = mojang::majors(shared, platform).await?;

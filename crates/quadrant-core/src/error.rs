@@ -250,7 +250,7 @@ impl ErrorCode {
         }
     }
 
-    pub(crate) fn classify(error: &anyhow::Error) -> Option<Self> {
+    fn classify(error: &anyhow::Error) -> Option<Self> {
         // A code attached with `.context(code)` is only reachable through
         // anyhow's own downcast, not through the `chain()` of causes.
         if let Some(code) = error.downcast_ref::<Self>() {

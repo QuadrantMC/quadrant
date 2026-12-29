@@ -26,7 +26,7 @@ use crate::{
         library::{Library, MavenName},
         natives::PartialFolder,
         paths::{self, untrusted},
-        platform::Platform,
+        platform::{Os, Platform},
         shared::Shared,
         version::JavaRequirement,
     },
@@ -115,6 +115,34 @@ pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
         work.report,
     )
     .await?;
+    match process(work, &processors, &java).await? {
+        Processed::Right(made) => return Ok(made),
+        // Made by the system's zlib-ng, most likely.
+        Processed::Wrong(what) if platform.os == Os::Linux => log::warn!("{what}"),
+        Processed::Wrong(what) => return Err(wrong(what)),
+    }
+    let temurin = java::install_temurin(shared, java.major, platform, work.report).await?;
+    let Some(temurin) = temurin else {
+        return Err(ErrorCode::JavaUnavailable.into());
+    };
+    match process(work, &processors, &temurin).await? {
+        Processed::Right(made) => Ok(made),
+        Processed::Wrong(what) => Err(wrong(what)),
+    }
+}
+
+fn wrong(what: String) -> anyhow::Error {
+    anyhow!(what).context(ErrorCode::LoaderInstallFailed)
+}
+
+enum Processed {
+    /// The files in the libraries that came out.
+    Right(Vec<String>),
+    /// Something came out with another hash than the profile has for it.
+    Wrong(String),
+}
+
+async fn process(work: &Work<'_>, processors: &[&Processor], java: &Java) -> Result<Processed> {
     let mut bench = Bench::new(work)?;
     let tell = |done: usize| {
         (work.report)(Transfer {
@@ -132,17 +160,17 @@ pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
                 .extend(outputs.into_iter().map(|output| output.path));
             continue;
         }
-        bench.run(processor, &java).await?;
+        bench.run(processor, java).await?;
         for output in outputs {
             let found = files::hash::<Sha1>(&bench.libraries().join(&output.path));
             if found.ok().as_deref() != Some(&output.sha1) {
-                let error = anyhow!("{} made a wrong {}", processor.jar, output.path);
-                return Err(error.context(ErrorCode::LoaderInstallFailed));
+                let what = format!("{} made a wrong {}", processor.jar, output.path);
+                return Ok(Processed::Wrong(what));
             }
         }
     }
     tell(processors.len());
-    bench.finish()
+    Ok(Processed::Right(bench.finish()?))
 }
 
 /// A file that a processor makes.
