@@ -53,13 +53,13 @@ struct Way {
     /// Whether the card takes the pointer: once it is the page that goes.
     homing: Cell<bool>,
     /// Its place in the list and how much of the list shows there, as last
-    /// drawn. `None` when it isn't on screen.
+    /// drawn.
     home: Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>,
     /// Whether the last frame didn't find it. Nobody sees it take over then, and
     /// the page fades away instead.
     lost: Cell<bool>,
-    /// Whether a frame drew the two since they left.
-    moved: Cell<bool>,
+    /// Whether this frame found the card on screen.
+    seen: Cell<bool>,
     /// Where the page is at rest.
     area: Cell<Bounds<Pixels>>,
 }
@@ -132,7 +132,7 @@ impl Flight {
             homing: Cell::new(false),
             home: Cell::default(),
             lost: Cell::new(false),
-            moved: Cell::new(false),
+            seen: Cell::new(true),
             area: Cell::default(),
         });
         OUT.with_borrow_mut(|out| {
@@ -151,9 +151,7 @@ impl Flight {
     pub fn moves(&self, share: f32, homing: bool) {
         self.way.share.set(share.clamp(0., 1.));
         self.way.homing.set(homing);
-        if let Some(moved) = self.way.moved.replace(true).then(|| self.way.home.take()) {
-            self.way.lost.set(moved.is_none());
-        }
+        self.way.lost.set(!self.way.seen.replace(false));
     }
 
     /// `page`, which fills the box it is put in, as far as it is out.
@@ -380,6 +378,7 @@ impl<F: FnOnce() + 'static> Element for Standing<F> {
             return false;
         }
         way.home.set(Some((home, shows)));
+        way.seen.set(true);
         // Drawn after all else, so once the page says where it is, and over it.
         let (_, opacity) = way.opacity();
         // A grid stretches what is in it both ways.
@@ -423,7 +422,7 @@ mod tests {
             homing: Cell::new(false),
             home: Cell::new(Some((home, home))),
             lost: Cell::new(false),
-            moved: Cell::new(true),
+            seen: Cell::new(true),
             area: Cell::new(area),
         };
         assert_eq!((way.window(), way.opacity()), (home, (0., 1.)));

@@ -354,9 +354,7 @@ impl Placed {
             element = element.opacity(own * self.opacity);
         }
         if !self.reachable {
-            element = element
-                .capture_key_down(|_, _, cx| cx.stop_propagation())
-                .capture_key_up(|_, _, cx| cx.stop_propagation());
+            element = without_keys(element);
         }
         Moved {
             child: element.into_any_element(),
@@ -364,6 +362,13 @@ impl Placed {
             reachable: self.reachable,
         }
     }
+}
+
+/// `element`, where what has the focus in it gets no keys.
+pub fn without_keys<E: InteractiveElement>(element: E) -> E {
+    element
+        .capture_key_down(|_, _, cx| cx.stop_propagation())
+        .capture_key_up(|_, _, cx| cx.stop_propagation())
 }
 
 /// An element drawn away from where it is laid out.

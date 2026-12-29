@@ -979,7 +979,6 @@ pub mod tests {
         double_click(CARD, cx);
         let opened = open_page(cx).expect("the install page opens");
         assert_eq!(place(CARD, cx), card, "it starts as the card");
-        assert_eq!(place(PAGE, cx).origin, card.origin);
         assert!(frame(cx, 80 * MS));
         let growing = place(CARD, cx);
         assert!(
@@ -999,6 +998,14 @@ pub mod tests {
         double_click(CARD, cx);
         assert_eq!(open_page(cx).as_ref(), Some(&opened), "the same page");
         assert_eq!(place(CARD, cx), shrinking, "it turns without a jump");
+        // All the way out, without a jump where the page takes over.
+        let mut last = shrinking.left();
+        while frame(cx, 10 * MS) {
+            let now = cx.debug_bounds(PAGE).unwrap_or_else(|| place(CARD, cx));
+            let now = now.left();
+            assert!((last - now).abs() < px(60.), "{last} to {now}");
+            last = now;
+        }
         test_app::at_rest(cx);
         let rest = place(PAGE, cx);
         assert!(!frame(cx, 50 * MS), "nothing asks for frames");

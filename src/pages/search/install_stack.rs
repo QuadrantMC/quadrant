@@ -81,6 +81,12 @@ impl InstallStack {
         true
     }
 
+    /// Whether the first page still grows out of its card, which the results
+    /// draw.
+    pub fn grows(&self, cx: &App) -> bool {
+        self.open_one(cx) == Some(0) && self.pages[0].0.read(cx).growing()
+    }
+
     /// Whether the results show: no page is open but what still closes.
     pub fn uncovers(&self, cx: &App) -> bool {
         self.open_one(cx).is_none()
