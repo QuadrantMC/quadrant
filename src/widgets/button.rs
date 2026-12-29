@@ -412,7 +412,7 @@ pub enum Round {
 pub fn round_button(
     id: impl Into<ElementId>,
     tone: Tone,
-    icon: MdIcon,
+    icon: impl Into<Icon>,
     size: Round,
     cx: &App,
 ) -> Button {

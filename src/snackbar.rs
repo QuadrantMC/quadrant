@@ -1,17 +1,19 @@
 //! The app's snackbar: one message at a time, bottom left, replaced by the
-//! next and hidden after a timeout or by its clear button.
+//! next and hidden after a timeout or by its clear button. It leaves as it
+//! came, while the next one comes in over it.
 
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, App, AppContext as _, Context, ElementId, Entity, FontWeight,
-    Global, IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
+    motion::{Leaving, PAGE, Ramp},
     theme::{self, Palette, Tone},
     widgets::{self, Round},
 };
@@ -23,9 +25,6 @@ pub use history::HistoryEntry;
 
 /// How long a snackbar stays up, unless its [`Snack`] says otherwise.
 pub const TIMEOUT: Duration = Duration::from_millis(5000);
-/// The entrance: opacity 0 to 1 while rising 24px into place.
-pub const ENTER: Duration = Duration::from_millis(300);
-const ENTER_RISE: f32 = 24.;
 
 /// What a snackbar reports, which picks its colour and icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -136,8 +135,8 @@ pub struct Snack {
     pub remember: bool,
 }
 
-#[derive(Clone, PartialEq, Debug)]
 struct Shown {
+    generation: u64,
     kind: SnackbarKind,
     message: Message,
 }
@@ -146,6 +145,9 @@ struct Shown {
 /// of a replaced snackbar cannot hide the one that replaced it.
 pub struct Snackbar {
     shown: Option<Shown>,
+    /// How far `shown` has come in.
+    up: Ramp,
+    leaving: Leaving<Shown>,
     generation: u64,
     history: History,
 }
@@ -154,6 +156,8 @@ impl Snackbar {
     fn new() -> Self {
         Self {
             shown: None,
+            up: Ramp::default(),
+            leaving: Leaving::default(),
             generation: 0,
             history: History::default(),
         }
@@ -181,9 +185,14 @@ impl Snackbar {
     }
 
     /// Replaces whatever is up and returns the new snackbar's generation.
-    fn replace(&mut self, kind: SnackbarKind, message: Message) -> u64 {
+    fn replace(&mut self, kind: SnackbarKind, message: Message, cx: &App) -> u64 {
+        self.hide(cx);
         self.generation += 1;
-        self.shown = Some(Shown { kind, message });
+        self.shown = Some(Shown {
+            generation: self.generation,
+            kind,
+            message,
+        });
         self.generation
     }
 
@@ -196,6 +205,7 @@ impl Snackbar {
                 Some(Shown {
                     kind: shown_kind,
                     message: shown @ Message::Export { .. },
+                    ..
                 }),
                 Message::Export { .. },
             ) if *shown_kind == kind => {
@@ -206,14 +216,57 @@ impl Snackbar {
         }
     }
 
-    /// Hides the snackbar; returns whether one was up.
-    fn hide(&mut self) -> bool {
-        self.shown.take().is_some()
+    /// Sends the snackbar that is up away.
+    fn hide(&mut self, cx: &App) {
+        if let Some(shown) = self.shown.take() {
+            let up = std::mem::take(&mut self.up);
+            self.leaving.leave(shown, up, PAGE, cx);
+        }
     }
 
     /// Hides the snackbar if it is still the one from `generation`.
-    fn expire(&mut self, generation: u64) -> bool {
-        generation == self.generation && self.hide()
+    fn expire(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation == self.generation {
+            self.hide(cx);
+            cx.notify();
+        }
+    }
+
+    /// Hides whatever is up, for screenshots.
+    #[cfg(feature = "screenshot")]
+    pub fn preview_gone(&mut self, cx: &mut Context<Self>) {
+        self.hide(cx);
+        cx.notify();
+    }
+}
+
+impl Shown {
+    fn draw(&self, window: &Window, cx: &Context<Snackbar>) -> gpui::Div {
+        let rem = window.rem_size();
+        // `bottom-8 left-8 max-w-[min(36rem,calc(100vw-4rem))]`
+        let max_width = (rems(36.) * rem).min(window.viewport_size().width - rems(4.) * rem);
+        let generation = self.generation;
+        let clear = widgets::round_button(
+            ("snackbar-clear", generation),
+            Tone::Scrim,
+            MdIcon::Clear,
+            Round::Window,
+            cx,
+        )
+        .debug_selector(move || format!("snackbar-clear-{generation}"))
+        .on_click(cx.listener(move |this, _, _, cx| this.expire(generation, cx)));
+        surface(self.kind)
+            .absolute()
+            .bottom_8()
+            .left_8()
+            .max_w(max_width)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(content(self.kind, &self.message))
+                    // A click on it isn't one on the page under it as well.
+                    .child(div().flex_shrink_0().occlude().child(clear)),
+            )
     }
 }
 
@@ -269,114 +322,180 @@ pub fn present(cx: &mut App, snack: Snack) {
             snackbar.history.record(kind, message.clone());
         }
         cx.notify();
-        (!snackbar.update_export(kind, &message)).then(|| snackbar.replace(kind, message))
+        (!snackbar.update_export(kind, &message)).then(|| snackbar.replace(kind, message, cx))
     });
     let Some(generation) = generation else {
         return;
     };
     cx.spawn(async move |cx| {
         cx.background_executor().timer(timeout).await;
-        snackbar.update(cx, |snackbar, cx| {
-            if snackbar.expire(generation) {
-                cx.notify();
-            }
-        });
+        snackbar.update(cx, |snackbar, cx| snackbar.expire(generation, cx));
     })
     .detach();
 }
 
 impl Render for Snackbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(Shown { kind, message }) = self.shown.clone() else {
-            return div().absolute().into_any_element();
-        };
-        let rem = window.rem_size();
-        // `bottom-8 left-8 max-w-[min(36rem,calc(100vw-4rem))]`
-        let bottom = rems(2.) * rem;
-        let max_width = (rems(36.) * rem).min(window.viewport_size().width - rems(4.) * rem);
-        surface(kind)
-            .absolute()
-            .left_8()
-            .max_w(max_width)
-            .child(
-                h_flex().gap_3().child(content(kind, &message)).child(
-                    widgets::round_button(
-                        "snackbar-clear",
-                        Tone::Scrim,
-                        MdIcon::Clear,
-                        Round::Window,
-                        cx,
-                    )
-                    .flex_shrink_0()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.hide() {
-                            cx.notify();
-                        }
-                    })),
-                ),
-            )
-            .with_animation(
-                ElementId::NamedInteger("snackbar".into(), self.generation),
-                Animation::new(ENTER).with_easing(gpui::ease_out_quint()),
-                move |this, delta| {
-                    this.opacity(delta)
-                        .bottom(bottom - px(ENTER_RISE * (1. - delta)))
-                },
-            )
-            .into_any_element()
+        let leaving = self.leaving.frame(window, cx);
+        let leaving = leaving.map(|(gone, placed)| placed.apply(gone.draw(window, cx)));
+        let shown = self.shown.as_ref().map(|shown| {
+            let placed = PAGE.at(self.up.toward(true, PAGE, window, cx));
+            placed.apply(shown.draw(window, cx))
+        });
+        div().absolute().inset_0().children(leaving).children(shown)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::{
+        Modifiers, Pixels, Point, StatefulInteractiveElement as _, TestAppContext,
+        VisualTestContext, px,
+    };
+
     use super::*;
+    use crate::test_app::{at_rest, frame};
 
-    #[test]
-    fn a_new_snackbar_replaces_the_current_one() {
-        let mut snackbar = Snackbar::new();
-        snackbar.replace(SnackbarKind::Error, Message::from("first"));
-        snackbar.replace(SnackbarKind::Success, Message::from("second"));
-        assert_eq!(
-            snackbar.shown,
-            Some(Shown {
-                kind: SnackbarKind::Success,
-                message: Message::from("second"),
-            })
-        );
+    const MS: Duration = Duration::from_millis(1);
+
+    /// The snackbar over a page that counts the clicks it gets.
+    struct Page {
+        snackbar: Entity<Snackbar>,
+        clicks: usize,
     }
 
-    #[test]
-    fn a_replaced_snackbars_timer_leaves_its_successor_up() {
-        let mut snackbar = Snackbar::new();
-        let first = snackbar.replace(SnackbarKind::Success, Message::from("first"));
-        let second = snackbar.replace(SnackbarKind::Success, Message::from("second"));
-        assert!(!snackbar.expire(first));
-        assert!(snackbar.shown.is_some());
-        assert!(snackbar.expire(second));
-        assert_eq!(snackbar.shown, None);
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let page = div()
+                .id("page")
+                .size_full()
+                .on_click(cx.listener(|this, _, _, _| this.clicks += 1));
+            div().size_full().child(page).child(self.snackbar.clone())
+        }
     }
 
-    #[test]
-    fn export_progress_updates_the_snackbar_without_a_new_generation() {
+    fn page(cx: &mut TestAppContext) -> (Entity<Page>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install(cx);
+        });
+        let (page, cx) = cx.add_window_view(|_, cx| Page {
+            snackbar: view(cx),
+            clicks: 0,
+        });
+        cx.run_until_parked();
+        (page, cx)
+    }
+
+    fn put_up(message: &'static str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| show(cx, SnackbarKind::Success, message));
+        cx.run_until_parked();
+    }
+
+    /// Where the clear button of the snackbar put up as the `nth` is.
+    fn clear(nth: usize, cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
+        let name = format!("snackbar-clear-{nth}");
+        cx.debug_bounds(Box::leak(name.into_boxed_str()))
+            .map(|bounds| bounds.center())
+    }
+
+    #[gpui::test]
+    fn a_snackbar_leaves_as_it_came_and_the_next_one_comes_meanwhile(cx: &mut TestAppContext) {
+        let (page, cx) = page(cx);
+        assert!(!frame(cx, MS), "nothing asks for frames");
+        put_up("first", cx);
+        let start = clear(1, cx).unwrap();
+        assert!(frame(cx, 50 * MS));
+        let midway = clear(1, cx).unwrap();
+        assert!(midway.y < start.y);
+        at_rest(cx);
+        let rest = clear(1, cx).unwrap();
+        assert_eq!(start.y - rest.y, px(24.));
+        assert!(midway.y > rest.y);
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+
+        put_up("second", cx);
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("second".into()));
+        assert_eq!(clear(1, cx), Some(rest));
+        assert_eq!(clear(2, cx).unwrap().y, start.y);
+        assert!(frame(cx, 50 * MS));
+        let (old, new) = (clear(1, cx).unwrap(), clear(2, cx).unwrap());
+        assert!(old.y > rest.y && old.y < start.y);
+        assert!(new.y > rest.y && new.y < start.y);
+        at_rest(cx);
+        assert_eq!((clear(1, cx), clear(2, cx).unwrap().y), (None, rest.y));
+
+        // Cleared, it lets through at once what is clicked where it was.
+        let button = clear(2, cx).unwrap();
+        cx.simulate_click(button, Modifiers::default());
+        assert_eq!(cx.update(|_, cx| text(cx)), None);
+        assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);
+        assert_eq!(clear(2, cx), Some(button));
+        cx.simulate_click(button, Modifiers::default());
+        assert_eq!(page.read_with(cx, |page, _| page.clicks), 1);
+        assert!(frame(cx, 50 * MS));
+        assert!(clear(2, cx).unwrap().y > button.y);
+        at_rest(cx);
+        assert_eq!(clear(2, cx), None);
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+    }
+
+    #[gpui::test]
+    fn a_snackbar_goes_when_its_own_time_is_over(cx: &mut TestAppContext) {
+        let (_, cx) = page(cx);
+        put_up("first", cx);
+        cx.executor().advance_clock(TIMEOUT - 100 * MS);
+        put_up("second", cx);
+        cx.executor().advance_clock(TIMEOUT - 100 * MS);
+        cx.run_until_parked();
+        // The first one's timer left it up.
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("second".into()));
+        cx.executor().advance_clock(100 * MS);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| text(cx)), None);
+        at_rest(cx);
+        assert_eq!(clear(2, cx), None);
+
+        // A timer after a dismissal changes nothing.
+        put_up("third", cx);
+        at_rest(cx);
+        let button = clear(3, cx).unwrap();
+        cx.simulate_click(button, Modifiers::default());
+        at_rest(cx);
+        cx.executor().advance_clock(TIMEOUT);
+        assert!(!frame(cx, MS));
+        assert_eq!(cx.update(|_, cx| text(cx)), None);
+    }
+
+    #[gpui::test]
+    fn a_snackbar_is_there_and_gone_at_once_under_reduce_motion(cx: &mut TestAppContext) {
+        let (_, cx) = page(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        put_up("first", cx);
+        let rest = clear(1, cx).unwrap();
+        assert!(!frame(cx, MS), "nothing asks for frames");
+        put_up("second", cx);
+        assert_eq!((clear(1, cx), clear(2, cx).unwrap().y), (None, rest.y));
+        cx.simulate_click(rest, Modifiers::default());
+        assert_eq!(clear(2, cx), None);
+    }
+
+    #[gpui::test]
+    fn export_progress_updates_the_snackbar_without_a_new_generation(cx: &mut TestAppContext) {
         let mut snackbar = Snackbar::new();
         let export = |percent| Message::Export { percent };
-        let generation = snackbar.replace(SnackbarKind::Neutral, export(10));
+        let replace = |snackbar: &mut Snackbar, kind, message| {
+            cx.update(|cx| snackbar.replace(kind, message, cx))
+        };
+        let generation = replace(&mut snackbar, SnackbarKind::Neutral, export(10));
         assert!(snackbar.update_export(SnackbarKind::Neutral, &export(40)));
         assert_eq!(snackbar.generation, generation);
         assert_eq!(snackbar.shown.as_ref().unwrap().message, export(40));
         // Finishing is a snackbar of its own, and so is any other message.
         assert!(!snackbar.update_export(SnackbarKind::Success, &export(100)));
         assert!(!snackbar.update_export(SnackbarKind::Neutral, &Message::from("text")));
-        snackbar.replace(SnackbarKind::Error, Message::from("text"));
+        replace(&mut snackbar, SnackbarKind::Error, Message::from("text"));
         assert!(!snackbar.update_export(SnackbarKind::Neutral, &export(50)));
-    }
-
-    #[test]
-    fn a_timer_after_dismissal_changes_nothing() {
-        let mut snackbar = Snackbar::new();
-        let generation = snackbar.replace(SnackbarKind::Neutral, Message::from("event"));
-        assert!(snackbar.hide());
-        assert!(!snackbar.expire(generation));
     }
 
     #[test]

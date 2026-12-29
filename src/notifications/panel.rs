@@ -2,25 +2,27 @@
 //! has shown, the account's notifications and the blog's news.
 //!
 //! The bell turns red while an account notification shown in the panel is
-//! unread, else blue while a news post is new.
+//! unread, else blue while a news post is new. It rings once when an account
+//! notification comes while the window shows.
+
+use std::f32::consts::PI;
 
 use gpui::{
-    Animation, AnimationExt as _, App, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
-    prelude::FluentBuilder as _, rems,
+    App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, deferred, div, prelude::FluentBuilder as _, radians, rems,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
     account::notice::{Body, Notice},
     rss::Article,
 };
 
-use super::{Notifications, Op};
+use super::{Arrived, Notifications, Op};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
-    motion,
+    motion::{FADE, PANEL, Placed, Play, RING, Ramp},
     ops::{InFlight, op_button},
     snackbar::{self, HistoryEntry, Snackbar, SnackbarKind},
     theme::{self, Tone},
@@ -58,39 +60,21 @@ impl Bell {
     }
 }
 
-/// Whether the panel shows. Each opening counts up, so its entrance and
-/// exit play afresh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Panel {
-    Closed,
-    Open(usize),
-    /// Playing its exit; gone after [`motion::ENTER`].
-    Closing(usize),
-}
-
-impl Panel {
-    fn toggled(self) -> Self {
-        match self {
-            Self::Open(id) => Self::Closing(id),
-            Self::Closed => Self::Open(1),
-            Self::Closing(id) => Self::Open(id + 1),
-        }
-    }
-
-    /// The panel once the exit of opening `id` has played.
-    fn settled(self, id: usize) -> Self {
-        if self == Self::Closing(id) {
-            Self::Closed
-        } else {
-            self
-        }
-    }
+/// How far the bell is turned, in radians, `share` of the way through ringing:
+/// to one side, to the other and back a little, less each time.
+fn swing(share: f32) -> f32 {
+    let left = 1. - share;
+    0.35 * left * (3. * PI * left).sin()
 }
 
 pub struct NotificationsPanel {
     notifications: Entity<Notifications>,
     snackbar: Entity<Snackbar>,
-    panel: Panel,
+    open: bool,
+    /// How far the panel has come in, which it still has when it closes.
+    shown: Ramp,
+    /// How far through its ringing the bell is.
+    rung: Ramp,
     /// Why the last change to a notification failed.
     error: Option<SharedString>,
 }
@@ -99,9 +83,11 @@ impl NotificationsPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let notifications = Notifications::global(cx);
         cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&notifications, |this, _, _: &Arrived, cx| this.ring(cx))
+            .detach();
         let snackbar = snackbar::view(cx);
         cx.observe(&snackbar, |this, _, cx| {
-            if this.panel != Panel::Closed {
+            if this.open {
                 cx.notify();
             }
         })
@@ -110,7 +96,9 @@ impl NotificationsPanel {
         Self {
             notifications,
             snackbar,
-            panel: Panel::Closed,
+            open: false,
+            shown: Ramp::default(),
+            rung: Ramp::resting(true),
             error: None,
         }
     }
@@ -137,22 +125,22 @@ impl NotificationsPanel {
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.panel = self.panel.toggled();
-        if let Panel::Closing(id) = self.panel {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(motion::ENTER).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.panel = this.panel.settled(id);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        self.open = !self.open;
         cx.notify();
     }
 
+    /// Rings the bell, unless nobody sees it or it rings already.
+    fn ring(&mut self, cx: &mut Context<Self>) {
+        let id = cx.entity_id();
+        let seen = cx.with_window(id, |window, _| window.visibility().is_visible());
+        if seen == Some(true) && !self.rung.moving() {
+            self.rung = Ramp::default();
+            cx.notify();
+        }
+    }
+
     pub fn is_open(&self) -> bool {
-        matches!(self.panel, Panel::Open(_))
+        self.open
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -349,8 +337,7 @@ impl NotificationsPanel {
 
     fn render_panel(
         &self,
-        id: usize,
-        entering: bool,
+        placed: Placed,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -365,6 +352,7 @@ impl NotificationsPanel {
         let panel = div()
             .id("notifications-panel")
             .absolute()
+            .top(top)
             .right_0()
             .w(width)
             .h(height)
@@ -381,24 +369,32 @@ impl NotificationsPanel {
                     .child(self.render_history(cx))
                     .child(self.render_account(cx))
                     .child(self.render_news(cx)),
-            )
-            .with_animation(
-                (
-                    if entering {
-                        "notifications-enter"
-                    } else {
-                        "notifications-exit"
-                    },
-                    id,
-                ),
-                Animation::new(motion::ENTER),
-                move |this, progress| {
-                    let (offset, opacity) =
-                        motion::popover(motion::ENTER.mul_f32(progress), entering);
-                    this.top(top + offset).opacity(opacity)
-                },
             );
-        deferred(panel).with_priority(2)
+        deferred(placed.apply(panel)).with_priority(2)
+    }
+
+    /// Dims the window, and a press on it closes the panel.
+    fn render_backdrop(
+        &self,
+        placed: Placed,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let backdrop = div()
+            .id("notifications-backdrop")
+            .w(viewport.width)
+            .h(viewport.height)
+            .bg(theme::palette().backdrop)
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            );
+        let backdrop = anchored()
+            .position(gpui::Point::default())
+            .child(placed.apply(backdrop));
+        deferred(backdrop).with_priority(1)
     }
 }
 
@@ -433,10 +429,12 @@ impl Render for NotificationsPanel {
             .listed(cx)
             .filter(|notice| !notice.read)
             .count();
+        let tone = Bell::of(unread, &notifications.news).tone();
+        let turned = swing(self.rung.toward(true, RING, window, cx));
         let bell = widgets::round_button(
             "notifications",
-            Bell::of(unread, &notifications.news).tone(),
-            MdIcon::Notifications,
+            tone,
+            Icon::new(MdIcon::Notifications).rotate(radians(turned)),
             Round::Window,
             cx,
         )
@@ -448,35 +446,14 @@ impl Render for NotificationsPanel {
         })
         .debug_selector(|| "bell".into())
         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
-        let viewport = window.viewport_size();
+        let share = self.shown.toward(self.open, PANEL, window, cx);
+        let placed = |play: Play| play.at(share).reachable(self.open);
         div()
             .relative()
             .child(bell)
-            // The backdrop: dims the window, and a press on it closes the
-            // panel.
-            .when(self.is_open(), |this| {
-                this.child(
-                    deferred(
-                        anchored().position(gpui::Point::default()).child(
-                            div()
-                                .id("notifications-backdrop")
-                                .w(viewport.width)
-                                .h(viewport.height)
-                                .bg(theme::palette().backdrop)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| this.close(cx)),
-                                ),
-                        ),
-                    )
-                    .with_priority(1),
-                )
-            })
-            .map(|this| match self.panel {
-                Panel::Closed => this,
-                Panel::Open(id) => this.child(self.render_panel(id, true, window, cx)),
-                Panel::Closing(id) => this.child(self.render_panel(id, false, window, cx)),
+            .when(self.open || self.shown.moving(), |this| {
+                this.child(self.render_backdrop(placed(FADE), window, cx))
+                    .child(self.render_panel(placed(PANEL), window, cx))
             })
     }
 }
@@ -494,18 +471,97 @@ fn text(body: &Body) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use quadrant_core::{account::id::AccountInfo, models::Notification};
+    use std::{path::Path, time::Duration};
+
+    use gpui::{
+        AppContext as _, Modifiers, TestAppContext, VisualTestContext, WindowVisibility, point, px,
+    };
+    use quadrant_core::{account::id::AccountInfo, events::HostEvent, models::Notification};
 
     use super::*;
-    use crate::{notifications::newest_first, session::Session};
+    use crate::{
+        events::HostEvents,
+        session::Session,
+        test_app::{at_rest, frame},
+    };
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// The bell and its panel at the top right of a page that counts the
+    /// clicks it gets.
+    struct Page {
+        panel: Entity<NotificationsPanel>,
+        clicks: usize,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let page = div()
+                .id("page")
+                .size_full()
+                .on_click(cx.listener(|this, _, _, _| this.clicks += 1));
+            div()
+                .size_full()
+                .child(page)
+                .child(div().absolute().top_0().right_0().child(self.panel.clone()))
+        }
+    }
+
+    /// The page with someone signed in.
+    fn page(dir: &Path, cx: &mut TestAppContext) -> (Entity<Page>, VisualTestContext) {
+        let (page, mut cx) = crate::test_app::open(dir, cx, |_, cx| Page {
+            panel: cx.new(NotificationsPanel::new),
+            clicks: 0,
+        });
+        let account = AccountInfo {
+            id: "u1".into(),
+            name: "Alex".into(),
+            email: String::new(),
+            quadrant_sync_limit: 0,
+            quadrant_share_limit: 0,
+            login: "alex".into(),
+            notifications: Vec::new(),
+            can_upload_mods: false,
+        };
+        cx.update(|_, cx| {
+            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))
+        });
+        cx.run_until_parked();
+        (page, cx)
+    }
+
+    /// The host says that these are the account's notifications: the id, the
+    /// kind and the message of each, when it came and whether it is read.
+    fn receive(notifications: &[(&str, &str, &str, i64, bool)], cx: &mut VisualTestContext) {
+        let notification =
+            |&(id, kind, message, at, read): &(&str, &str, &str, i64, bool)| Notification {
+                notification_id: id.into(),
+                user_id: "u1".into(),
+                notification_type: Some(kind.into()),
+                resource_id: Some("pack-1".into()),
+                message: message.into(),
+                created_at: String::new(),
+                created_at_unix: at,
+                read,
+            };
+        let event =
+            HostEvent::NotificationsChanged(notifications.iter().map(notification).collect());
+        cx.update(|_, cx| HostEvents::global(cx).update(cx, |_, cx| cx.emit(event)));
+        cx.run_until_parked();
+    }
+
+    fn click(at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
 
     #[gpui::test]
-    fn a_failed_answer_is_told_whether_the_panel_is_open_or_not(cx: &mut gpui::TestAppContext) {
+    fn a_failed_answer_is_told_whether_the_panel_is_open_or_not(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (panel, mut cx) =
             crate::test_app::open(dir.path(), cx, |_, cx| NotificationsPanel::new(cx));
         // Nobody is signed in, so every answer fails.
-        let answer = |cx: &mut gpui::VisualTestContext| {
+        let answer = |cx: &mut VisualTestContext| {
             let op = Op::Answer {
                 modpack_id: "pack".into(),
                 notification_id: "invite".into(),
@@ -528,48 +584,22 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_newest_notification_is_listed_first_with_what_it_offers(cx: &mut gpui::TestAppContext) {
+    fn the_newest_notification_is_listed_first_with_what_it_offers(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (panel, mut cx) =
-            crate::test_app::open(dir.path(), cx, |_, cx| NotificationsPanel::new(cx));
-        let notifications = panel.read_with(&cx, |panel, _| panel.notifications.clone());
-        let account = AccountInfo {
-            id: "u1".into(),
-            name: "Alex".into(),
-            email: String::new(),
-            quadrant_sync_limit: 0,
-            quadrant_share_limit: 0,
-            login: "alex".into(),
-            notifications: Vec::new(),
-            can_upload_mods: false,
-        };
-        cx.update(|_, cx| {
-            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))
-        });
-        let notification = |id: &str, kind: &str, message: &str, at, read| Notification {
-            notification_id: id.into(),
-            user_id: "u1".into(),
-            notification_type: Some(kind.into()),
-            resource_id: Some("pack-1".into()),
-            message: message.into(),
-            created_at: String::new(),
-            created_at_unix: at,
-            read,
-        };
+        let (_, mut cx) = page(dir.path(), cx);
         let invited = "You have been invited to collaborate on a modpack by sam";
-        notifications.update(&mut cx, |this, cx| {
-            this.notices = newest_first(vec![
-                notification("read", "generic", "Older note", 1, true),
-                notification("plain", "generic", "Newer note", 5, false),
-                notification("invite", "invite_to_sync", invited, 3, false),
-            ]);
-            cx.notify();
-        });
-        panel.update(&mut cx, |panel, cx| panel.toggle(cx));
-        cx.run_until_parked();
-        cx.executor().advance_clock(motion::ENTER);
-        cx.run_until_parked();
-        let top = |selector, cx: &mut gpui::VisualTestContext| {
+        receive(
+            &[
+                ("read", "generic", "Older note", 1, true),
+                ("plain", "generic", "Newer note", 5, false),
+                ("invite", "invite_to_sync", invited, 3, false),
+            ],
+            &mut cx,
+        );
+        let bell = cx.debug_bounds("bell").unwrap().center();
+        click(bell, &mut cx);
+        at_rest(&mut cx);
+        let top = |selector, cx: &mut VisualTestContext| {
             cx.debug_bounds(selector).map(|bounds| bounds.top())
         };
         let read = top("read-plain", &mut cx).expect("a read button");
@@ -578,6 +608,122 @@ mod tests {
         assert!(read < accept);
         assert_eq!(top("read-read", &mut cx), None);
         assert_eq!(top("read-invite", &mut cx), None);
+    }
+
+    #[gpui::test]
+    fn the_panel_turns_back_midway_and_lets_clicks_through_as_it_closes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = page(dir.path(), cx);
+        receive(&[("plain", "generic", "A note", 1, false)], &mut cx);
+        at_rest(&mut cx);
+        let bell = cx.debug_bounds("bell").unwrap().center();
+        let read = |cx: &mut VisualTestContext| cx.debug_bounds("read-plain").map(|it| it.center());
+        let clicks = |cx: &mut VisualTestContext| {
+            page.update(cx, |page, _| std::mem::take(&mut page.clicks))
+        };
+        let open = |cx: &VisualTestContext| page.read_with(cx, |page, cx| page.panel.read(cx).open);
+
+        click(bell, &mut cx);
+        let start = read(&mut cx).unwrap();
+        assert!(frame(&mut cx, 40 * MS));
+        let midway = read(&mut cx).unwrap();
+        at_rest(&mut cx);
+        let rest = read(&mut cx).unwrap();
+        assert_eq!(rest.y - start.y, px(16.));
+        assert!(midway.y > start.y && midway.y < rest.y);
+        assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
+
+        // A press beside it closes it, and the page doesn't hear of that one.
+        let beside = point(px(40.), px(400.));
+        clicks(&mut cx);
+        click(beside, &mut cx);
+        assert_eq!((open(&cx), clicks(&mut cx)), (false, 0));
+        assert_eq!(read(&mut cx), Some(rest));
+        assert!(frame(&mut cx, 40 * MS));
+        let closing = read(&mut cx).unwrap();
+        assert!(closing.y > start.y && closing.y < rest.y);
+        click(beside, &mut cx);
+        click(closing, &mut cx);
+        assert_eq!(clicks(&mut cx), 2);
+        assert!(!cx.update(|_, cx| InFlight::<Op>::global(cx).read(cx).any(|_| true)));
+
+        // Opened again it goes on from where it is.
+        let closing = read(&mut cx).unwrap();
+        click(bell, &mut cx);
+        assert_eq!(read(&mut cx), Some(closing));
+        at_rest(&mut cx);
+        assert_eq!((open(&cx), read(&mut cx)), (true, Some(rest)));
+
+        click(beside, &mut cx);
+        at_rest(&mut cx);
+        assert_eq!(read(&mut cx), None);
+        assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        click(bell, &mut cx);
+        assert_eq!(read(&mut cx), Some(rest));
+        click(beside, &mut cx);
+        assert_eq!(read(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn the_bell_rings_once_for_a_new_notification(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = page(dir.path(), cx);
+        at_rest(&mut cx);
+        let rings = |cx: &VisualTestContext| {
+            page.read_with(cx, |page, cx| page.panel.read(cx).rung.moving())
+        };
+        let first = ("first", "generic", "A note", 1, false);
+        let second = ("second", "generic", "Another", 2, false);
+        receive(&[first], &mut cx);
+        assert!(rings(&cx));
+        assert!(frame(&mut cx, 100 * MS));
+        assert!(rings(&cx));
+        at_rest(&mut cx);
+        assert!(!rings(&cx));
+        assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
+
+        // Neither the same again, nor one that was read elsewhere, nor what
+        // comes while the window is in the tray.
+        receive(&[first], &mut cx);
+        assert!(!rings(&cx));
+        receive(&[first, ("read", "generic", "Read", 2, true)], &mut cx);
+        assert!(!rings(&cx));
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        receive(&[first, second], &mut cx);
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        at_rest(&mut cx);
+        assert!(!rings(&cx));
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        receive(
+            &[first, second, ("third", "generic", "", 3, false)],
+            &mut cx,
+        );
+        assert!(!rings(&cx));
+        assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
+    }
+
+    #[test]
+    fn the_bell_swings_to_both_sides_and_less_each_time() {
+        let side = |from: f32, to: f32| {
+            let at = |step| swing(from + (to - from) * step as f32 / 100.);
+            (0..=100).map(at).fold(
+                0.,
+                |most: f32, at| if at.abs() > most.abs() { at } else { most },
+            )
+        };
+        let third = 1. / 3.;
+        let sides = [
+            side(0., third),
+            side(third, 2. * third),
+            side(2. * third, 1.),
+        ];
+        assert!(sides[0] > 0. && sides[1] < 0. && sides[2] > 0., "{sides:?}");
+        assert!(sides[0] > -sides[1] && -sides[1] > sides[2], "{sides:?}");
+        assert!(swing(0.).abs() < 1e-5);
+        assert_eq!(swing(1.), 0.);
     }
 
     #[test]
@@ -606,18 +752,5 @@ mod tests {
         assert_eq!(Bell::of(0, &[article(false), article(true)]), Bell::News);
         assert_eq!(Bell::of(0, &[article(false)]), Bell::Quiet);
         assert_eq!(Bell::of(0, &[]), Bell::Quiet);
-    }
-
-    #[test]
-    fn the_panel_opens_closes_and_settles() {
-        let open = Panel::Closed.toggled();
-        assert_eq!(open, Panel::Open(1));
-        let closing = open.toggled();
-        assert_eq!(closing, Panel::Closing(1));
-        assert_eq!(closing.settled(1), Panel::Closed);
-        // Opened again while closing: the old exit's timer leaves it open.
-        let reopened = closing.toggled();
-        assert_eq!(reopened, Panel::Open(2));
-        assert_eq!(reopened.settled(1), reopened);
     }
 }
