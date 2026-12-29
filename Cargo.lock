@@ -6059,6 +6059,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest 0.13.5",
  "serde_json",
+ "skrifa 0.50.0",
  "smallvec",
  "tempfile",
  "tokio",

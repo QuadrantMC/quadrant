@@ -21,7 +21,13 @@ use std::{
 };
 
 use gpui::{App, Global};
-use ttf_parser::{Face, Tag};
+use skrifa::{
+    GlyphId, MetadataProvider as _,
+    instance::{LocationRef, Size},
+    metrics::BoundingBox,
+    outline::{DrawSettings, pen::ControlBoundsPen},
+};
+use ttf_parser::{Face, RawFace, Tag};
 
 /// The largest font file a theme may bring, in megabytes.
 const MAX_SIZE: u64 = 10;
@@ -65,14 +71,16 @@ impl FontSet {
 pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
     static MADE: Mutex<Vec<&'static FontSet>> = Mutex::new(Vec::new());
     let mut hasher = DefaultHasher::new();
-    for (name, bytes) in &files {
-        check(bytes).map_err(|wrong| format!("{name} {wrong}"))?;
+    for (_, bytes) in &files {
         bytes.hash(&mut hasher);
     }
     let family = format!("Quadrant {:016x}", hasher.finish());
     let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(set) = made.iter().find(|set| set.family == family) {
         return Ok(set);
+    }
+    for (name, bytes) in &files {
+        check(bytes).map_err(|wrong| format!("{name} {wrong}"))?;
     }
     let files = files
         .iter()
@@ -127,12 +135,44 @@ fn check(file: &[u8]) -> Result<(), &'static str> {
     if face.glyph_index('m').is_none() {
         return Err("has no letter \"m\"");
     }
+    if !drawable(file) {
+        return Err("has letters that are too large or too complex to draw");
+    }
     Ok(())
 }
 
-/// `font` with `family` for its family's name: a new name table at its end,
-/// which the old one's record points to. `index` tells the files of a family
-/// apart where they have the same weight.
+/// How far from its place on the line a letter may reach, in ems. Drawn at the
+/// size of a title, a larger one would take more memory than there is.
+const REACH: f32 = 32.;
+
+/// Whether every glyph of `font` can be drawn and stays within [`REACH`]. One
+/// may be made of others, each of them scaled and made of others again, so a
+/// small file can ask for more points than anyone could draw; skrifa gives up
+/// on those.
+fn drawable(font: &[u8]) -> bool {
+    let Ok(font) = skrifa::FontRef::new(font) else {
+        return false;
+    };
+    let (size, at) = (Size::unscaled(), LocationRef::default());
+    let metrics = font.metrics(size, at);
+    let reach = REACH * f32::from(metrics.units_per_em);
+    let outlines = font.outline_glyphs();
+    let within = |bounds: BoundingBox| {
+        [bounds.x_min, bounds.y_min, bounds.x_max, bounds.y_max]
+            .iter()
+            .all(|edge| edge.abs() <= reach)
+    };
+    (0..metrics.glyph_count).all(|id| {
+        let mut bounds = ControlBoundsPen::default();
+        let drawn = outlines
+            .get(GlyphId::new(id))
+            .map(|glyph| glyph.draw(DrawSettings::unhinted(size, at), &mut bounds));
+        matches!(drawn, Some(Ok(_))) && bounds.bounding_box().is_none_or(within)
+    })
+}
+
+/// `font` with `family` for its family's name. `index` tells the files of a
+/// family apart where they have the same weight.
 fn renamed(font: &[u8], family: &str, index: usize) -> Option<Vec<u8>> {
     const WEIGHTS: [&str; 9] = [
         "Thin",
@@ -146,10 +186,6 @@ fn renamed(font: &[u8], family: &str, index: usize) -> Option<Vec<u8>> {
         "Black",
     ];
     let face = Face::parse(font, 0).ok()?;
-    let (record, _) = face
-        .raw_face()
-        .table_records
-        .binary_search_by(|table| table.tag.cmp(&Tag::from_bytes(b"name")))?;
     let weight = WEIGHTS[usize::from(face.weight().to_number() / 100).clamp(1, 9) - 1];
 
     // Family, style, full name, PostScript name, and the family and style as
@@ -180,6 +216,14 @@ fn renamed(font: &[u8], family: &str, index: usize) -> Option<Vec<u8>> {
         }
     }
     table.extend(texts);
+    with_table(font, b"name", table)
+}
+
+/// `font` with `table` in place of its table `tag`: at its end, where the
+/// record of the old one now points.
+fn with_table(font: &[u8], tag: &[u8; 4], mut table: Vec<u8>) -> Option<Vec<u8>> {
+    let records = RawFace::parse(font, 0).ok()?.table_records;
+    let (record, _) = records.binary_search_by(|table| table.tag.cmp(&Tag::from_bytes(tag)))?;
     let length = u32::try_from(table.len()).ok()?;
     table.resize(table.len().next_multiple_of(4), 0);
     let (words, _) = table.as_chunks();
@@ -329,8 +373,6 @@ fn inter_fonts() -> Vec<Cow<'static, [u8]>> {
 
 #[cfg(test)]
 mod tests {
-    use ttf_parser::RawFace;
-
     use super::*;
 
     const TINY5: &str = "QuadrantTiny5-Regular.ttf";
@@ -404,6 +446,50 @@ mod tests {
         );
         let second = vec![("a.ttf".into(), font), ("b.ttf".into(), Vec::new())];
         assert!(set(second).unwrap_err().starts_with("b.ttf"));
+    }
+
+    /// Tiny5 with a square of `side` units for its first glyph, and `depth`
+    /// more, each made of the one before it `times` times, at `scale`.
+    fn nested(depth: usize, times: usize, scale: f32, side: i16) -> Vec<u8> {
+        let words = |words: &[i16]| words.iter().flat_map(|word| word.to_be_bytes()).collect();
+        // Its four points are on the line, and their places take a word each.
+        let corners = [0, 0, side, 0, 0, side, 0, -side];
+        let square = [&[1, 0, 0, 0, 0, 3, 0, 0x0101, 0x0101], &corners[..]].concat();
+        let mut glyphs: Vec<Vec<u8>> = vec![words(&square)];
+        for index in 0..depth as i16 {
+            let part = |more: i16| [0x000a | more, index, 0, (scale * 16384.) as i16];
+            let parts = (1..times).flat_map(|_| part(0x0020)).chain(part(0));
+            let glyph: Vec<i16> = [-1, 0, 0, 0, 0].into_iter().chain(parts).collect();
+            glyphs.push(words(&glyph));
+        }
+        let font = patched(b"head", Place::Table, 50, &[0, 1]);
+        let count = Face::parse(&font, 0).unwrap().number_of_glyphs();
+        let mut ends = vec![0u32];
+        ends.extend((0..usize::from(count)).scan(0, |end, index| {
+            *end += glyphs.get(index).map_or(0, Vec::len) as u32;
+            Some(*end)
+        }));
+        let ends = ends.iter().flat_map(|end| end.to_be_bytes()).collect();
+        let font = with_table(&font, b"loca", ends).unwrap();
+        with_table(&font, b"glyf", glyphs.concat()).unwrap()
+    }
+
+    #[test]
+    fn letters_made_of_others_dont_explode() {
+        for (depth, times, scale, side) in [(1, 1, 1., 500), (4, 3, 1., 500), (4, 1, 1.9, 1000)] {
+            assert_eq!(check(&nested(depth, times, scale, side)), Ok(()), "{depth}");
+        }
+        for (depth, times, scale, side) in [
+            // A hundred million squares, more parts than that but none drawn, a
+            // chain without end, and what is far too large.
+            (27, 2, 1., 500),
+            (3, 500, 1., 500),
+            (100, 1, 1., 500),
+            (12, 1, 1.9, 1000),
+        ] {
+            let error = refused(nested(depth, times, scale, side));
+            assert!(error.ends_with("too complex to draw"), "{depth}: {error}");
+        }
     }
 
     #[test]
