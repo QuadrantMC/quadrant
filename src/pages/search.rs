@@ -26,6 +26,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
+    motion::{FADE, Ramp},
     pages::{
         mod_install::{OpenInstall, OpenedFrom},
         mod_ui::{ModCard, Offer},
@@ -37,6 +38,8 @@ pub struct SearchPage {
     filters: Entity<FiltersPanel>,
     results: Entity<SearchResults>,
     install_pages: Entity<InstallStack>,
+    /// How much of the results shows, which fade out under an install page.
+    uncovered: Ramp,
     /// Held while the page is shown.
     watch: Option<Watch>,
     _card_opened: Subscription,
@@ -54,6 +57,7 @@ impl SearchPage {
             filters,
             results,
             install_pages: cx.new(|_| InstallStack::default()),
+            uncovered: Ramp::resting(true),
             watch: Some(LocalPacks::watch(cx)),
             _card_opened: card_opened,
         }
@@ -164,15 +168,16 @@ impl SearchPage {
 }
 
 impl Render for SearchPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let uncovered = self.install_pages.read(cx).uncovers(cx);
-        let page = uncovered.then(|| {
+        let share = self.uncovered.toward(uncovered, FADE, window, cx);
+        let page = (share > 0.).then(|| {
             let search_bar = self
                 .results
                 .update(cx, |results, cx| results.search_bar(cx));
             // The sidebar comes first because the results ask it whether it
             // still folds in this frame.
-            v_flex().size_full().min_h_0().child(search_bar).child(
+            let page = v_flex().size_full().min_h_0().child(search_bar).child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
@@ -181,7 +186,8 @@ impl Render for SearchPage {
                     .pb_6()
                     .child(self.filters.clone())
                     .child(self.results.clone()),
-            )
+            );
+            FADE.at(share).reachable(uncovered).apply(page)
         });
         div()
             .size_full()
@@ -265,6 +271,39 @@ mod tests {
         // The results take their columns from the width they now have.
         test_app::frame(cx, ms(1));
         assert!(!test_app::frame(cx, ms(1)));
+    }
+
+    #[gpui::test]
+    fn the_results_fade_away_under_an_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        let open = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, cx| {
+                let mod_ = result("Iris", ModSource::Online, 10, "2026-01-01");
+                let from = OpenedFrom::Card(gpui::Bounds::default());
+                page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
+            });
+            cx.run_until_parked();
+        };
+        let title =
+            |cx: &mut gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+
+        let filters = cx.debug_bounds("filters").expect("the filters");
+        open(cx);
+        assert_eq!(cx.debug_bounds("filters"), Some(filters), "they still show");
+        assert!(page.update(cx, |page, cx| page.back(cx)));
+        test_app::at_rest(cx);
+        assert_eq!(
+            (cx.debug_bounds("filters"), title(cx)),
+            (Some(filters), None)
+        );
+
+        open(cx);
+        test_app::at_rest(cx);
+        assert_eq!(cx.debug_bounds("filters"), None);
+        assert_eq!(title(cx), Some("Iris".into()));
     }
 
     #[gpui::test]
