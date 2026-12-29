@@ -13,8 +13,11 @@ use super::{
     title_bar::parts,
 };
 use crate::{
+    backend::Backend,
     color_theme::ThemeId,
     events::HostEvents,
+    harness::stage::BETA_PACK,
+    local_packs::LocalPacks,
     notifications::Notifications,
     prefs::Prefs,
     route::Route,
@@ -29,6 +32,9 @@ const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
 
 /// The Apply button of the second modpack, in a window of the usual size.
 const APPLY: Point<Pixels> = point(px(947.), px(525.));
+
+/// The title of the first section of Installed content, which folds it.
+const RESOURCE_PACKS: Point<Pixels> = point(px(256.), px(340.));
 
 /// The Apply button in the default theme and in one with a bevel: its row and
 /// it as the pointer comes, held down, and as the pointer leaves, which starts
@@ -149,8 +155,76 @@ pub async fn panels(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.update(|_, cx| base.apply(cx))
 }
 
+/// In the default theme and in one that doesn't bounce, slowed down: a page
+/// coming from below and another from above as the rail's fill glides to it; a
+/// modpack's Details coming over the list, turned back midway and closing; the
+/// sync panel and a section of Installed content unfolding; and the modpack
+/// that was just applied.
+pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let open = |route| move |stage: &Stage| stage.show(route);
+    let details = |stage: &Stage| stage.open_details(ALPHA_PACK);
+    let back = |stage: &Stage| stage.modpacks(|page, _, cx| page.back(cx)).map(drop);
+    for theme in ["quadrant", "launcher"] {
+        slowed_down(stage, theme, &base)?;
+        let name = |what: &str| format!("pages/{theme}-{what}");
+        let whole = [500, 1200, 5000];
+        // Not Settings, which applies the theme again as it opens.
+        camera
+            .timeline(stage, &name("down"), open(Route::Account), &whole)
+            .await?;
+        let up = open(Route::InstalledContent);
+        camera.timeline(stage, &name("up"), up, &whole).await?;
+        let unfold = |stage: &Stage| stage.press(RESOURCE_PACKS, 1);
+        camera
+            .timeline(stage, &name("unfold"), unfold, &whole)
+            .await?;
+        unfold(stage)?;
+
+        stage.show(Route::Modpacks)?;
+        camera.take(stage, &name("list-rest.png")).await?;
+        camera
+            .timeline(stage, &name("details"), details, &[500, 1000])
+            .await?;
+        camera
+            .timeline(stage, &name("details-turned"), back, &[500])
+            .await?;
+        camera
+            .timeline(stage, &name("details-again"), details, &[500, 5000])
+            .await?;
+        camera
+            .timeline(stage, &name("details-back"), back, &whole)
+            .await?;
+
+        stage.sign_in()?;
+        let synced = samples::synced();
+        stage.modpacks(|page, _, cx| page.preview_synced(synced, cx))?;
+        details(stage)?;
+        camera.take(stage, &name("sync-rest.png")).await?;
+        let sync = |stage: &Stage| stage.modpacks(|page, _, cx| page.toggle_sync_panel(cx));
+        camera
+            .timeline(stage, &name("sync-panel"), sync, &whole)
+            .await?;
+        back(stage)?;
+        stage.sign_out()?;
+
+        camera.take(stage, &name("applied-rest.png")).await?;
+        for (modpack, what) in [(BETA_PACK, "applied"), (ALPHA_PACK, "applied-back")] {
+            let applied = stage.update(|_, cx| {
+                Backend::global(cx).run(cx, move |host| async move {
+                    host.frontend_apply_modpack(modpack.into())
+                })
+            })?;
+            applied.await?;
+            let read = |stage: &Stage| stage.update(|_, cx| LocalPacks::changed(cx));
+            camera.timeline(stage, &name(what), read, &whole).await?;
+        }
+    }
+    stage.update(|_, cx| base.apply(cx))
+}
+
 /// Frames from the page transitions: a page entering as it opens, part way
-/// in, and at rest; a pack's Details crossfading in over the list and back;
+/// in, and at rest; a pack's Details coming in over the list and back;
 /// and a mod's install page entering from Search and Search entering again
 /// on the way back. The hidden window draws only when asked, so a
 /// transition starts at the first frame after the change; the "mid" frame
@@ -171,7 +245,7 @@ pub async fn transitions(stage: &Stage, camera: &Camera) -> Result<()> {
         .take(stage, "motion/apply-before-details.png")
         .await?;
     camera
-        .transition(stage, "motion/details-crossfade", |stage| {
+        .transition(stage, "motion/details-enter", |stage| {
             stage.open_details(ALPHA_PACK)
         })
         .await?;

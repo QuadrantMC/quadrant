@@ -81,6 +81,8 @@ enum Scene {
     Buttons,
     /// Frames of the snackbar, the notifications panel and the ringing bell.
     Panels,
+    /// Frames of the pages and of what comes in on them, slowed down.
+    Pages,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -108,6 +110,7 @@ impl Scene {
         Scene::Motion,
         Scene::Buttons,
         Scene::Panels,
+        Scene::Pages,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -133,6 +136,7 @@ impl Scene {
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
             Scene::Panels => "panels",
+            Scene::Pages => "pages",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -172,6 +176,7 @@ impl Scene {
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,
             Scene::Panels => motion::panels(stage, camera).await,
+            Scene::Pages => motion::pages(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,
