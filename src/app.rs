@@ -88,6 +88,23 @@ pub fn open_window(
     })
 }
 
+/// The app in `window`.
+#[cfg(any(feature = "launcher", feature = "screenshot", feature = "perf"))]
+pub fn in_window(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
+    let root = window.root::<Root>()??;
+    root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
+}
+
+/// Opens `route`, once what is under way with the window is done.
+#[cfg(feature = "launcher")]
+pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        if let Some(app) = in_window(window, cx) {
+            app.update(cx, |app, cx| app.navigate(route, window, cx));
+        }
+    });
+}
+
 /// Opens each batch of links `inbox` brings, from this launch, a later one
 /// or the platform, after bringing the main window back. `window` is the
 /// window `main` opened.
@@ -342,7 +359,7 @@ impl QuadrantApp {
                         cfg!(target_os = "macos") && !self.native_decorations,
                         |this| this.pt_8(),
                     )
-                    .children(Route::ALL.map(|route| {
+                    .children(Route::ALL.iter().map(|&route| {
                         let label = route.label();
                         let open = route == current;
                         let button = rail_button(route, open, cx)
@@ -527,6 +544,8 @@ fn watched(row: gpui::Div, name: &'static str) -> gpui::Div {
 fn rail_button(route: Route, active: bool, cx: &App) -> Button {
     let p = theme::palette();
     let accent = match route {
+        #[cfg(feature = "launcher")]
+        Route::Instances => p.rail_modpacks,
         Route::Modpacks => p.rail_modpacks,
         Route::CurrentModpack => p.rail_current_modpack,
         Route::Search => p.rail_search,

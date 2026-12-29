@@ -35,7 +35,7 @@ mod details;
 mod form;
 mod install;
 mod list;
-mod menu;
+pub(super) mod menu;
 mod op;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod preview;

@@ -1,0 +1,212 @@
+//! What is asked before an instance is renamed, duplicated, deleted or given
+//! a modpack.
+
+use gpui::{
+    App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
+};
+use gpui_component::{WindowExt as _, dialog::DialogId, h_flex, input::InputState, v_flex};
+use quadrant_core::{launcher::instance::Instance, models::LocalModpack};
+
+use super::ui;
+use crate::{
+    backend::Backend,
+    dialog::{Ask, Ready},
+    i18n::{t, t_count, t_with},
+    instances::{self, Change, Instances, Op, Outcome},
+    ops::InFlight,
+    pages::pack_ui::local_facts,
+    theme::Tone,
+    widgets,
+};
+
+/// How long a name may be, as the host has it.
+const MAX_NAME: usize = 100;
+
+/// `typed` as a name, if it can be one.
+pub fn name(typed: &str) -> Option<String> {
+    let name = typed.trim();
+    let fits = !name.is_empty() && name.chars().count() <= MAX_NAME;
+    (fits && !name.contains(char::is_control)).then(|| name.to_string())
+}
+
+/// Asks for a name, with `now` typed already, and hands it to `then`.
+fn ask_name(
+    ask: Ask,
+    now: String,
+    then: impl Fn(String, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(now));
+    let (typed, chosen) = (input.clone(), input.clone());
+    let read = |input: &Entity<InputState>, cx: &App| name(&input.read(cx).value());
+    ask.open_form(
+        move |_, _| ui::text_field("instance-name", "name", &input),
+        move |cx| match read(&typed, cx) {
+            Some(_) => Ready::Yes,
+            None => Ready::No,
+        },
+        move |dialog, window, cx| {
+            if let Some(name) = read(&chosen, cx) {
+                window.close_dialog_by_id(dialog, cx);
+                then(name, cx);
+            }
+        },
+        window,
+        cx,
+    );
+}
+
+pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
+    let id = instance.id().to_string();
+    let rename = move |name, cx: &mut App| {
+        let change = Change::Name(name);
+        let id = id.clone();
+        Instances::change(Op::Edit { id, change }, cx);
+    };
+    let ask = Ask::new(t("renameInstance"), t("rename"));
+    ask_name(ask, instance.name.clone(), rename, window, cx);
+}
+
+pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
+    let id = instance.id().to_string();
+    let duplicate = move |name, cx: &mut App| {
+        let id = id.clone();
+        InFlight::start(Op::Duplicate { id, name }, cx);
+    };
+    let name = t_with("copyOf", &[("name", &instance.name)]);
+    let name = name.chars().take(MAX_NAME).collect();
+    let ask = Ask::new(t("duplicateInstance"), t("duplicate"));
+    ask_name(ask, name, duplicate, window, cx);
+}
+
+/// How many worlds are named before the rest is counted.
+const NAMED_WORLDS: usize = 5;
+
+/// What is lost with `worlds`.
+pub fn lost_worlds(worlds: &[String]) -> SharedString {
+    let named: Vec<_> = worlds.iter().take(NAMED_WORLDS).cloned().collect();
+    let mut names = named.join(", ");
+    if let Some(more @ 1..) = worlds.len().checked_sub(NAMED_WORLDS) {
+        names.push(' ');
+        names.push_str(&t_count("andMore", more, &[]));
+    }
+    t_count("deleteInstanceWorlds", worlds.len(), &[("names", &names)])
+}
+
+/// Looks for the instance's worlds, then asks whether to delete it with them.
+pub fn delete(instance: &Instance, modpack: Option<String>, window: &mut Window, cx: &mut App) {
+    let (id, name) = (instance.id().to_string(), instance.name.clone());
+    let task = Backend::global(cx).run(cx, {
+        let id = id.clone();
+        |host| async move { host.launcher().worlds(&id) }
+    });
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let worlds = task.await;
+        let _ = handle.update(cx, |_, window, cx| match worlds {
+            Ok(worlds) => ask_delete(id, name, worlds, modpack, window, cx),
+            Err(error) => instances::fail(error, cx),
+        });
+    })
+    .detach();
+}
+
+fn ask_delete(
+    id: String,
+    name: String,
+    worlds: Vec<String>,
+    modpack: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = t_with("deleteInstanceTitle", &[("name", &name)]);
+    let body = move |_: &mut Window, _: &mut App| {
+        let stays = modpack.as_ref();
+        let stays = stays.map(|pack| t_with("deleteInstanceModpackStays", &[("name", pack)]));
+        v_flex()
+            .gap_4()
+            .when(!worlds.is_empty(), |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "lost-worlds".into())
+                        .child(widgets::warning_box(lost_worlds(&worlds))),
+                )
+            })
+            .child(t("deleteInstanceText"))
+            .children(stays.map(ui::hint))
+    };
+    Ask::destructive(title, t("deleteInstance")).open(
+        body,
+        move |_, cx| {
+            InFlight::start(Op::Delete(id), cx);
+        },
+        window,
+        cx,
+    );
+}
+
+/// Gives the instance the modpack `pack`. When that is made for another game,
+/// asks whether to change the instance's to it.
+pub fn apply_modpack(instance: &Instance, pack: &LocalModpack, window: &mut Window, cx: &mut App) {
+    let op = |take_game| Op::ApplyModpack {
+        id: instance.id().to_string(),
+        pack: pack.name.clone(),
+        take_game,
+    };
+    let loader = instance.loader.as_ref().map(|loader| loader.kind);
+    let same = pack.version == instance.minecraft_version && Some(pack.mod_loader) == loader;
+    if same {
+        InFlight::start(op(false), cx);
+        return;
+    }
+    let text = t_with(
+        "modpackOtherGame",
+        &[
+            ("name", &pack.name),
+            ("game", &local_facts(pack)),
+            ("own", &super::list::facts(instance)),
+        ],
+    );
+    let (take, keep) = (op(true), op(false));
+    let body = move |_: &mut Window, cx: &mut App| {
+        let keep = keep.clone();
+        let label = t("modpackKeepGame");
+        let button = widgets::pill_button("keep-game", Tone::Neutral, label, None, cx)
+            .debug_selector(|| "keep-game".into())
+            .on_click(move |_, window, cx| {
+                window.close_dialog(cx);
+                InFlight::start(keep.clone(), cx);
+            });
+        v_flex()
+            .gap_4()
+            .child(text.clone())
+            .child(h_flex().child(button))
+    };
+    Ask::new(t("modpackOtherGameTitle"), t("modpackTakeGame")).open(
+        body,
+        move |_, cx| {
+            InFlight::start(take, cx);
+        },
+        window,
+        cx,
+    );
+}
+
+/// Closes `dialog` once the op it started worked.
+pub fn close_when_done(
+    dialog: DialogId,
+    window: &Window,
+    then: impl FnOnce(&Outcome, &mut Window, &mut App) + 'static,
+) -> impl FnOnce(&Result<Outcome, SharedString>, &mut App) + 'static {
+    let handle = window.window_handle();
+    move |result, cx| {
+        if let Ok(outcome) = result {
+            let _ = handle.update(cx, |_, window, cx| {
+                window.close_dialog_by_id(dialog, cx);
+                then(outcome, window, cx);
+            });
+        }
+    }
+}

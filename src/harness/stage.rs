@@ -9,10 +9,9 @@ use gpui::{
     Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Task, TouchPhase, Window,
     WindowOptions, point, px,
 };
-use gpui_component::Root;
 
 use crate::{
-    app::{QuadrantApp, open_window},
+    app::open_window,
     pages::{Page, SearchPage},
     route::Route,
 };
@@ -116,10 +115,7 @@ impl Stage {
     }
 }
 
-pub fn app(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
-    let root = window.root::<Root>()??;
-    root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
-}
+pub use crate::app::in_window as app;
 
 /// Opens `route`. Its page is built by the next draw, if it hasn't been.
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {

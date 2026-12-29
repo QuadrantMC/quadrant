@@ -1,0 +1,200 @@
+//! How much memory the game gets, up to what the computer has.
+
+use gpui::{
+    AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement as _,
+    SharedString, Styled as _, Subscription, Window, prelude::FluentBuilder as _,
+};
+use gpui_component::{
+    h_flex,
+    slider::{Slider, SliderEvent, SliderState},
+    v_flex,
+};
+use quadrant_core::launcher::platform::{suggested_memory, total_memory};
+
+use super::{OptionsForm, Subject};
+use crate::{
+    i18n::{t, t_with},
+    instances::Group,
+    pages::instances::ui,
+    theme::{self, Tone},
+    widgets,
+};
+
+/// In MB, as all of these.
+const STEP: u64 = 256;
+const LEAST: u64 = 512;
+
+/// The most there is to give.
+fn most() -> u64 {
+    let total = total_memory().unwrap_or(16 * 1024);
+    (total / STEP * STEP).max(LEAST + STEP)
+}
+
+/// "4 GB", "2.5 GB", "512 MB"
+fn amount(megabytes: u64) -> String {
+    if megabytes < 1024 {
+        return format!("{megabytes} MB");
+    }
+    let gigabytes = megabytes as f64 / 1024.;
+    let text = format!("{gigabytes:.2}");
+    format!("{} GB", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+pub fn summary(max: Option<u64>) -> SharedString {
+    match max {
+        Some(max) => t_with("memoryUpTo", &[("amount", &amount(max))]),
+        None => {
+            let suggested = amount(suggested_memory(total_memory()));
+            t_with("memoryAutomatic", &[("amount", &suggested)])
+        }
+    }
+}
+
+pub struct Memory {
+    max: Entity<SliderState>,
+    /// All the way to the left, Java decides.
+    min: Entity<SliderState>,
+    _events: [Subscription; 2],
+}
+
+impl Memory {
+    pub fn new(window: &mut Window, cx: &mut Context<OptionsForm>) -> Self {
+        let mut slider = |min: u64| {
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(min as f32)
+                    .max(most() as f32)
+                    .step(STEP as f32)
+            });
+            let events = cx.subscribe_in(
+                &state,
+                window,
+                move |form: &mut OptionsForm, _, event: &SliderEvent, window, cx| match event {
+                    SliderEvent::Change(_) => cx.notify(),
+                    // Not each step of a drag has to be saved.
+                    SliderEvent::Release(value) => {
+                        let value = value.start() as u64;
+                        form.memory_picked(min == LEAST, value, window, cx);
+                    }
+                },
+            );
+            (state, events)
+        };
+        let ((max, max_events), (min, min_events)) = (slider(LEAST), slider(0));
+        Self {
+            max,
+            min,
+            _events: [max_events, min_events],
+        }
+    }
+}
+
+impl OptionsForm {
+    pub(super) fn fill_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let max = self.own.max_memory;
+        let max = max.unwrap_or_else(|| suggested_memory(total_memory()));
+        let min = self.own.min_memory.unwrap_or(0);
+        for (slider, value) in [(&self.memory.max, max), (&self.memory.min, min)] {
+            slider.update(cx, |slider, cx| {
+                slider.set_value(value as f32, window, cx);
+            });
+        }
+    }
+
+    /// The other of the two gives way, since Java can't start with more than
+    /// it may have.
+    fn memory_picked(
+        &mut self,
+        is_max: bool,
+        value: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(
+            Group::Memory,
+            |options| {
+                if is_max {
+                    options.max_memory = Some(value);
+                    options.min_memory = options.min_memory.map(|min| min.min(value));
+                } else {
+                    options.min_memory = (value > 0).then_some(value);
+                    options.max_memory = options.max_memory.map(|max| max.max(value));
+                }
+            },
+            cx,
+        );
+        self.fill_memory(window, cx);
+    }
+
+    pub(super) fn render_memory(&self, cx: &mut Context<Self>) -> Div {
+        let p = theme::palette();
+        let value = |slider: &Entity<SliderState>| slider.read(cx).value().start() as u64;
+        let (shown_max, shown_min) = (value(&self.memory.max), value(&self.memory.min));
+        // While it is dragged it is no longer automatic.
+        let is_automatic = self.own.max_memory.is_none()
+            && shown_max == suggested_memory(total_memory()) / STEP * STEP;
+        let max_label = summary((!is_automatic).then_some(shown_max));
+        let min_label = match shown_min {
+            0 => t("memoryAtStartAutomatic"),
+            min => t_with("memoryAtStart", &[("amount", &amount(min))]),
+        };
+        let slider = |name: &'static str, label: &SharedString, state: &Entity<SliderState>| {
+            let slider = Slider::new(state)
+                .accessibility_label(label.clone())
+                .bg(p.primary)
+                .text_color(p.text_soft);
+            ui::field(
+                label.clone(),
+                gpui::div()
+                    .debug_selector(move || name.into())
+                    .max_w(gpui::rems(40.))
+                    .px_2()
+                    .py_1()
+                    .child(slider),
+            )
+        };
+        let reset =
+            (self.subject == Subject::Settings && self.own.max_memory.is_some()).then(|| {
+                let label = t("automatic");
+                let button =
+                    widgets::small_pill_button("memory-automatic", Tone::Neutral, label, None, cx)
+                        .debug_selector(|| "memory-automatic".into())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.change(Group::Memory, |options| options.max_memory = None, cx);
+                            this.fill_memory(window, cx);
+                        }));
+                h_flex().child(button)
+            });
+        let total = total_memory();
+        let is_much = total.is_some_and(|total| shown_max > total / 4 * 3);
+        v_flex()
+            .gap_4()
+            .child(slider("memory-max", &max_label, &self.memory.max))
+            .children(reset)
+            .when(is_much, |this| {
+                this.child(widgets::warning_note(t("memoryMuch")))
+            })
+            .child(slider("memory-min", &min_label, &self.memory.min))
+            .children(
+                total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &amount(total))]))),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_are_as_short_as_they_can_be() {
+        for (megabytes, text) in [
+            (512, "512 MB"),
+            (1024, "1 GB"),
+            (2560, "2.5 GB"),
+            (10240, "10 GB"),
+            (1280, "1.25 GB"),
+        ] {
+            assert_eq!(amount(megabytes), text);
+        }
+    }
+}

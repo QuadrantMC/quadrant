@@ -17,6 +17,8 @@ mod fonts;
 mod harness;
 mod i18n;
 mod installs;
+#[cfg(feature = "launcher")]
+mod instances;
 mod loadable;
 mod local_packs;
 mod minecraft_versions;

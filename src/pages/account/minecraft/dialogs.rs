@@ -1,7 +1,7 @@
 //! The section's dialogs. The ones that take the current password stay open
 //! when it is wrong or the server can't be reached, so nothing is typed twice.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
@@ -246,10 +246,15 @@ pub fn connect(
     Ask::new(t(title), t("minecraftOpenBrowser")).open_form(body, ready, confirm, window, cx);
 }
 
-pub fn unlock(window: &mut Window, cx: &mut App) {
+/// Asks for the password, and runs `then` once it was right.
+pub fn unlock(
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock"));
     let op = |current, _: &App| Some(Op::Unlock(current));
-    with_password(ask, "minecraftUnlockText", None, op, window, cx);
+    with_password(ask, "minecraftUnlockText", None, op, then, window, cx);
 }
 
 pub fn remove_password(window: &mut Window, cx: &mut App) {
@@ -258,7 +263,8 @@ pub fn remove_password(window: &mut Window, cx: &mut App) {
         t("minecraftRemovePasswordConfirm"),
     );
     let op = |current, _: &App| Some(Op::RemovePassword(current));
-    with_password(ask, "minecraftRemovePasswordText", None, op, window, cx);
+    let text = "minecraftRemovePasswordText";
+    with_password(ask, text, None, op, |_, _| {}, window, cx);
 }
 
 pub fn change_password(window: &mut Window, cx: &mut App) {
@@ -277,18 +283,20 @@ pub fn change_password(window: &mut Window, cx: &mut App) {
         "minecraftChangePasswordText",
         Some(new),
         op,
+        |_, _| {},
         window,
         cx,
     );
 }
 
 /// Asks for the current password, and the `new` one's fields when there are
-/// some, and runs what `op` makes of them.
+/// some, runs what `op` makes of them, and `then` once that worked.
 fn with_password(
     ask: Ask,
     text: &'static str,
     new: Option<NewPassword>,
     op: impl Fn(Password, &App) -> Option<Op> + 'static,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -324,27 +332,45 @@ fn with_password(
         let chosen = chosen.clone();
         move |cx: &App| ready_if(chosen(cx).is_some(), cx)
     };
+    let then = Rc::new(Cell::new(Some(then)));
     let confirm = move |dialog, window: &mut Window, cx: &mut App| {
         if let Some(op) = chosen(cx) {
-            run(op, dialog, refused.clone(), window, cx);
+            let then = then.clone();
+            let then = move |window: &mut Window, cx: &mut App| {
+                if let Some(then) = then.take() {
+                    then(window, cx);
+                }
+            };
+            run(op, dialog, refused.clone(), then, window, cx);
         }
     };
     ask.open_form(body, ready, confirm, window, cx);
 }
 
 /// Runs `op` for the open `dialog`, and closes that unless another try with it
-/// may work.
-fn run(op: Op, dialog: DialogId, refused: Entity<bool>, window: &Window, cx: &mut App) {
+/// may work, and then runs `then` if it did.
+fn run(
+    op: Op,
+    dialog: DialogId,
+    refused: Entity<bool>,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
     let handle = window.window_handle();
     let ended = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         let wrong = matches!(result, Ok(Err(MinecraftError::WrongPassword)));
         refused.update(cx, |refused, _| *refused = wrong);
         let stays = wrong || result.is_err();
+        let worked = matches!(result, Ok(Ok(())));
         let _ = handle.update(cx, |_, window, cx| {
             if stays {
                 window.refresh();
             } else {
                 window.close_dialog_by_id(dialog, cx);
+                if worked {
+                    then(window, cx);
+                }
             }
         });
     };

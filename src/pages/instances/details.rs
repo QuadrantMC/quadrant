@@ -1,0 +1,358 @@
+//! One instance: what it is, how it starts, and what its game prints, each on
+//! a tab.
+
+use gpui::{
+    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px, rems,
+};
+use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
+use quadrant_core::launcher::instance::Instance;
+use quadrant_host::launcher::{InstanceInfo, InstanceState};
+
+use super::{
+    dialogs,
+    game::{Game, GameForm},
+    list::{activity, facts, last_played, time_played},
+    log_view::LogView,
+    menu,
+    options::{OptionsForm, Subject},
+    ui,
+};
+use crate::{
+    assets::MdIcon,
+    i18n::{t, t_with},
+    instances::{Change, Group, Instances, Op, Target, play},
+    local_packs::LocalPacks,
+    ops::InFlight,
+    pages::{
+        pack_ui::{about, over_the_mods},
+        search::controls::option_chip,
+    },
+    theme::Tone,
+    widgets::{self, Choice, Picker, Round},
+};
+
+/// The button back to the list was pressed.
+pub struct Back;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Overview,
+    Version,
+    Java,
+    LaunchOptions,
+    Graphics,
+    Log,
+}
+
+impl Tab {
+    const ALL: [Self; 6] = [
+        Self::Overview,
+        Self::Version,
+        Self::Java,
+        Self::LaunchOptions,
+        Self::Graphics,
+        Self::Log,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "tabOverview",
+            Self::Version => "tabVersion",
+            Self::Java => "tabJava",
+            Self::LaunchOptions => "tabLaunchOptions",
+            Self::Graphics => "tabGraphics",
+            Self::Log => "tabLog",
+        }
+    }
+
+    /// The options on this tab.
+    fn groups(self) -> &'static [Group] {
+        match self {
+            Self::Java => &[Group::Java, Group::Memory],
+            Self::LaunchOptions => &[
+                Group::QuickPlay,
+                Group::Window,
+                Group::Arguments,
+                Group::Environment,
+                Group::Commands,
+            ],
+            Self::Graphics => &[Group::Graphics],
+            Self::Overview | Self::Version | Self::Log => &[],
+        }
+    }
+}
+
+pub struct Details {
+    id: String,
+    instances: Entity<Instances>,
+    tab: Tab,
+    game: Entity<GameForm>,
+    options: Entity<OptionsForm>,
+    log: Entity<LogView>,
+    modpack: Picker<Option<String>>,
+}
+
+impl EventEmitter<Back> for Details {}
+
+impl Details {
+    pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let instances = Instances::global(cx);
+        cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+        InFlight::<Op>::follow(cx);
+        let info = instances.read(cx).get(&id).cloned();
+        let game = info.as_ref().map(|info| Game {
+            minecraft_version: info.instance.minecraft_version.clone(),
+            loader: info.instance.loader.clone(),
+        });
+        let game = cx.new(|cx| GameForm::new(game, window, cx));
+        cx.observe(&game, |_, _, cx| cx.notify()).detach();
+        let own = info.map(|info| info.instance.options);
+        let subject = Subject::Instance(id.clone());
+        let options = cx.new(|cx| OptionsForm::new(subject, own.unwrap_or_default(), window, cx));
+        let handle = window.window_handle();
+        let this = cx.weak_entity();
+        let modpack = Picker::searchable(
+            Vec::new(),
+            &None,
+            move |pack, cx| {
+                // It may ask, which needs the window that is being updated.
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.choose_modpack(pack, window, cx));
+                    });
+                });
+            },
+            window,
+            cx,
+        );
+        Self {
+            log: cx.new(|cx| LogView::new(id.clone(), cx)),
+            id,
+            instances,
+            tab: Tab::Overview,
+            game,
+            options,
+            modpack,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    fn choose_modpack(
+        &mut self,
+        pack: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(info) = self.instances.read(cx).get(&self.id).cloned() else {
+            return;
+        };
+        let packs = LocalPacks::global(cx);
+        let found = pack.and_then(|name| packs.read(cx).named(&name).cloned());
+        match found {
+            Some(pack) => dialogs::apply_modpack(&info.instance, &pack, window, cx),
+            None => {
+                InFlight::start(Op::DetachModpack(self.id.clone()), cx);
+            }
+        }
+        // The picker shows what the instance has until that changed.
+        cx.notify();
+    }
+
+    fn render_header(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> impl IntoElement {
+        let instance = &info.instance;
+        let size = Round::Toolbar;
+        let back = widgets::round_button("back", Tone::Control, MdIcon::ArrowBack, size, cx)
+            .debug_selector(|| "back".into())
+            .accessibility_label(t("backToInstances"))
+            .tooltip(t("backToInstances"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
+        let play = play::button("open", Target::Instance(self.id.clone()), cx).px_6();
+        let pack = info.modpack.as_ref();
+        let pack = pack.map(|pack| t_with("instanceModpack", &[("name", pack)]));
+        let name = about(&instance.name, facts(instance).to_string(), [], pack);
+        v_flex()
+            .mt_2()
+            .p_5()
+            .gap_3()
+            .map(over_the_mods)
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_3()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .flex_basis(rems(14.))
+                            .min_w_0()
+                            .gap_4()
+                            .child(back)
+                            .child(div().flex_1().min_w_0().child(name)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(play)
+                            .child(menu::button(info, false, cx)),
+                    ),
+            )
+            .children(activity(info))
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = Tab::ALL.map(|tab| {
+            option_chip(tab.label(), t(tab.label()), None, tab == self.tab, false)
+                .debug_selector(move || tab.label().into())
+                .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
+        });
+        h_flex().px_4().pb_4().flex_wrap().gap_2().children(tabs)
+    }
+
+    fn render_overview(
+        &mut self,
+        info: &InstanceInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let instance = &info.instance;
+        let mut lines = vec![last_played(instance.last_played)];
+        lines.extend(time_played(instance.seconds_played));
+        let played = ui::section(t("played")).child(
+            v_flex()
+                .gap_1()
+                .children(lines.into_iter().map(|line| div().child(line))),
+        );
+
+        let packs = LocalPacks::global(cx);
+        let packs = packs.read(cx).listed();
+        let mut choices: Vec<_> = std::iter::once(Choice::translated("noModpack", None))
+            .chain(packs.map(|pack| Choice::new(pack.name.clone(), Some(pack.name.clone()))))
+            .collect();
+        if !choices.iter().any(|choice| choice.value == info.modpack) {
+            let name = info.modpack.clone().unwrap_or_default();
+            choices.push(Choice::new(name.clone(), Some(name)));
+        }
+        self.modpack.offer(choices, &info.modpack, window, cx);
+        let modpack = ui::section(t("modpack"))
+            .child(ui::hint(t("instanceModpackHint")))
+            .child(
+                self.modpack
+                    .field()
+                    .debug_selector(|| "instance-modpack".into()),
+            );
+
+        let id = self.id.clone();
+        let label = t("openGameFolder");
+        let icon = Some(MdIcon::Folder);
+        let open = widgets::pill_button("open-folder", Tone::Control, label, icon, cx)
+            .on_click(move |_, _, cx| menu::open_folder(id.clone(), cx));
+        let folder = ui::section(t("gameFolder"))
+            .child(ui::hint(t("gameFolderHint")))
+            .child(h_flex().child(open));
+        [played, modpack, folder].map(section).into()
+    }
+
+    fn render_version(&self, instance: &Instance, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let form = self.game.read(cx);
+        let chosen = form.chosen();
+        let now = Game {
+            minecraft_version: instance.minecraft_version.clone(),
+            loader: instance.loader.clone(),
+        };
+        let changed = chosen.clone().filter(|chosen| *chosen != now);
+        let older = changed.is_some() && form.is_before(&instance.minecraft_version);
+        let id = self.id.clone();
+        let save = widgets::pill_button("save-game", Tone::Positive, t("useVersion"), None, cx)
+            .debug_selector(|| "save-game".into())
+            .map(widgets::disabled_when(changed.is_none()))
+            .on_click(move |_, _, cx| {
+                if let Some(game) = changed.clone() {
+                    let change = Change::Game {
+                        minecraft_version: game.minecraft_version,
+                        loader: game.loader,
+                    };
+                    let id = id.clone();
+                    Instances::change(Op::Edit { id, change }, cx);
+                }
+            });
+        let card = ui::section(t("tabVersion"))
+            .child(self.game.clone())
+            .when(older, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "older-version".into())
+                        .child(widgets::warning_note(t("olderVersionWarning"))),
+                )
+            })
+            .child(h_flex().child(save));
+        vec![section(card)]
+    }
+}
+
+fn section(section: Div) -> AnyElement {
+    section.into_any_element()
+}
+
+impl Render for Details {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(info) = self.instances.read(cx).get(&self.id).cloned() else {
+            // Until the list is read, or the page has noticed that it is gone.
+            return div().into_any_element();
+        };
+        let page = v_flex()
+            .size_full()
+            .min_h_0()
+            .child(self.render_header(&info, cx))
+            .child(self.render_tabs(cx));
+        if self.tab == Tab::Log {
+            return page
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .pl_4()
+                        .pr_4()
+                        .pb_4()
+                        .child(self.log.clone()),
+                )
+                .into_any_element();
+        }
+        let cards = match self.tab {
+            Tab::Overview => self.render_overview(&info, window, cx),
+            Tab::Version => self.render_version(&info.instance, cx),
+            tab => {
+                let running = matches!(info.state, InstanceState::Running { .. });
+                let note = running
+                    .then(|| widgets::warning_note(t("changesNextStart")).into_any_element());
+                let groups = self.options.update(cx, |options, cx| {
+                    let groups = tab.groups().iter();
+                    groups
+                        .map(|group| options.section(*group, window, cx))
+                        .collect::<Vec<_>>()
+                });
+                note.into_iter().chain(groups).collect()
+            }
+        };
+        page.child(
+            div().flex_1().min_h_0().relative().child(
+                div()
+                    .id(self.tab.label())
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .child(v_flex().px_4().pb_6().gap(px(16.)).children(cards)),
+            ),
+        )
+        .into_any_element()
+    }
+}

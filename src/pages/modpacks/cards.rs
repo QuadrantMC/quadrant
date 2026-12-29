@@ -134,6 +134,7 @@ impl Cards {
                     .flex_wrap()
                     .pt_3()
                     .gap_2()
+                    .children(play_button(place, &modpack.name, cx))
                     .child(mods)
                     .children(self.newer_copy(place, modpack, cloud, cx))
                     .children(self.first_sync(place, modpack, cloud, cx))
@@ -163,6 +164,7 @@ impl Cards {
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
             .children(self.first_sync(place, modpack, cloud, cx))
+            .children(play_button(place, &modpack.name, cx))
             .child(self.apply(place, modpack, cx))
             .child(self.local_menu(place, modpack, cloud, false, cx));
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
@@ -439,6 +441,22 @@ impl Cards {
                 move |window, cx| sync_panel::ask_delete(&record, window, cx),
             ))
         })
+    }
+}
+
+/// The button that plays the modpack in an instance of its own, in a build that
+/// has them.
+fn play_button(place: usize, name: &str, cx: &mut App) -> Option<Button> {
+    #[cfg(feature = "launcher")]
+    return Some(crate::instances::play::button(
+        &format!("pack-{place}"),
+        crate::instances::Target::Modpack(name.to_string()),
+        cx,
+    ));
+    #[cfg(not(feature = "launcher"))]
+    {
+        let _ = (place, name, cx);
+        None
     }
 }
 

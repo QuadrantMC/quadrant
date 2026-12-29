@@ -214,6 +214,8 @@ pub struct SettingsPage {
     language: Picker<Locale>,
     color_theme: Picker<ThemeId>,
     preferred_provider: Picker<Provider>,
+    #[cfg(feature = "launcher")]
+    launcher: Entity<super::instances::defaults::LauncherDefaults>,
 }
 
 fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
@@ -307,6 +309,8 @@ impl SettingsPage {
             language,
             color_theme,
             preferred_provider,
+            #[cfg(feature = "launcher")]
+            launcher: gpui::AppContext::new(cx, |_| Default::default()),
         };
         page.reload(true, cx);
         page
@@ -664,6 +668,7 @@ impl SettingsPage {
                     .into_iter()
                     .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
+            .children(self.launcher_defaults())
             .child(
                 v_flex()
                     .items_start()
@@ -676,6 +681,21 @@ impl SettingsPage {
                             .on_click(|_, _, cx| cx.open_url(PRIVACY_URL)),
                     ),
             )
+    }
+
+    /// How Quadrant's own instances start, in a build that has them.
+    /// Folds the launcher's defaults out, or back in.
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn preview_launcher_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.launcher
+            .update(cx, |defaults, cx| defaults.toggle(window, cx));
+    }
+
+    fn launcher_defaults(&self) -> Option<AnyElement> {
+        #[cfg(feature = "launcher")]
+        return Some(self.launcher.clone().into_any_element());
+        #[cfg(not(feature = "launcher"))]
+        None
     }
 
     fn render_prism_folder(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {

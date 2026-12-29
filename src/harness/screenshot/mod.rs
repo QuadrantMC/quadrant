@@ -17,6 +17,8 @@ mod camera;
 #[cfg(windows)]
 mod hit_test;
 #[cfg(feature = "launcher")]
+mod instances;
+#[cfg(feature = "launcher")]
 mod minecraft;
 mod modpacks;
 mod mods;
@@ -75,6 +77,9 @@ enum Scene {
     Themes,
     InstalledContent,
     Account,
+    /// The Instances page, with instances made for it.
+    #[cfg(feature = "launcher")]
+    Instances,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -104,6 +109,8 @@ impl Scene {
         Scene::Themes,
         Scene::InstalledContent,
         Scene::Account,
+        #[cfg(feature = "launcher")]
+        Scene::Instances,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -128,6 +135,8 @@ impl Scene {
             Scene::Themes => "themes",
             Scene::InstalledContent => "installed-content",
             Scene::Account => "account",
+            #[cfg(feature = "launcher")]
+            Scene::Instances => "instances",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -166,6 +175,8 @@ impl Scene {
             Scene::Themes => settings::themes(stage, camera).await,
             Scene::InstalledContent => mods::installed_content(stage, camera).await,
             Scene::Account => account::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::Instances => instances::page(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,

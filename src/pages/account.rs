@@ -27,7 +27,7 @@ use crate::{
 };
 
 #[cfg(feature = "launcher")]
-pub(super) mod minecraft;
+pub mod minecraft;
 mod uploads;
 
 #[cfg(feature = "launcher")]

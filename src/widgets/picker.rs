@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{
     IndexPath,
-    select::{Select, SelectEvent, SelectItem, SelectState},
+    select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
 
 use crate::{i18n::t, theme};
@@ -71,7 +71,7 @@ impl<V: Clone + PartialEq> SelectItem for Choice<V> {
 
 /// A setting's select: a pill at most `max-w-xs` wide over a list of choices.
 pub struct Picker<V: Clone + PartialEq + 'static> {
-    state: Entity<SelectState<Vec<Choice<V>>>>,
+    state: Entity<SelectState<SearchableVec<Choice<V>>>>,
     choices: Vec<Choice<V>>,
     _picked: Subscription,
 }
@@ -86,9 +86,33 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        Self::build(choices, selected, false, on_pick, window, cx)
+    }
+
+    /// [`Self::new`] with a field to search a long list in.
+    #[cfg(feature = "launcher")]
+    pub fn searchable(
+        choices: Vec<Choice<V>>,
+        selected: &V,
+        on_pick: impl Fn(V, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::build(choices, selected, true, on_pick, window, cx)
+    }
+
+    fn build(
+        choices: Vec<Choice<V>>,
+        selected: &V,
+        searchable: bool,
+        on_pick: impl Fn(V, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let row = choices.iter().position(|choice| choice.value == *selected);
         let row = row.map(|row| IndexPath::default().row(row));
-        let state = cx.new(|cx| SelectState::new(choices.clone(), row, window, cx));
+        let items = SearchableVec::new(choices.clone());
+        let state = cx.new(|cx| SelectState::new(items, row, window, cx).searchable(searchable));
         let _picked = cx.subscribe(&state, move |_, event, cx| {
             if let SelectEvent::Confirm(Some(value)) = event {
                 on_pick(value.clone(), cx);
@@ -119,8 +143,9 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
     ) {
         if choices != self.choices {
             self.choices.clone_from(&choices);
-            self.state
-                .update(cx, |state, cx| state.set_items(choices, window, cx));
+            self.state.update(cx, |state, cx| {
+                state.set_items(SearchableVec::new(choices), window, cx)
+            });
         }
         self.select(selected, window, cx);
     }

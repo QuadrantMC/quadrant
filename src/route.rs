@@ -5,6 +5,8 @@ use crate::{assets::MdIcon, i18n::t};
 /// A top-level page, in rail order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Route {
+    #[cfg(feature = "launcher")]
+    Instances,
     Modpacks,
     CurrentModpack,
     Search,
@@ -14,7 +16,9 @@ pub enum Route {
 }
 
 impl Route {
-    pub const ALL: [Route; 6] = [
+    pub const ALL: &[Route] = &[
+        #[cfg(feature = "launcher")]
+        Route::Instances,
         Route::Modpacks,
         Route::CurrentModpack,
         Route::Search,
@@ -27,6 +31,8 @@ impl Route {
     /// the key of the page's title.
     pub fn name(self) -> &'static str {
         match self {
+            #[cfg(feature = "launcher")]
+            Route::Instances => "instances",
             Route::Modpacks => "apply",
             Route::CurrentModpack => "currentModpack",
             Route::Search => "search",
@@ -37,7 +43,10 @@ impl Route {
     }
 
     pub fn from_name(name: &str) -> Option<Route> {
-        Route::ALL.into_iter().find(|route| route.name() == name)
+        Route::ALL
+            .iter()
+            .copied()
+            .find(|route| route.name() == name)
     }
 
     /// The page title, in the chosen language.
@@ -47,6 +56,8 @@ impl Route {
 
     pub fn icon(self) -> MdIcon {
         match self {
+            #[cfg(feature = "launcher")]
+            Route::Instances => MdIcon::SportsEsports,
             Route::Modpacks => MdIcon::Check,
             Route::CurrentModpack => MdIcon::Description,
             Route::Search => MdIcon::Search,
@@ -113,7 +124,7 @@ mod tests {
     #[test]
     fn page_names_round_trip_as_the_desktop_app_writes_them() {
         for route in Route::ALL {
-            assert_eq!(Route::from_name(route.name()), Some(route));
+            assert_eq!(Route::from_name(route.name()), Some(*route));
         }
         assert_eq!(
             Route::from_name("currentModpack"),
@@ -157,10 +168,12 @@ mod tests {
 
     #[test]
     fn titles_come_from_the_desktop_strings() {
-        let titles = Route::ALL.map(|route| route.label().to_string());
+        let titles: Vec<_> = Route::ALL.iter().map(|route| route.label()).collect();
         assert_eq!(
             titles,
             [
+                #[cfg(feature = "launcher")]
+                "Instances",
                 "Apply",
                 "Current modpack",
                 "Search",

@@ -255,6 +255,16 @@ pub fn show(cx: &mut App, kind: SnackbarKind, message: impl Into<SharedString>) 
     );
 }
 
+/// An amber one that stays longer, for what the user may not have looked at.
+pub fn warning(text: SharedString) -> Snack {
+    Snack {
+        kind: SnackbarKind::Warning,
+        message: Message::Text(text),
+        timeout: Duration::from_millis(15_000),
+        remember: true,
+    }
+}
+
 /// Puts `snack` up in place of the current snackbar until its timeout.
 pub fn present(cx: &mut App, snack: Snack) {
     let Snack {

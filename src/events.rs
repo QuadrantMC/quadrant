@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use quadrant_core::events::{HostEvent, ModpackSyncWarning, Progress};
 use tokio::sync::broadcast::error::RecvError;
 
+#[cfg(feature = "launcher")]
+use crate::instances::Instances;
 use crate::{
     backend::Backend,
     i18n::t_with,
@@ -92,7 +94,7 @@ fn show(event: &HostEvent, cx: &mut App) {
             let text = t_with("modpackPushFailed", &[("name", modpack)]);
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(AFTER_THE_CHANGE).await;
-                cx.update(|cx| snackbar::present(cx, warning_snack(text)));
+                cx.update(|cx| snackbar::present(cx, snackbar::warning(text)));
             })
             .detach();
         }
@@ -108,7 +110,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::AccountChanged
         | HostEvent::SyncedModpacksChanged { .. } => {}
         #[cfg(feature = "launcher")]
-        HostEvent::Instance(_) => {}
+        HostEvent::Instance(event) => Instances::heard(event, cx),
     }
 }
 
@@ -143,16 +145,7 @@ fn sync_warning_snack(warning: &ModpackSyncWarning) -> Snack {
     } else {
         t_with("modpackSyncNeedsReview", &[name])
     };
-    warning_snack(text)
-}
-
-fn warning_snack(text: SharedString) -> Snack {
-    Snack {
-        kind: SnackbarKind::Warning,
-        message: Message::Text(text),
-        timeout: Duration::from_millis(15_000),
-        remember: true,
-    }
+    snackbar::warning(text)
 }
 
 /// Acts as if the host had sent `event`.

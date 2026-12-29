@@ -103,6 +103,11 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
     })
 }
 
+/// What to say of a failure of the account itself.
+pub fn known_words(error: &MinecraftError) -> SharedString {
+    key(error).map_or_else(|| t("errorUnknownNoDetails"), t)
+}
+
 pub fn words(error: MinecraftError) -> SharedString {
     match key(&error) {
         Some(key) => t(key),

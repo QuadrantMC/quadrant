@@ -482,7 +482,7 @@ async fn measure_idle(stage: &Stage) -> Result<Measured> {
     let mut recording = frames::Recording::default();
     let mut idle_frames = Vec::new();
     let mut profiles = serde_json::Map::new();
-    for route in Route::ALL {
+    for &route in Route::ALL {
         stage.show(route)?;
         stage.timer(SETTLE).await;
         let profiling = start_profile(stage)?;
@@ -520,7 +520,7 @@ async fn prepare(
     })?;
     match scenario {
         Scenario::SwitchPages => {
-            for route in Route::ALL {
+            for &route in Route::ALL {
                 stage.show(route)?;
             }
             stage.show(Route::Modpacks)?;

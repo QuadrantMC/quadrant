@@ -80,6 +80,15 @@ md_icons! {
     // Prism Launcher menu
     ViewList => "view-list",
     MoreHoriz => "more-horiz",
+    // Instances
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    SportsEsports => "sports-esports",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    PlayArrow => "play-arrow",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Stop => "stop",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Build => "build",
     // Title bar
     MarkEmailRead => "mark-email-read",
     #[cfg_attr(not(feature = "updater"), expect(dead_code))]

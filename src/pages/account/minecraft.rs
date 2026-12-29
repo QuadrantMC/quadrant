@@ -46,6 +46,8 @@ use crate::{
     widgets::{self, Button},
 };
 use dialogs::Reason;
+pub use dialogs::unlock;
+pub use op::known_words;
 use op::{Op, Outcome, Remedy};
 #[cfg(feature = "screenshot")]
 pub use preview::Preview;
@@ -457,7 +459,7 @@ impl MinecraftSection {
                 this.child(opener(
                     unlock,
                     |op| matches!(op, Op::Unlock(_)),
-                    |_: &mut Self, window, cx| dialogs::unlock(window, cx),
+                    |_: &mut Self, window, cx| dialogs::unlock(|_, _| {}, window, cx),
                     cx,
                 ))
             })
@@ -475,7 +477,7 @@ impl MinecraftSection {
                 this.child(opener(
                     check,
                     |op| matches!(op, Op::Unlock(_)),
-                    |_: &mut Self, window, cx| dialogs::unlock(window, cx),
+                    |_: &mut Self, window, cx| dialogs::unlock(|_, _| {}, window, cx),
                     cx,
                 ))
             })

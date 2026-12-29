@@ -12,6 +12,8 @@ use gpui_component::WindowExt as _;
 use quadrant_core::models::LocalModpack;
 
 use super::{Stage, WINDOW, samples};
+#[cfg(feature = "launcher")]
+use crate::pages::{InstancesPage, SettingsPage};
 use crate::{
     harness::stage::{move_pointer, scroll},
     local_packs::LocalPacks,
@@ -40,6 +42,14 @@ macro_rules! pages {
             self.on(Route::$variant, pick, f)
         }
     )*};
+}
+
+#[cfg(feature = "launcher")]
+impl Stage {
+    pages! {
+        instances: Instances(InstancesPage),
+        settings: Settings(SettingsPage),
+    }
 }
 
 impl Stage {

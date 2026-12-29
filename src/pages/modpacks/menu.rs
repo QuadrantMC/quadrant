@@ -1,4 +1,5 @@
-//! The ⋯ menus of the Apply page, which hold what is rarely done with a pack.
+//! The ⋯ menus of the Apply and Instances pages, which hold what is rarely done
+//! with a pack or an instance.
 
 use gpui::{
     App, ElementId, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,

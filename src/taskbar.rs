@@ -17,6 +17,8 @@ pub enum Job {
     Update,
     Export,
     ModpackDownload,
+    #[cfg(feature = "launcher")]
+    GameInstall,
 }
 
 /// The jobs under way and their percentages, the most recently moved last. The
