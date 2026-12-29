@@ -872,7 +872,9 @@ impl Cards {
     }
 }
 
-/// What came last among the rows of a list, which is to say `T`.
+/// What came last among the rows of a list, which is to say `T`. It comes from
+/// above: a row on a panel paints its slice of that over the row before it, and
+/// would cover what comes from below.
 pub struct Coming<T>(Option<(T, Play, Ramp, Placed)>);
 
 impl<T> Default for Coming<T> {
@@ -885,6 +887,7 @@ impl<T> Coming<T> {
     /// Brings `new` in from the next frame on. What came before it is in its
     /// place at once.
     pub fn come(&mut self, new: T, play: Play) {
+        let play = play.from_above_if(true);
         self.0 = Some((new, play, Ramp::default(), play.at(0.)));
     }
 
@@ -1632,7 +1635,7 @@ mod tests {
         // Scrolled into view in the middle, it joins its own entrance.
         change(&view, cx, |state| state.1 = 2);
         assert_eq!(top(cx, "old"), 0.);
-        assert!(top(cx, "new") > 16. && top(cx, "new") < 40.);
+        assert!(top(cx, "new") < 16. && top(cx, "new") > -8.);
         at_rest(cx);
         assert_eq!((top(cx, "old"), top(cx, "new")), (0., 16.));
         assert!(view.read_with(cx, |view, _| view.state.0.0.is_none()));

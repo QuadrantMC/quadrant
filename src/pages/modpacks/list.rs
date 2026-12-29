@@ -592,7 +592,7 @@ mod tests {
         );
         assert!(cx.debug_bounds("list-status").is_some());
         found(vec![alpha.clone(), gamma.clone()], &mut cx);
-        assert!((comes_in("pack-0", &mut cx) - 8.).abs() < 1.);
+        assert!((comes_in("pack-0", &mut cx) + 8.).abs() < 1.);
 
         // Another version of one, then one that was made just now.
         let mut newer = gamma.clone();
@@ -604,13 +604,13 @@ mod tests {
         frame(&mut cx, MS);
         let last = top("pack-2", &mut cx);
         assert_eq!(top("pack-0", &mut cx), first);
-        assert!((comes_in("pack-1", &mut cx) - 24.).abs() < 1.);
+        assert!((comes_in("pack-1", &mut cx) + 24.).abs() < 1.);
         assert_eq!(top("pack-2", &mut cx), last);
 
         // The applied one, as its large card.
         found(vec![alpha, pack("Beta", true), newer], &mut cx);
         let row = top("pack-1", &mut cx);
-        assert!((comes_in("applied-pack", &mut cx) - 24.).abs() < 1.);
+        assert!((comes_in("applied-pack", &mut cx) + 24.).abs() < 1.);
         assert_eq!(top("pack-1", &mut cx), row);
 
         cx.update(|_, cx| cx.set_reduce_motion(true));

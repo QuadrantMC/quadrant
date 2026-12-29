@@ -595,7 +595,7 @@ mod tests {
         wait_for(&mut cx, "the locations", |cx| {
             cx.debug_bounds("location-1").is_some()
         });
-        let near = |from: f32| assert!((from - 8.).abs() < 1., "{from}");
+        let near = |from: f32| assert!((from + 8.).abs() < 1., "{from}");
         near(comes_in("location-1", &mut cx));
 
         let press = |name: &'static str, cx: &mut VisualTestContext| {
