@@ -9,6 +9,7 @@
 //!   it has no Vulkan driver of its own either.
 
 use std::{
+    collections::HashSet,
     io::Read as _,
     path::{Path, PathBuf},
 };
@@ -161,7 +162,7 @@ pub async fn prepare(
         let mesa = install_mesa(shared, platform.arch, check, report).await?;
         let (shared, java) = (shared.clone(), java.clone());
         graphics.java =
-            tokio::task::spawn_blocking(move || java_with(&shared, &java, &mesa)).await??;
+            tokio::task::spawn_blocking(move || java_with(&shared, &java, &mesa, check)).await??;
         graphics.env = vec![variable("GALLIUM_DRIVER", "zink")];
     } else {
         graphics.env = linux_variables(mesas_egl(&egl_folders()));
@@ -228,11 +229,7 @@ async fn install_mesa(
     tokio::task::spawn_blocking(move || {
         let partial = PartialFolder::beside(&folder)?;
         unpack_mesa(&archive, &partial.0)?;
-        if folder.is_dir() {
-            let old = PartialFolder(files::partial_path(&folder));
-            std::fs::rename(&folder, &old.0)?;
-        }
-        partial.finish(&folder)?;
+        partial.repair(&folder)?;
         std::fs::remove_file(&archive)?;
         Ok::<_, anyhow::Error>(())
     })
@@ -277,9 +274,12 @@ fn unpack_mesa(archive: &Path, folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// In a copy of a Java, the folder it is a copy of.
+const COPY_OF: &str = "copy-of.txt";
+
 /// A copy of `java` with the files of `mesa` beside its program. It takes next
 /// to no room, since it shares the files with the original.
-fn java_with(shared: &Shared, java: &Java, mesa: &Path) -> Result<Java> {
+fn java_with(shared: &Shared, java: &Java, mesa: &Path, check: Check) -> Result<Java> {
     let unusable = || anyhow!("{} has no folder of its own", java.program.display());
     let home = java
         .program
@@ -291,19 +291,49 @@ fn java_with(shared: &Shared, java: &Java, mesa: &Path) -> Result<Java> {
     let of = format!("{MESA} {} {}", java.version, home.display());
     let name = format!("java-{}", &hex::encode(Sha1::digest(of))[..12]);
     let folder = shared.mesa().join(name);
-    if !folder.is_dir() {
+    if !folder.is_dir() || check == Check::Full {
         let partial = PartialFolder::beside(&folder)?;
         link_folder(home, &partial.0)?;
         for file in MESA_FILES {
             link_file(&mesa.join(file), &partial.0.join("bin").join(file))?;
         }
-        partial.finish(&folder)?;
+        std::fs::write(partial.0.join(COPY_OF), &*home.to_string_lossy())?;
+        partial.repair(&folder)?;
     }
     let program = java.program.file_name().ok_or_else(unusable)?;
     Ok(Java {
         program: folder.join("bin").join(program),
         ..java.clone()
     })
+}
+
+/// Deletes the builds of Mesa that updates have replaced, and the copies of
+/// Javas that are gone or have a newer copy. Returns how many went. Don't call
+/// it while a game runs.
+pub fn delete_replaced(shared: &Shared) -> usize {
+    let entries = std::fs::read_dir(shared.mesa()).into_iter().flatten();
+    let mut folders: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort_by_cached_key(|folder| {
+        let made = folder.join(COPY_OF).metadata();
+        std::cmp::Reverse(made.and_then(|file| file.modified()).ok())
+    });
+    let mut copied = HashSet::new();
+    folders.retain(
+        |folder| match std::fs::read_to_string(folder.join(COPY_OF)) {
+            Ok(home) => !Path::new(&home).is_dir() || !copied.insert(home),
+            Err(_) => !folder.ends_with(MESA),
+        },
+    );
+    let deleted = folders.iter().filter(|folder| {
+        std::fs::remove_dir_all(folder)
+            .inspect_err(|error| log::warn!("Couldn't delete {}: {error}", folder.display()))
+            .is_ok()
+    });
+    deleted.count()
 }
 
 fn link_folder(from: &Path, to: &Path) -> Result<()> {
@@ -406,16 +436,41 @@ mod tests {
             write(&mesa.join(file), file);
         }
         let original = java(&home.join("bin/java.exe"));
-        let copy = java_with(&shared, &original, &mesa).unwrap();
+        let with_mesa = |java: &Java, check| java_with(&shared, java, &mesa, check);
+        let copy = with_mesa(&original, Check::Quick).unwrap();
         assert!(copy.program.starts_with(shared.mesa()));
         assert!(copy.program.with_file_name("opengl32.dll").is_file());
         assert!(copy.program.is_file());
         assert!(!home.join("bin/opengl32.dll").exists());
-        assert_eq!(java_with(&shared, &original, &mesa).unwrap(), copy);
+        assert_eq!(with_mesa(&original, Check::Quick).unwrap(), copy);
+
+        // Repairing Java replaces its files, and then the copy's too.
+        let module = copy.program.ancestors().nth(2).unwrap().join("lib/modules");
+        std::fs::write(&module, "damaged").unwrap();
+        std::fs::remove_file(home.join("lib/modules")).unwrap();
+        write(&home.join("lib/modules"), "lib/modules");
+        assert_eq!(with_mesa(&original, Check::Full).unwrap(), copy);
+        assert_eq!(std::fs::read(&module).unwrap(), b"lib/modules");
+
+        // The copies go with what they are of, and when there is a newer one.
+        write(&shared.mesa().join("1.0/x64/opengl32.dll"), "old");
+        write(&shared.mesa().join(MESA).join("x64/opengl32.dll"), "new");
+        assert_eq!(delete_replaced(&shared), 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let updated = Java {
+            version: "21.0.10".to_string(),
+            ..original.clone()
+        };
+        let newer = with_mesa(&updated, Check::Quick).unwrap();
+        assert_eq!(delete_replaced(&shared), 1);
+        assert!(newer.program.is_file() && !copy.program.exists());
+        std::fs::rename(&home, dir.path().join("gone")).unwrap();
+        assert_eq!(delete_replaced(&shared), 1);
+        assert!(!newer.program.exists() && shared.mesa().join(MESA).is_dir());
         // The one in Windows' own folder is only a stand-in.
         write(&dir.path().join("system/bin/java.exe"), "");
         let stand_in = java(&dir.path().join("system/bin/java.exe"));
-        assert!(java_with(&shared, &stand_in, &mesa).is_err());
+        assert!(with_mesa(&stand_in, Check::Quick).is_err());
     }
 
     #[tokio::test]

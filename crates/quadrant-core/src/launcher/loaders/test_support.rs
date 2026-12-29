@@ -114,14 +114,22 @@ impl Servers {
     }
 
     pub fn has_forge(&self, minecraft: &str, version: &str, installer: &[u8]) {
-        let published = format!("{minecraft}-{version}");
-        let list = format!("<versions><version>{published}</version></versions>");
+        self.has_forges(minecraft, &[(version, installer)]);
+    }
+
+    /// Several versions, the first of them recommended.
+    pub fn has_forges(&self, minecraft: &str, installers: &[(&str, &[u8])]) {
+        let mut list = String::new();
+        for (version, installer) in installers {
+            let published = format!("{minecraft}-{version}");
+            list.push_str(&format!("<version>{published}</version>"));
+            let path = format!("{MAVEN}/{published}/forge-{published}-installer.jar");
+            self.has(&path, installer);
+            self.has(&format!("{path}.sha1"), sha1(installer));
+        }
         self.has(&format!("{MAVEN}/maven-metadata.xml"), list);
-        let marks = json!({"promos": {format!("{minecraft}-recommended"): version}});
+        let marks = json!({"promos": {format!("{minecraft}-recommended"): installers[0].0}});
         self.has("/forge-marks.json", marks.to_string());
-        let path = format!("{MAVEN}/{published}/forge-{published}-installer.jar");
-        self.has(&path, installer);
-        self.has(&format!("{path}.sha1"), sha1(installer));
     }
 
     pub fn shared(&self) -> Shared {

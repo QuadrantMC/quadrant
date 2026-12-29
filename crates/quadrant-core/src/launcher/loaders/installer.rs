@@ -70,7 +70,8 @@ struct OldInstall {
     strip_meta: bool,
 }
 
-/// Runs the installer at `address`.
+/// Runs the installer at `address`. One at a time for a Minecraft version, see
+/// [`record::lock_installs`](super::record::lock_installs).
 pub(super) async fn install(job: &Job<'_>, address: String) -> Result<Made> {
     let folder = job.shared.loaders().join("installers");
     let installer = folder.join(format!("{}.jar", paths::file_name(job.id)?));
@@ -94,6 +95,7 @@ pub(super) async fn install(job: &Job<'_>, address: String) -> Result<Made> {
     }
     .await;
     // It has several MB, and nothing needs it again.
+    let _ = std::fs::remove_file(files::kept_sidecar(&installer));
     let _ = std::fs::remove_file(&installer);
     made
 }
@@ -137,7 +139,7 @@ fn old_version_file(mut file: Value, name: &MavenName, jar: &OwnFile) -> Result<
     for library in libraries {
         if library["name"] == name.to_string() {
             library["downloads"] = json!({
-                "artifact": {"path": jar.path, "sha1": jar.sha1, "size": jar.size, "url": ""},
+                "artifact": {"path": jar.path, "sha1": jar.stamp.sha1, "size": jar.stamp.size, "url": ""},
             });
         }
     }

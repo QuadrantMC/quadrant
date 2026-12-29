@@ -148,12 +148,7 @@ fn unpack(archive: &Path, folder: &Path, mut record: Record, platform: &Platform
     }
     record.program = find_program(&partial.0, platform)
         .ok_or_else(|| untrusted(format!("{} has no Java", archive.display())))?;
-    if folder.is_dir() {
-        // A repair. Without the record the old one is no Java any more.
-        let _ = std::fs::remove_file(Record::path(folder));
-        std::fs::remove_dir_all(folder)?;
-    }
-    partial.finish(folder)?;
+    partial.repair(folder)?;
     record.write(folder)
 }
 
@@ -186,12 +181,15 @@ mod tests {
     fn archive() -> Vec<u8> {
         let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         let mut archive = tar::Builder::new(gzip);
-        let mut header = tar::Header::new_gnu();
-        header.set_size(7);
-        header.set_mode(0o755);
-        archive
-            .append_data(&mut header, "jdk-21-jre/bin/java", &b"program"[..])
-            .unwrap();
+        for file in ["bin/java", "lib/modules"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(7);
+            header.set_mode(0o755);
+            let path = format!("jdk-21-jre/{file}");
+            archive
+                .append_data(&mut header, path, &b"program"[..])
+                .unwrap();
+        }
         archive.into_inner().unwrap().finish().unwrap()
     }
 
@@ -244,9 +242,15 @@ mod tests {
         let folder = java.program.ancestors().nth(4).unwrap();
         assert!(!folder.join("jre.tar.gz").exists());
 
+        // A repair leaves alone what is right, since a game may run on it.
+        let intact = java.program.ancestors().nth(2).unwrap().join("lib/modules");
+        let made = |file: &Path| file.metadata().unwrap().created().unwrap();
+        let before = made(&intact);
         std::fs::write(&java.program, "damaged").unwrap();
         assert_eq!(install(21, Check::Full).await.unwrap(), java);
         assert_eq!(std::fs::read(&java.program).unwrap(), b"program");
+        assert_eq!(made(&intact), before);
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
         // 20 is gone and 21 does as well, but nothing stands in for 8.
         assert_eq!(install(20, Check::Quick).await.unwrap(), java);
         let refused = install(8, Check::Quick).await.unwrap_err();

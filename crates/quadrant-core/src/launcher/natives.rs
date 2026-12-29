@@ -10,7 +10,7 @@ use anyhow::Context as _;
 use sha1::{Digest, Sha1};
 
 use super::{
-    files::Check,
+    files::{self, Check},
     library::NativesJar,
     paths::{self, untrusted},
     platform::{Arch, Platform},
@@ -38,8 +38,7 @@ pub async fn unpack(
         name.push_str(&hex::encode(hasher.finalize())[..12]);
     }
     let folder = shared.natives().join(name);
-    let again = check == Check::Full && !jars.is_empty();
-    if folder.is_dir() && !again {
+    if folder.is_dir() && (check == Check::Quick || jars.is_empty()) {
         return Ok(folder);
     }
     let jars = jars.to_vec();
@@ -51,15 +50,7 @@ pub async fn unpack(
             unpack_jar(jar, &partial.0)
                 .with_context(|| format!("couldn't unpack {}", jar.file.name))?;
         }
-        if again && folder.is_dir() {
-            // Windows keeps the folder of a game that runs. Then it was good
-            // enough to start that one.
-            let old = PartialFolder(super::files::partial_path(&folder));
-            if let Err(error) = std::fs::rename(&folder, &old.0) {
-                log::warn!("Keeping the natives in {}: {error}", folder.display());
-            }
-        }
-        partial.finish(&folder)?;
+        partial.repair(&folder)?;
         Ok(folder)
     })
     .await?
@@ -117,7 +108,7 @@ pub(super) struct PartialFolder(pub PathBuf);
 
 impl PartialFolder {
     pub fn beside(folder: &Path) -> Result<Self> {
-        let partial = super::files::partial_path(folder);
+        let partial = files::partial_path(folder);
         std::fs::create_dir(&partial)?;
         Ok(Self(partial))
     }
@@ -129,6 +120,47 @@ impl PartialFolder {
             result => Ok(result?),
         }
     }
+
+    /// Gives it its real name, or replaces what is wrong in the folder that has
+    /// it already. The rest of that stays as it is, since another instance's
+    /// game may run with it.
+    pub fn repair(self, folder: &Path) -> Result<()> {
+        if folder.is_dir() {
+            repair_folder(&self.0, folder)
+        } else {
+            self.finish(folder)
+        }
+    }
+}
+
+fn repair_folder(right: &Path, folder: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(right)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), folder.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        let there = to.symlink_metadata().ok().map(|there| there.file_type());
+        if kind.is_dir() && there.is_some_and(|there| there.is_dir()) {
+            repair_folder(&from, &to)?;
+            continue;
+        }
+        let same = if kind.is_symlink() {
+            from.read_link().ok() == to.read_link().ok()
+        } else {
+            there.is_some_and(|there| there.is_file())
+                && files::hash::<Sha1>(&from)? == files::hash::<Sha1>(&to)?
+        };
+        if same {
+            continue;
+        }
+        if kind.is_dir() && there.is_some() {
+            std::fs::remove_file(&to)?;
+        } else if there.is_some_and(|there| there.is_dir()) {
+            std::fs::remove_dir_all(&to)?;
+        }
+        std::fs::rename(&from, &to)
+            .with_context(|| format!("couldn't replace {}", to.display()))?;
+    }
+    Ok(())
 }
 
 impl Drop for PartialFolder {

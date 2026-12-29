@@ -116,8 +116,8 @@ async fn replaced_versions_go_unless_an_instance_wants_them() {
         let fabric = exactly(ModLoader::Fabric, version);
         get(&shared, "1.12.2", &fabric).await.unwrap();
     }
-    let used = |_, minecraft: &str, version: &str| (minecraft, version) == ("1.12.2", "1");
-    assert_eq!(delete_replaced(&shared, used), 1);
+    let used = exactly(ModLoader::Fabric, "1");
+    assert_eq!(delete_replaced(&shared, &[("1.12.2", &used)]), 1);
     let left: Vec<_> = Record::all(&shared)
         .into_iter()
         .map(|record| record.version)
@@ -146,4 +146,44 @@ async fn forge_is_a_beta_until_a_version_is_recommended() {
         let listed = listed.unwrap();
         assert_eq!((listed[0].stable, listed[0].recommended), (stable, false));
     }
+}
+
+#[tokio::test]
+async fn a_damaged_version_file_is_written_again() {
+    let servers = Servers::new();
+    servers.has_fabric(&["1"]);
+    servers.has_fabric_profile("1");
+    let (shared, fabric) = (servers.shared(), latest(ModLoader::Fabric));
+    get(&shared, "1.12.2", &fabric).await.unwrap();
+    let file = shared.version_file("fabric-1-1.12.2").unwrap();
+    let right = std::fs::read(&file).unwrap();
+    let other = String::from_utf8(right.clone()).unwrap();
+    for damaged in [String::new(), other.replace("Knot", "Wrong")] {
+        std::fs::write(&file, damaged).unwrap();
+        let game = get(&shared, "1.12.2", &fabric).await.unwrap().game;
+        assert_eq!(game.version.main_class, "Knot");
+        assert!(std::fs::read(&file).unwrap() == right);
+    }
+}
+
+#[tokio::test]
+async fn what_an_instance_follows_stays_beside_a_newer_beta() {
+    let left = |shared: &Shared| {
+        let records = Record::all(shared).into_iter();
+        records.map(|record| record.version).collect::<Vec<_>>()
+    };
+    let servers = Servers::new();
+    servers.has_fabric(&["1.0", "2.0-beta.1"]);
+    let shared = servers.shared();
+    for version in ["1.0", "2.0-beta.1"] {
+        servers.has_fabric_profile(version);
+        let fabric = exactly(ModLoader::Fabric, version);
+        get(&shared, "1.12.2", &fabric).await.unwrap();
+    }
+    let latest = latest(ModLoader::Fabric);
+    let beta = exactly(ModLoader::Fabric, "2.0-beta.1");
+    let used = [("1.12.2", &latest), ("1.12.2", &beta)];
+    assert_eq!(delete_replaced(&shared, &used), 0);
+    assert_eq!(delete_replaced(&shared, &used[..1]), 1);
+    assert_eq!(left(&shared), ["1.0"]);
 }

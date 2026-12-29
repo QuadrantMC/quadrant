@@ -20,6 +20,7 @@ use quadrant_core::{
         graphics::{self, Graphics},
         install::install_java,
         instance::Instance,
+        java,
         loaders::{self, InstalledGame},
         options::StartOptions,
     },
@@ -342,17 +343,22 @@ impl Launcher {
         if !list.unreadable.is_empty() {
             return Ok(());
         }
-        let loaders = loaders::delete_replaced(self.shared(), |kind, minecraft, version| {
-            list.instances.iter().any(|instance| {
-                instance.minecraft_version == minecraft
-                    && instance.loader.as_ref().is_some_and(|loader| {
-                        loader.kind == kind && loader.version.is_exactly(version)
-                    })
+        let instances = list.instances.iter();
+        let used: Vec<_> = instances
+            .filter_map(|instance| {
+                let loader = instance.loader.as_ref()?;
+                Some((instance.minecraft_version.as_str(), loader))
             })
-        });
-        let javas = quadrant_core::launcher::java::delete_replaced(self.shared(), &[]);
-        if loaders + javas > 0 {
-            log::info!("Deleted {loaders} replaced loaders and {javas} replaced Javas");
+            .collect();
+        let shared = self.shared();
+        let loaders = loaders::delete_replaced(shared, &used);
+        let javas = java::delete_replaced(shared, &[]);
+        // After the Javas, whose copies go with them.
+        let mesa = graphics::delete_replaced(shared);
+        if loaders + javas + mesa > 0 {
+            log::info!(
+                "Deleted what updates replaced: {loaders} loaders, {javas} Javas, {mesa} of Mesa"
+            );
         }
         Ok(())
     }

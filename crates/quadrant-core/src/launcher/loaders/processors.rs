@@ -16,7 +16,7 @@ use anyhow::{Context as _, anyhow};
 use serde::Deserialize;
 use sha1::Sha1;
 
-use super::archive;
+use super::{archive, record::Record};
 use crate::{
     Result,
     error::ErrorCode,
@@ -164,6 +164,7 @@ async fn process(work: &Work<'_>, processors: &[&Processor], java: &Java) -> Res
                 let what = format!("{} made a wrong {}", processor.jar, output.path);
                 return Ok(Processed::Wrong(what));
             }
+            bench.checked.insert(output.path);
         }
     }
     tell(processors.len());
@@ -194,6 +195,8 @@ struct Bench<'a> {
     names: HashMap<&'a str, Meaning>,
     /// What an earlier install made that is right for this one.
     reused: HashSet<String>,
+    /// What was made and has the hash that the profile has for it.
+    checked: HashSet<String>,
 }
 
 impl<'a> Bench<'a> {
@@ -233,6 +236,7 @@ impl<'a> Bench<'a> {
             folder,
             names,
             reused: HashSet::new(),
+            checked: HashSet::new(),
         })
     }
 
@@ -341,22 +345,27 @@ impl<'a> Bench<'a> {
         Ok(())
     }
 
-    /// Moves what was made into the libraries.
+    /// Moves what was made into the libraries. Versions of loaders for the same
+    /// Minecraft version share some of these files. Where nobody says what one
+    /// has to be, each comes out a little different and does for all of them,
+    /// so the one that is there stays: games may have it open.
     fn finish(self) -> Result<Vec<String>> {
         let mut made = Vec::new();
         files_in(&self.libraries(), "", &mut made)?;
+        let others = Record::all(self.work.shared);
+        let is_shared = |path: &String| {
+            let files = others.iter().flat_map(|other| &other.files);
+            let mut same = files.filter(|file| file.path == *path);
+            same.any(|file| file.is_intact(self.work.shared))
+        };
         for path in &made {
+            if !self.checked.contains(path) && is_shared(path) {
+                continue;
+            }
             let from = self.libraries().join(path);
             let to = self.work.shared.libraries().join(paths::relative(path)?);
             std::fs::create_dir_all(to.parent().context("a library has a folder")?)?;
-            if let Err(error) = std::fs::rename(&from, &to) {
-                // Windows keeps the file of a game that runs, which is fine
-                // when it is the same.
-                let same = files::hash::<Sha1>(&from)?;
-                if !files::has_hash::<Sha1>(&to, &same) {
-                    return Err(error.into());
-                }
-            }
+            files::move_into_place(&from, &to)?;
         }
         made.extend(self.reused.iter().cloned());
         Ok(made)

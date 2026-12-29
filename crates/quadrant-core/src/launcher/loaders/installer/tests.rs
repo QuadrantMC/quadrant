@@ -55,10 +55,19 @@ async fn an_old_installer_holds_the_loader_itself() {
     let installers = shared.loaders().join("installers");
     assert_eq!(std::fs::read_dir(installers).unwrap().count(), 0);
 
-    // What is damaged is put back.
-    std::fs::remove_file(servers.library(FORGE)).unwrap();
-    get(&shared, "1.5.2", &forge).await.unwrap();
-    assert!(servers.library(FORGE).is_file());
+    // What is damaged is put back, the game's copy included.
+    for damaged in [&servers.library(FORGE), &game.client_jar] {
+        std::fs::remove_file(damaged).unwrap();
+        let again = get(&shared, "1.5.2", &forge).await.unwrap().game;
+        assert!(damaged.is_file());
+        assert_eq!(again.client_jar, game.client_jar);
+    }
+    let copy = std::fs::read(&game.client_jar).unwrap();
+    std::fs::write(&game.client_jar, vec![0; copy.len()]).unwrap();
+    install(&shared, "1.5.2", Some(&forge), Check::Full, &|_| {})
+        .await
+        .unwrap();
+    assert!(std::fs::read(&game.client_jar).unwrap() == copy);
 }
 
 #[tokio::test]
@@ -81,6 +90,10 @@ async fn an_installer_is_not_trusted() {
 
 /// An installer since 1.12.2, whose processor copies a file.
 fn current_installer(processors: Value, data: Value) -> Vec<u8> {
+    installer_with(b"patch", processors, data)
+}
+
+fn installer_with(patch: &[u8], processors: Value, data: Value) -> Vec<u8> {
     let artifact = |path: &str, contents: &[u8]| json!({"artifact": {"path": path, "sha1": sha1(contents), "size": contents.len(), "url": ""}});
     let tool = tool();
     let profile = json!({
@@ -101,7 +114,7 @@ fn current_installer(processors: Value, data: Value) -> Vec<u8> {
     jar(&[
         ("install_profile.json", profile.to_string().as_bytes()),
         ("version.json", version.to_string().as_bytes()),
-        ("data/client.lzma", b"patch"),
+        ("data/client.lzma", patch),
         ("maven/tools/copy/1/copy-1.jar", &tool),
         ("maven/net/minecraftforge/forge/1/forge-1.jar", b"forge"),
     ])
@@ -144,6 +157,8 @@ fn offer_java(servers: &Servers) {
     let script = r#"#!/bin/sh
 [ "$3" = tools.a.very.long.name.Copy ] || exit 3
 [ "$4 $6" = "--in --out" ] || exit 4
+echo run >> "$0.runs"
+sleep 0.1
 cat "$5" "$PWD/libraries/../data/data/client.lzma" > "$7"
 "#;
     let manifest = json!({"files": {"bin/java": {
@@ -207,4 +222,89 @@ async fn processors_make_the_patched_game() {
         "errorLoaderInstallFailed"
     );
     assert!(!servers.library(made).exists());
+}
+
+/// Installers of two versions that make the same file without saying what has
+/// to come out, and get something else.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn alike() -> [Vec<u8>; 2] {
+    [&b"one"[..], b"another"].map(|patch| {
+        let processors = json!([{
+            "jar": "tools:copy:1",
+            "args": ["--in", "{BINPATCH}", "--out", "{MAPPED}"],
+        }]);
+        let data = json!({
+            "BINPATCH": {"client": "/data/client.lzma"},
+            "MAPPED": {"client": "[net.minecraft:client:1.12.2:srg]"},
+        });
+        installer_with(patch, processors, data)
+    })
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn two_versions_share_what_both_make() {
+    let servers = Servers::new();
+    let [first, second] = alike();
+    servers.has_forges(
+        "1.12.2",
+        &[("14.23.5.2859", &first), ("14.23.5.2860", &second)],
+    );
+    offer_java(&servers);
+    let shared = servers.shared();
+    let both = ["14.23.5.2859", "14.23.5.2860"].map(|version| exactly(ModLoader::Forge, version));
+    for forge in &both {
+        get(&shared, "1.12.2", forge).await.unwrap();
+    }
+    // Either still starts without a network.
+    for forge in &both {
+        get(&servers.offline(), "1.12.2", forge).await.unwrap();
+    }
+    // Also after one of them had to make it again.
+    let made = servers.library("net/minecraft/client/1.12.2/client-1.12.2-srg.jar");
+    std::fs::write(&made, "damaged").unwrap();
+    get(&shared, "1.12.2", &both[1]).await.unwrap();
+    for forge in &both {
+        get(&servers.offline(), "1.12.2", forge).await.unwrap();
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn instances_that_start_together_run_one_installer() {
+    let servers = Servers::new();
+    let [installer, _] = alike();
+    servers.has_forge("1.12.2", "14.23.5.2860", &installer);
+    offer_java(&servers);
+    let (shared, forge) = (servers.shared(), latest(ModLoader::Forge));
+    let later = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        get(&shared, "1.12.2", &forge).await
+    };
+    let (first, second) = tokio::join!(get(&shared, "1.12.2", &forge), later);
+    first.unwrap();
+    second.unwrap();
+    let java = shared.runtimes().join("jre-legacy-linux-x64/8u202/bin");
+    let runs = std::fs::read_to_string(java.join("java.runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1);
+}
+
+#[tokio::test]
+async fn the_recommended_version_stays_beside_the_latest() {
+    let servers = Servers::new();
+    let installer = current_installer(json!([]), json!({}));
+    let (recommended, newer) = ("14.23.5.2859", "14.23.5.2860");
+    servers.has_forges("1.12.2", &[(recommended, &installer), (newer, &installer)]);
+    let shared = servers.shared();
+    let follows = InstanceLoader {
+        kind: ModLoader::Forge,
+        version: LoaderVersion::Recommended,
+    };
+    for forge in [&latest(ModLoader::Forge), &follows] {
+        get(&shared, "1.12.2", forge).await.unwrap();
+    }
+    assert_eq!(delete_replaced(&shared, &[("1.12.2", &follows)]), 0);
+    let game = get(&servers.offline(), "1.12.2", &follows).await.unwrap();
+    assert_eq!(game.loader.unwrap().version, recommended);
+    assert_eq!(delete_replaced(&shared, &[]), 1);
 }

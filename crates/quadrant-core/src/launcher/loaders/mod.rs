@@ -33,7 +33,7 @@ use crate::{
     fs::write_file_atomically,
     models::{InstallProgress, ModLoader, Step, Transfer},
 };
-use record::Record;
+use record::{Record, Stamp};
 
 /// The loaders that Quadrant can install, in the order they are offered. The
 /// others have no source that could be installed from.
@@ -179,7 +179,8 @@ pub async fn install(
     if matches!(wanted.version, LoaderVersion::Exact { .. }) || !is_temporary(&error) {
         return Err(error);
     }
-    for record in installed_for(shared, minecraft, wanted) {
+    let installed = Record::all(shared);
+    for record in installed_for(&installed, minecraft, wanted) {
         let Some(record) = Record::read(shared, &record.id, check).await else {
             continue;
         };
@@ -192,11 +193,15 @@ pub async fn install(
 }
 
 /// The complete versions of the wanted loader, the best one first.
-fn installed_for(shared: &Shared, minecraft: &str, wanted: &InstanceLoader) -> Vec<Record> {
-    let mut records = Record::all(shared);
-    records.retain(|record| {
+fn installed_for<'a>(
+    installed: &'a [Record],
+    minecraft: &str,
+    wanted: &InstanceLoader,
+) -> Vec<&'a Record> {
+    let is_wanted = |record: &&Record| {
         record.complete && record.kind == wanted.kind && record.minecraft == minecraft
-    });
+    };
+    let mut records: Vec<_> = installed.iter().filter(is_wanted).collect();
     let recommended = wanted.version == LoaderVersion::Recommended;
     // Otherwise they stay in the order of their versions.
     records.sort_by_key(|record| (recommended && !record.recommended, !record.stable));
@@ -243,27 +248,62 @@ async fn install_listed(
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
     let id = version_id(kind, &loader.version, minecraft);
-    let record = match Record::read(shared, &id, check).await {
+    let mut record = match Record::read(shared, &id, check).await {
         Some(record) => record,
         None => {
-            log::info!("Installing {id}");
-            let made = make(shared, &id, minecraft, kind, loader, report).await?;
-            write_version_file(shared, &id, minecraft, made.version_file)?;
-            let record = Record {
-                id,
-                kind,
-                minecraft: minecraft.to_string(),
-                version: loader.version.clone(),
-                stable: loader.stable,
-                recommended: loader.recommended,
-                complete: false,
-                files: made.files,
+            let _lock = match is_made(kind) {
+                true => Some(record::lock_installs(shared, minecraft).await?),
+                false => None,
             };
-            record.write(shared)?;
-            record
+            // Another instance may have installed it meanwhile.
+            match Record::read(shared, &id, check).await {
+                Some(record) => record,
+                None => install_new(shared, id, minecraft, kind, loader, report).await?,
+            }
         }
     };
+    // The marks change after a version came out.
+    let marks = (loader.stable, loader.recommended);
+    if (record.stable, record.recommended) != marks {
+        record.change(shared, |record| (record.stable, record.recommended) = marks)?;
+    }
     finish(shared, record, check, report).await
+}
+
+/// Whether an installer has to make the loader's files.
+fn is_made(kind: ModLoader) -> bool {
+    matches!(kind, ModLoader::Forge | ModLoader::NeoForge)
+}
+
+async fn install_new(
+    shared: &Shared,
+    id: String,
+    minecraft: &str,
+    kind: ModLoader,
+    loader: &ListedLoader,
+    report: OnProgress<'_>,
+) -> Result<Record> {
+    log::info!("Installing {id}");
+    let made = make(shared, &id, minecraft, kind, loader, report).await?;
+    write_version_file(shared, &id, minecraft, made.version_file)?;
+    let game_jar = shared.client_jar(&id)?;
+    let record = Record {
+        version_file: Some(Stamp::of(&shared.version_file(&id)?)?),
+        game_jar: match game_jar.is_file() {
+            true => Some(Stamp::of(&game_jar)?),
+            false => None,
+        },
+        id,
+        kind,
+        minecraft: minecraft.to_string(),
+        version: loader.version.clone(),
+        stable: loader.stable,
+        recommended: loader.recommended,
+        complete: false,
+        files: made.files,
+    };
+    record.add(shared)?;
+    Ok(record)
 }
 
 async fn make(
@@ -274,7 +314,7 @@ async fn make(
     loader: &ListedLoader,
     report: OnProgress<'_>,
 ) -> Result<installer::Made> {
-    if !matches!(kind, ModLoader::Forge | ModLoader::NeoForge) {
+    if !is_made(kind) {
         let file = fabric_like::version_file(shared, kind, minecraft, loader).await?;
         return Ok(installer::Made {
             version_file: file,
@@ -317,8 +357,7 @@ async fn finish(
 ) -> Result<InstalledGame> {
     let game = install_version(shared, &record.id, check, report).await?;
     if !record.complete {
-        record.complete = true;
-        record.write(shared)?;
+        record.change(shared, |record| record.complete = true)?;
     }
     Ok(record.with(game, false))
 }
@@ -339,22 +378,36 @@ impl Record {
 }
 
 /// Deletes the loaders that updates have replaced: every installed version
-/// except those that `is_used` says yes to and the newest one for each
-/// Minecraft version. Returns how many went. Don't call it while something is
-/// being installed.
-pub fn delete_replaced(shared: &Shared, is_used: impl Fn(ModLoader, &str, &str) -> bool) -> usize {
-    let mut kept: Vec<Record> = Vec::new();
-    let mut replaced = Vec::new();
-    for record in Record::all(shared) {
-        let is_newest = !kept.iter().any(|newer| {
-            newer.kind == record.kind && newer.minecraft == record.minecraft && newer.complete
-        });
-        if is_newest || is_used(record.kind, &record.minecraft, &record.version) {
-            kept.push(record);
-        } else {
-            replaced.push(record);
-        }
-    }
+/// except the one that each of `used`, a Minecraft version and an instance's
+/// loader, would start without a network, and the latest for each Minecraft
+/// version. Returns how many went. Don't call it while something is being
+/// installed.
+pub fn delete_replaced(shared: &Shared, used: &[(&str, &InstanceLoader)]) -> usize {
+    let installed = Record::all(shared);
+    let is_kept = |record: &&Record| {
+        let means = |minecraft: &str, wanted: &InstanceLoader| match &wanted.version {
+            LoaderVersion::Exact { version } => {
+                *version == record.version
+                    && wanted.kind == record.kind
+                    && minecraft == record.minecraft
+            }
+            _ => installed_for(&installed, minecraft, wanted)
+                .first()
+                .is_some_and(|best| best.id == record.id),
+        };
+        let latest = InstanceLoader {
+            kind: record.kind,
+            version: LoaderVersion::Latest,
+        };
+        used.iter().any(|(minecraft, wanted)| means(minecraft, wanted))
+            || means(&record.minecraft, &latest)
+            // An update that was cancelled goes on from here.
+            || !record.complete
+                && installed_for(&installed, &record.minecraft, &latest)
+                    .first()
+                    .is_none_or(|best| order::compare(&record.version, &best.version).is_gt())
+    };
+    let (kept, replaced): (Vec<_>, Vec<_>) = installed.iter().partition(is_kept);
     let deleted = replaced.iter().filter(|record| {
         record
             .delete(shared, &kept)

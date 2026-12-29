@@ -37,7 +37,7 @@ pub enum Expected {
     /// Lowercase hex.
     Sha256(String),
     /// Its list has no hash, so the repository's own `.sha1` beside the file
-    /// has to do.
+    /// has to do. It is kept beside the file here too, for a [`Check::Full`].
     Sidecar,
 }
 
@@ -150,7 +150,9 @@ fn is_there(job: &FileJob, check: Check) -> bool {
         return false;
     }
     let right = match (&job.expected, check) {
-        (Expected::Sidecar, _) => metadata.len() > 0,
+        (Expected::Sidecar, Check::Quick) => metadata.len() > 0,
+        (Expected::Sidecar, Check::Full) => std::fs::read_to_string(kept_sidecar(&job.path))
+            .is_ok_and(|hash| has_hash::<Sha1>(&job.path, &hash)),
         (_, Check::Quick) if job.size.is_some() => true,
         (Expected::Sha1(hash), _) => has_hash::<Sha1>(&job.path, hash),
         (Expected::Sha256(hash), _) => has_hash::<Sha256>(&job.path, hash),
@@ -212,7 +214,11 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
         }
         Expected::Sidecar => {
             let hash = sidecar(url.as_str()).await?;
-            download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash
+            let right = download::<Sha1>(url.as_str(), to, &mut on_bytes).await? == hash;
+            if right {
+                write_file_atomically(kept_sidecar(&job.path), &hash)?;
+            }
+            right
         }
     };
     if !right {
@@ -221,12 +227,29 @@ async fn fetch(job: &FileJob, meter: &Meter<'_>) -> Result<()> {
     if job.executable {
         make_executable(to)?;
     }
-    tokio::fs::rename(to, &job.path)
-        .await
+    let (from, to) = (to.clone(), job.path.clone());
+    tokio::task::spawn_blocking(move || move_into_place(&from, &to))
+        .await?
         .with_context(|| format!("couldn't write {name}"))?;
     counted.kept = true;
     meter.file_done();
     Ok(())
+}
+
+/// Gives the file at `from` its real name `to`. Windows doesn't replace a file
+/// that a game has open, which is fine when it is the same one.
+pub(super) fn move_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to).or_else(|error| match hash::<Sha1>(from) {
+        Ok(new) if has_hash::<Sha1>(to, &new) => Ok(()),
+        _ => Err(error),
+    })
+}
+
+/// Where the hash of a file is kept that only its repository knew.
+pub(super) fn kept_sidecar(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".sha1");
+    path.with_file_name(name)
 }
 
 async fn download<D: Digest + Default + Send>(
@@ -553,7 +576,43 @@ mod tests {
             .unwrap();
         assert_eq!(code(vec![job("b")]).await, "errorChecksum");
         assert_eq!(code(vec![job("c")]).await, "errorNotFound");
-        assert_eq!(files_in(&dir.path().join("deep")), ["a"]);
+        assert_eq!(files_in(&dir.path().join("deep")), ["a", "a.sha1"]);
+
+        // What was checked then is what a repair goes by, without a network.
+        let mut there = job("a");
+        there.size = None;
+        there.url = Some("http://127.0.0.1:1/a".to_string());
+        fetch_all(vec![there], Check::Full, &|_| {}).await.unwrap();
+        std::fs::write(&job("a").path, "war").unwrap();
+        fetch_all(vec![job("a")], Check::Full, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&job("a").path).unwrap(), b"jar");
+    }
+
+    /// Windows refuses to replace a jar that a game has open, as Unix does in
+    /// a folder that can't be written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_can_not_be_replaced_is_fine_when_it_is_the_same() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir().unwrap();
+        let (new, there) = (dir.path().join("new"), dir.path().join("libraries/a"));
+        std::fs::create_dir(there.parent().unwrap()).unwrap();
+        std::fs::write(&new, "jar").unwrap();
+        std::fs::write(&there, "jar").unwrap();
+        let allow = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(there.parent().unwrap(), mode).unwrap();
+        };
+        allow(0o555);
+        let same = move_into_place(&new, &there);
+        std::fs::write(&new, "war").unwrap();
+        let other = move_into_place(&new, &there);
+        allow(0o755);
+        same.unwrap();
+        // Root may write anywhere.
+        assert!(other.is_err() || std::fs::read(&there).unwrap() == b"war");
     }
 
     #[tokio::test]
