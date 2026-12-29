@@ -1,4 +1,4 @@
-//! Installs real versions from the real servers. It downloads about 2 GB into
+//! Installs real versions from the real servers. It downloads about 1.5 GB into
 //! `quadrant-launcher/install-test` in the user's cache folder and keeps them
 //! there, so a second run is quick. Run it by hand:
 //!
@@ -162,8 +162,8 @@ async fn temurin_fills_the_gaps() {
         arch: Arch::Arm64,
         os_version: String::new(),
     };
-    // Nobody builds 16 any more, and 17 runs what asks for it.
-    for (major, gets) in [(8, 8), (16, 17), (25, 25)] {
+    // 16 is only there with its compiler.
+    for major in [8, 16, 25] {
         let required = JavaRequirement {
             component: None,
             major,
@@ -180,7 +180,7 @@ async fn temurin_fills_the_gaps() {
         .unwrap();
         println!("{java:?}");
         assert!(java.program.is_file());
-        assert!(java.major >= gets.min(major));
+        assert_eq!(java.major, major);
     }
     let majors = java::available_majors(&shared, Platform::current()).await;
     println!("{:?}", majors.unwrap());

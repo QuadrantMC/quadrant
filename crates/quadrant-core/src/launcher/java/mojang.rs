@@ -13,12 +13,12 @@ use super::{Java, Record, build_folder, major_of};
 use crate::{
     Result,
     launcher::{
-        files::{self, Check, FileJob, OnTransfer},
+        files::{self, Check, Download, FileJob, OnTransfer},
         manifest::RELAXED,
         paths::{self, untrusted},
         platform::{Arch, Os, Platform},
         shared::Shared,
-        version::{Download, JavaRequirement},
+        version::JavaRequirement,
     },
 };
 
@@ -253,4 +253,156 @@ fn make_link(link: &Path, target: &str) -> Result<()> {
 #[cfg(not(unix))]
 fn make_link(link: &Path, _target: &str) -> Result<()> {
     Err(untrusted(format!("{} is a link", link.display())))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::{
+        launcher::{java, sources::Sources},
+        models::JavaChoice,
+    };
+    use httpmock::prelude::*;
+    use serde_json::{Value, json};
+    use sha1::{Digest as _, Sha1};
+    use tempfile::{TempDir, tempdir};
+
+    struct Mojang {
+        server: MockServer,
+        dir: TempDir,
+    }
+
+    impl Mojang {
+        fn new() -> Self {
+            Self {
+                server: MockServer::start(),
+                dir: tempdir().unwrap(),
+            }
+        }
+
+        fn file(&self, path: &str, body: &str) -> Value {
+            self.server.mock(|when, then| {
+                when.path(path);
+                then.status(200).body(body);
+            });
+            json!({
+                "url": self.server.url(path),
+                "sha1": hex::encode(Sha1::digest(body)),
+                "size": body.len(),
+            })
+        }
+
+        /// Offers `files` as version `name` of a component for Java 21.
+        fn offer(&self, name: &str, files: Value) {
+            let manifest = json!({"files": files}).to_string();
+            let manifest = self.file(&format!("/{name}/manifest.json"), &manifest);
+            let list = json!({"linux": {
+                "java-runtime-delta": [{
+                    "manifest": manifest,
+                    "version": {"name": name, "released": "2026-01-01T00:00:00+00:00"},
+                }],
+                "minecraft-java-exe": [],
+            }});
+            self.file("/java/all.json", &list.to_string());
+        }
+
+        fn shared(&self) -> Shared {
+            Shared::with_sources(self.dir.path(), Sources::at(&self.server.base_url()))
+        }
+
+        async fn install(&self, choice: JavaChoice, major: u32) -> Result<Java> {
+            let linux = Platform {
+                os: Os::Linux,
+                arch: Arch::X64,
+                os_version: String::new(),
+            };
+            let wanted = JavaRequirement {
+                component: Some("java-runtime-delta".to_string()),
+                major,
+            };
+            java::install(
+                &self.shared(),
+                &choice,
+                &wanted,
+                &linux,
+                Check::Quick,
+                &|_| {},
+            )
+            .await
+        }
+
+        fn forget_lists(&self) {
+            self.server.reset();
+            std::fs::remove_file(self.shared().runtimes().join("mojang.json")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_java_comes_with_its_links_and_an_older_one_helps_out() {
+        let mojang = Mojang::new();
+        let java = mojang.file("/java", "program");
+        let files = json!({
+            "bin": {"type": "directory"},
+            "empty": {"type": "directory"},
+            "bin/java": {"type": "file", "executable": true, "downloads": {"raw": java}},
+            "lib/deep/java": {"type": "link", "target": "../../bin/java"},
+        });
+        mojang.offer("21.0.1", files.clone());
+        let first = mojang.install(JavaChoice::Automatic, 21).await.unwrap();
+        assert_eq!((first.major, first.version.as_str()), (21, "21.0.1"));
+        let folder = first.program.parent().unwrap().parent().unwrap();
+        assert!(folder.join("empty").is_dir());
+        let link = folder.join("lib/deep/java");
+        assert_eq!(std::fs::read(&link).unwrap(), b"program");
+        assert!(link.is_symlink());
+        let same = mojang.install(JavaChoice::Managed { major: 21 }, 8).await;
+        assert_eq!(same.unwrap(), first);
+
+        // An update that can't be fetched leaves the one that is there.
+        mojang.forget_lists();
+        mojang.offer(
+            "21.0.2",
+            json!({
+                "bin/java": {"type": "file", "downloads": {"raw": {
+                    "url": mojang.server.url("/broken"), "size": 7,
+                    "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709"}}},
+            }),
+        );
+        mojang.server.mock(|when, then| {
+            when.path("/broken");
+            then.status(503);
+        });
+        assert_eq!(
+            mojang.install(JavaChoice::Automatic, 21).await.unwrap(),
+            first
+        );
+        // One that can is taken.
+        mojang.forget_lists();
+        mojang.file("/java", "program");
+        mojang.offer("21.0.3", files);
+        let updated = mojang.install(JavaChoice::Automatic, 21).await.unwrap();
+        assert_eq!(updated.version, "21.0.3");
+        assert!(first.program.is_file());
+    }
+
+    #[tokio::test]
+    async fn a_java_can_not_write_outside_its_folder() {
+        for (name, entry) in [
+            ("a", json!({"type": "link", "target": "../../../x"})),
+            ("../../a", json!({"type": "directory"})),
+            ("bin/java/x", json!({"type": "directory"})),
+        ] {
+            let mojang = Mojang::new();
+            let mut files = json!({"bin/java": {"type": "link", "target": "../x"}});
+            if !name.starts_with("bin") {
+                let java = mojang.file("/java", "program");
+                files = json!({"bin/java": {"type": "file", "downloads": {"raw": java}}});
+            }
+            files[name] = entry;
+            mojang.offer("21.0.1", files);
+            let refused = mojang.install(JavaChoice::Automatic, 21).await.unwrap_err();
+            let refused = crate::error::user_facing(refused);
+            assert_eq!(refused.to_string(), "errorBadResponse", "{name}");
+        }
+    }
 }

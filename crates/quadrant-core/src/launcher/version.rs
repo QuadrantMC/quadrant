@@ -1,12 +1,10 @@
 //! Version files: what one Minecraft version, or a loader on top of one, needs
 //! and how it starts.
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Deserializer};
 
 use super::{
-    files::{self, Check, Expected, FileJob},
+    files::{self, Check, Download, Expected, FileJob},
     library::Library,
     manifest::{RELAXED, VersionKind, VersionList},
     paths::untrusted,
@@ -15,26 +13,6 @@ use super::{
     shared::Shared,
 };
 use crate::{Result, error::ErrorCode};
-
-/// A file as a version file lists it.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Download {
-    pub sha1: String,
-    pub size: Option<u64>,
-    pub url: String,
-}
-
-impl Download {
-    pub(super) fn job(&self, path: PathBuf) -> Result<FileJob> {
-        Ok(FileJob {
-            url: Some(self.url.clone()),
-            path,
-            size: self.size,
-            expected: Expected::sha1(&self.sha1)?,
-            executable: false,
-        })
-    }
-}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssetIndexFile {
@@ -206,13 +184,17 @@ impl Version {
     /// fetched when they are missing or newer in the list; a loader's has to
     /// be there already.
     pub async fn load(shared: &Shared, id: &str) -> Result<Self> {
+        // Asked for once: without a network each try takes a while.
+        let list = VersionList::load(shared, RELAXED).await;
         let mut chain = Vec::new();
         let mut next = Some(id.to_string());
         while let Some(id) = next {
             if chain.len() > MAX_PARENTS {
                 return Err(untrusted(format!("the version {id:?} inherits itself")));
             }
-            let file = read_or_fetch(shared, &id).await?;
+            let Some(file) = read_or_fetch(shared, list.as_ref().ok(), &id).await? else {
+                return Err(list.err().unwrap_or(ErrorCode::Network.into()));
+            };
             if file.id != id {
                 log::warn!("The version file of {id:?} calls itself {:?}", file.id);
             }
@@ -274,14 +256,19 @@ impl Version {
     }
 }
 
-async fn read_or_fetch(shared: &Shared, id: &str) -> Result<VersionFile> {
+/// The version file of `id`, or `None` when it isn't there and there is no
+/// `list` to get it from.
+async fn read_or_fetch(
+    shared: &Shared,
+    list: Option<&VersionList>,
+    id: &str,
+) -> Result<Option<VersionFile>> {
     let path = shared.version_file(id)?;
-    let list = VersionList::load(shared, RELAXED).await;
-    let listed = match &list {
-        Ok(list) => list.find(id).map_err(|error| Some(error)),
-        Err(_) => Err(None),
+    let is_there = path.is_file();
+    let Some(list) = list else {
+        return is_there.then(|| files::read_json(&path)).transpose();
     };
-    match listed {
+    match list.find(id) {
         Ok(listed) => {
             let job = FileJob {
                 url: Some(listed.url.clone()),
@@ -290,17 +277,164 @@ async fn read_or_fetch(shared: &Shared, id: &str) -> Result<VersionFile> {
                 expected: Expected::sha1(&listed.sha1)?,
                 executable: false,
             };
-            if let Err(error) = files::fetch_all(vec![job], Check::Quick, &|_| {}).await {
-                if !path.is_file() {
-                    return Err(error);
+            match files::fetch_all(vec![job], Check::Quick, &|_| {}).await {
+                Err(error) if is_there => {
+                    log::warn!("Using the last version file of {id:?}: {error:#}");
                 }
-                log::warn!("Using the last version file of {id:?}: {error:#}");
+                result => result?,
             }
         }
-        // A loader's, or there is no list yet.
-        Err(_) if path.is_file() => {}
-        Err(Some(error)) => return Err(error),
-        Err(None) => return Err(list.err().unwrap_or(ErrorCode::Network.into())),
+        // A loader's.
+        Err(_) if is_there => {}
+        Err(error) => return Err(error),
     }
-    files::read_json(&path)
+    files::read_json(&path).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launcher::{
+        platform::{Arch, Os},
+        rules::Feature,
+        sources::Sources,
+    };
+    use httpmock::prelude::*;
+    use serde_json::{Value, json};
+    use sha1::{Digest as _, Sha1};
+    use tempfile::tempdir;
+
+    fn minecraft() -> Value {
+        let file = json!({"id": "1.12", "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "size": 0, "url": "https://piston-meta.mojang.com/x"});
+        json!({
+            "id": "1.12.2",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "minecraftArguments": "--username ${auth_player_name}",
+            "arguments": {
+                "game": ["--a", {"rules": [{"action": "allow", "features": {"is_demo_user": true}}], "value": "--demo"}],
+                "jvm": [{"rules": [{"action": "allow", "os": {"name": "linux"}}], "value": ["-Da", "-Db"]}],
+                "default-user-jvm": ["-Xmx2G"],
+            },
+            "libraries": [{"name": "org.ow2.asm:asm:9.3"}],
+            "assetIndex": file,
+            "downloads": {"client": file},
+            "logging": {"client": {"argument": "-Dlog=${path}", "file": file, "type": "log4j2-xml"}},
+        })
+    }
+
+    fn merge(files: &[Value]) -> Result<Version> {
+        let chain = files.iter().map(|file| {
+            let file: VersionFile = serde_json::from_value(file.clone()).unwrap();
+            (file.id.clone(), file)
+        });
+        Version::merge(chain.collect())
+    }
+
+    #[test]
+    fn a_loader_adds_to_the_version_it_is_on() {
+        let loader = json!({
+            "id": "forge-14",
+            "inheritsFrom": "1.12.2",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": "--tweakClass forge",
+            "arguments": {"game": ["--b"]},
+            "libraries": [{"name": "org.ow2.asm:asm:9.9"}],
+        });
+        let version = merge(&[loader, minecraft()]).unwrap();
+        assert_eq!(
+            (version.id.as_str(), version.minecraft.as_str()),
+            ("forge-14", "1.12.2")
+        );
+        assert_eq!(version.main_class, "net.minecraft.launchwrapper.Launch");
+        assert_eq!(
+            version.legacy_arguments.as_deref(),
+            Some("--tweakClass forge")
+        );
+        let libraries: Vec<_> = version
+            .libraries
+            .iter()
+            .map(|library| library.name.to_string())
+            .collect();
+        assert_eq!(libraries, ["org.ow2.asm:asm:9.9", "org.ow2.asm:asm:9.3"]);
+        // It says nothing of Java, as the files of old versions don't.
+        assert_eq!(version.java, JavaRequirement::default());
+        assert!(version.log_config.is_some());
+
+        let linux = Platform {
+            os: Os::Linux,
+            arch: Arch::X64,
+            os_version: String::new(),
+        };
+        let arguments = |arguments, features: &[Feature]| {
+            arguments_for(arguments, &linux, &features.iter().copied().collect()).join(" ")
+        };
+        assert_eq!(arguments(&version.game_arguments, &[]), "--a --b");
+        assert_eq!(
+            arguments(&version.game_arguments, &[Feature::Demo]),
+            "--a --demo --b"
+        );
+        assert_eq!(arguments(&version.jvm_arguments, &[]), "-Da -Db");
+        assert_eq!(arguments(&version.default_jvm_arguments, &[]), "-Xmx2G");
+    }
+
+    #[test]
+    fn a_version_without_a_game_is_refused() {
+        for part in ["downloads", "assetIndex", "mainClass"] {
+            let mut file = minecraft();
+            file.as_object_mut().unwrap().remove(part);
+            assert!(merge(&[file]).is_err(), "{part}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_version_file_follows_the_list_and_survives_without_it() {
+        let server = MockServer::start();
+        let dir = tempdir().unwrap();
+        let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
+        let write = |id: &str, file: &Value| {
+            let path = shared.version_file(id).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.to_string()).unwrap();
+        };
+        let code = async |id: &str| {
+            let error = Version::load(&shared, id).await.unwrap_err();
+            crate::error::user_facing(error).to_string()
+        };
+        // Nothing was ever fetched, and nobody answers.
+        assert_eq!(code("1.12.2").await, "errorNotFound");
+
+        let text = minecraft().to_string();
+        let list = json!({
+            "latest": {"release": "1.12.2", "snapshot": "1.12.2"},
+            "versions": [
+                {"id": "odd"},
+                {"id": "1.12.2", "type": "release", "releaseTime": "2017-09-18T08:39:46+00:00",
+                 "url": server.url("/1.12.2.json"), "sha1": hex::encode(Sha1::digest(&text))},
+            ],
+        });
+        let mut listed = server.mock(|when, then| {
+            when.path("/version_manifest_v2.json");
+            then.status(200).body(list.to_string());
+        });
+        let mut served = server.mock(|when, then| {
+            when.path("/1.12.2.json");
+            then.status(200).body(&text);
+        });
+        // An older one is replaced.
+        write("1.12.2", &json!({"id": "1.12.2"}));
+        assert_eq!(Version::load(&shared, "1.12.2").await.unwrap().id, "1.12.2");
+        served.assert_calls(1);
+        assert_eq!(code("1.99").await, "errorGameVersionMissing");
+        assert_eq!(code("../1.12.2").await, "errorBadResponse");
+
+        listed.delete();
+        served.delete();
+        std::fs::remove_file(shared.version_list()).unwrap();
+        write("loader", &json!({"id": "loader", "inheritsFrom": "1.12.2"}));
+        let version = Version::load(&shared, "loader").await.unwrap();
+        assert_eq!(version.minecraft, "1.12.2");
+        write("circle", &json!({"id": "circle", "inheritsFrom": "circle"}));
+        assert_eq!(code("circle").await, "errorBadResponse");
+    }
 }

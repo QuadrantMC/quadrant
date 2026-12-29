@@ -16,7 +16,7 @@ use std::{
 
 use anyhow::{Context as _, anyhow};
 use futures::{StreamExt as _, TryStreamExt as _};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -61,6 +61,27 @@ pub struct FileJob {
     pub expected: Expected,
     /// Whether it is a program. Only Unix keeps note of that.
     pub executable: bool,
+}
+
+/// A file as Mojang's lists have it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Download {
+    pub sha1: String,
+    pub size: Option<u64>,
+    pub url: String,
+}
+
+impl Download {
+    /// What it takes to have it at `path`.
+    pub(super) fn job(&self, path: PathBuf) -> Result<FileJob> {
+        Ok(FileJob {
+            url: Some(self.url.clone()),
+            path,
+            size: self.size,
+            expected: Expected::sha1(&self.sha1)?,
+            executable: false,
+        })
+    }
 }
 
 /// How closely files that are there already are looked at.

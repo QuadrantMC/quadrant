@@ -14,12 +14,11 @@ use std::{
 use serde::{Deserialize, Deserializer, de::Error as _};
 
 use super::{
-    files::{Expected, FileJob},
+    files::{Download, Expected, FileJob},
     paths::{self, untrusted},
     platform::{Arch, Os, Platform},
     rules::{self, Features, Rule},
     shared::Shared,
-    version::Download,
 };
 use crate::{Result, error::ErrorCode};
 

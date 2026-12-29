@@ -170,3 +170,86 @@ fn find_program(unpacked: &Path, platform: &Platform) -> Option<String> {
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        launcher::{java, sources::Sources, version::JavaRequirement},
+        models::JavaChoice,
+    };
+    use httpmock::prelude::*;
+    use serde_json::json;
+    use sha2::{Digest as _, Sha256};
+    use tempfile::tempdir;
+
+    fn archive() -> Vec<u8> {
+        let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut archive = tar::Builder::new(gzip);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(7);
+        header.set_mode(0o755);
+        archive
+            .append_data(&mut header, "jdk-21-jre/bin/java", &b"program"[..])
+            .unwrap();
+        archive.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_mojang_does_not_build_comes_from_temurin() {
+        let server = MockServer::start();
+        let dir = tempdir().unwrap();
+        let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
+        server.mock(|when, then| {
+            when.path("/java/all.json");
+            then.status(200).body("{\"linux\": {}}");
+        });
+        let archive = archive();
+        let assets = json!([{"release_name": "jdk-21.0.5+11", "binary": {"package": {
+            "checksum": hex::encode(Sha256::digest(&archive)), "size": archive.len(),
+            "name": "jre.tar.gz", "link": server.url("/jre.tar.gz")}}}]);
+        server.mock(|when, then| {
+            when.path("/jre.tar.gz");
+            then.status(200).body(&archive);
+        });
+        server.mock(|when, then| {
+            when.path("/adoptium/v3/assets/latest/21/hotspot")
+                .query_param("architecture", "aarch64")
+                .query_param("image_type", "jre");
+            then.status(200).body(assets.to_string());
+        });
+        let arm = Platform {
+            os: Os::Linux,
+            arch: Arch::Arm64,
+            os_version: String::new(),
+        };
+        let install = async |major, check| {
+            let wanted = JavaRequirement {
+                component: None,
+                major,
+            };
+            java::install(
+                &shared,
+                &JavaChoice::Automatic,
+                &wanted,
+                &arm,
+                check,
+                &|_| {},
+            )
+            .await
+        };
+        let java = install(21, Check::Quick).await.unwrap();
+        assert_eq!((java.major, java.version.as_str()), (21, "21.0.5+11"));
+        assert_eq!(std::fs::read(&java.program).unwrap(), b"program");
+        let folder = java.program.ancestors().nth(4).unwrap();
+        assert!(!folder.join("jre.tar.gz").exists());
+
+        std::fs::write(&java.program, "damaged").unwrap();
+        assert_eq!(install(21, Check::Full).await.unwrap(), java);
+        assert_eq!(std::fs::read(&java.program).unwrap(), b"program");
+        // 20 is gone and 21 does as well, but nothing stands in for 8.
+        assert_eq!(install(20, Check::Quick).await.unwrap(), java);
+        let refused = install(8, Check::Quick).await.unwrap_err();
+        assert_eq!(refused.to_string(), "errorJavaUnavailable");
+    }
+}

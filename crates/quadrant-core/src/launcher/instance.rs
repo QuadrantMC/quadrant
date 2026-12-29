@@ -376,3 +376,151 @@ fn copy_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::user_facing;
+    use serde_json::json;
+    use tempfile::{TempDir, tempdir};
+
+    fn new(name: &str) -> NewInstance {
+        NewInstance {
+            name: name.to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            loader: Some(InstanceLoader {
+                kind: ModLoader::Fabric,
+                version: LoaderVersion::Latest,
+            }),
+            options: InstanceOptions::default(),
+        }
+    }
+
+    fn instances() -> (TempDir, Instances) {
+        let dir = tempdir().unwrap();
+        let instances = Instances::new(dir.path());
+        (dir, instances)
+    }
+
+    fn code<T: std::fmt::Debug>(result: Result<T>) -> String {
+        user_facing(result.unwrap_err()).to_string()
+    }
+
+    #[test]
+    fn a_folder_is_named_after_the_instance_and_stays() {
+        let (_dir, instances) = instances();
+        assert!(instances.list().unwrap().instances.is_empty());
+        for (name, id) in [
+            ("My World 1.21", "My-World-1.21"),
+            ("my world 1.21", "my-world-1.21-2"),
+            ("Виживання", "instance"),
+            ("../..", "instance-2"),
+            ("CON", "instance-3"),
+            ("a / b", "a-b"),
+        ] {
+            assert_eq!(instances.create(new(name)).unwrap().id(), id);
+            assert!(instances.game_dir(id).unwrap().root().is_dir());
+        }
+        for name in ["", "  ", "a\nb", &"a".repeat(101)] {
+            assert_eq!(
+                code(instances.create(new(name))),
+                "errorInvalidInstanceName"
+            );
+        }
+        let renamed = instances.edit("a-b", |instance| instance.name = " Other ".into());
+        assert_eq!(renamed.unwrap().id(), "a-b");
+        assert_eq!(instances.get("a-b").unwrap().name, "Other");
+        let list = instances.list().unwrap();
+        let names: Vec<_> = list
+            .instances
+            .iter()
+            .map(|instance| &instance.name[..])
+            .collect();
+        assert_eq!(names[..2], ["../..", "CON"]);
+        assert_eq!(names.len(), 6);
+    }
+
+    #[test]
+    fn what_a_later_quadrant_wrote_is_kept_or_left_alone() {
+        let (dir, instances) = instances();
+        let id = instances.create(new("a")).unwrap().id;
+        let path = dir.path().join("instances").join(&id).join(FILE);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        let mut file = read();
+        file["icon"] = json!("cat");
+        std::fs::write(&path, file.to_string()).unwrap();
+        let started = Utc::now();
+        instances
+            .edit(&id, |instance| instance.played(started, 90))
+            .unwrap();
+        assert_eq!(read()["icon"], "cat");
+        assert_eq!(read()["secondsPlayed"], 90);
+        assert_eq!(
+            read()["loader"],
+            json!({"type": "Fabric", "version": {"kind": "latest"}})
+        );
+
+        file["format"] = json!(2);
+        for text in [file.to_string(), "{".to_string()] {
+            std::fs::write(&path, &text).unwrap();
+            assert_eq!(code(instances.edit(&id, |_| {})), "errorInstanceUnreadable");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            assert_eq!(instances.list().unwrap().unreadable, ["a"]);
+        }
+    }
+
+    #[test]
+    fn an_id_can_not_lead_elsewhere() {
+        let (dir, instances) = instances();
+        instances.create(new("a")).unwrap();
+        std::fs::write(dir.path().join(FILE), "{}").unwrap();
+        for id in ["..", "", "b", "a/../a", "."] {
+            assert_eq!(code(instances.get(id)), "errorInstanceMissing", "{id:?}");
+            assert_eq!(code(instances.delete(id)), "errorInstanceMissing", "{id:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_modpack_is_applied_and_survives_its_instance() {
+        let (dir, instances) = instances();
+        let mc_folder = dir.path().join(".minecraft");
+        let pack = crate::models::modpack_path(&mc_folder, "alpha");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("mod.jar"), "jar").unwrap();
+        let id = instances.create(new("a")).unwrap().id;
+        let game = instances.game_dir(&id).unwrap().root().to_path_buf();
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::write(game.join("mods/own.jar"), "own").unwrap();
+        std::fs::create_dir_all(game.join("saves/World")).unwrap();
+        std::fs::write(game.join("saves/World/level.dat"), "world").unwrap();
+        std::fs::create_dir_all(game.join("logs")).unwrap();
+
+        instances.apply_modpack(&id, &mc_folder, "alpha").unwrap();
+        let applied = |id: &str| instances.game_dir(id).unwrap().applied_pack(&mc_folder);
+        assert_eq!(applied(&id).as_deref(), Some("alpha"));
+        assert_eq!(
+            code(instances.apply_modpack(&id, &mc_folder, "beta")),
+            "errorModpackMissing"
+        );
+
+        let copy = instances.duplicate(&id, "Copy").unwrap();
+        assert_eq!(applied(copy.id()).as_deref(), Some("alpha"));
+        let copied = instances.game_dir(copy.id()).unwrap().root().to_path_buf();
+        assert_eq!(
+            std::fs::read(copied.join("saves/World/level.dat")).unwrap(),
+            b"world"
+        );
+        assert!(!copied.join("logs").exists());
+        instances.delete(copy.id()).unwrap();
+        assert!(pack.join("mod.jar").is_file());
+
+        instances.detach_modpack(&id, &mc_folder).unwrap();
+        assert_eq!(applied(&id), None);
+        assert!(game.join("mods/own.jar").is_file());
+        let left = std::fs::read_dir(dir.path().join("instances"))
+            .unwrap()
+            .count();
+        assert_eq!(left, 2, "the instance and the lock");
+    }
+}

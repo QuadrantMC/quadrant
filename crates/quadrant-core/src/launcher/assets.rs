@@ -157,7 +157,7 @@ async fn copy_named(index: Index, root: &Path, folder: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::{sources::Sources, version::Download};
+    use crate::launcher::{files::Download, sources::Sources};
     use httpmock::prelude::*;
     use serde_json::{Value, json};
     use sha1::{Digest as _, Sha1};
