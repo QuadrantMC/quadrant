@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
-    models::{CloudLink, InstalledModpack, LocalModpack},
+    models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
 };
 
 use super::{
@@ -128,6 +128,7 @@ impl Cards {
                 badges,
                 [runs],
             ))
+            .children(self.download(modpack, cx))
             .children(notices(modpack, cloud))
             .child(
                 h_flex()
@@ -160,6 +161,11 @@ impl Cards {
         cloud: Option<&CloudPack>,
         cx: &mut Context<ModpackList>,
     ) -> AnyElement {
+        if is_arriving(modpack)
+            && let Some(download) = self.download(modpack, cx)
+        {
+            return self.arriving(place, modpack, cloud, download, cx);
+        }
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
             .children(self.first_sync(place, modpack, cloud, cx))
@@ -175,8 +181,63 @@ impl Cards {
                     OpenMods::Local(open.clone())
                 })
             })
+            .children(self.download(modpack, cx))
             .children(notices(modpack, cloud))
             .into_any_element()
+    }
+
+    /// The row of a pack whose first download has only made its folder so far:
+    /// what is known of it from where it comes, and nothing to do with it.
+    fn arriving(
+        &self,
+        place: usize,
+        modpack: &LocalModpack,
+        cloud: Option<&CloudPack>,
+        download: AnyElement,
+        cx: &mut Context<ModpackList>,
+    ) -> AnyElement {
+        let ops = InFlight::<Op>::global(cx);
+        let shared = ops.read(cx).iter().find_map(|op| match op {
+            Op::Install {
+                modpack: coming, ..
+            } if coming.name == modpack.name => {
+                let mods = Some(coming.mods.len());
+                Some(facts(coming.mod_loader, &coming.version, mods))
+            }
+            _ => None,
+        });
+        let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
+        let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
+        let about = about(&modpack.name, badge, facts);
+        let row = row(place, id("pack", &modpack.name), about, buttons());
+        let open = cloud.and_then(|cloud| {
+            let manifest = cloud.manifest.as_ref().ok()?.clone();
+            Some((manifest, cloud.record.link()))
+        });
+        match open {
+            Some((manifest, link)) => opens(row, &modpack.name, cx, move || {
+                OpenMods::Cloud(manifest.clone(), link.clone())
+            })
+            .child(download)
+            .into_any_element(),
+            None => row.child(download).into_any_element(),
+        }
+    }
+
+    /// How far `modpack`'s files are downloaded, while they are.
+    fn download(&self, modpack: &LocalModpack, cx: &App) -> Option<AnyElement> {
+        let progress = self.installer.read(cx).progress(&modpack.name, cx)?;
+        let bar = widgets::progress_bar(
+            id("downloading", &modpack.name),
+            (progress * 100.).floor() as i32,
+        );
+        Some(
+            div()
+                .debug_selector(|| "downloading".into())
+                .pt_1()
+                .child(bar)
+                .into_any_element(),
+        )
     }
 
     /// Apply, which puts the modpack into the Minecraft folder, joined with
@@ -362,8 +423,7 @@ impl Cards {
             theme::palette().cloud_badge_text,
         );
         let manifest = pack.manifest.as_ref().ok();
-        let mods = manifest.map(|modpack| modpack.mods.len());
-        let facts = facts(record.mod_loader, &record.minecraft_version, mods);
+        let facts = cloud_facts(pack);
         let download = manifest.map(|modpack| {
             Installer::button(
                 &self.installer,
@@ -458,6 +518,19 @@ fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> 
         .named(&modpack.name)
         .unwrap_or(modpack)
         .clone()
+}
+
+/// Whether `modpack` is a folder without a manifest, as a download makes it
+/// before anything else.
+fn is_arriving(modpack: &LocalModpack) -> bool {
+    modpack.version == NO_VERSION && modpack.mods.is_empty() && modpack.manifest_error.is_none()
+}
+
+/// The facts of the copy in Quadrant Sync.
+fn cloud_facts(pack: &CloudPack) -> String {
+    let record = &pack.record;
+    let mods = pack.manifest.as_ref().ok().map(|pack| pack.mods.len());
+    facts(record.mod_loader, &record.minecraft_version, mods)
 }
 
 /// Whether the copy in Quadrant Sync was synced after `modpack` was, as the

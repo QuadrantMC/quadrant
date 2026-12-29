@@ -572,6 +572,58 @@ fn a_newer_copy_in_quadrant_sync_is_offered(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_modpack_shows_how_far_its_download_is(cx: &mut gpui::TestAppContext) {
+    use quadrant_core::{
+        events::{HostEvent, Progress},
+        models::NO_VERSION,
+    };
+    const PARTS: [&str; 3] = ["downloading", "apply-0", "more-0"];
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Pack", "one", 1)), dir.path(), cx);
+    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+    let whole = LocalModpack {
+        last_synced: 1000,
+        ..(*local("Pack", Some("one"))).clone()
+    };
+    let at = |share, cx: &mut gpui::VisualTestContext| {
+        let event = HostEvent::ModpackDownloadProgress {
+            modpack: "Pack".into(),
+            progress: Progress::new(share),
+        };
+        crate::events::report(event, cx);
+        cx.run_until_parked();
+    };
+
+    // A pack that is here already keeps its buttons while it is updated.
+    show_local(vec![whole.clone()], &mut cx);
+    at(0.5, &mut cx);
+    assert_eq!(drawn(&PARTS, &mut cx), PARTS);
+
+    // Of a new one there is only the folder yet.
+    let folder = LocalModpack {
+        version: NO_VERSION.into(),
+        mod_loader: ModLoader::Unknown,
+        ..(*local("Pack", None)).clone()
+    };
+    show_local(vec![folder], &mut cx);
+    assert_eq!(drawn(&PARTS, &mut cx), ["downloading"]);
+    crate::test_app::at_rest(&mut cx);
+    let filled = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("filled").unwrap().size.width;
+    let half = filled(&mut cx);
+    at(0.75, &mut cx);
+    crate::test_app::at_rest(&mut cx);
+    assert!((filled(&mut cx) / half - 1.5).abs() < 0.01);
+    press("pack-0", &mut cx);
+    assert_eq!(title(&cx), Some("Pack".into()), "its mods are known");
+    page.update(&mut cx, |page, cx| page.back(cx));
+    crate::test_app::at_rest(&mut cx);
+
+    show_local(vec![whole], &mut cx);
+    at(1., &mut cx);
+    assert_eq!(drawn(&PARTS, &mut cx), PARTS[1..]);
+}
+
+#[gpui::test]
 fn a_modpack_that_isnt_in_quadrant_sync_has_a_sync_button(cx: &mut gpui::TestAppContext) {
     const PARTS: [&str; 2] = ["first-sync-0", "first-sync-1"];
     let dir = tempfile::tempdir().unwrap();

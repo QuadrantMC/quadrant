@@ -133,6 +133,8 @@ impl ModpackList {
         })
         .detach();
         InFlight::<Op>::follow(cx);
+        // Its rows show how far their downloads are.
+        cx.observe(&installer, |_, _, cx| cx.notify()).detach();
         let local = LocalPacks::global(cx);
         cx.observe(&local, |this, _, cx| this.relist(cx)).detach();
         let cloud = cx.new(CloudList::new);
