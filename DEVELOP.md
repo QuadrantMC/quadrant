@@ -6,6 +6,8 @@ Its backend is the `quadrant-host` crate. It has taken over the Tauri app's iden
 
 Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
+On the Current modpack page, Update looks for newer versions of the pack's mods and lists the ones that have one. Each can be updated on its own. Update all opens one dialog with a tick for each mod, then updates the ticked ones four at a time. It goes on when one fails, and says at the end how many were updated, or which weren't and why. An updated mod leaves the list, and after the last one the page shows all the mods again, as Back to the mods does at any time.
+
 Through 27.1.0-gpui-experimental.8 this app was Quadrant-Native, a separate app with its own update channels, `gpui-preview` and `gpui-experimental`. Some names in the code and its environment variables (`QUADRANT_NATIVE_*`) still say so.
 
 ## Build and run
