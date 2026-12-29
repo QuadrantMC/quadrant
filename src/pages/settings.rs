@@ -38,6 +38,7 @@ use crate::{
 
 const PUBLIC_USAGE_URL: &str = "https://usequadrant.dev/usage";
 const PRIVACY_URL: &str = "https://usequadrant.dev/privacy";
+const CONTACT_EMAIL: &str = "help@usequadrant.dev";
 /// The runtime the version line names, and its version.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
@@ -601,6 +602,15 @@ impl SettingsPage {
                     ("runtimeVersion", RUNTIME.1),
                 ],
             )))
+            // Minecraft's usage guidelines ask for this, and for whom to contact.
+            .child(
+                div()
+                    .mt_2()
+                    .text_center()
+                    .text_sm()
+                    .text_color(theme::palette().text_muted)
+                    .child(t_with("minecraftNotice", &[("email", CONTACT_EMAIL)])),
+            )
             .children(update_channel(window, cx).map(|field| setting(t("updateChannel"), field)))
             .child(setting(t("language"), self.language.field()))
             .child(self.render_color_theme(cx))

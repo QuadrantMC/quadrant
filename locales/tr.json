@@ -290,6 +290,7 @@
   "errorUploadBanned": "Bu dosya Quadrant'ta yasaklandı ve yüklenemez.",
   "termsOfService": "Hizmet Şartları",
   "privacyPolicy": "Gizlilik Politikası",
+  "minecraftNotice": "Resmî bir Minecraft ürünü değildir. Mojang veya Microsoft tarafından onaylanmamıştır ve onlarla bağlantılı değildir. Geliştiren: Demir Yerli. İletişim: {{email}}",
   "reportContent": "Bildir",
   "reportContentSent": "Açılan e-postada sorunu anlat. E-posta uygulaması açılmazsa {{email}} adresine yaz.",
   "errorUploadDeleted": "Bu modpack'teki bir dosya Quadrant'a yüklenmişti ve o zamandan beri kaldırıldı.",
