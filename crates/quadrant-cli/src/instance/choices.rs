@@ -10,7 +10,7 @@ use quadrant_core::{
         loaders,
         options::InstanceOptions,
     },
-    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, ModLoader, QuickPlay},
+    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, JavaVendor, ModLoader, QuickPlay},
 };
 
 const LOADER_HELP: &str = "none, fabric, forge, neoforge, quilt, legacy-fabric, ornithe or babric";
@@ -96,7 +96,8 @@ pub enum Named {
 #[derive(Debug, Args, Default)]
 #[command(next_help_heading = "How it starts [default: what the settings say]")]
 pub struct Choices {
-    /// auto, a major version such as 21, or the path of a Java
+    /// auto, a major version such as 21, one of a vendor such as zulu-21,
+    /// semeru-21, temurin-21 or mojang-21, or the path of a Java
     #[arg(long, value_name = "JAVA")]
     java: Option<String>,
     /// In MB.
@@ -168,8 +169,15 @@ fn java(raw: &str) -> Result<JavaChoice> {
     if matches!(raw, "auto" | "automatic") {
         return Ok(JavaChoice::Automatic);
     }
-    if let Ok(major) = raw.parse() {
-        return Ok(JavaChoice::Managed { major });
+    let (vendor, major) = match raw.split_once('-') {
+        Some((id, major)) => {
+            let vendor = JavaVendor::ALL.into_iter().find(|vendor| vendor.id() == id);
+            (vendor, major)
+        }
+        None => (Some(JavaVendor::default()), raw),
+    };
+    if let Some((vendor, major)) = vendor.zip(major.parse().ok()) {
+        return Ok(JavaChoice::Managed { vendor, major });
     }
     // The game starts in another folder than this command.
     let path = std::path::absolute(raw)?;
@@ -245,5 +253,24 @@ impl Choices {
         choose(&mut options.quick_play, &quick_play);
         choose(&mut options.graphics, &self.graphics);
         options.check()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_java_is_named_by_its_vendor_and_version() {
+        let managed = |vendor, major| JavaChoice::Managed { vendor, major };
+        assert_eq!(java("21").unwrap(), managed(JavaVendor::Temurin, 21));
+        for vendor in JavaVendor::ALL {
+            let raw = format!("{}-17", vendor.id());
+            assert_eq!(java(&raw).unwrap(), managed(vendor, 17));
+        }
+        assert_eq!(java("auto").unwrap(), JavaChoice::Automatic);
+        for raw in ["oracle-21", "zulu", "zulu-x"] {
+            assert!(java(raw).is_err(), "{raw}");
+        }
     }
 }

@@ -184,8 +184,9 @@ pub async fn install(
         let Some(record) = Record::read(shared, &record.id, check).await else {
             continue;
         };
-        if let Ok(game) = install_version(shared, &record.id, check, report).await {
+        if let Ok(mut game) = install_version(shared, &record.id, check, report).await {
             log::warn!("Starting with the installed {}: {error:#}", record.id);
+            game.version.java.wants_old_builds = wants_old_java(record.kind, minecraft);
             return Ok(record.with(game, true));
         }
     }
@@ -355,11 +356,22 @@ async fn finish(
     check: Check,
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
-    let game = install_version(shared, &record.id, check, report).await?;
+    let mut game = install_version(shared, &record.id, check, report).await?;
+    game.version.java.wants_old_builds = wants_old_java(record.kind, &record.minecraft);
     if !record.complete {
         record.change(shared, |record| record.complete = true)?;
     }
     Ok(record.with(game, false))
+}
+
+/// Forge for these calls something inside Java 8 that 8u321 changed, except for
+/// its last versions.
+fn wants_old_java(kind: ModLoader, minecraft: &str) -> bool {
+    let line = minecraft.strip_prefix("1.").and_then(|rest| {
+        let line = rest.split('.').next()?;
+        line.parse::<u32>().ok()
+    });
+    kind == ModLoader::Forge && line.is_some_and(|line| (13..=16).contains(&line))
 }
 
 impl Record {

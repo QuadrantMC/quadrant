@@ -29,6 +29,10 @@ pub struct JavaRequirement {
     pub component: Option<String>,
     #[serde(rename = "majorVersion")]
     pub major: u32,
+    /// Whether what runs in it breaks on the newest builds of that version, so
+    /// that Mojang's own, which is years old, comes first.
+    #[serde(skip)]
+    pub wants_old_builds: bool,
 }
 
 impl Default for JavaRequirement {
@@ -37,6 +41,7 @@ impl Default for JavaRequirement {
         Self {
             component: Some("jre-legacy".to_string()),
             major: 8,
+            wants_old_builds: false,
         }
     }
 }

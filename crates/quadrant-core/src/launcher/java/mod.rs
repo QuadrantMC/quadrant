@@ -1,14 +1,17 @@
-//! The Java a game runs with: Mojang's own build for the version, Eclipse
-//! Temurin where Mojang has none, or one the user has.
+//! The Java a game runs with: Eclipse Temurin, Mojang's own build for the
+//! version where Temurin has none, one of the vendor and version the user chose,
+//! or one that is on the computer.
 //!
 //! What Quadrant installs is under `runtimes/<build>/<version>`, with a
 //! `<version>.json` beside it that is written last. An update goes into a
 //! folder of its own, so a game that runs keeps the Java it started with.
 
 mod adoptium;
+mod archive;
 mod check;
 mod installed;
 mod mojang;
+mod zulu;
 
 use std::path::{Path, PathBuf};
 
@@ -16,11 +19,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     files::{self, Check, OnTransfer},
-    platform::{Arch, Platform},
+    platform::{Arch, Os, Platform},
     shared::Shared,
     version::JavaRequirement,
 };
-use crate::{Result, error::ErrorCode, fs::write_file_atomically, models::JavaChoice};
+use crate::{
+    Result,
+    error::ErrorCode,
+    fs::write_file_atomically,
+    models::{JavaChoice, JavaVendor},
+};
+
+use adoptium::Publisher;
 
 pub use check::check;
 pub use installed::find_installed;
@@ -95,22 +105,34 @@ pub async fn install(
     check: Check,
     report: OnTransfer<'_>,
 ) -> Result<Java> {
-    let wanted = match choice {
-        JavaChoice::Automatic => required.clone(),
-        JavaChoice::Managed { major } => JavaRequirement {
-            component: None,
-            major: *major,
-        },
+    let (vendor, major) = match choice {
+        JavaChoice::Automatic => (None, required.major),
+        JavaChoice::Managed { vendor, major } => (Some(*vendor), *major),
         JavaChoice::Path { path } => return self::check::check(Path::new(path)).await,
     };
-    let error = match install_wanted(shared, &wanted, platform, check, report).await {
+    let found = match vendor {
+        None => find_automatic(shared, required, platform).await,
+        Some(vendor) => find_of(shared, vendor, major, platform).await,
+    };
+    let installed = match found {
+        Ok(Some(Found::Archive(build))) => {
+            archive::install(shared, &build, platform, check, report).await
+        }
+        Ok(Some(Found::Mojang(build))) => {
+            mojang::install(shared, &build, platform, check, report).await
+        }
+        Ok(None) => return Err(ErrorCode::JavaUnavailable.into()),
+        Err(error) => Err(error),
+    };
+    let error = match installed {
         Ok(java) => return Ok(java),
         Err(error) => error,
     };
     let installed = installed_builds(shared, platform);
     match installed
         .into_iter()
-        .find(|java| java.major == wanted.major)
+        .filter(|java| java.major == major)
+        .find(|java| vendor.is_none_or(|vendor| java.vendor.as_deref() == Some(vendor.name())))
     {
         Some(java) if crate::error::is_temporary(&error) => {
             log::warn!("Using the installed Java {}: {error:#}", java.version);
@@ -120,26 +142,68 @@ pub async fn install(
     }
 }
 
-async fn install_wanted(
+enum Found {
+    Archive(archive::Build),
+    Mojang(mojang::Build),
+}
+
+/// The build that suits a version best.
+async fn find_automatic(
     shared: &Shared,
-    wanted: &JavaRequirement,
+    required: &JavaRequirement,
     platform: &Platform,
-    check: Check,
-    report: OnTransfer<'_>,
-) -> Result<Java> {
-    if let Some(build) = mojang::find(shared, wanted, platform).await? {
-        return mojang::install(shared, &build, platform, check, report).await;
+) -> Result<Option<Found>> {
+    use JavaVendor::{Mojang, Temurin, Zulu};
+    let major = required.major;
+    let order = match required.wants_old_builds {
+        true => [Mojang, Temurin, Zulu],
+        false => [Temurin, Mojang, Zulu],
+    };
+    for vendor in order {
+        let found = match vendor {
+            Mojang => mojang::find(shared, required, platform)
+                .await?
+                .map(Found::Mojang),
+            vendor => find_of(shared, vendor, major, platform).await?,
+        };
+        if found.is_some() {
+            return Ok(found);
+        }
     }
     // Everything since Java 9 runs on a later one too, and those with support
     // for years are the ones that are always there.
     let later = [17, 21, 25].into_iter();
-    let majors = later.filter(|major| wanted.major > 8 && *major > wanted.major);
-    for major in std::iter::once(wanted.major).chain(majors) {
-        if let Some(build) = adoptium::find(shared, major, platform).await? {
-            return adoptium::install(shared, &build, platform, check, report).await;
+    for later in later.filter(|later| major > 8 && *later > major) {
+        let found = find_of(shared, Temurin, later, platform).await?;
+        if found.is_some() {
+            return Ok(found);
         }
     }
-    Err(ErrorCode::JavaUnavailable.into())
+    Ok(None)
+}
+
+/// The newest build of `major` that `vendor` has for `platform`.
+async fn find_of(
+    shared: &Shared,
+    vendor: JavaVendor,
+    major: u32,
+    platform: &Platform,
+) -> Result<Option<Found>> {
+    let build = match vendor {
+        JavaVendor::Temurin => adoptium::find(shared, Publisher::Temurin, major, platform).await?,
+        JavaVendor::Semeru => adoptium::find(shared, Publisher::Semeru, major, platform).await?,
+        JavaVendor::Zulu => zulu::find(shared, major, platform).await?,
+        JavaVendor::Mojang => {
+            let any = JavaRequirement {
+                component: None,
+                major,
+                wants_old_builds: false,
+            };
+            let build = mojang::find(shared, &any, platform).await?;
+            return Ok(build.map(Found::Mojang));
+        }
+    };
+    Ok(build.map(Found::Archive))
 }
 
 /// Eclipse's Java for what runs on `major`, or `None` when there is none for
@@ -154,24 +218,51 @@ pub(super) async fn install_temurin(
 ) -> Result<Option<Java>> {
     // Its 16 still used the system's, too.
     let major = if major == 16 { 17 } else { major };
-    let Some(build) = adoptium::find(shared, major, platform).await? else {
+    let Some(build) = adoptium::find(shared, Publisher::Temurin, major, platform).await? else {
         return Ok(None);
     };
-    let java = adoptium::install(shared, &build, platform, Check::Quick, report).await?;
+    let java = archive::install(shared, &build, platform, Check::Quick, report).await?;
     Ok(Some(java))
 }
 
-/// The major versions that can be chosen for `platform`, the newest first.
-pub async fn available_majors(shared: &Shared, platform: &Platform) -> Result<Vec<u32>> {
-    let mut majors = mojang::majors(shared, platform).await?;
-    // The list of what Temurin has isn't by platform, but these exist for all
-    // but the oldest ones.
-    if platform.arch != Arch::X86 {
-        majors.extend([17, 21, 25]);
+/// The Javas that can be chosen for `platform`: by vendor, and the newest first
+/// for each. Mojang's are only there with a connection or once they were listed.
+pub async fn available(shared: &Shared, platform: &Platform) -> Vec<(JavaVendor, Vec<u32>)> {
+    let mut mojang = mojang::majors(shared, platform)
+        .await
+        .unwrap_or_else(|error| {
+            log::warn!("Couldn't list Mojang's Javas: {error:#}");
+            Vec::new()
+        });
+    mojang.sort_unstable_by(|a, b| b.cmp(a));
+    mojang.dedup();
+    JavaVendor::ALL
+        .into_iter()
+        .map(|vendor| match vendor {
+            JavaVendor::Mojang => (vendor, mojang.clone()),
+            _ => (vendor, offered(vendor, platform).to_vec()),
+        })
+        .filter(|(_, majors)| !majors.is_empty())
+        .collect()
+}
+
+/// The major versions with support for years that `vendor` builds for
+/// `platform`. Its lists don't say it in one place, and asking for each would
+/// take a dozen requests.
+fn offered(vendor: JavaVendor, platform: &Platform) -> &'static [u32] {
+    const ALL: &[u32] = &[25, 21, 17, 11, 8];
+    let (os, arch) = (platform.os, platform.arch);
+    match (vendor, os, arch) {
+        (JavaVendor::Zulu, Os::Windows, Arch::Arm64) => &[25, 21, 17],
+        (JavaVendor::Zulu, ..) => ALL,
+        (JavaVendor::Temurin, Os::Windows, Arch::Arm64) => &[21],
+        (JavaVendor::Temurin, _, Arch::X86 | Arch::Arm) => &[17, 11, 8],
+        (JavaVendor::Semeru, Os::Windows, Arch::X86) => &[8],
+        (JavaVendor::Semeru, _, Arch::X86 | Arch::Arm)
+        | (JavaVendor::Semeru, Os::Windows, Arch::Arm64) => &[],
+        (_, Os::MacOs, Arch::Arm64) => &[25, 21, 17, 11],
+        _ => ALL,
     }
-    majors.sort_unstable_by(|a, b| b.cmp(a));
-    majors.dedup();
-    Ok(majors)
 }
 
 /// Every Java that Quadrant has installed for `platform`, the newest first.
@@ -248,7 +339,6 @@ fn major_of(version: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::platform::Os;
     use tempfile::tempdir;
 
     #[test]
@@ -322,8 +412,8 @@ mod tests {
     #[test]
     fn a_version_for_java_8_takes_no_other() {
         let requires = |major| JavaRequirement {
-            component: None,
             major,
+            ..JavaRequirement::default()
         };
         assert!(requires(8).accepts(8) && !requires(8).accepts(17));
         assert!(requires(17).accepts(21) && !requires(17).accepts(16));

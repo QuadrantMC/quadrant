@@ -19,8 +19,12 @@ pub struct Sources {
     pub version_list: String,
     /// Mojang's Java for every system.
     pub java: String,
-    /// Eclipse Temurin, for the systems Mojang has no Java for.
+    /// Eclipse Temurin.
     pub adoptium: String,
+    /// IBM Semeru.
+    pub semeru: String,
+    /// Azul Zulu.
+    pub azul: String,
     /// The game's sounds, languages and other assets by their hash.
     pub assets: String,
     /// The Maven repository of the libraries whose file names no address.
@@ -49,6 +53,8 @@ impl Default for Sources {
             version_list: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".into(),
             java: "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json".into(),
             adoptium: "https://api.adoptium.net".into(),
+            semeru: "https://api.adoptopenjdk.net".into(),
+            azul: "https://api.azul.com".into(),
             assets: "https://resources.download.minecraft.net".into(),
             libraries: "https://libraries.minecraft.net".into(),
             maven_central: "https://repo1.maven.org/maven2".into(),
@@ -73,6 +79,8 @@ impl Sources {
             version_list: format!("{base}/version_manifest_v2.json"),
             java: format!("{base}/java/all.json"),
             adoptium: format!("{base}/adoptium"),
+            semeru: format!("{base}/semeru"),
+            azul: format!("{base}/azul"),
             assets: format!("{base}/assets"),
             libraries: format!("{base}/libraries"),
             maven_central: format!("{base}/central"),
@@ -101,6 +109,12 @@ const HOSTS: &[(&str, &str)] = &[
     ("repo1.maven.org", "/maven2/"),
     ("api.adoptium.net", "/"),
     ("github.com", "/adoptium/"),
+    ("api.adoptopenjdk.net", "/"),
+    // Semeru, by its major version: `semeru21-binaries`.
+    ("github.com", "/AdoptOpenJDK/semeru"),
+    ("github.com", "/ibmruntimes/semeru"),
+    ("api.azul.com", "/metadata/"),
+    ("cdn.azul.com", "/zulu/"),
     ("github.com", "/pal1000/mesa-dist-win/"),
     ("meta.fabricmc.net", "/"),
     ("maven.fabricmc.net", "/"),
@@ -235,6 +249,8 @@ mod tests {
             &sources.version_list,
             &sources.java,
             &sources.adoptium,
+            &sources.semeru,
+            &format!("{}/metadata/v1/x", sources.azul),
             &sources.assets,
             &sources.libraries,
             &format!("{}/x.jar", sources.maven_central),

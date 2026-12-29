@@ -11,7 +11,7 @@ use quadrant_core::{
         java::{self, Java},
         platform::Platform,
     },
-    models::JavaChoice,
+    models::{JavaChoice, JavaVendor},
 };
 
 use super::{OptionsForm, input, show};
@@ -29,8 +29,8 @@ use crate::{
 /// The Javas there are to choose from.
 #[derive(Default)]
 struct Javas {
-    /// The major versions that Quadrant can install.
-    majors: Vec<u32>,
+    /// The major versions that Quadrant can install, by who builds them.
+    available: Vec<(JavaVendor, Vec<u32>)>,
     installed: Vec<Java>,
 }
 
@@ -76,6 +76,11 @@ impl JavaFields {
     }
 }
 
+/// "Java 21, Azul Zulu"
+pub(super) fn managed(vendor: JavaVendor, major: u32) -> SharedString {
+    format!("Java {major}, {}", vendor.name()).into()
+}
+
 /// "Java 21.0.5, Eclipse Adoptium"
 fn described(java: &Java) -> SharedString {
     let version = &java.version;
@@ -103,13 +108,12 @@ impl OptionsForm {
         self.java.javas = Loadable::Loading;
         let task = Backend::global(cx).run(cx, |host| async move {
             let shared = host.launcher().shared().clone();
-            let majors = java::available_majors(&shared, Platform::current()).await;
-            let majors = majors.unwrap_or_else(|error| {
-                log::warn!("Couldn't list the Javas there are: {error:#}");
-                Vec::new()
-            });
+            let available = java::available(&shared, Platform::current()).await;
             let installed = tokio::task::spawn_blocking(java::find_installed).await?;
-            Ok(Javas { majors, installed })
+            Ok(Javas {
+                available,
+                installed,
+            })
         });
         cx.spawn(async move |form, cx| {
             let javas = task.await;
@@ -188,19 +192,22 @@ impl OptionsForm {
         self.find_javas(cx);
         let own = self.own.java.clone().unwrap_or_default();
         let mut choices = vec![Choice::translated("javaAutomatic", JavaChoice::Automatic)];
-        let mut majors = Vec::new();
+        let mut builds = Vec::new();
         if let Loadable::Ready(javas) = &self.java.javas {
-            majors.clone_from(&javas.majors);
+            for (vendor, majors) in &javas.available {
+                builds.extend(majors.iter().map(|major| (*vendor, *major)));
+            }
         }
-        if let JavaChoice::Managed { major } = own
-            && !majors.contains(&major)
+        if let JavaChoice::Managed { vendor, major } = own
+            && !builds.contains(&(vendor, major))
         {
-            majors.push(major);
+            builds.push((vendor, major));
         }
-        majors.sort_by_key(|major| std::cmp::Reverse(*major));
-        choices.extend(majors.into_iter().map(|major| {
-            Choice::new(format!("Java {major}"), JavaChoice::Managed { major })
-                .noted("javaManagedNote")
+        choices.extend(builds.into_iter().map(|(vendor, major)| {
+            Choice::new(
+                managed(vendor, major),
+                JavaChoice::Managed { vendor, major },
+            )
         }));
         choices.push(Choice::translated("javaOwnPath", own_path()));
         let shown = if self.java.by_path { own_path() } else { own };
@@ -210,6 +217,13 @@ impl OptionsForm {
         let hint = match (&shown, self.java.by_path) {
             (_, true) => "javaOwnPathHint",
             (JavaChoice::Automatic, _) => "javaAutomaticHint",
+            (
+                JavaChoice::Managed {
+                    vendor: JavaVendor::Semeru,
+                    ..
+                },
+                _,
+            ) => "javaSemeruHint",
             _ => "javaManagedHint",
         };
         v_flex()

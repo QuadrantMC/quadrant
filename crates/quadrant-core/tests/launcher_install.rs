@@ -167,8 +167,8 @@ async fn temurin_fills_the_gaps() {
     // 16 is only there with its compiler.
     for major in [8, 16, 25] {
         let required = JavaRequirement {
-            component: None,
             major,
+            ..JavaRequirement::default()
         };
         let java = install_java(
             &shared,
@@ -184,8 +184,27 @@ async fn temurin_fills_the_gaps() {
         assert!(java.program.is_file());
         assert_eq!(java.major, major);
     }
-    let majors = java::available_majors(&shared, Platform::current()).await;
-    println!("{:?}", majors.unwrap());
+    let majors = java::available(&shared, Platform::current()).await;
+    println!("{majors:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads four Javas"]
+async fn every_vendor_has_a_java_that_works() {
+    let shared = Shared::new(&data_dir());
+    let platform = Platform::current();
+    for (vendor, majors) in java::available(&shared, platform).await {
+        let choice = JavaChoice::Managed {
+            vendor,
+            major: majors[0],
+        };
+        let required = JavaRequirement::default();
+        let java = install_java(&shared, &choice, &required, platform, Check::Quick, &|_| {});
+        let java = java.await.unwrap();
+        let said = java::check(&java.program).await.unwrap();
+        println!("{java:?}\n{said:?}");
+        assert_eq!((java.major, said.major), (majors[0], majors[0]));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

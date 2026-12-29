@@ -272,7 +272,7 @@ fn summary(group: Group, options: &InstanceOptions) -> SharedString {
     match group {
         Group::Java => match options.java.as_ref() {
             None | Some(JavaChoice::Automatic) => t("javaAutomatic"),
-            Some(JavaChoice::Managed { major }) => format!("Java {major}").into(),
+            Some(JavaChoice::Managed { vendor, major }) => java::managed(*vendor, *major),
             Some(JavaChoice::Path { path }) => path.clone().into(),
         },
         Group::Memory => memory::summary(options.max_memory),

@@ -448,15 +448,25 @@ async fn javas(launcher: &Launcher, check: Option<&str>) -> Result<Report> {
     let platform = Platform::current();
     let mut found = java::installed_builds(launcher.shared(), platform);
     found.extend(java::find_installed());
-    let majors = java::available_majors(launcher.shared(), platform).await?;
+    let available = java::available(launcher.shared(), platform).await;
+    let installable: Vec<_> = available
+        .iter()
+        .map(|(vendor, majors)| json!({"vendor": vendor, "majors": majors}))
+        .collect();
     let report = json!({
         "found": found.iter().map(json).collect::<Vec<_>>(),
-        "installable": majors,
+        "installable": installable,
     });
     Report::new(&report, |_| {
         let rows: Vec<_> = found.iter().map(row).collect();
-        let majors: Vec<_> = majors.iter().map(u32::to_string).collect();
-        let installable = format!("Quadrant can install: {}", majors.join(", "));
+        let installable: Vec<_> = available
+            .iter()
+            .flat_map(|(vendor, majors)| {
+                let id = vendor.id();
+                majors.iter().map(move |major| format!("{id}-{major}"))
+            })
+            .collect();
+        let installable = format!("Quadrant can install: {}", installable.join(", "));
         format!("{}\n\n{installable}", table(&rows))
             .trim_start()
             .to_string()

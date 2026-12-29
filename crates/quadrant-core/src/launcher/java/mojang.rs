@@ -20,6 +20,7 @@ use crate::{
         shared::Shared,
         version::JavaRequirement,
     },
+    models::JavaVendor,
 };
 
 type List = HashMap<String, HashMap<String, Vec<Listed>>>;
@@ -166,7 +167,7 @@ pub(super) async fn install(
     let record = Record {
         major: build.major,
         version: version.clone(),
-        vendor: "Mojang".to_string(),
+        vendor: JavaVendor::Mojang.name().to_string(),
         program: plan.program,
     };
     record.write(&folder)?;
@@ -319,6 +320,7 @@ mod tests {
             let wanted = JavaRequirement {
                 component: Some("java-runtime-delta".to_string()),
                 major,
+                wants_old_builds: false,
             };
             java::install(
                 &self.shared(),
@@ -355,7 +357,11 @@ mod tests {
         let link = folder.join("lib/deep/java");
         assert_eq!(std::fs::read(&link).unwrap(), b"program");
         assert!(link.is_symlink());
-        let same = mojang.install(JavaChoice::Managed { major: 21 }, 8).await;
+        let mojangs_21 = JavaChoice::Managed {
+            vendor: JavaVendor::Mojang,
+            major: 21,
+        };
+        let same = mojang.install(mojangs_21, 8).await;
         assert_eq!(same.unwrap(), first);
 
         // An update that can't be fetched leaves the one that is there.

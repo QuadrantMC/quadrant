@@ -14,11 +14,55 @@ pub enum JavaChoice {
     /// What the Minecraft version asks for, installed and updated by Quadrant.
     #[default]
     Automatic,
-    /// This major version, installed and updated by Quadrant.
-    Managed { major: u32 },
+    /// This major version from this vendor, installed and updated by Quadrant.
+    Managed {
+        #[serde(default)]
+        vendor: JavaVendor,
+        major: u32,
+    },
     /// The `java` program at this path, or the folder of a Java that has it in
     /// `bin`.
     Path { path: String },
+}
+
+/// Who built a Java that Quadrant can install.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum JavaVendor {
+    /// Eclipse Adoptium's.
+    #[default]
+    Temurin,
+    /// Azul's.
+    Zulu,
+    /// IBM's, with OpenJ9 in place of HotSpot, which not every argument for
+    /// Java works with.
+    Semeru,
+    /// The builds that Mojang's own launcher uses.
+    Mojang,
+}
+
+impl JavaVendor {
+    pub const ALL: [Self; 4] = [Self::Temurin, Self::Zulu, Self::Semeru, Self::Mojang];
+
+    /// As people know it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Temurin => "Eclipse Temurin",
+            Self::Zulu => "Azul Zulu",
+            Self::Semeru => "IBM Semeru",
+            Self::Mojang => "Mojang",
+        }
+    }
+
+    /// In commands and the names of folders.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Temurin => "temurin",
+            Self::Zulu => "zulu",
+            Self::Semeru => "semeru",
+            Self::Mojang => "mojang",
+        }
+    }
 }
 
 /// What draws the game.

@@ -1,22 +1,17 @@
-//! Eclipse Temurin, for the platforms that Mojang has no Java for.
+//! Eclipse Temurin and IBM Semeru, whose lists have the same format.
 
-use std::path::{Path, PathBuf};
-
-use anyhow::Context as _;
 use serde::Deserialize;
 
-use super::{Java, Record, build_folder, folders_in};
+use super::archive::{Archive, Build};
 use crate::{
     Result,
-    error::ErrorCode,
     launcher::{
-        files::{self, Check, Expected, FileJob, OnTransfer},
+        files,
         manifest::RELAXED,
-        natives::PartialFolder,
-        paths::{self, untrusted},
         platform::{Arch, Os, Platform},
         shared::Shared,
     },
+    models::JavaVendor,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -39,15 +34,18 @@ struct Package {
     size: u64,
 }
 
-pub(super) struct Build {
-    major: u32,
-    asset: Asset,
+/// A vendor with a list of this format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Publisher {
+    Temurin,
+    Semeru,
 }
 
-/// Temurin's newest build of `major`, or `None` when it has none for
-/// `platform`.
+/// The newest build of `major` that `publisher` has, or `None` when it has none
+/// for `platform`.
 pub(super) async fn find(
     shared: &Shared,
+    publisher: Publisher,
     major: u32,
     platform: &Platform,
 ) -> Result<Option<Build>> {
@@ -62,115 +60,55 @@ pub(super) async fn find(
         Arch::Arm => "arm",
         Arch::Arm64 => "aarch64",
     };
+    let (vendor, source, machine, rest) = match publisher {
+        Publisher::Temurin => (
+            JavaVendor::Temurin,
+            &shared.sources.adoptium,
+            "hotspot",
+            "&vendor=eclipse",
+        ),
+        Publisher::Semeru => (JavaVendor::Semeru, &shared.sources.semeru, "openj9", ""),
+    };
     // A few versions exist only with the compiler.
     for image in ["jre", "jdk"] {
         let url = format!(
-            "{}/v3/assets/latest/{major}/hotspot?os={os}&architecture={arch}&image_type={image}&vendor=eclipse",
-            shared.sources.adoptium
+            "{source}/v3/assets/latest/{major}/{machine}?os={os}&architecture={arch}&image_type={image}{rest}"
         );
         let path = shared
             .runtimes()
-            .join(format!("temurin-{major}-{image}-{os}-{arch}.json"));
+            .join(format!("{}-{major}-{image}-{os}-{arch}.json", vendor.id()));
         let assets = match files::cached_list::<Vec<Asset>>(&url, &path, RELAXED).await {
             // How it answers for a version it never had.
             Err(error) if crate::error::is_not_found(&error) => Vec::new(),
             assets => assets?,
         };
         if let Some(asset) = assets.into_iter().next() {
-            return Ok(Some(Build { major, asset }));
+            let package = asset.binary.package;
+            let version = asset.release_name.trim_start_matches("jdk");
+            return Ok(Some(Build {
+                vendor,
+                major,
+                version: version.trim_start_matches('-').to_string(),
+                release: asset.release_name,
+                archive: Archive {
+                    name: package.name,
+                    url: package.link,
+                    size: package.size,
+                    sha256: package.checksum,
+                },
+            }));
         }
     }
     Ok(None)
 }
 
-pub(super) async fn install(
-    shared: &Shared,
-    build: &Build,
-    platform: &Platform,
-    check: Check,
-    report: OnTransfer<'_>,
-) -> Result<Java> {
-    let Asset {
-        release_name,
-        binary: Binary { package },
-    } = &build.asset;
-    let parent = build_folder(shared, &format!("temurin-{}", build.major), platform);
-    let folder = parent.join(paths::file_name(release_name)?);
-    if check == Check::Quick
-        && let Some(java) = Record::read(&folder, platform)
-    {
-        return Ok(java);
-    }
-    let archive = FileJob {
-        url: Some(package.link.clone()),
-        path: parent.join(paths::file_name(&package.name)?),
-        size: Some(package.size),
-        expected: Expected::Sha256(package.checksum.to_ascii_lowercase()),
-        executable: false,
-    };
-    let path = archive.path.clone();
-    files::fetch_all(vec![archive], Check::Full, report).await?;
-
-    let record = Record {
-        major: build.major,
-        version: release_name
-            .trim_start_matches("jdk")
-            .trim_start_matches('-')
-            .to_string(),
-        vendor: "Eclipse Temurin".to_string(),
-        program: String::new(),
-    };
-    let (runs_on, to) = (platform.clone(), folder.clone());
-    tokio::task::spawn_blocking(move || {
-        let result = unpack(&path, &to, record, &runs_on);
-        let _ = std::fs::remove_file(&path);
-        result
-    })
-    .await??;
-    Record::read(&folder, platform)
-        .ok_or_else(|| untrusted(format!("{release_name} has no program")))
-}
-
-/// Unpacks `archive` to `folder` and writes its `record`.
-fn unpack(archive: &Path, folder: &Path, mut record: Record, platform: &Platform) -> Result<()> {
-    let partial = PartialFolder::beside(folder)?;
-    let file = std::io::BufReader::new(std::fs::File::open(archive)?);
-    // Both keep every entry inside the folder.
-    if archive
-        .extension()
-        .is_some_and(|extension| extension == "zip")
-    {
-        zip::ZipArchive::new(file)
-            .and_then(|mut archive| archive.extract(&partial.0))
-            .context(ErrorCode::BadResponse)?;
-    } else {
-        tar::Archive::new(flate2::read::GzDecoder::new(file)).unpack(&partial.0)?;
-    }
-    record.program = find_program(&partial.0, platform)
-        .ok_or_else(|| untrusted(format!("{} has no Java", archive.display())))?;
-    partial.repair(folder)?;
-    record.write(folder)
-}
-
-/// The `java` program, with slashes. Everything is in a folder named after the
-/// release, and on macOS in `Contents/Home` in there.
-fn find_program(unpacked: &Path, platform: &Platform) -> Option<String> {
-    folders_in(unpacked).into_iter().find_map(|top| {
-        let homes: [PathBuf; 2] = [top.clone(), top.join("Contents").join("Home")];
-        homes.into_iter().find_map(|home| {
-            let program = home.join("bin").join(platform.os.java_program());
-            let parts = program.strip_prefix(unpacked).ok()?.iter();
-            let parts: Option<Vec<_>> = parts.map(|part| part.to_str()).collect();
-            program.is_file().then_some(parts?.join("/"))
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::{
-        launcher::{java, sources::Sources, version::JavaRequirement},
+        launcher::{files::Check, java, sources::Sources, version::JavaRequirement},
         models::JavaChoice,
     };
     use httpmock::prelude::*;
@@ -194,7 +132,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_mojang_does_not_build_comes_from_temurin() {
+    async fn temurin_comes_first_and_is_repaired() {
         let server = MockServer::start();
         let dir = tempdir().unwrap();
         let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
@@ -223,8 +161,8 @@ mod tests {
         };
         let install = async |major, check| {
             let wanted = JavaRequirement {
-                component: None,
                 major,
+                ..JavaRequirement::default()
             };
             java::install(
                 &shared,
@@ -255,5 +193,43 @@ mod tests {
         assert_eq!(install(20, Check::Quick).await.unwrap(), java);
         let refused = install(8, Check::Quick).await.unwrap_err();
         assert_eq!(refused.to_string(), "errorJavaUnavailable");
+    }
+
+    #[tokio::test]
+    async fn a_chosen_vendor_is_the_only_one_asked() {
+        let server = MockServer::start();
+        let dir = tempdir().unwrap();
+        let shared = Shared::with_sources(dir.path(), Sources::at(&server.base_url()));
+        let archive = archive();
+        let assets = json!([{"release_name": "jdk-21.0.13.0", "binary": {"package": {
+            "checksum": hex::encode(Sha256::digest(&archive)), "size": archive.len(),
+            "name": "jre.tar.gz", "link": server.url("/jre.tar.gz")}}}]);
+        server.mock(|when, then| {
+            when.path("/jre.tar.gz");
+            then.status(200).body(&archive);
+        });
+        server.mock(|when, then| {
+            when.path("/semeru/v3/assets/latest/21/openj9");
+            then.status(200).body(assets.to_string());
+        });
+        let linux = Platform {
+            os: Os::Linux,
+            arch: Arch::X64,
+            os_version: String::new(),
+        };
+        let install = async |vendor| {
+            let choice = JavaChoice::Managed { vendor, major: 21 };
+            let required = JavaRequirement::default();
+            let quick = Check::Quick;
+            java::install(&shared, &choice, &required, &linux, quick, &|_| {}).await
+        };
+        let java = install(JavaVendor::Semeru).await.unwrap();
+        assert_eq!(java.vendor.as_deref(), Some("IBM Semeru"));
+        assert_eq!(java.version, "21.0.13.0");
+        // Its Java 21 is there, but another vendor's was wanted.
+        for vendor in [JavaVendor::Temurin, JavaVendor::Zulu] {
+            let refused = install(vendor).await.unwrap_err();
+            assert_eq!(refused.to_string(), "errorJavaUnavailable");
+        }
     }
 }

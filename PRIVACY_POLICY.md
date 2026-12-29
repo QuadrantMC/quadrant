@@ -226,7 +226,9 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only from versions of the app that offer it. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
 - **Where Minecraft and mod loaders come from:** only from versions of the app that can start Minecraft themselves, which have an Instances page. The app downloads the game and what it runs with straight from those who publish it, and asks them which versions there are when you open the Instances page's version lists or start an instance. They receive your IP address, which files you ask for, and that Quadrant asks for them. The app sends them nothing about you, your accounts or your mods.
   - **Mojang:** `piston-meta.mojang.com`, `piston-data.mojang.com`, `launchermeta.mojang.com`, `launcher.mojang.com`, `libraries.minecraft.net` and `resources.download.minecraft.net`, for the game, its libraries, its sounds and languages, and Java.
-  - **Eclipse Adoptium:** `api.adoptium.net` and its releases on GitHub, for a Java that Mojang doesn't have for your computer.
+  - **Eclipse Adoptium:** `api.adoptium.net` and its releases on GitHub, for Java.
+  - **Azul:** `api.azul.com` and `cdn.azul.com`, for Java, if you choose Azul Zulu or neither Adoptium nor Mojang has one for your computer.
+  - **IBM Semeru:** `api.adoptopenjdk.net` and its releases on GitHub, for Java, only if you choose it.
   - **Maven Central:** `repo1.maven.org`, for libraries that Mojang doesn't have for computers with an ARM processor.
   - **The mod loader you choose.** The list of loaders asks all of these which versions they have:
     - Fabric: `meta.fabricmc.net`, `maven.fabricmc.net`

@@ -163,7 +163,7 @@ Only in a build with the feature `launcher`. An instance is `instances/<id>` in 
 | `loaders` | one file for each installed version of a loader, with what it added and the hashes of what its installer made |
 | `libraries`, `assets` | as in Minecraft's own launcher |
 | `natives` | unpacked, for each version and kind of processor |
-| `runtimes` | the Javas from Mojang and Adoptium |
+| `runtimes` | the Javas from Adoptium, Azul, IBM and Mojang |
 | `mesa` | Mesa for Windows, and the copies of Java it is put into |
 
 Everything there can be downloaded again. "Repair" in an instance's menu (`quadrantmc instance install ID --repair`) compares every file it needs with its hash and replaces what differs. A start only checks that files are there with the right size. Loaders and versions of Mesa that no instance needs any more are deleted after an install.
@@ -193,7 +193,9 @@ These loaders that Quadrant knows from mod sites can't be chosen for an instance
 
 ### Java
 
-"Automatic" takes the major version that the Minecraft version asks for: Mojang's build, or Adoptium's Temurin where Mojang has none, such as on Linux with an ARM processor. A chosen major version is downloaded the same way, and a path is used as it is.
+"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
+
+Which versions are offered for each system is a table in `launcher/java/mod.rs`, except for Mojang's, which are listed. A version that isn't in it can still be named with `quadrantmc instance set --java zulu-20`.
 
 ### Zink
 

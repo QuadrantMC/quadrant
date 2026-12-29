@@ -13,8 +13,8 @@ use quadrant_core::{
         options::InstanceOptions,
     },
     models::{
-        EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, LogLevel, LogLine,
-        ModLoader, Step, Transfer,
+        EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, LogLevel,
+        LogLine, ModLoader, Step, Transfer,
     },
 };
 use quadrant_host::{
@@ -249,7 +249,10 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     }
     launcher.edit(&id, |instance| {
         instance.options = InstanceOptions {
-            java: Some(JavaChoice::Managed { major: 21 }),
+            java: Some(JavaChoice::Managed {
+                vendor: JavaVendor::Temurin,
+                major: 21,
+            }),
             min_memory: Some(1024),
             max_memory: Some(6144),
             jvm_args: Some("-XX:+UseZGC -Dname='with space'".into()),

@@ -187,3 +187,11 @@ async fn what_an_instance_follows_stays_beside_a_newer_beta() {
     assert_eq!(delete_replaced(&shared, &used[..1]), 1);
     assert_eq!(left(&shared), ["1.0"]);
 }
+
+#[test]
+fn only_forge_of_some_versions_wants_an_old_java() {
+    let forge = |minecraft| wants_old_java(ModLoader::Forge, minecraft);
+    assert!(forge("1.16.5") && forge("1.13.2") && forge("1.14"));
+    assert!(!forge("1.12.2") && !forge("1.17.1") && !forge("1.8.9") && !forge("26.1"));
+    assert!(!wants_old_java(ModLoader::Fabric, "1.16.5"));
+}

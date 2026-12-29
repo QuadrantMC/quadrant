@@ -271,7 +271,10 @@ mod tests {
     #[test]
     fn the_settings_are_read_back_as_they_were_saved() {
         let options = InstanceOptions {
-            java: Some(JavaChoice::Managed { major: 21 }),
+            java: Some(JavaChoice::Managed {
+                vendor: crate::models::JavaVendor::Zulu,
+                major: 21,
+            }),
             min_memory: None,
             max_memory: Some(4096),
             jvm_args: Some("-Da=1".to_string()),
