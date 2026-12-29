@@ -503,9 +503,13 @@ mod tests {
         assert_eq!(running(&mut cx).len(), AT_ONCE);
         test_app::wait_for(&mut cx, "all of them to end", |cx| running(cx).is_empty());
         let text = cx.update(|_, cx| snackbar::text(cx)).unwrap();
-        let said = "Couldn't update 7 mods (Mod 0, Mod 1, Mod 2, Mod 3, Mod 4, …). ";
-        assert!(text.starts_with(said), "{text}");
-        assert!(text.len() > said.len(), "why: {text}");
+        let said = text.strip_prefix("Couldn't update 7 mods (");
+        let (names, why) = said.and_then(|it| it.split_once(", …). ")).expect(&text);
+        // In the order they failed, which is no fixed one.
+        let names: Vec<_> = names.split(", ").collect();
+        assert_eq!(names.len(), NAMED, "{text}");
+        assert!(names.iter().all(|name| name.starts_with("Mod ")), "{text}");
+        assert!(!why.is_empty(), "{text}");
         cx.update(|_, cx| {
             let snackbar = snackbar::view(cx);
             assert_eq!(snackbar.read(cx).history().len(), 1, "nothing of each");
