@@ -6,6 +6,9 @@ edition = "2024"
 [features]
 default = []
 curseforge = ["quadrant-core/curseforge"]
+# Minecraft accounts and starting the game. Without it the host neither offers
+# them nor asks Quadrant ID for access to a Minecraft account.
+launcher = ["quadrant-core/launcher"]
 # One running app per data folder, shared by Quadrant and Quadrant-Native.
 single-instance = ["dep:interprocess", "dep:windows-sys"]
 # Checking, verifying and installing releases. The CLI doesn't need it.

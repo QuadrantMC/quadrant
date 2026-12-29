@@ -13,11 +13,12 @@ use quadrant_core::{
 use tokio::{sync::Mutex, task::JoinHandle, time::interval};
 use uuid::Uuid;
 
+#[cfg(feature = "launcher")]
+use crate::minecraft::Minecraft;
 use crate::{
     config_store::ConfigStore,
     events::Events,
     keyring::{Account, LAST_LOGIN},
-    minecraft::Minecraft,
     notifications::Notifications,
 };
 
@@ -34,6 +35,7 @@ pub(crate) struct Session {
     config: ConfigStore,
     events: Events,
     notifications: Arc<Notifications>,
+    #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
     /// The background work while it runs. Signing in or out replaces it, so
     /// nothing of one account reaches the next.
@@ -46,13 +48,14 @@ impl Session {
         config: ConfigStore,
         events: Events,
         notifications: Arc<Notifications>,
-        minecraft: Arc<Minecraft>,
+        #[cfg(feature = "launcher")] minecraft: Arc<Minecraft>,
     ) -> Self {
         Self {
             account,
             config,
             events,
             notifications,
+            #[cfg(feature = "launcher")]
             minecraft,
             work: Mutex::default(),
         }
@@ -71,11 +74,13 @@ impl Session {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
+        #[cfg(feature = "launcher")]
         self.forget_minecraft_once_signed_out();
     }
 
     /// While someone is signed in, a key here may be the one of another
     /// process's sign-in.
+    #[cfg(feature = "launcher")]
     fn forget_minecraft_once_signed_out(&self) {
         if matches!(self.account.is_signed_in(), Ok(false))
             && let Err(error) = self.minecraft.forget()
@@ -92,11 +97,12 @@ impl Session {
         let was_working = end(&mut work).await;
         self.notifications.forget();
         let signed_out = self.account.sign_out().await;
-        let forgotten = self.minecraft.forget();
+        #[cfg(feature = "launcher")]
+        let signed_out = signed_out.and(self.minecraft.forget());
         if was_working {
             *work = Some(self.spawn_work());
         }
-        signed_out.and(forgotten)
+        signed_out
     }
 
     /// Finishes a sign-in with the code the browser came back with.
@@ -114,6 +120,7 @@ impl Session {
             log::warn!("Couldn't tell other Quadrant processes about the sign-in: {error:#}");
         }
         // This may be another account than the last one.
+        #[cfg(feature = "launcher")]
         if let Err(error) = self.minecraft.forget() {
             log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
         }
@@ -149,6 +156,7 @@ impl Session {
             }
             log::info!("The session has ended");
             self.notifications.forget();
+            #[cfg(feature = "launcher")]
             self.forget_minecraft_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }
@@ -433,6 +441,7 @@ mod tests {
 
     /// The app stops the workers once it finds nobody signed in, at its start
     /// too, and never starts them for a signed-out user.
+    #[cfg(feature = "launcher")]
     #[tokio::test]
     async fn a_session_the_server_ended_leaves_no_minecraft_key() {
         let fixture = Fixture::new();

@@ -6,6 +6,8 @@ edition = "2024"
 [features]
 default = []
 curseforge = []
+# Minecraft accounts and starting the game. Without it this crate has neither.
+launcher = ["dep:argon2", "dep:chacha20poly1305", "dep:unicode-normalization", "dep:zeroize"]
 # The seams this crate's own tests use, for another crate's tests to enable in
 # its dev-dependencies: the mod providers and the mod cache moved by an
 # environment variable, and no HTTP connection kept between tests. Never for a
@@ -14,10 +16,10 @@ test-support = []
 
 [dependencies]
 anyhow = { workspace = true }
-argon2 = { workspace = true }
+argon2 = { workspace = true, optional = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
-chacha20poly1305 = { workspace = true }
+chacha20poly1305 = { workspace = true, optional = true }
 chrono = { workspace = true }
 dirs = { workspace = true }
 flate2 = { workspace = true }
@@ -36,11 +38,11 @@ serde_json = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
-unicode-normalization = { workspace = true }
+unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true }
 urlencoding = { workspace = true }
 uuid = { workspace = true }
-zeroize = { workspace = true }
+zeroize = { workspace = true, optional = true }
 zip = { workspace = true }
 
 [dev-dependencies]

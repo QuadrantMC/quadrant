@@ -51,6 +51,7 @@ thread_local! {
 /// The stand-in, for a test that has it answer more. Every test shares it, so
 /// a mock should match something only its own test sends, such as the token of
 /// [`test_support::sign_in`].
+#[cfg(feature = "launcher")]
 pub fn stand_in() -> &'static MockServer {
     &STAND_IN
 }

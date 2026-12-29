@@ -192,10 +192,16 @@ impl From<Channel> for Value {
 }
 
 macro_rules! settings {
-    ($($(#[$doc:meta])* $name:ident: $kind:ty = $setting:expr;)*) => {
-        $($(#[$doc])* pub const $name: Setting<$kind> = $setting;)*
+    ($(
+        $(#[doc = $doc:literal])* $(#[cfg($when:meta)])?
+        $name:ident: $kind:ty = $setting:expr;
+    )*) => {
+        $(
+            $(#[doc = $doc])* $(#[cfg($when)])?
+            pub const $name: Setting<$kind> = $setting;
+        )*
 
-        static ALL: &[&dyn AnySetting] = &[$(&$name),*];
+        static ALL: &[&dyn AnySetting] = &[$($(#[cfg($when)])? &$name),*];
     };
 }
 
@@ -298,6 +304,7 @@ settings! {
     /// Whether the Minecraft password is asked for at each new session, rather
     /// than its key kept in this computer's keyring. quadrant-host's
     /// `minecraft` changes it, since turning it on forgets that key.
+    #[cfg(feature = "launcher")]
     ASK_MINECRAFT_PASSWORD: bool = Setting::new("askMinecraftPassword", || false);
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
@@ -391,6 +398,9 @@ mod tests {
         );
         #[cfg(not(target_os = "macos"))]
         assert!(mc_folder.as_str().unwrap().ends_with(".minecraft"));
+        // A build without the launcher knows nothing of it.
+        let password = stored.remove("askMinecraftPassword");
+        assert_eq!(password, cfg!(feature = "launcher").then(|| json!(false)));
         assert_eq!(
             Value::Object(stored),
             json!({
@@ -415,7 +425,6 @@ mod tests {
                 "syncSettings": true,
                 "lastSettingsUpdated": "1970-01-01T00:00:00+00:00",
                 "collectUserData": true,
-                "askMinecraftPassword": false,
             })
         );
     }

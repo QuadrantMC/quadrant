@@ -22,8 +22,15 @@ use crate::{
 pub use crate::loopback::{AnswerPages, NoAnswer, PORTS};
 
 const AUTHORIZE_URL: &str = "https://mrquantumoff.dev/account/oauth2/authorize";
-const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
-     settings:read settings:write notifications:read minecraft:access";
+/// Quadrant ID refuses a sign-in that asks for a scope its client may not have,
+/// so a build without the launcher doesn't ask for `minecraft:access`.
+const SCOPES: &str = if cfg!(feature = "launcher") {
+    "profile:read profile:write sync:read sync:write share:read share:write \
+     settings:read settings:write notifications:read minecraft:access"
+} else {
+    "profile:read profile:write sync:read sync:write share:read share:write \
+     settings:read settings:write notifications:read"
+};
 
 /// The config keys of the sign-in under way. They are in the shared config
 /// because a login link can reach another process than the one that opened the
@@ -301,6 +308,13 @@ mod tests {
             assert!(pairs.contains(&(key.into(), value.into())), "{key}");
         }
         assert!(!url.as_str().contains(' '));
+    }
+
+    #[test]
+    fn only_the_launcher_asks_for_the_minecraft_account() {
+        let asks = SCOPES.split(' ').any(|scope| scope == "minecraft:access");
+        assert_eq!(asks, cfg!(feature = "launcher"));
+        assert!(SCOPES.split(' ').all(|scope| scope.contains(':')));
     }
 
     #[tokio::test]

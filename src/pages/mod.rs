@@ -16,7 +16,7 @@ pub mod search;
 mod settings;
 
 pub use account::AccountPage;
-#[cfg(feature = "screenshot")]
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
 pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;

@@ -29,6 +29,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 | Feature | What it adds |
 |---|---|
 | `curseforge` | CurseForge support in the backend, on by default. Needs `ETERNAL_API_TOKEN` at compile time. |
+| `launcher` | Minecraft accounts and starting the game, in the app, the host, core and `quadrantmc` (`-p quadrant-cli --features launcher`). Off in releases for now: see "The first release with Minecraft accounts". `scripts/screenshots-linux.sh` takes its pictures too with `QUADRANT_NATIVE_SCREENSHOT_FEATURES=launcher`. |
 | `screenshot` | `--screenshot <dir>`: renders every page and its main states to PNGs and quits. The window stays hidden, so clicks can't reach it, and it runs without the Quadrant ID client and API key, so it never signs in, syncs or shares. It reads GPUI's scene, not the screen. |
 | `updater` | The self-updater (see "Updates"). Release builds turn it on; dev builds leave it off. |
 | `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, runs without credentials, and ignores real mouse and keyboard input. Windows only so far. |
@@ -124,7 +125,7 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Minecraft account
 
-Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead, unless it is off.
+Only in a build with the feature `launcher`. Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead, unless it is off.
 
 Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made. A password under 8 characters gets a note and is accepted.
 
@@ -186,13 +187,13 @@ On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is 
 
 ### The first release with Minecraft accounts
 
-The app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So the order matters:
+Releases are built without the feature `launcher`, so their sign-in stays as it was. With it, the app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So the order matters:
 
 1. Apply the API's SQL for `quadrant_minecraft_accounts` by hand.
 2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
 3. Deploy the website, whose admin pages offer the scope only from then on.
 4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
-5. Release the app. One released before step 4 can't sign in to Quadrant ID at all.
+5. Release the app with the feature `launcher`: in `scripts/package.sh` for the app, and in `scripts/stage-sidecars.sh` for `quadrantmc`. One released before step 4 can't sign in to Quadrant ID at all.
 
 Whoever was signed in before has a token without the scope. Everything else keeps working for them, and Minecraft asks them to sign in again (`MinecraftError::SignInAgain`).
 

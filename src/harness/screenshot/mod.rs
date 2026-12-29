@@ -16,6 +16,8 @@ mod actions;
 mod camera;
 #[cfg(windows)]
 mod hit_test;
+#[cfg(feature = "launcher")]
+mod minecraft;
 mod modpacks;
 mod mods;
 mod motion;

@@ -6,6 +6,7 @@ mod deeplink;
 mod i18n;
 #[cfg(target_os = "linux")]
 mod krunner;
+#[cfg(feature = "launcher")]
 mod minecraft;
 mod misc;
 mod modpack;
@@ -91,6 +92,7 @@ enum Command {
     #[command(subcommand)]
     Account(account::AccountCommand),
     /// Show or disconnect the Minecraft account of your Quadrant ID.
+    #[cfg(feature = "launcher")]
     #[command(subcommand)]
     Minecraft(minecraft::MinecraftCommand),
     /// Read and answer Quadrant ID notifications.
@@ -226,6 +228,7 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Content(command) => content::run(command, ctx).await,
         Command::Prism(command) => prism::run(command, ctx).await,
         Command::Account(command) => account::run(command, ctx).await,
+        #[cfg(feature = "launcher")]
         Command::Minecraft(command) => minecraft::run(command, ctx).await,
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
@@ -262,4 +265,18 @@ fn build_host(
         options.keyring_service_name = keyring_service;
     }
     QuadrantHost::new(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    use super::*;
+
+    #[test]
+    fn only_the_launcher_has_the_minecraft_commands() {
+        let command = Cli::command();
+        let offered = command.find_subcommand("minecraft").is_some();
+        assert_eq!(offered, cfg!(feature = "launcher"));
+    }
 }

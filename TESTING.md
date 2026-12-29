@@ -44,7 +44,7 @@ store, and the server they talk to, in `account/client.rs` (`testing`).
   other provider tests waiting. The account backend honors `QUADRANT_API_BASE_URL` at
   runtime, and its tests must lock `test_support::ACCOUNT_ENV_TEST_MUTEX`. Xbox Live and
   Minecraft's services move with the test-only `QUADRANT_TEST_MINECRAFT_API_BASE`; the host's
-  `FakeMinecraft` stands in for them and for the API's Minecraft routes.
+  `FakeMinecraft` (feature `launcher`) stands in for them and for the API's Minecraft routes.
 
 `quadrant-host` tests (`crates/quadrant-host/src`) sit in the module that owns
 the state they are about, such as `config_store.rs` or `notifications.rs`. `testing.rs`

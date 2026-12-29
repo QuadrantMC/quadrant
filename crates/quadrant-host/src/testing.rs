@@ -33,9 +33,11 @@ use crate::{
 };
 
 mod cloud;
+#[cfg(feature = "launcher")]
 mod minecraft;
 
 pub(crate) use cloud::{ApiBase, Fixture};
+#[cfg(feature = "launcher")]
 pub(crate) use minecraft::{FakeMinecraft, JEB, NOTCH};
 
 /// The one modpack here, and its id in the cloud once it is synced.

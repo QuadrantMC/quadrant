@@ -24,7 +24,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub, Discord or Microsoft account you connect, plus whatever you choose to sync or share.
 - Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub**, **Discord** or **Microsoft**. We then store which GitHub, Discord or Microsoft account is connected to your Quadrant ID (its ID and username, which for Microsoft is the account's email address). If you create your account with GitHub or Discord, you can also use the email address the provider has verified as your account's email address.
-- You can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
+- In versions of the app that offer it, you can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
 ## 2. Usage statistics
@@ -103,7 +103,9 @@ Because your browser is sent to the provider, GitHub, Discord or Microsoft recei
 
 ### Connecting a Minecraft account
 
-You can connect the Microsoft account you play Minecraft with to your Quadrant ID from the app. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once it is connected, every computer signed in to your Quadrant ID can start a Minecraft session without another Microsoft sign-in.
+Not every version of the app offers this. One that does has a "Minecraft account" card on its Account page. One that doesn't never asks for access to a Minecraft account and contacts none of the services named here, though a connection you made with another version stays until you disconnect it.
+
+Where it is offered, you can connect the Microsoft account you play Minecraft with to your Quadrant ID from the app. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once it is connected, every computer signed in to your Quadrant ID can start a Minecraft session without another Microsoft sign-in.
 
 - **What we ask Microsoft for:** permission to sign in to Xbox Live as you and to keep that permission while you are away (the `XboxLive.signin` and `offline_access` permissions). Minecraft accounts use Xbox Live to sign in. We don't get your Microsoft password, and this permission doesn't cover your mail or files.
 - **What we store:** a saved sign-in (a Microsoft refresh token), encrypted; whether it has a password; your Minecraft name and ID (UUID), so we can show which account is connected; whether Microsoft still accepts the sign-in; and when it was connected and last changed.
@@ -190,7 +192,7 @@ From your account page you can:
 
 - **view and edit** your username, display name, email address and notification preferences;
 - **connect or disconnect** a GitHub, Discord or Microsoft account;
-- **disconnect** your Minecraft account;
+- **disconnect** your Minecraft account, if you connected one;
 - **download your data:** a copy of your account, synced modpacks, synced settings, notifications, passkeys (without key material), connected GitHub, Discord and Microsoft accounts (provider, username and date, without the provider's account ID), your connected Minecraft account (name, ID, date and whether it has a password, without the saved sign-in), app grants, shares, and the list of mods you uploaded;
 - **delete your account:** this permanently deletes your account and everything linked to it, including passkeys, connected GitHub, Discord and Microsoft accounts, your connected Minecraft account and its saved sign-in, two-factor settings, notifications, app grants, synced settings, account shares, your mod uploads, your Quadrant Sync memberships, and synced modpacks that would be left without an administrator. If you have an active subscription, cancel it before deleting your account.
 
@@ -221,10 +223,10 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **CurseForge** (`curseforge.com`, `forgecdn.net`): the same, using file fingerprints.
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
-- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
+- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only from versions of the app that offer it. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 
-The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only if you connect one yourself.
+The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only in versions that offer it, and only if you connect one yourself.
 
 ## 10. Data stored on your device
 

@@ -114,15 +114,15 @@ fn field(label: &str, selector: &'static str, input: &Entity<InputState>) -> Div
         .gap_2()
         .child(div().font_weight(FontWeight::BOLD).child(label.clone()))
         .child(
-            div().debug_selector(move || selector.into()).child(
-                theme::field(
+            div()
+                .debug_selector(move || selector.into())
+                .child(theme::field(
                     Input::new(input)
                         .aria_label(label)
                         .appearance(false)
                         .h_10()
                         .rounded(theme::radius_pill()),
-                ),
-            ),
+                )),
         )
 }
 

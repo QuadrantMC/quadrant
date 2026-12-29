@@ -94,6 +94,10 @@ path = "src/main.rs"
 default = ["curseforge"]
 # Needs ETERNAL_API_TOKEN at compile time.
 curseforge = ["quadrant-host/curseforge"]
+# Minecraft accounts and starting the game. Off in releases until the server
+# offers Minecraft accounts (DEVELOP.md, "The first release with Minecraft
+# accounts").
+launcher = ["quadrant-host/launcher"]
 # Adds `--screenshot <dir>`, which renders the window to PNGs for visual checks.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 # Adds `--perf <scenario|all>`, which drives the window and records its frame times.

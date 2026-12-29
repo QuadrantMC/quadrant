@@ -10,6 +10,7 @@ mod content;
 mod events;
 mod keyring;
 mod loopback;
+#[cfg(feature = "launcher")]
 pub mod minecraft;
 mod modpacks;
 mod mods;
@@ -54,6 +55,7 @@ use config_store::ConfigStore;
 use content::InstalledContent;
 use events::Events;
 use keyring::Account;
+#[cfg(feature = "launcher")]
 use minecraft::Minecraft;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
@@ -115,6 +117,7 @@ struct QuadrantHostInner {
     notifications: Arc<Notifications>,
     account: Arc<Account>,
     events: Events,
+    #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
     session: Arc<Session>,
 }
@@ -161,6 +164,7 @@ impl QuadrantHost {
             connection_id.clone(),
         ));
 
+        #[cfg(feature = "launcher")]
         let minecraft = Arc::new(Minecraft::new(
             account.clone(),
             KeyringSecretStore::new(options.keyring_service_name.clone()),
@@ -183,8 +187,10 @@ impl QuadrantHost {
                     config_store.clone(),
                     events.clone(),
                     notifications.clone(),
+                    #[cfg(feature = "launcher")]
                     minecraft.clone(),
                 )),
+                #[cfg(feature = "launcher")]
                 minecraft,
                 notifications,
                 account,
@@ -207,6 +213,7 @@ impl QuadrantHost {
     }
 
     /// The Minecraft account connected to the signed-in Quadrant ID.
+    #[cfg(feature = "launcher")]
     pub fn minecraft(&self) -> &Minecraft {
         &self.inner.minecraft
     }

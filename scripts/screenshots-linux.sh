@@ -4,6 +4,7 @@
 # user's is read, changed or shown. Needs bubblewrap, KWin and Spectacle.
 # Usage: scripts/screenshots-linux.sh <output folder>
 # QUADRANT_NATIVE_SCREENSHOT_ONLY=<scene> takes only that scene's pictures.
+# QUADRANT_NATIVE_SCREENSHOT_FEATURES=launcher builds with more features.
 set -euo pipefail
 mkdir -p "$1"
 out=$(realpath "$1")
@@ -11,8 +12,8 @@ cd "$(dirname "$0")/.."
 export QUADRANT_API_KEY=dev QUADRANT_OAUTH2_CLIENT_ID=dev QUADRANT_OAUTH2_CLIENT_SECRET=dev
 export ETERNAL_API_TOKEN=${ETERNAL_API_TOKEN:-placeholder}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
-cargo build --features screenshot
-root=$(mktemp -d /tmp/quadrant-shots.XXXXXX); trap 'rm -rf "$root"' EXIT
+cargo build --features "screenshot${QUADRANT_NATIVE_SCREENSHOT_FEATURES:+,$QUADRANT_NATIVE_SCREENSHOT_FEATURES}"
+root=$(mktemp -d "${TMPDIR:-/tmp}/quadrant-shots.XXXXXX"); trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{home,out}
 cp --reflink=auto "$CARGO_TARGET_DIR/debug/quadrant_next" "$root/quadrant_next"
 box="$root/home/box"; mc="$box/mc"

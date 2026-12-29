@@ -58,7 +58,9 @@ pub struct AnswerPages {
 pub(crate) enum Name {
     /// `127.0.0.1`
     Address,
-    /// `localhost`, which a browser may take for `::1` too.
+    /// `localhost`, which a browser may take for `::1` too. Only Microsoft's
+    /// sign-in uses it.
+    #[cfg_attr(not(feature = "launcher"), allow(dead_code))]
     Localhost,
 }
 

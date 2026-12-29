@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod id;
+#[cfg(feature = "launcher")]
 pub mod minecraft;
 pub mod mod_uploads;
 pub mod notice;

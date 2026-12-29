@@ -26,9 +26,11 @@ use crate::{
     widgets,
 };
 
+#[cfg(feature = "launcher")]
 pub(super) mod minecraft;
 mod uploads;
 
+#[cfg(feature = "launcher")]
 use minecraft::{MinecraftSection, SignInAgain};
 
 const ACCOUNT_URL: &str = "https://mrquantumoff.dev/account";
@@ -81,6 +83,7 @@ pub struct AccountPage {
     /// The uploaded mods of the signed-in account.
     uploads: Option<Entity<uploads::UploadsSection>>,
     /// The Minecraft account of the signed-in account, whose id is beside it.
+    #[cfg(feature = "launcher")]
     minecraft: Option<(String, Entity<MinecraftSection>)>,
     /// Whether the uploaded mods are shown in place of the account.
     managing_uploads: bool,
@@ -102,6 +105,7 @@ impl AccountPage {
                 this.sign_in = SignIn::Idle;
             }
             this.match_uploads(cx);
+            #[cfg(feature = "launcher")]
             this.match_minecraft(cx);
             cx.notify();
         });
@@ -109,12 +113,14 @@ impl AccountPage {
             session,
             sign_in: SignIn::Idle,
             uploads: None,
+            #[cfg(feature = "launcher")]
             minecraft: None,
             managing_uploads: false,
             entrances: 0,
             _session_changed: session_changed,
         };
         page.match_uploads(cx);
+        #[cfg(feature = "launcher")]
         page.match_minecraft(cx);
         page
     }
@@ -128,6 +134,7 @@ impl AccountPage {
         if let Some(uploads) = &self.uploads {
             uploads.update(cx, |uploads, cx| uploads.refresh(cx));
         }
+        #[cfg(feature = "launcher")]
         if let Some((_, minecraft)) = &self.minecraft {
             minecraft.update(cx, |minecraft, cx| minecraft.refresh(cx));
         }
@@ -190,6 +197,7 @@ impl AccountPage {
 
     /// Keeps a Minecraft section of whoever is signed in. Another account gets
     /// a new one, so nothing of the last one's is shown or still under way.
+    #[cfg(feature = "launcher")]
     fn match_minecraft(&mut self, cx: &mut Context<Self>) {
         let id = match self.session.read(cx).account() {
             Loadable::Ready(account) => account.as_ref().map(|account| account.id.clone()),
@@ -208,7 +216,7 @@ impl AccountPage {
         });
     }
 
-    #[cfg(feature = "screenshot")]
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
     pub fn minecraft(&self) -> Option<Entity<MinecraftSection>> {
         self.minecraft.as_ref().map(|(_, section)| section.clone())
     }
@@ -352,7 +360,12 @@ impl AccountPage {
                             .on_click(cx.listener(|this, _, _, cx| this.manage_uploads(cx))),
                         )
                     })
-                    .children(self.minecraft.as_ref().map(|(_, section)| section.clone())),
+                    .map(|this| {
+                        #[cfg(feature = "launcher")]
+                        let this = this
+                            .children(self.minecraft.as_ref().map(|(_, section)| section.clone()));
+                        this
+                    }),
             )
             .child(
                 h_flex()

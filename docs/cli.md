@@ -25,7 +25,7 @@ From the repository's root:
 cargo build --release -p quadrant-cli
 ```
 
-The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
+The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. `--features launcher` adds the `minecraft` commands, which the released packages don't have yet. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
 
 The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and stages it for them.
 
@@ -118,6 +118,7 @@ quadrantmc account logout
 quadrantmc account info
 quadrantmc account open | register
 
+# Only in a build with the feature `launcher`.
 quadrantmc minecraft status
 quadrantmc minecraft disconnect [--yes]
 
@@ -216,4 +217,4 @@ quadrantmc --json modpack list | jq '.[].name'
 
 ## Not in the CLI
 
-These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account, its password and Minecraft sessions are in the app only too.
+These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account, its password and Minecraft sessions are in the app only too, in builds with the feature `launcher`.
