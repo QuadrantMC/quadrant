@@ -84,6 +84,8 @@ for _ in $(seq 120); do
   if [ -n "$playing" ] && ! kill -0 $playing 2>/dev/null; then break; fi
 done
 ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :7 -frames:v 1 /mnt/out/title.png
+libraries=$(cat /proc/$(pgrep -x java)/maps | grep -oE "lib(gallium|vulkan|Vk)[^/]*$" | sort -u | tr '\n' ' ')
+echo "draws with: ${libraries:-nothing known}" >>/mnt/out/result
 echo "title screen: $reached; state: $(instance .state.kind)" >>/mnt/out/result
 if [ -n "$INTERRUPT" ]; then
   # Not the shell around it.
@@ -117,7 +119,8 @@ bwrap --ro-bind / / --dev /dev --tmpfs /home --dir /home/alex \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "$session" >"$out/session.log" 2>&1 || true
 [ -s "$out/result" ] || { tail -30 "$out/session.log"; exit 1; }
 cat "$out/result"
-# What draws it, in the game's own words.
-grep -ihE "zink|OpenGL|Vulkan|renderer|backend" "$out/game.log" | head -8 || true
+# What draws it, in the game's own words. Few versions say it. With Zink,
+# Vulkan's libraries are among those it draws with.
+grep -hE "INFO|WARN|ERROR" "$out/game.log" | grep -iE "zink|OpenGL|Vulkan|backend" | cut -c -200 | head -5 || true
 echo "$out/title.png"
 grep -q "title screen: yes; state: running" "$out/result" && ! grep -q "exited with [^0]" "$out/result"
