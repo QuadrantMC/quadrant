@@ -105,8 +105,10 @@ const AT_ONCE: usize = 16;
 pub async fn fetch_all(jobs: Vec<FileJob>, check: Check, report: OnTransfer<'_>) -> Result<()> {
     let missing = tokio::task::spawn_blocking(move || missing(jobs, check)).await?;
     let meter = Meter::new(&missing, report);
-    futures::stream::iter(&missing)
-        .map(|job| fetch(job, &meter))
+    // Collected first, or the compiler can't see that the whole install is
+    // `Send` where a task runs it.
+    let fetches: Vec<_> = missing.iter().map(|job| fetch(job, &meter)).collect();
+    futures::stream::iter(fetches)
         .buffer_unordered(AT_ONCE)
         .try_collect::<Vec<()>>()
         .await?;
