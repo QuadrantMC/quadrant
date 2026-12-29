@@ -1,1 +1,548 @@
+//! Whole games, with a script for Java and a stand-in for Mojang.
 
+use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
+
+use httpmock::prelude::*;
+use quadrant_core::{
+    account::minecraft::Protection,
+    error::user_facing,
+    events::{GameEnd, HostEvent, PlayingAs},
+    launcher::{files::Check, sources::Sources},
+    models::{EnvVar, InstalledMod, JavaChoice, ModType},
+};
+use serde_json::json;
+use sha1::{Digest as _, Sha1};
+use tokio::sync::broadcast;
+
+use super::*;
+use crate::{
+    minecraft::Minecraft,
+    testing::{FakeMinecraft, Fixture, Folders, PACK, next_event},
+};
+
+/// Answers as a Java does when it is asked, and else plays the game, in the way
+/// that `$PLAY` says.
+const JAVA: &str = r#"#!/bin/sh
+case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
+echo "arguments: $*"
+echo "variables: $PLAY $QUADRANT_TEST_LEAK"
+echo "trouble" >&2
+mkdir -p logs; echo log >logs/latest.log
+case "$PLAY" in
+  crash) mkdir -p crash-reports; echo why >crash-reports/crash-1.txt; exit 255;;
+  wait) trap 'echo saved; exit 0' TERM; echo ready; while :; do sleep 0.05; done;;
+  stubborn) trap '' TERM; echo ready; while :; do sleep 0.05; done;;
+esac
+"#;
+
+struct Games {
+    _server: MockServer,
+    folders: Folders,
+    minecraft: Arc<Minecraft>,
+    launcher: Launcher,
+    events: broadcast::Receiver<HostEvent>,
+}
+
+impl Games {
+    fn new() -> Self {
+        Self::on(Folders::new())
+    }
+
+    fn on(folders: Folders) -> Self {
+        let server = MockServer::start();
+        let has = |path: &str, body: String| {
+            let file = json!({
+                "id": "1", "url": server.url(path), "size": body.len(),
+                "sha1": Sha1::digest(&body).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+            });
+            server.mock(|when, then| {
+                when.method(GET).path(path);
+                then.status(200).body(body);
+            });
+            file
+        };
+        let version = json!({
+            "id": "1.21.1",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "arguments": {"game": ["--accessToken", "${auth_access_token}"], "jvm": []},
+            "javaVersion": {"component": "java-runtime-delta", "majorVersion": 21},
+            "libraries": [],
+            "assetIndex": has("/index.json", json!({"objects": {}}).to_string()),
+            "downloads": {"client": has("/client.jar", "jar".to_string())},
+        });
+        let mut listed = has("/1.21.1.json", version.to_string());
+        listed["id"] = json!("1.21.1");
+        listed["type"] = json!("release");
+        listed["releaseTime"] = json!("2024-08-08T12:24:45+00:00");
+        let list = json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [listed],
+        });
+        has("/version_manifest_v2.json", list.to_string());
+
+        let java = folders.path().join("java");
+        fs::write(&java, JAVA).unwrap();
+        fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+        let minecraft = Arc::new(Minecraft::new(
+            Arc::new(folders.account()),
+            folders.secrets(),
+            folders.config.clone(),
+            "Quadrant tests".to_string(),
+        ));
+        let events = Events::new();
+        let games = Self {
+            events: events.subscribe(),
+            launcher: launcher(&folders, &server.base_url(), events, minecraft.clone()),
+            minecraft,
+            _server: server,
+            folders,
+        };
+        games.launcher.create(games.instance("quick")).unwrap();
+        games
+    }
+
+    /// One named `a` whose game does what `play` says.
+    fn instance(&self, play: &str) -> NewInstance {
+        NewInstance {
+            name: "a".to_string(),
+            minecraft_version: "1.21.1".to_string(),
+            loader: None,
+            options: InstanceOptions {
+                java: Some(JavaChoice::Path {
+                    path: self.folders.path().join("java").to_str().unwrap().into(),
+                }),
+                env: Some(vec![EnvVar {
+                    name: "PLAY".to_string(),
+                    value: play.to_string(),
+                }]),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn does(&self, play: &str) {
+        let options = self.instance(play).options;
+        self.launcher
+            .edit("a", |instance| instance.options = options)
+            .unwrap();
+    }
+
+    /// Another process on the same folders.
+    fn other(&self) -> Self {
+        let events = Events::new();
+        Self {
+            events: events.subscribe(),
+            launcher: launcher(
+                &self.folders,
+                "http://127.0.0.1:1",
+                events,
+                self.minecraft.clone(),
+            ),
+            minecraft: self.minecraft.clone(),
+            _server: MockServer::start(),
+            folders: Folders::new(),
+        }
+    }
+
+    async fn demo(&self) -> Result<RunningGame, PlayError> {
+        self.launcher.play("a", PlayOptions { demo: true }).await
+    }
+
+    async fn until_printed(&self, text: &str) {
+        while !printed(&self.launcher).contains(text) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn end(&mut self) -> GameEnd {
+        let ended = |event: &HostEvent| matches!(event, HostEvent::Instance(event) if matches!(event.change, InstanceChange::Ended(_)));
+        match next_event(&mut self.events, ended).await {
+            HostEvent::Instance(InstanceEvent {
+                change: InstanceChange::Ended(end),
+                ..
+            }) => end,
+            _ => unreachable!(),
+        }
+    }
+
+    /// What was told so far, without the lines.
+    fn told(&mut self) -> Vec<&'static str> {
+        let mut told: Vec<_> = std::iter::from_fn(|| self.events.try_recv().ok())
+            .filter_map(|event| match event {
+                HostEvent::Instance(event) => Some(match event.change {
+                    InstanceChange::Installing(_) => "installing",
+                    InstanceChange::NotInstalling => "not installing",
+                    InstanceChange::Started(_) => "started",
+                    InstanceChange::Printed(_) => "printed",
+                    InstanceChange::Ended(_) => "ended",
+                }),
+                _ => None,
+            })
+            .collect();
+        told.dedup();
+        told
+    }
+
+    fn state(&self) -> InstanceState {
+        self.launcher.state("a").unwrap()
+    }
+}
+
+fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecraft>) -> Launcher {
+    let shared = Shared::with_sources(&folders.path().join("data"), Sources::at(base));
+    Launcher::new(
+        folders.instances(),
+        shared,
+        folders.config.clone(),
+        events,
+        minecraft,
+    )
+}
+
+fn printed(launcher: &Launcher) -> String {
+    let lines = launcher.log("a").unwrap().into_iter();
+    lines.map(|line| line.text + "\n").collect()
+}
+
+fn code<T>(result: Result<T, impl Into<anyhow::Error>>) -> String {
+    match result {
+        Ok(_) => "it worked".to_string(),
+        Err(error) => user_facing(error.into()).to_string(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_is_installed_played_and_counted() {
+    unsafe { std::env::set_var("QUADRANT_TEST_LEAK", "leaked") };
+    let mut games = Games::new();
+    games
+        .launcher
+        .edit("a", |instance| {
+            let options = &mut instance.options;
+            options.pre_launch = Some(r#"sh -c "echo before $INST_ID $PLAY""#.to_string());
+            options.post_exit = Some("sh -c 'echo after; exit 4'".to_string());
+        })
+        .unwrap();
+
+    let game = games.demo().await.unwrap();
+    assert_eq!((&game.player, game.java), (&PlayingAs::Demo, 21));
+    let end = games.end().await;
+
+    assert_eq!(
+        (end.exit_code, end.stopped, end.is_crash()),
+        (Some(0), false, false)
+    );
+    assert_eq!(games.state(), InstanceState::Idle);
+    let info = games.launcher.get("a").unwrap();
+    assert_eq!(info.instance.last_played, Some(game.started));
+    let text = printed(&games.launcher);
+    let order = [
+        "before a quick",
+        "arguments: ",
+        "after",
+        "ended with Some(4)",
+    ];
+    let places: Vec<_> = order.map(|part| text.find(part).expect(part)).into();
+    assert!(places.is_sorted(), "{text}");
+    assert!(
+        text.contains("--demo") && text.contains("trouble"),
+        "{text}"
+    );
+    assert!(!text.contains("leaked"), "{text}");
+    // Another process reads the same out of the file.
+    assert_eq!(printed(&games.other().launcher), text);
+
+    // The next one finds everything there, without a network.
+    let mut offline = games.other();
+    offline.demo().await.unwrap();
+    assert_eq!(offline.end().await.exit_code, Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_happens_is_told_in_order() {
+    let mut games = Games::new();
+    games.demo().await.unwrap();
+    games.launcher.over("a").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(games.told(), ["installing", "started", "printed", "ended"]);
+    games.launcher.install("a", Check::Full).await.unwrap();
+    assert_eq!(games.told(), ["installing", "not installing"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_comes_with_its_report() {
+    let mut games = Games::new();
+    games.does("crash");
+    games.demo().await.unwrap();
+    let end = games.end().await;
+    assert!(end.is_crash());
+    assert_eq!(end.exit_code, Some(255));
+    assert!(
+        end.crash_report
+            .unwrap()
+            .ends_with("crash-reports/crash-1.txt")
+    );
+
+    // An older report isn't this game's.
+    games.does("quick");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    games.demo().await.unwrap();
+    assert_eq!(games.end().await.crash_report, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_command_before_the_game_keeps_it_from_starting() {
+    let mut games = Games::new();
+    let before = |line: &str| {
+        let line = Some(line.to_string());
+        games
+            .launcher
+            .edit("a", |instance| instance.options.pre_launch = line)
+            .unwrap();
+    };
+    before("sh -c 'exit 3'");
+    let failed = games.demo().await;
+    assert!(
+        matches!(failed, Err(PlayError::PreLaunch(Some(3)))),
+        "{failed:?}"
+    );
+    before("no-such-program");
+    let failed = games.demo().await.unwrap_err();
+    assert!(failed.to_string().contains("no-such-program"), "{failed}");
+    assert_eq!(games.state(), InstanceState::Idle);
+    assert!(!games.told().contains(&"started"));
+    assert!(!printed(&games.launcher).contains("arguments"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
+    let mut games = Games::new();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    assert!(matches!(games.state(), InstanceState::Running { .. }));
+    let busy = "errorInstanceRunning";
+    for launcher in [&games.launcher, &games.other().launcher] {
+        assert_eq!(
+            code(launcher.play("a", PlayOptions { demo: true }).await),
+            busy
+        );
+        assert_eq!(code(launcher.delete("a").await), busy);
+        assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
+        assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
+    }
+
+    games.launcher.stop("a", Stop::Politely).await.unwrap();
+    let end = games.end().await;
+    assert!(end.stopped && !end.is_crash());
+    assert!(printed(&games.launcher).contains("saved"));
+
+    games.does("stubborn");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let launcher = games.launcher.clone();
+    let asked = tokio::spawn(async move { launcher.stop("a", Stop::Politely).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!asked.is_finished());
+    games.launcher.stop("a", Stop::ByForce).await.unwrap();
+    asked.await.unwrap().unwrap();
+    assert_eq!(games.end().await.exit_code, None);
+
+    games.launcher.delete("a").await.unwrap();
+    assert_eq!(code(games.launcher.get("a")), "errorInstanceMissing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_is_cancelled() {
+    let mut games = Games::new();
+    let folders = std::mem::replace(&mut games.folders, Folders::new());
+    // A server that takes the request and never answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", silent.local_addr().unwrap());
+    games.launcher = launcher(&folders, &base, Events::new(), games.minecraft.clone());
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(matches!(games.state(), InstanceState::Installing { .. }));
+        games.launcher.stop("a", Stop::Politely).await.unwrap();
+        assert_eq!(games.state(), InstanceState::Idle);
+    };
+    let (played, ()) = tokio::join!(games.demo(), stop);
+    assert!(matches!(played, Err(PlayError::Cancelled)), "{played:?}");
+}
+
+#[test]
+fn a_game_outlives_quadrant_and_the_next_one_takes_over() {
+    let runtime = || tokio::runtime::Runtime::new().unwrap();
+    let first = runtime();
+    let games = first.block_on(async {
+        let games = Games::new();
+        games.does("wait");
+        games.demo().await.unwrap();
+        games.until_printed("ready").await;
+        games
+    });
+    // Everything that was going on in it stops, as when a process ends.
+    first.shutdown_background();
+    let log = games
+        .launcher
+        .game_folder("a")
+        .unwrap()
+        .join("logs/latest.log");
+
+    runtime().block_on(async {
+        // The pipes and the lock close a moment later.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut next = games.other();
+        assert!(matches!(next.state(), InstanceState::Running { .. }));
+        let later = std::time::SystemTime::now() + Duration::from_secs(600);
+        fs::File::options()
+            .append(true)
+            .open(log)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        next.launcher.stop("a", Stop::Politely).await.unwrap();
+        assert_eq!(next.state(), InstanceState::Idle);
+        next.end().await;
+        let played = next.launcher.get("a").unwrap().instance.seconds_played;
+        assert!((590..=601).contains(&played), "{played}");
+        // Counted once.
+        next.launcher.list().unwrap();
+        let again = next.launcher.get("a").unwrap().instance.seconds_played;
+        assert_eq!(again, played);
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_game_itself_gets_the_access_token() {
+    let fixture = Fixture::new();
+    let fake = FakeMinecraft::on(&fixture.server);
+    let folders = Folders::new();
+    folders.sign_in();
+    let mut games = Games::on(folders);
+    let account = |played: Result<RunningGame, PlayError>| match played {
+        Err(PlayError::Account(error)) => error.to_string(),
+        other => panic!("{other:?}"),
+    };
+    let play = || games.launcher.play("a", PlayOptions::default());
+    assert!(account(play().await).contains("no Minecraft account"));
+    fake.cloud()
+        .connect(Protection::Password, "envelope".to_string());
+    assert!(!matches!(play().await, Ok(_)));
+
+    fake.cloud()
+        .connect(Protection::Server, "refresh".to_string());
+    let token = format!("minecraft-{}", fake.cloud().tokens + 1);
+    let game = play().await.unwrap();
+    let name = "Notch".to_string();
+    assert_eq!(game.player, PlayingAs::Player { name: name.clone() });
+    let mut told = String::new();
+    loop {
+        let event = games.events.recv().await.unwrap();
+        told += &format!("{event:?}");
+        if told.contains("Ended") {
+            break;
+        }
+    }
+    assert!(told.contains("--accessToken ********"), "{told}");
+    let run = fs::read_dir(games.folders.instances().run_folder("a").unwrap()).unwrap();
+    let files = run.map(|file| fs::read_to_string(file.unwrap().path()).unwrap());
+    let kept = files.collect::<String>() + &printed(&games.launcher) + &told;
+    assert!(!kept.contains(&token), "{kept}");
+
+    // The session is only in memory, so after a restart it takes the network.
+    fake.cloud().microsoft_down = true;
+    let next = Games::on(std::mem::replace(&mut games.folders, Folders::new()));
+    let game = next
+        .launcher
+        .play("a", PlayOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(game.player, PlayingAs::Offline { name });
+    next.launcher.over("a").await;
+}
+
+#[tokio::test]
+async fn a_modpack_finds_its_instance_and_keeps_it() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let instance = launcher.for_modpack(PACK).unwrap();
+    assert_eq!(
+        (instance.name.as_str(), instance.minecraft_version.as_str()),
+        (PACK, "1.21.1")
+    );
+    assert_eq!(instance.loader, Some(newest(ModLoader::Fabric)));
+    assert_eq!(launcher.for_modpack(PACK).unwrap().id(), instance.id());
+
+    // Its packs go where the modpack runs, and not into the Minecraft folder.
+    let content = folders.content();
+    let target = content
+        .install_target(ModType::ShaderPack, Some(PACK), None)
+        .unwrap();
+    let game_folder = launcher.game_folder(instance.id()).unwrap();
+    let quadrant_core::install::InstallTarget::GameDirs { dirs, .. } = target else {
+        panic!("a shader pack doesn't go into a modpack");
+    };
+    let dirs: Vec<_> = dirs.iter().map(|dir| dir.root().to_path_buf()).collect();
+    assert_eq!(dirs, [game_folder.clone()]);
+    let locations = host.get_installed_content(true).unwrap();
+    assert_eq!(locations[1].id, format!("instance:{}", instance.id()));
+    let folder = host
+        .content_folder(&locations[1].id, ModType::ResourcePack)
+        .unwrap();
+    assert_eq!(folder, game_folder.join("resourcepacks"));
+
+    let applied = || launcher.get(instance.id()).unwrap().modpack;
+    host.update_modpack(PACK.to_string(), Some("renamed".to_string()), None, None)
+        .await
+        .unwrap();
+    assert_eq!(applied().as_deref(), Some("renamed"));
+    // A name that is taken changes nothing.
+    fs::create_dir_all(quadrant_core::models::modpack_path(
+        &folders.mc_folder,
+        "taken",
+    ))
+    .unwrap();
+    host.update_modpack("renamed".to_string(), Some("taken".to_string()), None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(applied().as_deref(), Some("renamed"));
+
+    host.delete_modpack("renamed".to_string()).await.unwrap();
+    assert_eq!(applied(), None);
+    let mods = game_folder.join("mods");
+    assert!(mods.is_dir() && !mods.is_symlink());
+}
+
+#[tokio::test]
+async fn a_modpack_gives_its_game_only_when_asked() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    launcher
+        .create(NewInstance {
+            name: "a".to_string(),
+            minecraft_version: "1.20.1".to_string(),
+            loader: Some(InstanceLoader {
+                kind: ModLoader::Fabric,
+                version: LoaderVersion::Exact {
+                    version: "0.1".to_string(),
+                },
+            }),
+            options: InstanceOptions::default(),
+        })
+        .unwrap();
+    let get = || launcher.get("a").unwrap();
+    launcher.apply_modpack("a", PACK, false).await.unwrap();
+    assert_eq!(get().modpack.as_deref(), Some(PACK));
+    assert_eq!(get().instance.minecraft_version, "1.20.1");
+    launcher.apply_modpack("a", PACK, true).await.unwrap();
+    assert_eq!(get().instance.minecraft_version, "1.21.1");
+    assert_eq!(get().instance.loader, Some(newest(ModLoader::Fabric)));
+    launcher.detach_modpack("a").await.unwrap();
+    assert_eq!(get().modpack, None);
+}

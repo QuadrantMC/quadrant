@@ -42,6 +42,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 httpmock = { workspace = true }
 quadrant-core = { path = "../quadrant-core", features = ["test-support"] }
+sha1 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 zip = { workspace = true }
