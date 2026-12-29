@@ -744,6 +744,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mods_updated_at_once_all_end_up_in_the_pack() {
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let ids: Vec<String> = (0..12).map(|ix| format!("mod-{ix}")).collect();
+        let entry = |id: &String| mod_entry(id, ModSource::Modrinth, "", &format!("{id}-old.jar"));
+        seed_modpack(dir.path(), "alpha", ids.iter().map(entry).collect());
+        for id in &ids {
+            installed_jar(dir.path(), "alpha", &format!("{id}-old.jar"));
+            server.mock(|when, then| {
+                when.path(format!("/{id}-new.jar"));
+                then.status(200).body(id);
+            });
+        }
+        let (settings, events) = (MemorySettings::default(), CollectingEvents::default());
+        let updates = ids.iter().map(async |id| {
+            let file = file_at(server.url(format!("/{id}-new.jar")), id.as_bytes());
+            let (project, target) = (mod_on_modrinth(id), into_alpha(dir.path()));
+            let file = FileChoice::Resolved(file);
+            install(&project, file, target, &settings, &events).await
+        });
+        for updated in futures::future::join_all(updates).await {
+            updated.unwrap();
+        }
+
+        let mods = manifest(dir.path(), "alpha").mods;
+        assert_eq!(mods.len(), ids.len());
+        let folder = dir.path().join("modpacks/alpha");
+        for each in mods {
+            let name = download_file_name(&each.download_url).unwrap();
+            assert_eq!(name, format!("{}-new.jar", each.id));
+            assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), each.id);
+            assert!(!folder.join(format!("{}-old.jar", each.id)).exists());
+        }
+    }
+
+    #[tokio::test]
     async fn a_pack_is_downloaded_once_for_every_game_folder_it_goes_to() {
         let _guard = set_cache_dir();
         let server = ProviderServer::start().await;

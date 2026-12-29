@@ -71,7 +71,7 @@ impl ModInstallView {
                             .collect(),
                     }
                 }));
-                this.entrance.restart();
+                this.entrance.play(0);
                 cx.notify();
             });
         })
@@ -97,7 +97,6 @@ impl ModInstallView {
         window_width: Pixels,
         revealed: bool,
         round_icon: bool,
-        cx: &App,
     ) -> impl IntoElement {
         let item = &self.item;
         let source = source_label(&item.source);
@@ -109,6 +108,7 @@ impl ModInstallView {
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => Vec::new(),
         };
         widgets::panel()
+            .debug_selector(|| "install-details".into())
             .p_5()
             .min_w_0()
             .when(revealed, |this| this.bg(gpui::transparent_black()))
@@ -121,7 +121,6 @@ impl ModInstallView {
                         &item.name,
                         rems(4.),
                         round_icon,
-                        cx,
                     ))
                     .child(
                         v_flex()
@@ -219,10 +218,13 @@ impl ModInstallView {
                                 .bg(theme::palette().card)
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| crate::web::open_external(&open, cx))
-                                .children(remote_images::img(url, cx).map(|shot| {
-                                    shot.size_full()
-                                        .rounded(theme::radius_tile())
-                                        .object_fit(gpui::ObjectFit::Cover)
+                                .child(remote_images::img(url, |shot, share| {
+                                    div().size_full().children(shot.map(|shot| {
+                                        shot.size_full()
+                                            .rounded(theme::radius_tile())
+                                            .object_fit(gpui::ObjectFit::Cover)
+                                            .opacity(share)
+                                    }))
                                 }))
                         })),
                 )
@@ -259,7 +261,7 @@ impl ModInstallView {
             .map(|(index, dep)| {
                 let status = self.dependency_status(&dep.project, cx);
                 let card = mod_card(index, dep, status, None, on_press.clone(), cx);
-                self.card_frame.place(card, 0).into_any_element()
+                self.entrance.place(card, index).into_any_element()
             })
             .collect();
         Some(
@@ -326,6 +328,31 @@ mod tests {
         },
         test_app,
     };
+
+    #[gpui::test]
+    fn the_dependencies_come_in_once_they_are_known(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mod_named = |name| result(name, ModSource::Online, 0, "");
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(opened(mod_named("Iris")), window, cx)
+        });
+        test_app::wait_for(&mut cx, "the mod's details", |cx| {
+            view.read_with(cx, |view, _| !matches!(view.details, Loadable::Loading))
+        });
+        test_app::at_rest(&mut cx);
+        view.update(&mut cx, |view, cx| {
+            let deps =
+                ["Sodium", "Indium"].map(|name| ModCard::new(mod_named(name), Offer::Install));
+            view.details = Loadable::Ready(Details {
+                owners: Vec::new(),
+                deps: deps.into(),
+            });
+            view.entrance.play(0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(test_app::comes_in("mod-Sodium-id", &mut cx), 24.);
+    }
 
     #[gpui::test]
     fn a_dependencys_card_follows_its_install(cx: &mut gpui::TestAppContext) {

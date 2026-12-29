@@ -27,6 +27,7 @@ use crate::{
     i18n::{Locale, describe, t, t_with},
     loadable::Loadable,
     local_packs::LocalPacks,
+    motion::{PART, arriving},
     notifications,
     ops::{self, Ended, InFlight},
     pages::account::TERMS_URL,
@@ -596,8 +597,9 @@ impl SettingsPage {
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         v_flex()
+            .debug_selector(|| "settings".into())
             .child(panel(t_with(
                 "currentVersion",
                 &[
@@ -824,24 +826,22 @@ fn panel(text: impl Into<SharedString>) -> gpui::Div {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let loading = matches!(self.settings, Loadable::Idle | Loadable::Loading);
         let body = match &self.settings {
             Loadable::Idle | Loadable::Loading => h_flex()
                 .p_8()
                 .justify_center()
-                .child(widgets::circular_progress("progress"))
-                .into_any_element(),
+                .child(widgets::circular_progress("progress")),
             Loadable::Failed(error) => h_flex()
                 .p_8()
                 .justify_center()
                 .text_color(theme::palette().text_muted)
-                .child(error.clone())
-                .into_any_element(),
+                .child(error.clone()),
             Loadable::Ready(settings) => {
                 let settings = settings.clone();
                 self.preferred_provider
                     .select(&settings.preferred_provider, window, cx);
                 self.render_settings(&settings, window, cx)
-                    .into_any_element()
             }
         };
         div()
@@ -865,7 +865,7 @@ impl Render for SettingsPage {
                                 .font_weight(FontWeight::EXTRA_BOLD),
                         ),
                     )
-                    .child(body),
+                    .child(arriving(body, "body", !loading, PART)),
             )
     }
 }
@@ -971,6 +971,23 @@ mod tests {
             expected.iter().all(|(key, value)| &config[*key] == value)
                 && page.read_with(cx, |page, cx| !page.ops.read(cx).any(|_| true))
         });
+    }
+
+    #[gpui::test]
+    fn the_settings_come_in_once_read(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        crate::test_app::at_rest(&mut cx);
+        let read = page.update(&mut cx, |page, cx| {
+            cx.notify();
+            std::mem::replace(&mut page.settings, Loadable::Loading)
+        });
+        page.update(&mut cx, |page, cx| {
+            page.settings = read;
+            cx.notify();
+        });
+        let from = crate::test_app::comes_in("settings", &mut cx);
+        assert!((from - 8.).abs() < 1., "{from}");
     }
 
     #[gpui::test]

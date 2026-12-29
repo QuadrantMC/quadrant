@@ -25,7 +25,7 @@ use super::{
     controls,
     filters::{FiltersChanged, FiltersPanel},
     found::{Answer, Found, More, search_all},
-    logic::{ContentType, Filters, sort_label_key},
+    logic::{ContentType, Filters, PAGE_SIZE, sort_label_key},
 };
 use crate::{
     assets::MdIcon,
@@ -34,7 +34,7 @@ use crate::{
     installs::{InstallRequest, Installs, ModOp},
     loadable::Loadable,
     local_packs::LocalPacks,
-    motion::{Cards, Clock},
+    motion::{Entrance, PART, arriving},
     ops::{Ended, InFlight},
     pages::{
         installed_content::op::Op as ContentOp,
@@ -71,9 +71,10 @@ pub struct SearchResults {
     width: WidthProbe,
     /// The grid's row heights, so an unchanged grid lays out once.
     row_heights: RowHeights,
-    /// The cards' entrance, and where it puts them this frame.
-    entrance: Clock,
-    card_frame: Cards,
+    /// Where the cards were in the last frame.
+    cards: ScrollHandle,
+    /// The cards coming in.
+    entrance: Entrance,
     /// The newest search; replacing it drops a stale one's answer.
     searching: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -159,16 +160,22 @@ impl SearchResults {
             scroll: ScrollHandle::new(),
             width: WidthProbe::default(),
             row_heights: RowHeights::default(),
-            entrance: Clock::Rest,
-            card_frame: Cards::default(),
+            cards: ScrollHandle::new(),
+            entrance: Entrance::default(),
             searching: Task::ready(()),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Plays the cards' entrance again, as it does each time the page is shown.
+    /// Brings the cards on screen in again, as each time the page is shown.
     pub fn replay_entrance(&mut self) {
-        self.entrance.restart();
+        let screen = self.scroll.bounds();
+        let on_screen = |card: &usize| {
+            let card = self.cards.bounds_for_item(*card);
+            card.is_some_and(|card| card.bottom() > screen.top())
+        };
+        let first = (0..self.cards.children_count()).find(on_screen);
+        self.entrance.play(first.unwrap_or(0));
     }
 
     /// Has the query's placeholder say what is searched for.
@@ -202,7 +209,7 @@ impl SearchResults {
             let found =
                 answers.and_then(|(answers, preferred)| Found::new(answers, sort, preferred));
             this.found = Loadable::from_result(found);
-            this.entrance.restart();
+            this.entrance.play(0);
         });
     }
 
@@ -214,14 +221,24 @@ impl SearchResults {
         let Some(offsets) = found.ask_further() else {
             return;
         };
-        self.ask(&offsets, cx, |this, answers, sort| {
-            if let Loadable::Ready(found) = &mut this.found {
-                match answers {
-                    Ok((answers, _)) => found.extend(answers, sort),
-                    Err(_) => found.more = More::Available,
+        self.ask(&offsets, cx, |this, answers, sort| match answers {
+            Ok((answers, _)) => this.append(answers, sort),
+            Err(_) => {
+                if let Loadable::Ready(found) = &mut this.found {
+                    found.more = More::Available;
                 }
             }
         });
+    }
+
+    /// Adds what was found further, whose cards come in where there were none.
+    fn append(&mut self, answers: Vec<Answer>, sort: SortBy) {
+        if let Loadable::Ready(found) = &mut self.found {
+            let before = found.shown.len();
+            found.extend(answers, sort);
+            let before = before.saturating_sub(self.page * PAGE_SIZE);
+            self.entrance.play(before);
+        }
     }
 
     fn ask(
@@ -329,7 +346,7 @@ impl SearchResults {
 
     fn set_page(&mut self, page: usize, cx: &mut Context<Self>) {
         self.page = page;
-        self.entrance.restart();
+        self.entrance.play(0);
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -372,7 +389,7 @@ impl SearchResults {
 impl Render for SearchResults {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.row_heights.next_frame(window.viewport_size().width);
-        self.card_frame = self.entrance.cards(window, cx);
+        self.entrance.frame(window, cx);
         let panel = self.filters.read(cx);
         let chips = panel.chips();
         let any_source = !panel.active_providers().is_empty();
@@ -542,6 +559,15 @@ impl Render for SearchResults {
                 Loadable::Ready(found) => self.render_grid(found, cx),
             }
         };
+        // The cards come in by themselves.
+        let says_why = !any_source
+            || match &self.found {
+                Loadable::Idle | Loadable::Loading => false,
+                Loadable::Failed(_) => true,
+                Loadable::Ready(found) => found.shown.is_empty(),
+            };
+        let body = div().debug_selector(|| "results".into()).child(body);
+        let body = arriving(body, "results", says_why, PART);
 
         v_flex()
             .flex_1()
@@ -617,8 +643,11 @@ fn empty_state(
 
 #[cfg(test)]
 pub mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
+    use gpui::{
+        KeyDownEvent, KeyUpEvent, Keystroke, MouseDownEvent, MouseUpEvent, PlatformInput, size,
+    };
     use quadrant_core::{
         install::FileChoice,
         models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, UniversalModFile},
@@ -639,7 +668,8 @@ pub mod tests {
                 logic::tests::{modpack, result},
             },
         },
-        snackbar, test_app,
+        snackbar,
+        test_app::{self, frame},
     };
 
     #[gpui::test]
@@ -893,11 +923,10 @@ pub mod tests {
     fn coming_back_from_an_install_page_plays_no_entrance(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (page, mut cx, sodium) = with_sodium(dir.path(), cx);
-        let plays =
-            |page: &SearchPage, cx: &App| !matches!(page.results.read(cx).entrance, Clock::Rest);
+        let plays = |page: &SearchPage, cx: &App| page.results.read(cx).entrance.playing();
         page.update(&mut cx, |page, cx| {
             page.results
-                .update(cx, |results, _| results.entrance = Clock::Rest)
+                .update(cx, |results, _| results.entrance = Entrance::default())
         });
         press(&page, CardPress::Open, &sodium, &mut cx);
         page.update_in(&mut cx, |page, window, cx| {
@@ -910,6 +939,280 @@ pub mod tests {
             page.revalidate(window, cx);
             assert!(plays(page, cx));
         });
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    fn place(name: &'static str, cx: &mut gpui::VisualTestContext) -> Bounds<Pixels> {
+        cx.debug_bounds(name).expect(name)
+    }
+
+    fn double_click(name: &'static str, cx: &mut gpui::VisualTestContext) {
+        // On its corner, where no button is.
+        let position = place(name, cx).origin + point(px(4.), px(4.));
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn an_install_page_grows_out_of_its_card_and_turns_back_anywhere(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const PAGE: &str = "install-details";
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        let card = place("mod-Sodium-id", cx);
+        let left = |cx: &mut gpui::VisualTestContext| f32::from(place(PAGE, cx).left());
+        let back = |cx: &mut gpui::VisualTestContext| {
+            page.update(cx, |page, cx| assert!(page.back(cx)));
+            cx.run_until_parked();
+        };
+        let open_page = |cx: &gpui::VisualTestContext| page.read_with(cx, details);
+
+        double_click("mod-Sodium-id", cx);
+        let opened = open_page(cx).expect("the install page opens");
+        assert_eq!(place(PAGE, cx).origin, card.origin);
+        assert!(frame(cx, 80 * MS));
+        let growing = left(cx);
+        // Back before it has grown.
+        back(cx);
+        assert_eq!(left(cx), growing, "it turns without a jump");
+        assert!(open_page(cx).is_none(), "the results are back at once");
+        assert!(frame(cx, 40 * MS));
+        let shrinking = left(cx);
+        assert!(shrinking > growing && shrinking < card.left().into());
+
+        // And opened again before it is gone, through the page that closes.
+        double_click("mod-Sodium-id", cx);
+        assert_eq!(open_page(cx).as_ref(), Some(&opened), "the same page");
+        assert_eq!(left(cx), shrinking, "it turns without a jump");
+        test_app::at_rest(cx);
+        let rest = left(cx);
+        assert!(rest < growing);
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+        assert!(cx.debug_bounds("mod-Sodium-id").is_none(), "it covers them");
+
+        back(cx);
+        assert!(frame(cx, 40 * MS));
+        assert!(left(cx) < card.left().into());
+        assert_eq!(place("mod-Sodium-id", cx), card, "the results are at rest");
+        test_app::at_rest(cx);
+        assert!(cx.debug_bounds(PAGE).is_none());
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        double_click("mod-Sodium-id", cx);
+        assert_eq!(left(cx), rest);
+        // What is under the pointer now answers it.
+        frame(cx, MS);
+        assert!(!frame(cx, MS));
+        back(cx);
+        assert!(cx.debug_bounds(PAGE).is_none());
+        assert_eq!(place("mod-Sodium-id", cx), card);
+    }
+
+    #[gpui::test]
+    fn an_install_page_hidden_as_it_closes_is_gone(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        test_app::at_rest(&mut cx);
+        double_click("mod-Sodium-id", &mut cx);
+        test_app::at_rest(&mut cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            page.back(cx);
+            page.hidden(cx);
+            page.revalidate(window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("install-details").is_none());
+    }
+
+    #[gpui::test]
+    fn keys_dont_reach_an_install_page_that_closes(cx: &mut gpui::TestAppContext) {
+        for closes in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (page, mut cx, _) = with_sodium(dir.path(), cx);
+            test_app::at_rest(&mut cx);
+            double_click("mod-Sodium-id", &mut cx);
+            let view = page.read_with(&cx, details).unwrap();
+            test_app::wait_for(&mut cx, "the install page's pickers", |cx| {
+                view.read_with(cx, |view, cx| view.ready(cx))
+            });
+            test_app::at_rest(&mut cx);
+            // Install is the last but one.
+            cx.update(|window, cx| {
+                window.activate_window();
+                window.blur(cx);
+                window.focus_prev(cx);
+                window.focus_prev(cx);
+            });
+            if closes {
+                page.update(&mut cx, |page, cx| page.back(cx));
+            }
+            cx.run_until_parked();
+            let keystroke = Keystroke::parse("enter").unwrap();
+            let down = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            // Asked at once, since the install fails.
+            let installing = cx.update(|window, cx| {
+                window.dispatch_event(PlatformInput::KeyDown(down), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                view.read(cx).installing(cx)
+            });
+            assert_eq!(installing, !closes);
+        }
+    }
+
+    /// Shows 25 mods for a search, and one more to be found further.
+    fn show_many(page: &Entity<SearchPage>, cx: &mut gpui::VisualTestContext) {
+        const NAMES: [&str; 25] = [
+            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q",
+            "R", "S", "T", "U", "V", "W", "X", "Y",
+        ];
+        let mods = NAMES.iter().rev().zip(1..);
+        let mods = mods.map(|(name, downloads)| result(name, ModSource::Online, downloads, ""));
+        page.update(cx, |page, cx| show(page, found(vec![mods.collect()]), cx));
+        test_app::at_rest(cx);
+    }
+
+    #[gpui::test]
+    fn cards_come_in_from_the_first_on_screen(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        // One column.
+        cx.simulate_resize(size(px(800.), px(700.)));
+        show_many(&page, cx);
+        let names = ["mod-A-id", "mod-B-id", "mod-H-id", "mod-I-id", "mod-J-id"];
+        let tops =
+            |cx: &mut gpui::VisualTestContext| names.map(|name| f32::from(place(name, cx).top()));
+        let below =
+            |at: [f32; 5], rest: [f32; 5]| std::array::from_fn::<_, 5, _>(|i| at[i] - rest[i]);
+        let results = page.read_with(cx, |page, _| page.results.clone());
+        let replay = |cx: &mut gpui::VisualTestContext| {
+            results.update(cx, |results, cx| {
+                results.replay_entrance();
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+
+        let rest = tops(cx);
+        replay(cx);
+        assert_eq!(below(tops(cx), rest), [24.; 5]);
+        assert!(frame(cx, 60 * MS));
+        let [a, b, h, ..] = below(tops(cx), rest);
+        assert!(a < b && b < h && h == 24., "{a} {b} {h}");
+        test_app::at_rest(cx);
+        assert_eq!(tops(cx), rest);
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+
+        // Scrolled to where H is cut off at the top.
+        let screen = results.read_with(cx, |results, _| results.scroll.bounds());
+        let up = rest[2] - f32::from(screen.top()) + 20.;
+        results.update(cx, |results, cx| {
+            results.scroll.set_offset(point(px(0.), px(-up)));
+            cx.notify();
+        });
+        test_app::at_rest(cx);
+        let rest = tops(cx);
+        assert!(rest[2] < screen.top().into() && rest[3] > screen.top().into());
+        replay(cx);
+        assert!(frame(cx, 40 * MS));
+        let [a, b, h, i, j] = below(tops(cx), rest);
+        assert_eq!([a, b], [0., 0.], "nobody sees them");
+        assert!(h < i && i < j, "{h} {i} {j}");
+
+        // Another page starts at its top.
+        results.update(cx, |results, cx| results.set_page(0, cx));
+        cx.run_until_parked();
+        assert!(frame(cx, 40 * MS));
+        let [a, b] = ["mod-A-id", "mod-B-id"].map(|name| place(name, cx).top());
+        test_app::at_rest(cx);
+        assert!(a > place("mod-A-id", cx).top() && b > place("mod-B-id", cx).top());
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let rest = tops(cx);
+        replay(cx);
+        assert_eq!(tops(cx), rest);
+        assert!(!frame(cx, MS));
+    }
+
+    #[gpui::test]
+    fn what_is_found_further_comes_in_after_the_arrow_slid_away(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        // One column.
+        cx.simulate_resize(size(px(800.), px(700.)));
+        test_app::at_rest(cx);
+        let results = page.read_with(cx, |page, _| page.results.clone());
+        let arrow = |cx: &mut gpui::VisualTestContext| f32::from(place("further", cx).left());
+        let more = |more: More, cx: &mut gpui::VisualTestContext| {
+            results.update(cx, |results, cx| {
+                let Loadable::Ready(found) = &mut results.found else {
+                    unreachable!()
+                };
+                found.more = more;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let rest = arrow(cx);
+        more(More::Loading, cx);
+        assert_eq!(arrow(cx), rest);
+        assert!(frame(cx, 60 * MS));
+        let sliding = arrow(cx) - rest;
+        assert!(sliding > 20. && sliding < 240., "{sliding}");
+        test_app::at_rest(cx);
+        assert_eq!(arrow(cx), rest + 260.);
+        assert!(!frame(cx, 50 * MS), "nothing asks for frames");
+
+        let sodium = place("mod-Sodium-id", cx);
+        let iris = result("Iris", ModSource::Online, 5, "2026-01-01");
+        results.update(cx, |results, cx| {
+            results.append(
+                vec![(Provider::Modrinth, Ok(vec![iris]))],
+                SortBy::Downloads,
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(place("mod-Sodium-id", cx), sodium, "it was there before");
+        assert_eq!(test_app::comes_in("mod-Iris-id", cx), 24.);
+        assert_eq!(place("mod-Sodium-id", cx), sodium);
+        assert_eq!(arrow(cx), rest, "it is back for the next time");
+    }
+
+    #[gpui::test]
+    fn what_replaces_the_spinner_without_a_result_comes_in(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update(&mut cx, |page, cx| {
+            page.results.update(cx, |results, cx| {
+                results.found = Loadable::Loading;
+                cx.notify();
+            })
+        });
+        test_app::at_rest(&mut cx);
+        page.update(&mut cx, |page, cx| show(page, found(vec![Vec::new()]), cx));
+        cx.run_until_parked();
+        assert_eq!(test_app::comes_in("results", &mut cx), 8.);
     }
 
     /// Search with Sodium found for the modpack Alpha.
@@ -982,6 +1285,6 @@ pub mod tests {
 
     /// The install page on top.
     pub fn details(page: &SearchPage, cx: &App) -> Option<Entity<ModInstallView>> {
-        page.install_pages.read(cx).top().cloned()
+        page.install_pages.read(cx).top(cx).cloned()
     }
 }

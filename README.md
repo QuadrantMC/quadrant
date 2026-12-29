@@ -34,7 +34,7 @@
 
 - **Modpacks**: create, apply, clear, import and export modpacks for Forge, Fabric and other loaders.
 - **Search and install**: browse mods, resource packs and shaders from Modrinth and CurseForge, with dependencies installed alongside.
-- **Updates**: update the mods in a modpack from Modrinth and CurseForge.
+- **Updates**: update the mods in a modpack from Modrinth and CurseForge, one by one or all at once.
 - **Installed content**: view, copy and delete the resource packs and shaders in your Minecraft folder.
 - **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
 - **Prism Launcher**: apply modpacks to Prism Launcher instances.

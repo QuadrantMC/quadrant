@@ -13,10 +13,12 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageCacheItem, RenderImage,
-    Resource, SharedUri, Window,
+    App, AppContext as _, Entity, Global, ImageCache, ImageCacheError, ImageCacheItem, Img,
+    IntoElement, RenderImage, RenderOnce, Resource, SharedUri, Window,
 };
 use url::Url;
+
+use crate::motion::{self, FADE};
 
 /// How many bytes of decoded images to keep.
 const BUDGET: usize = 192 << 20;
@@ -87,10 +89,47 @@ fn address(url: &str) -> Option<SharedUri> {
     Some(url.to_string().into())
 }
 
-/// `img(url)` through the app's cache, or `None` for an address that isn't
-/// on a provider CDN, which gets a placeholder instead.
-pub fn img(url: &str, cx: &App) -> Option<gpui::Img> {
-    Some(gpui::img(address(url)?).image_cache(&cache(cx)))
+/// What `draw` makes of the image at `url` and of how far it has faded in, from
+/// 0 to 1. There is none while it loads, when it fails, and for an address that
+/// isn't on a provider CDN, which nobody asks. One that is loaded as this is
+/// first drawn is there at once.
+pub fn img<E, F>(url: &str, draw: F) -> impl IntoElement + use<E, F>
+where
+    E: IntoElement + 'static,
+    F: FnOnce(Option<Img>, f32) -> E + 'static,
+{
+    RemoteImage {
+        address: address(url),
+        draw,
+    }
+}
+
+#[derive(IntoElement)]
+struct RemoteImage<E, F>
+where
+    E: IntoElement + 'static,
+    F: FnOnce(Option<Img>, f32) -> E + 'static,
+{
+    address: Option<SharedUri>,
+    draw: F,
+}
+
+impl<E, F> RenderOnce for RemoteImage<E, F>
+where
+    E: IntoElement + 'static,
+    F: FnOnce(Option<Img>, f32) -> E + 'static,
+{
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(address) = self.address else {
+            return (self.draw)(None, 0.);
+        };
+        let resource = Resource::Uri(address);
+        let loaded = cache(cx).update(cx, |images, cx| images.load(&resource, window, cx));
+        let image = loaded.and_then(Result::ok).map(gpui::img);
+        let id = ("remote-image", gpui::hash(&resource));
+        let share = motion::arrived(id, image.is_some(), FADE, window, cx);
+        (self.draw)(image, share)
+    }
 }
 
 /// The bytes `image` takes decoded, every frame of it.
@@ -208,22 +247,33 @@ impl ImageCache for RemoteImages {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
+    use futures::channel::oneshot;
     use gpui::{
-        Context, IntoElement, ParentElement as _, Render, Styled as _, div,
+        AnyElement, Context, ParentElement as _, Render, Styled as _, TestAppContext, div,
         http_client::{FakeHttpClient, Response},
     };
 
     use super::*;
+    use crate::test_app::{at_rest, change, frame, stage};
 
     struct Icon;
 
     const ICON: &str = "https://cdn.modrinth.com/data/AANobbMI/an icon.png";
 
     impl Render for Icon {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div().children(img(ICON, cx).map(|icon| icon.size_8()))
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            img(ICON, |icon, _| {
+                div().children(icon.map(|icon| icon.size_8()))
+            })
         }
     }
 
@@ -257,6 +307,69 @@ mod tests {
             images.forget(&[ICON.into()], window, cx);
         });
         assert_eq!(drawn(cx), (2, size));
+    }
+
+    /// Whether the icon is drawn, and what a frame then made of it.
+    type State = (bool, Rc<Cell<Option<(bool, f32)>>>);
+
+    fn draw((drawn, seen): &mut State, _: &mut Window, _: &mut App) -> AnyElement {
+        seen.set(None);
+        let icons = drawn.then(|| {
+            let seen = seen.clone();
+            img(ICON, move |icon, share| {
+                seen.set(Some((icon.is_some(), share)));
+                div().children(icon.map(|icon| icon.size_8()))
+            })
+        });
+        div().children(icons).into_any_element()
+    }
+
+    #[gpui::test]
+    fn an_icon_fades_in_once_as_it_loads(cx: &mut TestAppContext) {
+        for still in [false, true] {
+            let (answer, asked) = oneshot::channel::<()>();
+            let asked = Mutex::new(Some(asked));
+            let server = FakeHttpClient::create(move |_| {
+                let asked = asked.lock().unwrap().take().expect("asked for once");
+                async {
+                    asked.await?;
+                    let icon = include_bytes!("../packaging/icons/32x32.png").to_vec();
+                    Ok(Response::builder().status(200).body(icon.into())?)
+                }
+            });
+            cx.update(|cx| {
+                cx.set_reduce_motion(still);
+                install(cx);
+                cx.set_http_client(server);
+            });
+            let ms = Duration::from_millis;
+            let (view, cx) = stage(cx, (true, Rc::default()) as State, draw);
+            let seen = |cx: &gpui::VisualTestContext| view.read_with(cx, |v, _| v.state.1.get());
+            assert_eq!(seen(cx), Some((false, 0.)));
+            assert!(!frame(cx, ms(50)), "nothing moves while it loads");
+
+            answer.send(()).unwrap();
+            cx.run_until_parked();
+            if still {
+                assert_eq!(seen(cx), Some((true, 1.)));
+                assert!(!frame(cx, ms(50)));
+                continue;
+            }
+            assert_eq!(seen(cx), Some((true, 0.)));
+            assert!(frame(cx, ms(60)));
+            let (_, midway) = seen(cx).unwrap();
+            assert!(midway > 0.1 && midway < 0.9, "{midway}");
+            at_rest(cx);
+            assert_eq!(seen(cx), Some((true, 1.)));
+            assert!(!frame(cx, ms(50)), "nothing asks for frames");
+
+            // Scrolled away and back, or drawn on another page.
+            for drawn in [false, true] {
+                change(&view, cx, |state| state.0 = drawn);
+                assert_eq!(seen(cx), drawn.then_some((true, 1.)));
+                assert!(!frame(cx, ms(50)));
+            }
+        }
     }
 
     #[test]

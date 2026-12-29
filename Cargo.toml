@@ -140,6 +140,8 @@ quadrant-host = { path = "crates/quadrant-host", features = ["single-instance"] 
 # Already in the tree through quadrant-core; fetches remote images for `img(url)`.
 reqwest = { version = "0.13", default-features = false }
 serde_json = "1"
+# Draws a theme's letters to see that they can be drawn, as Linux's gpui does.
+skrifa = "0.50"
 # Already in the tree through gpui; a type in gpui's platform interface.
 smallvec = "1"
 # Already in the tree through gpui; looks over the fonts themes bring.

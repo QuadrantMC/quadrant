@@ -20,7 +20,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::Clock,
+    motion::Ramp,
     pages::{
         install_location::LocationPicker,
         mod_install::{LastUsed, remember},
@@ -51,8 +51,8 @@ pub struct FiltersChanged;
 pub struct FiltersPanel {
     filters: Filters,
     open: bool,
-    /// The panel folding away or out.
-    fold: Clock,
+    /// How far the panel is unfolded.
+    unfolded: Ramp,
     /// Facet sections the user folded away, by header.
     folded: Vec<String>,
     categories: Loadable<Vec<MergedCategory>>,
@@ -114,7 +114,7 @@ impl FiltersPanel {
         let mut panel = Self {
             filters: Filters::default(),
             open: true,
-            fold: Clock::Rest,
+            unfolded: Ramp::resting(true),
             folded: Vec::new(),
             categories: Loadable::Idle,
             facets: Vec::new(),
@@ -175,6 +175,7 @@ impl FiltersPanel {
         };
         self.filters = saved.filters;
         self.open = saved.open;
+        self.unfolded = Ramp::resting(saved.open);
         if self.target_modpack(cx).is_none() {
             self.filters.target = None;
         }
@@ -419,9 +420,6 @@ impl FiltersPanel {
     }
 
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if open != self.open {
-            self.fold.restart();
-        }
         self.open = open;
         self.save(cx);
         cx.notify();
@@ -429,7 +427,7 @@ impl FiltersPanel {
 
     /// Whether the panel is on its way to being open or folded away.
     pub fn is_folding(&self) -> bool {
-        !matches!(self.fold, Clock::Rest)
+        self.unfolded.moving()
     }
 }
 
@@ -481,6 +479,38 @@ pub mod tests {
                 picker.selected_value().is_some()
             })
         })
+    }
+
+    #[gpui::test]
+    fn a_section_that_unfolds_comes_in(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        test_app::wait_for(&mut cx, "the answer about the categories", |cx| {
+            panel.read_with(cx, |panel, _| {
+                !matches!(panel.categories, Loadable::Loading | Loadable::Idle)
+            })
+        });
+        let fold = |folded: &[&str], cx: &mut gpui::VisualTestContext| {
+            panel.update(cx, |panel, cx| {
+                panel.categories = Loadable::Ready(vec![MergedCategory {
+                    key: "magic".into(),
+                    name: "Magic".into(),
+                    header: "categories".into(),
+                    curseforge_id: None,
+                    modrinth_id: Some("magic".into()),
+                }]);
+                panel.facets = sections(panel.categories());
+                panel.folded = folded.iter().map(ToString::to_string).collect();
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        fold(&["categories"], &mut cx);
+        test_app::at_rest(&mut cx);
+        assert!(cx.debug_bounds("category-magic").is_none());
+        fold(&[], &mut cx);
+        assert!(test_app::comes_in("category-magic", &mut cx) > 0.);
     }
 
     #[gpui::test]

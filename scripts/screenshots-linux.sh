@@ -44,7 +44,7 @@ cat >"$root/bus.conf" <<'XML'
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
 XML
 sources="${CARGO_HOME:-$HOME/.cargo}/registry/src"
-session='timeout 900 kwin_wayland --virtual --width 2560 --height 1600 --no-lockscreen --no-global-shortcuts \
+session='timeout 1800 kwin_wayland --virtual --width 2560 --height 1600 --no-lockscreen --no-global-shortcuts \
   --socket quadrant-shots-0 --exit-with-session \
   "/mnt/quadrant_next --data-dir /home/alex/box/data --mc-folder /home/alex/box/mc --screenshot /mnt/out"'
 bwrap --dev-bind / / --tmpfs /home --bind "$root/home" /home/alex --ro-bind "$sources" "$sources" \

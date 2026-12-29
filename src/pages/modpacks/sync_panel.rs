@@ -25,6 +25,7 @@ use crate::{
     assets::MdIcon,
     dialog::Ask,
     i18n::{t, t_with},
+    motion::{PART, arriving},
     ops::{InFlight, op_button, opener},
     pages::pack_ui,
     theme::{self, Colors, Tone},
@@ -245,7 +246,7 @@ impl Render for SyncPanel {
             .map(pack_ui::over_the_mods)
             .child(header)
             .children(unreadable_cloud(&pack).map(|notice| div().px_4().pb_4().child(notice)))
-            .children(body)
+            .child(arriving(div().children(body), "body", self.open, PART))
     }
 }
 

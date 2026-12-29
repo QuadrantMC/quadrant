@@ -9,19 +9,28 @@ use crate::pages::mod_install::{InstallViewEvent, ModInstallView, OpenInstall};
 
 /// Each page lies over the one it was opened from, and the first over the
 /// results. Closing one changes nothing beneath it: what it returns to comes
-/// back as it was, scrolled where it was and without an entrance.
+/// back as it was, scrolled where it was and without an entrance. One that
+/// still closes lies over what it returns to and is no longer in the way of
+/// anything.
 #[derive(Default)]
 pub struct InstallStack {
-    /// The newest last.
+    /// The newest last, those that close after all others.
     pages: Vec<(Entity<ModInstallView>, Subscription)>,
 }
 
 impl InstallStack {
+    /// Opens a page for `what`, or turns the one around that still closes into
+    /// the same card.
     pub fn open(&mut self, what: OpenInstall, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let mut pages = self.pages.iter();
+        if pages.any(|(page, _)| page.update(cx, |page, cx| page.reopen(&what, cx))) {
+            return;
+        }
+        self.drop_closing(cx);
         let page = cx.new(|cx| ModInstallView::new(what, window, cx));
         let events = cx.subscribe_in(&page, window, Self::page_asked);
         self.pages.push((page, events));
-        cx.notify();
     }
 
     fn page_asked(
@@ -40,46 +49,48 @@ impl InstallStack {
         }
     }
 
-    pub(super) fn top(&self) -> Option<&Entity<ModInstallView>> {
-        self.pages.last().map(|(page, _)| page)
+    /// Takes the pages away that still close, once nobody sees them.
+    pub fn drop_closing(&mut self, cx: &App) {
+        self.pages.retain(|(page, _)| !page.read(cx).closing());
+    }
+
+    /// Where the page on top is in `pages`.
+    fn open_one(&self, cx: &App) -> Option<usize> {
+        self.pages
+            .iter()
+            .rposition(|(page, _)| !page.read(cx).closing())
+    }
+
+    pub(super) fn top(&self, cx: &App) -> Option<&Entity<ModInstallView>> {
+        self.open_one(cx).map(|index| &self.pages[index].0)
     }
 
     /// The mod the page on top is about.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
-        self.top()
+        self.top(cx)
             .map(|page| page.read(cx).item().name.clone().into())
     }
 
     /// Closes the page on top, which may first shrink back into its card;
     /// false when none is open.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(page) = self.top().cloned() else {
+        let Some(page) = self.top(cx).cloned() else {
             return false;
         };
         page.update(cx, |page, cx| page.close(cx));
         true
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.pages.is_empty()
-    }
-
-    /// Whether the results show: no page is open, or the only one shrinks into
-    /// its card.
+    /// Whether the results show: no page is open but what still closes.
     pub fn uncovers(&self, cx: &App) -> bool {
-        match &self.pages[..] {
-            [] => true,
-            [(page, _)] => page.read(cx).closing(),
-            _ => false,
-        }
+        self.open_one(cx).is_none()
     }
 }
 
 impl Render for InstallStack {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let closing = self.top().is_some_and(|page| page.read(cx).closing());
-        let hidden = self.pages.len().saturating_sub(if closing { 2 } else { 1 });
-        let shown = self.pages[hidden..].iter().map(|(page, _)| page.clone());
+        let covered = self.open_one(cx).unwrap_or(0);
+        let shown = self.pages[covered..].iter().map(|(page, _)| page.clone());
         div()
             .absolute()
             .inset_0()
@@ -113,23 +124,23 @@ mod tests {
         stack.update_in(&mut cx, |stack, window, cx| {
             stack.open(open("Iris"), window, cx);
             stack.open(open("Sodium"), window, cx);
-            for (page, _) in &stack.pages {
-                page.update(cx, |page, _| page.finish_entrance());
-            }
         });
+        test_app::at_rest(&mut cx);
         for (title, uncovers) in [("Sodium", false), ("Iris", true)] {
-            let page = stack.update(&mut cx, |stack, cx| {
+            stack.update(&mut cx, |stack, cx| {
                 assert_eq!(stack.title(cx), Some(title.into()));
                 assert!(!stack.uncovers(cx));
+                let open = stack.pages.len();
                 assert!(stack.back(cx));
-                assert!(stack.top().unwrap().read(cx).closing());
+                assert_eq!(stack.pages.len(), open, "it still shrinks");
                 assert_eq!(stack.uncovers(cx), uncovers);
-                stack.top().unwrap().clone()
             });
-            page.update(&mut cx, |_, cx| cx.emit(InstallViewEvent::Close));
+            // The second goes back while the first is still on its way.
+            test_app::frame(&mut cx, std::time::Duration::from_millis(40));
         }
+        test_app::at_rest(&mut cx);
         stack.update(&mut cx, |stack, cx| {
-            assert!(stack.uncovers(cx));
+            assert!(stack.pages.is_empty());
             assert!(!stack.back(cx), "nothing is open");
         });
     }
@@ -148,7 +159,7 @@ mod tests {
                 from: OpenedFrom::Link { file_id: None },
             };
             stack.open(open("Sodium"), window, cx);
-            let left = stack.top().unwrap().clone();
+            let left = stack.top(cx).unwrap().clone();
             stack.open(open("Iris"), window, cx);
             left
         });
@@ -156,7 +167,7 @@ mod tests {
         let title = stack.read_with(&cx, |stack, cx| stack.title(cx));
         assert_eq!(title, Some("Iris".into()));
         stack.update(&mut cx, |stack, cx| assert!(stack.back(cx)));
-        let empty = stack.read_with(&cx, |stack, _| stack.is_empty());
+        let empty = stack.read_with(&cx, |stack, _| stack.pages.is_empty());
         assert!(empty, "a page without a card to shrink into leaves at once");
     }
 }

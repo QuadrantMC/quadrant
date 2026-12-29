@@ -3,25 +3,29 @@
 use gpui::{App, Bounds, Pixels, Window};
 
 use super::OpenedFrom;
-use crate::motion::{self, Clock, HeroFrame};
+use crate::motion::{GROW, PAGE, Placed, Ramp};
 
-/// A page opened from a card grows out of it and shrinks back into it as it
-/// closes. Any other enters as a page switch does, from 24px below its place
-/// and transparent, and leaves at once.
+/// How much of its way the details panel has gone when the other panels start
+/// to come in. On the way back they are gone by then.
+const REST_WAITS: f32 = 0.4;
+
+/// A page opened from a card grows out of it, shrinks back into it as it closes
+/// and may turn back anywhere on the way. Any other comes in as a page switch
+/// does and leaves at once.
 pub struct Transition {
     card: Option<Bounds<Pixels>>,
+    shown: Ramp,
     closing: bool,
-    clock: Clock,
 }
 
 /// Where a frame of the transition puts the page.
-#[derive(Clone, Copy)]
-pub enum Frame {
-    /// The whole page this far below its place, and this opaque.
-    Entering(Pixels, f32),
-    /// The details between the card and their place, the other panels around
-    /// them.
-    Hero(Bounds<Pixels>, HeroFrame),
+pub struct Frame {
+    pub page: Placed,
+    /// The card the details are on their way from or to, and how much of the way
+    /// back to it is left. `None` when they are in their place.
+    pub details: Option<(Bounds<Pixels>, f32)>,
+    /// The other panels.
+    pub rest: Placed,
 }
 
 impl Transition {
@@ -31,46 +35,51 @@ impl Transition {
                 OpenedFrom::Card(bounds) => Some(*bounds),
                 OpenedFrom::Link { .. } => None,
             },
+            shown: Ramp::default(),
             closing: false,
-            clock: Clock::Pending,
         }
     }
 
-    /// This frame of the transition, `None` at rest.
-    pub fn frame(&mut self, window: &Window, cx: &App) -> Option<Frame> {
+    pub fn frame(&mut self, window: &Window, cx: &App) -> Frame {
         let Some(card) = self.card else {
-            let elapsed = self.clock.elapsed(motion::ENTER, window, cx)?;
-            let (offset, opacity) = motion::enter(elapsed);
-            return Some(Frame::Entering(offset, opacity));
+            let share = self.shown.toward(true, PAGE, window, cx);
+            return Frame {
+                page: PAGE.at(share),
+                details: None,
+                rest: PAGE.at(1.),
+            };
         };
-        let frame = if self.closing {
-            // Held at the card until the page is taken away.
-            let elapsed = self.clock.elapsed(motion::HERO_COLLAPSE, window, cx);
-            motion::hero_close(elapsed.unwrap_or(motion::HERO_COLLAPSE))
-        } else {
-            motion::hero_open(self.clock.elapsed(motion::HERO_OPEN, window, cx)?)
-        };
-        Some(Frame::Hero(card, frame))
+        let share = self.shown.toward(!self.closing, GROW, window, cx);
+        let moves = self.closing || self.shown.moving();
+        let rest = (share - REST_WAITS) / (1. - REST_WAITS);
+        Frame {
+            page: GROW.at(1.).reachable(!self.closing),
+            details: moves.then(|| (card, (1. - share).min(1.))),
+            rest: GROW.at(rest.max(0.)),
+        }
     }
 
     pub fn closing(&self) -> bool {
         self.closing
     }
 
-    /// Starts to shrink into the card, unless there is none or the page still
-    /// grows out of it. Answers whether it does.
-    pub fn shrink(&mut self) -> bool {
-        if self.card.is_none() || !matches!(self.clock, Clock::Rest) {
-            return false;
-        }
-        self.closing = true;
-        self.clock.restart();
-        true
+    /// Whether the page is back in its card, and so to be taken away.
+    pub fn over(&self) -> bool {
+        self.closing && !self.shown.moving()
     }
 
-    /// Ends the entrance, which takes as long in a test as it does on screen.
-    #[cfg(test)]
-    pub fn finish(&mut self) {
-        self.clock = Clock::Rest;
+    /// Sends the page back into its card from where it is. Answers whether it has
+    /// any way to go: not without a card, nor before a frame showed it.
+    pub fn close(&mut self, cx: &App) -> bool {
+        self.closing = self.card.is_some() && self.shown.send(false, GROW, cx);
+        self.closing
+    }
+
+    /// Turns a page around that closes into `from`, and answers whether it did.
+    pub fn reopen(&mut self, from: &OpenedFrom) -> bool {
+        let same = matches!(from, OpenedFrom::Card(card) if self.card == Some(*card));
+        let turns = self.closing && same;
+        self.closing &= !turns;
+        turns
     }
 }

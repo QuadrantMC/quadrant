@@ -17,7 +17,7 @@ use crate::{
     backend::Backend,
     i18n::{t, t_with},
     loadable::Loadable,
-    motion,
+    motion::{PAGE, PART, arriving, entering},
     ops::{self, InFlight, op_button},
     session::Session,
     sign_in,
@@ -291,7 +291,7 @@ impl AccountPage {
         cx.notify();
     }
 
-    fn render_checking(&self) -> impl IntoElement {
+    fn render_checking(&self) -> Div {
         v_flex()
             .w(relative(0.75))
             .max_w(rems(56.))
@@ -316,7 +316,7 @@ impl AccountPage {
             )
     }
 
-    fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_signed_in(&self, info: &AccountInfo, cx: &mut Context<Self>) -> Div {
         let line = |label: &str, value: String| {
             div()
                 .w_full()
@@ -395,11 +395,7 @@ impl AccountPage {
             )
     }
 
-    fn render_signed_out(
-        &self,
-        warning: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_signed_out(&self, warning: Option<SharedString>, cx: &mut Context<Self>) -> Div {
         v_flex()
             .w_full()
             .max_w(rems(42.))
@@ -470,8 +466,9 @@ impl Render for AccountPage {
         if self.entrances == 0 {
             return content.into_any_element();
         }
-        motion::entering(content, ("account-entrance", self.entrances), motion::PAGE)
-            .into_any_element()
+        // Back from the uploads as from a page further in.
+        let play = PAGE.from_above_if(!self.managing_uploads);
+        entering(content, ("account-entrance", self.entrances), play).into_any_element()
     }
 }
 
@@ -510,15 +507,16 @@ impl AccountPage {
             // what went wrong.
             Loadable::Failed(error) => Some(Err(Some(error.clone()))),
         };
+        let known = body.is_some();
         let body = match body {
-            None => self.render_checking().into_any_element(),
-            Some(Ok(info)) => self.render_signed_in(&info, cx).into_any_element(),
+            None => self.render_checking(),
+            Some(Ok(info)) => self.render_signed_in(&info, cx),
             Some(Err(unreadable)) => {
                 let warning = match &self.sign_in {
                     SignIn::Failed(reason) => Some(reason.clone()),
                     SignIn::Idle | SignIn::Underway(_) => unreadable,
                 };
-                self.render_signed_out(warning, cx).into_any_element()
+                self.render_signed_out(warning, cx)
             }
         };
         div().size_full().child(
@@ -533,7 +531,7 @@ impl AccountPage {
                         .py_4()
                         .items_center()
                         .justify_center()
-                        .child(body),
+                        .child(arriving(body, "body", known, PART)),
                 ),
         )
     }
@@ -621,6 +619,43 @@ mod tests {
                 assert!(cx.debug_bounds("uploads-page").is_some());
             }
         }
+    }
+
+    #[gpui::test]
+    fn the_account_comes_in_and_so_do_its_uploads_and_it_again(cx: &mut gpui::TestAppContext) {
+        use crate::test_app::{at_rest, comes_in};
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+        let account = AccountInfo {
+            can_upload_mods: true,
+            ..info("")
+        };
+        cx.update(|_, cx| {
+            Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))
+        });
+        let near = |from: f32, expected: f32| {
+            assert!((from - expected).abs() < 1., "{from}, not {expected}")
+        };
+        near(comes_in("manage-uploads", &mut cx), 8.);
+        page.update(&mut cx, |page, cx| {
+            let uploads = page.uploads.as_ref().unwrap();
+            uploads.update(cx, |uploads, _| {
+                *uploads = uploads::UploadsSection::with_uploads(1);
+            });
+            page.managing_uploads = true;
+            page.entrances += 1;
+            cx.notify();
+        });
+        near(comes_in("uploads-page", &mut cx), 24.);
+        page.update(&mut cx, |page, cx| page.back(cx));
+        near(comes_in("manage-uploads", &mut cx), -24.);
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let place = cx.debug_bounds("manage-uploads").unwrap().top();
+        page.update(&mut cx, |page, cx| page.manage_uploads(cx));
+        page.update(&mut cx, |page, cx| page.back(cx));
+        assert_eq!(cx.debug_bounds("manage-uploads").unwrap().top(), place);
+        at_rest(&mut cx);
     }
 
     /// A page whose sign-ins get as far as the browser.

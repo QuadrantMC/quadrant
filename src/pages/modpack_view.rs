@@ -11,9 +11,10 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, SharedString,
     Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::v_flex;
+use gpui_component::{Icon, v_flex};
 use quadrant_core::{
     account::id::AccountInfo,
+    download::download_file_name,
     install::FileChoice,
     models::{LocalModpack, UniversalModFile},
 };
@@ -27,7 +28,8 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     mod_catalog::ModCatalog,
-    ops::{Ended, InFlight},
+    motion::{PART, arriving},
+    ops::{self, Ended, InFlight},
     pages::{
         mod_cards::{ModCards, PackView},
         mod_grid,
@@ -94,13 +96,16 @@ impl<T> Lookup<T> {
     }
 
     fn draw(&self, found: impl FnOnce(&T) -> AnyElement) -> AnyElement {
-        match &self.found {
+        let loading = matches!(self.found, Loadable::Idle | Loadable::Loading);
+        let content = match &self.found {
             Loadable::Ready(answer) => found(answer),
             Loadable::Failed(error) => waiting(error.clone().into_any_element()),
             Loadable::Idle | Loadable::Loading => {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
-        }
+        };
+        let content = div().debug_selector(|| "answer".into()).child(content);
+        arriving(content, "answer", !loading, PART).into_any_element()
     }
 }
 
@@ -215,6 +220,7 @@ impl ModpackView {
                 if let Mode::Mods { stale } = &mut this.mode {
                     *stale = true;
                 }
+                this.drop_updated(cx);
                 cx.notify();
             }
         })
@@ -300,7 +306,9 @@ impl ModpackView {
                 unchecked,
                 error,
             }) => {
-                updates.retain(|card| !lookup.changed.contains(&card.project.id));
+                updates.retain(|card| {
+                    !lookup.changed.contains(&card.project.id) && is_listed(card, &self.modpack)
+                });
                 let all_checked = error.is_none();
                 if let Some(error) = error {
                     let amount = unchecked.to_string();
@@ -324,6 +332,23 @@ impl ModpackView {
             Err(error) => lookup.found = Loadable::Failed(describe(error)),
         }
         self.replay_entrance(cx);
+    }
+
+    /// Drops the updates that aren't any more, because the mod was deleted or
+    /// updated since the check, and goes back to the list after the last one.
+    fn drop_updated(&mut self, cx: &mut Context<Self>) {
+        let Mode::Updates(Lookup {
+            found: Loadable::Ready(()),
+            ..
+        }) = self.mode
+        else {
+            return;
+        };
+        let modpack = self.modpack.clone();
+        self.cards.retain(|card| is_listed(card, &modpack));
+        if self.cards.cards().is_empty() {
+            self.show_mods(cx);
+        }
     }
 
     pub fn toggle_identify(&mut self, cx: &mut Context<Self>) {
@@ -404,6 +429,7 @@ impl ModpackView {
             {
                 lookup.changed.push(request.id.clone());
                 self.cards.retain(|card| card.project.id != request.id);
+                self.drop_updated(cx);
             }
             (ModOp::Register { modpack, id, .. }, Mode::Identify(lookup))
                 if *modpack == self.modpack.name =>
@@ -470,6 +496,13 @@ impl ModpackView {
         files.into_any_element()
     }
 
+    /// Whether an update was found that isn't being installed yet.
+    fn has_updates(&self, cx: &App) -> bool {
+        self.cards.cards().iter().any(|card| {
+            matches!(card.offer, Offer::Update(_)) && self.running(&card.project.id, cx).is_none()
+        })
+    }
+
     /// Asks which of the found updates to install.
     pub fn ask_update_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         update_all::ask(self.updates(cx), window, cx);
@@ -477,9 +510,6 @@ impl ModpackView {
 
     /// The updates found that aren't being installed yet.
     fn updates(&self, cx: &mut App) -> Vec<update_all::Update> {
-        if !matches!(self.mode, Mode::Updates(_)) {
-            return Vec::new();
-        }
         let catalog = ModCatalog::global(cx);
         let catalog = catalog.read(cx);
         let cards = self.cards.cards().iter();
@@ -490,13 +520,12 @@ impl ModpackView {
                     return None;
                 };
                 let mut mods = self.modpack.mods.iter();
-                let from = mods
-                    .find(|installed| installed.id == card.project.id)
-                    .and_then(|installed| installed.download_url.rsplit('/').next())
-                    .map(|name| name.replace("%2B", "+").into());
+                let installed = mods.find(|installed| installed.id == card.project.id)?;
+                let from = download_file_name(&installed.download_url).unwrap_or_default();
                 Some(update_all::Update {
                     name: catalog.record(&card.project).name.clone().into(),
-                    from,
+                    from: from.into(),
+                    from_url: installed.download_url.clone(),
                     to: file.file_name.clone().into(),
                     request: update_request(card, file, &self.modpack.name),
                 })
@@ -512,13 +541,16 @@ impl ModpackView {
         let account = self.session.read(cx).signed_in();
         let uploading = matches!(self.mode, Mode::Uploads(_));
         let uploads = offers_uploads(&self.modpack, account, uploading);
-        let update = widgets::pill_button(
-            "updates",
-            Tone::Primary,
-            t("update"),
-            Some(MdIcon::Update),
-            cx,
-        )
+        let update = match self.mode {
+            Mode::Updates(_) => {
+                widgets::pill_button("updates", Tone::Control, t("backToMods"), None, cx)
+                    .icon(Icon::new(MdIcon::ArrowBack).size_5())
+            }
+            _ => {
+                let icon = Some(MdIcon::Update);
+                widgets::pill_button("updates", Tone::Primary, t("update"), icon, cx)
+            }
+        }
         .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)));
         let identify = self.modpack.unknown_mods.then(|| {
             widgets::pill_button(
@@ -540,11 +572,19 @@ impl ModpackView {
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_uploads(cx)))
         });
-        let updates = self.updates(cx);
-        let all = (!updates.is_empty()).then(|| {
-            widgets::pill_button("update-all", Tone::Positive, t("updateAll"), None, cx)
-                .debug_selector(|| "update-all".into())
-                .on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
+        let name = self.modpack.name.clone();
+        let of_all = move |op: &ModOp| match op {
+            ModOp::Install(request) => {
+                request.one_of_many && request.modpack.as_ref() == Some(&name)
+            }
+            _ => false,
+        };
+        let updating = InFlight::is_any(cx, &of_all);
+        let all = (updating || self.has_updates(cx)).then(|| {
+            let button =
+                widgets::pill_button("update-all", Tone::Positive, t("updateAll"), None, cx)
+                    .debug_selector(|| "update-all".into());
+            ops::opener(button, of_all, Self::ask_update_all, cx)
         });
         [all, Some(update), identify, upload]
             .into_iter()
@@ -608,7 +648,6 @@ impl PackView for ModpackView {
         }
         match &self.mode {
             Mode::Mods { .. } => waiting("-".into_any_element()),
-            // Every update that was found is installed.
             Mode::Updates(lookup) => lookup.draw(|()| div().into_any_element()),
             Mode::Identify(lookup) => lookup.draw(|unknowns| self.draw_files(unknowns, window, cx)),
             Mode::Uploads(panel) => div()
@@ -656,6 +695,16 @@ impl PackView for ModpackView {
     }
 }
 
+/// Whether a check for updates of `modpack` still lists `card`: the mod is in
+/// it, and not as the newer file.
+fn is_listed(card: &ModCard, modpack: &LocalModpack) -> bool {
+    let mut mods = modpack.mods.iter();
+    let installed = mods.find(|installed| installed.id == card.project.id);
+    installed.is_some_and(|installed| {
+        !matches!(&card.offer, Offer::Update(file) if file.download_url == installed.download_url)
+    })
+}
+
 /// Installs the newer `file` of `card`'s mod into `modpack`.
 fn update_request(card: &ModCard, file: &UniversalModFile, modpack: &str) -> InstallRequest {
     InstallRequest {
@@ -665,6 +714,7 @@ fn update_request(card: &ModCard, file: &UniversalModFile, modpack: &str) -> Ins
         file: FileChoice::Resolved(file.clone()),
         modpack: Some(modpack.into()),
         content_location: None,
+        one_of_many: false,
     }
 }
 
@@ -682,7 +732,7 @@ impl Render for ModpackView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{motion::Clock, pages::mod_ui::Primary};
+    use crate::{motion::Entrance, pages::mod_ui::Primary, test_app};
     use gpui::px;
     use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType};
 
@@ -766,7 +816,7 @@ mod tests {
             view.update(&mut cx, |view, cx| {
                 toggle(view, cx);
                 toggle(view, cx);
-                *view.cards.entrance() = Clock::Rest;
+                *view.cards.entrance() = Entrance::default();
             });
             for _ in 0..20 {
                 cx.run_until_parked();
@@ -774,8 +824,8 @@ mod tests {
             }
             assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
             view.update(&mut cx, |view, _| {
-                let resting = matches!(view.cards.entrance(), Clock::Rest);
-                assert!(resting, "the mods came in again");
+                let playing = view.cards.entrance().playing();
+                assert!(!playing, "the mods came in again");
             });
         }
     }
@@ -862,6 +912,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_mods_come_in_from_the_first_on_screen(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..40).map(|index| format!("m{index:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (view, mut cx) = open_alpha(dir.path(), &names, cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(400.), px(500.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        test_app::at_rest(cx);
+        // Two columns.
+        let first = view.read_with(cx, |view, _| view.cards.first_card());
+        assert!(first > 3 && first % 2 == 0, "{first}");
+        let tops = |cx: &mut gpui::VisualTestContext| {
+            [first, first + 1, first + 2].map(|card| {
+                let name: &'static str = format!("mod-m{card:02}").leak();
+                f32::from(cx.debug_bounds(name).expect(name).top())
+            })
+        };
+        let rest = tops(cx);
+        view.update(cx, |view, cx| view.replay_entrance(cx));
+        cx.run_until_parked();
+        assert_eq!(tops(cx), rest.map(|top| top + 24.));
+        assert!(test_app::frame(cx, std::time::Duration::from_millis(60)));
+        let [one, two, three] = tops(cx);
+        let below = [one - rest[0], two - rest[1], three - rest[2]];
+        assert!(below[0] < below[1] && below[1] < below[2], "{below:?}");
+        assert!(below[0] > 0. && below[0] < 24.);
+        test_app::at_rest(cx);
+        assert_eq!(tops(cx), rest);
+        let asked = test_app::frame(cx, std::time::Duration::from_millis(50));
+        assert!(!asked, "nothing asks for frames");
+    }
+
+    #[gpui::test]
     fn the_search_box_picks_the_cards(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris"], cx);
@@ -918,6 +1006,7 @@ mod tests {
             }),
             modpack: Some("Alpha".into()),
             content_location: None,
+            one_of_many: false,
         })
     }
 
@@ -940,6 +1029,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_answer_comes_in_for_the_spinner(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium"], cx);
+        crate::test_app::at_rest(&mut cx);
+        view.update(&mut cx, |view, cx| view.enter(Mode::Updates(asked()), cx));
+        crate::test_app::at_rest(&mut cx);
+        view.update(&mut cx, |view, cx| {
+            view.checked(Err(anyhow::anyhow!("offline")), cx)
+        });
+        let from = crate::test_app::comes_in("answer", &mut cx);
+        assert!((from - 8.).abs() < 1., "{from}");
+    }
+
+    #[gpui::test]
     fn an_updated_mod_leaves_the_updates_but_stays_in_the_pack(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris", "jei"], cx);
@@ -958,9 +1061,51 @@ mod tests {
         assert_eq!(drawn(&mut cx), ["mod-iris", "mod-jei"]);
         end(update("iris"), &mut cx);
         assert_eq!(drawn(&mut cx), ["mod-jei"]);
-        view.update(&mut cx, |view, cx| view.toggle_updates(cx));
+        end(update("jei"), &mut cx);
+        let all = ["mod-sodium", "mod-iris", "mod-jei"];
+        assert_eq!(drawn(&mut cx), all, "the pack's mods are back");
+    }
+
+    #[gpui::test]
+    fn an_update_goes_with_its_mod(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium", "iris", "jei"], cx);
+        let now = |mods: LocalModpack, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                LocalPacks::global(cx).update(cx, |packs, cx| packs.found(Ok(vec![mods]), cx))
+            });
+            cx.run_until_parked();
+        };
+        view.update(&mut cx, |view, cx| {
+            view.enter(Mode::Updates(asked()), cx);
+            let listed = ["sodium", "iris", "jei"].map(|id| {
+                let ModOp::Install(InstallRequest {
+                    file: FileChoice::Resolved(mut file),
+                    ..
+                }) = update(id)
+                else {
+                    unreachable!()
+                };
+                file.download_url = format!("https://example.com/{id}-2.jar");
+                let mods = &view.modpack.mods;
+                let entry = mods.iter().find(|each| each.id == id).unwrap();
+                ModCard::installed(entry, Offer::Update(file))
+            });
+            let found = Updates {
+                listed: listed.into(),
+                ..Updates::default()
+            };
+            view.checked(Ok(found), cx);
+        });
         cx.run_until_parked();
         assert_eq!(drawn(&mut cx), ["mod-sodium", "mod-iris", "mod-jei"]);
+        // Sodium was deleted, and Iris is the newer file by now.
+        let mut pack = alpha(&["iris", "jei"]);
+        pack.mods[0].download_url = "https://example.com/iris-2.jar".into();
+        now(pack, &mut cx);
+        assert_eq!(drawn(&mut cx), ["mod-jei"]);
+        now(alpha(&["iris"]), &mut cx);
+        assert_eq!(drawn(&mut cx), ["mod-iris"], "the pack's mods are back");
     }
 
     #[gpui::test]

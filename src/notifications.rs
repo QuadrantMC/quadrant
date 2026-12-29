@@ -1,7 +1,7 @@
 //! What the app's notifications list of the signed-in account and the
 //! Quadrant blog. [`panel`] shows it.
 
-use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
 use quadrant_core::{
     account::{
         id::AccountInfo,
@@ -109,6 +109,11 @@ pub struct Notifications {
     session: Entity<Session>,
 }
 
+/// The account got a notification that it hasn't read.
+struct Arrived;
+
+impl EventEmitter<Arrived> for Notifications {}
+
 struct GlobalNotifications(Entity<Notifications>);
 
 impl Global for GlobalNotifications {}
@@ -148,7 +153,12 @@ impl Notifications {
         let events = HostEvents::global(cx);
         cx.subscribe(&events, |this, _, event, cx| {
             if let HostEvent::NotificationsChanged(notifications) = event {
-                this.notices = newest_first(notifications.clone());
+                let notices = newest_first(notifications.clone());
+                let before = std::mem::replace(&mut this.notices, notices);
+                let known = |notice: &Notice| before.iter().any(|known| known.id == notice.id);
+                if this.listed(cx).any(|notice| !notice.read && !known(notice)) {
+                    cx.emit(Arrived);
+                }
                 cx.notify();
             }
         })

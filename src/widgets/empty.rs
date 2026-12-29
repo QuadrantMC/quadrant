@@ -18,7 +18,7 @@ pub fn empty_state(icon: MdIcon, title: SharedString, hint: SharedString) -> Div
         .child(
             Icon::new(icon)
                 .size_12()
-                .text_color(theme::palette().control),
+                .text_color(theme::palette().text_muted.alpha(0.35)),
         )
         .child(
             div()

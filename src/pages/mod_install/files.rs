@@ -498,12 +498,11 @@ mod tests {
             view.packs
                 .update(cx, |packs, cx| packs.found(Ok(Vec::new()), cx));
             offer_offline(view, window, cx);
-            view.transition.finish();
             view.files.open = true;
             view.files.list = Loadable::Ready(vec![file("old").into(), barred.into()]);
             cx.notify();
         });
-        cx.run_until_parked();
+        test_app::at_rest(&mut cx);
         let mut press = |id: &'static str| {
             let row = cx.debug_bounds(id).expect("the file is listed").center();
             cx.simulate_click(row, gpui::Modifiers::none());

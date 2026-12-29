@@ -6158,6 +6158,7 @@ dependencies = [
  "reqwest 0.13.5",
  "serde_json",
  "sha1 0.11.0",
+ "skrifa 0.50.0",
  "smallvec",
  "tempfile",
  "tokio",

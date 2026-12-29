@@ -12,7 +12,7 @@ mod results;
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Subscription, Window, div,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{links::ModLink, models::ModType, providers::Project};
@@ -26,6 +26,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t},
     local_packs::{LocalPacks, Watch},
+    motion::{FADE, Ramp},
     pages::{
         mod_install::{OpenInstall, OpenedFrom},
         mod_ui::{ModCard, Offer},
@@ -37,6 +38,8 @@ pub struct SearchPage {
     filters: Entity<FiltersPanel>,
     results: Entity<SearchResults>,
     install_pages: Entity<InstallStack>,
+    /// How much of the results shows, which fade out under an install page.
+    uncovered: Ramp,
     /// Held while the page is shown.
     watch: Option<Watch>,
     _card_opened: Subscription,
@@ -54,6 +57,7 @@ impl SearchPage {
             filters,
             results,
             install_pages: cx.new(|_| InstallStack::default()),
+            uncovered: Ramp::resting(true),
             watch: Some(LocalPacks::watch(cx)),
             _card_opened: card_opened,
         }
@@ -67,7 +71,7 @@ impl SearchPage {
         }
         // The cards enter again each time the page is shown. Under an install
         // page they wait: coming back from it plays nothing.
-        if self.install_pages.read(cx).is_empty() {
+        if self.install_pages.read(cx).uncovers(cx) {
             self.results
                 .update(cx, |results, _| results.replay_entrance());
         }
@@ -77,9 +81,12 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
 
-    /// Once the page is hidden the folders needn't be watched for it.
-    pub fn hidden(&mut self) {
+    /// Once the page is hidden the folders needn't be watched for it, and an
+    /// install page that was closing is gone.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
+        self.install_pages
+            .update(cx, |pages, cx| pages.drop_closing(cx));
     }
 
     /// Opens the install page of `card`'s mod, for the picked modpack and
@@ -161,26 +168,26 @@ impl SearchPage {
 }
 
 impl Render for SearchPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let uncovered = self.install_pages.read(cx).uncovers(cx);
-        let page = uncovered.then(|| {
+        let share = self.uncovered.toward(uncovered, FADE, window, cx);
+        let page = (share > 0.).then(|| {
             let search_bar = self
                 .results
                 .update(cx, |results, cx| results.search_bar(cx));
-            // The gap beside the sidebar follows its state at once, not its
-            // fold. The sidebar comes first because the results ask it whether
-            // it still folds in this frame.
-            v_flex().size_full().min_h_0().child(search_bar).child(
+            // The sidebar comes first because the results ask it whether it
+            // still folds in this frame.
+            let page = v_flex().size_full().min_h_0().child(search_bar).child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
                     .px_6()
                     .pb_6()
-                    .when(self.filters.read(cx).is_open(), |this| this.gap_4())
                     .child(self.filters.clone())
                     .child(self.results.clone()),
-            )
+            );
+            FADE.at(share).reachable(uncovered).apply(page)
         });
         div()
             .size_full()
@@ -217,6 +224,86 @@ mod tests {
         test_app::wait_for(&mut cx, "the link's error", |cx| {
             cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorNotFound"))
         });
+    }
+
+    #[gpui::test]
+    fn the_filters_fold_away_and_turn_back_anywhere(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        let ms = std::time::Duration::from_millis;
+        let fold = |open: bool, cx: &mut gpui::VisualTestContext| {
+            let filters = page.read_with(cx, |page, _| page.filters.clone());
+            filters.update(cx, |filters, cx| filters.set_open(open, cx));
+            cx.run_until_parked();
+        };
+        let width = |cx: &mut gpui::VisualTestContext| {
+            let filters = cx.debug_bounds("filters");
+            filters.map_or(0., |filters| f32::from(filters.size.width))
+        };
+        let folds = |cx: &gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| page.filters.read(cx).is_folding())
+        };
+        let open = width(cx);
+        assert!(!folds(cx));
+
+        fold(false, cx);
+        assert_eq!(width(cx), open, "it starts from where it was");
+        assert!(folds(cx) && test_app::frame(cx, ms(60)));
+        let midway = width(cx);
+        assert!(midway > open * 0.1 && midway < open * 0.9, "{midway}");
+        fold(true, cx);
+        assert_eq!(width(cx), midway, "it turns without a jump");
+        assert!(test_app::frame(cx, ms(60)));
+        assert!(width(cx) > midway && width(cx) < open);
+        test_app::at_rest(cx);
+        assert_eq!((width(cx), folds(cx)), (open, false));
+
+        fold(false, cx);
+        test_app::at_rest(cx);
+        assert_eq!((width(cx), folds(cx)), (0., false));
+        assert!(!test_app::frame(cx, ms(50)), "nothing asks for frames");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        fold(true, cx);
+        assert_eq!((width(cx), folds(cx)), (open, false));
+        // The results take their columns from the width they now have.
+        test_app::frame(cx, ms(1));
+        assert!(!test_app::frame(cx, ms(1)));
+    }
+
+    #[gpui::test]
+    fn the_results_fade_away_under_an_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        let open = |cx: &mut gpui::VisualTestContext| {
+            page.update_in(cx, |page, window, cx| {
+                let mod_ = result("Iris", ModSource::Online, 10, "2026-01-01");
+                let from = OpenedFrom::Card(gpui::Bounds::default());
+                page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
+            });
+            cx.run_until_parked();
+        };
+        let title =
+            |cx: &mut gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+
+        let filters = cx.debug_bounds("filters").expect("the filters");
+        open(cx);
+        assert_eq!(cx.debug_bounds("filters"), Some(filters), "they still show");
+        assert!(page.update(cx, |page, cx| page.back(cx)));
+        test_app::at_rest(cx);
+        assert_eq!(
+            (cx.debug_bounds("filters"), title(cx)),
+            (Some(filters), None)
+        );
+
+        open(cx);
+        test_app::at_rest(cx);
+        assert_eq!(cx.debug_bounds("filters"), None);
+        assert_eq!(title(cx), Some("Iris".into()));
     }
 
     #[gpui::test]

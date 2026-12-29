@@ -52,6 +52,8 @@ use stats::RunStats;
 const DURATION: Duration = Duration::from_secs(5);
 /// Time for a page's first host calls to answer before it is measured.
 const SETTLE: Duration = Duration::from_millis(1500);
+/// How often the snackbar scenario shows another one.
+const SNACKBAR_EVERY: Duration = Duration::from_millis(300);
 /// Scroll speed in px/s, a brisk wheel flick: 20 px a frame at 144 Hz. Motion
 /// follows the clock, not the frame count, so a slow build and a fast one
 /// pass the same content at the same moments.
@@ -84,7 +86,7 @@ pub enum Scenario {
     SwitchPages,
     /// Every page built afresh once a second, one per frame.
     SwitchPagesCold,
-    /// A new snackbar every entrance animation.
+    /// A new snackbar every [`SNACKBAR_EVERY`].
     Snackbar,
     /// The create dialog and the delete confirmation, opened and closed.
     Dialogs,
@@ -684,7 +686,7 @@ impl Driver {
                 }
             }
             Scenario::Snackbar => {
-                if self.enter_slot(elapsed, snackbar::ENTER) {
+                if self.enter_slot(elapsed, SNACKBAR_EVERY) {
                     let (kind, message) = if self.slot.unwrap_or(0).is_multiple_of(2) {
                         (SnackbarKind::Success, "Modpack applied")
                     } else {

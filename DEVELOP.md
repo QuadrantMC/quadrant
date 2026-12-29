@@ -6,6 +6,8 @@ Its backend is the `quadrant-host` crate. It has taken over the Tauri app's iden
 
 Every page works: Apply (with Quadrant Share, and Quadrant Sync once signed in), Current modpack, Search and mod install, Installed content, Account and Settings. The title bar's bell opens the notifications panel, and closing the window hides it in the tray (see "Tray").
 
+On the Current modpack page, Update looks for newer versions of the pack's mods and lists the ones that have one. Each can be updated on its own. Update all opens one dialog with a tick for each mod, then updates the ticked ones four at a time. It goes on when one fails, and says at the end how many were updated, or which weren't and why. An updated mod leaves the list, and after the last one the page shows all the mods again, as Back to the mods does at any time.
+
 Through 27.1.0-gpui-experimental.8 this app was Quadrant-Native, a separate app with its own update channels, `gpui-preview` and `gpui-experimental`. Some names in the code and its environment variables (`QUADRANT_NATIVE_*`) still say so.
 
 ## Build and run
@@ -87,7 +89,7 @@ A theme has shapes too, taken from the theme it extends when left out. `corners`
 { "name": "Typed", "fonts": { "text": ["Mine-Regular.ttf", "Mine-Bold.ttf"], "heading": ["Mine-Display.otf"], "uppercase": true } }
 ```
 
-The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts, and Quadrant looks them over before it uses them. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
+The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
 

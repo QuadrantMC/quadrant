@@ -2,9 +2,10 @@
 //! Minecraft folder and in each Prism Launcher instance.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
-    Window, div, list, prelude::FluentBuilder as _, px, rems,
+    AnyElement, AppContext as _, Context, Div, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _,
+    px, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::content::{ContentFile, ContentLocation, ContentLocationKind, ContentSection};
@@ -14,6 +15,7 @@ use crate::{
     backend::Backend,
     i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
+    motion::{Coming, PART},
     ops::{Ended, InFlight},
     pages::mod_grid::HintedList,
     snackbar::{self, SnackbarKind},
@@ -35,6 +37,17 @@ mod preview;
 
 pub use model::{format_date, format_size, location_title};
 
+/// What just came into the list.
+#[derive(PartialEq)]
+enum New {
+    /// The locations, in place of the spinner.
+    All,
+    /// What is in the location of this id, which was unfolded.
+    Location(String),
+    /// What is in this section, which was.
+    Section(SectionRef),
+}
+
 /// About one file row, for the scrollbar until rows are measured.
 const ROW_HINT: Pixels = px(64.);
 
@@ -46,6 +59,7 @@ pub struct InstalledContentPage {
     listing: Reload,
     list: HintedList,
     rows: Vec<Row>,
+    coming: Coming<New>,
 }
 
 impl InstalledContentPage {
@@ -66,6 +80,7 @@ impl InstalledContentPage {
             listing: Reload::default(),
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
+            coming: Coming::default(),
         };
         page.reload(cx);
         page
@@ -81,6 +96,9 @@ impl InstalledContentPage {
             let _ = this.update(cx, |this, cx| {
                 if let Ok(locations) = &result {
                     this.content.selection.keep_listed(locations);
+                }
+                if !matches!(this.content.locations, Loadable::Ready(_)) {
+                    this.coming.come(New::All, PART);
                 }
                 this.content.locations = Loadable::from_result(result);
                 if this.listing.landed() {
@@ -174,6 +192,7 @@ impl InstalledContentPage {
         let control = Control::File(section.clone(), file.file_name.clone());
         let name = file.file_name.clone();
         h_flex()
+            .debug_selector(|| format!("file-{}", file.file_name))
             .items_center()
             .gap_3()
             .my_1()
@@ -209,6 +228,12 @@ impl InstalledContentPage {
             .child(self.delete_button(control, cx))
     }
 
+    /// `element`, which is part of `new`, where that is this frame.
+    fn place(&self, element: Div, new: New) -> AnyElement {
+        let placed = self.coming.place(element, |came| *came == new);
+        placed.into_any_element()
+    }
+
     /// A section's header and, while it is open, its select-all button or
     /// the note that it is empty. Its files are rows of their own.
     fn render_section_head(
@@ -231,6 +256,7 @@ impl InstalledContentPage {
             .child(
                 h_flex()
                     .id(Control::CopyAll(section.clone()).id("fold"))
+                    .debug_selector(|| format!("fold-{}-{:?}", section.location, section.mod_type))
                     .min_w_0()
                     .flex_1()
                     .flex_basis(rems(12.))
@@ -241,6 +267,7 @@ impl InstalledContentPage {
                         let section = section.clone();
                         move |this, _, _, cx| {
                             this.folds.toggle_section(section.clone());
+                            this.coming.come(New::Section(section.clone()), PART);
                             cx.notify();
                         }
                     }))
@@ -274,6 +301,7 @@ impl InstalledContentPage {
                     move |this, _, _, cx| this.open_folder(section.clone(), cx)
                 })),
             );
+        let unfolded = New::Section(section.clone());
         let body = if !open {
             None
         } else if files.is_empty() {
@@ -281,31 +309,29 @@ impl InstalledContentPage {
                 div()
                     .mt_3()
                     .text_color(theme::palette().text_muted)
-                    .child(t("installedContentEmpty"))
-                    .into_any_element(),
+                    .child(t("installedContentEmpty")),
             )
         } else {
             Some(
-                h_flex()
-                    .mt_3()
-                    .child(
-                        widgets::small_pill_button(
-                            Control::CopyAll(section.clone()).id("select-all"),
-                            Tone::Control,
-                            t("installedContentSelectAll"),
-                            None,
-                            cx,
-                        )
-                        .accessibility_label(t_with("installedContentSelectAllLabel", &named))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.content.select_all(&section);
-                            cx.notify();
-                        })),
+                h_flex().mt_3().child(
+                    widgets::small_pill_button(
+                        Control::CopyAll(section.clone()).id("select-all"),
+                        Tone::Control,
+                        t("installedContentSelectAll"),
+                        None,
+                        cx,
                     )
-                    .into_any_element(),
+                    .accessibility_label(t_with("installedContentSelectAllLabel", &named))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.content.select_all(&section);
+                        cx.notify();
+                    })),
+                ),
             )
         };
-        v_flex().child(header).children(body)
+        v_flex()
+            .child(header)
+            .children(body.map(|body| self.place(body, unfolded)))
     }
 
     /// A location card's title, which folds the card after the first.
@@ -355,12 +381,14 @@ impl InstalledContentPage {
             let id = location.id.clone();
             h_flex()
                 .id(ElementId::Name(format!("location:{id}").into()))
+                .debug_selector(|| format!("location-{index}"))
                 .w_full()
                 .items_center()
                 .gap_3()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.folds.toggle_location(&id);
+                    this.coming.come(New::Location(id.clone()), PART);
                     cx.notify();
                 }))
                 .child(header)
@@ -387,12 +415,14 @@ impl InstalledContentPage {
                 .child(self.render_selection_bar(cx))
                 .into_any_element(),
             // A failed load leaves the page usable; refresh is the retry.
-            (Row::Status, Loadable::Failed(error)) => h_flex()
-                .p_8()
-                .justify_center()
-                .text_color(theme::palette().text_muted)
-                .child(error.clone())
-                .into_any_element(),
+            (Row::Status, Loadable::Failed(error)) => {
+                let error = h_flex()
+                    .p_8()
+                    .justify_center()
+                    .text_color(theme::palette().text_muted)
+                    .child(error.clone());
+                self.place(error, New::All)
+            }
             (Row::Status, _) => h_flex()
                 .p_8()
                 .justify_center()
@@ -430,19 +460,18 @@ impl InstalledContentPage {
                 let last_in_section = after != Some((index, Some(section_index)));
                 let inner = match part {
                     // A flex wrapper keeps the row's margins inside the item.
-                    Part::File { file, .. } => v_flex()
-                        .when(file == 0, |this| this.pt_3())
-                        .child(self.render_file(
-                            SectionRef::new(location, section),
-                            &section.files[file],
-                            cx,
-                        ))
-                        .into_any_element(),
+                    Part::File { file, .. } => {
+                        let unfolded = SectionRef::new(location, section);
+                        let row = v_flex()
+                            .when(file == 0, |this| this.pt_3())
+                            .child(self.render_file(unfolded.clone(), &section.files[file], cx));
+                        self.place(row, New::Section(unfolded))
+                    }
                     Part::Title | Part::Section(_) => self
                         .render_section_head(location, section, cx)
                         .into_any_element(),
                 };
-                div()
+                let slice = div()
                     .when(first_in_section, |this| this.pt_3())
                     .when(last_in_section, |this| this.pb_3())
                     .child(
@@ -456,12 +485,12 @@ impl InstalledContentPage {
                                 this.pb_4().rounded_b(theme::radius_card())
                             })
                             .child(inner),
-                    )
-                    .into_any_element()
+                    );
+                self.place(slice, New::Location(location.id.clone()))
             }
         };
         // The panel's `my_4` and the `h_1` after it, the cards' `my_5`.
-        div()
+        let slice = div()
             .when(first_in_panel, |this| this.pt_4())
             .when(last_in_panel, |this| this.pb_5())
             .child(
@@ -485,8 +514,8 @@ impl InstalledContentPage {
                             })
                             .child(content),
                     ),
-            )
-            .into_any_element()
+            );
+        self.place(slice, New::All)
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -521,7 +550,8 @@ impl InstalledContentPage {
 }
 
 impl Render for InstalledContentPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.coming.frame(window, cx);
         let rows = rows(&self.content, &self.folds);
         self.list.show(&mut self.rows, rows);
         div()
@@ -536,5 +566,56 @@ impl Render for InstalledContentPage {
             )
             .child(self.list.probe(cx.entity_id()))
             .vertical_scrollbar(&self.list.state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::test_app::{at_rest, comes_in, wait_for, write_instance};
+
+    #[gpui::test]
+    fn the_locations_come_in_and_then_what_is_unfolded(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("mc/resourcepacks");
+        let prism = dir.path().join("prism");
+        let fabric = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
+        let there = write_instance(&prism, "survival", fabric).join("minecraft/resourcepacks");
+        for (folder, pack) in [(here, "Here.zip"), (there, "There.zip")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(pack), b"pack").unwrap();
+        }
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        let config = serde_json::json!({ "prismLauncherFolder": prism });
+        std::fs::write(dir.path().join("data/config.json"), config.to_string()).unwrap();
+        let (_, mut cx) =
+            crate::test_app::open(dir.path(), cx, |_, cx| InstalledContentPage::new(cx));
+        wait_for(&mut cx, "the locations", |cx| {
+            cx.debug_bounds("location-1").is_some()
+        });
+        let near = |from: f32| assert!((from + 8.).abs() < 1., "{from}");
+        near(comes_in("location-1", &mut cx));
+
+        let press = |name: &'static str, cx: &mut VisualTestContext| {
+            let at = cx.debug_bounds(name).expect(name).center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        assert!(cx.debug_bounds("file-Here.zip").is_none());
+        press("fold-minecraft-ResourcePack", &mut cx);
+        near(comes_in("file-Here.zip", &mut cx));
+
+        // The one below it, and what is in there, while the first stays.
+        press("fold-prism:survival-ResourcePack", &mut cx);
+        at_rest(&mut cx);
+        press("location-1", &mut cx);
+        assert!(cx.debug_bounds("file-There.zip").is_none());
+        press("location-1", &mut cx);
+        let place = |cx: &mut VisualTestContext| cx.debug_bounds("file-Here.zip").unwrap();
+        let first = place(&mut cx);
+        near(comes_in("file-There.zip", &mut cx));
+        assert_eq!(place(&mut cx), first);
     }
 }

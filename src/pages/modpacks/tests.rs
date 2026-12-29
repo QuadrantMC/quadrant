@@ -254,13 +254,55 @@ fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext
         press(row, &mut cx);
         assert_eq!(title(&cx), Some(name.into()));
         page.update(&mut cx, |page, cx| page.back(cx));
-        cx.executor().advance_clock(motion::CROSSFADE * 2);
-        cx.run_until_parked();
+        crate::test_app::at_rest(&mut cx);
         press(more, &mut cx);
         assert_eq!(title(&cx), None, "a press on a button is none on the row");
         press("menu-details", &mut cx);
         assert_eq!(title(&cx), Some(name.into()));
     }
+}
+
+#[gpui::test]
+fn a_modpacks_mods_come_over_the_list_and_turn_back_midway(cx: &mut gpui::TestAppContext) {
+    use crate::test_app::{at_rest, frame};
+    const MS: std::time::Duration = std::time::Duration::from_millis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
+    at_rest(&mut cx);
+    let mods =
+        |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sync-panel").map(|panel| panel.top());
+    let title = |cx: &gpui::VisualTestContext| page.read_with(cx, |page, cx| page.title(cx));
+
+    press("pack-1", &mut cx);
+    let start = mods(&mut cx).unwrap();
+    assert!(frame(&mut cx, 40 * MS));
+    let midway = mods(&mut cx).unwrap();
+    assert!(midway < start, "they rise: {midway} after {start}");
+    assert!(cx.debug_bounds("pack-1").is_some(), "over the list");
+
+    // Back at once: they sink from where they are, and the list has the clicks.
+    page.update(&mut cx, |page, cx| page.back(cx));
+    cx.run_until_parked();
+    assert_eq!(mods(&mut cx), Some(midway));
+    assert!(frame(&mut cx, 20 * MS));
+    assert!(mods(&mut cx).is_some());
+    press("pack-0", &mut cx);
+    assert_eq!(title(&cx), Some("Pack".into()));
+
+    page.update(&mut cx, |page, cx| page.back(cx));
+    at_rest(&mut cx);
+    assert!(cx.debug_bounds("pack-0").is_some());
+    press("pack-1", &mut cx);
+    at_rest(&mut cx);
+    let rest = mods(&mut cx).unwrap();
+    assert!((start - rest - gpui::px(8.)).abs() < gpui::px(1.));
+    assert!(cx.debug_bounds("pack-1").is_none(), "the list is gone");
+    assert!(!frame(&mut cx, 40 * MS), "nothing asks for frames");
+
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    page.update(&mut cx, |page, cx| page.back(cx));
+    cx.run_until_parked();
+    assert_eq!(mods(&mut cx), None);
 }
 
 #[gpui::test]
@@ -651,8 +693,10 @@ fn signing_out_folds_the_sync_panel(cx: &mut gpui::TestAppContext) {
     let (page, mut cx) = open_list(Some(cloud("Elsewhere", "one", 1)), dir.path(), cx);
     press("pack-1", &mut cx);
     assert!(cx.debug_bounds("delete-synced").is_none());
+    crate::test_app::at_rest(&mut cx);
     press("sync-panel", &mut cx);
-    assert!(cx.debug_bounds("delete-synced").is_some());
+    let from = crate::test_app::comes_in("delete-synced", &mut cx);
+    assert!((from - 8.).abs() < 1., "{from}");
     let session = cx.update(|_, cx| Session::global(cx));
     // The test account has no token, so a check finds nobody signed in.
     session.update(&mut cx, |session, cx| session.refresh(cx));
