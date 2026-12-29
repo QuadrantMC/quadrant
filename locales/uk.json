@@ -285,6 +285,7 @@
   "errorUploadBanned": "Цей файл заборонено в Quadrant, його не можна вивантажити.",
   "termsOfService": "Умови використання",
   "privacyPolicy": "Політика конфіденційності",
+  "minecraftNotice": "Це не офіційний продукт Minecraft. Він не схвалений Mojang чи Microsoft і не пов'язаний із ними. Розробник: Demir Yerli. Контакт: {{email}}",
   "reportContent": "Поскаржитися",
   "reportContentSent": "Опишіть проблему в листі, що відкриється. Якщо поштова програма не відкрилася, напишіть на {{email}}.",
   "errorUploadDeleted": "Файл цього модпака було вивантажено в Quadrant, але згодом його видалили.",

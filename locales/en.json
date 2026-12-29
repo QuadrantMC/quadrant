@@ -279,6 +279,7 @@
   "errorUploadBanned": "This file is banned from Quadrant and can't be uploaded.",
   "termsOfService": "Terms of Service",
   "privacyPolicy": "Privacy Policy",
+  "minecraftNotice": "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. Made by Demir Yerli. Contact: {{email}}",
   "reportContent": "Report",
   "reportContentSent": "Describe the problem in the email that opens. If no email app opens, write to {{email}}.",
   "errorUploadDeleted": "A file in this modpack was uploaded to Quadrant and has since been removed.",

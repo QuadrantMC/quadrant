@@ -13,6 +13,12 @@
 </p>
 
 <p align="center">
+  <b>NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</b>
+  <br/>
+  Made by Demir Yerli (MrQuantumOFF). Contact: <a href="mailto:help@usequadrant.dev">help@usequadrant.dev</a>
+</p>
+
+<p align="center">
   <a href="https://usequadrant.dev">Website</a> ·
   <a href="https://github.com/QuadrantMC/quadrant/releases/latest">Latest release</a> ·
   <a href="docs/cli.md">CLI docs</a> ·
@@ -86,5 +92,3 @@ See [DEVELOP.md](DEVELOP.md) to set up, build and package the app, and [TESTING.
 ## License
 
 Quadrant is licensed under the [Mozilla Public License 2.0](LICENSE). Using Quadrant ID is subject to the [Quadrant ID terms of service](https://usequadrant.dev/terms).
-
-Quadrant and its developer are not affiliated with Mojang Studios or Microsoft.

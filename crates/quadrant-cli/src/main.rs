@@ -32,7 +32,9 @@ const APP_IDENTIFIER: &str = "dev.mrquantumoff.mcmodpackmanager";
     name = "quadrantmc",
     version,
     about = "Manage Minecraft mods and modpacks with Quadrant",
-    after_help = "Shares settings, modpacks and the Quadrant ID login with the desktop app."
+    after_help = "Shares settings, modpacks and the Quadrant ID login with the desktop app.\n\n\
+                  Not an official Minecraft product. Not approved by or associated with Mojang or \
+                  Microsoft."
 )]
 struct Cli {
     #[command(flatten)]
