@@ -44,6 +44,8 @@ impl Launcher {
                 tokio::time::sleep(LOOK_AGAIN).await;
             }
             lock(&launcher.inner.watched).remove(&id);
+            let folder = launcher.inner.instances.run_folder(&id);
+            let stopped = folder.is_ok_and(|folder| record.was_stopped(&folder));
             let before = launcher.inner.instances.get(&id);
             if let Err(error) = launcher.settle_unless_locked(&id) {
                 log::warn!("Couldn't count the last game of {id:?}: {error:#}");
@@ -57,7 +59,7 @@ impl Launcher {
                 &id,
                 InstanceChange::Ended(GameEnd {
                     exit_code: None,
-                    stopped: false,
+                    stopped,
                     crash_report: None,
                     seconds_played: seconds,
                 }),
@@ -81,6 +83,7 @@ impl Launcher {
             return Ok(());
         };
         log::info!("Stopping {id:?}, which another process started");
+        record.mark_stopped(&folder);
         record.process.end(how);
         let mut deadline = Some(Instant::now() + PATIENCE);
         while record.is_running() {

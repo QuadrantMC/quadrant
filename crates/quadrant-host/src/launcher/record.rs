@@ -42,6 +42,29 @@ impl Record {
     pub(super) fn is_running(&self) -> bool {
         self.process.is_running()
     }
+
+    fn stopped_path(folder: &Path) -> PathBuf {
+        folder.join("stopped.json")
+    }
+
+    /// Lets the Quadrant that watches this game know that its end is no crash.
+    /// The file stays, since it names the one game it is about.
+    pub(super) fn mark_stopped(&self, folder: &Path) {
+        let marked = serde_json::to_vec(&self.process)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| Ok(write_file_atomically(Self::stopped_path(folder), text)?));
+        if let Err(error) = marked {
+            log::warn!("Couldn't note that a game was stopped: {error:#}");
+        }
+    }
+
+    /// Whether another process stopped this game.
+    pub(super) fn was_stopped(&self, folder: &Path) -> bool {
+        std::fs::read(Self::stopped_path(folder))
+            .ok()
+            .and_then(|text| serde_json::from_slice::<Process>(&text).ok())
+            .is_some_and(|stopped| stopped == self.process)
+    }
 }
 
 impl Launcher {

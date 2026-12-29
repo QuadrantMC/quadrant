@@ -200,7 +200,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             let extra = log.len().saturating_sub(lines.unwrap_or(usize::MAX));
             log.drain(..extra);
             Report::new(&log, |log| {
-                let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
+                let lines: Vec<_> = log.iter().map(show::indented).collect();
                 lines.join("\n")
             })
         }

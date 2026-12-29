@@ -354,6 +354,22 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_game_from_another_process_is_no_crash() {
+    let mut games = Games::new();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let other = games.other();
+    other.launcher.stop("a", Stop::Politely).await.unwrap();
+    let end = games.end().await;
+    assert!(end.stopped && !end.is_crash(), "{end:?}");
+
+    games.does("crash");
+    games.demo().await.unwrap();
+    assert!(games.end().await.is_crash());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_install_is_cancelled() {
     let mut games = Games::new();
     let folders = std::mem::replace(&mut games.folders, Folders::new());
@@ -404,7 +420,7 @@ fn a_game_outlives_quadrant_and_the_next_one_takes_over() {
             .unwrap();
         next.launcher.stop("a", Stop::Politely).await.unwrap();
         assert_eq!(next.state(), InstanceState::Idle);
-        next.end().await;
+        assert!(next.end().await.stopped);
         let played = next.launcher.get("a").unwrap().instance.seconds_played;
         assert!((590..=601).contains(&played), "{played}");
         // Counted once.

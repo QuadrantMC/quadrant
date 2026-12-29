@@ -22,7 +22,7 @@ name="$minecraft-$loader-$graphics"
 out=${1:-$cache/screenshots-smoke/$name}
 data=${SMOKE_DATA:-$cache/smoke-data}
 lavapipe=${LAVAPIPE:-$cache/lavapipe}
-mkdir -p "$out" "$data/mc"
+mkdir -p "$out" "$data"/{mc,data}
 out=$(realpath "$out") data=$(realpath "$data")
 rm -f "${out:?}"/{title.png,play.json,play.log,stop.log,game.log,session.log,result}
 cd "$(dirname "$0")/.."
@@ -30,8 +30,11 @@ cargo build -p quadrant-cli --features launcher
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
 
 quadrantmc() {
-  "$target/debug/quadrantmc" --data-dir "$data/data" --mc-folder "$data/mc" --keyring-service quadrant-smoke "$@"
+  "$target/debug/quadrantmc" --data-dir "$data/data" --keyring-service quadrant-smoke "$@"
 }
+# Before the first command, which would look for the user's folders.
+config="$data/data/config.json"
+[ -e "$config" ] || jq -n --arg mc "$data/mc" '{mcFolder: $mc, prismLauncher: false}' >"$config"
 id=$(quadrantmc --json instance list | jq -r --arg name "$name" 'map(select(.name == $name))[0].id // empty')
 if [ -z "$id" ]; then
   id=$(quadrantmc --json instance create "$name" --minecraft "$minecraft" --loader "$loader" | jq -r .id)
@@ -53,7 +56,7 @@ XML
 # graphics card.
 cat >"$root/start" <<'SH'
 quadrantmc() {
-  /mnt/quadrantmc --data-dir /mnt/data/data --mc-folder /mnt/data/mc --keyring-service quadrant-smoke "$@"
+  /mnt/quadrantmc --data-dir "$DATA" --keyring-service quadrant-smoke "$@"
 }
 instance() { quadrantmc --json instance show "$ID" | jq -r "$1"; }
 Xwayland :7 -geometry 1280x800 -noreset & server=$!
@@ -97,12 +100,13 @@ session='kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --no-g
 # Its own /dev has no graphics card in it.
 bwrap --ro-bind / / --dev /dev --tmpfs /home --dir /home/alex \
   --tmpfs /tmp --perms 1777 --dir /tmp/.X11-unix --tmpfs /run/user --perms 0700 --dir "/run/user/$UID" \
-  --tmpfs /mnt --bind "$root" /mnt --dir /mnt/out --bind "$out" /mnt/out --dir /mnt/data --bind "$data" /mnt/data \
+  --tmpfs /mnt --bind "$root" /mnt --dir /mnt/out --bind "$out" /mnt/out \
+  --bind "$data" "$data" \
   --die-with-parent --unshare-pid --unshare-net --proc /proc --clearenv \
   --setenv PATH "$PATH" --setenv HOME /home/alex --setenv USER alex --setenv LANG en_US.UTF-8 \
   --setenv XDG_RUNTIME_DIR "/run/user/$UID" --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv __GLX_VENDOR_LIBRARY_NAME mesa \
   --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
-  --setenv ALSOFT_DRIVERS null --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv SETTLE "${SETTLE:-30}" \
+  --setenv ALSOFT_DRIVERS null --setenv DATA "$data/data" --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv SETTLE "${SETTLE:-30}" \
   "${extra[@]}" --chdir /mnt \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "$session" >"$out/session.log" 2>&1 || true
 [ -s "$out/result" ] || { tail -30 "$out/session.log"; exit 1; }
@@ -110,4 +114,4 @@ cat "$out/result"
 # What draws it, in the game's own words.
 grep -ihE "zink|OpenGL|Vulkan|renderer|backend" "$out/game.log" | head -8 || true
 echo "$out/title.png"
-grep -q "title screen: yes; state: running" "$out/result"
+grep -q "title screen: yes; state: running" "$out/result" && ! grep -q "exited with [^0]" "$out/result"

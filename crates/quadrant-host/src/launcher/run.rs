@@ -59,12 +59,12 @@ impl Launcher {
         let mut stops = slot.job.stops();
         let exit_code = wait(&mut child, record.process, &mut stops).await;
         let seconds = started.elapsed().as_secs();
-        let stopped = stops.borrow().is_some();
         log::info!("{id:?} ended after {seconds} s with {exit_code:?}");
 
-        let run_folder = self.inner.instances.run_folder(&id);
-        if let Ok(folder) = &run_folder {
-            Record::delete(folder);
+        let mut stopped = stops.borrow().is_some();
+        if let Ok(folder) = self.inner.instances.run_folder(&id) {
+            stopped |= record.was_stopped(&folder);
+            Record::delete(&folder);
         }
         let begun = record.game.started;
         if let Err(error) = self.edit(&id, |instance| instance.played(begun, seconds)) {

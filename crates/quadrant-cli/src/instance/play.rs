@@ -14,7 +14,10 @@ use quadrant_core::{
 use quadrant_host::launcher::{PlayError, PlayOptions, Stop};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
-use super::{find, show::duration};
+use super::{
+    find,
+    show::{duration, indented},
+};
 use crate::{
     Ctx,
     output::{Report, plain},
@@ -138,7 +141,7 @@ async fn follow(ctx: &Ctx, id: &str, mut events: Receiver<HostEvent>) -> Option<
             Ok(HostEvent::Instance(event)) if event.instance == id => match event.change {
                 InstanceChange::Printed(lines) => {
                     for line in lines.iter().filter(|_| !ctx.out.quiet) {
-                        eprintln!("{}", plain(&line.text));
+                        eprintln!("{}", plain(&indented(line)));
                     }
                 }
                 InstanceChange::Ended(ended) => return Some(ended),

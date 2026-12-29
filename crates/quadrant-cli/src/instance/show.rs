@@ -4,7 +4,7 @@ use std::path::Path;
 
 use quadrant_core::{
     launcher::instance::{Instance, LoaderVersion},
-    models::{GameWindow, GraphicsChoice, JavaChoice, QuickPlay},
+    models::{GameWindow, GraphicsChoice, JavaChoice, LogLine, QuickPlay},
 };
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use serde_json::{Value, json};
@@ -64,6 +64,12 @@ fn state(state: &InstanceState) -> String {
         InstanceState::Installing { .. } => "being installed".to_string(),
         InstanceState::Running { game } => format!("running since {}", date(game.started)),
     }
+}
+
+/// A line of a game's log. Tabs would be lost, and with them which lines of a
+/// stack trace belong together.
+pub fn indented(line: &LogLine) -> String {
+    line.text.replace('\t', "    ")
 }
 
 pub fn duration(seconds: u64) -> String {
