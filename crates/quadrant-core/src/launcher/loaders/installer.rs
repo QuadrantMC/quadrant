@@ -240,3 +240,6 @@ fn library_path(shared: &Shared, path: &Path) -> Result<String> {
     let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
     Ok(parts.join("/"))
 }
+
+#[cfg(test)]
+mod tests;

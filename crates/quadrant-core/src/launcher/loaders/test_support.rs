@@ -8,7 +8,8 @@ use sha1::{Digest as _, Sha1};
 use tempfile::{TempDir, tempdir};
 use zip::write::SimpleFileOptions;
 
-use crate::launcher::{shared::Shared, sources::Sources};
+use super::*;
+use crate::{error::user_facing, launcher::sources::Sources};
 
 const MAVEN: &str = "/forge/net/minecraftforge/forge";
 
@@ -139,4 +140,32 @@ impl Servers {
     pub fn library(&self, path: &str) -> PathBuf {
         self.shared().libraries().join(path)
     }
+}
+
+pub(super) fn latest(kind: ModLoader) -> InstanceLoader {
+    InstanceLoader {
+        kind,
+        version: LoaderVersion::Latest,
+    }
+}
+
+pub(super) fn exactly(kind: ModLoader, version: &str) -> InstanceLoader {
+    let version = version.to_string();
+    InstanceLoader {
+        kind,
+        version: LoaderVersion::Exact { version },
+    }
+}
+
+pub(super) async fn get(
+    shared: &Shared,
+    minecraft: &str,
+    wanted: &InstanceLoader,
+) -> Result<InstalledGame> {
+    install(shared, minecraft, Some(wanted), Check::Quick, &|_| {}).await
+}
+
+pub(super) async fn code(shared: &Shared, minecraft: &str, wanted: &InstanceLoader) -> String {
+    let error = get(shared, minecraft, wanted).await.unwrap_err();
+    user_facing(error).to_string()
 }
