@@ -153,6 +153,10 @@ Only in a build with the feature `launcher`. An instance is `instances/<id>` in 
 
 `run/output.log` has what the last game printed, without the access token and at most 8 MB, and `output.old.log` what came before. Stopping a game asks it to save and end, and ends it by force after 20 seconds.
 
+The app shows them on the Instances page, the first in the rail (`src/pages/instances.rs`), and a modpack's card has a Play button, which starts the instance that has the modpack or makes one. Each group of options, such as Java or the window, follows the settings until the instance gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. Deleting an instance names the worlds that are lost with it.
+
+Zink draws the game's OpenGL through Vulkan. Minecraft 26 and later would use Vulkan by themselves, so with Zink they are started with OpenGL chosen for them.
+
 ## Taskbar progress
 
 An update download, an export and a modpack download show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
