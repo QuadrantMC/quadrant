@@ -1,7 +1,10 @@
 //! Installing a Quadrant Sync or Quadrant Share pack: first the question
 //! whether it may replace a local pack, then the one about the files it brings.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui::{App, Context, ElementId, Entity, SharedString, Window};
 use quadrant_core::{
@@ -27,8 +30,10 @@ use crate::{
 };
 
 pub struct Installer {
-    /// How far the running download is, from the host's progress events.
-    progress: Option<f64>,
+    /// How far each running download is, by the modpack's name, from the host's
+    /// progress events. Quadrant Sync may be updating modpacks beside the one
+    /// install the page runs.
+    downloads: HashMap<String, f64>,
     /// Counts the installs asked for and the views left since, so a question
     /// whose answer comes too late isn't asked.
     asked: usize,
@@ -37,28 +42,42 @@ pub struct Installer {
 impl Installer {
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
-            // Quadrant Sync may be updating another modpack meanwhile.
-            if let HostEvent::ModpackDownloadProgress { modpack, progress } = event
-                && is_installing(modpack, cx)
-            {
-                // Only the op's own answer confirms success.
-                this.progress = Some(progress.unfinished().fraction());
-                cx.notify();
+            match event {
+                // Only an op's own answer confirms its success.
+                HostEvent::ModpackDownloadProgress { modpack, progress }
+                    if !progress.is_done() || is_installing(modpack, cx) =>
+                {
+                    let share = progress.unfinished().fraction();
+                    this.downloads.insert(modpack.clone(), share);
+                }
+                HostEvent::ModpackDownloadProgress { modpack, .. }
+                | HostEvent::ModpackDownloadFailed { modpack } => {
+                    this.downloads.remove(modpack);
+                }
+                _ => return,
             }
+            cx.notify();
         })
         .detach();
         let ops = InFlight::global(cx);
         cx.subscribe(&ops, |this, _, ended: &Ended<Op>, cx| {
-            if matches!(ended.op, Op::Install { .. }) {
-                this.progress = None;
+            if let Op::Install { modpack, .. } = &ended.op {
+                this.downloads.remove(&modpack.name);
                 cx.notify();
             }
         })
         .detach();
         Self {
-            progress: None,
+            downloads: HashMap::new(),
             asked: 0,
         }
+    }
+
+    /// How far the download of the modpack `name` is, from 0 to 1, while there
+    /// is one.
+    pub fn progress(&self, name: &str, cx: &App) -> Option<f64> {
+        let known = self.downloads.get(name).copied();
+        known.or_else(|| is_installing(name, cx).then_some(0.))
     }
 
     /// Leaves the questions of an install unasked that is still finding out
@@ -79,7 +98,7 @@ impl Installer {
         cx: &mut App,
     ) -> Button {
         let (tone, label) = if is_installing(name, cx) {
-            let progress = this.read(cx).progress.unwrap_or_default();
+            let progress = this.read(cx).progress(name, cx).unwrap_or_default();
             (Tone::Control, format!("{:.2}%", progress * 100.).into())
         } else {
             (Tone::Positive, label)
@@ -194,7 +213,7 @@ mod tests {
     use quadrant_core::{events::Progress, models::ModLoader};
 
     #[gpui::test]
-    fn only_the_installed_modpacks_download_moves_its_progress(cx: &mut gpui::TestAppContext) {
+    fn each_download_moves_its_own_modpacks_progress(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
         let installer = cx.update(|_, cx| {
@@ -216,12 +235,21 @@ mod tests {
             let modpack = modpack.to_string();
             let event = HostEvent::ModpackDownloadProgress { modpack, progress };
             crate::events::report(event, &mut cx);
-            installer.read_with(&cx, |installer, _| installer.progress)
+            installer.read_with(&cx, |installer, cx| {
+                ["Alpha", "Beta"].map(|name| installer.progress(name, cx))
+            })
         };
 
-        assert_eq!(shown_after("Alpha", Progress::new(0.25)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::new(0.75)), Some(0.25));
-        assert_eq!(shown_after("Beta", Progress::DONE), Some(0.25));
-        assert_eq!(shown_after("Alpha", Progress::DONE), Some(0.99));
+        // The page installs Alpha, and Quadrant Sync updates Beta meanwhile.
+        assert_eq!(
+            shown_after("Beta", Progress::new(0.75)),
+            [Some(0.), Some(0.75)]
+        );
+        assert_eq!(
+            shown_after("Alpha", Progress::new(0.25)),
+            [Some(0.25), Some(0.75)]
+        );
+        assert_eq!(shown_after("Beta", Progress::DONE), [Some(0.25), None]);
+        assert_eq!(shown_after("Alpha", Progress::DONE), [Some(0.99), None]);
     }
 }

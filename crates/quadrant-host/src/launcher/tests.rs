@@ -30,9 +30,9 @@ echo "trouble" >&2
 mkdir -p logs; echo log >logs/latest.log
 case "$PLAY" in
   crash) mkdir -p crash-reports; echo why >crash-reports/crash-1.txt; exit 255;;
-  wait) trap 'echo saved; exit 0' TERM; echo ready; while :; do sleep 0.05; done;;
+  wait) trap 'echo saved; exit 0' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
   java-crash) echo "java_command: Main --accessToken secret --x token:secret:id" >hs_err_pid1.log; exit 134;;
-  stubborn) trap '' TERM; echo ready; while :; do sleep 0.05; done;;
+  stubborn) trap '' TERM; echo ready; while [ -e "$0" ]; do sleep 0.05; done;;
 esac
 "#;
 

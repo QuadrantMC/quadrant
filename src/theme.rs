@@ -406,6 +406,9 @@ pub struct Background {
     pub opacity: f32,
     /// Shows only through a background that isn't opaque.
     pub blur: Blur,
+    /// Whether the background is opaque where the system has no Mica, rather
+    /// than let the desktop through in another way.
+    pub solid_without_mica: bool,
     pub gradient: Option<Gradient>,
 }
 
@@ -418,9 +421,23 @@ pub struct Gradient {
 }
 
 impl Background {
+    /// This on a system that has Mica or, as `has_mica` says, doesn't.
+    pub fn on_a_system(self, has_mica: bool) -> Self {
+        if self.solid_without_mica && !has_mica {
+            Self {
+                opacity: 1.,
+                blur: Blur::None,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
     pub const OPAQUE: Self = Self {
         opacity: 1.,
         blur: Blur::None,
+        solid_without_mica: false,
         gradient: None,
     };
 }

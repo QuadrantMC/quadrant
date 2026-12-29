@@ -8,7 +8,7 @@
 //! Views that keep a string or a shape across frames observe the global.
 
 use anyhow::Result;
-use gpui::{App, Global, Task};
+use gpui::{App, Global, SharedString, Task};
 use quadrant_core::settings::{self, Setting, SettingValue, Values};
 use quadrant_host::QuadrantHost;
 
@@ -18,6 +18,7 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     fonts,
     i18n::{self, Locale},
+    platform::backdrop,
     theme,
 };
 
@@ -26,6 +27,10 @@ pub const DEFAULT_UI_SCALE: u32 = 100;
 pub const MIN_UI_SCALE: u32 = 50;
 pub const MAX_UI_SCALE: u32 = 200;
 pub const UI_SCALE_STEP: u32 = 10;
+
+/// What stands in for a detail that streamer mode hides. Always as long, so it
+/// doesn't tell how long the detail is.
+const HIDDEN: &str = "••••••";
 
 /// A saved UI scale made valid: anything but a finite number is the default;
 /// numbers are rounded into range.
@@ -48,6 +53,8 @@ pub struct Prefs {
     pub clip_icons: bool,
     /// The OS draws the title bar and window buttons.
     pub native_decorations: bool,
+    /// Who the account and its modpacks' members are stays off the screen.
+    pub streamer_mode: bool,
     /// As saved, which may name a theme this machine doesn't have.
     pub color_theme: ThemeId,
 }
@@ -71,6 +78,7 @@ impl Prefs {
             ui_scale: clamp_ui_scale(settings::UI_SCALE.read(values).as_f64()),
             clip_icons: settings::CLIP_ICONS.read(values),
             native_decorations: settings::NATIVE_DECORATIONS.read(values),
+            streamer_mode: settings::STREAMER_MODE.read(values),
             color_theme: settings::COLOR_THEME
                 .read(values)
                 .map_or_else(ThemeId::default, ThemeId::new),
@@ -79,6 +87,16 @@ impl Prefs {
 
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
+    }
+
+    /// `private`, or dots in its place in streamer mode. For everything on
+    /// screen that tells who someone's Quadrant ID belongs to.
+    pub fn hide(private: &str, cx: &App) -> SharedString {
+        if Self::global(cx).streamer_mode {
+            HIDDEN.into()
+        } else {
+            private.to_string().into()
+        }
     }
 
     /// Applies `self` and keeps following settings sync. Before the window
@@ -173,6 +191,7 @@ pub fn show_color_theme(id: &ThemeId, cx: &mut App) {
     for set in [&mut look.fonts.text, &mut look.fonts.heading] {
         *set = fonts::load(set, cx);
     }
+    look.background = look.background.on_a_system(backdrop::has_mica());
     if *theme::look() != look || gpui_component::Theme::global(cx).mode != mode {
         theme::set_look(look, mode, cx);
     }
@@ -285,6 +304,7 @@ mod tests {
         host.set_config_value("locale", "uk".into()).unwrap();
         host.set_config_value("uiScale", 130.into()).unwrap();
         host.set_config_value("clipIcons", false.into()).unwrap();
+        host.set_config_value("streamerMode", true.into()).unwrap();
         host.set_config_value("nativeDecorations", true.into())
             .unwrap();
         assert_eq!(
@@ -294,6 +314,7 @@ mod tests {
                 ui_scale: 130,
                 clip_icons: false,
                 native_decorations: true,
+                streamer_mode: true,
                 color_theme: ThemeId::default(),
             }
         );

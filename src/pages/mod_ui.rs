@@ -203,7 +203,7 @@ pub type OnCardPress<P> =
     Rc<dyn Fn(&mut P, CardPress, &ModCard, Bounds<Pixels>, &mut Window, &mut Context<P>)>;
 
 /// What decides a card's height besides its width: the rows that can wrap
-/// (downloads, provider and "Installed"; the buttons and their labels).
+/// (the chips; the downloads, the buttons and their labels).
 /// The name keeps to one line and the description to two.
 pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     let item = &card.project;
@@ -218,8 +218,8 @@ pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     hasher.finish()
 }
 
-/// A mod card: icon, name, downloads, provider, description, and its
-/// actions on the right of the bottom row.
+/// A mod card: icon, name, chips for its providers, description, and in the
+/// bottom row its downloads on the left and its actions on the right.
 /// In a grid that keeps its row heights (`slot`), a card and its header
 /// take their heights from earlier frames while nothing that decides them
 /// changed, so each lays out once.
@@ -303,6 +303,8 @@ pub fn mod_card<P: 'static>(
         .map(|record| (source_label(&record.source), record.source.clone()))
         .filter(|(label, _)| !label.is_empty())
         .collect();
+    // Where a button says so, a chip needn't.
+    let says_installed = status.installed && actions.primary != Some(Primary::Installed);
     let downloads = card.download_count();
     let open = press(CardPress::Open);
     let key = slot.as_ref().map(|_| card_key(card, status));
@@ -358,32 +360,24 @@ pub fn mod_card<P: 'static>(
                         .child(sized(
                             META,
                             h_flex()
+                                .debug_selector(|| format!("mod-chips-{}", item.id))
                                 .flex_wrap()
+                                .pt_0p5()
+                                .pb_1()
                                 .gap_1p5()
                                 .items_center()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::palette().text_muted)
-                                // No provider counts an uploaded file's downloads.
-                                .when(item.source != ModSource::Quadrant, |this| {
-                                    this.child(Icon::new(MdIcon::Download).size(rems(0.8125)))
-                                        .child(compact_count(downloads))
-                                })
-                                .children(sources.into_iter().map(|(label, source)| {
-                                    let pill = source_pill(label, &source);
-                                    if source == ModSource::Quadrant {
-                                        pill.into_any_element()
-                                    } else {
-                                        dotted(pill).into_any_element()
-                                    }
-                                }))
-                                .when(status.installed, |this| {
-                                    this.child(dotted(widgets::badge(
+                                .children(
+                                    sources
+                                        .into_iter()
+                                        .map(|(label, source)| source_pill(label, &source)),
+                                )
+                                .when(says_installed, |this| {
+                                    this.child(widgets::badge(
                                         t("installed"),
                                         Some(MdIcon::Check),
                                         theme::palette().modrinth_pill_fill,
                                         theme::palette().modrinth_pill_text,
-                                    )))
+                                    ))
                                 }),
                         ))
                         .child(
@@ -406,6 +400,20 @@ pub fn mod_card<P: 'static>(
                 .gap_2()
                 .items_center()
                 .justify_end()
+                // No provider counts an uploaded file's downloads.
+                .when(item.source != ModSource::Quadrant, |this| {
+                    this.child(
+                        h_flex()
+                            .debug_selector(|| format!("mod-downloads-{}", item.id))
+                            .mr_auto()
+                            .gap_1()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::palette().text_muted)
+                            .child(Icon::new(MdIcon::Download).size_3p5())
+                            .child(compact_count(downloads)),
+                    )
+                })
                 .children(buttons),
         );
     match slot {
@@ -414,22 +422,13 @@ pub fn mod_card<P: 'static>(
     }
 }
 
-/// The card's top part (icon, name, downloads, description), as a part of
+/// The card's top part (icon, name, chips, description), as a part of
 /// [`CardSlot::part`].
 const HEADER: u64 = 1;
 
-/// The downloads and provider row under the name, which wraps in a narrow
+/// The row of chips under the name, which wraps in a narrow
 /// card and is laid out from its content several times over otherwise.
 const META: u64 = 2;
-
-/// `pill` after a separating dot, the two wrapping as one.
-fn dotted(pill: impl IntoElement) -> impl IntoElement {
-    h_flex()
-        .gap_1p5()
-        .items_center()
-        .child(div().text_color(theme::palette().text_disabled).child("·"))
-        .child(pill)
-}
 
 /// The source pill on a mod card: orange for CurseForge, sky for a file
 /// uploaded to Quadrant, green otherwise.

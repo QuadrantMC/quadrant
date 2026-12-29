@@ -5,9 +5,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
+    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
@@ -113,6 +113,14 @@ enum New {
     Packs(Vec<String>),
 }
 
+/// The pack whose mods are shown over the list.
+pub enum Shown {
+    /// The one on this computer with this name.
+    Local(String),
+    /// The one in Quadrant Sync with this id.
+    Cloud(String),
+}
+
 impl EventEmitter<OpenMods> for ModpackList {}
 
 impl ModpackList {
@@ -133,6 +141,8 @@ impl ModpackList {
         })
         .detach();
         InFlight::<Op>::follow(cx);
+        // Its rows show how far their downloads are.
+        cx.observe(&installer, |_, _, cx| cx.notify()).detach();
         let local = LocalPacks::global(cx);
         cx.observe(&local, |this, _, cx| this.relist(cx)).detach();
         let cloud = cx.new(CloudList::new);
@@ -200,6 +210,22 @@ impl ModpackList {
         let mut locals: Vec<Arc<LocalModpack>> = local.listed().cloned().collect();
         locals.sort_by(|a, b| listing_order(a, b));
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
+    }
+
+    /// Where the card of `shown` was in the last frame that drew the list.
+    /// `None` for one that wasn't on screen or is gone.
+    pub fn card_of(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        self.prepare(cx);
+        let pack = self.packs.iter().find(|pack| match (pack, shown) {
+            (Modpack::Local(local) | Modpack::Both(local, _), Shown::Local(name)) => {
+                local.name == *name
+            }
+            (Modpack::Cloud(cloud) | Modpack::Both(_, cloud), Shown::Cloud(id)) => {
+                cloud.record.modpack_id == *id
+            }
+            _ => false,
+        })?;
+        self.cards.drawn_at(pack)
     }
 
     /// Where the local modpack `name` is besides this computer.
@@ -464,6 +490,7 @@ impl ModpackList {
 impl Render for ModpackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(cx);
+        self.cards.next_frame();
         self.coming.frame(window, cx);
         div()
             .size_full()

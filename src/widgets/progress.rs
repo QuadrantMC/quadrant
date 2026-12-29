@@ -24,7 +24,7 @@ pub fn progress_bar(id: impl Into<ElementId>, percent: i32) -> impl IntoElement 
         .overflow_hidden();
     motion::gliding(bar, id, percent as f32 / 100., move |bar, share| {
         let share = share.clamp(0., 1.);
-        // The label stands in the middle, which the fill reaches at half.
+        // The percent is in the middle, which the fill reaches halfway.
         let label = if share < 0.5 { p.text } else { p.on_primary };
         bar.child(
             div()

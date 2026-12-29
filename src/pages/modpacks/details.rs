@@ -85,9 +85,12 @@ impl SharedPack {
         self.modpack.name.clone().into()
     }
 
-    /// Whether it is the account's Quadrant Sync pack with this id.
-    pub fn is_synced_as(&self, modpack_id: &str) -> bool {
-        matches!(&self.origin, Origin::Cloud(link) if link.modpack_id == modpack_id)
+    /// The id it has in the account's Quadrant Sync, if it is from there.
+    pub fn synced_as(&self) -> Option<&str> {
+        match &self.origin {
+            Origin::Cloud(link) => Some(&link.modpack_id),
+            Origin::Share(_) => None,
+        }
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,6 +103,10 @@ impl SharedPack {
 impl PackView for SharedPack {
     fn mod_cards(&self) -> &ModCards {
         &self.cards
+    }
+
+    fn mod_cards_mut(&mut self) -> &mut ModCards {
+        &mut self.cards
     }
 
     /// The header bar with a way back to the list and the download, then the
@@ -166,13 +173,17 @@ impl PackView for SharedPack {
                         .child(review::warnings("shared-review", &self.review)),
                 )
             });
-        v_flex()
+        let grown = self.cards.grown();
+        let below = v_flex()
             .w_full()
-            .child(header)
             .children(self.sync_panel.clone())
             .when(mods > 0, |this| {
                 this.child(self.cards.search_bar(self.cards.counts(), cx))
-            })
+            });
+        v_flex()
+            .w_full()
+            .child(grown.panel(header, theme::radius_card()))
+            .child(grown.below(below))
             .into_any_element()
     }
 

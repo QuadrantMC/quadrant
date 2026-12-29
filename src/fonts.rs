@@ -1,7 +1,7 @@
 //! The fonts the app writes in: Inter, and the ones a theme brings.
 //!
-//! A theme names font files that lie beside it, one per weight, and a
-//! [`FontSet`] is what it gets for them. The files are anyone's, so [`set`]
+//! A theme names font files that lie beside it, one per weight, or families
+//! the system may have, and a [`FontSet`] is what it gets for them. The files are anyone's, so [`set`]
 //! refuses what isn't a whole font before the system's font code sees it.
 //!
 //! gpui finds a font by its family's name and can't forget one, so [`set`]
@@ -32,12 +32,15 @@ use ttf_parser::{Face, RawFace, Tag};
 /// The largest font file a theme may bring, in megabytes.
 const MAX_SIZE: u64 = 10;
 
-/// Font files that go by one family name.
+/// Font files that go by one family name, or a font the system has.
 #[derive(Debug)]
 pub struct FontSet {
     family: Cow<'static, str>,
-    /// Empty for Inter, which gets loaded by itself.
+    /// Empty for Inter, which gets loaded by itself, and for installed fonts.
     faces: Vec<Face<'static>>,
+    /// Families to look for on this system, the best one first. [`load`]
+    /// answers the one it has.
+    wanted: Vec<String>,
 }
 
 impl PartialEq for FontSet {
@@ -50,6 +53,7 @@ impl PartialEq for FontSet {
 pub static INTER: FontSet = FontSet {
     family: Cow::Borrowed("Inter"),
     faces: Vec::new(),
+    wanted: Vec::new(),
 };
 
 impl FontSet {
@@ -58,7 +62,8 @@ impl FontSet {
     }
 
     /// Whether every weight has all the characters of `text`. Inter is the
-    /// last resort, so it counts as having them.
+    /// last resort, so it counts as having them, and so does an installed
+    /// font, which the system fills up from its others.
     pub fn covers(&self, text: &str) -> bool {
         self.faces
             .iter()
@@ -66,10 +71,36 @@ impl FontSet {
     }
 }
 
+/// Every set made so far.
+static MADE: Mutex<Vec<&'static FontSet>> = Mutex::new(Vec::new());
+
+/// The set of the first of `families` that the system turns out to have.
+pub fn installed(families: Vec<String>) -> &'static FontSet {
+    // No family has a line break in its name.
+    named(families.join("\n"), families)
+}
+
+/// The set of no files that goes by `family`.
+fn named(family: String, wanted: Vec<String>) -> &'static FontSet {
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = made
+        .iter()
+        .find(|set| set.family == family && set.wanted == wanted);
+    if let Some(set) = known {
+        return set;
+    }
+    let set = Box::leak(Box::new(FontSet {
+        family: family.into(),
+        faces: Vec::new(),
+        wanted,
+    }));
+    made.push(set);
+    set
+}
+
 /// Makes a set of `files`, each a name for the error and its bytes, or hands
 /// out the one made of the same bytes before.
 pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
-    static MADE: Mutex<Vec<&'static FontSet>> = Mutex::new(Vec::new());
     let mut hasher = DefaultHasher::new();
     for (_, bytes) in &files {
         bytes.hash(&mut hasher);
@@ -99,6 +130,7 @@ pub fn set(files: Vec<(String, Vec<u8>)>) -> Result<&'static FontSet, String> {
     let set = Box::leak(Box::new(FontSet {
         family: family.into(),
         faces,
+        wanted: Vec::new(),
     }));
     made.push(set);
     Ok(set)
@@ -322,19 +354,40 @@ impl Loaded {
     }
 }
 
-/// Makes `set` ready to draw with, or answers Inter when the system refuses it.
+/// The first of `wanted` that `has` knows, or Inter.
+fn pick(wanted: &[String], has: impl Fn(&str) -> bool) -> &'static FontSet {
+    wanted
+        .iter()
+        .find(|family| has(family))
+        .map_or(&INTER, |family| named(family.clone(), Vec::new()))
+}
+
+/// Makes `set` ready to draw with, or answers Inter when the system refuses it
+/// or lacks it.
 pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
     let text = cx.text_system().clone();
+    let found = |family: &str| {
+        let id = text.resolve_font(&gpui::font(family.to_string()));
+        let found = text.get_font_for_id(id);
+        found.is_some_and(|font| font.family == family)
+    };
+    if !set.wanted.is_empty() {
+        // Windows lists a font by its name in the user's language only, but
+        // finds it by any.
+        if cfg!(windows) {
+            return pick(&set.wanted, found);
+        }
+        let names = text.all_font_names();
+        return pick(&set.wanted, |family| {
+            names.iter().any(|name| name == family)
+        });
+    }
     cx.default_global::<Loaded>().take(
         set,
         |font| text.add_fonts(vec![Cow::Borrowed(font)]),
         // Linux says nothing when it can't read a file, and gpui would draw in
         // whichever font it finds.
-        || {
-            let id = text.resolve_font(&gpui::font(set.family()));
-            let found = text.get_font_for_id(id);
-            found.is_some_and(|font| font.family == set.family())
-        },
+        || found(set.family()),
     )
 }
 
@@ -404,6 +457,21 @@ mod tests {
     enum Place {
         Record,
         Table,
+    }
+
+    #[test]
+    fn the_first_installed_family_is_drawn_with() {
+        let wanted = || vec!["Best".to_string(), "Next".to_string()];
+        let set = installed(wanted());
+        assert_eq!(set, installed(wanted()));
+        assert_ne!(set, installed(vec!["Best".into()]));
+        assert!(set.covers("Ґ漢"));
+
+        assert_eq!(pick(&set.wanted, |_| true).family(), "Best");
+        let next = pick(&set.wanted, |family| family == "Next");
+        assert_eq!(next.family(), "Next");
+        assert!(next.wanted.is_empty(), "it is what gets drawn with");
+        assert_eq!(pick(&set.wanted, |_| false), &INTER);
     }
 
     #[test]

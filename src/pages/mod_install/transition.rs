@@ -3,11 +3,7 @@
 use gpui::{App, Bounds, Pixels, Window};
 
 use super::OpenedFrom;
-use crate::motion::{GROW, PAGE, Placed, Ramp};
-
-/// How much of its way the details panel has gone when the other panels start
-/// to come in. On the way back they are gone by then.
-const REST_WAITS: f32 = 0.4;
+use crate::motion::{GROW, Grown, PAGE, Placed, Ramp};
 
 /// A page opened from a card grows out of it, shrinks back into it as it closes
 /// and may turn back anywhere on the way. Any other comes in as a page switch
@@ -21,11 +17,8 @@ pub struct Transition {
 /// Where a frame of the transition puts the page.
 pub struct Frame {
     pub page: Placed,
-    /// The card the details are on their way from or to, and how much of the way
-    /// back to it is left. `None` when they are in their place.
-    pub details: Option<(Bounds<Pixels>, f32)>,
-    /// The other panels.
-    pub rest: Placed,
+    /// The details, which grow, and the other panels.
+    pub parts: Grown,
 }
 
 impl Transition {
@@ -45,17 +38,18 @@ impl Transition {
             let share = self.shown.toward(true, PAGE, window, cx);
             return Frame {
                 page: PAGE.at(share),
-                details: None,
-                rest: PAGE.at(1.),
+                parts: Grown::THERE,
             };
         };
         let share = self.shown.toward(!self.closing, GROW, window, cx);
         let moves = self.closing || self.shown.moving();
-        let rest = (share - REST_WAITS) / (1. - REST_WAITS);
         Frame {
             page: GROW.at(1.).reachable(!self.closing),
-            details: moves.then(|| (card, (1. - share).min(1.))),
-            rest: GROW.at(rest.max(0.)),
+            parts: if moves {
+                Grown::out_of(card, share)
+            } else {
+                Grown::THERE
+            },
         }
     }
 

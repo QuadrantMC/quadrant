@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div,
+    App, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div,
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
@@ -92,12 +92,7 @@ impl ModInstallView {
 
     /// The details panel; without its background while `revealed`, when
     /// the reveal paints it.
-    pub(super) fn render_details(
-        &self,
-        window_width: Pixels,
-        revealed: bool,
-        round_icon: bool,
-    ) -> impl IntoElement {
+    pub(super) fn render_details(&self, window_width: Pixels, round_icon: bool) -> Div {
         let item = &self.item;
         let source = source_label(&item.source);
         let type_key = type_key(&item.mod_type);
@@ -111,7 +106,6 @@ impl ModInstallView {
             .debug_selector(|| "install-details".into())
             .p_5()
             .min_w_0()
-            .when(revealed, |this| this.bg(gpui::transparent_black()))
             .child(
                 h_flex()
                     .items_start()

@@ -65,7 +65,7 @@ Screenshot mode takes its pictures scene by scene, and `QUADRANT_NATIVE_SCREENSH
 
 ## Color themes
 
-Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark, Ayu Dark and Launcher, which looks like the official Minecraft launcher. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
+Settings' "Color theme" switches the whole window between Quadrant (the default), Dracula, Tokyo Night, Nord, Catppuccin Mocha, Vaporwave, Light, Gruvbox Dark, Ayu Dark, Launcher, which looks like the official Minecraft launcher, and Fluent and Fluent Light, which look like Windows 11. The choice is the `colorTheme` key, which settings sync carries; a theme another machine has and this one doesn't shows as Quadrant without changing the key.
 
 Your own themes are JSON files in the data folder's `themes` folder. "Open themes folder" makes it, puts an `example.json` with every color in it while it has no theme, and opens it. A file looks like this; `mode` (`dark` or `light`) and `extends` (a built-in's id, Quadrant unless it says) are optional, and any color it leaves out comes from the theme it extends:
 
@@ -89,6 +89,12 @@ A theme has shapes too, taken from the theme it extends when left out. `corners`
 { "name": "Typed", "fonts": { "text": ["Mine-Regular.ttf", "Mine-Bold.ttf"], "heading": ["Mine-Display.otf"], "uppercase": true } }
 ```
 
+Instead of files, `text` and `heading` can each name 1 to 8 families that may be installed. The first one the system has is drawn with, and Inter where it has none of them:
+
+```json
+{ "name": "Windows", "fonts": { "text": { "installed": ["Segoe UI Variable Text", "Segoe UI"] } } }
+```
+
 The files are TrueType or OpenType fonts (`.ttf`, `.otf`) of at most 10 MB, not collections (`.ttc`), web fonts (`.woff2`) or variable fonts. Quadrant draws every letter once before it uses them, and refuses a font with one that is too large (32 times the font size) or too complex. A file that was changed shows when Settings loads again. A heading with a letter its font lacks is drawn in the text font as a whole, and a letter the text font lacks comes from one the system has. `src/fonts.rs` does this.
 
 `animations` says how a theme moves. The times are in milliseconds, 0 to 1000, and 0 turns that kind of animation off. What is left out comes from the theme it extends; these are Quadrant's:
@@ -105,7 +111,7 @@ A theme can also let the desktop show through the window. `backgroundOpacity` is
 { "name": "Glass", "extends": "nord", "backgroundOpacity": 0.7, "backgroundBlur": "mica" }
 ```
 
-Only the window's own background turns see-through; panels, cards and text keep their colors, which take an alpha of their own as `#rrggbbaa`. Mica needs Windows 11 22H2, and an older Windows shows Acrylic instead. macOS and Linux have neither, so any of the three is the system's own blur there, on Linux where the compositor has one. `src/platform/backdrop.rs` does this.
+Only the window's own background turns see-through; panels, cards and text keep their colors, which take an alpha of their own as `#rrggbbaa`. Mica needs Windows 11 22H2, and an older Windows shows Acrylic instead. macOS and Linux have neither, so any of the three is the system's own blur there, on Linux where the compositor has one. With `"backgroundFallback": "solid"` the background is opaque instead wherever there is no Mica, as in the Fluent themes. `src/platform/backdrop.rs` does this.
 
 ## Tray
 

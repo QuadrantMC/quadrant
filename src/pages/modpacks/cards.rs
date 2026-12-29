@@ -2,19 +2,19 @@
 //! other in a short row. Pressing a row opens its Details, and what is rarely
 //! done with a pack is in its ⋯ menu.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::accesskit::Role;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    rems,
+    Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
     account::quadrant_sync::Modpack,
-    models::{CloudLink, InstalledModpack, LocalModpack},
+    models::{CloudLink, InstalledModpack, LocalModpack, NO_VERSION},
 };
 
 use super::{
@@ -48,10 +48,16 @@ pub enum OpenMods {
     Cloud(Rc<InstalledModpack>, CloudLink),
 }
 
+/// Where cards were drawn, by their ids.
+type Places = HashMap<SharedString, Bounds<Pixels>>;
+
 pub struct Cards {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
+    /// Where the last frame that drew the list drew each card, by its id.
+    /// `None` until the list is drawn again after other views covered it.
+    drawn: Rc<RefCell<Option<Places>>>,
 }
 
 impl Cards {
@@ -60,7 +66,42 @@ impl Cards {
             prism: cx.new(PrismMenus::new),
             cloud,
             installer,
+            drawn: Rc::default(),
         }
+    }
+
+    /// Forgets where the cards were, before they are drawn again.
+    pub fn next_frame(&self) {
+        *self.drawn.borrow_mut() = Some(Places::new());
+    }
+
+    /// Forgets that the cards were drawn, as other views covered them since.
+    pub fn uncover(&self) {
+        *self.drawn.borrow_mut() = None;
+    }
+
+    pub fn were_drawn(&self) -> bool {
+        self.drawn.borrow().is_some()
+    }
+
+    /// Where the card of `pack` was drawn, if it was on screen.
+    pub fn drawn_at(&self, pack: &Pack) -> Option<Bounds<Pixels>> {
+        let id = match pack {
+            Modpack::Local(local) | Modpack::Both(local, _) => id("pack", &local.name),
+            Modpack::Cloud(cloud) => id("cloud", &cloud.record.modpack_id),
+        };
+        self.drawn.borrow().as_ref()?.get(&id).copied()
+    }
+
+    /// Notes where the card with `id` is drawn, in which it is put.
+    fn note_place(&self, id: SharedString) -> impl IntoElement + use<> {
+        let drawn = self.drawn.clone();
+        let note = move |bounds, _: &mut _, _: &mut _| {
+            if let Some(drawn) = &mut *drawn.borrow_mut() {
+                drawn.insert(id, bounds);
+            }
+        };
+        canvas(note, |_, _, _, _| {}).absolute().inset_0()
     }
 
     /// The row of `pack`, whose parts `place` tells from the other rows'.
@@ -122,12 +163,14 @@ impl Cards {
             .gap_1()
             .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
             .map(theme::card)
+            .child(self.note_place(id("pack", &modpack.name)))
             .child(pack_ui::about(
                 &modpack.name,
                 local_facts(modpack),
                 badges,
                 [runs],
             ))
+            .children(self.download(modpack, cx))
             .children(notices(modpack, cloud))
             .children(play_activity(&modpack.name, cx).map(|line| div().pt_3().child(line)))
             .child(
@@ -162,6 +205,11 @@ impl Cards {
         cloud: Option<&CloudPack>,
         cx: &mut Context<ModpackList>,
     ) -> AnyElement {
+        if is_arriving(modpack)
+            && let Some(download) = self.download(modpack, cx)
+        {
+            return self.arriving(place, modpack, cloud, download, cx);
+        }
         let buttons = buttons()
             .children(self.newer_copy(place, modpack, cloud, cx))
             .children(self.first_sync(place, modpack, cloud, cx))
@@ -173,14 +221,80 @@ impl Cards {
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
         let open = modpack.clone();
         row(place, id("pack", &modpack.name), about, buttons)
+            .child(self.note_place(id("pack", &modpack.name)))
             .map(|row| {
                 opens(row, &modpack.name, cx, move || {
                     OpenMods::Local(open.clone())
                 })
             })
+            .children(self.download(modpack, cx))
             .children(play_activity(&modpack.name, cx))
             .children(notices(modpack, cloud))
             .into_any_element()
+    }
+
+    /// The row of a pack whose first download has only made its folder so far:
+    /// what is known of it from where it comes, and nothing to do with it.
+    fn arriving(
+        &self,
+        place: usize,
+        modpack: &LocalModpack,
+        cloud: Option<&CloudPack>,
+        download: AnyElement,
+        cx: &mut Context<ModpackList>,
+    ) -> AnyElement {
+        let ops = InFlight::<Op>::global(cx);
+        let install = ops.read(cx).iter().find_map(|op| match op {
+            Op::Install {
+                modpack: coming,
+                link,
+            } if coming.name == modpack.name => Some((coming, link)),
+            _ => None,
+        });
+        let shared = install.map(|(coming, _)| {
+            let mods = Some(coming.mods.len());
+            facts(coming.mod_loader, &coming.version, mods)
+        });
+        // One from a share code may only have the name of a synced one.
+        let cloud = cloud.filter(|cloud| {
+            install.is_none_or(|(_, link)| {
+                let from = link.as_ref().map(|link| &link.modpack_id);
+                from == Some(&cloud.record.modpack_id)
+            })
+        });
+        let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
+        let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
+        let about = about(&modpack.name, badge, facts);
+        let row = row(place, id("pack", &modpack.name), about, buttons())
+            .child(self.note_place(id("pack", &modpack.name)));
+        let open = cloud.and_then(|cloud| {
+            let manifest = cloud.manifest.as_ref().ok()?.clone();
+            Some((manifest, cloud.record.link()))
+        });
+        match open {
+            Some((manifest, link)) => opens(row, &modpack.name, cx, move || {
+                OpenMods::Cloud(manifest.clone(), link.clone())
+            })
+            .child(download)
+            .into_any_element(),
+            None => row.child(download).into_any_element(),
+        }
+    }
+
+    /// How far `modpack`'s files are downloaded, while they are.
+    fn download(&self, modpack: &LocalModpack, cx: &App) -> Option<AnyElement> {
+        let progress = self.installer.read(cx).progress(&modpack.name, cx)?;
+        let bar = widgets::progress_bar(
+            id("downloading", &modpack.name),
+            (progress * 100.).floor() as i32,
+        );
+        Some(
+            div()
+                .debug_selector(|| "downloading".into())
+                .pt_1()
+                .child(bar)
+                .into_any_element(),
+        )
     }
 
     /// Apply, which puts the modpack into the Minecraft folder, joined with
@@ -366,8 +480,7 @@ impl Cards {
             theme::palette().cloud_badge_text,
         );
         let manifest = pack.manifest.as_ref().ok();
-        let mods = manifest.map(|modpack| modpack.mods.len());
-        let facts = facts(record.mod_loader, &record.minecraft_version, mods);
+        let facts = cloud_facts(pack);
         let download = manifest.map(|modpack| {
             Installer::button(
                 &self.installer,
@@ -386,6 +499,7 @@ impl Cards {
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
         let row = row(place, id("cloud", &record.modpack_id), about, buttons)
+            .child(self.note_place(id("cloud", &record.modpack_id)))
             .children(unreadable_cloud(pack));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {
@@ -489,6 +603,19 @@ fn as_it_is_now(modpack: &Arc<LocalModpack>, cx: &mut App) -> Arc<LocalModpack> 
         .named(&modpack.name)
         .unwrap_or(modpack)
         .clone()
+}
+
+/// Whether `modpack` is a folder without a manifest, as a download makes it
+/// before anything else.
+fn is_arriving(modpack: &LocalModpack) -> bool {
+    modpack.version == NO_VERSION && modpack.mods.is_empty() && modpack.manifest_error.is_none()
+}
+
+/// The facts of the copy in Quadrant Sync.
+fn cloud_facts(pack: &CloudPack) -> String {
+    let record = &pack.record;
+    let mods = pack.manifest.as_ref().ok().map(|pack| pack.mods.len());
+    facts(record.mod_loader, &record.minecraft_version, mods)
 }
 
 /// Whether the copy in Quadrant Sync was synced after `modpack` was, as the

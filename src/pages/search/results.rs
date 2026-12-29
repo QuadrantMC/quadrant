@@ -990,7 +990,7 @@ pub mod tests {
         back(cx);
         assert_eq!(left(cx), growing, "it turns without a jump");
         assert!(open_page(cx).is_none(), "the results are back at once");
-        assert!(frame(cx, 40 * MS));
+        assert!(frame(cx, 120 * MS));
         let shrinking = left(cx);
         assert!(shrinking > growing && shrinking < card.left().into());
 

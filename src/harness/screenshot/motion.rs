@@ -157,13 +157,13 @@ pub async fn panels(stage: &Stage, camera: &Camera) -> Result<()> {
 
 /// In the default theme and in one that doesn't bounce, slowed down: a page
 /// coming from below and another from above as the rail's fill glides to it; a
-/// modpack's Details coming over the list, turned back midway and closing; the
+/// modpack's Details growing out of its card, turned back midway and closing; the
 /// sync panel and a section of Installed content unfolding; and the modpack
 /// that was just applied.
 pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let open = |route| move |stage: &Stage| stage.show(route);
-    let details = |stage: &Stage| stage.open_details(ALPHA_PACK);
+    let details = |stage: &Stage| stage.open_details(BETA_PACK);
     let back = |stage: &Stage| stage.modpacks(|page, _, cx| page.back(cx)).map(drop);
     for theme in ["quadrant", "launcher"] {
         slowed_down(stage, theme, &base)?;
@@ -184,7 +184,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.show(Route::Modpacks)?;
         camera.take(stage, &name("list-rest.png")).await?;
         camera
-            .timeline(stage, &name("details"), details, &[500, 1000])
+            .timeline(stage, &name("details"), details, &[500, 1000, 2000])
             .await?;
         camera
             .timeline(stage, &name("details-turned"), back, &[500])
@@ -199,7 +199,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
         stage.sign_in()?;
         let synced = samples::synced();
         stage.modpacks(|page, _, cx| page.preview_synced(synced, cx))?;
-        details(stage)?;
+        stage.open_details(ALPHA_PACK)?;
         camera.take(stage, &name("sync-rest.png")).await?;
         let sync = |stage: &Stage| stage.modpacks(|page, _, cx| page.toggle_sync_panel(cx));
         camera

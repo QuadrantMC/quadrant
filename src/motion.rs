@@ -87,17 +87,17 @@
 //! over however far the theme lets it bounce; opacity never bounces.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
-    LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Rgba, SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg,
-    TimedTransformation, Transformation, Window, fill, point, px, size,
+    AbsoluteLength, AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Div,
+    Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, SpringAnimation, SpringConfig, SpringPlayback,
+    SpringState, Styled, Svg, TimedTransformation, Transformation, Window, fill, point, px, size,
 };
 
 use crate::theme::{self, Motion};
@@ -196,11 +196,11 @@ pub const CARD: Play = Play {
     bounce: 1.,
 };
 
-/// The install page out of its card and back. Its panel goes hundreds of
-/// pixels, so it hardly bounces.
+/// A mod's or a modpack's page out of its card, and back in the same time. Its
+/// panel goes hundreds of pixels, so it hardly bounces.
 pub const GROW: Play = Play {
     come: Beat::enter(1.6),
-    go: Beat::leave(1.1),
+    go: Beat::enter(1.6),
     travel: 2. / 3.,
     bounce: 0.24,
 };
@@ -358,6 +358,7 @@ impl Placed {
         Moved {
             child: element.into_any_element(),
             offset: self.offset,
+            below: None,
             reachable: self.reachable,
         }
     }
@@ -367,6 +368,8 @@ impl Placed {
 pub struct Moved {
     child: AnyElement,
     offset: Pixels,
+    /// How much lower still something is drawn that is laid out before it.
+    below: Option<Rc<Cell<Pixels>>>,
     reachable: bool,
 }
 
@@ -375,6 +378,7 @@ pub fn lowered(child: AnyElement, offset: Pixels) -> Moved {
     Moved {
         child,
         offset,
+        below: None,
         reachable: true,
     }
 }
@@ -413,7 +417,8 @@ impl Element for Moved {
         // The pointer finds nothing of what is laid out in an empty mask. It is
         // painted under the mask around it all the same.
         let mask = (!self.reachable).then(ContentMask::default);
-        window.with_element_offset(point(px(0.), self.offset), |window| {
+        let below = self.below.as_ref().map_or(px(0.), |below| below.get());
+        window.with_element_offset(point(px(0.), self.offset + below), |window| {
             window.with_content_mask(mask, |window| self.child.prepaint(window, cx));
         });
     }
@@ -621,7 +626,7 @@ struct Lively<F> {
 }
 
 /// What a [`Lively`] remembers between frames, and its listeners change.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Touch {
     over: bool,
     /// The pointer left the window, which goes on giving its last place.
@@ -636,7 +641,7 @@ where
     E: IntoElement + 'static,
     F: FnOnce(Heat, &mut Window, &mut App) -> E + 'static,
 {
-    type RequestLayoutState = (AnyElement, Rc<Cell<Touch>>);
+    type RequestLayoutState = (AnyElement, Rc<RefCell<Touch>>);
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -655,15 +660,16 @@ where
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = window.with_element_state(id.unwrap(), |state, _| {
-            let state: Rc<Cell<Touch>> = state.unwrap_or_default();
+            let state: Rc<RefCell<Touch>> = state.unwrap_or_default();
             (state.clone(), state)
         });
-        let mut touch = state.get();
-        let heat = Heat {
-            hover: (touch.hover).toward(touch.over && self.awake, HOVER, window, cx),
-            press: (touch.press).toward(touch.pressed && self.awake, PRESS, window, cx),
+        let heat = {
+            let touch = &mut *state.borrow_mut();
+            Heat {
+                hover: (touch.hover).toward(touch.over && self.awake, HOVER, window, cx),
+                press: (touch.press).toward(touch.pressed && self.awake, PRESS, window, cx),
+            }
         };
-        state.set(touch);
         let build = self.build.take().unwrap();
         let mut child = build(heat, window, cx).into_any_element();
         (child.request_layout(window, cx), (child, state))
@@ -701,24 +707,24 @@ where
         };
         // A scroll or a new layout moves things under a pointer that rests.
         let awake = self.awake;
-        let mut touch = state.get();
-        let now_over = over(window) && !touch.outside;
-        if touch.over != now_over {
-            touch.over = now_over;
-            state.set(touch);
-            if awake {
-                window.request_animation_frame();
+        {
+            let mut touch = state.borrow_mut();
+            let now_over = over(window) && !touch.outside;
+            if touch.over != now_over {
+                touch.over = now_over;
+                if awake {
+                    window.request_animation_frame();
+                }
             }
         }
         let view = window.current_view();
         let change = {
             let state = state.clone();
             move |change: &dyn Fn(&mut Touch), cx: &mut App| {
-                let before = state.get();
-                let mut touch = before;
+                let mut touch = state.borrow_mut();
+                let before = (touch.over, touch.pressed);
                 change(&mut touch);
-                state.set(touch);
-                if awake && (touch.over, touch.pressed) != (before.over, before.pressed) {
+                if awake && (touch.over, touch.pressed) != before {
                     cx.notify(view);
                 }
             }
@@ -769,13 +775,42 @@ where
     }
 }
 
+/// When something started to move: as the first frame that draws it is done.
+/// That one may take much longer than the next, as it lays all of it out anew,
+/// and the way it would have gone meanwhile would be a jump.
+#[derive(Clone, Debug)]
+struct Start(Rc<Cell<Instant>>);
+
+impl Start {
+    fn now(cx: &App) -> Self {
+        Self(Rc::new(Cell::new(cx.background_executor().now())))
+    }
+
+    /// For what this frame draws first.
+    fn drawing(cx: &App) -> Self {
+        let clock = cx.background_executor().clone();
+        let start = Rc::new(Cell::new(clock.now()));
+        let done = start.clone();
+        // Runs once this frame is drawn, and before the next.
+        cx.foreground_executor()
+            .spawn(async move { done.set(clock.now()) })
+            .detach();
+        Self(start)
+    }
+
+    fn elapsed(&self, cx: &App) -> Duration {
+        cx.background_executor().now() - self.0.get()
+    }
+}
+
 /// How far a view's own thing is between gone and there. Turned back midway it
 /// goes on from where it is, as fast as it was.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Ramp {
     on: bool,
-    /// Where it last turned, and when. `None` at rest.
-    turned: Option<(SpringState, Instant)>,
+    /// Where it last turned and when, and whether a frame drew that since.
+    /// `None` at rest.
+    turned: Option<(SpringState, Start, bool)>,
 }
 
 impl Ramp {
@@ -789,6 +824,14 @@ impl Ramp {
     /// Asks for another frame of the current view until it rests.
     pub fn toward(&mut self, on: bool, play: Play, window: &Window, cx: &App) -> f32 {
         self.turn(on, play, cx);
+        let lasts = self.lasts(play, cx);
+        if let Some((_, start, drawn @ false)) = &mut self.turned {
+            *drawn = true;
+            // A window in the tray draws it much later, when it is long over.
+            if start.elapsed(cx) < lasts {
+                *start = Start::drawing(cx);
+            }
+        }
         let share = self.step(play, cx).position;
         if self.moving() {
             window.request_animation_frame();
@@ -815,20 +858,21 @@ impl Ramp {
         if self.on != on {
             let from = self.step(play, cx);
             self.on = on;
-            self.turned = Some((from, cx.background_executor().now()));
+            self.turned = Some((from, Start::now(cx), false));
         }
+    }
+
+    /// How long it takes the way it goes now.
+    fn lasts(&self, play: Play, cx: &App) -> Duration {
+        lasts(if self.on { play.come } else { play.go }, cx)
     }
 
     fn step(&mut self, play: Play, cx: &App) -> SpringState {
         let target = f32::from(self.on);
-        let (beat, bounce) = if self.on {
-            (play.come, play.bounce())
-        } else {
-            (play.go, 0.)
-        };
-        let lasts = lasts(beat, cx);
-        if let Some((from, since)) = self.turned {
-            let elapsed = cx.background_executor().now() - since;
+        let bounce = if self.on { play.bounce() } else { 0. };
+        let lasts = self.lasts(play, cx);
+        if let Some((from, start, _)) = &self.turned {
+            let (from, elapsed) = (*from, start.elapsed(cx));
             if elapsed < lasts {
                 let seconds = elapsed.as_secs_f32();
                 let mut at = spring(lasts, bounce).step(from, target, seconds);
@@ -853,14 +897,14 @@ impl Ramp {
 
 /// The clock of something that comes in. It starts at the first frame that draws
 /// it, however long after the change that is.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 enum Clock {
     /// Nothing moves.
     #[default]
     Rest,
     /// Starts at the next frame.
     Pending,
-    Since(Instant),
+    Since(Start),
 }
 
 impl Clock {
@@ -868,18 +912,17 @@ impl Clock {
     /// rest and once it is over. Asks for another frame of the current view
     /// until then.
     fn elapsed(&mut self, lasts: Duration, window: &Window, cx: &App) -> Option<Duration> {
-        let now = cx.background_executor().now();
-        let since = match *self {
-            Self::Rest => return None,
-            Self::Pending => now,
-            Self::Since(since) => since,
+        if let Self::Pending = self {
+            *self = Self::Since(Start::drawing(cx));
+        }
+        let Self::Since(start) = self else {
+            return None;
         };
-        let elapsed = now - since;
+        let elapsed = start.elapsed(cx);
         if elapsed >= lasts || cx.reduce_motion() {
             *self = Self::Rest;
             return None;
         }
-        *self = Self::Since(since);
         window.request_animation_frame();
         Some(elapsed)
     }
@@ -1029,39 +1072,96 @@ fn turning(arc: Svg, period: Duration) -> Svg {
 /// What comes in fades on this.
 const FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 
-/// Grows an install page out of its card: lays `child` out in place, then paints
+/// Grows a page's panel out of its card: lays `child` out in place, then paints
 /// it moved `remaining` of the way to `origin` and clipped to a window of
 /// its top-left corner that is `remaining` of the way to `origin`'s size,
 /// so the content inside never stretches. The child draws no background of
 /// its own; this paints `background` with `radius` corners behind the
 /// window.
-pub struct Reveal {
+struct Reveal {
     child: AnyElement,
     origin: Bounds<Pixels>,
     remaining: f32,
     background: Rgba,
     radius: Pixels,
+    sunk: Rc<Cell<Pixels>>,
 }
 
-pub fn reveal(
-    child: impl IntoElement,
-    origin: Bounds<Pixels>,
-    remaining: f32,
-    background: Rgba,
-    radius: Pixels,
-) -> Reveal {
-    Reveal {
-        child: child.into_any_element(),
-        origin,
-        remaining,
-        background,
-        radius,
+/// How much of its way the panel of a [`Grown`] page has gone when the rest of
+/// the page starts to come in. On the way back that is gone by then.
+const REST_WAITS: f32 = 0.4;
+
+/// How much of its way that panel has gone when it hides the card. Until then
+/// the card shows through, so that one turns into the other.
+const HIDES_CARD: f32 = 0.35;
+
+/// Where the parts of a page are that grows out of a card and shrinks back into
+/// it: its first panel starts as large as the card, the rest fades in later.
+#[derive(Clone)]
+pub struct Grown {
+    /// The card, and how much of the way back to it is left. `None` in place.
+    from: Option<(Bounds<Pixels>, f32)>,
+    /// How far the bottom of the panel is below its place this frame.
+    sunk: Option<Rc<Cell<Pixels>>>,
+    rest: Placed,
+}
+
+impl Grown {
+    pub const THERE: Self = Self {
+        from: None,
+        sunk: None,
+        rest: Placed::THERE,
+    };
+
+    /// `share` of the way out of `card`, as a [`Ramp`] says that plays [`GROW`].
+    pub fn out_of(card: Bounds<Pixels>, share: f32) -> Self {
+        let rest = (share - REST_WAITS) / (1. - REST_WAITS);
+        Self {
+            from: Some((card, (1. - share).min(1.))),
+            sunk: Some(Rc::default()),
+            rest: GROW.at(rest.max(0.)),
+        }
+    }
+
+    /// The page's first panel, on [`theme::Palette::surface`] with `radius`
+    /// corners.
+    pub fn panel(&self, panel: Div, radius: impl Into<AbsoluteLength>) -> AnyElement {
+        let Some((card, remaining)) = self.from else {
+            return panel.into_any_element();
+        };
+        let opacity = ((1. - remaining) / HIDES_CARD).clamp(0., 1.);
+        let panel = panel.bg(gpui::transparent_black()).opacity(opacity);
+        let mut background = theme::palette().surface;
+        background.a *= opacity;
+        let radius = radius.into().to_pixels(theme::rem());
+        Reveal {
+            child: panel.into_any_element(),
+            origin: card,
+            remaining,
+            background,
+            radius,
+            sunk: self.sunk.clone().unwrap_or_default(),
+        }
+        .into_any_element()
+    }
+
+    /// Any other part of the page.
+    pub fn rest(&self, part: Div) -> Moved {
+        self.rest.apply(part)
+    }
+
+    /// A part under the panel, which it rises with. Lay it out after that.
+    pub fn below(&self, part: Div) -> Moved {
+        Moved {
+            below: self.sunk.clone(),
+            ..self.rest(part)
+        }
     }
 }
 
 /// The window `rest` shows when `remaining` of the way to `origin`.
 fn reveal_window(rest: Bounds<Pixels>, origin: Bounds<Pixels>, remaining: f32) -> Bounds<Pixels> {
-    let shrink = |rest: Pixels, origin: Pixels| rest - (rest - origin).max(px(0.)) * remaining;
+    let shrink = |rest: Pixels, origin: Pixels| rest - (rest - origin) * remaining;
     Bounds {
         origin: point(
             rest.origin.x + (origin.origin.x - rest.origin.x) * remaining,
@@ -1108,6 +1208,8 @@ impl Element for Reveal {
     ) -> Bounds<Pixels> {
         let shown = reveal_window(bounds, self.origin, self.remaining);
         let offset = shown.origin - bounds.origin;
+        self.sunk
+            .set((shown.bottom() - bounds.bottom()).max(px(0.)));
         window.with_element_offset(offset, |window| {
             window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
                 self.child.prepaint(window, cx)
@@ -1167,7 +1269,6 @@ impl CubicBezier {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
 
     use gpui::{
         Modifiers, ParentElement as _, StatefulInteractiveElement as _, TestAppContext,
@@ -1379,7 +1480,9 @@ mod tests {
             div().into_any_element()
         });
         let last = |cx: &VisualTestContext| {
-            view.read_with(cx, |view, _| (view.state.3.last().copied(), view.state.0))
+            view.read_with(cx, |view, _| {
+                (view.state.3.last().copied(), view.state.0.clone())
+            })
         };
         assert!(!frame(cx, MS));
         for play in [FOLD, PANEL] {
@@ -1803,6 +1906,11 @@ mod tests {
     }
 
     #[test]
+    fn a_page_goes_back_into_its_card_in_the_time_it_came() {
+        assert_eq!(GROW.come.time(), GROW.go.time());
+    }
+
+    #[test]
     fn a_reveal_starts_at_the_card_and_ends_at_the_panel() {
         let card = Bounds::new(point(px(400.), px(300.)), size(px(380.), px(167.)));
         let panel = Bounds::new(point(px(120.), px(110.)), size(px(900.), px(420.)));
@@ -1811,5 +1919,8 @@ mod tests {
         let midway = reveal_window(panel, card, 0.5);
         assert_eq!(midway.origin, point(px(260.), px(205.)));
         assert_eq!(midway.size, size(px(640.), px(293.5)));
+        // A card may be higher than the panel that grows out of it.
+        let low = Bounds::new(panel.origin, size(px(900.), px(120.)));
+        assert_eq!(reveal_window(low, card, 1.), card);
     }
 }

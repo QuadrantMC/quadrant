@@ -9,7 +9,8 @@
 //! ([`crate::fonts`]) and each of the `animations` ([`theme::Motion`]) come
 //! from there too.
 //! `backgroundOpacity` (0 to 1) and `backgroundBlur` say how the desktop shows
-//! through the window, which is opaque without them.
+//! through the window, which is opaque without them, and `backgroundFallback`
+//! whether it stays opaque where there is no Mica.
 
 use std::{
     path::{Path, PathBuf},
@@ -70,7 +71,7 @@ pub struct BrokenTheme {
     pub error: SharedString,
 }
 
-const BUILT_IN_FILES: [(&str, &str); 10] = [
+const BUILT_IN_FILES: [(&str, &str); 12] = [
     ("quadrant", include_str!("../assets/themes/quadrant.json")),
     ("dracula", include_str!("../assets/themes/dracula.json")),
     (
@@ -90,6 +91,11 @@ const BUILT_IN_FILES: [(&str, &str); 10] = [
     ),
     ("ayu-dark", include_str!("../assets/themes/ayu-dark.json")),
     ("launcher", include_str!("../assets/themes/launcher.json")),
+    ("fluent", include_str!("../assets/themes/fluent.json")),
+    (
+        "fluent-light",
+        include_str!("../assets/themes/fluent-light.json"),
+    ),
 ];
 
 /// The built-ins in the picker's order, Quadrant first. Each lists every
@@ -173,6 +179,16 @@ pub fn parse(
                 )
             })?,
     };
+    let solid_without_mica = match file.remove("backgroundFallback") {
+        None => false,
+        Some(value) if value == "blur" => false,
+        Some(value) if value == "solid" => true,
+        Some(value) => {
+            return Err(format!(
+                "\"backgroundFallback\" must be \"blur\" or \"solid\", got {value}"
+            ));
+        }
+    };
     let gradient = file
         .remove("backgroundGradient")
         .map(|value| parse_gradient(&value))
@@ -221,6 +237,7 @@ pub fn parse(
             background: Background {
                 opacity,
                 blur,
+                solid_without_mica,
                 gradient: gradient.or(inherited),
             },
             corners,
@@ -240,7 +257,7 @@ const MAX_BEVEL: f32 = 4.;
 /// pixels.
 const MAX_TIME: f32 = 1000.;
 const MAX_TRAVEL: f32 = 64.;
-/// The most files `fonts` lists for one of its keys.
+/// The most files or families `fonts` lists for one of its keys.
 const MAX_FONTS: usize = 8;
 
 fn set(palette: &mut Palette, field: &str, color: Rgba) {
@@ -299,13 +316,24 @@ fn parse_fonts(
         let Some(value) = keys.remove(key) else {
             return Ok(None);
         };
-        let names = value
+        let installed = value
+            .as_object()
+            .filter(|keys| keys.len() == 1)
+            .and_then(|keys| keys.get("installed"));
+        let names = installed
+            .unwrap_or(&value)
             .as_array()
             .filter(|names| (1..=MAX_FONTS).contains(&names.len()))
             .and_then(|names| names.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
             .ok_or_else(|| {
-                format!("\"{key}\" must list 1 to {MAX_FONTS} font files, got {value}")
+                format!(
+                    "\"{key}\" must list 1 to {MAX_FONTS} font files, or be {{ \"installed\": [families] }}, got {value}"
+                )
             })?;
+        if installed.is_some() {
+            let families = names.into_iter().map(str::to_owned).collect();
+            return Ok(Some(fonts::installed(families)));
+        }
         names
             .into_iter()
             .map(|name| Ok((name.to_owned(), read(name)?)))
@@ -417,6 +445,7 @@ pub fn example_json(name: &str) -> String {
         "mode": "dark",
         "backgroundOpacity": background.opacity,
         "backgroundBlur": background.blur.as_str(),
+        "backgroundFallback": "blur",
         "corners": corners,
         "dividerWidth": divider_width,
         "bevel": bevel,
@@ -555,7 +584,9 @@ mod tests {
                 "light",
                 "gruvbox-dark",
                 "ayu-dark",
-                "launcher"
+                "launcher",
+                "fluent",
+                "fluent-light"
             ]
         );
         assert_eq!(built_in()[6].mode, ThemeMode::Light);
@@ -630,10 +661,26 @@ mod tests {
             let expected = Background {
                 opacity: 0.75,
                 blur,
-                gradient: None,
+                ..Background::OPAQUE
             };
             assert_eq!(background(&keys), Ok(expected));
         }
+        for (fallback, solid) in [("blur", false), ("solid", true)] {
+            let keys = format!(
+                r##", "backgroundOpacity": 0, "backgroundBlur": "mica", "backgroundFallback": "{fallback}""##
+            );
+            let background = background(&keys).unwrap();
+            assert_eq!(background.on_a_system(true), background);
+            let elsewhere = background.on_a_system(false);
+            let expected = if solid {
+                (1., Blur::None)
+            } else {
+                (0., Blur::Mica)
+            };
+            assert_eq!((elsewhere.opacity, elsewhere.blur), expected);
+        }
+        let error = background(r##", "backgroundFallback": "none""##).unwrap_err();
+        assert!(error.contains("solid"), "{error}");
         for opacity in ["0", "1", "1.0"] {
             assert!(background(&format!(r##", "backgroundOpacity": {opacity}"##)).is_ok());
         }
@@ -846,6 +893,13 @@ mod tests {
         let retyped = of(&format!("{{ {text} }}"), full).unwrap();
         assert_eq!(retyped.fonts.heading, full.fonts.text);
 
+        let system = of(r##"{ "text": { "installed": ["A", "B"] } }"##, full).unwrap();
+        assert_eq!(
+            system.fonts.text,
+            fonts::installed(vec!["A".into(), "B".into()])
+        );
+        assert_eq!(system.fonts.heading, system.fonts.text);
+
         for (bad, error) in [
             ("[]", "\"fonts\" must be an object"),
             (
@@ -854,19 +908,23 @@ mod tests {
             ),
             (
                 r##"{ "text": "Arial" }"##,
-                "\"text\" must list 1 to 8 font files, got \"Arial\"",
+                "\"text\" must list 1 to 8 font files, or be { \"installed\": [families] }, got \"Arial\"",
             ),
             (
                 r##"{ "text": [] }"##,
-                "\"text\" must list 1 to 8 font files, got []",
+                "\"text\" must list 1 to 8 font files, or be { \"installed\": [families] }, got []",
             ),
             (
                 r##"{ "heading": [7] }"##,
-                "\"heading\" must list 1 to 8 font files, got [7]",
+                "\"heading\" must list 1 to 8 font files, or be { \"installed\": [families] }, got [7]",
             ),
             (
                 r##"{ "heading": ["1","2","3","4","5","6","7","8","9"] }"##,
-                "\"heading\" must list 1 to 8 font files, got [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]",
+                "\"heading\" must list 1 to 8 font files, or be { \"installed\": [families] }, got [\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]",
+            ),
+            (
+                r##"{ "text": { "installed": [] } }"##,
+                "\"text\" must list 1 to 8 font files, or be { \"installed\": [families] }, got {\"installed\":[]}",
             ),
             (
                 r##"{ "text": ["../a.ttf"] }"##,
@@ -923,8 +981,12 @@ mod tests {
     fn built_ins_are_readable() {
         let mut faint = Vec::new();
         for theme in &built_in()[1..] {
-            let p = theme.look.palette;
+            let mut p = theme.look.palette;
             let on = |back: Rgba, front: Rgba| back.blend(front);
+            // A see-through card lets the page through.
+            for card in [&mut p.card, &mut p.card_hover] {
+                *card = on(p.page, *card);
+            }
             let mut check = |what: &str, front: Rgba, back: Rgba, least: f32| {
                 let ratio = contrast(front, back);
                 if ratio < least {
