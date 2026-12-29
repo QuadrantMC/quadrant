@@ -96,6 +96,10 @@ pub fn one(info: &InstanceInfo, folder: &Path) -> String {
         ["state".to_string(), state(&info.state)],
         ["played".to_string(), duration(instance.seconds_played)],
     ];
+    if !instance.bound_modpacks().is_empty() {
+        let bound = instance.bound_modpacks().join(", ");
+        rows.push(["always plays".to_string(), bound]);
+    }
     if let Some(at) = instance.last_played {
         rows.push(["last played".to_string(), date(at)]);
     }

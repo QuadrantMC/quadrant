@@ -575,6 +575,37 @@ async fn a_modpack_finds_its_instance_and_keeps_it() {
 }
 
 #[tokio::test]
+async fn a_bound_modpack_is_played_with_its_instance() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let applied = launcher.for_modpack(PACK).unwrap();
+    let bound = launcher.new_for_modpack(PACK).unwrap();
+    assert_ne!(applied.id(), bound.id());
+    launcher.detach_modpack(bound.id()).await.unwrap();
+    launcher.bind_modpack(PACK, Some(bound.id())).unwrap();
+
+    // Though the other one has it.
+    assert_eq!(launcher.for_modpack(PACK).unwrap().id(), bound.id());
+    let get = || launcher.get(bound.id()).unwrap();
+    assert_eq!(get().modpack, None);
+    launcher
+        .place_modpack(bound.id(), PACK, false)
+        .await
+        .unwrap();
+    assert_eq!(get().modpack.as_deref(), Some(PACK));
+
+    host.update_modpack(PACK.to_string(), Some("renamed".to_string()), None, None)
+        .await
+        .unwrap();
+    assert_eq!(launcher.for_modpack("renamed").unwrap().id(), bound.id());
+    assert!(launcher.bind_modpack("gone", Some(bound.id())).is_err());
+    host.delete_modpack("renamed".to_string()).await.unwrap();
+    assert!(get().instance.bound_modpacks().is_empty());
+}
+
+#[tokio::test]
 async fn a_modpack_gives_its_game_only_when_asked() {
     let folders = Folders::new();
     folders.write_pack(&[] as &[InstalledMod]);

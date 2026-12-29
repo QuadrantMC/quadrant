@@ -18,6 +18,7 @@ use crate::{
     pages::mod_grid::WidthProbe,
 };
 
+mod choose;
 mod create;
 pub mod defaults;
 mod details;
@@ -33,6 +34,7 @@ mod preview;
 mod tests;
 mod ui;
 
+pub use choose::{Purpose as ChooseFor, open as choose_instance};
 #[cfg(feature = "screenshot")]
 pub use details::Tab;
 use details::{Back, Details};

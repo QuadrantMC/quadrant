@@ -15,7 +15,6 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_count, t_with},
     instances::{
-        Target,
         mismatch::facts,
         play::{self, activity},
     },
@@ -136,7 +135,7 @@ fn card(info: &InstanceInfo, cx: &mut Context<InstancesPage>) -> AnyElement {
         .modpack
         .as_ref()
         .map(|pack| t_with("instanceModpack", &[("name", pack)]));
-    let button = play::button(&id, Target::Instance(id.clone()), cx).w_full();
+    let button = play::button(&id, id.clone(), cx).w_full();
     let p = theme::palette();
     let card = v_flex()
         .id(SharedString::from(selector.clone()))

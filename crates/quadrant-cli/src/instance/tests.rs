@@ -134,6 +134,36 @@ async fn a_mistake_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_modpack_is_played_with_the_instance_it_is_bound_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Mine");
+    let made = ctx
+        .host
+        .create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric);
+    made.await.unwrap();
+    let chosen = async |line: &str| {
+        let InstanceCommand::Play(args) = typed(line).unwrap() else {
+            panic!("{line} plays nothing");
+        };
+        play::chosen(&args, ctx.host.launcher()).await.unwrap()
+    };
+    assert_eq!(chosen("play --modpack Pack").await, "Pack");
+    text(&ctx, "bind Pack mine").await;
+    assert_eq!(chosen("play --modpack Pack").await, id);
+    let shown = json(&ctx, "show mine").await;
+    assert_eq!(shown["modpack"], "Pack");
+    assert_eq!(shown["boundModpacks"][0], "Pack");
+    assert_eq!(chosen("play --modpack Pack --new").await, "Pack-2");
+    text(&ctx, "unbind Pack").await;
+    assert!(json(&ctx, "show mine").await["boundModpacks"].is_null());
+    assert_eq!(chosen("play Pack-2 --modpack Pack").await, "Pack-2");
+    for wrong in ["play", "play x --new", "play x --modpack y --new"] {
+        assert!(typed(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test]
 async fn a_name_that_two_instances_have_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Ctx::in_dir(dir.path());

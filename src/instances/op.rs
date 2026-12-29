@@ -22,15 +22,6 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
-/// What a Play button starts.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Target {
-    /// The instance with this id.
-    Instance(String),
-    /// The instance that has the modpack of this name, or a new one.
-    Modpack(String),
-}
-
 #[derive(Clone, Debug)]
 pub enum Change {
     Name(String),
@@ -55,8 +46,23 @@ impl Change {
 #[derive(Clone, Debug)]
 pub enum Op {
     Play {
-        target: Target,
+        id: String,
         demo: bool,
+    },
+    /// Has the instance `to`, or a new one, ready to play a modpack.
+    PlaceModpack {
+        pack: String,
+        to: Option<String>,
+        /// Takes the modpack's Minecraft version and loader too.
+        take_game: bool,
+        /// Binds the modpack to the instance, or to none any more.
+        bind: Option<bool>,
+    },
+    /// Has the modpack always played with this instance, or with none in
+    /// particular.
+    Bind {
+        pack: String,
+        to: Option<String>,
     },
     /// Ends the game or the install.
     Stop(String),
@@ -90,10 +96,7 @@ impl Op {
     /// The instance it does something to, if there is one yet.
     pub fn instance(&self) -> Option<&str> {
         match self {
-            Self::Play {
-                target: Target::Instance(id),
-                ..
-            }
+            Self::Play { id, .. }
             | Self::Stop(id)
             | Self::Repair(id)
             | Self::Edit { id, .. }
@@ -101,12 +104,8 @@ impl Op {
             | Self::Delete(id)
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
-            Self::Play {
-                target: Target::Modpack(_),
-                ..
-            }
-            | Self::Create { .. }
-            | Self::Defaults(..) => None,
+            Self::PlaceModpack { to, .. } => to.as_deref(),
+            Self::Bind { .. } | Self::Create { .. } | Self::Defaults(..) => None,
         }
     }
 
@@ -132,7 +131,7 @@ pub enum Outcome {
     Done,
     /// The user stopped it.
     Cancelled,
-    /// The instance with this id was made.
+    /// The instance with this id was made, or made ready.
     Made(String),
     /// There is no player to start the game for. Only a window can ask what to
     /// do about it.
@@ -155,11 +154,9 @@ impl ops::Op for Op {
             | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
             (Self::Create { .. }, Self::Create { .. }) => true,
             (
-                Self::Play { target, .. },
-                Self::Play {
-                    target: running, ..
-                },
-            ) => target == running,
+                Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
+                Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
+            ) if pack == other => true,
             _ => self.instance().is_some() && self.instance() == running.instance(),
         }
     }
@@ -167,11 +164,26 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         let launcher = host.launcher();
         match self {
-            Self::Play { target, demo } => {
-                let id = match target {
-                    Target::Instance(id) => id,
-                    Target::Modpack(pack) => launcher.for_modpack(&pack)?.id().to_string(),
+            Self::PlaceModpack {
+                pack,
+                to,
+                take_game,
+                bind,
+            } => {
+                let id = match to {
+                    Some(id) => {
+                        launcher.place_modpack(&id, &pack, take_game).await?;
+                        id
+                    }
+                    None => launcher.new_for_modpack(&pack)?.id().to_string(),
                 };
+                if let Some(binds) = bind {
+                    launcher.bind_modpack(&pack, binds.then_some(&id))?;
+                }
+                return Ok(Outcome::Made(id));
+            }
+            Self::Bind { pack, to } => launcher.bind_modpack(&pack, to.as_deref())?,
+            Self::Play { id, demo } => {
                 match launcher.play(&id, PlayOptions { demo }).await {
                     Ok(_) => {}
                     Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
@@ -247,6 +259,15 @@ impl ops::Op for Op {
                 };
                 snackbar::show(cx, SnackbarKind::Error, text)
             }
+            (Self::Bind { pack, to: Some(id) }, Ok(_)) => bound(pack, id, cx),
+            (
+                Self::PlaceModpack {
+                    pack,
+                    bind: Some(true),
+                    ..
+                },
+                Ok(Outcome::Made(id)),
+            ) => bound(pack, id, cx),
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }
@@ -265,4 +286,16 @@ impl ops::Op for Op {
             _ => {}
         }
     }
+}
+
+/// Says which instance a modpack is bound to now.
+fn bound(pack: &str, id: &str, cx: &mut App) {
+    let instances = Instances::global(cx);
+    let name = instances
+        .read(cx)
+        .get(id)
+        // The list doesn't have one that was made just now.
+        .map_or_else(|| pack.to_string(), |info| info.instance.name.clone());
+    let text = t_with("modpackBound", &[("pack", pack), ("name", &name)]);
+    snackbar::show(cx, SnackbarKind::Saved, text);
 }

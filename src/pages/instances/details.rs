@@ -23,7 +23,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     instances::{
-        Change, Group, Instances, Op, Target,
+        Change, Group, Instances, Op,
         mismatch::{self, facts},
         play,
     },
@@ -221,7 +221,7 @@ impl Details {
             .accessibility_label(t("backToInstances"))
             .tooltip(t("backToInstances"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Back)));
-        let play = play::button("open", Target::Instance(self.id.clone()), cx).px_6();
+        let play = play::button("open", self.id.clone(), cx).px_6();
         let pack = info.modpack.as_ref();
         let pack = pack.map(|pack| t_with("instanceModpack", &[("name", pack)]));
         let name = about(&instance.name, facts(instance).to_string(), [], pack);
@@ -308,6 +308,32 @@ impl Details {
         Some(note.into_any_element())
     }
 
+    /// Whether the instance's modpack is always played with it, and which other
+    /// ones are.
+    fn render_bound(&self, info: &InstanceInfo) -> impl IntoIterator<Item = AnyElement> + use<> {
+        let switch = info.modpack.clone().map(|pack| {
+            let is_bound = info.instance.is_bound_to(&pack);
+            let to = (!is_bound).then(|| self.id.clone());
+            let switch = widgets::setting_switch("bound", is_bound)
+                .debug_selector(|| "bound".into())
+                .on_click(move |_, _, cx| {
+                    let (pack, to) = (pack.clone(), to.clone());
+                    InFlight::start(Op::Bind { pack, to }, cx);
+                });
+            ui::switch_row(switch, t("modpackAlwaysWithIt")).into_any_element()
+        });
+        let others = info.instance.bound_modpacks().iter();
+        let others: Vec<_> = others
+            .filter(|bound| info.modpack.as_ref() != Some(bound))
+            .cloned()
+            .collect();
+        let others = (!others.is_empty()).then(|| {
+            let names = others.join(", ");
+            ui::hint(t_with("instanceAlsoBound", &[("names", &names)])).into_any_element()
+        });
+        switch.into_iter().chain(others)
+    }
+
     fn render_overview(
         &mut self,
         info: &InstanceInfo,
@@ -339,7 +365,8 @@ impl Details {
                 self.modpack
                     .field()
                     .debug_selector(|| "instance-modpack".into()),
-            );
+            )
+            .children(self.render_bound(info));
 
         let id = self.id.clone();
         let label = t("openGameFolder");

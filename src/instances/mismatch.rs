@@ -13,21 +13,21 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::InstanceInfo;
 
-use super::{Op, Target, play::play};
+use super::Op;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
-    ops::InFlight,
     theme::Tone,
     widgets,
 };
 
-fn game(loader: Option<ModLoader>, minecraft: &str) -> SharedString {
+/// A loader and a Minecraft version: "Fabric · 1.21.1"
+pub(super) fn game(loader: Option<ModLoader>, minecraft: &str) -> SharedString {
     let loader = loader.map_or_else(|| t("vanilla"), |loader| loader.to_string().into());
     format!("{loader} · {minecraft}").into()
 }
 
-/// "Fabric · 1.21.1"
+/// The [`game`] of `instance`.
 pub fn facts(instance: &Instance) -> SharedString {
     let loader = instance.loader.as_ref().map(|loader| loader.kind);
     game(loader, &instance.minecraft_version)
@@ -119,27 +119,4 @@ pub fn ask_about(
             cx,
         );
     }
-}
-
-/// Plays the modpack of `info` once the user said with which of the two games.
-pub(super) fn ask_and_play(info: &InstanceInfo, window: &mut Window, cx: &mut App) {
-    let id = info.instance.id().to_string();
-    let take_game = take_game(info);
-    let then = move |take: bool, window: &mut Window, cx: &mut App| {
-        let target = Target::Instance(id.clone());
-        if !take {
-            return play(target, false, window, cx);
-        }
-        let handle = window.window_handle();
-        InFlight::start_then(
-            take_game.clone(),
-            move |result, cx| {
-                if result.is_ok() {
-                    let _ = handle.update(cx, |_, window, cx| play(target, false, window, cx));
-                }
-            },
-            cx,
-        );
-    };
-    ask_about(info, then, window, cx);
 }

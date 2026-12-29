@@ -28,8 +28,8 @@ use crate::{
     color_theme,
     events::HostEvents,
     i18n::Locale,
-    instances::{Instances, Target, play},
-    pages::InstanceTab as Tab,
+    instances::{Instances, play},
+    pages::{ChooseFor, InstanceTab as Tab, choose_instance},
     prefs::Prefs,
     route::Route,
 };
@@ -146,9 +146,20 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .take(stage, &format!("instance-delete{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
-    let target = Target::Instance(made.instances[3].instance.id().to_string());
-    stage
-        .update(|window, cx| play::no_player(&MinecraftError::NotConnected, target, window, cx))?;
+    stage.update(|window, cx| {
+        choose_instance(
+            crate::harness::stage::BETA_PACK.into(),
+            ChooseFor::Play,
+            window,
+            cx,
+        )
+    })?;
+    camera
+        .take(stage, &format!("instance-choose{suffix}.png"))
+        .await?;
+    stage.close_dialogs().await?;
+    let other = made.instances[3].instance.id().to_string();
+    stage.update(|window, cx| play::no_player(&MinecraftError::NotConnected, other, window, cx))?;
     camera
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
@@ -258,6 +269,7 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
     launcher
         .apply_modpack(&id, samples::ALPHA_PACK, false)
         .await?;
+    launcher.bind_modpack(samples::ALPHA_PACK, Some(&id))?;
     launcher.list()
 }
 

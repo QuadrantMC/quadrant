@@ -2,6 +2,7 @@
 //! an `instance.json`, the game's own folder `minecraft`, and `run`, where the
 //! host keeps what it knows of the last start.
 
+mod bindings;
 mod folders;
 
 use std::{
@@ -68,6 +69,10 @@ pub struct Instance {
     pub minecraft_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader: Option<InstanceLoader>,
+    /// The modpacks that are always played with this instance, whichever of
+    /// them is applied now. See [`Instances::bind`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bound_modpacks: Vec<String>,
     #[serde(default)]
     pub options: InstanceOptions,
     pub created: DateTime<Utc>,
@@ -83,6 +88,14 @@ pub struct Instance {
 impl Instance {
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn bound_modpacks(&self) -> &[String] {
+        &self.bound_modpacks
+    }
+
+    pub fn is_bound_to(&self, pack: &str) -> bool {
+        self.bound_modpacks.iter().any(|bound| bound == pack)
     }
 
     /// Counts a game that ran from `started` for `seconds`.
@@ -237,6 +250,7 @@ impl Instances {
             name: new.name.trim().to_string(),
             minecraft_version: new.minecraft_version,
             loader: new.loader,
+            bound_modpacks: Vec::new(),
             options: new.options,
             created: Utc::now(),
             last_played: None,
@@ -263,7 +277,8 @@ impl Instances {
     }
 
     /// A copy called `name` with the same worlds, mods and options. A modpack
-    /// that is applied is applied to the copy too. This can take a while.
+    /// that is applied is applied to the copy too, but those bound to it stay
+    /// with the original. This can take a while.
     pub fn duplicate(&self, id: &str, name: &str) -> Result<Instance> {
         let from = self.folder(id)?;
         let mut copy = self.get(id)?;
@@ -271,6 +286,7 @@ impl Instances {
         copy.created = Utc::now();
         copy.last_played = None;
         copy.seconds_played = 0;
+        copy.bound_modpacks.clear();
         copy.check()?;
 
         // Copied under a name that is no instance yet, and without the lock,

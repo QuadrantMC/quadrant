@@ -30,7 +30,7 @@ mod op;
 pub mod play;
 
 pub use group::Group;
-pub use op::{Change, Op, Outcome, Target};
+pub use op::{Change, Op, Outcome};
 
 pub struct Instances {
     list: Loadable<InstanceInfos>,
@@ -89,7 +89,8 @@ impl Instances {
         matches!(self.list, Loadable::Ready(_))
     }
 
-    fn all(&self) -> &[InstanceInfo] {
+    /// None until they are read.
+    pub fn all(&self) -> &[InstanceInfo] {
         match &self.list {
             Loadable::Ready(list) => &list.instances,
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
@@ -100,9 +101,20 @@ impl Instances {
         self.all().iter().find(|info| info.instance.id() == id)
     }
 
-    /// The instance that Play on a modpack starts, which is also the host's
-    /// answer: the one that has it and was played last, those with the game it
-    /// is made for first.
+    /// The instance that the modpack is always played with.
+    pub fn bound_to(&self, pack: &str) -> Option<&InstanceInfo> {
+        let mut all = self.all().iter();
+        all.find(|info| info.instance.is_bound_to(pack))
+    }
+
+    /// The instance that plays the modpack now, or is installed to.
+    pub fn playing(&self, pack: &str) -> Option<&InstanceInfo> {
+        let mut all = self.all().iter();
+        all.find(|info| info.modpack.as_deref() == Some(pack) && info.state != InstanceState::Idle)
+    }
+
+    /// The instance that has the modpack and was played last, those with the
+    /// game it is made for first.
     pub fn of_modpack(&self, pack: &str) -> Option<&InstanceInfo> {
         let with_it = self.all().iter();
         with_it

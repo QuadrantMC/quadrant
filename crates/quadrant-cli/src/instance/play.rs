@@ -11,7 +11,7 @@ use quadrant_core::{
     },
     events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
 };
-use quadrant_host::launcher::{PlayError, PlayOptions, Stop};
+use quadrant_host::launcher::{Launcher, PlayError, PlayOptions, Stop};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use super::{
@@ -25,7 +25,17 @@ use crate::{
 
 #[derive(Debug, Args)]
 pub struct PlayArgs {
-    instance: String,
+    /// The instance. With --modpack it can be left out: the modpack then plays
+    /// with the one it is bound to, else the last one that had it, else a new
+    /// one.
+    #[arg(required_unless_present = "modpack")]
+    instance: Option<String>,
+    /// Give the instance this modpack first.
+    #[arg(long, value_name = "NAME")]
+    modpack: Option<String>,
+    /// Play the modpack with a new instance.
+    #[arg(long, requires = "modpack", conflicts_with = "instance")]
+    new: bool,
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
@@ -40,10 +50,10 @@ pub struct PlayArgs {
 
 pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
     let launcher = ctx.host.launcher();
-    let id = find(launcher, &args.instance)?;
     if !args.demo {
         ctx.require_account_build()?;
     }
+    let id = chosen(&args, launcher).await?;
     if args.password_stdin {
         let mut typed = String::new();
         std::io::stdin().read_to_string(&mut typed)?;
@@ -85,6 +95,20 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         format!("Played for {}.", duration(end.seconds_played))
     })?;
     Ok(report.failing_with(failure))
+}
+
+/// The id of the instance to play, which has its modpack already.
+pub(super) async fn chosen(args: &PlayArgs, launcher: &Launcher) -> Result<String> {
+    let id = match (&args.instance, &args.modpack) {
+        (Some(instance), _) => find(launcher, instance)?,
+        (None, Some(modpack)) if args.new => launcher.new_for_modpack(modpack)?.id().to_string(),
+        (None, Some(modpack)) => launcher.for_modpack(modpack)?.id().to_string(),
+        (None, None) => bail!("name an instance or a modpack"),
+    };
+    if let Some(modpack) = &args.modpack {
+        launcher.place_modpack(&id, modpack, false).await?;
+    }
+    Ok(id)
 }
 
 fn in_words(error: PlayError) -> anyhow::Error {

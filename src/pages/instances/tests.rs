@@ -369,6 +369,8 @@ fn a_modpack_is_played_from_its_card(cx: &mut TestAppContext) {
     let mut app = App::with(cx, ModpacksPage::new);
     app.has_pack("Pack");
     app.click("play-pack-0");
+    app.wait_shown("choose-instance");
+    app.click("confirm");
     app.wait_shown("play-demo");
     // It got an instance of its own, for its own game.
     app.wait("its instance", |app| app.shown("Pack").is_some());
@@ -376,10 +378,79 @@ fn a_modpack_is_played_from_its_card(cx: &mut TestAppContext) {
     assert_eq!(made.minecraft_version, "1.20.1");
     assert_eq!(made.loader, Some(fabric(LoaderVersion::Latest)));
 
+    // The next time nothing has to be chosen.
+    app.click("cancel");
+    assert!(made.is_bound_to("Pack"));
+    app.click("play-pack-0");
+    app.wait_shown("play-demo");
     app.click("cancel");
     app.report("Pack", InstanceChange::Installing(assets()));
     app.wait_shown("cancel-pack-0");
     assert!(app.shows("filled"), "how far it is");
+}
+
+#[gpui::test]
+fn a_modpack_is_played_with_a_chosen_instance(cx: &mut TestAppContext) {
+    let mut app = App::with(cx, ModpacksPage::new);
+    app.has_pack("Pack");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.click("play-pack-0");
+    app.pick("choose-instance", 1);
+    app.click("always");
+    app.click("confirm");
+    app.click("keep-game");
+    app.wait_shown("play-demo");
+    app.click("cancel");
+    let info = app.host().launcher().get(&id).unwrap();
+    assert_eq!(info.modpack.as_deref(), Some("Pack"));
+    assert_eq!(info.instance.minecraft_version, "1.21.1");
+    assert!(!info.instance.is_bound_to("Pack"), "only this time");
+    app.click("play-pack-0");
+    app.wait_shown("choose-instance");
+}
+
+#[gpui::test]
+fn a_modpack_is_bound_and_unbound_from_its_menu(cx: &mut TestAppContext) {
+    let mut app = App::with(cx, ModpacksPage::new);
+    app.has_pack("Pack");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.click("more-0");
+    app.click("menu-bind");
+    app.pick("choose-instance", 1);
+    app.click("confirm");
+    app.wait("the binding", |app| {
+        app.shown(&id).unwrap().is_bound_to("Pack")
+    });
+    let info = app.host().launcher().get(&id).unwrap();
+    assert_eq!(info.modpack, None, "it gets it when it is played");
+    app.click("play-pack-0");
+    app.click("confirm");
+    app.wait_shown("play-demo");
+    app.click("cancel");
+    let info = app.host().launcher().get(&id).unwrap();
+    assert_eq!(info.modpack.as_deref(), Some("Pack"));
+    app.click("more-0");
+    app.click("menu-unbind");
+    app.wait("no binding", |app| {
+        !app.shown(&id).unwrap().is_bound_to("Pack")
+    });
+}
+
+#[gpui::test]
+fn an_instance_binds_its_modpack_on_its_page(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::Overview, cx);
+    app.has_pack("Pack");
+    assert!(!app.shows("bound"));
+    app.pick("instance-modpack", 1);
+    app.click("confirm");
+    app.click("bound");
+    app.wait("the binding", |app| {
+        app.shown(&id).unwrap().is_bound_to("Pack")
+    });
+    app.click("bound");
+    app.wait("no binding", |app| {
+        !app.shown(&id).unwrap().is_bound_to("Pack")
+    });
 }
 
 fn assets() -> InstallProgress {
@@ -627,12 +698,18 @@ fn a_modpack_that_moved_on_asks_before_it_is_played(cx: &mut TestAppContext) {
             instances.read(cx).of_modpack("Pack").is_some()
         })
     });
+    // The instance that has it is chosen already.
     app.click("play-pack-0");
+    app.wait_shown("choose-instance");
+    app.click("confirm");
     app.wait_shown("keep-game");
     assert!(app.shows("older-version"), "its worlds may not survive it");
     app.click("cancel");
     assert_eq!(app.instance(&id).minecraft_version, "1.21.1");
     app.click("play-pack-0");
+    app.wait_shown("choose-instance");
+    app.click("confirm");
+    app.wait_shown("keep-game");
     app.click("confirm");
     app.wait_shown("play-demo");
     assert_eq!(app.instance(&id).minecraft_version, "1.20.1");

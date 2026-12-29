@@ -8,7 +8,7 @@ use super::dialogs;
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    instances::{self, Op, Target, play},
+    instances::{self, Op, play},
     ops::InFlight,
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     theme::Tone,
@@ -37,7 +37,7 @@ pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
     let info = info.clone();
     button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
         let instance = info.instance.clone();
-        let demo = Target::Instance(id.clone());
+        let demo = id.clone();
         let (folder, repair) = (id.clone(), id.clone());
         let (renamed, copied, deleted) = (instance.clone(), instance.clone(), instance);
         menu.item(

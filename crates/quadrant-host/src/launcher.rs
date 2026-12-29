@@ -273,17 +273,30 @@ impl Launcher {
         self.inner.instances.detach_modpack(id, &mc_folder)
     }
 
-    /// The instance to play a modpack with: the one that runs it and was played
-    /// last, those with the game it is made for first, or a new one of the
-    /// modpack's name.
+    /// The instance to play a modpack with: the one it is bound to, or the one
+    /// that runs it and was played last, those with the game it is made for
+    /// first, or a new one. A bound one may have another modpack until
+    /// [`Self::place_modpack`].
     pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
         let Inner { instances, .. } = &*self.inner;
+        let mut bound = instances.list()?.instances.into_iter();
+        if let Some(bound) = bound.find(|instance| instance.is_bound_to(modpack)) {
+            return Ok(bound);
+        }
         let mc_folder = self.inner.config.minecraft_folder()?;
         let running = instances.running_pack(&mc_folder, modpack)?;
         let running = running.iter().filter_map(|id| self.get(id).ok());
         if let Some(info) = running.max_by_key(InstanceInfo::suits_its_modpack) {
             return Ok(info.instance);
         }
+        self.new_for_modpack(modpack)
+    }
+
+    /// Makes an instance of the modpack's name for its game, and gives it the
+    /// modpack.
+    pub fn new_for_modpack(&self, modpack: &str) -> Result<Instance> {
+        let Inner { instances, .. } = &*self.inner;
+        let mc_folder = self.inner.config.minecraft_folder()?;
         let game = PackGame::of(&mc_folder, modpack)?;
         let instance = self.create(NewInstance {
             name: modpack.chars().take(100).collect(),
@@ -298,6 +311,32 @@ impl Launcher {
             return Err(error);
         }
         Ok(instance)
+    }
+
+    /// Has the instance `id` ready to play the modpack, as
+    /// [`Self::apply_modpack`] does, unless it already is.
+    pub async fn place_modpack(&self, id: &str, modpack: &str, take_game: bool) -> Result<()> {
+        if !take_game && self.get(id)?.modpack.as_deref() == Some(modpack) {
+            return Ok(());
+        }
+        self.apply_modpack(id, modpack, take_game).await
+    }
+
+    /// Has the modpack always played with the instance `id`, or with none in
+    /// particular. The instance gets the modpack when that is played.
+    pub fn bind_modpack(&self, modpack: &str, id: Option<&str>) -> Result<()> {
+        if id.is_some() {
+            PackDir::open(&self.inner.config.minecraft_folder()?, modpack)?;
+        }
+        self.inner.instances.bind(modpack, id)
+    }
+
+    /// Keeps the binding of a modpack that was renamed `to` or deleted. Failing
+    /// at that is only logged, as in [`Self::follow_modpack`].
+    pub(crate) fn follow_binding(&self, modpack: &str, to: Option<&str>) {
+        if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
+            log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
+        }
     }
 
     /// The folders of the instance's worlds.
@@ -385,8 +424,14 @@ impl PackGame {
     fn of(mc_folder: &Path, modpack: &str) -> Result<Self> {
         let manifest = PackDir::open(mc_folder, modpack)?.manifest()?;
         let manifest = manifest.ok_or(ErrorCode::GameVersionMissing)?;
-        let version = stated_version(&manifest.version).ok_or(ErrorCode::GameVersionMissing)?;
-        let loader = match manifest.mod_loader {
+        Self::stated(&manifest.version, manifest.mod_loader)
+    }
+
+    /// The game of a modpack that states these. Fails if no instance can have
+    /// it.
+    pub fn stated(version: &str, loader: ModLoader) -> Result<Self> {
+        let version = stated_version(version).ok_or(ErrorCode::GameVersionMissing)?;
+        let loader = match loader {
             ModLoader::Unknown => None,
             loader if loaders::OFFERED.contains(&loader) => Some(loader),
             _ => return Err(ErrorCode::LoaderUnavailable.into()),
@@ -399,7 +444,7 @@ impl PackGame {
 
     /// Quilt runs Fabric's mods too, and a modpack that names no loader leaves
     /// it open.
-    fn runs_in(&self, instance: &Instance) -> bool {
+    pub fn runs_in(&self, instance: &Instance) -> bool {
         let loader = instance.loader.as_ref().map(|loader| loader.kind);
         self.minecraft_version == instance.minecraft_version
             && (self.loader.is_none()

@@ -185,7 +185,7 @@ impl Cards {
                 &modpack.name,
                 local_facts(modpack),
                 badges,
-                [runs],
+                [runs].into_iter().chain(bound_line(&modpack.name, cx)),
             ))
             .children(self.download(modpack, cx))
             .children(notices(modpack, cloud))
@@ -235,7 +235,9 @@ impl Cards {
             .child(self.local_menu(place, modpack, cloud, false, cx));
         let badge = cloud.map(|cloud| sync_badge(modpack, cloud));
         let prism = self.prism.read(cx).applied_line(&modpack.name);
-        let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
+        let about = about(&modpack.name, badge, local_facts(modpack))
+            .children(prism.map(muted))
+            .children(bound_line(&modpack.name, cx).map(muted));
         let open = modpack.clone();
         row(place, id("pack", &modpack.name), about, buttons)
             .map(|row| {
@@ -422,8 +424,12 @@ impl Cards {
         let list = cx.entity();
         let modpack = modpack.clone();
         let syncs = !first_sync && self.cloud.read(cx).account().is_some();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
             let broken = !changeable(&modpack);
+            #[cfg(feature = "launcher")]
+            let menu = instance_entries(menu, &modpack.name, broken, cx);
+            #[cfg(not(feature = "launcher"))]
+            let _ = &cx;
             menu.when(!applied, |menu| {
                 let (list, modpack) = (list.clone(), modpack.clone());
                 menu.item(menu::entry("menu-details", "details", MdIcon::Info, {
@@ -574,13 +580,13 @@ impl Cards {
     }
 }
 
-/// The button that plays the modpack in an instance of its own, in a build that
+/// The button that plays the modpack with an instance, in a build that
 /// has them.
 fn play_button(place: usize, name: &str, cx: &mut App) -> Option<Button> {
     #[cfg(feature = "launcher")]
-    return Some(crate::instances::play::button(
+    return Some(crate::instances::play::modpack_button(
         &format!("pack-{place}"),
-        crate::instances::Target::Modpack(name.to_string()),
+        name,
         cx,
     ));
     #[cfg(not(feature = "launcher"))]
@@ -588,6 +594,71 @@ fn play_button(place: usize, name: &str, cx: &mut App) -> Option<Button> {
         let _ = (place, name, cx);
         None
     }
+}
+
+/// Which instance the modpack is always played with, if one is.
+fn bound_line(name: &str, cx: &mut App) -> Option<SharedString> {
+    #[cfg(feature = "launcher")]
+    {
+        let instances = crate::instances::Instances::global(cx);
+        let info = instances.read(cx).bound_to(name)?;
+        Some(t_with("modpackBoundTo", &[("name", &info.instance.name)]))
+    }
+    #[cfg(not(feature = "launcher"))]
+    {
+        let _ = (name, cx);
+        None
+    }
+}
+
+/// The menu entries for the instance the modpack is played with. A `broken` one
+/// says no game that an instance could have.
+#[cfg(feature = "launcher")]
+fn instance_entries(
+    menu: gpui_component::menu::PopupMenu,
+    pack: &str,
+    broken: bool,
+    cx: &mut App,
+) -> gpui_component::menu::PopupMenu {
+    use crate::{
+        instances::{Instances, Op},
+        pages::{ChooseFor, choose_instance},
+    };
+    let instances = Instances::global(cx);
+    let is_bound = instances.read(cx).bound_to(pack).is_some();
+    let choose = |purpose| {
+        let pack = pack.to_string();
+        move |window: &mut gpui::Window, cx: &mut App| {
+            choose_instance(pack.clone(), purpose, window, cx)
+        }
+    };
+    let play = menu::entry(
+        "menu-play-with",
+        "playWithInstance",
+        MdIcon::PlayArrow,
+        choose(ChooseFor::Play),
+    );
+    let bind = menu::entry(
+        "menu-bind",
+        "bindModpack",
+        MdIcon::SportsEsports,
+        choose(ChooseFor::Bind),
+    );
+    menu.item(play.disabled(broken))
+        .item(bind.disabled(broken))
+        .when(is_bound, |menu| {
+            let pack = pack.to_string();
+            menu.item(menu::entry(
+                "menu-unbind",
+                "unbindModpack",
+                MdIcon::Close,
+                move |_, cx| {
+                    let pack = pack.clone();
+                    InFlight::start(Op::Bind { pack, to: None }, cx);
+                },
+            ))
+        })
+        .separator()
 }
 
 /// What the game or the install that [`play_button`] started does now.

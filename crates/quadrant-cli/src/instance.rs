@@ -76,6 +76,11 @@ pub enum InstanceCommand {
     },
     /// Play an instance. Prints the game's log until it ends.
     Play(play::PlayArgs),
+    /// Always play a modpack with this instance. It gets the modpack when that
+    /// is played.
+    Bind { modpack: String, instance: String },
+    /// Play a modpack with no instance in particular again.
+    Unbind { modpack: String },
     /// End an instance's game, whoever started it.
     Stop {
         instance: String,
@@ -180,6 +185,17 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message(format!("{id} is ready to play.")))
         }
         InstanceCommand::Play(args) => play::run(args, ctx).await,
+        InstanceCommand::Bind { modpack, instance } => {
+            let id = find(launcher, &instance)?;
+            launcher.bind_modpack(&modpack, Some(&id))?;
+            Ok(Report::message(format!(
+                "{modpack} is always played with {id}."
+            )))
+        }
+        InstanceCommand::Unbind { modpack } => {
+            launcher.bind_modpack(&modpack, None)?;
+            Ok(Report::message(format!("{modpack} has no instance now.")))
+        }
         InstanceCommand::Stop { instance, force } => {
             let id = find(launcher, &instance)?;
             let how = if force { Stop::ByForce } else { Stop::Politely };
