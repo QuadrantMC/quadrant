@@ -15,7 +15,7 @@ mod preview;
 mod tests;
 
 use gpui::{
-    Context, Div, Empty, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
     Window, div, prelude::FluentBuilder as _,
 };
@@ -37,6 +37,7 @@ use crate::{
     events::HostEvents,
     i18n::{describe, t, t_with},
     loadable::Loadable,
+    motion,
     ops::{self, Ended, InFlight, op_button, opener},
     sign_in,
     snackbar::{self, SnackbarKind},
@@ -48,6 +49,9 @@ use dialogs::Reason;
 use op::{Op, Outcome, Remedy};
 #[cfg(feature = "screenshot")]
 pub use preview::Preview;
+
+/// The card's id for its entrance once the server has answered.
+const CARD: &str = "minecraft-card";
 
 /// Asks the page for a new sign-in to Quadrant ID, which may then use Minecraft
 /// accounts.
@@ -524,7 +528,7 @@ impl Render for MinecraftSection {
         let p = theme::palette();
         let body = match (&self.account, &self.connecting) {
             (Loadable::Idle | Loadable::Loading | Loadable::Ready(Account::Off(None)), _) => {
-                return Empty.into_any_element();
+                return motion::arriving(v_flex(), CARD, false, motion::PART);
             }
             (Loadable::Failed(error), _) => v_flex().child(line(error.clone())),
             (Loadable::Ready(Account::Off(Some(connection))), _) => {
@@ -568,7 +572,7 @@ impl Render for MinecraftSection {
                 .text_color(p.text_danger)
                 .child(text)
         };
-        v_flex()
+        let card = v_flex()
             .debug_selector(|| "minecraft-section".into())
             .w_full()
             .mt_4()
@@ -590,7 +594,7 @@ impl Render for MinecraftSection {
                 )
             })
             .child(body)
-            .children(self.refresh_failed.clone().map(note))
-            .into_any_element()
+            .children(self.refresh_failed.clone().map(note));
+        motion::arriving(card, CARD, true, motion::PART)
     }
 }
