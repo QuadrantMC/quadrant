@@ -43,7 +43,7 @@
 //!   `let share = self.unfolded.toward(self.open, FOLD, window, cx);`
 //!
 //!   [`Play::at`] makes a place of the share, as for a panel that may be
-//!   closed while it opens, and lets clicks through while it closes:
+//!   closed while it opens, and takes neither clicks nor keys while it closes:
 //!   `PANEL.at(share).reachable(self.open).apply(panel)`.
 //!
 //!   [`reveal`] grows a panel out of a card by it.
@@ -94,10 +94,10 @@ use std::{
 
 use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
-    SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg, TimedTransformation,
-    Transformation, Window, fill, point, px, size,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
+    LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Rgba, SpringAnimation, SpringConfig, SpringPlayback, SpringState, Styled, Svg,
+    TimedTransformation, Transformation, Window, fill, point, px, size,
 };
 
 use crate::theme::{self, Motion};
@@ -330,18 +330,24 @@ impl Placed {
         reachable: true,
     };
 
-    /// Unless `reachable` the pointer goes through it to what is under it, as
-    /// it has to while something closes.
+    /// Unless `reachable` the pointer goes through it to what is under it, and
+    /// what has the focus in it gets no keys, as it has to be while something
+    /// closes.
     pub fn reachable(self, reachable: bool) -> Self {
         Self { reachable, ..self }
     }
 
     /// `element` there. Its neighbors stay where they are, and it may be
     /// positioned as it likes. Style it before.
-    pub fn apply<E: Styled + IntoElement>(self, mut element: E) -> Moved {
+    pub fn apply<E: Styled + InteractiveElement + IntoElement>(self, mut element: E) -> Moved {
         if self.opacity < 1. {
             let own = element.style().opacity.unwrap_or(1.);
             element = element.opacity(own * self.opacity);
+        }
+        if !self.reachable {
+            element = element
+                .capture_key_down(|_, _, cx| cx.stop_propagation())
+                .capture_key_up(|_, _, cx| cx.stop_propagation());
         }
         Moved {
             child: element.into_any_element(),
@@ -421,7 +427,7 @@ impl Element for Moved {
 }
 
 /// `element` coming in as it mounts; a new `id` plays it again.
-pub fn entering<E: Styled + IntoElement + 'static>(
+pub fn entering<E: Styled + InteractiveElement + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
     play: Play,
@@ -437,7 +443,7 @@ pub fn entering<E: Styled + IntoElement + 'static>(
 
 /// `element` coming in when `here` turns true while it is on screen. Mounted
 /// with it already true, it is at rest, and so it is while `here` is false.
-pub fn arriving<E: Styled + IntoElement + 'static>(
+pub fn arriving<E: Styled + InteractiveElement + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
     here: bool,
@@ -466,7 +472,7 @@ struct Arrived {
     clock: Clock,
 }
 
-impl<E: Styled + IntoElement + 'static> Element for Arrival<E> {
+impl<E: Styled + InteractiveElement + IntoElement + 'static> Element for Arrival<E> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
@@ -903,7 +909,11 @@ impl Entrance {
     }
 
     /// The card at `index` where it is this frame.
-    pub fn place<E: Styled + IntoElement>(&self, card: E, index: usize) -> Moved {
+    pub fn place<E: Styled + InteractiveElement + IntoElement>(
+        &self,
+        card: E,
+        index: usize,
+    ) -> Moved {
         self.placed(index).apply(card)
     }
 
@@ -948,7 +958,7 @@ impl<T> Coming<T> {
 
     /// `element` where it is this frame: on its way if it `is_new`, else in its
     /// place.
-    pub fn place<E: Styled + IntoElement>(
+    pub fn place<E: Styled + InteractiveElement + IntoElement>(
         &self,
         element: E,
         is_new: impl FnOnce(&T) -> bool,
@@ -1154,8 +1164,8 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui::{
-        InteractiveElement as _, Modifiers, ParentElement as _, StatefulInteractiveElement as _,
-        TestAppContext, VisualTestContext, div, prelude::FluentBuilder as _, svg,
+        Modifiers, ParentElement as _, StatefulInteractiveElement as _, TestAppContext,
+        VisualTestContext, div, prelude::FluentBuilder as _, svg,
     };
 
     use super::*;

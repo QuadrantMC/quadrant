@@ -374,11 +374,6 @@ impl Render for ModInstallView {
             .id("mod-install")
             .debug_selector(|| "mod-install".into())
             .size_full()
-            // What has the focus is on its way out.
-            .when(self.closing(), |this| {
-                this.capture_key_down(|_, _, cx| cx.stop_propagation())
-                    .capture_key_up(|_, _, cx| cx.stop_propagation())
-            })
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .gap_3()

@@ -474,7 +474,8 @@ mod tests {
     use std::{path::Path, time::Duration};
 
     use gpui::{
-        AppContext as _, Modifiers, TestAppContext, VisualTestContext, WindowVisibility, point, px,
+        AppContext as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput,
+        TestAppContext, VisualTestContext, WindowVisibility, point, px,
     };
     use quadrant_core::{account::id::AccountInfo, events::HostEvent, models::Notification};
 
@@ -664,6 +665,42 @@ mod tests {
         assert_eq!(read(&mut cx), Some(rest));
         click(beside, &mut cx);
         assert_eq!(read(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn keys_dont_reach_a_panel_that_closes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = page(dir.path(), cx);
+        receive(&[("plain", "generic", "A note", 1, false)], &mut cx);
+        let panel = page.read_with(&cx, |page, _| page.panel.clone());
+        for closes in [true, false] {
+            panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+            at_rest(&mut cx);
+            // The notification's Read is the last button.
+            cx.update(|window, cx| {
+                window.activate_window();
+                window.blur(cx);
+                window.focus_prev(cx);
+            });
+            if closes {
+                panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+            }
+            cx.run_until_parked();
+            let keystroke = Keystroke::parse("enter").unwrap();
+            let down = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            // Asked at once, since it fails.
+            let reads = cx.update(|window, cx| {
+                window.dispatch_event(PlatformInput::KeyDown(down), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                InFlight::<Op>::global(cx).read(cx).any(|_| true)
+            });
+            assert_eq!(reads, !closes);
+            at_rest(&mut cx);
+        }
     }
 
     #[gpui::test]
