@@ -20,34 +20,34 @@ use super::{
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
-    motion,
+    motion::{FOLD, PART, arriving},
     pages::mod_ui,
     theme::{self, Colors},
     widgets,
 };
 
-/// `w-79`: the panel, and the space it takes when open.
+/// `w-79`: the panel.
 const WIDTH: Rems = rems(19.75);
+
+/// The space it takes when open: itself and a gap to the results.
+const SPACE: Rems = rems(20.75);
 
 impl Render for FiltersPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(elapsed) = self.fold.elapsed(motion::SIDEBAR, window, cx) else {
-            return match self.open {
-                true => self.render_panel(cx).into_any_element(),
-                false => Empty.into_any_element(),
-            };
-        };
-        let (width, opacity) = motion::sidebar(elapsed, self.open);
-        // The `aside` grows or shrinks around the panel, which keeps its full
-        // width and is clipped.
+        let share = self.unfolded.toward(self.open, FOLD, window, cx);
+        if share == 0. {
+            return Empty.into_any_element();
+        }
+        let panel = self.render_panel(cx);
+        // The space it takes grows or shrinks around the panel, which keeps its
+        // full width and is clipped.
         div()
+            .debug_selector(|| "filters".into())
             .flex_none()
             .h_full()
-            .overflow_hidden()
-            .w(WIDTH.to_pixels(theme::rem()) * width)
-            .when(opacity > 0., |this| {
-                this.child(self.render_panel(cx).opacity(opacity))
-            })
+            .w(SPACE.to_pixels(theme::rem()) * share)
+            .when(share < 1., |this| this.overflow_hidden())
+            .child(FOLD.at(share).reachable(self.open).apply(panel))
             .into_any_element()
     }
 }
@@ -343,12 +343,15 @@ impl FiltersPanel {
                                 cx.notify();
                             })),
                     )
-                    .when(!folded, |this| {
-                        if section.pills {
-                            this.child(h_flex().flex_wrap().gap_1p5().children(options))
+                    .child({
+                        let unfolds = if section.pills {
+                            h_flex().flex_wrap().gap_1p5()
                         } else {
-                            this.child(v_flex().gap(px(1.)).children(options))
-                        }
+                            v_flex().gap(px(1.))
+                        };
+                        let shown = (!folded).then_some(options);
+                        let unfolds = unfolds.children(shown.into_iter().flatten());
+                        arriving(unfolds, ("options", index), !folded, PART)
                     })
             })
             .collect()
@@ -424,6 +427,7 @@ impl FiltersPanel {
         };
         let row = h_flex()
             .id(id)
+            .debug_selector(|| format!("category-{}", category.key))
             .w_full()
             .px_2()
             .py_1p5()

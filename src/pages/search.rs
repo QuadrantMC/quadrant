@@ -12,7 +12,7 @@ mod results;
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Subscription, Window, div,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{links::ModLink, models::ModType, providers::Project};
@@ -167,9 +167,8 @@ impl Render for SearchPage {
             let search_bar = self
                 .results
                 .update(cx, |results, cx| results.search_bar(cx));
-            // The gap beside the sidebar follows its state at once, not its
-            // fold. The sidebar comes first because the results ask it whether
-            // it still folds in this frame.
+            // The sidebar comes first because the results ask it whether it
+            // still folds in this frame.
             v_flex().size_full().min_h_0().child(search_bar).child(
                 h_flex()
                     .flex_1()
@@ -177,7 +176,6 @@ impl Render for SearchPage {
                     .items_start()
                     .px_6()
                     .pb_6()
-                    .when(self.filters.read(cx).is_open(), |this| this.gap_4())
                     .child(self.filters.clone())
                     .child(self.results.clone()),
             )
@@ -217,6 +215,53 @@ mod tests {
         test_app::wait_for(&mut cx, "the link's error", |cx| {
             cx.update(|_, cx| snackbar::text(cx)) == Some(t("errorNotFound"))
         });
+    }
+
+    #[gpui::test]
+    fn the_filters_fold_away_and_turn_back_anywhere(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        let ms = std::time::Duration::from_millis;
+        let fold = |open: bool, cx: &mut gpui::VisualTestContext| {
+            let filters = page.read_with(cx, |page, _| page.filters.clone());
+            filters.update(cx, |filters, cx| filters.set_open(open, cx));
+            cx.run_until_parked();
+        };
+        let width = |cx: &mut gpui::VisualTestContext| {
+            let filters = cx.debug_bounds("filters");
+            filters.map_or(0., |filters| f32::from(filters.size.width))
+        };
+        let folds = |cx: &gpui::VisualTestContext| {
+            page.read_with(cx, |page, cx| page.filters.read(cx).is_folding())
+        };
+        let open = width(cx);
+        assert!(!folds(cx));
+
+        fold(false, cx);
+        assert_eq!(width(cx), open, "it starts from where it was");
+        assert!(folds(cx) && test_app::frame(cx, ms(60)));
+        let midway = width(cx);
+        assert!(midway > open * 0.1 && midway < open * 0.9, "{midway}");
+        fold(true, cx);
+        assert_eq!(width(cx), midway, "it turns without a jump");
+        assert!(test_app::frame(cx, ms(60)));
+        assert!(width(cx) > midway && width(cx) < open);
+        test_app::at_rest(cx);
+        assert_eq!((width(cx), folds(cx)), (open, false));
+
+        fold(false, cx);
+        test_app::at_rest(cx);
+        assert_eq!((width(cx), folds(cx)), (0., false));
+        assert!(!test_app::frame(cx, ms(50)), "nothing asks for frames");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        fold(true, cx);
+        assert_eq!((width(cx), folds(cx)), (open, false));
+        // The results take their columns from the width they now have.
+        test_app::frame(cx, ms(1));
+        assert!(!test_app::frame(cx, ms(1)));
     }
 
     #[gpui::test]
