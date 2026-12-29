@@ -366,7 +366,17 @@ fn pick(wanted: &[String], has: impl Fn(&str) -> bool) -> &'static FontSet {
 /// or lacks it.
 pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
     let text = cx.text_system().clone();
+    let found = |family: &str| {
+        let id = text.resolve_font(&gpui::font(family.to_string()));
+        let found = text.get_font_for_id(id);
+        found.is_some_and(|font| font.family == family)
+    };
     if !set.wanted.is_empty() {
+        // Windows lists a font by its name in the user's language only, but
+        // finds it by any.
+        if cfg!(windows) {
+            return pick(&set.wanted, found);
+        }
         let names = text.all_font_names();
         return pick(&set.wanted, |family| {
             names.iter().any(|name| name == family)
@@ -377,11 +387,7 @@ pub fn load(set: &'static FontSet, cx: &mut App) -> &'static FontSet {
         |font| text.add_fonts(vec![Cow::Borrowed(font)]),
         // Linux says nothing when it can't read a file, and gpui would draw in
         // whichever font it finds.
-        || {
-            let id = text.resolve_font(&gpui::font(set.family()));
-            let found = text.get_font_for_id(id);
-            found.is_some_and(|font| font.family == set.family())
-        },
+        || found(set.family()),
     )
 }
 
