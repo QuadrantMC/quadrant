@@ -201,6 +201,21 @@ fn an_old_version_gets_what_its_file_does_not_say() {
 }
 
 #[test]
+fn old_forge_has_no_demo_and_loses_no_option() {
+    let forge = json!({
+        "id": "forge",
+        "inheritsFrom": "1.7.10",
+        "mainClass": LAUNCHWRAPPER,
+    });
+    let mut given = Given::new(&[forge, legacy()]);
+    given.options.window = GameWindow::Fullscreen;
+    let line = given.line(Player::Offline(&profile()));
+    assert!(line.ends_with("{} --fullscreen --fullscreen"), "{line}");
+    let error = given.start(Player::Demo).unwrap_err();
+    assert_eq!(error.to_string(), "errorDemoUnavailable");
+}
+
+#[test]
 fn versions_before_1_6_know_no_options() {
     let mut given = Given::new(&[beta()]);
     given.options.window = GameWindow::Fullscreen;

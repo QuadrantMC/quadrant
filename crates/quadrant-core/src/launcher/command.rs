@@ -86,6 +86,9 @@ impl fmt::Debug for GameCommand {
 /// window and a server to join. Everything older knows none of them.
 const MODERN_MAIN: &str = "net.minecraft.client.main.Main";
 
+/// What starts Forge up to 1.12.
+const LAUNCHWRAPPER: &str = "net.minecraft.launchwrapper.Launch";
+
 /// Whether the game can open `quick_play` by itself. Joining a server works
 /// since 1.6, and opening a world since 1.20. Otherwise the game starts at its
 /// title screen.
@@ -111,8 +114,11 @@ impl GameCommand {
         let Start { game, options, .. } = start;
         let version = &game.version;
         let is_modern = version.minecraft_main_class == MODERN_MAIN;
-        if matches!(start.player, Player::Demo) && !is_modern {
-            // Older ones would start as the full game.
+        if matches!(start.player, Player::Demo)
+            && (!is_modern || version.main_class == LAUNCHWRAPPER)
+        {
+            // What is older would start as the full game, and Forge up to 1.12
+            // ends on purpose when it is asked for the demo.
             return Err(ErrorCode::DemoUnavailable.into());
         }
         let names = Names::new(start);
@@ -361,10 +367,16 @@ fn game_arguments(start: &Start<'_>, names: &Names, is_modern: bool) -> Vec<Stri
         return arguments;
     }
 
+    // Forge up to 1.12 takes an option without a value for one whose value comes
+    // next, and forgets the last one unless it is there twice.
+    let is_old_forge = version.main_class == LAUNCHWRAPPER;
     // What 1.6 to 1.12 can do although their files don't say so.
     let mut add = |name: &str, values: &[&str]| {
         if !arguments.iter().any(|argument| argument == name) {
             arguments.push(name.to_string());
+            if values.is_empty() && is_old_forge {
+                arguments.push(name.to_string());
+            }
             arguments.extend(values.iter().map(|value| value.to_string()));
         }
     };

@@ -1,27 +1,34 @@
 //! Installs real mod loaders from their real servers, next to the files that
-//! `launcher_install` leaves, and starts their games' command line. Run it by
-//! hand:
+//! `launcher_install` leaves, and puts their games' command lines together. Run
+//! it by hand:
 //!
 //! `cargo test -p quadrant-core --features launcher --test launcher_loaders -- --ignored --nocapture --test-threads 1`
+//!
+//! `scripts/start-games-linux.sh` really starts the games.
 #![cfg(feature = "launcher")]
 
-use std::{path::PathBuf, sync::Mutex, time::Instant};
+use std::{
+    io::{BufRead as _, BufReader, Read, Write as _},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use quadrant_core::{
+    Result,
     launcher::{
         command::{GameCommand, Player, Start},
         files::Check,
-        install::{InstallProgress, install_java},
+        install::{InstallProgress, Installed, install_java, install_version},
         instance::{InstanceLoader, LoaderVersion},
         loaders::{self, InstalledGame},
+        log_config::LogReader,
         manifest::{RECENT, VersionList},
-        options::InstanceOptions,
+        options::{InstanceOptions, StartOptions},
         shared::Shared,
     },
-    models::{
-        JavaChoice,
-        ModLoader::{self, *},
-    },
+    models::ModLoader::{self, *},
 };
 
 fn data_dir() -> PathBuf {
@@ -67,33 +74,13 @@ async fn check(minecraft: &str, kind: ModLoader, version: LoaderVersion) {
     println!("  again in {:?}", started.elapsed());
     assert_eq!(again.game.version.id, game.version.id);
 
-    let shared = Shared::new(&data_dir());
-    let java = install_java(
-        &shared,
-        &JavaChoice::Automatic,
-        &game.version.java,
-        &game.platform,
-        Check::Quick,
-        &|_| {},
-    )
-    .await
-    .unwrap();
     for library in &game.libraries {
         assert!(library.job.path.is_file(), "{}", library.name);
     }
     let options = InstanceOptions::default()
         .resolve(&Default::default())
         .unwrap();
-    let command = GameCommand::new(&Start {
-        shared: &shared,
-        game: &game,
-        java: &java,
-        env: &[],
-        options: &options,
-        player: Player::Demo,
-        game_folder: &data_dir().join("game"),
-    });
-    match command {
+    match command(&game, &options, &data_dir().join("game")).await {
         Ok(command) => {
             let line = command.arguments.join(" ");
             assert!(!line.contains("${"), "{line}");
@@ -103,12 +90,36 @@ async fn check(minecraft: &str, kind: ModLoader, version: LoaderVersion) {
                 game.version.main_class
             );
         }
-        // Only Babric's and other old games can't.
-        Err(error) => assert!(
-            minecraft.starts_with('b') || minecraft == "1.5.2",
-            "{error:#}"
-        ),
+        // Old Forge refuses the demo, and Minecraft before 1.6 has none.
+        Err(error) => {
+            let main_class = &game.version.main_class;
+            let is_old = main_class.contains("launchwrapper") || minecraft.starts_with('b');
+            assert!(is_old, "{error:#}");
+        }
     }
+}
+
+/// The command for the demo of `game`, with its Java installed.
+async fn command(game: &Installed, options: &StartOptions, folder: &Path) -> Result<GameCommand> {
+    let shared = Shared::new(&data_dir());
+    let java = install_java(
+        &shared,
+        &options.java,
+        &game.version.java,
+        &game.platform,
+        Check::Quick,
+        &|_| {},
+    )
+    .await?;
+    GameCommand::new(&Start {
+        shared: &shared,
+        game,
+        java: &java,
+        env: &[],
+        options,
+        player: Player::Demo,
+        game_folder: folder,
+    })
 }
 
 /// The newest Minecraft version that `kind` has.
@@ -157,4 +168,125 @@ async fn older_loaders_install() {
     // The last one with an installer of the first kind.
     let version = "14.23.5.2847".to_string();
     check("1.12.2", Forge, LoaderVersion::Exact { version }).await;
+}
+
+/// Starts the demo of every `loader:version` in `QUADRANT_TEST_GAMES` until its
+/// title screen should be there, and leaves its output and a picture in
+/// `QUADRANT_TEST_OUTPUT`. Does nothing without them, so that no game appears on
+/// the desktop of somebody who runs all of these tests.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts the game"]
+async fn games_start() {
+    let (Ok(games), Ok(output)) = (
+        std::env::var("QUADRANT_TEST_GAMES"),
+        std::env::var("QUADRANT_TEST_OUTPUT"),
+    ) else {
+        return;
+    };
+    let mut failed = Vec::new();
+    for game in games.split_whitespace() {
+        if !starts(game, Path::new(&output)).await {
+            failed.push(game);
+        }
+    }
+    assert!(failed.is_empty(), "didn't start: {failed:?}");
+}
+
+async fn starts(name: &str, output: &Path) -> bool {
+    let (loader, minecraft) = name.split_once(':').unwrap();
+    let kind = loaders::OFFERED
+        .into_iter()
+        .find(|kind| kind.modrinth_slug() == Some(loader));
+    let game = match kind {
+        Some(kind) => {
+            install(minecraft, kind, LoaderVersion::Recommended)
+                .await
+                .game
+        }
+        None => install_version(&Shared::new(&data_dir()), minecraft, Check::Quick, &|_| {})
+            .await
+            .unwrap(),
+    };
+    let folder = data_dir()
+        .join("games")
+        .join(format!("{loader}-{minecraft}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    // Otherwise the first screen asks about the narrator.
+    std::fs::write(
+        folder.join("options.txt"),
+        "onboardAccessibility:false\nmaxFps:10\n",
+    )
+    .unwrap();
+    game.assets.place(&folder).await.unwrap();
+    let mut options = InstanceOptions::default()
+        .resolve(&Default::default())
+        .unwrap();
+    options.max_memory = Some(2048);
+    let command = command(&game, &options, &folder).await.unwrap();
+    let mut child = std::process::Command::new(&command.program)
+        .args(&command.arguments)
+        .envs(
+            command
+                .env
+                .iter()
+                .map(|variable| (&variable.name, &variable.value)),
+        )
+        .current_dir(&command.folder)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let (send, lines) = std::sync::mpsc::channel();
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().unwrap()),
+        Box::new(child.stderr.take().unwrap()),
+    ];
+    for pipe in pipes {
+        let send = send.clone();
+        std::thread::spawn(move || {
+            let mut reader = LogReader::default();
+            for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                for line in reader.read(&line) {
+                    let _ = send.send(line);
+                }
+            }
+        });
+    }
+    drop(send);
+
+    let file = output.join(format!("{loader}-{minecraft}"));
+    let mut log = std::fs::File::create(file.with_added_extension("log")).unwrap();
+    let started = Instant::now();
+    // The sounds are among the last things that load.
+    let mut until = started + Duration::from_secs(300);
+    let mut has_sound = false;
+    while let Ok(line) = lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        writeln!(log, "{:?} {}", line.level, line.text).unwrap();
+        let is_sound = [
+            "Sound engine started",
+            "OpenAL initialized",
+            "Starting up SoundSystem",
+        ]
+        .iter()
+        .any(|sign| line.text.contains(sign));
+        if is_sound && !has_sound {
+            has_sound = true;
+            println!("{name} has sound after {:?}", started.elapsed());
+            until = Instant::now() + Duration::from_secs(30);
+        }
+    }
+    let ended = child.try_wait().unwrap();
+    println!("{name}: {ended:?}");
+    let picture = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-y", "-f", "x11grab"])
+        .args(["-i", &std::env::var("DISPLAY").unwrap()])
+        .args(["-frames:v", "1"])
+        .arg(file.with_added_extension("png"))
+        .status();
+    println!("  picture: {picture:?}");
+    let _ = child.kill();
+    let _ = child.wait();
+    has_sound && ended.is_none()
 }

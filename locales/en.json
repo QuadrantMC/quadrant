@@ -307,7 +307,7 @@
   "errorLoaderFilesMissing": "Some of the mod loader's files are missing. Install the loader again.",
   "errorLoaderUnavailable": "This mod loader has no such version for this Minecraft version. Pick another one.",
   "errorLoaderInstallFailed": "The mod loader's installer failed. Try again, or pick another version of the loader.",
-  "errorDemoUnavailable": "This Minecraft version has no demo. Connect your Minecraft account to play it, or pick 1.6 or later.",
+  "errorDemoUnavailable": "There is no demo of this version. Connect your Minecraft account to play it, or pick 1.6 or later, and 1.13 or later with Forge.",
   "errorZinkUnavailable": "Zink doesn't work on this computer. Turn it off in the graphics options.",
   "errorJavaUnavailable": "There is no such Java for this computer. Choose another version or your own Java.",
   "errorJavaUnusable": "This Java doesn't work. Check the path, or let Quadrant pick a Java.",
