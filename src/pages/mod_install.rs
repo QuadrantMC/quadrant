@@ -322,6 +322,7 @@ impl ModInstallView {
                 .read(cx)
                 .selected(cx)
                 .filter(|_| is_pack(self.item.mod_type)),
+            one_of_many: false,
         })
     }
 

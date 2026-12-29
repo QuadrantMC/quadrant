@@ -115,7 +115,7 @@ pub mod account;
 pub mod cache;
 pub mod config;
 pub mod content;
-mod download;
+pub mod download;
 pub mod error;
 pub mod events;
 pub mod fs;

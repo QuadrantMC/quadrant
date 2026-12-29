@@ -38,6 +38,9 @@ pub struct InstallRequest {
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
     pub content_location: Option<String>,
+    /// Whether whoever asked for it with others tells the user how all went,
+    /// so that nothing is said of each.
+    pub one_of_many: bool,
 }
 
 impl InstallRequest {
@@ -55,6 +58,7 @@ impl InstallRequest {
             },
             modpack: Some(target.name.clone()),
             content_location: location.filter(|_| is_pack(item.mod_type)),
+            one_of_many: false,
         }
     }
 
@@ -171,6 +175,10 @@ impl Op for ModOp {
     }
 
     fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        LocalPacks::changed(cx);
+        if matches!(self, Self::Install(request) if request.one_of_many) {
+            return;
+        }
         let (kind, text) = match result {
             Ok(()) => {
                 let done = match self {
@@ -183,7 +191,6 @@ impl Op for ModOp {
             Err(error) => (SnackbarKind::Error, error.clone()),
         };
         snackbar::show(cx, kind, text);
-        LocalPacks::changed(cx);
     }
 }
 
@@ -260,6 +267,7 @@ impl Installs {
                 file: FileChoice::Exact(String::new()),
                 modpack: None,
                 content_location: None,
+                one_of_many: false,
             });
             let progress = Progress {
                 download,
@@ -332,6 +340,7 @@ mod tests {
             },
             modpack: Some(modpack.into()),
             content_location: None,
+            one_of_many: false,
         })
     }
 
@@ -359,6 +368,7 @@ mod tests {
                 file: FileChoice::Exact("1".into()),
                 modpack: modpack.map(str::to_string),
                 content_location: location.map(str::to_string),
+                one_of_many: false,
             })
         };
         let running = shader(Some("Alpha"), None);

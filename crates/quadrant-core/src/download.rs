@@ -80,7 +80,7 @@ pub(crate) fn safe_download_file_name(download_url: &str, source: &ModSource) ->
 /// Lenient on purpose, unlike [`safe_download_file_name`]: an entry written
 /// under an older URL policy must still resolve to the jar it created, so it
 /// can be removed.
-pub(crate) fn download_file_name(download_url: &str) -> Option<String> {
+pub fn download_file_name(download_url: &str) -> Option<String> {
     reqwest::Url::parse(download_url)
         .ok()
         .and_then(|url| url.path_segments()?.next_back().map(ToOwned::to_owned))
