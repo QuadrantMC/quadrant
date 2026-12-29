@@ -5,9 +5,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, EventEmitter,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
+    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
@@ -41,7 +41,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::{CARD, Coming, PART},
+    motion::{CARD, CardId, Coming, PART},
     ops::InFlight,
     pages::{mod_grid::HintedList, modpack_view::Elsewhere},
     prefs::Prefs,
@@ -207,9 +207,9 @@ impl ModpackList {
         pair_modpacks(locals, self.cloud.read(cx).packs().iter().cloned())
     }
 
-    /// Where the card of `shown` was in the last frame that drew the list.
+    /// The card of `shown`, as the last frame that drew the list had it.
     /// `None` for one that wasn't on screen or is gone.
-    pub fn card_of(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    pub fn card_of(&mut self, shown: &Shown, cx: &mut Context<Self>) -> Option<CardId> {
         self.prepare(cx);
         let pack = self.packs.iter().find(|pack| match (pack, shown) {
             (Modpack::Local(local) | Modpack::Both(local, _), Shown::Local(name)) => {
@@ -220,7 +220,7 @@ impl ModpackList {
             }
             _ => false,
         })?;
-        self.cards.drawn_at(pack)
+        self.cards.seen(pack, cx)
     }
 
     /// Where the local modpack `name` is besides this computer.

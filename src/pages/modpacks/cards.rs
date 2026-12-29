@@ -2,14 +2,14 @@
 //! other in a short row. Pressing a row opens its Details, and what is rarely
 //! done with a pack is in its ⋯ menu.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::accesskit::Role;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
-    prelude::FluentBuilder as _, px, rems,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    rems,
 };
 use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, v_flex};
 use quadrant_core::{
@@ -32,6 +32,7 @@ use crate::{
     assets::MdIcon,
     i18n::{describe, t, t_with},
     local_packs::LocalPacks,
+    motion::{self, CardId},
     ops::{InFlight, op_button, start},
     pages::{
         dialog_choice,
@@ -48,16 +49,13 @@ pub enum OpenMods {
     Cloud(Rc<InstalledModpack>, CloudLink),
 }
 
-/// Where cards were drawn, by their ids.
-type Places = HashMap<SharedString, Bounds<Pixels>>;
-
 pub struct Cards {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
-    /// Where the last frame that drew the list drew each card, by its id.
-    /// `None` until the list is drawn again after other views covered it.
-    drawn: Rc<RefCell<Option<Places>>>,
+    /// The cards that were on screen in the last frame that drew the list.
+    /// `None` until it is drawn again after other views covered it.
+    drawn: Rc<RefCell<Option<HashSet<CardId>>>>,
 }
 
 impl Cards {
@@ -70,9 +68,9 @@ impl Cards {
         }
     }
 
-    /// Forgets where the cards were, before they are drawn again.
+    /// Forgets which cards were on screen, before they are drawn again.
     pub fn next_frame(&self) {
-        *self.drawn.borrow_mut() = Some(Places::new());
+        *self.drawn.borrow_mut() = Some(HashSet::new());
     }
 
     /// Forgets that the cards were drawn, as other views covered them since.
@@ -84,33 +82,43 @@ impl Cards {
         self.drawn.borrow().is_some()
     }
 
-    /// Where the card of `pack` was drawn, if it was on screen.
-    pub fn drawn_at(&self, pack: &Pack) -> Option<Bounds<Pixels>> {
-        let id = match pack {
-            Modpack::Local(local) | Modpack::Both(local, _) => id("pack", &local.name),
-            Modpack::Cloud(cloud) => id("cloud", &cloud.record.modpack_id),
-        };
-        self.drawn.borrow().as_ref()?.get(&id).copied()
+    /// The card of `pack`, if it was on screen.
+    pub fn seen(&self, pack: &Pack, cx: &Context<ModpackList>) -> Option<CardId> {
+        let drawn = self.drawn.borrow();
+        drawn.as_ref()?.get(&card_id(pack, cx)).cloned()
     }
 
-    /// Notes where the card with `id` is drawn, in which it is put.
-    fn note_place(&self, id: SharedString) -> impl IntoElement + use<> {
-        let drawn = self.drawn.clone();
-        let note = move |bounds, _: &mut _, _: &mut _| {
-            if let Some(drawn) = &mut *drawn.borrow_mut() {
-                drawn.insert(id, bounds);
-            }
-        };
-        canvas(note, |_, _, _, _| {}).absolute().inset_0()
+    /// The card of `pack`, which its page grows out of and shrinks back into.
+    fn opening(
+        &self,
+        pack: &Pack,
+        draw: impl Fn(&mut Context<ModpackList>) -> AnyElement,
+        cx: &mut Context<ModpackList>,
+    ) -> AnyElement {
+        let id = card_id(pack, cx);
+        let (placed, drawn) = (draw(cx), self.drawn.clone());
+        let seen = id.clone();
+        let card = motion::standing(
+            &id,
+            placed,
+            || draw(cx),
+            move || {
+                if let Some(drawn) = &mut *drawn.borrow_mut() {
+                    drawn.insert(seen);
+                }
+            },
+        );
+        div().mx_5().child(card).into_any_element()
     }
 
     /// The row of `pack`, whose parts `place` tells from the other rows'.
     pub fn row(&self, place: usize, pack: &Pack, cx: &mut Context<ModpackList>) -> AnyElement {
-        match pack {
+        let draw = |cx: &mut Context<ModpackList>| match pack {
             Modpack::Local(local) => self.local(place, local, None, cx),
             Modpack::Both(local, cloud) => self.local(place, local, Some(cloud), cx),
             Modpack::Cloud(cloud) => self.cloud_only(place, cloud, cx),
-        }
+        };
+        self.opening(pack, draw, cx)
     }
 
     /// The large card of the applied `pack`.
@@ -120,6 +128,16 @@ impl Cards {
             Modpack::Both(local, cloud) => (local, Some(cloud)),
             Modpack::Cloud(_) => unreachable!("only a local modpack is applied"),
         };
+        self.opening(pack, |cx| self.large(place, modpack, cloud, cx), cx)
+    }
+
+    fn large(
+        &self,
+        place: usize,
+        modpack: &Arc<LocalModpack>,
+        cloud: Option<&CloudPack>,
+        cx: &mut Context<ModpackList>,
+    ) -> AnyElement {
         let runs = match self.prism.read(cx).running(&modpack.name) {
             Some(instances) => t_with("runsInMinecraftAndPrism", &[("instances", &instances)]),
             None => t("runsInMinecraft"),
@@ -163,7 +181,6 @@ impl Cards {
             .gap_1()
             .rounded((theme::radius_card().to_pixels(theme::rem()) - OUTLINE).max(px(0.)))
             .map(theme::card)
-            .child(self.note_place(id("pack", &modpack.name)))
             .child(pack_ui::about(
                 &modpack.name,
                 local_facts(modpack),
@@ -188,7 +205,7 @@ impl Cards {
         // Around the card, so as not to cover the edges a theme gives it.
         div()
             .debug_selector(|| "applied-pack".into())
-            .mx_5()
+            .grid()
             .rounded(theme::radius_card())
             .border(OUTLINE)
             .border_color(theme::palette().positive)
@@ -218,7 +235,6 @@ impl Cards {
         let about = about(&modpack.name, badge, local_facts(modpack)).children(prism.map(muted));
         let open = modpack.clone();
         row(place, id("pack", &modpack.name), about, buttons)
-            .child(self.note_place(id("pack", &modpack.name)))
             .map(|row| {
                 opens(row, &modpack.name, cx, move || {
                     OpenMods::Local(open.clone())
@@ -261,8 +277,7 @@ impl Cards {
         let facts = cloud.map(cloud_facts).or(shared).unwrap_or_default();
         let badge = cloud.map(|_| widgets::synced_badge(t("badgeSynced")));
         let about = about(&modpack.name, badge, facts);
-        let row = row(place, id("pack", &modpack.name), about, buttons())
-            .child(self.note_place(id("pack", &modpack.name)));
+        let row = row(place, id("pack", &modpack.name), about, buttons());
         let open = cloud.and_then(|cloud| {
             let manifest = cloud.manifest.as_ref().ok()?.clone();
             Some((manifest, cloud.record.link()))
@@ -495,7 +510,6 @@ impl Cards {
         let open = manifest.cloned().map(|modpack| (modpack, record.link()));
         let about = about(&record.name, Some(badge), facts);
         let row = row(place, id("cloud", &record.modpack_id), about, buttons)
-            .child(self.note_place(id("cloud", &record.modpack_id)))
             .children(unreadable_cloud(pack));
         match open {
             Some((modpack, link)) => opens(row, &record.name, cx, move || {
@@ -559,6 +573,14 @@ impl Cards {
 /// How thick the line around the applied modpack's card is.
 const OUTLINE: Pixels = px(2.);
 
+fn card_id(pack: &Pack, cx: &Context<ModpackList>) -> CardId {
+    let item = match pack {
+        Modpack::Local(local) | Modpack::Both(local, _) => id("pack", &local.name),
+        Modpack::Cloud(cloud) => id("cloud", &cloud.record.modpack_id),
+    };
+    CardId::of(item, cx)
+}
+
 /// The id of a pack's `part`. It stays the pack's when the rows change places.
 fn id(part: &str, pack: &str) -> SharedString {
     format!("{part}:{pack}").into()
@@ -616,7 +638,6 @@ fn row(place: usize, id: SharedString, about: Div, buttons: Div) -> Stateful<Div
     v_flex()
         .id(id)
         .debug_selector(move || format!("pack-{place}"))
-        .mx_5()
         .py_3()
         .pl_5()
         .pr_3()

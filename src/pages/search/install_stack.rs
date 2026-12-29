@@ -89,7 +89,15 @@ impl InstallStack {
 
 impl Render for InstallStack {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let covered = self.open_one(cx).unwrap_or(0);
+        let mut covered = self.open_one(cx).unwrap_or(0);
+        // One that still grows out of its card lies over the page with that.
+        if self
+            .pages
+            .get(covered)
+            .is_some_and(|(page, _)| page.read(cx).growing())
+        {
+            covered = covered.saturating_sub(1);
+        }
         let shown = self.pages[covered..].iter().map(|(page, _)| page.clone());
         div()
             .absolute()
@@ -100,7 +108,6 @@ impl Render for InstallStack {
 
 #[cfg(test)]
 mod tests {
-    use gpui::Bounds;
     use quadrant_core::models::ModSource;
 
     use super::*;
@@ -119,7 +126,7 @@ mod tests {
             keeps_source: true,
             target: None,
             location: None,
-            from: OpenedFrom::Card(Bounds::default()),
+            from: OpenedFrom::Card(Default::default()),
         };
         stack.update_in(&mut cx, |stack, window, cx| {
             stack.open(open("Iris"), window, cx);

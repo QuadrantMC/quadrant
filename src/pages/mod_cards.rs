@@ -24,10 +24,10 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     mod_catalog::{ModCatalog, Tally},
-    motion::{Entrance, Grown},
+    motion::Entrance,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
-        mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, mod_card},
+        mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, opening_card},
     },
     prefs::Prefs,
     theme::{self, Colors, Tone},
@@ -40,14 +40,6 @@ const ROW_HINT: Pixels = px(190.);
 /// A view that shows a pack's mods in [`ModCards`].
 pub trait PackView: Sized + 'static {
     fn mod_cards(&self) -> &ModCards;
-
-    fn mod_cards_mut(&mut self) -> &mut ModCards;
-
-    /// Puts the view where it is on its way out of its pack's card, until told
-    /// otherwise.
-    fn grow(&mut self, grown: Grown) {
-        self.mod_cards_mut().grown = grown;
-    }
 
     /// What is above the cards and scrolls with them.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement;
@@ -119,8 +111,6 @@ pub struct ModCards {
     heights: RowHeights,
     /// The cards coming in.
     entrance: Entrance,
-    /// The view on its way out of the pack's card, or back.
-    grown: Grown,
 }
 
 impl ModCards {
@@ -161,18 +151,7 @@ impl ModCards {
             list: GridList::new(ROW_HINT),
             heights: RowHeights::default(),
             entrance,
-            grown: Grown::THERE,
         }
-    }
-
-    /// Where the header puts its bar, which grows, and what is under that.
-    pub fn grown(&self) -> &Grown {
-        &self.grown
-    }
-
-    /// Whether the bar may be on screen.
-    pub fn shows_header(&self) -> bool {
-        self.list.state().logical_scroll_top().item_ix == 0
     }
 
     /// Puts `cards` in place of the ones there are and asks about their mods.
@@ -258,7 +237,6 @@ impl ModCards {
             trailers: usize::from(self.found.is_empty()),
         };
         self.list.set_shape(shape);
-        let grown = self.grown.clone();
         let item = move |view: &mut V, ix, window: &mut Window, cx: &mut Context<V>| {
             let part = v_flex().w_full().px_4();
             match shape.item(ix) {
@@ -278,12 +256,12 @@ impl ModCards {
                             false => this.pb(view.gap()),
                         });
                     part.when(last, |this| this.pb_4())
-                        .child(grown.below(panel.child(cards)))
+                        .child(panel.child(cards))
                         .into_any_element()
                 }
                 Item::Trailer(_) => {
                     let empty = v_flex().w_full().child(view.empty(window, cx));
-                    part.pb_4().child(grown.below(empty)).into_any_element()
+                    part.pb_4().child(empty).into_any_element()
                 }
             }
         };
@@ -341,9 +319,9 @@ impl ModCards {
         cx: &mut Context<V>,
     ) -> AnyElement {
         let on_press: OnCardPress<V> =
-            Rc::new(|view, press, card, _, _, cx| view.press(press, card, cx));
-        let card = mod_card(index, card, status, slot, on_press, cx);
-        self.entrance.place(card, index).into_any_element()
+            Rc::new(|view, press, card, _, cx| view.press(press, card, cx));
+        let entrance = (&self.entrance, index);
+        opening_card(index, card, status, slot, on_press, entrance, cx)
     }
 
     /// The bar that searches the mods, with how many of what the view lists

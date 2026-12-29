@@ -50,8 +50,8 @@ impl SearchPage {
         let filters = cx.new(|cx| FiltersPanel::new(window, cx));
         let results = cx.new(|cx| SearchResults::new(filters.clone(), window, cx));
         let card_opened = cx.subscribe_in(&results, window, |this, _, card, window, cx| {
-            let CardOpened { card, bounds } = card;
-            this.open_details(card.clone(), OpenedFrom::Card(*bounds), window, cx);
+            let CardOpened { card, id } = card;
+            this.open_details(card.clone(), OpenedFrom::Card(id.clone()), window, cx);
         });
         Self {
             filters,
@@ -282,7 +282,7 @@ mod tests {
         let open = |cx: &mut gpui::VisualTestContext| {
             page.update_in(cx, |page, window, cx| {
                 let mod_ = result("Iris", ModSource::Online, 10, "2026-01-01");
-                let from = OpenedFrom::Card(gpui::Bounds::default());
+                let from = OpenedFrom::Card(Default::default());
                 page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
             });
             cx.run_until_parked();
