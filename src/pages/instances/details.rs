@@ -25,11 +25,8 @@ use crate::{
     instances::{Change, Group, Instances, Op, Target, play},
     local_packs::LocalPacks,
     ops::InFlight,
-    pages::{
-        pack_ui::{about, over_the_mods},
-        search::controls::option_chip,
-    },
-    theme::Tone,
+    pages::{pack_ui::about, search::controls::option_chip},
+    theme::{self, Tone},
     widgets::{self, Choice, Picker, Round},
 };
 
@@ -182,10 +179,13 @@ impl Details {
         let pack = pack.map(|pack| t_with("instanceModpack", &[("name", pack)]));
         let name = about(&instance.name, facts(instance).to_string(), [], pack);
         v_flex()
-            .mt_2()
+            .mx_4()
+            .my_4()
             .p_5()
             .gap_3()
-            .map(over_the_mods)
+            .rounded(theme::radius_card())
+            .map(theme::card)
+            .bg(theme::palette().surface)
             .child(
                 h_flex()
                     .flex_wrap()
@@ -200,12 +200,7 @@ impl Details {
                             .child(back)
                             .child(div().flex_1().min_w_0().child(name)),
                     )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(play)
-                            .child(menu::button(info, false, cx)),
-                    ),
+                    .child(h_flex().gap_2().child(play).child(menu::button(info, cx))),
             )
             .children(activity(info))
     }
@@ -270,22 +265,24 @@ impl Details {
             minecraft_version: instance.minecraft_version.clone(),
             loader: instance.loader.clone(),
         };
-        let changed = chosen.clone().filter(|chosen| *chosen != now);
+        let changed = chosen.filter(|chosen| *chosen != now);
         let older = changed.is_some() && form.is_before(&instance.minecraft_version);
         let id = self.id.clone();
-        let save = widgets::pill_button("save-game", Tone::Positive, t("useVersion"), None, cx)
-            .debug_selector(|| "save-game".into())
-            .map(widgets::disabled_when(changed.is_none()))
-            .on_click(move |_, _, cx| {
-                if let Some(game) = changed.clone() {
+        let save = changed.map(|game| {
+            let label = t("useVersion");
+            let save = widgets::pill_button("save-game", Tone::Positive, label, None, cx)
+                .debug_selector(|| "save-game".into())
+                .on_click(move |_, _, cx| {
+                    let game = game.clone();
                     let change = Change::Game {
                         minecraft_version: game.minecraft_version,
                         loader: game.loader,
                     };
                     let id = id.clone();
                     Instances::change(Op::Edit { id, change }, cx);
-                }
-            });
+                });
+            h_flex().child(save)
+        });
         let card = ui::section(t("tabVersion"))
             .child(self.game.clone())
             .when(older, |this| {
@@ -295,7 +292,7 @@ impl Details {
                         .child(widgets::warning_note(t("olderVersionWarning"))),
                 )
             })
-            .child(h_flex().child(save));
+            .children(save);
         vec![section(card)]
     }
 }

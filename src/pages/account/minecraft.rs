@@ -12,7 +12,7 @@ mod op;
 #[cfg(feature = "screenshot")]
 mod preview;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use gpui::{
     Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,

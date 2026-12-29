@@ -14,8 +14,8 @@ use crate::{
     theme::Tone,
 };
 
-/// The button that opens the menu, `on_card` or over the open instance.
-pub fn button(info: &InstanceInfo, on_card: bool, cx: &mut App) -> impl IntoElement + use<> {
+/// The button that opens the menu.
+pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
     let id = info.instance.id().to_string();
     let busy = InFlight::<Op>::is_any(cx, |op| {
         let does = matches!(
@@ -25,11 +25,10 @@ pub fn button(info: &InstanceInfo, on_card: bool, cx: &mut App) -> impl IntoElem
         does && op.instance() == Some(&id)
     });
     let idle = info.state == InstanceState::Idle;
-    let tone = if on_card { Tone::Inset } else { Tone::Neutral };
     let selector = format!("more-{id}");
     let button = menu_button(
         SharedString::from(selector.clone()),
-        tone,
+        Tone::Control,
         Some(&info.instance.name),
         busy,
         cx,

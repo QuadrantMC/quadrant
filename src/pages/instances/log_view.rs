@@ -231,6 +231,7 @@ impl Render for LogView {
                     .overflow_hidden()
                     .rounded(theme::radius_card())
                     .map(theme::card)
+                    .bg(theme::palette().surface)
                     .text_xs()
                     .child(content)
                     .vertical_scrollbar(&self.list),

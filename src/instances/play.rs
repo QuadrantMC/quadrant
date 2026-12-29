@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::{Icon, WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
     account::minecraft::MinecraftError,
+    error::is_signed_out,
     events::{PlayingAs, RunningGame},
     models::{InstallProgress, Step},
 };
@@ -41,13 +42,15 @@ pub fn play(target: Target, demo: bool, window: &mut Window, cx: &mut App) {
     InFlight::start_then(op, then, cx);
 }
 
-fn no_player(error: &MinecraftError, target: Target, window: &mut Window, cx: &mut App) {
+/// Says why there is nobody to play as, and what can be done about it.
+pub fn no_player(error: &MinecraftError, target: Target, window: &mut Window, cx: &mut App) {
     let said = minecraft::known_words(error);
     let text = match error {
         MinecraftError::PasswordRequired => {
             let again = move |window: &mut Window, cx: &mut App| play(target, false, window, cx);
             return minecraft::unlock(again, window, cx);
         }
+        MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
         // Nothing the user could do on the account page.
         MinecraftError::Unavailable
         | MinecraftError::Changed
@@ -60,7 +63,7 @@ fn no_player(error: &MinecraftError, target: Target, window: &mut Window, cx: &m
     };
     let body = move |_: &mut Window, cx: &mut App| {
         let target = target.clone();
-        let demo = widgets::pill_button("play-demo", Tone::Neutral, t("playDemo"), None, cx)
+        let demo = widgets::pill_button("play-demo", Tone::Control, t("playDemo"), None, cx)
             .debug_selector(|| "play-demo".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
@@ -103,7 +106,7 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
     let (kind, tone, label, icon) = match &state {
         InstanceState::Idle => ("play", Tone::Positive, "play", MdIcon::PlayArrow),
         InstanceState::Installing { .. } => {
-            ("cancel", Tone::Neutral, "cancelInstall", MdIcon::Close)
+            ("cancel", Tone::Control, "cancelInstall", MdIcon::Close)
         }
         InstanceState::Running { .. } => ("stop", Tone::Danger, "stopGame", MdIcon::Stop),
     };
@@ -138,20 +141,19 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
         })
 }
 
-/// "Assets · 43%"
+/// What an install does now.
 pub fn progress_line(progress: Option<InstallProgress>) -> SharedString {
-    let Some(InstallProgress { step, transfer }) = progress else {
+    let Some(InstallProgress { step, .. }) = progress else {
         return t("installPreparing");
     };
-    let step = t(match step {
+    t(match step {
         Step::Version => "installVersion",
         Step::Loader => "installLoader",
         Step::Game => "installGame",
         Step::Assets => "installAssets",
         Step::Java => "installJava",
         Step::Graphics => "installGraphics",
-    });
-    format!("{step} · {}%", transfer.progress().percent()).into()
+    })
 }
 
 /// Who plays, and how.

@@ -173,7 +173,7 @@ pub fn apply_modpack(instance: &Instance, pack: &LocalModpack, window: &mut Wind
     let body = move |_: &mut Window, cx: &mut App| {
         let keep = keep.clone();
         let label = t("modpackKeepGame");
-        let button = widgets::pill_button("keep-game", Tone::Neutral, label, None, cx)
+        let button = widgets::pill_button("keep-game", Tone::Control, label, None, cx)
             .debug_selector(|| "keep-game".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);

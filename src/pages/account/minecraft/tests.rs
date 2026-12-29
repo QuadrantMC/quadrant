@@ -45,11 +45,11 @@ fn info() -> AccountInfo {
     }
 }
 
-fn on(connection: Value) -> Value {
+pub fn on(connection: Value) -> Value {
     json!({ "enabled": true, "connection": connection })
 }
 
-fn connection(protection: &str, name: Option<&str>) -> Value {
+pub fn connection(protection: &str, name: Option<&str>) -> Value {
     json!({
         "protection": protection,
         "revision": 1,
@@ -62,7 +62,7 @@ fn connection(protection: &str, name: Option<&str>) -> Value {
 
 /// Answers `status` with `body`, if it isn't null, to requests that carry
 /// `token`.
-fn serve(
+pub fn serve(
     token: &str,
     method: httpmock::Method,
     path: &str,
@@ -218,7 +218,7 @@ impl App {
 }
 
 /// Xbox Live and Minecraft for the Microsoft access token `ms-<token>`.
-fn serve_xbox(token: &str, minecraft: (u16, Value)) {
+pub fn serve_xbox(token: &str, minecraft: (u16, Value)) {
     let xbox = |path: &'static str, asks: String, body: Value| {
         stand_in().mock(|when, then| {
             when.method(POST).path(path).body_includes(asks);
@@ -251,13 +251,13 @@ fn serve_xbox(token: &str, minecraft: (u16, Value)) {
     );
 }
 
-fn notch() -> (u16, Value) {
+pub fn notch() -> (u16, Value) {
     let profile = json!({ "id": "069a79f444e94726a5befca90e38aaf5", "name": "Notch" });
     (200, profile)
 }
 
 /// Serves a connection locked with `password`.
-fn serve_locked(token: &str, password: &str) {
+pub fn serve_locked(token: &str, password: &str) {
     let password = Password::new(password.into()).unwrap();
     let refresh_token = Secret::new("refresh".into());
     let (envelope, _) = Envelope::seal(&refresh_token, &password, "user-1").unwrap();

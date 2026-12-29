@@ -50,6 +50,16 @@ pub fn field(label: SharedString, control: impl IntoElement) -> Div {
         .child(control)
 }
 
+/// Two fields beside each other, each as wide as a picker may be.
+pub fn columns() -> Div {
+    div()
+        .grid()
+        .grid_cols(2)
+        .items_start()
+        .gap_4()
+        .max_w(rems(41.))
+}
+
 /// A text field, called `name` in the tests.
 pub fn text(name: &'static str, label: SharedString, state: &Entity<InputState>) -> Div {
     div()

@@ -6157,6 +6157,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest 0.13.5",
  "serde_json",
+ "sha1 0.11.0",
  "smallvec",
  "tempfile",
  "tokio",

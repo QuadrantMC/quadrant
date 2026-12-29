@@ -1,9 +1,9 @@
 //! The part of the Settings page about how every instance starts.
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    rems,
+    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::launcher::options::InstanceOptions;
@@ -57,7 +57,11 @@ impl Render for LauncherDefaults {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .child(div().child(t("launcherDefaults")))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(t("launcherDefaults")),
+            )
             .child(ui::hint(t("launcherDefaultsHint")));
         let fold = h_flex()
             .id("launcher-defaults")

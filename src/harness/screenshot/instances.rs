@@ -6,12 +6,16 @@ use anyhow::{Context as _, Result};
 use chrono::Utc;
 use gpui::{AppContext as _, px, size};
 use quadrant_core::{
+    account::minecraft::MinecraftError,
     events::{HostEvent, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader},
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
     },
-    models::{InstallProgress, LogLevel, LogLine, ModLoader, Step, Transfer},
+    models::{
+        EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, LogLevel, LogLine,
+        ModLoader, Step, Transfer,
+    },
 };
 use quadrant_host::{
     QuadrantHost,
@@ -117,9 +121,11 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         }
         let picture = |part| format!("instance-{name}{suffix}{part}.png");
         camera.take(stage, &picture("")).await?;
-        if matches!(tab, Tab::Java | Tab::LaunchOptions | Tab::Version) {
-            stage.wheel(4000.)?;
-            camera.take(stage, &picture("-end")).await?;
+        if matches!(tab, Tab::Java | Tab::LaunchOptions) {
+            let small = stage.update(|window, _| window.viewport_size())?;
+            stage.resize(size(small.width, px(1500.)))?;
+            camera.take(stage, &picture("-all")).await?;
+            stage.resize(small)?;
         }
     }
     stage.instances(|page, window, cx| page.preview_delete(&first, window, cx))?;
@@ -128,18 +134,20 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .await?;
     stage.close_dialogs().await?;
     let target = Target::Instance(made.instances[3].instance.id().to_string());
-    stage.update(|window, cx| play::play(target, false, window, cx))?;
+    stage
+        .update(|window, cx| play::no_player(&MinecraftError::NotConnected, target, window, cx))?;
     camera
         .take(stage, &format!("instance-play{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
     show_states(stage, made)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
-    stage.wheel(-9000.)?;
-    stage.wheel(900.)?;
+    let small = stage.update(|window, _| window.viewport_size())?;
+    stage.resize(size(small.width, px(4400.)))?;
     camera
         .take(stage, &format!("settings-launcher{suffix}.png"))
         .await?;
+    stage.resize(small)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
     stage.show(Route::Instances)
 }
@@ -204,6 +212,25 @@ async fn make(host: &QuadrantHost) -> Result<InstanceInfos> {
         std::fs::create_dir_all(saves.join(world))?;
         std::fs::write(saves.join(world).join("level.dat"), "world")?;
     }
+    launcher.edit(&id, |instance| {
+        instance.options = InstanceOptions {
+            java: Some(JavaChoice::Managed { major: 21 }),
+            min_memory: Some(1024),
+            max_memory: Some(6144),
+            jvm_args: Some("-XX:+UseZGC -Dname='with space'".into()),
+            game_args: Some("--username 'nobody'".into()),
+            env: Some(vec![EnvVar {
+                name: "MESA_LOADER_DRIVER_OVERRIDE".into(),
+                value: "radeonsi".into(),
+            }]),
+            window: Some(GameWindow::Size {
+                width: 1920,
+                height: 1080,
+            }),
+            graphics: Some(GraphicsChoice::Zink),
+            ..InstanceOptions::default()
+        };
+    })?;
     launcher
         .apply_modpack(&id, samples::ALPHA_PACK, false)
         .await?;
@@ -285,12 +312,14 @@ fn print_log(stage: &Stage, id: &str) -> Result<()> {
             "    at net.minecraft.client.sounds.SoundBufferLibrary.load(SoundBufferLibrary.java:42)",
         ),
     ];
+    let troubles = lines.split_off(2);
     lines.extend((0..30).map(|n| {
         let text = format!(
             "[12:02:{n:02}] [Server thread/INFO]: Alex has made the advancement [Stone Age {n}]"
         );
         line(info, &text)
     }));
+    lines.extend(troubles);
     let event = HostEvent::Instance(InstanceEvent {
         instance: id.to_string(),
         change: InstanceChange::Printed(lines.into()),

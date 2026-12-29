@@ -182,6 +182,7 @@ httpmock = { workspace = true }
 # `test-support`: the mod providers moved to a stand-in, see `test_app`.
 quadrant-core = { path = "crates/quadrant-core", features = ["test-support"] }
 quadrant-host = { path = "crates/quadrant-host", features = ["test-support"] }
+sha1 = { workspace = true }
 tempfile = "3"
 
 [build-dependencies]

@@ -186,12 +186,13 @@ fn card(info: &InstanceInfo, cx: &mut Context<InstancesPage>) -> AnyElement {
         .gap_3()
         .rounded(theme::radius_card())
         .map(theme::card)
+        .bg(p.surface)
         .role(Role::Button)
         .aria_label(instance.name.clone())
         .tab_index(0)
         .cursor_pointer()
-        .focus_visible(|this| this.bg(p.card_hover));
-    widgets::glow(card, Colors::new(p.card, p.card_hover, p.text))
+        .focus_visible(|this| this.bg(p.control));
+    widgets::glow(card, Colors::new(p.surface, p.control, p.text))
         .around_buttons()
         .on_click(cx.listener({
             let id = id.clone();
@@ -209,7 +210,7 @@ fn card(info: &InstanceInfo, cx: &mut Context<InstancesPage>) -> AnyElement {
                     h_flex()
                         .gap_2()
                         .child(name)
-                        .child(apart(menu::button(info, true, cx))),
+                        .child(apart(menu::button(info, cx))),
                 )
                 .child(muted(facts(instance)))
                 .children(modpack.map(|line| muted(line).truncate()))

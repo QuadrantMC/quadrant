@@ -201,6 +201,7 @@ impl OptionsForm {
         ui::section(t(title(group)))
             .children(follows)
             .child(body)
+            .children((group == Group::Graphics).then(graphics::explanation))
             .into_any_element()
     }
 }

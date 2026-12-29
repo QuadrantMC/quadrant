@@ -79,8 +79,14 @@ impl OptionsForm {
             .gap_4()
             .child(ui::switch_row(switch, t("useZink")))
             .children(problem)
-            .child(ui::hint(t("zinkText")))
-            .child(ui::hint(t("zinkWhen")))
-            .child(ui::hint(t("zinkNewMinecraft")))
     }
+}
+
+/// What Zink is, also for who follows the settings.
+pub fn explanation() -> Div {
+    v_flex()
+        .gap_2()
+        .child(ui::hint(t("zinkText")))
+        .child(ui::hint(t("zinkWhen")))
+        .child(ui::hint(t("zinkNewMinecraft")))
 }

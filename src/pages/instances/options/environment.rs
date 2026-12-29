@@ -127,7 +127,7 @@ impl OptionsForm {
         let rows: Vec<_> = rows.collect();
         let add = widgets::small_pill_button(
             "add-variable",
-            Tone::Neutral,
+            Tone::Control,
             t("addVariable"),
             Some(MdIcon::Add),
             cx,

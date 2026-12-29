@@ -4,7 +4,6 @@
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
@@ -325,7 +324,7 @@ impl GameForm {
         self.loader_version.offer(choices, chosen, window, cx);
     }
 
-    fn render_version(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_snapshots(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let snapshots = self.snapshots;
         let switch = widgets::setting_switch("snapshots", snapshots)
             .debug_selector(|| "snapshots".into())
@@ -333,17 +332,14 @@ impl GameForm {
                 this.snapshots = !snapshots;
                 this.changed(cx);
             }));
-        let picker = self.version.field().debug_selector(|| "version".into());
-        ui::field(t("minecraftVersion"), picker)
-            .when_some(self.failed_versions(cx), |this, failed| this.child(failed))
-            .child(ui::switch_row(switch, t("showSnapshots")))
+        ui::switch_row(switch, t("showSnapshots"))
     }
 
     fn failed_versions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Loadable::Failed(error) = &self.versions else {
             return None;
         };
-        let retry = widgets::small_pill_button("retry", Tone::Neutral, t("tryAgain"), None, cx)
+        let retry = widgets::small_pill_button("retry", Tone::Control, t("tryAgain"), None, cx)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.read_versions(cx);
                 this.read_loaders(cx);
@@ -411,7 +407,7 @@ impl GameForm {
 fn forge_links(cx: &App) -> impl IntoElement + use<> {
     let link = |id: &'static str, label, address: &'static str| {
         let icon = Some(crate::assets::MdIcon::OpenInNew);
-        widgets::small_pill_button(id, Tone::Neutral, t(label), icon, cx)
+        widgets::small_pill_button(id, Tone::Control, t(label), icon, cx)
             .debug_selector(move || id.into())
             .on_click(move |_, _, cx| web::open_external(address, cx))
     };
@@ -430,29 +426,23 @@ fn forge_links(cx: &App) -> impl IntoElement + use<> {
 impl Render for GameForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_pickers(window, cx);
+        let version = self.version.field().debug_selector(|| "version".into());
         let loader = self.loader.field().debug_selector(|| "loader".into());
         let loader_version = self.game.loader.is_some().then(|| {
             let picker = self.loader_version.field();
             let picker = picker.debug_selector(|| "loader-version".into());
             ui::field(t("loaderVersion"), picker)
-                .flex_1()
-                .flex_basis(rems(12.))
         });
         v_flex()
             .gap_4()
-            .child(self.render_version(cx))
             .child(
-                h_flex()
-                    .items_start()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(
-                        ui::field(t("loader"), loader)
-                            .flex_1()
-                            .flex_basis(rems(12.)),
-                    )
-                    .children(loader_version),
+                ui::columns()
+                    .child(ui::field(t("minecraftVersion"), version))
+                    .child(ui::field(t("loader"), loader)),
             )
+            .children(self.failed_versions(cx))
+            .child(self.render_snapshots(cx))
+            .children(loader_version.map(|version| ui::columns().child(version)))
             .children(self.render_notes(cx))
     }
 }

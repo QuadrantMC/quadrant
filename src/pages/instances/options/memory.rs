@@ -157,7 +157,7 @@ impl OptionsForm {
             (self.subject == Subject::Settings && self.own.max_memory.is_some()).then(|| {
                 let label = t("automatic");
                 let button =
-                    widgets::small_pill_button("memory-automatic", Tone::Neutral, label, None, cx)
+                    widgets::small_pill_button("memory-automatic", Tone::Control, label, None, cx)
                         .debug_selector(|| "memory-automatic".into())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.change(Group::Memory, |options| options.max_memory = None, cx);

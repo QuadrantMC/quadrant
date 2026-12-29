@@ -228,7 +228,7 @@ impl OptionsForm {
             .child(
                 widgets::small_pill_button(
                     "browse-java",
-                    Tone::Neutral,
+                    Tone::Control,
                     t("browse"),
                     Some(MdIcon::Folder),
                     cx,
@@ -236,7 +236,7 @@ impl OptionsForm {
                 .on_click(cx.listener(|this, _, window, cx| this.browse_java(window, cx))),
             )
             .child(
-                widgets::small_pill_button("check-java", Tone::Neutral, t("checkJava"), None, cx)
+                widgets::small_pill_button("check-java", Tone::Control, t("checkJava"), None, cx)
                     .debug_selector(|| "check-java".into())
                     .loading(is_checking)
                     .map(widgets::disabled_when(typed.trim().is_empty()))

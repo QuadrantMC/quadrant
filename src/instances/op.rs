@@ -3,6 +3,7 @@
 use gpui::{App, SharedString};
 use quadrant_core::{
     account::minecraft::MinecraftError,
+    error::is_signed_out,
     launcher::{
         files::Check,
         instance::{InstanceLoader, NewInstance},
@@ -175,6 +176,10 @@ impl ops::Op for Op {
                     Ok(_) => {}
                     Err(PlayError::Cancelled) => return Ok(Outcome::Cancelled),
                     Err(PlayError::Account(error)) => return Ok(Outcome::NoPlayer(error)),
+                    // Nobody is signed in to Quadrant ID, which keeps the account.
+                    Err(PlayError::Failed(error)) if is_signed_out(&error) => {
+                        return Ok(Outcome::NoPlayer(MinecraftError::Failed(error)));
+                    }
                     Err(PlayError::PreLaunch(code)) => return Ok(Outcome::PreLaunchFailed(code)),
                     Err(error) => return Err(error.into()),
                 }

@@ -135,6 +135,7 @@ impl Render for CreateForm {
         self.name.update(cx, |name, cx| {
             name.set_placeholder(suggested, window, cx);
         });
+        let modpack = self.modpack.field().debug_selector(|| "modpack".into());
         // The heading and the buttons stay in a small window.
         let room = window.viewport_size().height - rems(15.).to_pixels(window.rem_size());
         div()
@@ -149,13 +150,19 @@ impl Render for CreateForm {
                         v_flex()
                             .pr_3()
                             .gap_4()
-                            .child(ui::text_field("instance-name", "name", &self.name))
                             .child(
-                                ui::field(
-                                    t("modpackOptional"),
-                                    self.modpack.field().debug_selector(|| "modpack".into()),
-                                )
-                                .child(ui::hint(t("modpackOptionalHint"))),
+                                v_flex()
+                                    .gap_2()
+                                    .child(
+                                        ui::columns()
+                                            .child(ui::text_field(
+                                                "instance-name",
+                                                "name",
+                                                &self.name,
+                                            ))
+                                            .child(ui::field(t("modpackOptional"), modpack)),
+                                    )
+                                    .child(ui::hint(t("modpackOptionalHint"))),
                             )
                             .child(self.game.clone()),
                     ),
