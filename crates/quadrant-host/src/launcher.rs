@@ -30,6 +30,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
 
 use quadrant_core::{
@@ -41,6 +42,7 @@ use quadrant_core::{
         loaders,
         options::InstanceOptions,
         shared::Shared,
+        worlds,
     },
     models::{InstallProgress, LogLine, ModLoader, stated_version},
     pack_dir::PackDir,
@@ -265,6 +267,17 @@ impl Launcher {
             return Err(error);
         }
         Ok(instance)
+    }
+
+    /// The folders of the instance's worlds.
+    pub fn worlds(&self, id: &str) -> Result<Vec<String>> {
+        Ok(worlds::worlds(&self.game_folder(id)?))
+    }
+
+    /// The newest report of a crash there is, however old.
+    pub fn crash_report(&self, id: &str) -> Result<Option<PathBuf>> {
+        let folder = self.game_folder(id)?;
+        Ok(run::crash_report(&folder, SystemTime::UNIX_EPOCH))
     }
 
     /// The last lines that the instance's last start printed, the newest last.

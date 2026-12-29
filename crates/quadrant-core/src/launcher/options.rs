@@ -64,6 +64,41 @@ pub struct StartOptions {
 }
 
 impl InstanceOptions {
+    /// What the settings in `values` say. Only the memory can be unset, which
+    /// leaves it to Quadrant, and there is no [`Self::quick_play`].
+    pub fn defaults(values: &Values) -> Self {
+        Self {
+            java: Some(settings::LAUNCHER_JAVA.read(values)),
+            min_memory: settings::LAUNCHER_MIN_MEMORY.read(values),
+            max_memory: settings::LAUNCHER_MAX_MEMORY.read(values),
+            jvm_args: Some(settings::LAUNCHER_JVM_ARGS.read(values)),
+            game_args: Some(settings::LAUNCHER_GAME_ARGS.read(values)),
+            env: Some(settings::LAUNCHER_ENV.read(values)),
+            wrapper: Some(settings::LAUNCHER_WRAPPER.read(values)),
+            pre_launch: Some(settings::LAUNCHER_PRE_LAUNCH.read(values)),
+            post_exit: Some(settings::LAUNCHER_POST_EXIT.read(values)),
+            window: Some(settings::LAUNCHER_WINDOW.read(values)),
+            quick_play: None,
+            graphics: Some(settings::LAUNCHER_GRAPHICS.read(values)),
+        }
+    }
+
+    /// Makes these the settings in `values`, whose [`Self::defaults`] they were
+    /// before a change.
+    pub fn save_as_defaults(self, values: &mut Values) {
+        settings::LAUNCHER_JAVA.write(values, self.java.unwrap_or_default());
+        settings::LAUNCHER_MIN_MEMORY.write(values, self.min_memory);
+        settings::LAUNCHER_MAX_MEMORY.write(values, self.max_memory);
+        settings::LAUNCHER_JVM_ARGS.write(values, self.jvm_args.unwrap_or_default());
+        settings::LAUNCHER_GAME_ARGS.write(values, self.game_args.unwrap_or_default());
+        settings::LAUNCHER_ENV.write(values, self.env.unwrap_or_default());
+        settings::LAUNCHER_WRAPPER.write(values, self.wrapper.unwrap_or_default());
+        settings::LAUNCHER_PRE_LAUNCH.write(values, self.pre_launch.unwrap_or_default());
+        settings::LAUNCHER_POST_EXIT.write(values, self.post_exit.unwrap_or_default());
+        settings::LAUNCHER_WINDOW.write(values, self.window.unwrap_or_default());
+        settings::LAUNCHER_GRAPHICS.write(values, self.graphics.unwrap_or_default());
+    }
+
     /// These options with the settings in `values` for what isn't chosen.
     pub fn resolve(&self, values: &Values) -> Result<StartOptions> {
         let chosen = self.clone();
@@ -212,6 +247,30 @@ mod tests {
         assert_eq!(own.min_memory, Some(2048));
         assert!(own.jvm_args.is_empty() && own.env.is_empty());
         assert_eq!(own.graphics, GraphicsChoice::Default);
+    }
+
+    #[test]
+    fn the_settings_are_read_back_as_they_were_saved() {
+        let options = InstanceOptions {
+            java: Some(JavaChoice::Managed { major: 21 }),
+            min_memory: None,
+            max_memory: Some(4096),
+            jvm_args: Some("-Da=1".to_string()),
+            game_args: Some(String::new()),
+            env: Some(vec![EnvVar {
+                name: "A".to_string(),
+                value: "1".to_string(),
+            }]),
+            wrapper: Some("gamemoderun".to_string()),
+            pre_launch: Some("true".to_string()),
+            post_exit: Some("false".to_string()),
+            window: Some(GameWindow::Fullscreen),
+            quick_play: None,
+            graphics: Some(GraphicsChoice::Zink),
+        };
+        let mut values = Values::new();
+        options.clone().save_as_defaults(&mut values);
+        assert_eq!(InstanceOptions::defaults(&values), options);
     }
 
     #[test]

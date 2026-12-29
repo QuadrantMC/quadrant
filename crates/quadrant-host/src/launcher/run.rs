@@ -151,7 +151,7 @@ async fn wait(
 
 /// The newest report of a crash since `since`: the game's own, or Java's when
 /// that itself crashed.
-fn crash_report(game_folder: &Path, since: SystemTime) -> Option<PathBuf> {
+pub(super) fn crash_report(game_folder: &Path, since: SystemTime) -> Option<PathBuf> {
     let files = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten();
     let reports = files(game_folder.join("crash-reports"));
     let of_java = files(game_folder.to_path_buf()).filter(|file| {

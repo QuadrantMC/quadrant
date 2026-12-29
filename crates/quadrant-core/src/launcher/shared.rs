@@ -22,6 +22,10 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(data_dir: &Path) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Ok(base) = std::env::var("QUADRANT_TEST_LAUNCHER_BASE") {
+            return Self::with_sources(data_dir, Sources::at(&base));
+        }
         Self::with_sources(data_dir, Sources::default())
     }
 
