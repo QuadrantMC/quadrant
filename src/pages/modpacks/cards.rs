@@ -48,13 +48,16 @@ pub enum OpenMods {
     Cloud(Rc<InstalledModpack>, CloudLink),
 }
 
+/// Where cards were drawn, by their ids.
+type Places = HashMap<SharedString, Bounds<Pixels>>;
+
 pub struct Cards {
     cloud: Entity<CloudList>,
     installer: Entity<Installer>,
     pub(super) prism: Entity<PrismMenus>,
     /// Where the last frame that drew the list drew each card, by its id.
     /// `None` until the list is drawn again after other views covered it.
-    drawn: Rc<RefCell<Option<HashMap<SharedString, Bounds<Pixels>>>>>,
+    drawn: Rc<RefCell<Option<Places>>>,
 }
 
 impl Cards {
@@ -69,7 +72,7 @@ impl Cards {
 
     /// Forgets where the cards were, before they are drawn again.
     pub fn next_frame(&self) {
-        *self.drawn.borrow_mut() = Some(HashMap::new());
+        *self.drawn.borrow_mut() = Some(Places::new());
     }
 
     /// Forgets that the cards were drawn, as other views covered them since.
