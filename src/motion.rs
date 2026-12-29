@@ -196,11 +196,11 @@ pub const CARD: Play = Play {
     bounce: 1.,
 };
 
-/// The install page out of its card and back. Its panel goes hundreds of
-/// pixels, so it hardly bounces.
+/// A mod's or a modpack's page out of its card, and back in the same time. Its
+/// panel goes hundreds of pixels, so it hardly bounces.
 pub const GROW: Play = Play {
     come: Beat::enter(1.6),
-    go: Beat::leave(1.1),
+    go: Beat::enter(1.6),
     travel: 2. / 3.,
     bounce: 0.24,
 };
@@ -1903,6 +1903,11 @@ mod tests {
         let mut found = Vec::new();
         scan(&src, &src, &mut found);
         assert!(found.is_empty(), "use a primitive of motion.rs: {found:?}");
+    }
+
+    #[test]
+    fn a_page_goes_back_into_its_card_in_the_time_it_came() {
+        assert_eq!(GROW.come.time(), GROW.go.time());
     }
 
     #[test]
