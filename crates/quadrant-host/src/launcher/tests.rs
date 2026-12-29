@@ -445,7 +445,7 @@ async fn only_the_game_itself_gets_the_access_token() {
     assert!(account(play().await).contains("no Minecraft account"));
     fake.cloud()
         .connect(Protection::Password, "envelope".to_string());
-    assert!(!matches!(play().await, Ok(_)));
+    assert!(play().await.is_err());
 
     fake.cloud()
         .connect(Protection::Server, "refresh".to_string());
@@ -503,7 +503,7 @@ async fn a_modpack_finds_its_instance_and_keeps_it() {
         panic!("a shader pack doesn't go into a modpack");
     };
     let dirs: Vec<_> = dirs.iter().map(|dir| dir.root().to_path_buf()).collect();
-    assert_eq!(dirs, [game_folder.clone()]);
+    assert_eq!(dirs, std::slice::from_ref(&game_folder));
     let locations = host.get_installed_content(true).unwrap();
     assert_eq!(locations[1].id, format!("instance:{}", instance.id()));
     let folder = host
