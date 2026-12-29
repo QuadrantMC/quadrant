@@ -40,6 +40,9 @@ pub struct SyncPanel {
     /// The name of the pack on this computer, if it is installed.
     local_name: Option<String>,
     open: bool,
+    /// The members in the order they were first listed. Streamer mode numbers
+    /// them by it, so a number stays someone's when another member is kicked.
+    met: Vec<String>,
 }
 
 impl SyncPanel {
@@ -64,6 +67,7 @@ impl SyncPanel {
             modpack_id,
             local_name,
             open: false,
+            met: Vec::new(),
         }
     }
 
@@ -202,7 +206,12 @@ impl Render for SyncPanel {
             return div();
         };
         let owners = &pack.record.owners;
-        let names = names(owners, Prefs::global(cx).streamer_mode);
+        for member in owners {
+            if !self.met.contains(&member.username) {
+                self.met.push(member.username.clone());
+            }
+        }
+        let names = names(owners, &self.met, Prefs::global(cx).streamer_mode);
         let p = theme::palette();
         let header = h_flex()
             .id("sync-panel")
@@ -253,17 +262,17 @@ impl Render for SyncPanel {
     }
 }
 
-/// What the members of a pack are called on screen. Streamer mode numbers them,
-/// so that whom to kick can still be told.
-fn names(members: &[ModpackOwner], streamer_mode: bool) -> Vec<SharedString> {
-    let name = |(index, member): (usize, &ModpackOwner)| {
-        if streamer_mode {
-            t_with("hiddenMember", &[("number", &(index + 1).to_string())])
-        } else {
-            member.username.clone().into()
+/// What the members of a pack are called on screen. Streamer mode numbers them
+/// as they are in `met`, so that whom to kick can still be told.
+fn names(members: &[ModpackOwner], met: &[String], streamer_mode: bool) -> Vec<SharedString> {
+    let name = |member: &ModpackOwner| {
+        let place = met.iter().position(|known| *known == member.username);
+        match place.filter(|_| streamer_mode) {
+            Some(place) => t_with("hiddenMember", &[("number", &(place + 1).to_string())]),
+            None => member.username.clone().into(),
         }
     };
-    members.iter().enumerate().map(name).collect()
+    members.iter().map(name).collect()
 }
 
 /// Why a cloud pack can't be installed or shared, when its mod list can't be
@@ -290,7 +299,12 @@ pub fn ask_delete(record: &SyncedModpack, window: &mut Window, cx: &mut App) {
 
 /// Asks who to invite to a Quadrant Sync pack, and whether as an admin.
 pub fn ask_invite(modpack_id: String, window: &mut Window, cx: &mut App) {
-    let username = cx.new(|cx| InputState::new(window, cx).placeholder(t("username")));
+    let hides = Prefs::global(cx).streamer_mode;
+    let username = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(t("username"))
+            .masked(hides)
+    });
     let admin: Entity<bool> = cx.new(|_| false);
     let body = {
         let (username, admin) = (username.clone(), admin.clone());
@@ -339,11 +353,16 @@ mod tests {
 
     #[test]
     fn streamer_mode_numbers_the_members() {
-        let members = ["alex", "sam"].map(|name| ModpackOwner {
+        let member = |name: &str| ModpackOwner {
             username: name.into(),
             admin: false,
-        });
-        assert_eq!(names(&members, false), ["alex", "sam"]);
-        assert_eq!(names(&members, true), ["Member 1", "Member 2"]);
+        };
+        let met = ["alex", "sam", "kim"].map(String::from);
+        let listed = [member("alex"), member("sam")];
+        assert_eq!(names(&listed, &met, false), ["alex", "sam"]);
+        assert_eq!(names(&listed, &met, true), ["Member 1", "Member 2"]);
+        // Listed in another order, without the one who was kicked.
+        let listed = [member("kim"), member("alex")];
+        assert_eq!(names(&listed, &met, true), ["Member 3", "Member 1"]);
     }
 }
