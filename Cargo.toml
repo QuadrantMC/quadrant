@@ -83,14 +83,6 @@ windows-native-keyring-store = "1.1.0"
 zeroize = "1.9.2"
 zip = "9.2.2"
 
-# Unoptimized, a Minecraft password takes seconds to derive a key from.
-[profile.dev.package]
-argon2.opt-level = 3
-blake2.opt-level = 3
-# And the files of a game take a minute to hash.
-sha1.opt-level = 3
-sha2.opt-level = 3
-
 # Quadrant's binary name from the Tauri app, which login items, the AUR and
 # Flatpak packages and taskbar pins name.
 [[bin]]
@@ -299,3 +291,9 @@ gpui-base = { opt-level = 3 }
 gpui-component = { opt-level = 3 }
 taffy = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
+# Unoptimized, a Minecraft password takes seconds to derive a key from.
+argon2.opt-level = 3
+blake2.opt-level = 3
+# And the files of a game take a minute to hash.
+sha1.opt-level = 3
+sha2.opt-level = 3
