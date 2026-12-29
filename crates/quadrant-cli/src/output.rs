@@ -7,6 +7,8 @@ use std::{
 use anyhow::{Error, Result, bail};
 use chrono::{DateTime, Utc};
 use quadrant_core::events::{HostEvent, ModProgress, ModStage};
+#[cfg(feature = "launcher")]
+use quadrant_core::{events::InstanceChange, models::Step};
 use quadrant_host::QuadrantHost;
 use serde::Serialize;
 use serde_json::Value;
@@ -188,10 +190,37 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
             ("Downloading modpack".to_string(), progress)
         }
         HostEvent::ExportProgress(progress) => ("Exporting modpack".to_string(), progress),
+        #[cfg(feature = "launcher")]
+        HostEvent::Instance(event) => return install_line(&event.change),
         _ => return None,
     };
     Some((
         format!("{}: {}%", plain(&label), progress.percent()),
+        progress.is_done(),
+    ))
+}
+
+#[cfg(feature = "launcher")]
+fn install_line(change: &InstanceChange) -> Option<(String, bool)> {
+    let InstanceChange::Installing(progress) = change else {
+        return None;
+    };
+    let label = match progress.step {
+        Step::Version => "Looking up the version",
+        Step::Loader => "Installing the mod loader",
+        Step::Game => "Downloading Minecraft",
+        Step::Assets => "Downloading sounds and languages",
+        Step::Java => "Downloading Java",
+        Step::Graphics => "Downloading Zink",
+    };
+    let transfer = progress.transfer;
+    // Nothing is missing, or it isn't known yet what is.
+    if transfer.files == 0 {
+        return None;
+    }
+    let progress = transfer.progress();
+    Some((
+        format!("{label}: {}%", progress.percent()),
         progress.is_done(),
     ))
 }

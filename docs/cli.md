@@ -25,7 +25,7 @@ From the repository's root:
 cargo build --release -p quadrant-cli
 ```
 
-The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. `--features launcher` adds the `minecraft` commands, which the released packages don't have yet. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
+The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. `--features launcher` adds the `minecraft` and `instance` commands, which the released packages don't have yet. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
 
 The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and stages it for them.
 
@@ -108,7 +108,33 @@ quadrantmc prism apply MODPACK INSTANCE
 quadrantmc prism detach INSTANCE
 ```
 
-Locations are `minecraft` or `prism:<instance>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
+Locations are `minecraft`, `prism:<instance>` or, in a build with the feature `launcher`, `instance:<id>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
+
+### Instances
+
+Only in a build with the feature `launcher`. An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
+
+```sh
+quadrantmc instance list
+quadrantmc instance show ID
+quadrantmc instance create NAME [--minecraft latest|snapshot|VERSION] [--loader none|LOADER] [--loader-version latest|recommended|VERSION] [--modpack NAME | --for-modpack NAME] [options]
+quadrantmc instance set ID [--name NAME] [--minecraft VERSION] [--loader LOADER] [--loader-version VERSION] [--modpack NAME [--take-game] | --no-modpack] [options] [--unset OPTION,…]
+quadrantmc instance duplicate ID NAME
+quadrantmc instance delete ID [--yes]
+quadrantmc instance versions [--all]
+quadrantmc instance loaders MINECRAFT [--loader LOADER]
+quadrantmc instance java [--check PATH]
+quadrantmc instance install ID [--repair]
+quadrantmc instance play ID [--demo] [--detach] [--password-stdin]
+quadrantmc instance stop ID [--force]
+quadrantmc instance logs ID [-n LINES | --folder]
+```
+
+The options of `create` and `set` say how the game starts: `--java auto|MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS` and `--graphics default|zink`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. `--world` and `--server` are unset with `quick-play`.
+
+`play` downloads what is missing, starts the game and prints its log on stderr until it ends. It fails when the game crashed. Ctrl+C asks the game to save and end, and a second one ends it at once. With `--detach` the command returns once the game runs, and the game goes on without it. What the game prints from then on, its exit code and the post-exit command are lost. The game's own files in `logs` stay. `stop` ends a game that the app or another command started too.
+
+Playing needs the Minecraft account that is connected in the app. If its sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`. When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--demo` needs no account. Minecraft has it since 1.6.
 
 ### Quadrant ID, Minecraft, notifications and Sync
 
@@ -217,4 +243,4 @@ quadrantmc --json modpack list | jq '.[].name'
 
 ## Not in the CLI
 
-These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account, its password and Minecraft sessions are in the app only too, in builds with the feature `launcher`.
+These belong to the desktop shell and have no CLI command: the app updater, windows, the tray, zoom, the UI language and decorations, file watching, and the last opened page. Connecting a Minecraft account and setting its password are in the app only too, in builds with the feature `launcher`.

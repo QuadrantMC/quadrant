@@ -4,6 +4,8 @@ mod config;
 mod content;
 mod deeplink;
 mod i18n;
+#[cfg(feature = "launcher")]
+mod instance;
 #[cfg(target_os = "linux")]
 mod krunner;
 #[cfg(feature = "launcher")]
@@ -95,6 +97,10 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(subcommand)]
     Minecraft(minecraft::MinecraftCommand),
+    /// Create, install and play Minecraft instances.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand)]
+    Instance(instance::InstanceCommand),
     /// Read and answer Quadrant ID notifications.
     #[command(subcommand)]
     Notifications(notifications::NotificationsCommand),
@@ -230,6 +236,8 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Account(command) => account::run(command, ctx).await,
         #[cfg(feature = "launcher")]
         Command::Minecraft(command) => minecraft::run(command, ctx).await,
+        #[cfg(feature = "launcher")]
+        Command::Instance(command) => instance::run(command, ctx).await,
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
         Command::Uploads(command) => uploads::run(command, ctx).await,
@@ -274,9 +282,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_launcher_has_the_minecraft_commands() {
+    fn only_the_launcher_has_its_commands() {
         let command = Cli::command();
-        let offered = command.find_subcommand("minecraft").is_some();
-        assert_eq!(offered, cfg!(feature = "launcher"));
+        for name in ["minecraft", "instance"] {
+            let offered = command.find_subcommand(name).is_some();
+            assert_eq!(offered, cfg!(feature = "launcher"), "{name}");
+        }
+        command.debug_assert();
     }
 }

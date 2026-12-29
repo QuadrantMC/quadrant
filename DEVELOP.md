@@ -145,6 +145,14 @@ What the server and the app each keep is in quadrant-core's `account::minecraft`
 
 Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
 
+## Instances
+
+Only in a build with the feature `launcher`. An instance is `instances/<id>` in the data folder: `instance.json`, the game folder `minecraft`, and `run`, which exists once it was played. What instances share (versions, libraries, assets, Java) is in `launcher`.
+
+`run/game.json` names the game that runs by its process id and start time, and `run/lock` keeps two Quadrants from installing or starting the same instance. The game doesn't end with Quadrant: the next Quadrant, the app or `quadrantmc`, finds it by that file, shows it as running, can stop it, and counts its play time up to the last line of the game's own `latest.log`. What the game prints after Quadrant closed, its exit code and the post-exit command are lost.
+
+`run/output.log` has what the last game printed, without the access token and at most 8 MB, and `output.old.log` what came before. Stopping a game asks it to save and end, and ends it by force after 20 seconds.
+
 ## Taskbar progress
 
 An update download, an export and a modpack download show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.

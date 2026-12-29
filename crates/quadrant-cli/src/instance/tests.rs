@@ -1,0 +1,134 @@
+use clap::Parser;
+use serde_json::Value;
+
+use super::*;
+
+#[derive(Debug, Parser)]
+struct Typed {
+    #[command(subcommand)]
+    command: InstanceCommand,
+}
+
+fn typed(line: &str) -> Result<InstanceCommand, clap::Error> {
+    let words = std::iter::once("instance").chain(line.split_whitespace());
+    Ok(Typed::try_parse_from(words)?.command)
+}
+
+async fn json(ctx: &Ctx, line: &str) -> Value {
+    let report = run(typed(line).unwrap(), ctx).await.unwrap();
+    serde_json::from_str(&report.rendered(true).unwrap().unwrap()).unwrap()
+}
+
+async fn text(ctx: &Ctx, line: &str) -> String {
+    let report = run(typed(line).unwrap(), ctx).await.unwrap();
+    report.rendered(false).unwrap().unwrap_or_default()
+}
+
+async fn failure(ctx: &Ctx, line: &str) -> String {
+    match run(typed(line).unwrap(), ctx).await {
+        Ok(_) => panic!("{line} worked"),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// An instance, without asking Mojang which versions there are.
+fn existing(ctx: &Ctx, name: &str) -> String {
+    let instance = ctx.host.launcher().create(NewInstance {
+        name: name.to_string(),
+        minecraft_version: "1.21.1".to_string(),
+        loader: None,
+        options: InstanceOptions::default(),
+    });
+    instance.unwrap().id().to_string()
+}
+
+#[tokio::test]
+async fn an_instance_is_changed_copied_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+
+    let line = format!(
+        "set {id} --loader fabric --loader-version 0.16.9 --max-memory 4096 --env A=1 \
+         --env B=2=3 --window 1280x720 --server example.org --jvm-args -Dx=y"
+    );
+    let changed = json(&ctx, &line).await;
+    assert_eq!(changed["id"], id.as_str());
+    assert_eq!(changed["state"]["kind"], "idle");
+    assert!(changed["loader"].to_string().contains("0.16.9"));
+
+    // One change leaves the others alone.
+    let line = format!("set {id} --env A --unset window,jvm-args --name Islands");
+    json(&ctx, &line).await;
+    let instance = ctx.host.launcher().get(&id).unwrap().instance;
+    let options = &instance.options;
+    let env = options.env.as_ref().unwrap();
+    assert_eq!((env[0].name.as_str(), env[0].value.as_str()), ("B", "2=3"));
+    assert_eq!((env.len(), options.max_memory), (1, Some(4096)));
+    assert!(options.window.is_none() && options.jvm_args.is_none());
+    assert!(options.quick_play.is_some());
+
+    // By its name too. Another loader doesn't keep the version of the last one.
+    let changed = json(&ctx, "set islands --loader quilt").await;
+    assert_eq!(changed["name"], "Islands");
+    assert!(changed["loader"].to_string().contains("latest"));
+    let changed = json(&ctx, "set islands --loader none").await;
+    assert!(changed["loader"].is_null());
+
+    json(&ctx, "duplicate islands Copy").await;
+    assert_eq!(json(&ctx, "list").await.as_array().unwrap().len(), 2);
+    assert!(text(&ctx, "show copy").await.contains("1.21.1"));
+    text(&ctx, "delete copy --yes").await;
+    assert_eq!(json(&ctx, "list").await.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_mistake_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Mine");
+    for wrong in [
+        "--name Other --loader-version 1.0",
+        "--name Other --java /no/such/java",
+        "--name Other --max-memory 1",
+        "--name Other --modpack missing",
+    ] {
+        failure(&ctx, &format!("set {id} {wrong}")).await;
+        let instance = ctx.host.launcher().get(&id).unwrap().instance;
+        assert_eq!(instance.name, "Mine", "{wrong}");
+        assert_eq!(instance.options, InstanceOptions::default(), "{wrong}");
+    }
+    for wrong in [
+        "set x --window big",
+        "set x --loader rift",
+        "set x --world A --server b",
+        "play x --demo --password-stdin",
+    ] {
+        assert!(typed(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_two_instances_have_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let (first, second) = (existing(&ctx, "Twin!"), existing(&ctx, "Twin!"));
+    let refusal = failure(&ctx, "show twin!").await;
+    assert!(refusal.contains(&first) && refusal.contains(&second));
+    assert!(failure(&ctx, "show nobody").await.contains("nobody"));
+}
+
+#[tokio::test]
+async fn what_never_ran_has_no_log_and_stops_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Quiet");
+    assert_eq!(text(&ctx, &format!("logs {id}")).await, "");
+    text(&ctx, &format!("stop {id}")).await;
+
+    let folder = ctx.host.launcher().game_folder(&id).unwrap();
+    let world = folder.join("saves/Home");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), "").unwrap();
+    assert!(show::losses(&folder).contains("(Home)"));
+}
