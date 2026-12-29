@@ -62,7 +62,7 @@ fn side(input: &Entity<InputState>, cx: &App) -> Option<u32> {
 }
 
 impl WindowFields {
-    pub fn new(subject: &Subject, window: &mut Window, cx: &mut Context<OptionsForm>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<OptionsForm>) -> Self {
         let kinds = vec![
             Choice::translated("windowDefault", Kind::Default),
             Choice::translated("windowSize", Kind::Size),
@@ -85,20 +85,6 @@ impl WindowFields {
         let (width, width_events) = input(sized, window, cx);
         let (height, height_events) = input(sized, window, cx);
         let (server, server_events) = input(OptionsForm::server_edited, window, cx);
-        if let Subject::Instance(id) = subject {
-            let id = id.clone();
-            let worlds =
-                Backend::global(cx).run(cx, |host| async move { host.launcher().worlds(&id) });
-            cx.spawn(async move |form, cx| {
-                // Without them there is nothing to pick, which is said.
-                let worlds = worlds.await.unwrap_or_default();
-                let _ = form.update(cx, |form, cx| {
-                    form.window.worlds = worlds;
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
         Self {
             kind,
             width,
@@ -114,6 +100,28 @@ impl WindowFields {
 }
 
 impl OptionsForm {
+    /// Looks for the instance's worlds again.
+    pub fn read_worlds(&mut self, cx: &mut Context<Self>) {
+        let Subject::Instance(id) = &self.subject else {
+            return;
+        };
+        let id = id.clone();
+        let worlds = Backend::global(cx).run(cx, |host| async move { host.launcher().worlds(&id) });
+        cx.spawn(async move |form, cx| {
+            // Without them there is nothing to pick, which is said.
+            let worlds = worlds.await.unwrap_or_default();
+            let _ = form.update(cx, |form, cx| {
+                form.window.worlds = worlds;
+                // World was chosen before there was one.
+                if form.window.chosen_goal == Goal::World && form.own.quick_play.is_none() {
+                    form.goal_picked(Goal::World, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kind = match self.own.window.unwrap_or_default() {
             GameWindow::Default => Kind::Default,

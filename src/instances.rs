@@ -25,6 +25,7 @@ use crate::{
 };
 
 mod group;
+pub mod mismatch;
 mod op;
 pub mod play;
 
@@ -100,12 +101,13 @@ impl Instances {
     }
 
     /// The instance that Play on a modpack starts, which is also the host's
-    /// answer: the one that has it and was played last.
+    /// answer: the one that has it and was played last, those with the game it
+    /// is made for first.
     pub fn of_modpack(&self, pack: &str) -> Option<&InstanceInfo> {
         let with_it = self.all().iter();
         with_it
             .filter(|info| info.modpack.as_deref() == Some(pack))
-            .max_by_key(|info| info.instance.last_played)
+            .max_by_key(|info| info.suits_its_modpack())
     }
 
     /// How the instance's last game ended, if that was seen.

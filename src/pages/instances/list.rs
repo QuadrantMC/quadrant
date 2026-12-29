@@ -8,7 +8,6 @@ use gpui::{
     Styled as _, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{h_flex, v_flex};
-use quadrant_core::launcher::instance::Instance;
 use quadrant_host::launcher::InstanceInfo;
 
 use super::{InstancesPage, create, menu};
@@ -17,6 +16,7 @@ use crate::{
     i18n::{t, t_count, t_with},
     instances::{
         Target,
+        mismatch::facts,
         play::{self, activity},
     },
     loadable::Loadable,
@@ -105,13 +105,6 @@ fn empty(cx: &App) -> impl IntoElement {
         )
         .child(div().mt_5().child(create_button(cx))),
     )
-}
-
-/// "Fabric · 1.21.1"
-pub fn facts(instance: &Instance) -> SharedString {
-    let loader = instance.loader.as_ref();
-    let loader = loader.map_or_else(|| t("vanilla"), |loader| loader.kind.to_string().into());
-    format!("{loader} · {}", instance.minecraft_version).into()
 }
 
 /// When the instance was played, in days, since the hour hardly matters.

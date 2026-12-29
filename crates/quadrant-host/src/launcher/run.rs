@@ -166,7 +166,12 @@ pub(super) fn crash_report(game_folder: &Path, since: SystemTime) -> Option<Path
     });
     let (_, path) = written.max()?;
     let is_javas = path.parent() == Some(game_folder);
-    match is_javas.then(|| forget_token(&path)).unwrap_or(Ok(())) {
+    let hidden = if is_javas {
+        forget_token(&path)
+    } else {
+        Ok(())
+    };
+    match hidden {
         Ok(()) => Some(path),
         Err(error) => {
             log::warn!("Not offering {}: {error}", path.display());

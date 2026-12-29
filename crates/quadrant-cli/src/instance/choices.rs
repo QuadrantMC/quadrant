@@ -183,8 +183,8 @@ fn java(raw: &str) -> Result<JavaChoice> {
 }
 
 impl Choices {
-    /// Changes `options` to what was chosen.
-    pub fn make(&self, options: &mut InstanceOptions) -> Result<()> {
+    /// Changes `options`, which follow `defaults`, to what was chosen.
+    pub fn make(&self, options: &mut InstanceOptions, defaults: &InstanceOptions) -> Result<()> {
         for name in &self.unset {
             match name {
                 Named::Java => options.java = None,
@@ -209,7 +209,11 @@ impl Choices {
                 Some((name, value)) => (name, Some(value)),
                 None => (variable.as_str(), None),
             };
-            let env = options.env.get_or_insert_default();
+            // Its own ones take the place of the settings', so it gets those too.
+            let env = options.env.get_or_insert_with(|| {
+                let env = defaults.env.as_ref();
+                env.cloned().unwrap_or_default()
+            });
             env.retain(|variable| variable.name != name);
             env.extend(value.map(|value| EnvVar {
                 name: name.to_string(),

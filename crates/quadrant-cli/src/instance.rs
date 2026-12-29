@@ -150,7 +150,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
         }
         InstanceCommand::Show { instance } => shown(launcher, &find(launcher, &instance)?),
         InstanceCommand::Create(args) => create(*args, ctx).await,
-        InstanceCommand::Set(args) => set(*args, launcher).await,
+        InstanceCommand::Set(args) => set(*args, ctx).await,
         InstanceCommand::Duplicate { instance, name } => {
             let id = find(launcher, &instance)?;
             let copy = launcher.duplicate(&id, name).await?;
@@ -238,7 +238,8 @@ fn shown(launcher: &Launcher, id: &str) -> Result<Report> {
 async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
     let launcher = ctx.host.launcher();
     let mut options = InstanceOptions::default();
-    args.choices.make(&mut options)?;
+    let defaults = InstanceOptions::defaults(&ctx.host.config_values()?);
+    args.choices.make(&mut options, &defaults)?;
     let minecraft_version = match (&args.for_modpack, args.minecraft) {
         // The modpack says it below. An instance has to have one until then.
         (Some(_), _) => "-".to_string(),
@@ -263,7 +264,9 @@ async fn create(args: CreateArgs, ctx: &Ctx) -> Result<Report> {
     shown(launcher, instance.id())
 }
 
-async fn set(args: SetArgs, launcher: &Launcher) -> Result<Report> {
+async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
+    let launcher = ctx.host.launcher();
+    let defaults = InstanceOptions::defaults(&ctx.host.config_values()?);
     let id = find(launcher, &args.instance)?;
     let minecraft = match &args.minecraft {
         Some(wanted) => Some(minecraft_version(launcher, Some(wanted)).await?),
@@ -279,7 +282,7 @@ async fn set(args: SetArgs, launcher: &Launcher) -> Result<Report> {
             instance.minecraft_version.clone_from(minecraft);
         }
         args.loader.change(&mut instance.loader)?;
-        args.choices.make(&mut instance.options)
+        args.choices.make(&mut instance.options, &defaults)
     };
     change(&mut changed)?;
     if let Some(modpack) = &args.modpack {

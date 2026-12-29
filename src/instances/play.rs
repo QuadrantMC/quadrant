@@ -13,7 +13,7 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
-use super::{Instances, Op, Outcome, Target};
+use super::{Instances, Op, Outcome, Target, mismatch};
 use crate::{
     app,
     assets::MdIcon,
@@ -84,24 +84,28 @@ pub fn no_player(error: &MinecraftError, target: Target, window: &mut Window, cx
     );
 }
 
-/// The state of what `target` starts, and the id of the instance if there is
-/// one already.
-pub fn state(target: &Target, cx: &mut App) -> (Option<String>, InstanceState) {
+/// The instance that `target` starts, if there is one already.
+fn find(target: &Target, cx: &mut App) -> Option<InstanceInfo> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let info = match target {
         Target::Instance(id) => instances.get(id),
         Target::Modpack(pack) => instances.of_modpack(pack),
     };
-    info.map_or_else(Default::default, |info| {
-        (Some(info.instance.id().to_string()), info.state.clone())
-    })
+    info.cloned()
 }
 
 /// The button that starts the game of `target`, and is how to end that or its
 /// install while there is one. Its parts are called after `name`.
 pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
-    let (id, state) = state(&target, cx);
+    let info = find(&target, cx);
+    let id = info.as_ref().map(|info| info.instance.id().to_string());
+    let state = info.as_ref().map(|info| info.state.clone());
+    let state = state.unwrap_or_default();
+    // Who plays the modpack expects its game. The instance's page says itself
+    // that it has another.
+    let mismatched = info.filter(|_| matches!(target, Target::Modpack(_)));
+    let mismatched = mismatched.and_then(|info| Some((info.made_for.clone()?, info)));
     // Two things may start the same instance: it, and its modpack.
     let target = id.clone().map_or(target, Target::Instance);
     let (kind, tone, label, icon) = match &state {
@@ -134,9 +138,10 @@ pub fn button(name: &str, target: Target, cx: &mut App) -> Button {
                 .children((!busy).then(|| Icon::new(icon).size_5()))
                 .child(div().child(t(label))),
         )
-        .on_click(move |_, window, cx| match &op {
-            Op::Play { target, demo } => play(target.clone(), *demo, window, cx),
-            op => {
+        .on_click(move |_, window, cx| match (&op, &mismatched) {
+            (Op::Play { .. }, Some((game, info))) => mismatch::ask_and_play(info, game, window, cx),
+            (Op::Play { target, demo }, None) => play(target.clone(), *demo, window, cx),
+            (op, _) => {
                 InFlight::start(op.clone(), cx);
             }
         })

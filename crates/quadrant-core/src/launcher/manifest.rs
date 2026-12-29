@@ -75,3 +75,35 @@ impl VersionList {
             })
     }
 }
+
+/// Whether the release `version` came out before `than`, by their numbers. It
+/// is false of anything but releases, whose names don't tell.
+pub fn is_older(version: &str, than: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u32>> {
+        let numbers = version.split('.').map(|number| number.parse().ok());
+        numbers.collect()
+    };
+    let (version, than) = (numbers(version), numbers(than));
+    version
+        .zip(than)
+        .is_some_and(|(version, than)| version < than)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn releases_are_compared_by_their_numbers() {
+        for (version, than, older) in [
+            ("1.9", "1.21.1", true),
+            ("1.21", "1.21.1", true),
+            ("1.21.11", "26.1", true),
+            ("26.1", "1.21.11", false),
+            ("1.21.1", "1.21.1", false),
+            ("25w14a", "26.1", false),
+        ] {
+            assert_eq!(is_older(version, than), older, "{version} {than}");
+        }
+    }
+}

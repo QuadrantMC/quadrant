@@ -99,6 +99,25 @@ impl InstanceOptions {
         settings::LAUNCHER_GRAPHICS.write(values, self.graphics.unwrap_or_default());
     }
 
+    /// These options, and those of `others` for what isn't chosen.
+    pub fn or(self, others: &Self) -> Self {
+        let others = others.clone();
+        Self {
+            java: self.java.or(others.java),
+            min_memory: self.min_memory.or(others.min_memory),
+            max_memory: self.max_memory.or(others.max_memory),
+            jvm_args: self.jvm_args.or(others.jvm_args),
+            game_args: self.game_args.or(others.game_args),
+            env: self.env.or(others.env),
+            wrapper: self.wrapper.or(others.wrapper),
+            pre_launch: self.pre_launch.or(others.pre_launch),
+            post_exit: self.post_exit.or(others.post_exit),
+            window: self.window.or(others.window),
+            quick_play: self.quick_play.or(others.quick_play),
+            graphics: self.graphics.or(others.graphics),
+        }
+    }
+
     /// These options with the settings in `values` for what isn't chosen.
     pub fn resolve(&self, values: &Values) -> Result<StartOptions> {
         let chosen = self.clone();

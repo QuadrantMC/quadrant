@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext as _, Entity, InteractiveElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{WindowExt as _, dialog::DialogId, h_flex, input::InputState, v_flex};
+use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
 use quadrant_core::{launcher::instance::Instance, models::LocalModpack};
 
 use super::ui;
@@ -13,10 +13,9 @@ use crate::{
     backend::Backend,
     dialog::{Ask, Ready},
     i18n::{t, t_count, t_with},
-    instances::{self, Change, Instances, Op, Outcome},
+    instances::{self, Change, Instances, Op, Outcome, mismatch},
     ops::InFlight,
     pages::pack_ui::local_facts,
-    theme::Tone,
     widgets,
 };
 
@@ -161,37 +160,13 @@ pub fn apply_modpack(instance: &Instance, pack: &LocalModpack, window: &mut Wind
         InFlight::start(op(false), cx);
         return;
     }
-    let text = t_with(
-        "modpackOtherGame",
-        &[
-            ("name", &pack.name),
-            ("game", &local_facts(pack)),
-            ("own", &super::list::facts(instance)),
-        ],
-    );
+    let text = mismatch::text(&pack.name, &local_facts(pack), instance);
     let (take, keep) = (op(true), op(false));
-    let body = move |_: &mut Window, cx: &mut App| {
-        let keep = keep.clone();
-        let label = t("modpackKeepGame");
-        let button = widgets::pill_button("keep-game", Tone::Control, label, None, cx)
-            .debug_selector(|| "keep-game".into())
-            .on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                InFlight::start(keep.clone(), cx);
-            });
-        v_flex()
-            .gap_4()
-            .child(text.clone())
-            .child(h_flex().child(button))
+    let then = move |takes, _: &mut Window, cx: &mut App| {
+        let op = if takes { &take } else { &keep };
+        InFlight::start(op.clone(), cx);
     };
-    Ask::new(t("modpackOtherGameTitle"), t("modpackTakeGame")).open(
-        body,
-        move |_, cx| {
-            InFlight::start(take, cx);
-        },
-        window,
-        cx,
-    );
+    mismatch::ask(text, &pack.version, instance, then, window, cx);
 }
 
 /// Closes `dialog` once the op it started worked.

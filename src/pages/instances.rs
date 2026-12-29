@@ -67,11 +67,13 @@ impl InstancesPage {
         Instances::changed(cx);
     }
 
-    /// Closes an instance that is gone.
+    /// Closes an instance that is gone. One that was made just now may not be in
+    /// the list yet.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let gone = self.open.as_ref().is_some_and(|(details, _)| {
             let instances = self.instances.read(cx);
-            instances.is_ready() && instances.get(details.read(cx).id()).is_none()
+            let details = details.read(cx);
+            instances.is_ready() && details.was_seen() && instances.get(details.id()).is_none()
         });
         if gone {
             self.open = None;

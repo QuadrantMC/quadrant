@@ -38,7 +38,10 @@ pub enum Subject {
 
 pub struct OptionsForm {
     subject: Subject,
-    /// For the settings, these are the settings.
+    /// The instance's as they are saved. Of a group it can have only some.
+    saved: InstanceOptions,
+    /// These with all of each group the instance has something of. For the
+    /// settings, these are the settings.
     own: InstanceOptions,
     /// What an instance follows.
     defaults: InstanceOptions,
@@ -74,15 +77,35 @@ impl OptionsForm {
             lines: lines::Lines::new(window, cx),
             environment: environment::Rows::default(),
             memory: memory::Memory::new(window, cx),
-            window: window::WindowFields::new(&subject, window, cx),
+            window: window::WindowFields::new(window, cx),
             java: java::JavaFields::new(window, cx),
             graphics: graphics::Zink::new(cx),
+            saved: own.clone(),
             own,
             subject,
         };
         this.fill(window, cx);
         this.read_defaults(window, cx);
         this
+    }
+
+    /// Shows `own`, the options of an instance that wasn't known before.
+    pub fn show_own(&mut self, own: InstanceOptions, window: &mut Window, cx: &mut Context<Self>) {
+        self.own = own.clone();
+        self.saved = own;
+        self.complete();
+        self.fill(window, cx);
+        cx.notify();
+    }
+
+    /// Has the groups that the instance has only a part of show the rest as the
+    /// settings have it, which the game is started with. Says whether that
+    /// changed anything.
+    fn complete(&mut self) -> bool {
+        let own = Group::complete(&self.saved, &self.defaults);
+        let changed = own != self.own;
+        self.own = own;
+        changed
     }
 
     fn read_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -99,6 +122,9 @@ impl OptionsForm {
                         this.fill(window, cx);
                     }
                     this.defaults = defaults;
+                    if matches!(this.subject, Subject::Instance(_)) && this.complete() {
+                        this.fill(window, cx);
+                    }
                     cx.notify();
                 }
                 Err(error) => instances::fail(error, cx),
@@ -134,6 +160,7 @@ impl OptionsForm {
         if self.own == before {
             return;
         }
+        group.copy(&self.own, &mut self.saved);
         let options = Box::new(self.own.clone());
         let op = match &self.subject {
             Subject::Instance(id) => Op::Edit {

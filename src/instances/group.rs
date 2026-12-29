@@ -16,6 +16,32 @@ pub enum Group {
 }
 
 impl Group {
+    const ALL: [Self; 8] = [
+        Self::Java,
+        Self::Memory,
+        Self::Arguments,
+        Self::Environment,
+        Self::Commands,
+        Self::Window,
+        Self::QuickPlay,
+        Self::Graphics,
+    ];
+
+    /// `own` with all of each group that it has something of. The rest of those
+    /// is as in `defaults`, which is what the game is started with: `quadrantmc`
+    /// can set one option by itself.
+    pub fn complete(own: &InstanceOptions, defaults: &InstanceOptions) -> InstanceOptions {
+        let mut whole = own.clone().or(defaults);
+        if let (Some(min), Some(max)) = (whole.min_memory, whole.max_memory) {
+            whole.min_memory = Some(min.min(max));
+        }
+        let mut complete = InstanceOptions::default();
+        for group in Self::ALL.into_iter().filter(|group| group.is_own(own)) {
+            group.copy(&whole, &mut complete);
+        }
+        complete
+    }
+
     /// Makes this group in `to` as it is in `from`.
     pub fn copy(self, from: &InstanceOptions, to: &mut InstanceOptions) {
         match self {
@@ -51,6 +77,28 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_group_is_completed_from_the_settings() {
+        let own = InstanceOptions {
+            max_memory: Some(1024),
+            wrapper: Some("nice".to_string()),
+            ..Default::default()
+        };
+        let defaults = InstanceOptions {
+            min_memory: Some(2048),
+            jvm_args: Some("-Da=1".to_string()),
+            wrapper: Some("gamemoderun".to_string()),
+            post_exit: Some("sync".to_string()),
+            ..Default::default()
+        };
+        let complete = Group::complete(&own, &defaults);
+        // At its start it can't have more than at most.
+        assert_eq!(complete.min_memory, Some(1024));
+        assert_eq!(complete.wrapper.as_deref(), Some("nice"));
+        assert_eq!(complete.post_exit.as_deref(), Some("sync"));
+        assert_eq!(complete.jvm_args, None, "it follows all of these");
+    }
 
     #[test]
     fn a_group_is_copied_without_the_others() {

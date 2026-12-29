@@ -1,4 +1,5 @@
 use clap::Parser;
+use quadrant_core::{models::EnvVar, settings::Values};
 use serde_json::Value;
 
 use super::*;
@@ -80,6 +81,30 @@ async fn an_instance_is_changed_copied_and_deleted() {
     assert!(text(&ctx, "show copy").await.contains("1.21.1"));
     text(&ctx, "delete copy --yes").await;
     assert_eq!(json(&ctx, "list").await.as_array().unwrap().len(), 1);
+}
+
+/// The game gets the variables of one place only.
+#[tokio::test]
+async fn the_first_variable_joins_those_of_the_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    let variable = |name: &str| EnvVar {
+        name: name.to_string(),
+        value: "1".to_string(),
+    };
+    let defaults = InstanceOptions {
+        env: Some(vec![variable("MANGOHUD"), variable("DEBUG")]),
+        ..Default::default()
+    };
+    let change = |values: &mut Values| defaults.clone().save_as_defaults(values);
+    ctx.host.change_settings(change).unwrap();
+    json(&ctx, &format!("set {id} --env A=1 --env DEBUG")).await;
+    let instance = ctx.host.launcher().get(&id).unwrap().instance;
+    assert_eq!(
+        instance.options.env,
+        Some(vec![variable("MANGOHUD"), variable("A")])
+    );
 }
 
 #[tokio::test]

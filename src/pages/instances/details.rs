@@ -7,13 +7,13 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _, v_flex};
-use quadrant_core::launcher::instance::Instance;
+use quadrant_core::launcher::{instance::Instance, manifest::is_older};
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
 use super::{
     dialogs,
     game::{Game, GameForm},
-    list::{facts, last_played, time_played},
+    list::{last_played, time_played},
     log_view::LogView,
     menu,
     options::{OptionsForm, Subject},
@@ -22,7 +22,11 @@ use super::{
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
-    instances::{Change, Group, Instances, Op, Target, play},
+    instances::{
+        Change, Group, Instances, Op, Target,
+        mismatch::{self, facts},
+        play,
+    },
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{pack_ui::about, search::controls::option_chip},
@@ -84,6 +88,9 @@ impl Tab {
 pub struct Details {
     id: String,
     instances: Entity<Instances>,
+    /// The instance as it was when this was last told of a change, once it is
+    /// in the list.
+    known: Option<InstanceInfo>,
     tab: Tab,
     game: Entity<GameForm>,
     options: Entity<OptionsForm>,
@@ -96,16 +103,16 @@ impl EventEmitter<Back> for Details {}
 impl Details {
     pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let instances = Instances::global(cx);
-        cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&instances, window, |this, _, window, cx| {
+            this.follow(window, cx)
+        })
+        .detach();
         InFlight::<Op>::follow(cx);
-        let info = instances.read(cx).get(&id).cloned();
-        let game = info.as_ref().map(|info| Game {
-            minecraft_version: info.instance.minecraft_version.clone(),
-            loader: info.instance.loader.clone(),
-        });
+        let known = instances.read(cx).get(&id).cloned();
+        let game = known.as_ref().map(|info| Game::of(&info.instance));
         let game = cx.new(|cx| GameForm::new(game, window, cx));
         cx.observe(&game, |_, _, cx| cx.notify()).detach();
-        let own = info.map(|info| info.instance.options);
+        let own = known.as_ref().map(|info| info.instance.options.clone());
         let subject = Subject::Instance(id.clone());
         let options = cx.new(|cx| OptionsForm::new(subject, own.unwrap_or_default(), window, cx));
         let handle = window.window_handle();
@@ -129,6 +136,7 @@ impl Details {
             log: cx.new(|cx| LogView::new(id.clone(), cx)),
             id,
             instances,
+            known,
             tab: Tab::Overview,
             game,
             options,
@@ -140,9 +148,48 @@ impl Details {
         &self.id
     }
 
+    /// Whether the instance was in the list, so that it is gone if it isn't
+    /// any more.
+    pub fn was_seen(&self) -> bool {
+        self.known.is_some()
+    }
+
     pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        if tab == Tab::LaunchOptions {
+            self.read_worlds(cx);
+        }
         cx.notify();
+    }
+
+    /// The game makes worlds, and so does whoever copies them there.
+    fn read_worlds(&self, cx: &mut Context<Self>) {
+        self.options
+            .update(cx, |options, cx| options.read_worlds(cx));
+    }
+
+    /// Has the forms show what the instance is now, which may have been changed
+    /// elsewhere, such as by the choice of a modpack.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(now) = self.instances.read(cx).get(&self.id).cloned() else {
+            return;
+        };
+        let before = self.known.replace(now.clone());
+        let game = Game::of(&now.instance);
+        if before.as_ref().map(|info| Game::of(&info.instance)) != Some(game.clone()) {
+            self.game.update(cx, |form, cx| form.choose(game, cx));
+        }
+        let runs = |info: &InstanceInfo| matches!(info.state, InstanceState::Running { .. });
+        match before {
+            None => {
+                let own = now.instance.options;
+                self.options
+                    .update(cx, |options, cx| options.show_own(own, window, cx));
+            }
+            Some(before) if runs(&before) && !runs(&now) => self.read_worlds(cx),
+            Some(_) => {}
+        }
     }
 
     fn choose_modpack(
@@ -214,6 +261,53 @@ impl Details {
         h_flex().px_4().pb_4().flex_wrap().gap_2().children(tabs)
     }
 
+    /// What is wrong with the instance's mods, and how to mend it.
+    fn render_notes(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (name, text, button, label, op) = match (&info.modpack, &info.made_for) {
+            (Some(pack), Some(game)) => (
+                "modpack-elsewhere",
+                mismatch::text(pack, &game.to_string(), &info.instance),
+                "take-game",
+                "modpackTakeGame",
+                Op::ApplyModpack {
+                    id: self.id.clone(),
+                    pack: pack.clone(),
+                    take_game: true,
+                },
+            ),
+            _ => {
+                let stray = info.stray_mods.as_ref()?;
+                let text = if stray.is_there {
+                    let path = stray.target.display().to_string();
+                    t_with("instanceModpackElsewhere", &[("path", &path)])
+                } else {
+                    let name = stray.target.file_name().unwrap_or_default();
+                    let name = name.to_string_lossy();
+                    t_with("instanceModpackGone", &[("name", &name)])
+                };
+                let op = Op::DetachModpack(self.id.clone());
+                ("stray-mods", text, "own-mods", "instanceOwnMods", op)
+            }
+        };
+        let older = info.made_for.as_ref().is_some_and(|game| {
+            is_older(&game.minecraft_version, &info.instance.minecraft_version)
+        });
+        let busy = InFlight::<Op>::global(cx).read(cx).waits(&op);
+        let button = widgets::pill_button(button, Tone::Control, t(label), None, cx)
+            .debug_selector(move || button.into())
+            .loading(busy)
+            .on_click(move |_, _, cx| {
+                InFlight::start(op.clone(), cx);
+            });
+        let note = v_flex()
+            .debug_selector(move || name.into())
+            .gap_3()
+            .child(widgets::warning_box(text))
+            .children(older.then(mismatch::older_warning))
+            .child(h_flex().child(button));
+        Some(note.into_any_element())
+    }
+
     fn render_overview(
         &mut self,
         info: &InstanceInfo,
@@ -255,16 +349,16 @@ impl Details {
         let folder = ui::section(t("gameFolder"))
             .child(ui::hint(t("gameFolderHint")))
             .child(h_flex().child(open));
-        [played, modpack, folder].map(section).into()
+        let notes = self.render_notes(info, cx).into_iter();
+        notes
+            .chain([played, modpack, folder].map(section))
+            .collect()
     }
 
     fn render_version(&self, instance: &Instance, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let form = self.game.read(cx);
         let chosen = form.chosen();
-        let now = Game {
-            minecraft_version: instance.minecraft_version.clone(),
-            loader: instance.loader.clone(),
-        };
+        let now = Game::of(instance);
         let changed = chosen.filter(|chosen| *chosen != now);
         let older = changed.is_some() && form.is_before(&instance.minecraft_version);
         let id = self.id.clone();
@@ -285,13 +379,7 @@ impl Details {
         });
         let card = ui::section(t("tabVersion"))
             .child(self.game.clone())
-            .when(older, |this| {
-                this.child(
-                    div()
-                        .debug_selector(|| "older-version".into())
-                        .child(widgets::warning_note(t("olderVersionWarning"))),
-                )
-            })
+            .children(older.then(mismatch::older_warning))
             .children(save);
         vec![section(card)]
     }

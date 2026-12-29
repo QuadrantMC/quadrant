@@ -2,13 +2,13 @@
 //! for a new instance and for one there is.
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use quadrant_core::{
     launcher::{
-        instance::{InstanceLoader, LoaderVersion},
+        instance::{Instance, InstanceLoader, LoaderVersion},
         loaders::{self, ListedLoader},
         manifest::{RECENT, RELAXED, VersionKind, VersionList},
     },
@@ -21,13 +21,10 @@ use crate::{
     i18n::{describe, t, t_with},
     loadable::{Loadable, Reload},
     theme::Tone,
-    web,
     widgets::{self, Choice, Picker},
 };
 
-const FORGE_SITE: &str = "https://files.minecraftforge.net/";
-/// Where Forge's own installer sends those who want to support it.
-const FORGE_SUPPORT: &str = "https://www.patreon.com/LexManos";
+mod notes;
 
 /// The versions that each loader has for one Minecraft version, or why they
 /// can't be listed. A loader without any isn't here.
@@ -39,6 +36,16 @@ type Listed = Result<Vec<ListedLoader>, SharedString>;
 pub struct Game {
     pub minecraft_version: String,
     pub loader: Option<InstanceLoader>,
+}
+
+impl Game {
+    /// What `instance` has.
+    pub fn of(instance: &Instance) -> Self {
+        Self {
+            minecraft_version: instance.minecraft_version.clone(),
+            loader: instance.loader.clone(),
+        }
+    }
 }
 
 pub struct GameForm {
@@ -121,6 +128,9 @@ impl GameForm {
 
     /// Chooses `game`, as a modpack that needs it does.
     pub fn choose(&mut self, game: Game, cx: &mut Context<Self>) {
+        if game == self.game {
+            return;
+        }
         self.game = game;
         self.read_loaders(cx);
         self.changed(cx);
@@ -354,73 +364,6 @@ impl GameForm {
             .child(retry);
         Some(failed.into_any_element())
     }
-
-    /// What the user should know of the chosen loader.
-    fn render_notes(&self, cx: &App) -> impl IntoIterator<Item = AnyElement> {
-        let loader = self.game.loader.as_ref();
-        let meant = self.meant();
-        let name = loader.map(|loader| loader.kind.to_string());
-        let name = name.unwrap_or_default();
-        let version = &self.game.minecraft_version;
-        let status = match &self.loaders {
-            Loadable::Loading => Some(ui::hint(t("loadingLoaders"))),
-            Loadable::Ready(_) if self.is_missing() => {
-                let values = [("loader", name.as_str()), ("version", version.as_str())];
-                Some(ui::problem(t_with("loaderHasNoVersion", &values)))
-            }
-            _ => self.answer().and_then(|answer| {
-                let error = answer.as_ref().err()?;
-                Some(ui::problem(t_with(
-                    "versionsFailed",
-                    &[("error", error.as_ref())],
-                )))
-            }),
-        };
-        let status = status.map(|status| status.debug_selector(|| "loader-status".into()));
-        let follows =
-            loader.is_some_and(|loader| !matches!(loader.version, LoaderVersion::Exact { .. }));
-        let updated = meant.filter(|_| follows).map(|meant| {
-            let values = [("loader", name.as_str()), ("version", &meant.version)];
-            ui::hint(t_with("loaderKeptUpToDate", &values))
-        });
-        let beta = meant.filter(|meant| !meant.stable).map(|meant| {
-            let values = [("loader", name.as_str()), ("version", &meant.version)];
-            div()
-                .debug_selector(|| "loader-beta".into())
-                .child(widgets::warning_note(t_with("loaderIsBeta", &values)))
-        });
-        let forge = loader
-            .is_some_and(|loader| loader.kind == ModLoader::Forge)
-            .then(|| forge_links(cx));
-        [
-            status.map(IntoElement::into_any_element),
-            updated.map(IntoElement::into_any_element),
-            beta.map(IntoElement::into_any_element),
-            forge.map(IntoElement::into_any_element),
-        ]
-        .into_iter()
-        .flatten()
-    }
-}
-
-/// Forge lives from its site, which an automatic install never shows.
-fn forge_links(cx: &App) -> impl IntoElement + use<> {
-    let link = |id: &'static str, label, address: &'static str| {
-        let icon = Some(crate::assets::MdIcon::OpenInNew);
-        widgets::small_pill_button(id, Tone::Control, t(label), icon, cx)
-            .debug_selector(move || id.into())
-            .on_click(move |_, _, cx| web::open_external(address, cx))
-    };
-    v_flex()
-        .gap_2()
-        .child(ui::hint(t("forgeSupportText")))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .child(link("forge-site", "forgeSite", FORGE_SITE))
-                .child(link("forge-support", "forgeSupport", FORGE_SUPPORT)),
-        )
 }
 
 impl Render for GameForm {

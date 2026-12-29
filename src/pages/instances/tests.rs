@@ -560,6 +560,152 @@ fn a_modpack_for_another_game_asks_which_to_keep(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_version_tab_follows_the_instance(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.show(&id, Tab::Overview);
+    app.pick("instance-modpack", 1);
+    app.wait_shown("keep-game");
+    app.click("confirm");
+    app.wait("the modpack's game", |app| {
+        app.shown(&id).unwrap().minecraft_version == "1.20.1"
+    });
+    app.click("tabVersion");
+    app.wait("the loaders", |app| {
+        app.shows("loader") && !app.shows("loader-status")
+    });
+    assert!(!app.shows("save-game"), "it would undo the modpack's game");
+}
+
+/// It was made while the instances were read, so that read doesn't have it.
+#[gpui::test]
+fn an_instance_the_list_lacks_yet_stays_open(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let new = NewInstance {
+        name: "Pack".into(),
+        minecraft_version: "1.20.1".into(),
+        loader: Some(fabric(LoaderVersion::Latest)),
+        options: InstanceOptions {
+            jvm_args: Some("-Xss4m".into()),
+            ..Default::default()
+        },
+    };
+    app.host().launcher().create(new).unwrap();
+    app.show("Pack", Tab::Version);
+    app.cx.update(|_, cx| {
+        Instances::global(cx).update(cx, |_, cx| cx.notify());
+    });
+    // Its form has read the versions, of which it would choose the newest.
+    app.cx.run_until_parked();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait_shown("play-open");
+    app.wait("the loaders", |app| {
+        app.shows("loader-version") && !app.shows("loader-status")
+    });
+    assert!(!app.shows("save-game"));
+    app.click("tabLaunchOptions");
+    assert!(app.shows("jvmArguments"), "these are its own");
+}
+
+#[gpui::test]
+fn a_modpack_that_moved_on_asks_before_it_is_played(cx: &mut TestAppContext) {
+    let mut app = App::with(cx, ModpacksPage::new);
+    app.has_pack("Pack");
+    // For 1.21.1, without a loader.
+    let id = app.make("Survival", InstanceOptions::default());
+    let apply = Op::ApplyModpack {
+        id: id.clone(),
+        pack: "Pack".into(),
+        take_game: false,
+    };
+    app.cx.update(|_, cx| InFlight::start(apply, cx));
+    app.wait("its modpack", |app| {
+        app.cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            instances.read(cx).of_modpack("Pack").is_some()
+        })
+    });
+    app.click("play-pack-0");
+    app.wait_shown("keep-game");
+    assert!(app.shows("older-version"), "its worlds may not survive it");
+    app.click("cancel");
+    assert_eq!(app.instance(&id).minecraft_version, "1.21.1");
+    app.click("play-pack-0");
+    app.click("confirm");
+    app.wait_shown("play-demo");
+    assert_eq!(app.instance(&id).minecraft_version, "1.20.1");
+}
+
+#[gpui::test]
+fn what_is_wrong_with_the_modpack_is_said_and_mended(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.show(&id, Tab::Overview);
+    app.pick("instance-modpack", 1);
+    app.click("keep-game");
+    app.wait_shown("modpack-elsewhere");
+    app.click("take-game");
+    app.wait("its game", |app| {
+        app.instance(&id).minecraft_version == "1.20.1"
+    });
+    app.wait("no note", |app| !app.shows("modpack-elsewhere"));
+
+    std::fs::remove_dir_all(app.dir.path().join("mc/modpacks/Pack")).unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.click("own-mods");
+    app.wait("no note", |app| !app.shows("own-mods"));
+    let info = app.host().launcher().get(&id).unwrap();
+    assert_eq!(info.stray_mods, None);
+}
+
+/// The CLI can set one option of a group.
+#[gpui::test]
+fn a_group_that_is_half_its_own_shows_the_rest_as_it_is(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.host()
+        .change_settings(|values| {
+            let defaults = InstanceOptions {
+                jvm_args: Some("-Xss4m".into()),
+                ..Default::default()
+            };
+            defaults.save_as_defaults(values);
+        })
+        .unwrap();
+    let own = InstanceOptions {
+        game_args: Some("--first".into()),
+        ..Default::default()
+    };
+    let id = app.make("Survival", own);
+    app.show(&id, Tab::LaunchOptions);
+    app.write("gameArguments", "--second");
+    app.wait("the arguments", |app| {
+        let options = app.instance(&id).options;
+        options.game_args.as_deref() == Some("--second")
+            && options.jvm_args.as_deref() == Some("-Xss4m")
+    });
+}
+
+#[gpui::test]
+fn worlds_made_meanwhile_are_offered(cx: &mut TestAppContext) {
+    let (mut app, id) = App::details(InstanceOptions::default(), Tab::LaunchOptions, cx);
+    let saves = app.host().launcher().game_folder(&id).unwrap();
+    let world = saves.join("saves/Castle");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), "world").unwrap();
+    app.click("tabOverview");
+    app.click("tabLaunchOptions");
+    app.pick("quick-play", 1);
+    app.wait("the world", |app| {
+        app.instance(&id).options.quick_play
+            == Some(quadrant_core::models::QuickPlay::World {
+                folder: "Castle".into(),
+            })
+    });
+}
+
+#[gpui::test]
 fn options_follow_the_settings_until_they_are_its_own(cx: &mut TestAppContext) {
     let (mut app, id) = App::details(InstanceOptions::default(), Tab::LaunchOptions, cx);
     assert!(app.shows("summary-arguments") && !app.shows("jvmArguments"));
