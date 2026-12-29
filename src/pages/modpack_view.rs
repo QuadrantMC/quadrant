@@ -11,7 +11,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Rems, Render, SharedString,
     Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::v_flex;
+use gpui_component::{Icon, v_flex};
 use quadrant_core::{
     account::id::AccountInfo,
     download::download_file_name,
@@ -537,12 +537,17 @@ impl ModpackView {
         let account = self.session.read(cx).signed_in();
         let uploading = matches!(self.mode, Mode::Uploads(_));
         let uploads = offers_uploads(&self.modpack, account, uploading);
-        let (tone, label, icon) = match self.mode {
-            Mode::Updates(_) => (Tone::Control, t("backToMods"), MdIcon::ArrowBack),
-            _ => (Tone::Primary, t("update"), MdIcon::Update),
-        };
-        let update = widgets::pill_button("updates", tone, label, Some(icon), cx)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)));
+        let update = match self.mode {
+            Mode::Updates(_) => {
+                widgets::pill_button("updates", Tone::Control, t("backToMods"), None, cx)
+                    .icon(Icon::new(MdIcon::ArrowBack).size_5())
+            }
+            _ => {
+                let icon = Some(MdIcon::Update);
+                widgets::pill_button("updates", Tone::Primary, t("update"), icon, cx)
+            }
+        }
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx)));
         let identify = self.modpack.unknown_mods.then(|| {
             widgets::pill_button(
                 "identify",

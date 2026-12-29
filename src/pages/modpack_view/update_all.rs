@@ -8,8 +8,9 @@ use std::{
 };
 
 use gpui::{
-    App, Div, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, MouseButton,
+    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window,
     accesskit::{Role, Toggled},
     div, rems,
 };
@@ -64,28 +65,46 @@ impl Update {
     }
 }
 
-type Ticks = Rc<RefCell<Vec<bool>>>;
+/// What the dialog shows.
+struct List {
+    updates: Vec<Update>,
+    ticked: RefCell<Vec<bool>>,
+    /// Of the list, which has it at first: on a tick, Enter would clear that
+    /// one instead of confirming.
+    focus: FocusHandle,
+    rows: Vec<FocusHandle>,
+    /// The row the keyboard was last on.
+    reached: Cell<Option<usize>>,
+    scroll: ScrollHandle,
+}
 
 /// Asks which of `updates` to install, all of them ticked, and installs those.
 pub fn ask(updates: Vec<Update>, window: &mut Window, cx: &mut App) {
     if updates.is_empty() {
         return;
     }
-    let ticks: Ticks = Rc::new(RefCell::new(vec![true; updates.len()]));
-    let updates = Rc::new(updates);
-    let (shown, shown_ticks, any) = (updates.clone(), ticks.clone(), ticks.clone());
-    // Not on the first tick, where Enter would clear it instead of confirming.
-    let focus = cx.focus_handle();
+    let list = Rc::new(List {
+        ticked: RefCell::new(vec![true; updates.len()]),
+        focus: cx.focus_handle(),
+        rows: updates
+            .iter()
+            .map(|_| cx.focus_handle().tab_stop(true))
+            .collect(),
+        reached: Cell::new(None),
+        scroll: ScrollHandle::new(),
+        updates,
+    });
+    let (shown, ready) = (list.clone(), list.clone());
     let opening = Cell::new(true);
     Ask::new(t("updateAllTitle"), t("updateTicked")).open_form(
         move |window, cx| {
             if opening.take() {
-                focus.focus(window, cx);
+                shown.focus.focus(window, cx);
             }
-            list(&shown, &shown_ticks).track_focus(&focus)
+            draw(&shown, window)
         },
         move |_| {
-            if any.borrow().contains(&true) {
+            if ready.ticked.borrow().contains(&true) {
                 Ready::Yes
             } else {
                 Ready::No
@@ -93,8 +112,9 @@ pub fn ask(updates: Vec<Update>, window: &mut Window, cx: &mut App) {
         },
         move |id, window, cx| {
             window.close_dialog_by_id(id, cx);
-            let ticks = ticks.borrow();
-            let ticked = updates.iter().zip(ticks.iter()).filter(|(_, on)| **on);
+            let ticked = list.ticked.borrow();
+            let ticked = list.updates.iter().zip(ticked.iter());
+            let ticked = ticked.filter(|(_, on)| **on);
             start(ticked.map(|(update, _)| update.clone()), cx);
         },
         window,
@@ -102,25 +122,32 @@ pub fn ask(updates: Vec<Update>, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn list(updates: &[Update], ticks: &Ticks) -> Div {
+fn draw(list: &Rc<List>, window: &Window) -> Div {
     let p = theme::palette();
-    let ticked = ticks.borrow().iter().filter(|on| **on).count();
-    let every = (updates.len() >= LONG).then(|| {
-        let state = match ticked {
+    // Tab goes on to rows that are out of view.
+    let reached = list.rows.iter().position(|row| row.is_focused(window));
+    if list.reached.replace(reached) != reached
+        && let Some(row) = reached
+    {
+        list.scroll.scroll_to_item(row);
+    }
+    let count = list.updates.len();
+    let every = (count >= LONG).then(|| {
+        let state = match list.ticked.borrow().iter().filter(|on| **on).count() {
             0 => Toggled::False,
-            some if some < updates.len() => Toggled::Mixed,
+            ticked if ticked < count => Toggled::Mixed,
             _ => Toggled::True,
         };
         let label = t("installedContentSelectAll");
         let title = div().font_weight(FontWeight::BOLD).child(label.clone());
-        tick_row("update-every", label, state, ticks, |ticks| {
-            let all = ticks.contains(&false);
-            ticks.fill(all);
+        tick_row("update-every", label, state, list, |ticked| {
+            let all = ticked.contains(&false);
+            ticked.fill(all);
         })
         .debug_selector(|| "update-every".into())
         .child(title)
     });
-    let rows = updates.iter().enumerate().map(|(ix, update)| {
+    let rows = list.updates.iter().enumerate().map(|(ix, update)| {
         let part = |text: String| div().max_w_full().truncate().child(text);
         let files = h_flex()
             .flex_wrap()
@@ -133,38 +160,46 @@ fn list(updates: &[Update], ticks: &Ticks) -> Div {
             .font_weight(FontWeight::BOLD)
             .truncate()
             .child(update.name.clone());
-        let state = Toggled::from(ticks.borrow()[ix]);
-        tick_row(
-            ("update", ix),
-            update.name.clone(),
-            state,
-            ticks,
-            move |ticks| {
-                ticks[ix] = !ticks[ix];
-            },
-        )
-        .debug_selector(move || format!("update-{ix}"))
-        .child(v_flex().flex_1().min_w_0().child(name).child(files))
+        let state = Toggled::from(list.ticked.borrow()[ix]);
+        let toggle = move |ticked: &mut Vec<bool>| ticked[ix] = !ticked[ix];
+        tick_row(("update", ix), update.name.clone(), state, list, toggle)
+            .debug_selector(move || format!("update-{ix}"))
+            .track_focus(&list.rows[ix])
+            .child(v_flex().flex_1().min_w_0().child(name).child(files))
     });
-    v_flex().children(every).child(
-        v_flex()
-            .max_h(rems(20.))
-            .children(rows)
-            .overflow_y_scrollbar(),
-    )
+    // What the dialog has above and below the rows stays in a low window.
+    let around = rems(20.) * window.rem_size();
+    let height = window.viewport_size().height - around;
+    let rows = v_flex()
+        .id("updates")
+        .max_h(height.clamp(around / 4., around))
+        .overflow_y_scroll()
+        .track_scroll(&list.scroll)
+        .children(rows);
+    // The ticks line up with the title, and the rows reach out around them.
+    v_flex()
+        .mx(rems(-0.5))
+        .track_focus(&list.focus)
+        .children(every)
+        .child(
+            div()
+                .relative()
+                .child(rows)
+                .vertical_scrollbar(&list.scroll),
+        )
 }
 
 /// A checkbox before what the caller adds. A press on any of it, or Space,
-/// has `toggle` change the ticks.
+/// has `toggle` change what is ticked.
 fn tick_row(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     label: SharedString,
     state: Toggled,
-    ticks: &Ticks,
+    list: &Rc<List>,
     toggle: impl Fn(&mut Vec<bool>) + 'static,
 ) -> Glow {
     let p = theme::palette();
-    let ticks = ticks.clone();
+    let list = list.clone();
     let row = h_flex()
         .id(id)
         .role(Role::CheckBox)
@@ -182,7 +217,7 @@ fn tick_row(
         // A press doesn't move the focus, which would scroll the list.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, _| {
-            toggle(&mut ticks.borrow_mut());
+            toggle(&mut list.ticked.borrow_mut());
             window.refresh();
         });
     let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
@@ -451,6 +486,13 @@ mod tests {
             assert!(at.bottom() <= window.height, "{button}: {at:?}");
             assert!(at.right() <= window.width, "{button}: {at:?}");
         }
+        // Tab brings what it reaches into view.
+        cx.update(|window, _| window.activate_window());
+        keys("tab tab tab tab tab tab tab tab tab tab", &mut cx);
+        test_app::at_rest(&mut cx);
+        let row = cx.debug_bounds("update-8").unwrap();
+        let confirm = cx.debug_bounds("confirm").unwrap();
+        assert!(row.bottom() <= confirm.top(), "{row:?} {confirm:?}");
     }
 
     #[gpui::test]
