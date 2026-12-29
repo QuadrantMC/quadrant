@@ -329,7 +329,7 @@ pub fn mod_card<P: 'static>(
         .child(
             canvas(move |bounds, _, _| origin.set(bounds), |_, _, _, _| {})
                 .absolute()
-                .size_full(),
+                .inset_0(),
         )
         .child(sized(
             HEADER,
