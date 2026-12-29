@@ -199,8 +199,8 @@ pub const CARD: Play = Play {
 /// A mod's or a modpack's page out of its card, and back in the same time. Its
 /// panel goes hundreds of pixels, so it hardly bounces.
 pub const GROW: Play = Play {
-    come: Beat::enter(1.6),
-    go: Beat::enter(1.6),
+    come: Beat::enter(1.),
+    go: Beat::enter(1.),
     travel: 2. / 3.,
     bounce: 0.24,
 };

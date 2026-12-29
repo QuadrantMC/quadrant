@@ -316,7 +316,7 @@ fn a_modpacks_mods_grow_out_of_its_card_and_turn_back_midway(cx: &mut gpui::Test
         cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(900.)));
         at_rest(cx);
         back(cx);
-        assert!(frame(cx, 450 * MS));
+        assert!(frame(cx, 290 * MS));
         let (bar_now, card) = (bar(cx).unwrap(), cx.debug_bounds(row).unwrap().top());
         assert!((bar_now - card).abs() < gpui::px(8.), "{bar_now} by {card}");
         at_rest(cx);
