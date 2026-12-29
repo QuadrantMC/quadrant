@@ -29,7 +29,7 @@ use crate::{
         xbox::{MinecraftSession, Profile},
     },
     error::ErrorCode,
-    models::{EnvVar, GameWindow, QuickPlay},
+    models::{EnvVar, GameWindow, GraphicsChoice, QuickPlay},
 };
 use names::Names;
 
@@ -281,6 +281,16 @@ fn game_arguments(start: &Start<'_>, names: &Names, is_modern: bool) -> Vec<Stri
             add("--width", &[&width.to_string()]);
             add("--height", &[&height.to_string()]);
         }
+    }
+    // Minecraft 26 draws with Vulkan first, and Zink is only for its OpenGL. A
+    // version that doesn't know the option yet passes over it.
+    const BACKEND: &str = "--graphicsBackend";
+    let chosen = |argument: &String| argument.starts_with(BACKEND);
+    if options.graphics == GraphicsChoice::Zink
+        && version.java.major >= 25
+        && !options.game_args.iter().any(chosen)
+    {
+        add(BACKEND, &["opengl"]);
     }
     match &options.quick_play {
         Some(QuickPlay::Server { address }) if !knows_quick_play(&version.game_arguments) => {

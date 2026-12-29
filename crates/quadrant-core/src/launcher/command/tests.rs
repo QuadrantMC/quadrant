@@ -338,6 +338,28 @@ fn memory_is_the_users_or_the_versions_or_a_guess() {
 }
 
 #[test]
+fn zink_has_minecraft_26_draw_with_opengl() {
+    let with_java = |major: u32| {
+        let mut file = modern();
+        file["javaVersion"] = json!({"component": "java-runtime", "majorVersion": major});
+        let mut given = Given::new(&[file]);
+        given.options.graphics = GraphicsChoice::Zink;
+        given
+    };
+    let mut newest = with_java(25);
+    let line = newest.line(Player::Demo);
+    assert!(line.ends_with("--demo --graphicsBackend opengl"), "{line}");
+    newest.options.game_args = ["--graphicsBackend", "vulkan"].map(String::from).into();
+    let line = newest.line(Player::Demo);
+    assert!(line.ends_with("--demo --graphicsBackend vulkan"), "{line}");
+    newest.options = with_java(25).options;
+    newest.options.graphics = GraphicsChoice::Default;
+    for given in [newest, with_java(21)] {
+        assert!(!given.line(Player::Demo).contains("--graphicsBackend"));
+    }
+}
+
+#[test]
 fn what_the_user_typed_comes_last_and_wins() {
     let mut given = Given::new(&[modern()]);
     given.options.jvm_args = vec!["-Da=b c".to_string()];
