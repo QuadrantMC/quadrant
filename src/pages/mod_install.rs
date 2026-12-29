@@ -354,12 +354,8 @@ impl Render for ModInstallView {
             Some(Frame::Hero(card, frame)) => (None, Some((card, frame))),
             None => (None, None),
         };
-        let details = self.render_details(
-            window_width,
-            hero.is_some(),
-            Prefs::global(cx).clip_icons,
-            cx,
-        );
+        let details =
+            self.render_details(window_width, hero.is_some(), Prefs::global(cx).clip_icons);
         let details = match hero {
             Some((card, frame)) => motion::reveal(
                 details,

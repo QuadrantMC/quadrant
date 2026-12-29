@@ -20,6 +20,9 @@
 //!
 //!   `arriving(match &self.files { .. }, "files", loaded, PART)`
 //!
+//!   [`arrived`] gives the number alone, for what draws two things from it, as
+//!   an icon over the letter that stood for it.
+//!
 //! - [`gliding`]: a number that springs to its new value, as a switch's thumb
 //!   from 0 to 1. It mounts at rest, and may pass its value a little.
 //!
@@ -530,6 +533,26 @@ impl<E: Styled + IntoElement + 'static> Element for Arrival<E> {
     ) {
         child.paint(window, cx);
     }
+}
+
+/// How far something is there that comes in when `here` turns true while it is
+/// on screen, from 0 to 1. Mounted with it already true, it is there, and while
+/// `here` is false it is gone. Ask while the elements are laid out.
+pub fn arrived(
+    id: impl Into<ElementId>,
+    here: bool,
+    play: Play,
+    window: &mut Window,
+    cx: &App,
+) -> f32 {
+    window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(id, |shown: Option<Ramp>, window| {
+            let mut shown = shown
+                .filter(|_| here)
+                .unwrap_or_else(|| Ramp::resting(here));
+            (shown.toward(here, play, window, cx), shown)
+        })
+    })
 }
 
 /// `element` drawn by `place` at a number that springs to `to`. It mounts at

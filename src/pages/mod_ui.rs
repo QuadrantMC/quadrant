@@ -9,9 +9,10 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled,
-    StyledImage as _, Window, canvas, div, prelude::FluentBuilder as _, px, rems,
+    AbsoluteLength, AnyElement, App, Bounds, Context, Div, ElementId, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rems, SharedString,
+    StatefulInteractiveElement as _, Styled, StyledImage as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, spinner::Spinner, v_flex};
 use quadrant_core::{
@@ -26,6 +27,7 @@ use crate::{
     installs::Running,
     pages::mod_grid::CardSlot,
     prefs::Prefs,
+    remote_images,
     theme::{self, Colors, Tone},
     widgets::{self, Button, Glow},
 };
@@ -339,7 +341,6 @@ pub fn mod_card<P: 'static>(
                     &item.name,
                     rems(3.5),
                     Prefs::global(cx).clip_icons,
-                    cx,
                 ))
                 .child(
                     v_flex()
@@ -491,26 +492,22 @@ fn card_icon_button(id: impl Into<ElementId>, icon: MdIcon, cx: &App) -> Button 
 /// A mod's icon, or a gradient tile with the name's first letter, which
 /// stands in while it loads and when it has none: round with the
 /// `clipIcons` setting on, a `rounded-2xl` square with it off.
-pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) -> AnyElement {
-    fn corners<E: Styled>(this: E, round: bool) -> E {
-        if round {
-            this.rounded(theme::radius_pill())
-        } else {
-            this.rounded(theme::radius_tile())
-        }
-    }
+pub fn mod_icon(url: &str, name: &str, size: Rems, round: bool) -> impl IntoElement + use<> {
+    let corners: AbsoluteLength = if round {
+        theme::radius_pill().into()
+    } else {
+        theme::radius_tile().into()
+    };
     let first = name.trim().chars().next();
     let hue = name
         .chars()
         .fold(0u32, |hue, char| (hue * 31 + char as u32) % 360) as f32;
-    // Only drawn while the icon loads, when it fails or when there is none,
-    // so the letter is made only then.
     let tile = move || {
         let letter: SharedString =
             first.map_or("?".into(), |first| first.to_uppercase().to_string().into());
-        corners(div(), round)
-            .size(size)
-            .flex_none()
+        div()
+            .size_full()
+            .rounded(corners)
             .flex()
             .items_center()
             .justify_center()
@@ -525,19 +522,24 @@ pub fn mod_icon(url: &str, name: &str, size: gpui::Rems, round: bool, cx: &App) 
             .text_2xl()
             .font_weight(FontWeight::EXTRA_BOLD)
             .child(letter)
-            .into_any_element()
     };
-    let Some(icon) = crate::remote_images::img(url, cx) else {
-        return tile();
-    };
-    let loading = tile;
-    corners(icon, round)
-        .size(size)
-        .flex_none()
-        .object_fit(gpui::ObjectFit::Cover)
-        .with_loading(loading)
-        .with_fallback(tile)
-        .into_any_element()
+    remote_images::img(url, move |icon, share| {
+        div()
+            .relative()
+            .size(size)
+            .flex_none()
+            // An icon may be see-through, so its tile goes as it comes.
+            .when(share < 1., |this| this.child(tile().opacity(1. - share)))
+            .children(icon.map(|icon| {
+                icon.absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(corners)
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .opacity(share)
+            }))
+    })
 }
 
 #[cfg(test)]

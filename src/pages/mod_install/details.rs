@@ -97,7 +97,6 @@ impl ModInstallView {
         window_width: Pixels,
         revealed: bool,
         round_icon: bool,
-        cx: &App,
     ) -> impl IntoElement {
         let item = &self.item;
         let source = source_label(&item.source);
@@ -121,7 +120,6 @@ impl ModInstallView {
                         &item.name,
                         rems(4.),
                         round_icon,
-                        cx,
                     ))
                     .child(
                         v_flex()
@@ -219,10 +217,13 @@ impl ModInstallView {
                                 .bg(theme::palette().card)
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| crate::web::open_external(&open, cx))
-                                .children(remote_images::img(url, cx).map(|shot| {
-                                    shot.size_full()
-                                        .rounded(theme::radius_tile())
-                                        .object_fit(gpui::ObjectFit::Cover)
+                                .child(remote_images::img(url, |shot, share| {
+                                    div().size_full().children(shot.map(|shot| {
+                                        shot.size_full()
+                                            .rounded(theme::radius_tile())
+                                            .object_fit(gpui::ObjectFit::Cover)
+                                            .opacity(share)
+                                    }))
                                 }))
                         })),
                 )
