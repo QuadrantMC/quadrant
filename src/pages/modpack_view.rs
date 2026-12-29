@@ -28,6 +28,7 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     mod_catalog::ModCatalog,
+    motion::{PART, arriving},
     ops::{self, Ended, InFlight},
     pages::{
         mod_cards::{ModCards, PackView},
@@ -95,13 +96,16 @@ impl<T> Lookup<T> {
     }
 
     fn draw(&self, found: impl FnOnce(&T) -> AnyElement) -> AnyElement {
-        match &self.found {
+        let loading = matches!(self.found, Loadable::Idle | Loadable::Loading);
+        let content = match &self.found {
             Loadable::Ready(answer) => found(answer),
             Loadable::Failed(error) => waiting(error.clone().into_any_element()),
             Loadable::Idle | Loadable::Loading => {
                 waiting(widgets::circular_progress("progress").into_any_element())
             }
-        }
+        };
+        let content = div().debug_selector(|| "answer".into()).child(content);
+        arriving(content, "answer", !loading, PART).into_any_element()
     }
 }
 
@@ -984,6 +988,20 @@ mod tests {
             changed: Vec::new(),
             _task: Task::ready(()),
         }
+    }
+
+    #[gpui::test]
+    fn an_answer_comes_in_for_the_spinner(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, mut cx) = open_alpha(dir.path(), &["sodium"], cx);
+        crate::test_app::at_rest(&mut cx);
+        view.update(&mut cx, |view, cx| view.enter(Mode::Updates(asked()), cx));
+        crate::test_app::at_rest(&mut cx);
+        view.update(&mut cx, |view, cx| {
+            view.checked(Err(anyhow::anyhow!("offline")), cx)
+        });
+        let from = crate::test_app::comes_in("answer", &mut cx);
+        assert!((from - 8.).abs() < 1., "{from}");
     }
 
     #[gpui::test]

@@ -14,6 +14,7 @@ use crate::{
     i18n::t,
     loadable::Loadable,
     local_packs::{LocalPacks, Watch},
+    motion::{PART, arriving},
     pages::{mod_ui::waiting, modpack_view::ModpackView, modpacks},
     theme::Tone,
     widgets,
@@ -145,25 +146,32 @@ impl CurrentModpackPage {
 
 impl Render for CurrentModpackPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(view) = &self.view {
-            return div().size_full().child(view.clone()).into_any_element();
-        }
-        let content = match self.packs.read(cx).packs() {
-            Loadable::Idle | Loadable::Loading => {
-                waiting(widgets::circular_progress("progress").into_any_element())
+        let packs = self.packs.read(cx);
+        let loading = matches!(packs.packs(), Loadable::Idle | Loadable::Loading);
+        let page = v_flex().size_full();
+        let page = match (&self.view, packs.packs()) {
+            (Some(view), _) => page.child(view.clone()),
+            (None, Loadable::Ready(_)) => {
+                let any = packs.listed().next().is_some();
+                page.child(self.render_none_applied(any, cx))
             }
-            Loadable::Failed(error) => waiting(error.clone().into_any_element()),
-            Loadable::Ready(_) => {
-                let any = self.packs.read(cx).listed().next().is_some();
-                return self.render_none_applied(any, cx);
+            (None, Loadable::Failed(error)) => {
+                page.child(in_place_of_mods(error.clone().into_any_element()))
             }
+            (None, Loadable::Idle | Loadable::Loading) => page.child(in_place_of_mods(
+                widgets::circular_progress("progress").into_any_element(),
+            )),
         };
-        v_flex()
-            .size_full()
-            .overflow_y_scrollbar()
-            .child(div().p_4().child(content))
-            .into_any_element()
+        arriving(page, "page", !loading, PART)
     }
+}
+
+/// What stands where the mods will.
+fn in_place_of_mods(content: AnyElement) -> impl IntoElement {
+    v_flex()
+        .size_full()
+        .overflow_y_scrollbar()
+        .child(div().p_4().child(waiting(content)))
 }
 
 #[cfg(test)]
@@ -242,6 +250,16 @@ mod tests {
         assert!(!drawn.get());
         apply("Beta", &mut cx);
         assert!(drawn.get());
+    }
+
+    #[gpui::test]
+    fn the_page_comes_in_once_the_modpacks_are_read(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = test_app::open(dir.path(), cx, CurrentModpackPage::new);
+        page.update(&mut cx, |page, cx| page.hidden(cx));
+        found(Ok(vec![]), &mut cx);
+        let from = test_app::comes_in("none-applied", &mut cx);
+        assert!((from - 8.).abs() < 1., "{from}");
     }
 
     #[gpui::test]
