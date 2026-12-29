@@ -67,7 +67,7 @@ impl SearchPage {
         }
         // The cards enter again each time the page is shown. Under an install
         // page they wait: coming back from it plays nothing.
-        if self.install_pages.read(cx).is_empty() {
+        if self.install_pages.read(cx).uncovers(cx) {
             self.results
                 .update(cx, |results, _| results.replay_entrance());
         }
@@ -77,9 +77,12 @@ impl SearchPage {
             .update(cx, |filters, cx| filters.revalidate(window, cx));
     }
 
-    /// Once the page is hidden the folders needn't be watched for it.
-    pub fn hidden(&mut self) {
+    /// Once the page is hidden the folders needn't be watched for it, and an
+    /// install page that was closing is gone.
+    pub fn hidden(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
+        self.install_pages
+            .update(cx, |pages, cx| pages.drop_closing(cx));
     }
 
     /// Opens the install page of `card`'s mod, for the picked modpack and

@@ -46,10 +46,14 @@
 //!   closed while it opens, and lets clicks through while it closes:
 //!   `PANEL.at(share).reachable(self.open).apply(panel)`.
 //!
-//! - [`Clock`]: the entrance of a grid's cards, one for all of them.
+//!   [`reveal`] grows a panel out of a card by it.
 //!
-//!   `self.cards = self.entrance.cards(window, cx);` and then for each card
-//!   `self.cards.place(card, index)`
+//! - [`Entrance`]: a grid's cards coming in one after another, from the first
+//!   one on screen.
+//!
+//!   `self.entrance.play(first);`, in `render`
+//!   `self.entrance.frame(window, cx);` and then for each card
+//!   `self.entrance.place(card, index)`
 //!
 //! - [`Coming`]: what is new in a list whose rows are drawn only while they are
 //!   on screen, where [`arriving`] has no place that stays. The view says what
@@ -81,10 +85,6 @@
 //!
 //! Whatever has a place moves on one spring, which is at rest when its time is
 //! over however far the theme lets it bounce; opacity never bounces.
-//!
-//! The install page still grows out of its card through [`reveal`],
-//! [`hero_open`] and [`hero_close`], in times of their own, which the plays are
-//! to replace.
 
 use std::{
     cell::Cell,
@@ -182,7 +182,7 @@ pub const FADE: Play = Play {
     bounce: 0.,
 };
 
-/// A mod card, which [`Clock::cards`] plays.
+/// A mod card, which [`Entrance`] plays.
 pub const CARD: Play = Play {
     come: Beat::enter(1.3),
     go: Beat::leave(1.),
@@ -192,7 +192,6 @@ pub const CARD: Play = Play {
 
 /// The install page out of its card and back. Its panel goes hundreds of
 /// pixels, so it hardly bounces.
-#[allow(dead_code, reason = "waits for the install page to turn back midway")]
 pub const GROW: Play = Play {
     come: Beat::enter(1.6),
     go: Beat::leave(1.1),
@@ -281,7 +280,7 @@ impl Play {
         let left = spring(lasts, self.bounce()).step(start, 0., elapsed.as_secs_f32());
         Placed {
             offset: self.way() * left.position,
-            opacity: ENTER_FADE_EASE.at(elapsed, lasts),
+            opacity: FADE_EASE.at(elapsed, lasts),
             reachable: true,
         }
     }
@@ -785,6 +784,16 @@ impl Ramp {
         share
     }
 
+    /// Sends it there or back from now on, not from the next frame, and answers
+    /// whether it has any way to go.
+    pub fn send(&mut self, on: bool, play: Play, cx: &App) -> bool {
+        self.turn(on, play, cx);
+        if self.step(play, cx).position == f32::from(on) {
+            self.turned = None;
+        }
+        self.moving()
+    }
+
     /// Whether it still moved when it was last asked.
     pub fn moving(&self) -> bool {
         self.turned.is_some()
@@ -830,10 +839,10 @@ impl Ramp {
     }
 }
 
-/// The clock of a grid's entrance. It starts at the first frame that draws the
-/// grid, however long after the change that is.
+/// The clock of something that comes in. It starts at the first frame that draws
+/// it, however long after the change that is.
 #[derive(Clone, Copy, Debug, Default)]
-pub enum Clock {
+enum Clock {
     /// Nothing moves.
     #[default]
     Rest,
@@ -843,15 +852,10 @@ pub enum Clock {
 }
 
 impl Clock {
-    /// Plays the entrance from its start at the next frame.
-    pub fn restart(&mut self) {
-        *self = Self::Pending;
-    }
-
     /// How far this frame is into something that `lasts` so long, `None` at
     /// rest and once it is over. Asks for another frame of the current view
     /// until then.
-    pub fn elapsed(&mut self, lasts: Duration, window: &Window, cx: &App) -> Option<Duration> {
+    fn elapsed(&mut self, lasts: Duration, window: &Window, cx: &App) -> Option<Duration> {
         let now = cx.background_executor().now();
         let since = match *self {
             Self::Rest => return None,
@@ -867,31 +871,48 @@ impl Clock {
         window.request_animation_frame();
         Some(elapsed)
     }
-
-    /// Where the entrance puts the grid's cards this frame. A card drawn later,
-    /// scrolled into view, joins the others rather than starting over.
-    pub fn cards(&mut self, window: &Window, cx: &App) -> Cards {
-        let last = CARD.come.time() + NEXT_CARD.time() * WAITING_CARDS as u32;
-        Cards(self.elapsed(last, window, cx))
-    }
 }
 
-/// Where a grid's cards are this frame, as [`Clock::cards`] says.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Cards(Option<Duration>);
+/// A grid's cards coming in one a little after another. A card drawn later,
+/// scrolled into view, joins the others rather than starting over.
+#[derive(Default)]
+pub struct Entrance {
+    clock: Clock,
+    first: usize,
+    elapsed: Option<Duration>,
+}
 
-impl Cards {
-    /// `card` where it is this frame. Each comes in a little after the one
-    /// before, so `index` counts from the first card on screen, 0.
-    pub fn place<E: Styled + IntoElement>(self, card: E, index: usize) -> Moved {
+impl Entrance {
+    /// Brings the cards in from the next frame on, starting with the one at
+    /// `first`, the first on screen or the first new one. Those before it stay.
+    pub fn play(&mut self, first: usize) {
+        self.clock = Clock::Pending;
+        self.first = first;
+    }
+
+    #[cfg(test)]
+    pub fn playing(&self) -> bool {
+        !matches!(self.clock, Clock::Rest)
+    }
+
+    /// Moves them on, before they are drawn, and asks for another frame of the
+    /// current view until the last is in its place.
+    pub fn frame(&mut self, window: &Window, cx: &App) {
+        let last = CARD.come.time() + NEXT_CARD.time() * WAITING_CARDS as u32;
+        self.elapsed = self.clock.elapsed(last, window, cx);
+    }
+
+    /// The card at `index` where it is this frame.
+    pub fn place<E: Styled + IntoElement>(&self, card: E, index: usize) -> Moved {
         self.placed(index).apply(card)
     }
 
-    fn placed(self, index: usize) -> Placed {
-        self.0.map_or(Placed::THERE, |elapsed| {
-            let waits = NEXT_CARD.time() * index.min(WAITING_CARDS) as u32;
-            CARD.coming(elapsed.saturating_sub(waits), CARD.come.time())
-        })
+    fn placed(&self, index: usize) -> Placed {
+        let Some((elapsed, after)) = self.elapsed.zip(index.checked_sub(self.first)) else {
+            return Placed::THERE;
+        };
+        let waits = NEXT_CARD.time() * after.min(WAITING_CARDS) as u32;
+        CARD.coming(elapsed.saturating_sub(waits), CARD.come.time())
     }
 }
 
@@ -989,92 +1010,8 @@ fn turning(arc: Svg, period: Duration) -> Svg {
     ))
 }
 
-/// How far below its place a page starts.
-pub const ENTER_OFFSET: Pixels = px(24.);
-
-/// A page's spring for `y`: stiffness 500, damping 25, mass 1.
-pub const ENTER_SPRING: Spring = Spring {
-    stiffness: 500.,
-    damping: 25.,
-    mass: 1.,
-};
-
-/// A page's fade in: 0.3 s, `[0.25, 0.1, 0.35, 1]`.
-pub const ENTER_FADE: Duration = Duration::from_millis(300);
-pub const ENTER_FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
-
-/// A page's entrance: the spring settles within half a pixel by then.
-pub const ENTER: Duration = Duration::from_millis(350);
-
-/// Search's "search further" arrow sliding away: 260px right while fading
-/// out, over 0.075s, eased in.
-pub const FURTHER_SLIDE: Duration = Duration::from_millis(75);
-pub const FURTHER_SLIDE_BY: Pixels = px(260.);
-
-/// CSS's `ease-in`, `ease-out` and `ease-in-out`.
-pub const EASE_IN: CubicBezier = CubicBezier(0.42, 0., 1., 1.);
-pub const EASE_OUT: CubicBezier = CubicBezier(0., 0., 0.58, 1.);
-pub const EASE_IN_OUT: CubicBezier = CubicBezier(0.42, 0., 0.58, 1.);
-
-/// The install page's expand spring, stiffness 320 and damping 32: the
-/// details panel grows out of the card that opened the page, and the other
-/// panels rise 16px as they fade in, [`HERO_REST_DELAY`] later.
-pub const HERO_SPRING: Spring = Spring {
-    stiffness: 320.,
-    damping: 32.,
-    mass: 1.,
-};
-/// When the expand spring is within half a pixel of rest over the longest
-/// way a panel travels.
-pub const HERO_EXPAND: Duration = Duration::from_millis(550);
-pub const HERO_REST_DELAY: Duration = Duration::from_millis(120);
-pub const HERO_REST_OFFSET: Pixels = px(16.);
-/// Until the panels that started last are at rest too.
-pub const HERO_OPEN: Duration = HERO_REST_DELAY.saturating_add(HERO_EXPAND);
-/// Closing: the panel shrinks back into the card over 0.22s, eased in and out,
-/// while the other panels fade out over 0.15s; then the page leaves.
-pub const HERO_COLLAPSE: Duration = Duration::from_millis(220);
-pub const HERO_REST_FADE: Duration = Duration::from_millis(150);
-
-/// Where a hero transition is: the card-shaped window of the details panel,
-/// as the share of the way back to the card still to go (1 at the card, 0
-/// at rest), and the other panels' offset and opacity.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HeroFrame {
-    pub remaining: f32,
-    pub rest_offset: Pixels,
-    pub rest_opacity: f32,
-}
-
-/// `elapsed` into opening, which takes [`HERO_OPEN`].
-pub fn hero_open(elapsed: Duration) -> HeroFrame {
-    let remaining = if elapsed >= HERO_EXPAND {
-        0.
-    } else {
-        HERO_SPRING.remaining(elapsed)
-    };
-    let (rest_offset, rest_opacity) = match elapsed.checked_sub(HERO_REST_DELAY) {
-        None => (HERO_REST_OFFSET, 0.),
-        Some(rest) => {
-            let left = HERO_SPRING.remaining(rest);
-            (HERO_REST_OFFSET * left, (1. - left).clamp(0., 1.))
-        }
-    };
-    HeroFrame {
-        remaining,
-        rest_offset,
-        rest_opacity,
-    }
-}
-
-/// `elapsed` into closing; at the card from [`HERO_COLLAPSE`] on.
-pub fn hero_close(elapsed: Duration) -> HeroFrame {
-    HeroFrame {
-        remaining: EASE_IN_OUT.at(elapsed, HERO_COLLAPSE),
-        rest_offset: px(0.),
-        rest_opacity: 1. - EASE_OUT.at(elapsed, HERO_REST_FADE),
-    }
-}
+/// What comes in fades on this.
+const FADE_EASE: CubicBezier = CubicBezier(0.25, 0.1, 0.35, 1.);
 
 /// Grows an install page out of its card: lays `child` out in place, then paints
 /// it moved `remaining` of the way to `origin` and clipped to a window of
@@ -1107,11 +1044,7 @@ pub fn reveal(
 }
 
 /// The window `rest` shows when `remaining` of the way to `origin`.
-pub fn reveal_window(
-    rest: Bounds<Pixels>,
-    origin: Bounds<Pixels>,
-    remaining: f32,
-) -> Bounds<Pixels> {
+fn reveal_window(rest: Bounds<Pixels>, origin: Bounds<Pixels>, remaining: f32) -> Bounds<Pixels> {
     let shrink = |rest: Pixels, origin: Pixels| rest - (rest - origin).max(px(0.)) * remaining;
     Bounds {
         origin: point(
@@ -1186,11 +1119,11 @@ impl Element for Reveal {
 
 /// A CSS `cubic-bezier(x1, y1, x2, y2)` timing function.
 #[derive(Clone, Copy, Debug)]
-pub struct CubicBezier(pub f32, pub f32, pub f32, pub f32);
+struct CubicBezier(f32, f32, f32, f32);
 
 impl CubicBezier {
     /// The eased progress at linear progress `x` in `0..=1`.
-    pub fn ease(self, x: f32) -> f32 {
+    fn ease(self, x: f32) -> f32 {
         let CubicBezier(x1, y1, x2, y2) = self;
         let x = x.clamp(0., 1.);
         let bezier = |a: f32, b: f32, t: f32| {
@@ -1211,46 +1144,9 @@ impl CubicBezier {
     }
 
     /// The eased progress `elapsed` into an animation lasting `duration`.
-    pub fn at(self, elapsed: Duration, duration: Duration) -> f32 {
+    fn at(self, elapsed: Duration, duration: Duration) -> f32 {
         self.ease(elapsed.as_secs_f32() / duration.as_secs_f32())
     }
-}
-
-/// A damped spring from rest.
-#[derive(Clone, Copy, Debug)]
-pub struct Spring {
-    pub stiffness: f32,
-    pub damping: f32,
-    pub mass: f32,
-}
-
-impl Spring {
-    /// How much of the way from the start to the target is still left
-    /// `elapsed` into the motion: 1 at the start, 0 at rest, below 0 while
-    /// it overshoots.
-    pub fn remaining(self, elapsed: Duration) -> f32 {
-        let t = elapsed.as_secs_f32();
-        let omega = (self.stiffness / self.mass).sqrt();
-        let zeta = self.damping / (2. * (self.stiffness * self.mass).sqrt());
-        if zeta < 1. {
-            let damped = omega * (1. - zeta * zeta).sqrt();
-            (-zeta * omega * t).exp()
-                * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin())
-        } else {
-            (-omega * t).exp() * (1. + omega * t)
-        }
-    }
-}
-
-/// Where an entering page sits and how opaque it is `elapsed` after it
-/// mounted.
-pub fn enter(elapsed: Duration) -> (Pixels, f32) {
-    // Exactly in place at the end, not the spring's last sub-pixel.
-    if elapsed >= ENTER {
-        return (px(0.), 1.);
-    }
-    let offset = ENTER_OFFSET * ENTER_SPRING.remaining(elapsed);
-    (offset, ENTER_FADE_EASE.at(elapsed, ENTER_FADE))
 }
 
 #[cfg(test)]
@@ -1593,24 +1489,27 @@ mod tests {
 
     #[gpui::test]
     fn cards_come_in_one_after_another_and_all_rest(cx: &mut TestAppContext) {
-        type State = (Clock, Cards);
-        let (view, cx) = stage(cx, State::default(), |(clock, cards), window, cx| {
-            *cards = clock.cards(window, cx);
+        let (view, cx) = stage(cx, Entrance::default(), |entrance, window, cx| {
+            entrance.frame(window, cx);
             div().into_any_element()
         });
-        let placed = |cx: &VisualTestContext, index| {
-            view.read_with(cx, |view, _| view.state.1.placed(index))
-        };
+        let placed =
+            |cx: &VisualTestContext, index| view.read_with(cx, |view, _| view.state.placed(index));
         assert_eq!(placed(cx, 0), Placed::THERE);
         assert!(!frame(cx, MS));
 
-        change(&view, cx, |state| state.0.restart());
-        assert_eq!(placed(cx, 0).offset, px(24.));
+        change(&view, cx, |entrance| entrance.play(4));
+        assert_eq!(placed(cx, 4).offset, px(24.));
         assert!(frame(cx, 30 * MS));
-        assert!(placed(cx, 0).opacity > placed(cx, 1).opacity);
-        assert!(placed(cx, 1).opacity > placed(cx, 2).opacity);
-        assert_eq!(placed(cx, 2).offset, px(24.), "it still waits");
-        assert_eq!(placed(cx, 6), placed(cx, 60), "the rest come together");
+        assert_eq!(
+            placed(cx, 3),
+            Placed::THERE,
+            "it is above what is on screen"
+        );
+        assert!(placed(cx, 4).opacity > placed(cx, 5).opacity);
+        assert!(placed(cx, 5).opacity > placed(cx, 6).opacity);
+        assert_eq!(placed(cx, 6).offset, px(24.), "it still waits");
+        assert_eq!(placed(cx, 10), placed(cx, 60), "the rest come together");
 
         cx.executor().advance_clock(longest() - 30 * MS);
         assert!(frame(cx, Duration::ZERO));
@@ -1752,13 +1651,15 @@ mod tests {
     #[gpui::test]
     fn nothing_moves_without_time_or_with_reduce_motion(cx: &mut TestAppContext) {
         without_motion(cx, |cx| {
-            type State = (bool, Ramp, Clock, Leaving<()>, Coming<()>, bool);
+            type State = (bool, Ramp, Entrance, Leaving<()>, Coming<()>, bool);
             let (view, cx) = stage(cx, State::default(), |state, window, cx| {
-                let (on, ramp, clock, leaving, coming, still) = state;
+                let (on, ramp, entrance, leaving, coming, still) = state;
+                entrance.frame(window, cx);
                 coming.frame(window, cx);
                 let share = ramp.toward(*on, PANEL, window, cx);
                 *still = share == f32::from(*on)
-                    && clock.cards(window, cx).placed(3) == Placed::THERE
+                    && entrance.placed(3) == Placed::THERE
+                    && arrived("number", *on, FADE, window, cx) == f32::from(*on)
                     && leaving.frame(window, cx).is_none()
                     && coming.0.is_none();
                 let it = |name: &'static str| div().size_4().debug_selector(move || name.into());
@@ -1772,9 +1673,10 @@ mod tests {
             });
             assert!(!frame(cx, MS));
             view.update(cx, |view, cx| {
-                let (on, _, clock, leaving, coming, _) = &mut view.state;
+                let (on, ramp, entrance, leaving, coming, _) = &mut view.state;
                 *on = true;
-                clock.restart();
+                assert!(!ramp.send(true, PANEL, cx), "it is there at once");
+                entrance.play(0);
                 leaving.leave((), Ramp::resting(true), PAGE, cx);
                 coming.come((), PAGE);
                 cx.notify();
@@ -1843,42 +1745,13 @@ mod tests {
     }
 
     #[test]
-    fn the_enter_spring_overshoots_a_little_then_settles() {
-        let at = |ms| ENTER_SPRING.remaining(Duration::from_millis(ms));
-        assert!((at(0) - 1.).abs() < 1e-6);
-        // Underdamped: it passes its place by about an eighth of the way.
-        let deepest = (0..400).map(at).fold(f32::MAX, f32::min);
-        assert!(deepest < -0.05 && deepest > -0.2, "{deepest}");
-        assert!((ENTER_OFFSET * at(ENTER.as_millis() as u64)).abs() < px(0.5));
-    }
-
-    #[test]
-    fn the_hero_opens_from_the_card_and_closes_into_it() {
+    fn a_reveal_starts_at_the_card_and_ends_at_the_panel() {
         let card = Bounds::new(point(px(400.), px(300.)), size(px(380.), px(167.)));
         let panel = Bounds::new(point(px(120.), px(110.)), size(px(900.), px(420.)));
-        let first = hero_open(Duration::ZERO);
-        assert_eq!(reveal_window(panel, card, first.remaining), card);
-        assert_eq!(
-            (first.rest_offset, first.rest_opacity),
-            (HERO_REST_OFFSET, 0.)
-        );
-        // The other panels wait, then rise as they fade in.
-        assert_eq!(hero_open(HERO_REST_DELAY).rest_opacity, 0.);
-        let later = hero_open(HERO_REST_DELAY + Duration::from_millis(150));
-        assert!(later.rest_opacity > 0.5 && later.rest_offset < px(8.));
-        // Within half a pixel over the longest way the panel moves.
-        let near = hero_open(HERO_EXPAND - Duration::from_millis(1));
-        let window = reveal_window(panel, card, near.remaining);
-        assert!((window.size.width - panel.size.width).abs() < px(0.5));
-        let last = hero_open(HERO_OPEN);
-        assert_eq!(last.remaining, 0.);
-        assert!(last.rest_opacity > 0.995 && last.rest_offset < px(0.1));
-
-        let start = hero_close(Duration::ZERO);
-        assert!(start.remaining.abs() < 1e-3 && start.rest_opacity > 0.999);
-        assert!(hero_close(HERO_REST_FADE).rest_opacity.abs() < 1e-3);
-        let closed = reveal_window(panel, card, hero_close(HERO_COLLAPSE).remaining);
-        assert!((closed.origin.x - card.origin.x).abs() < px(0.01));
-        assert!((closed.size.height - card.size.height).abs() < px(0.01));
+        assert_eq!(reveal_window(panel, card, 1.), card);
+        assert_eq!(reveal_window(panel, card, 0.), panel);
+        let midway = reveal_window(panel, card, 0.5);
+        assert_eq!(midway.origin, point(px(260.), px(205.)));
+        assert_eq!(midway.size, size(px(640.), px(293.5)));
     }
 }

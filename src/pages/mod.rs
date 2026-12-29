@@ -116,7 +116,7 @@ impl Page {
         match self {
             Self::Modpacks(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::CurrentModpack(page) => page.update(cx, |page, cx| page.hidden(cx)),
-            Self::Search(page) => page.update(cx, |page, _| page.hidden()),
+            Self::Search(page) => page.update(cx, |page, cx| page.hidden(cx)),
             Self::InstalledContent(_) | Self::Account(_) | Self::Settings(_) => {}
         }
     }

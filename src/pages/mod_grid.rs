@@ -280,6 +280,15 @@ impl GridList {
         &self.list.state
     }
 
+    /// The first card on screen, or the first of all while there is something
+    /// else at the top.
+    pub fn first_card(&self) -> usize {
+        match self.shape.item(self.state().logical_scroll_top().item_ix) {
+            Item::Row { cards, .. } => cards.start,
+            Item::Header(_) | Item::Trailer(_) => 0,
+        }
+    }
+
     /// Re-shapes the list for this frame's items, and hints them again when
     /// gpui dropped their heights.
     pub fn set_shape(&mut self, shape: Shape) {

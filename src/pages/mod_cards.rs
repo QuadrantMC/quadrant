@@ -24,7 +24,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
     mod_catalog::{ModCatalog, Tally},
-    motion::{Cards, Clock},
+    motion::Entrance,
     pages::{
         mod_grid::{self, CardSlot, GridList, Item, RowHeights, Rows, Shape},
         mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, mod_card},
@@ -109,9 +109,8 @@ pub struct ModCards {
     list: GridList,
     /// Kept so that an unchanged row lays out once.
     heights: RowHeights,
-    entrance: Clock,
-    /// Where the entrance puts the cards this frame.
-    frame: Cards,
+    /// The cards coming in.
+    entrance: Entrance,
 }
 
 impl ModCards {
@@ -135,6 +134,8 @@ impl ModCards {
             });
         })
         .detach();
+        let mut entrance = Entrance::default();
+        entrance.play(0);
         let catalog = ModCatalog::global(cx);
         cx.observe(&catalog, |view, _, cx| {
             view.mod_cards().stale.set(true);
@@ -149,8 +150,7 @@ impl ModCards {
             found: Vec::new(),
             list: GridList::new(ROW_HINT),
             heights: RowHeights::default(),
-            entrance: Clock::Pending,
-            frame: Cards::default(),
+            entrance,
         }
     }
 
@@ -180,14 +180,19 @@ impl ModCards {
         (!self.cards.is_empty()).then_some((self.found.len(), self.cards.len()))
     }
 
-    /// Plays the cards' entrance again, as it does each time they are shown.
+    /// Brings the cards on screen in again, as each time they are shown.
     pub fn replay_entrance(&mut self) {
-        self.entrance.restart();
+        self.entrance.play(self.list.first_card());
     }
 
     #[cfg(test)]
-    pub fn entrance(&mut self) -> &mut Clock {
+    pub fn entrance(&mut self) -> &mut Entrance {
         &mut self.entrance
+    }
+
+    #[cfg(test)]
+    pub fn first_card(&self) -> usize {
+        self.list.first_card()
     }
 
     pub fn query(&self, cx: &App) -> Query {
@@ -221,7 +226,7 @@ impl ModCards {
         self.learn(cx);
         let width = window.viewport_size().width;
         self.heights.next_frame(width);
-        self.frame = self.entrance.cards(window, cx);
+        self.entrance.frame(window, cx);
         let query = self.query(cx);
         self.found = (0..self.cards.len())
             .filter(|&card| query.finds("", [&self.cards[card]]))
@@ -313,7 +318,7 @@ impl ModCards {
         let on_press: OnCardPress<V> =
             Rc::new(|view, press, card, _, _, cx| view.press(press, card, cx));
         let card = mod_card(index, card, status, slot, on_press, cx);
-        self.frame.place(card, 0).into_any_element()
+        self.entrance.place(card, index).into_any_element()
     }
 
     /// The bar that searches the mods, with how many of what the view lists

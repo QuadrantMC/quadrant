@@ -732,7 +732,7 @@ impl Render for ModpackView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{motion::Clock, pages::mod_ui::Primary};
+    use crate::{motion::Entrance, pages::mod_ui::Primary, test_app};
     use gpui::px;
     use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType};
 
@@ -816,7 +816,7 @@ mod tests {
             view.update(&mut cx, |view, cx| {
                 toggle(view, cx);
                 toggle(view, cx);
-                *view.cards.entrance() = Clock::Rest;
+                *view.cards.entrance() = Entrance::default();
             });
             for _ in 0..20 {
                 cx.run_until_parked();
@@ -824,8 +824,8 @@ mod tests {
             }
             assert_eq!(cx.update(|_, cx| snackbar::text(cx)), None);
             view.update(&mut cx, |view, _| {
-                let resting = matches!(view.cards.entrance(), Clock::Rest);
-                assert!(resting, "the mods came in again");
+                let playing = view.cards.entrance().playing();
+                assert!(!playing, "the mods came in again");
             });
         }
     }
@@ -909,6 +909,44 @@ mod tests {
             .into_iter()
             .filter(|each| cx.debug_bounds(each).is_some())
             .collect()
+    }
+
+    #[gpui::test]
+    fn the_mods_come_in_from_the_first_on_screen(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..40).map(|index| format!("m{index:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (view, mut cx) = open_alpha(dir.path(), &names, cx);
+        let cx = &mut cx;
+        test_app::at_rest(cx);
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(400.), px(500.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        test_app::at_rest(cx);
+        // Two columns.
+        let first = view.read_with(cx, |view, _| view.cards.first_card());
+        assert!(first > 3 && first % 2 == 0, "{first}");
+        let tops = |cx: &mut gpui::VisualTestContext| {
+            [first, first + 1, first + 2].map(|card| {
+                let name: &'static str = format!("mod-m{card:02}").leak();
+                f32::from(cx.debug_bounds(name).expect(name).top())
+            })
+        };
+        let rest = tops(cx);
+        view.update(cx, |view, cx| view.replay_entrance(cx));
+        cx.run_until_parked();
+        assert_eq!(tops(cx), rest.map(|top| top + 24.));
+        assert!(test_app::frame(cx, std::time::Duration::from_millis(60)));
+        let [one, two, three] = tops(cx);
+        let below = [one - rest[0], two - rest[1], three - rest[2]];
+        assert!(below[0] < below[1] && below[1] < below[2], "{below:?}");
+        assert!(below[0] > 0. && below[0] < 24.);
+        test_app::at_rest(cx);
+        assert_eq!(tops(cx), rest);
+        let asked = test_app::frame(cx, std::time::Duration::from_millis(50));
+        assert!(!asked, "nothing asks for frames");
     }
 
     #[gpui::test]

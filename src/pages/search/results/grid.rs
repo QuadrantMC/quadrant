@@ -3,9 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 
@@ -20,13 +19,16 @@ use super::{
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
-    motion,
+    motion::gliding,
     pages::{
         mod_grid::CardSlot,
         mod_ui::{CardStatus, ModCard, OnCardPress, card_key, mod_card},
     },
     theme, widgets,
 };
+
+/// How far the "search further" arrow slides, past the end of its cell.
+const SLIDE: Pixels = px(260.);
 
 impl SearchResults {
     pub(super) fn render_grid(&self, found: &Found, cx: &mut Context<Self>) -> AnyElement {
@@ -74,7 +76,7 @@ impl SearchResults {
                     on_press.clone(),
                     cx,
                 );
-                self.card_frame.place(card, 0).into_any_element()
+                self.entrance.place(card, index).into_any_element()
             })
             .collect();
         if further {
@@ -93,6 +95,7 @@ impl SearchResults {
                     })
                     .child({
                         let arrow = div()
+                            .debug_selector(|| "further".into())
                             .relative()
                             .size_10()
                             .flex()
@@ -104,21 +107,9 @@ impl SearchResults {
                             .child(Icon::new(MdIcon::ArrowForward).size_5());
                         // The arrow slides away right while more results
                         // load, rather than turning into a spinner.
-                        if loading {
-                            arrow
-                                .with_animation(
-                                    "search-further-slide",
-                                    Animation::new(motion::FURTHER_SLIDE),
-                                    |this, progress| {
-                                        let eased = motion::EASE_IN.ease(progress);
-                                        this.left(motion::FURTHER_SLIDE_BY * eased)
-                                            .opacity(1. - eased)
-                                    },
-                                )
-                                .into_any_element()
-                        } else {
-                            arrow.into_any_element()
-                        }
+                        gliding(arrow, "slide", f32::from(loading), |arrow, away| {
+                            arrow.left(SLIDE * away).opacity((1. - away).clamp(0., 1.))
+                        })
                     })
                     .into_any_element(),
             );
@@ -126,6 +117,8 @@ impl SearchResults {
         v_flex()
             .child(
                 div()
+                    .id("results-grid")
+                    .track_scroll(&self.cards)
                     .grid()
                     .grid_cols(columns as u16)
                     .gap_3()

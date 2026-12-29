@@ -28,19 +28,14 @@ use quadrant_core::{
 };
 
 pub use self::last_used::{LastUsed, remember};
-use self::{
-    choices::Choices,
-    details::Details,
-    files::Files,
-    transition::{Frame, Transition},
-};
+use self::{choices::Choices, details::Details, files::Files, transition::Transition};
 use crate::{
     i18n::t,
     installs::{InstallRequest, Installs, ModOp, Progress},
     loadable::Loadable,
     local_packs::LocalPacks,
     minecraft_versions::MinecraftVersions,
-    motion::{self, Cards, Clock},
+    motion::{Entrance, reveal},
     ops::{Ended, InFlight},
     pages::{
         install_location::{LocationPicker, is_pack},
@@ -120,9 +115,8 @@ pub struct ModInstallView {
     /// Its own, so each install page starts at the top.
     scroll: ScrollHandle,
     transition: Transition,
-    /// The dependency cards' entrance, and where it puts them this frame.
-    entrance: Clock,
-    card_frame: Cards,
+    /// The dependency cards coming in.
+    entrance: Entrance,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -205,8 +199,7 @@ impl ModInstallView {
             progress: Progress::default(),
             scroll: ScrollHandle::new(),
             transition,
-            entrance: Clock::Rest,
-            card_frame: Cards::default(),
+            entrance: Entrance::default(),
             _subscriptions: subscriptions,
         };
         view.follow_install(cx);
@@ -226,29 +219,29 @@ impl ModInstallView {
         self.transition.closing()
     }
 
-    /// Leaves the page: a page at rest that grew out of a card first
-    /// shrinks back into it; one still growing, or opened otherwise, leaves
-    /// at once.
+    /// Leaves the page: one that grew out of a card first shrinks back into it,
+    /// any other leaves at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.transition.closing() {
             return;
         }
-        if !self.transition.shrink() {
+        if !self.transition.close(cx) {
             cx.emit(InstallViewEvent::Close);
-            return;
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(motion::HERO_COLLAPSE).await;
-            let _ = this.update(cx, |_, cx| cx.emit(InstallViewEvent::Close));
-        })
-        .detach();
         cx.notify();
     }
 
-    /// See [`Transition::finish`].
-    #[cfg(test)]
-    pub fn finish_entrance(&mut self) {
-        self.transition.finish();
+    /// Turns the page around if it closes and is what `what` asks for, and
+    /// answers whether it did.
+    pub fn reopen(&mut self, what: &OpenInstall, cx: &mut Context<Self>) -> bool {
+        let same = self.item.id == what.item.id
+            && self.explicit_target == what.target
+            && self.opener_location == what.location;
+        let turns = same && self.transition.reopen(&what.from);
+        if turns {
+            cx.notify();
+        }
+        turns
     }
 
     fn follow_install(&mut self, cx: &App) {
@@ -348,44 +341,43 @@ impl ModInstallView {
 impl Render for ModInstallView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = window.viewport_size().width;
-        self.card_frame = self.entrance.cards(window, cx);
-        let (entering, hero) = match self.transition.frame(window, cx) {
-            Some(Frame::Entering(offset, opacity)) => (Some((offset, opacity)), None),
-            Some(Frame::Hero(card, frame)) => (None, Some((card, frame))),
-            None => (None, None),
-        };
-        let details =
-            self.render_details(window_width, hero.is_some(), Prefs::global(cx).clip_icons);
-        let details = match hero {
-            Some((card, frame)) => motion::reveal(
+        self.entrance.frame(window, cx);
+        let frame = self.transition.frame(window, cx);
+        if self.transition.over() {
+            cx.emit(InstallViewEvent::Close);
+        }
+        let details = self.render_details(
+            window_width,
+            frame.details.is_some(),
+            Prefs::global(cx).clip_icons,
+        );
+        let details = match frame.details {
+            Some((card, remaining)) => reveal(
                 details,
                 card,
-                frame.remaining,
+                remaining,
                 theme::palette().surface,
                 theme::radius_panel(),
             )
             .into_any_element(),
             None => details.into_any_element(),
         };
-        // The panels that rise and fade in after the details start growing, and
-        // fade out as they shrink.
-        let rest = move |panel: gpui::Div| match hero {
-            Some((_, frame)) => panel
-                .relative()
-                .top(frame.rest_offset)
-                .opacity(frame.rest_opacity),
-            None => panel,
-        };
+        // They come in after the details start growing, and fade out as those
+        // shrink.
+        let rest = |panel: gpui::Div| frame.rest.apply(panel);
         let wide = mod_grid::at_least(window_width, 64.);
         let cancel = h_flex().child(
             widgets::cancel_button("cancel", t("cancel"), cx)
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
-        v_flex()
+        let page = v_flex()
             .id("mod-install")
+            .debug_selector(|| "mod-install".into())
             .size_full()
-            .when_some(entering, |this, (offset, opacity)| {
-                this.relative().top(offset).opacity(opacity)
+            // What has the focus is on its way out.
+            .when(self.closing(), |this| {
+                this.capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .capture_key_up(|_, _, cx| cx.stop_propagation())
             })
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
@@ -393,9 +385,7 @@ impl Render for ModInstallView {
             .px_4()
             .pt_2()
             .pb_5()
-            // The page it returns to shows beneath as it closes, so Cancel
-            // fades out with the other panels rather than float over it.
-            .child(if self.closing() { rest(cancel) } else { cancel })
+            .child(rest(cancel))
             // `lg:grid-cols-[minmax(0,1fr)_22rem]`: the form beside the
             // details from Tailwind's `lg` up, below them before that.
             .child(
@@ -426,7 +416,8 @@ impl Render for ModInstallView {
                             .when(wide, |this| this.w(rems(22.)).flex_none())
                             .child(self.render_form(cx)),
                     )),
-            )
+            );
+        frame.page.apply(page)
     }
 }
 
