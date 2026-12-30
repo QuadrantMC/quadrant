@@ -285,6 +285,7 @@ mod tests {
             login: "alex99".into(),
             notifications: Vec::new(),
             can_upload_mods: false,
+            features: Vec::new(),
         };
         assert_eq!(
             Reader::from(&account),

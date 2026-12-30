@@ -86,6 +86,7 @@ pub fn account() -> AccountInfo {
         login: "alex".into(),
         notifications: Vec::new(),
         can_upload_mods: false,
+        features: Vec::new(),
     }
 }
 

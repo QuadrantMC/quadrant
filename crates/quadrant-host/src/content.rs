@@ -19,7 +19,7 @@ use quadrant_core::{
 };
 
 #[cfg(feature = "launcher")]
-use quadrant_core::{content::instance_location_id, launcher::instance::Instances};
+use {crate::launcher::Launcher, quadrant_core::content::instance_location_id};
 
 use crate::{config_store::ConfigStore, prism::PrismLauncher};
 
@@ -29,25 +29,26 @@ type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> Content
 
 /// The game directories Quadrant installs into: the Minecraft folder, each
 /// Prism instance while the `prismLauncher` setting is on, and Quadrant's own
-/// instances.
+/// instances while the launcher is shown.
+#[derive(Clone)]
 pub(crate) struct InstalledContent {
     config: ConfigStore,
     prism: PrismLauncher,
     #[cfg(feature = "launcher")]
-    instances: Instances,
+    launcher: Launcher,
 }
 
 impl InstalledContent {
     pub(crate) fn new(
         config: ConfigStore,
         prism: PrismLauncher,
-        #[cfg(feature = "launcher")] instances: Instances,
+        #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
         Self {
             config,
             prism,
             #[cfg(feature = "launcher")]
-            instances,
+            launcher,
         }
     }
 
@@ -79,7 +80,10 @@ impl InstalledContent {
 
     #[cfg(feature = "launcher")]
     fn instance_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
-        let list = self.instances.list()?;
+        let Some(instances) = self.launcher.shown_instances() else {
+            return Ok(Vec::new());
+        };
+        let list = instances.list()?;
         list.instances
             .iter()
             .map(|instance| {
@@ -87,7 +91,7 @@ impl InstalledContent {
                     &instance_location_id(instance.id()),
                     ContentLocationKind::Instance,
                     &instance.name,
-                    &self.instances.game_dir(instance.id())?,
+                    &instances.game_dir(instance.id())?,
                 ))
             })
             .collect()
@@ -99,7 +103,10 @@ impl InstalledContent {
     #[cfg(feature = "launcher")]
     fn add_instances_running(&self, modpack: &str, dirs: &mut Vec<GameDir>) -> Result<()> {
         let mc_folder = self.config.minecraft_folder()?;
-        let running = self.instances.running_pack(&mc_folder, modpack)?;
+        let Some(instances) = self.launcher.shown_instances() else {
+            return Ok(());
+        };
+        let running = instances.running_pack(&mc_folder, modpack)?;
         if running.is_empty() {
             return Ok(());
         }
@@ -108,7 +115,7 @@ impl InstalledContent {
             dirs.retain(|dir| *dir != minecraft);
         }
         for id in running {
-            dirs.push(self.instances.game_dir(&id)?);
+            dirs.push(instances.game_dir(&id)?);
         }
         Ok(())
     }
@@ -138,7 +145,11 @@ impl InstalledContent {
             LocationRef::Minecraft => Ok(GameDir::minecraft(&self.config.minecraft_folder()?)),
             LocationRef::Prism(instance_id) => self.prism.game_dir(instance_id),
             #[cfg(feature = "launcher")]
-            LocationRef::Instance(instance_id) => self.instances.game_dir(instance_id),
+            LocationRef::Instance(instance_id) => self
+                .launcher
+                .shown_instances()
+                .ok_or(ErrorCode::InvalidRequest)?
+                .game_dir(instance_id),
         }
     }
 

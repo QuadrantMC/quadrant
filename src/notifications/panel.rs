@@ -531,6 +531,7 @@ mod tests {
             login: "alex".into(),
             notifications: Vec::new(),
             can_upload_mods: false,
+            features: Vec::new(),
         };
         cx.update(|_, cx| {
             Session::global(cx).update(cx, |session, cx| session.preview_signed_in(account, cx))

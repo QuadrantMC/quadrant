@@ -568,6 +568,7 @@ mod tests {
             login: "alex".into(),
             notifications: Vec::new(),
             can_upload_mods: false,
+            features: Vec::new(),
         }
     }
 
@@ -648,6 +649,7 @@ mod tests {
         let (page, mut cx) = crate::test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
         let account = AccountInfo {
             can_upload_mods: true,
+            features: Vec::new(),
             ..info("")
         };
         cx.update(|_, cx| {

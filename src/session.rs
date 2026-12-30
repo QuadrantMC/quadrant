@@ -269,6 +269,7 @@ mod tests {
             login: "alex".into(),
             notifications: Vec::new(),
             can_upload_mods: false,
+            features: Vec::new(),
         };
         let offline = Err(ErrorCode::Network.into());
         for (found, wanted) in [(Ok(Some(info)), true), (offline, true), (Ok(None), false)] {

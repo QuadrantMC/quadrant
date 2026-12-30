@@ -193,11 +193,12 @@ impl Games {
 fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecraft>) -> Launcher {
     let shared = Shared::with_sources(&folders.path().join("data"), Sources::at(base));
     Launcher::new(
-        folders.instances(),
+        Instances::new(&folders.path().join("data")),
         shared,
         folders.config.clone(),
         events,
         minecraft,
+        &[gate::FEATURE.to_string()],
     )
 }
 
@@ -503,7 +504,7 @@ async fn only_the_game_itself_gets_the_access_token() {
         }
     }
     assert!(told.contains("--accessToken ********"), "{told}");
-    let run = fs::read_dir(games.folders.instances().run_folder("a").unwrap()).unwrap();
+    let run = fs::read_dir(games.launcher.inner.instances.run_folder("a").unwrap()).unwrap();
     let files = run.map(|file| fs::read_to_string(file.unwrap().path()).unwrap());
     let kept = files.collect::<String>() + &printed(&games.launcher) + &told;
     assert!(!kept.contains(&token), "{kept}");
@@ -667,4 +668,43 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     assert_eq!(code(played), "errorInstanceModpackMissing");
     launcher.detach_modpack(&id).await.unwrap();
     assert_eq!(get().stray_mods, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_waits_for_the_game_that_runs() {
+    let mut games = Games::new();
+    games.does("wait");
+    let release = |games: &Games| {
+        Launcher::new(
+            games.launcher.inner.instances.clone(),
+            games.launcher.shared().clone(),
+            games.folders.config.clone(),
+            games.launcher.inner.events.clone(),
+            games.minecraft.clone(),
+            &[],
+        )
+    };
+    let hidden = release(&games);
+    assert!(!hidden.is_shown());
+    let granted = ["launcher".to_string()];
+    hidden.keep_answer(None, &granted, || true).unwrap();
+    games.launcher = release(&games);
+    assert!(games.launcher.is_shown());
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+
+    games.launcher.forget_answer().unwrap();
+    games.launcher.decide();
+    assert!(games.launcher.is_shown());
+    // The next Quadrant finds the game that this one started.
+    let next = release(&games);
+    assert!(next.is_shown());
+    next.list().unwrap();
+
+    next.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+    next_event(&mut games.events, hidden).await;
+    next_event(&mut games.events, hidden).await;
+    assert!(!games.launcher.is_shown() && !next.is_shown());
 }

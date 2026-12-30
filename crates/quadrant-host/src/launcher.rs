@@ -15,6 +15,7 @@
 //! What the user typed for an instance, commands included, runs as it is. So
 //! nothing imported, shared or synced may ever get into one.
 
+mod gate;
 mod hooks;
 mod others;
 mod output;
@@ -127,6 +128,10 @@ struct Inner {
     watched: Mutex<HashSet<String>>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
+    /// Whether [`Self::shown`] doesn't depend on the account.
+    always_shown: bool,
+    /// What [`Launcher::decide`] last decided.
+    shown: Mutex<bool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -140,8 +145,9 @@ impl Launcher {
         config: ConfigStore,
         events: Events,
         minecraft: Arc<Minecraft>,
+        development_features: &[String],
     ) -> Self {
-        Self {
+        let launcher = Self {
             inner: Arc::new(Inner {
                 instances,
                 shared,
@@ -152,8 +158,14 @@ impl Launcher {
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
                 cleaned: Once::new(),
+                always_shown: development_features
+                    .iter()
+                    .any(|name| name == gate::FEATURE),
+                shown: Mutex::default(),
             }),
-        }
+        };
+        launcher.decide();
+        launcher
     }
 
     /// The files that all instances use. Core's lists of Minecraft versions,
@@ -358,12 +370,19 @@ impl Launcher {
     }
 
     fn tell(&self, id: &str, change: InstanceChange) {
+        let is_over = matches!(
+            change,
+            InstanceChange::Ended(_) | InstanceChange::NotInstalling
+        );
         self.inner
             .events
             .publish(quadrant_core::events::HostEvent::Instance(InstanceEvent {
                 instance: id.to_string(),
                 change,
             }));
+        if is_over {
+            self.decide();
+        }
     }
 
     /// The instances with this modpack, for [`Self::follow_modpack`].

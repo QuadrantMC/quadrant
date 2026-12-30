@@ -7,8 +7,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(feature = "launcher")]
-use quadrant_core::launcher::instance::Instances;
 use quadrant_core::{
     account::{client::AppCredentials, quadrant_sync::SyncedModpack},
     events::HostEvent,
@@ -102,24 +100,21 @@ impl Folders {
     }
 
     pub(crate) fn content(&self) -> InstalledContent {
-        InstalledContent::new(
-            self.config.clone(),
-            self.prism(),
-            #[cfg(feature = "launcher")]
-            self.instances(),
-        )
+        self.host().inner.content.clone()
     }
 
-    #[cfg(feature = "launcher")]
-    pub(crate) fn instances(&self) -> Instances {
-        Instances::new(&self.path().join("data"))
-    }
-
-    /// A host on these folders. A second one is like another process.
+    /// A host on these folders with everything shown. A second one is like
+    /// another process.
     pub(crate) fn host(&self) -> QuadrantHost {
+        self.host_with(&["launcher"])
+    }
+
+    /// One that shows only `features` whatever the server says.
+    pub(crate) fn host_with(&self, features: &[&str]) -> QuadrantHost {
         let mut options =
             QuadrantHostOptions::new(self.path().join("data"), "client", "secret", "api-key");
         options.keyring_service_name = self.keyring_service.clone();
+        options.features = features.iter().map(ToString::to_string).collect();
         QuadrantHost::new(options).unwrap()
     }
 

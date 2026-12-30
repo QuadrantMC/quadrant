@@ -125,6 +125,9 @@ pub enum HostEvent {
     /// Something about one of Quadrant's own instances.
     #[cfg(feature = "launcher")]
     Instance(InstanceEvent),
+    /// From now on the launcher is shown, or hidden.
+    #[cfg(feature = "launcher")]
+    LauncherShown(bool),
 }
 
 #[cfg(test)]

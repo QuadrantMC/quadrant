@@ -342,15 +342,8 @@ impl Launcher {
             return Ok(());
         }
         let list = self.inner.instances.list()?;
-        let ids = list.instances.iter().map(Instance::id);
-        for id in ids.chain(list.unreadable.iter().map(String::as_str)) {
-            let record = Record::read(&self.inner.instances.run_folder(id)?);
-            if record.is_some_and(|record| record.is_running()) {
-                return Ok(());
-            }
-        }
         // What an unreadable instance wants isn't known.
-        if !list.unreadable.is_empty() {
+        if !list.unreadable.is_empty() || self.has_a_game(&list)? {
             return Ok(());
         }
         let instances = list.instances.iter();

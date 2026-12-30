@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use quadrant_core::{
     Result,
-    account::quadrant_settings_sync::SettingsPull,
+    account::{id::AccountInfo, quadrant_settings_sync::SettingsPull},
     error::is_signed_out,
     events::HostEvent,
     ports::{EventSink as _, SettingsStore as _},
@@ -13,14 +13,14 @@ use quadrant_core::{
 use tokio::{sync::Mutex, task::JoinHandle, time::interval};
 use uuid::Uuid;
 
-#[cfg(feature = "launcher")]
-use crate::minecraft::Minecraft;
 use crate::{
     config_store::ConfigStore,
     events::Events,
     keyring::{Account, LAST_LOGIN},
     notifications::Notifications,
 };
+#[cfg(feature = "launcher")]
+use crate::{launcher::Launcher, minecraft::Minecraft};
 
 const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// How often the background work checks whether the access token is there and
@@ -28,6 +28,11 @@ const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// deadline, not this interval, so a short poll just bounds how late a refresh
 /// can fire.
 const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How often it is looked whether the last answer about the account's features
+/// is too old.
+#[cfg(feature = "launcher")]
+const FEATURES_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// Whoever is signed in on this computer.
 pub(crate) struct Session {
@@ -37,6 +42,8 @@ pub(crate) struct Session {
     notifications: Arc<Notifications>,
     #[cfg(feature = "launcher")]
     minecraft: Arc<Minecraft>,
+    #[cfg(feature = "launcher")]
+    launcher: Launcher,
     /// The background work while it runs. Signing in or out replaces it, so
     /// nothing of one account reaches the next.
     work: Mutex<Option<JoinHandle<()>>>,
@@ -49,6 +56,7 @@ impl Session {
         events: Events,
         notifications: Arc<Notifications>,
         #[cfg(feature = "launcher")] minecraft: Arc<Minecraft>,
+        #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
         Self {
             account,
@@ -57,6 +65,8 @@ impl Session {
             notifications,
             #[cfg(feature = "launcher")]
             minecraft,
+            #[cfg(feature = "launcher")]
+            launcher,
             work: Mutex::default(),
         }
     }
@@ -69,23 +79,68 @@ impl Session {
     }
 
     /// The app also calls this when it finds nobody signed in, at its start or
-    /// before the work noticed. Then the Minecraft account goes too.
+    /// before the work noticed. Then what is kept of the account goes too.
     pub(crate) async fn stop_work(&self) {
         let mut work = self.work.lock().await;
         end(&mut work).await;
         self.notifications.clear();
         #[cfg(feature = "launcher")]
-        self.forget_minecraft_once_signed_out();
+        self.forget_once_signed_out();
     }
 
     /// While someone is signed in, a key here may be the one of another
     /// process's sign-in.
     #[cfg(feature = "launcher")]
-    fn forget_minecraft_once_signed_out(&self) {
-        if matches!(self.account.is_signed_in(), Ok(false))
-            && let Err(error) = self.minecraft.forget()
+    fn forget_once_signed_out(&self) {
+        if !matches!(self.account.is_signed_in(), Ok(false)) {
+            return;
+        }
+        if let Err(error) = self.minecraft.forget().and(self.forget_features()) {
+            log::warn!("Couldn't forget the last account: {error:#}");
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    fn forget_features(&self) -> Result<()> {
+        let forgotten = self.launcher.forget_answer();
+        self.launcher.decide();
+        forgotten
+    }
+
+    /// Asks the server for the account, and keeps which features it has.
+    pub(crate) async fn account_info(&self) -> Result<AccountInfo> {
+        #[cfg(feature = "launcher")]
+        let login = self.config.get(&LAST_LOGIN)?;
+        let answer = self.account.get_account_info().await;
+        #[cfg(feature = "launcher")]
         {
-            log::warn!("Couldn't delete the last account's Minecraft key: {error:#}");
+            match &answer {
+                Ok(info) => self.launcher.keep_answer(login, &info.features, || {
+                    self.account.is_signed_in().unwrap_or(false)
+                })?,
+                Err(error) if is_signed_out(error) => self.forget_once_signed_out(),
+                Err(_) => {}
+            }
+            self.launcher.decide();
+        }
+        answer
+    }
+
+    /// Follows which features the account has. The app also asks for the
+    /// account by itself, after which nothing is asked here for a while.
+    async fn keep_features_fresh(&self) {
+        #[cfg(not(feature = "launcher"))]
+        std::future::pending::<()>().await;
+        #[cfg(feature = "launcher")]
+        loop {
+            tokio::time::sleep(FEATURES_CHECK_INTERVAL).await;
+            // Another process can have asked, or have started or ended a game.
+            self.launcher.decide();
+            if !self.launcher.answer_is_fresh()
+                && let Err(error) = self.account_info().await
+            {
+                log::warn!("Couldn't ask which features the account has: {error:#}");
+            }
         }
     }
 
@@ -98,7 +153,9 @@ impl Session {
         self.notifications.forget();
         let signed_out = self.account.sign_out().await;
         #[cfg(feature = "launcher")]
-        let signed_out = signed_out.and(self.minecraft.forget());
+        let signed_out = signed_out
+            .and(self.minecraft.forget())
+            .and(self.forget_features());
         if was_working {
             *work = Some(self.spawn_work());
         }
@@ -131,6 +188,13 @@ impl Session {
             *work = Some(self.spawn_work());
         }
         drop(work);
+        // Before anybody hears of the sign-in, so that the next account, or the
+        // same one again, starts with what it has.
+        #[cfg(feature = "launcher")]
+        if let Err(error) = self.account_info().await {
+            log::warn!("Couldn't ask which features the account has: {error:#}");
+            self.launcher.decide();
+        }
         self.events.publish(HostEvent::AccountChanged);
         Ok(())
     }
@@ -142,7 +206,7 @@ impl Session {
 
     /// Works for whoever is signed in. That can also change without a call
     /// here, when the refresh token is refused or another Quadrant process
-    /// signs in or out. Whichever loop notices first ends all three. One task
+    /// signs in or out. Whichever loop notices first ends all of them. One task
     /// runs them, so ending it leaves none of them behind.
     async fn work(&self) {
         loop {
@@ -153,11 +217,12 @@ impl Session {
                 () = self.notifications.watch() => {}
                 () = self.keep_settings_synced() => {}
                 () = self.keep_token_fresh() => {}
+                () = self.keep_features_fresh() => {}
             }
             log::info!("The session has ended");
             self.notifications.forget();
             #[cfg(feature = "launcher")]
-            self.forget_minecraft_once_signed_out();
+            self.forget_once_signed_out();
             self.events.publish(HostEvent::AccountChanged);
         }
     }

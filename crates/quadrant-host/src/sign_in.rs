@@ -22,15 +22,12 @@ use crate::{
 pub use crate::loopback::{AnswerPages, NoAnswer, PORTS};
 
 const AUTHORIZE_URL: &str = "https://mrquantumoff.dev/account/oauth2/authorize";
+const SCOPES: &str = "profile:read profile:write sync:read sync:write share:read share:write \
+     settings:read settings:write notifications:read";
 /// Quadrant ID refuses a sign-in that asks for a scope its client may not have,
-/// so a build without the launcher doesn't ask for `minecraft:access`.
-const SCOPES: &str = if cfg!(feature = "launcher") {
-    "profile:read profile:write sync:read sync:write share:read share:write \
-     settings:read settings:write notifications:read minecraft:access"
-} else {
-    "profile:read profile:write sync:read sync:write share:read share:write \
-     settings:read settings:write notifications:read"
-};
+/// so only somebody who is shown the launcher asks for this one.
+#[cfg(feature = "launcher")]
+const MINECRAFT_SCOPE: &str = "minecraft:access";
 
 /// The config keys of the sign-in under way. They are in the shared config
 /// because a login link can reach another process than the one that opened the
@@ -93,6 +90,14 @@ impl QuadrantHost {
         self.sign_in_on(listener, open, cancelled, pages).await
     }
 
+    fn scopes(&self) -> String {
+        #[cfg(feature = "launcher")]
+        if self.launcher().is_shown() {
+            return format!("{SCOPES} {MINECRAFT_SCOPE}");
+        }
+        SCOPES.to_string()
+    }
+
     async fn sign_in_on(
         &self,
         listener: Loopback,
@@ -109,6 +114,7 @@ impl QuadrantHost {
         open(&authorize_url(
             &self.options().oauth_client_id,
             &redirect_uri,
+            &self.scopes(),
             &pending.state,
             &challenge,
         ));
@@ -172,13 +178,19 @@ impl Drop for Pending<'_> {
     }
 }
 
-fn authorize_url(client_id: &str, redirect_uri: &str, state: &str, challenge: &str) -> Url {
+fn authorize_url(
+    client_id: &str,
+    redirect_uri: &str,
+    scopes: &str,
+    state: &str,
+    challenge: &str,
+) -> Url {
     Url::parse_with_params(
         AUTHORIZE_URL,
         [
             ("client_id", client_id),
             ("redirect_uri", redirect_uri),
-            ("scope", SCOPES),
+            ("scope", scopes),
             ("response_type", "code"),
             ("state", state),
             ("code_challenge", challenge),
@@ -200,7 +212,11 @@ mod tests {
         task::JoinHandle,
     };
 
-    use crate::{QuadrantHostOptions, loopback::READ_TIMEOUT, testing::Fixture};
+    use crate::{
+        QuadrantHostOptions,
+        loopback::READ_TIMEOUT,
+        testing::{Fixture, Folders},
+    };
 
     /// A sign-in whose browser has been opened.
     struct Attempt {
@@ -290,7 +306,7 @@ mod tests {
 
     #[test]
     fn authorize_url_encodes_every_parameter() {
-        let url = authorize_url("client", "http://127.0.0.1:4000", "abc", "chal");
+        let url = authorize_url("client", "http://127.0.0.1:4000", SCOPES, "abc", "chal");
         let pairs: Vec<(String, String)> = url
             .query_pairs()
             .map(|(key, value)| (key.into_owned(), value.into_owned()))
@@ -311,10 +327,15 @@ mod tests {
     }
 
     #[test]
-    fn only_the_launcher_asks_for_the_minecraft_account() {
-        let asks = SCOPES.split(' ').any(|scope| scope == "minecraft:access");
-        assert_eq!(asks, cfg!(feature = "launcher"));
-        assert!(SCOPES.split(' ').all(|scope| scope.contains(':')));
+    fn only_who_is_shown_the_launcher_asks_for_the_minecraft_account() {
+        let folders = Folders::new();
+        let asks = |host: QuadrantHost| {
+            let scopes = host.scopes();
+            assert!(scopes.split(' ').all(|scope| scope.contains(':')));
+            scopes.split(' ').any(|scope| scope == "minecraft:access")
+        };
+        assert_eq!(asks(folders.host()), cfg!(feature = "launcher"));
+        assert!(!asks(folders.host_with(&[])));
     }
 
     #[tokio::test]

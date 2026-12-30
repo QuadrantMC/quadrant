@@ -33,6 +33,11 @@ pub struct AccountInfo {
     /// don't send it.
     #[serde(default)]
     pub can_upload_mods: bool,
+    /// The features that are rolled out to the account, by their names.
+    /// Servers from before rollouts don't send them, and newer ones can name
+    /// some that this build doesn't know.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 fn deserialize_null_as_empty<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
@@ -167,10 +172,11 @@ mod tests {
         assert!(info.notifications.is_empty());
         assert_eq!(info.email, "");
         assert!(!info.can_upload_mods);
+        assert!(info.features.is_empty());
     }
 
     #[test]
-    fn account_info_reads_the_upload_privilege() {
+    fn account_info_reads_what_the_account_may_do() {
         let info: AccountInfo = serde_json::from_value(serde_json::json!({
             "id": "user-1",
             "name": "Me",
@@ -178,10 +184,12 @@ mod tests {
             "email": "",
             "quadrant_sync_limit": 3,
             "quadrant_share_limit": 5,
-            "can_upload_mods": true
+            "can_upload_mods": true,
+            "features": ["launcher", "a later one"]
         }))
         .unwrap();
         assert!(info.can_upload_mods);
+        assert_eq!(info.features, ["launcher", "a later one"]);
     }
 
     #[tokio::test]

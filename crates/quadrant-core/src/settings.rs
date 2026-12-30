@@ -311,7 +311,8 @@ settings! {
     /// than its key kept in this computer's keyring. quadrant-host's
     /// `minecraft` changes it, since turning it on forgets that key.
     #[cfg(feature = "launcher")]
-    ASK_MINECRAFT_PASSWORD: bool = Setting::new("askMinecraftPassword", || false);
+    ASK_MINECRAFT_PASSWORD: bool =
+        Setting::new("askMinecraftPassword", || false).left_unset();
     // How instances start that don't say otherwise. They are about this
     // computer, and some run programs, so none may ever be synced.
     #[cfg(feature = "launcher")]
@@ -446,9 +447,6 @@ mod tests {
         );
         #[cfg(not(target_os = "macos"))]
         assert!(mc_folder.as_str().unwrap().ends_with(".minecraft"));
-        // A build without the launcher knows nothing of it.
-        let password = stored.remove("askMinecraftPassword");
-        assert_eq!(password, cfg!(feature = "launcher").then(|| json!(false)));
         assert_eq!(
             Value::Object(stored),
             json!({

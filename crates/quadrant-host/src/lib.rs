@@ -35,6 +35,7 @@ use quadrant_core::{
     account::{
         KEYRING_SERVICE,
         client::{AccountClient, AppCredentials},
+        id::AccountInfo,
         quadrant_settings_sync::SettingsPull,
     },
     content::ContentLocation,
@@ -84,6 +85,8 @@ pub struct QuadrantHostOptions {
     pub app_version: String,
     pub os_name: String,
     pub user_agent: String,
+    /// Features to show whatever the server says, by their names.
+    pub features: Vec<String>,
 }
 
 impl QuadrantHostOptions {
@@ -105,8 +108,20 @@ impl QuadrantHostOptions {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             os_name: std::env::consts::OS.to_uppercase(),
             user_agent: get_user_agent(),
+            features: development_features(),
         }
     }
+}
+
+/// What `QUADRANT_FEATURES` names, separated by commas. Only development builds
+/// listen to it.
+fn development_features() -> Vec<String> {
+    let named = cfg!(debug_assertions).then(|| std::env::var("QUADRANT_FEATURES").ok());
+    let named = named.flatten().unwrap_or_default();
+    named
+        .split(',')
+        .map(|name| name.trim().to_string())
+        .collect()
 }
 
 #[derive(Clone)]
@@ -180,14 +195,13 @@ impl QuadrantHost {
             options.user_agent.clone(),
         ));
         #[cfg(feature = "launcher")]
-        let instances = Instances::new(&options.data_dir);
-        #[cfg(feature = "launcher")]
         let launcher = Launcher::new(
-            instances.clone(),
+            Instances::new(&options.data_dir),
             Shared::new(&options.data_dir),
             config_store.clone(),
             events.clone(),
             minecraft.clone(),
+            &options.features,
         );
 
         Ok(Self {
@@ -196,7 +210,7 @@ impl QuadrantHost {
                     config_store.clone(),
                     prism.clone(),
                     #[cfg(feature = "launcher")]
-                    instances,
+                    launcher.clone(),
                 ),
                 prism,
                 pushes: PackPushes::new(
@@ -212,6 +226,8 @@ impl QuadrantHost {
                     notifications.clone(),
                     #[cfg(feature = "launcher")]
                     minecraft.clone(),
+                    #[cfg(feature = "launcher")]
+                    launcher.clone(),
                 )),
                 #[cfg(feature = "launcher")]
                 minecraft,
@@ -237,6 +253,12 @@ impl QuadrantHost {
         &self.inner.account
     }
 
+    /// The signed-in account. What it says of the account's features decides
+    /// from then on what is shown.
+    pub async fn get_account_info(&self) -> Result<AccountInfo> {
+        self.inner.session.account_info().await
+    }
+
     /// The Minecraft account connected to the signed-in Quadrant ID.
     #[cfg(feature = "launcher")]
     pub fn minecraft(&self) -> &Minecraft {
@@ -247,6 +269,19 @@ impl QuadrantHost {
     #[cfg(feature = "launcher")]
     pub fn launcher(&self) -> &Launcher {
         &self.inner.launcher
+    }
+
+    /// [`Launcher::is_shown`] for a process that is only here for a moment: asks
+    /// the server first, unless it lately said that the account has it.
+    #[cfg(feature = "launcher")]
+    pub async fn is_launcher_shown(&self) -> bool {
+        let launcher = self.launcher();
+        if !(launcher.is_shown() && launcher.answer_is_fresh())
+            && let Err(error) = self.get_account_info().await
+        {
+            log::warn!("Couldn't ask which features the account has: {error:#}");
+        }
+        launcher.is_shown()
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
@@ -345,7 +380,8 @@ impl QuadrantHost {
 
     /// Every place installed resource packs and shader packs can live: the
     /// Minecraft folder, one location per Prism instance while the
-    /// `prismLauncher` setting is on, and one per instance of Quadrant's own.
+    /// `prismLauncher` setting is on, and one per instance of Quadrant's own
+    /// while the launcher is shown.
     ///
     /// With `include_files` false the pack folders are never read, which is
     /// what a caller that only needs the ids and names of the locations pays

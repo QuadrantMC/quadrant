@@ -188,6 +188,22 @@ impl Fixture {
         });
     }
 
+    /// Serves the account an access token is for, with these features until the
+    /// mock is deleted.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn serve_account(&self, token: &str, features: &[&str]) -> httpmock::Mock<'_> {
+        self.server.mock(|when, then| {
+            when.method(GET)
+                .path("/account/info/get")
+                .header("authorization", format!("Bearer {token}"));
+            then.status(200).json_body(json!({
+                "id": token, "name": "Me", "login": "me", "email": "",
+                "quadrant_sync_limit": 3, "quadrant_share_limit": 5,
+                "features": features,
+            }));
+        })
+    }
+
     pub(crate) fn accept_sign_in(&self, access_token: &str) {
         self.accept_sign_in_with("", access_token);
     }

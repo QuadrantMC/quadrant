@@ -111,6 +111,8 @@ fn show(event: &HostEvent, cx: &mut App) {
         | HostEvent::SyncedModpacksChanged { .. } => {}
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => Instances::heard(event, cx),
+        #[cfg(feature = "launcher")]
+        HostEvent::LauncherShown(_) => {}
     }
 }
 
