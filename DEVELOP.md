@@ -22,7 +22,7 @@ cargo build --release
 cargo test
 ```
 
-The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
+The default build needs `ETERNAL_API_TOKEN`, the CurseForge API token, at compile time. Without one, build with `--no-default-features --features launcher`, which leaves CurseForge out. Quadrant ID, Quadrant Share and telemetry pick up `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET` and `QUADRANT_API_KEY` at compile time when they are set, as the Quadrant CLI does.
 
 At startup the app refreshes the Minecraft version list in the background and, when data collection is on in Settings, sends the usage report. Only an interactive run on the user's own data folder with `QUADRANT_API_KEY` built in reports usage: a `--data-dir` sandbox, screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never do.
 
@@ -31,7 +31,7 @@ At startup the app refreshes the Minecraft version list in the background and, w
 | Feature | What it adds |
 |---|---|
 | `curseforge` | CurseForge support in the backend, on by default. Needs `ETERNAL_API_TOKEN` at compile time. |
-| `launcher` | Minecraft accounts and starting the game, in the app, the host, core and `quadrantmc` (`-p quadrant-cli --features launcher`). Off in releases for now: see "The first release with Minecraft accounts". `scripts/screenshots-linux.sh` takes its pictures too with `QUADRANT_NATIVE_SCREENSHOT_FEATURES=launcher`. |
+| `launcher` | Minecraft accounts and starting the game, in the app, the host, core and `quadrantmc`. On by default, and in every release, but hidden until the account has it: see "Rollouts". |
 | `screenshot` | `--screenshot <dir>`: renders every page and its main states to PNGs and quits. The window stays hidden, so clicks can't reach it, and it runs without the Quadrant ID client and API key, so it never signs in, syncs or shares. It reads GPUI's scene, not the screen. |
 | `updater` | The self-updater (see "Updates"). Release builds turn it on; dev builds leave it off. |
 | `perf` | `--perf <scenario\|all> --perf-out <dir> [--perf-runs <n>]`: drives a maximized window through fixed scenarios and records every frame's time. Needs `--data-dir` and `--mc-folder`, runs without credentials, and ignores real mouse and keyboard input. Windows only so far. |
@@ -131,9 +131,36 @@ On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typi
 
 To try it from a build, put both files under a scratch folder's `krunner/dbusplugins` and `dbus-1/services`, point `Exec` at `target/debug/quadrantmc --data-dir ... krunner <command>`, and start `krunner` in a `dbus-run-session` with that folder first in `XDG_DATA_DIRS`.
 
+## Rollouts
+
+A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft account, their settings and `quadrantmc`'s `minecraft` and `instance`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+
+`crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
+
+- It is shown to an account that has it, and while a game or an install of an instance is under way. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends.
+- Signed out, or before a server said anything, it is hidden.
+- Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
+
+The last answer is in `config.json` (`accountFeatures`) with the sign-in it was for, and is never synced. A start begins with it, also without a network, and signing out or another sign-in forgets it.
+
+A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
+
+A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher.
+
+### Before the launcher is opened to anybody
+
+With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So before the first account gets it:
+
+1. Apply the API's SQL for `quadrant_minecraft_accounts` and for the rollouts by hand.
+2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
+3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step can't sign in to Quadrant ID again.
+
+Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the Minecraft card asks them to sign in once more (`MinecraftError::SignInAgain`).
+
 ## Minecraft account
 
-Only in a build with the feature `launcher`. Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone who signed in to Quadrant ID before the feature is asked to sign in again instead, unless it is off.
+Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft account" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, a connection that exists is still shown and can be disconnected, and nothing else. Someone whose sign-in is from before they had the launcher is asked to sign in again instead, unless it is off.
 
 Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made. A password under 8 characters gets a note and is accepted.
 
@@ -155,7 +182,7 @@ Settings' "Launch at login" registers the app through the `auto-launch` crate, t
 
 ## Instances
 
-Only in a build with the feature `launcher`. An instance is `instances/<id>` in the data folder: `instance.json`, the game folder `minecraft`, and `run`, which exists once it was played. What instances share is in `launcher`:
+Only while the launcher is shown (see "Rollouts"). An instance is `instances/<id>` in the data folder: `instance.json`, the game folder `minecraft`, and `run`, which exists once it was played. What instances share is in `launcher`:
 
 | Folder | What it holds |
 | --- | --- |
@@ -243,18 +270,6 @@ The repository's `.github/workflows/release.yml` checks the tag against `Cargo.t
 
 On QuadrantMC/quadrant, or wherever the repository variable `SUBMIT_UPDATES` is `true`, it `PUT`s `latest.json` to `/api/any/quadrant/add_updates/{channel}/{tag}`. The release arrives unpublished, and reaches updaters once RelMan publishes it. Elsewhere, nothing is submitted.
 
-### The first release with Minecraft accounts
-
-Releases are built without the feature `launcher`, so their sign-in stays as it was. With it, the app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So the order matters:
-
-1. Apply the API's SQL for `quadrant_minecraft_accounts` by hand.
-2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
-3. Deploy the website, whose admin pages offer the scope only from then on.
-4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client.
-5. Release the app with the feature `launcher`: in `scripts/package.sh` for the app, and in `scripts/stage-sidecars.sh` for `quadrantmc`. One released before step 4 can't sign in to Quadrant ID at all.
-
-Whoever was signed in before has a token without the scope. Everything else keeps working for them, and Minecraft asks them to sign in again (`MinecraftError::SignInAgain`).
-
 Secrets:
 
 | Secret | Used for |
@@ -262,7 +277,7 @@ Secrets:
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the updater key, whose public half both apps check |
 | `VERSION_UPDATE_TRIGGER_TOKEN` | the `Authorization` header of `add_updates` |
 | `QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY` | Quadrant ID, Share and telemetry, baked in at compile time |
-| `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features` |
+| `ETERNAL_API_TOKEN` | CurseForge; without it the build passes `--no-default-features --features launcher` |
 | `FLATHUB_GH_TOKEN`, `AUR_SSH_PRIVATE_KEY`, `WINGET_TOKEN`, `MSSTORE_*` | the stores, for stable releases |
 | `QDRNT_WORKFLOW_TOKEN` | starting qdrnt-linux's `repo.yml`: a fine-grained token for that repository with write access to Actions; without it the release skips that step |
 

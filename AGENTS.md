@@ -34,9 +34,9 @@ Business logic belongs here, not in the app. Layered:
 
 | Task | Command |
 |---|---|
-| Build, test | `cargo build`, `cargo test --workspace` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features` does without) |
-| Test the launcher | `cargo test --workspace --features launcher` too: what is behind that feature isn't in the default build, and both have to pass |
-| Lint, format | `cargo clippy --workspace --all-targets` with no features, `--no-default-features`, `--features updater`, `screenshot`, `screenshot,updater`, `perf`, `launcher` and `launcher,screenshot,updater`; `cargo fmt --all` |
+| Build, test | `cargo build`, `cargo test --workspace` (CurseForge is on by default and needs `ETERNAL_API_TOKEN` set; any value compiles, `--no-default-features --features launcher` does without) |
+| Test without the launcher | `cargo test --workspace --no-default-features --features curseforge` too: a build without that feature has to work as well |
+| Lint, format | `cargo clippy --workspace --all-targets` with no features, `--features updater`, `screenshot`, `screenshot,updater` and `perf`, and with `--no-default-features` alone, with `--features curseforge` and with `--features launcher`; `cargo fmt --all` |
 | Install real versions | `cargo test -p quadrant-core --features launcher --test launcher_install -- --ignored --nocapture --test-threads 1` (from the real servers, 1.5 GB into the user's cache folder); then `--test launcher_loaders` with the same arguments for the mod loaders |
 | Start real games | `scripts/start-games-linux.sh <output folder> fabric:26.4.1 forge:1.20.1 …`: demos of what those tests installed, in a session of their own without network, sound or graphics card, with a log and a picture of each |
 | Play as a user would | `scripts/launcher-smoke-linux.sh <minecraft> <loader> [zink]`: the CLI creates, installs, plays (as a demo) and stops an instance in the same kind of session. `DETACH=1` lets the game outlive the CLI |
@@ -57,7 +57,8 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 
 ## Architecture rules
 
-- **The launcher is the feature `launcher`, off by default** in all four crates: Minecraft accounts and whatever starts the game. A build without it has to behave as if that code didn't exist: no page, card or command, no setting written, no `minecraft:access` in the sign-in, no server contacted, no dependency added. Put `#[cfg(feature = "launcher")]` on the module and on what plugs it in, not on lines within shared code.
+- **The launcher is the feature `launcher`**, on by default in the app and the CLI and off in the two libraries: Minecraft accounts and whatever starts the game. A build without it has to behave as if that code didn't exist: no page, card or command, no setting written, no `minecraft:access` in the sign-in, no server contacted, no dependency added. Put `#[cfg(feature = "launcher")]` on the module and on what plugs it in, not on lines within shared code.
+- **Hidden, the launcher has to behave the same way**, and it is hidden from every account that the server doesn't give it to (DEVELOP.md, "Rollouts"). quadrant-host's `launcher/gate.rs` decides it alone. Views ask `launcher::is_shown(cx)` and follow `launcher::observe`; the host and the CLI ask `Launcher::is_shown`. So whatever plugs something of the launcher in, asks there too. `test_app::open` shows what a release does at first; a test of the launcher uses `open_showing`.
 - **Every run starts the same way** (`startup.rs`). A global or a listener the views need goes into `startup::Services`; what only the user's run has goes into `UserRun` in `main.rs`.
 - **`Backend::run` is the only way to tokio and to the host.** Nothing else spawns on tokio or calls the host directly, except `Backend::http_client`. A save nobody awaits goes through `Backend::run_logged`.
 - **Host events arrive in `events.rs` alone.** Its `show` decides what the user is told of each. Views follow them with `cx.subscribe(&HostEvents::global(cx), ...)`.

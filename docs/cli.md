@@ -25,7 +25,7 @@ From the repository's root:
 cargo build --release -p quadrant-cli
 ```
 
-The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features` leaves CurseForge out and builds without it. `--features launcher` adds the `minecraft` and `instance` commands, which the released packages don't have yet. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
+The crate is `quadrant-cli`; the binary lands in `target/release/quadrantmc`. The default build includes CurseForge and needs `ETERNAL_API_TOKEN` set, like the app; `--no-default-features --features launcher` leaves CurseForge out and builds without it. Quadrant ID, Sync, Share and telemetry use the app's other build-time credentials (`QUADRANT_OAUTH2_CLIENT_ID`, `QUADRANT_OAUTH2_CLIENT_SECRET`, `QUADRANT_API_KEY`). A build without them still works for everything else, and those commands name the missing variable.
 
 The packages carry it beside the app: `scripts/stage-sidecars.sh` builds it and stages it for them.
 
@@ -108,11 +108,13 @@ quadrantmc prism apply MODPACK INSTANCE
 quadrantmc prism detach INSTANCE
 ```
 
-Locations are `minecraft`, `prism:<instance>` or, in a build with the feature `launcher`, `instance:<id>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
+Locations are `minecraft`, `prism:<instance>` or, for whoever has the [launcher](#instances), `instance:<id>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
 
 ### Instances
 
-Only in a build with the feature `launcher`. An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
+`instance` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help and end with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless it did within the last hour. Without a connection, the last answer counts. A command always works while a game or an install is under way.
+
+An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
 
 ```sh
 quadrantmc instance list
@@ -151,7 +153,7 @@ quadrantmc account logout
 quadrantmc account info
 quadrantmc account open | register
 
-# Only in a build with the feature `launcher`.
+# As `instance`, only with the launcher.
 quadrantmc minecraft status
 quadrantmc minecraft disconnect [--yes]
 
@@ -172,7 +174,7 @@ quadrantmc sync share MODPACK_ID
 
 `account login` signs in the way the app does. It opens the browser and prints the link, then waits up to five minutes for the redirect on the first free port of `127.0.0.1:4000` to `4005`. The login lands in the OS keyring, so the desktop app is signed in too, and `account logout` signs both out.
 
-`minecraft status` shows the Minecraft account connected to your Quadrant ID, whether its saved sign-in has a password and whether this computer still needs it. `minecraft disconnect` deletes the saved sign-in for every computer. It asks first, and without a terminal to ask on it needs `--yes`. Both need a sign-in made since Quadrant has Minecraft accounts; an older one gets "sign in to Quadrant ID again", which `account login` does. Connecting an account and its password are in the app only.
+`minecraft status` shows the Minecraft account connected to your Quadrant ID, whether its saved sign-in has a password and whether this computer still needs it. `minecraft disconnect` deletes the saved sign-in for every computer. It asks first, and without a terminal to ask on it needs `--yes`. Both need a sign-in made since your Quadrant ID has the launcher; an older one gets "sign in to Quadrant ID again", which `account login` does. Connecting an account and its password are in the app only.
 
 `notifications list` hides what the app hides: modpack update notices when they are turned off, and ones for updates you made yourself. `--all` shows them. `notifications watch` prints new notifications until Ctrl+C or until the sign-in ends, one JSON object per line under `--json`. It does so by running the desktop app's background workers, which change state, not only read it. Settings sync may pull the cloud settings over the local ones or push the local ones. When `autoQuadrantSync` is on, modpacks with a remote update get it applied. The notification cursor, which the desktop app shares, moves forward: an app that is already running and signed in still shows every notification, but one started later may not show those printed before.
 

@@ -2,7 +2,7 @@
 
 # Privacy Policy
 
-**Effective date:** 29 December 2026
+**Effective date:** 31 December 2026
 
 Earlier versions of this policy are available in the [commit history](https://github.com/QuadrantMC/quadrant/commits/next/PRIVACY_POLICY.md).
 
@@ -24,7 +24,7 @@ Quadrant is developed and operated by MrQuantumOFF ("we", "us"). For any privacy
 - A **Quadrant ID** account is optional. It stores your email address, username, display name and a hashed password, any GitHub, Discord or Microsoft account you connect, plus whatever you choose to sync or share.
 - Accounts with upload access can **upload mod files**. Uploaded files are public to anyone who has their link.
 - You can choose to sign in to Quadrant ID with **GitHub**, **Discord** or **Microsoft**. We then store which GitHub, Discord or Microsoft account is connected to your Quadrant ID (its ID and username, which for Microsoft is the account's email address). If you create your account with GitHub or Discord, you can also use the email address the provider has verified as your account's email address.
-- In versions of the app that offer it, you can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
+- If the app offers it to you, you can connect your **Minecraft account** to your Quadrant ID. We then store a sign-in to it, encrypted, so that your other computers don't have to ask Microsoft again. You can add a password that protects your saved Minecraft sign-in.
 - You can download all of your account data, or permanently delete your account, from the account page.
 
 ## 2. Usage statistics
@@ -103,7 +103,7 @@ Because your browser is sent to the provider, GitHub, Discord or Microsoft recei
 
 ### Connecting a Minecraft account
 
-Not every version of the app offers this. One that does has a "Minecraft account" card on its Account page. One that doesn't never asks for access to a Minecraft account and contacts none of the services named here, though a connection you made with another version stays until you disconnect it.
+We turn this on for one group of accounts after another, so the app may not offer it to you yet. Where it does, there is a "Minecraft account" card on its Account page. Until then the app never asks for access to a Minecraft account and contacts none of the services named here. A connection you made while it was offered stays until you disconnect it, which your account page can do as well.
 
 Where it is offered, you can connect the Microsoft account you play Minecraft with to your Quadrant ID from the app. This is optional and separate from signing in to Quadrant ID with Microsoft: neither does the other. Once it is connected, every computer signed in to your Quadrant ID can start a Minecraft session without another Microsoft sign-in.
 
@@ -223,8 +223,8 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **CurseForge** (`curseforge.com`, `forgecdn.net`): the same, using file fingerprints.
 - **Prism Launcher metadata** (`meta.prismlauncher.org`): Minecraft and mod loader version information.
 - **GitHub:** downloading app updates. The app asks the Quadrant API whether an update is available, sending your current version, channel, platform and architecture, and then downloads the installer.
-- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only from versions of the app that offer it. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
-- **Where Minecraft and mod loaders come from:** only from versions of the app that can start Minecraft themselves, which have an Instances page. The app downloads the game and what it runs with straight from those who publish it, and asks them which versions there are when you open the Instances page's version lists or start an instance. They receive your IP address, which files you ask for, and that Quadrant asks for them. The app sends them nothing about you, your accounts or your mods.
+- **Xbox Live and Minecraft's services** (`xboxlive.com`, `minecraftservices.com`, run by Microsoft and Mojang): only if you connected a Minecraft account, and only while the app offers it to you. To start a Minecraft session, the app sends Xbox Live a short-lived Microsoft access token, and Minecraft's services the Xbox Live token it gets for that. It then reads your Minecraft name and ID. They learn your IP address and that you signed in through Quadrant. The [Microsoft Privacy Statement](https://www.microsoft.com/privacy/privacystatement) covers them.
+- **Where Minecraft and mod loaders come from:** only if the app has an Instances page, from which it can start Minecraft itself. We turn that on for one group of accounts after another. The app downloads the game and what it runs with straight from those who publish it, and asks them which versions there are when you open the Instances page's version lists or start an instance. They receive your IP address, which files you ask for, and that Quadrant asks for them. The app sends them nothing about you, your accounts or your mods.
   - **Mojang:** `piston-meta.mojang.com`, `piston-data.mojang.com`, `launchermeta.mojang.com`, `launcher.mojang.com`, `libraries.minecraft.net` and `resources.download.minecraft.net`, for the game, its libraries, its sounds and languages, and Java.
   - **Eclipse Adoptium:** `api.adoptium.net` and its releases on GitHub, for Java.
   - **Azul:** `api.azul.com` and `cdn.azul.com`, for Java, if you choose Azul Zulu or neither Adoptium nor Mojang has one for your computer.
@@ -242,7 +242,7 @@ To do its job, the app connects directly to services we do not operate. Each one
 - **Minecraft itself**, once it runs, connects to Mojang's services and to the servers you play on, as it does from any launcher. Mods can connect to more.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 
-The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only in versions that offer it, and only if you connect one yourself.
+The app does not use crash reporting, advertising or any other analytics services. It connects to a Microsoft or Minecraft account only if it offers that to you and you connect one yourself.
 
 ## 10. Data stored on your device
 
@@ -250,7 +250,9 @@ The app stores its settings, your installation ID and a download cache in its da
 
 The app also creates and changes files in your Minecraft folder, which is how it installs mods, modpacks, resource packs and shaders. When you apply a modpack, the app replaces your `mods` folder with a link to that modpack, and backs up an existing `mods` folder first. The app prints its own logs to the console only. They are never saved to a file or uploaded.
 
-Versions of the app that can start Minecraft also keep the following on your computer. None of it is uploaded.
+While you are signed in, the app also keeps which features are turned on for your account. Signing out deletes that.
+
+If you use the app's Instances page, it keeps the following on your computer too. None of it is uploaded.
 
 - Your instances, each with its game folder and options, in the data folder. Your worlds are in there, and deleting an instance deletes them. Next to them are the game's files, mod loaders and Java, which all instances share.
 - What the game printed the last two times you played an instance, up to 8 MB each, as files in the instance's folder. The app takes the access token of your Minecraft session out first. The game writes your player name there, and possibly chat messages and server addresses. The files go when they are replaced or you delete the instance. The game keeps logs and crash reports of its own in its folder. If Java itself crashes, the app takes the access token out of Java's report before showing it to you.
