@@ -41,7 +41,7 @@ pub async fn run(command: AccountCommand, ctx: &Ctx) -> Result<Report> {
         }
         AccountCommand::Info => {
             ctx.require_account_build()?;
-            let info = host.account().get_account_info().await?;
+            let info = host.get_account_info().await?;
             Report::new(&info, info_table)
         }
         AccountCommand::Open => Ok(browse(ctx, ACCOUNT_URL)),
@@ -117,7 +117,7 @@ pub async fn login_from_link(ctx: &Ctx, link: SignInLink) -> Result<Report> {
 
 async fn signed_in(ctx: &Ctx, outcome: Result<(), SignInError>) -> Result<Report> {
     outcome.map_err(explain)?;
-    let info = ctx.host.account().get_account_info().await?;
+    let info = ctx.host.get_account_info().await?;
     Report::new(&info, |info| format!("Signed in as {}.", info.name))
 }
 
@@ -156,6 +156,7 @@ mod tests {
             login: "me".to_string(),
             notifications: Vec::new(),
             can_upload_mods: false,
+            features: Vec::new(),
         }
     }
 

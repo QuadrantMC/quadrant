@@ -70,7 +70,7 @@ pub async fn run(command: NotificationsCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     match command {
         NotificationsCommand::List { all } => {
-            let info = host.account().get_account_info().await?;
+            let info = host.get_account_info().await?;
             let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
             let reader = Reader::from(&info);
             let shown = newest_first(history(ctx).await?, |notice| {
@@ -130,7 +130,7 @@ async fn answer(ctx: &Ctx, id: String, accept: bool) -> Result<Report> {
 
 async fn watch(ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
-    let info = host.account().get_account_info().await?;
+    let info = host.get_account_info().await?;
     let reader = Reader::from(&info);
     let show_updates = host.setting(&settings::SHOW_MODPACK_UPDATE_NOTIFICATIONS)?;
     let mut seen = Seen::listed_in(&info);
@@ -170,7 +170,7 @@ async fn watch(ctx: &Ctx) -> Result<Report> {
                 // Raised for a refreshed token as well as for a lost sign-in,
                 // after which nothing more would come.
                 Ok(HostEvent::AccountChanged) => {
-                    if let Err(error) = host.account().get_account_info().await
+                    if let Err(error) = host.get_account_info().await
                         && is_signed_out(&error)
                     {
                         return Err(error);
