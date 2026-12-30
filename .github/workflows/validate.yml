@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          combos=("" "--no-default-features" "--features updater" "--features screenshot" "--features screenshot,updater" "--features launcher" "--features launcher,screenshot,updater")
+          combos=("" "--no-default-features" "--no-default-features --features curseforge" "--no-default-features --features launcher" "--features updater" "--features screenshot" "--features screenshot,updater")
           # Perf mode times frames from the Windows window procedure.
           if [ "$RUNNER_OS" = "Windows" ]; then combos+=("--features perf"); fi
           for features in "${combos[@]}"; do
@@ -96,7 +96,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          tests='cargo test --locked --workspace && cargo test --locked --workspace --features updater && cargo test --locked --workspace --features launcher'
+          tests='cargo test --locked --workspace && cargo test --locked --workspace --features updater && cargo test --locked --workspace --no-default-features --features curseforge'
           if [ "$RUNNER_OS" = "Linux" ]; then
             # The session tests use the OS keyring; Linux runners have no Secret Service.
             dbus-run-session -- sh -c "printf '' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && $tests"

@@ -27,7 +27,9 @@ mkdir -p "$out" "$data"/{mc,data}
 out=$(realpath "$out") data=$(realpath "$data")
 rm -f "${out:?}"/{title.png,play.json,play.log,stop.log,game.log,session.log,result}
 cd "$(dirname "$0")/.."
-cargo build -p quadrant-cli --features launcher
+cargo build -p quadrant-cli
+# Shown without an account that has it.
+export QUADRANT_FEATURES=launcher
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
 
 quadrantmc() {
@@ -114,7 +116,7 @@ bwrap --ro-bind / / --dev /dev --tmpfs /home --dir /home/alex \
   --setenv PATH "$PATH" --setenv HOME /home/alex --setenv USER alex --setenv LANG en_US.UTF-8 \
   --setenv XDG_RUNTIME_DIR "/run/user/$UID" --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv __GLX_VENDOR_LIBRARY_NAME mesa \
   --setenv __EGL_VENDOR_LIBRARY_FILENAMES /usr/share/glvnd/egl_vendor.d/50_mesa.json \
-  --setenv ALSOFT_DRIVERS null --setenv DATA "$data/data" --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv INTERRUPT "${INTERRUPT:-}" --setenv SETTLE "${SETTLE:-30}" \
+  --setenv QUADRANT_FEATURES launcher --setenv ALSOFT_DRIVERS null --setenv DATA "$data/data" --setenv ID "$id" --setenv DETACH "${DETACH:-}" --setenv INTERRUPT "${INTERRUPT:-}" --setenv SETTLE "${SETTLE:-30}" \
   "${extra[@]}" --chdir /mnt \
   dbus-run-session --config-file=/mnt/bus.conf bash -c "$session" >"$out/session.log" 2>&1 || true
 [ -s "$out/result" ] || { tail -30 "$out/session.log"; exit 1; }

@@ -6,7 +6,8 @@
 #   target/sidecars/lib/                       the xkbcommon libraries (Linux)
 #   target/release/user-path.ps1               the NSIS setup's PATH helper (Windows)
 # Run from the repository's root after `cargo build --release`. Extra arguments go to the
-# CLI's cargo build, e.g. --no-default-features without ETERNAL_API_TOKEN.
+# CLI's cargo build, e.g. --no-default-features --features launcher without
+# ETERNAL_API_TOKEN.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -25,7 +25,7 @@ version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
 unset CARGO_TARGET_DIR
 export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=symbols
 set --
-[ -n "${ETERNAL_API_TOKEN:-}" ] || set -- --no-default-features
+[ -n "${ETERNAL_API_TOKEN:-}" ] || set -- --no-default-features --features launcher
 cargo build --release --locked --features updater "$@"
 bash scripts/stage-sidecars.sh "$@"
 # Nothing below needs them: they are in the binaries now.

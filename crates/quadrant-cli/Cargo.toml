@@ -9,9 +9,9 @@ name = "quadrantmc"
 path = "src/main.rs"
 
 [features]
-default = ["curseforge"]
+default = ["curseforge", "launcher"]
 curseforge = ["quadrant-core/curseforge", "quadrant-host/curseforge"]
-# The commands for Minecraft accounts.
+# The commands for Minecraft accounts and instances.
 launcher = ["quadrant-core/launcher", "quadrant-host/launcher"]
 
 [dependencies]
