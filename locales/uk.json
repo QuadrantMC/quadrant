@@ -460,7 +460,7 @@
   "minecraftChecked": "Minecraft підтвердив обліковий запис",
   "minecraftTurnedOff": "Облікові записи Minecraft зараз вимкнено на сервері Quadrant. Свій ви все одно можете від'єднати.",
   "minecraftSignInAgain": "Увійти знову",
-  "minecraftSignInAgainText": "Ви увійшли у Quadrant ID до того, як Quadrant навчився під'єднувати облікові записи Minecraft. Увійдіть знову, щоб скористатися цим.",
+  "minecraftSignInAgainText": "Ви увійшли у Quadrant ID до того, як для вас увімкнули облікові записи Minecraft. Увійдіть ще раз, щоб дозволити Quadrant користуватися вашим.",
   "minecraftRefreshFailed": "Не вдалося оновити ці дані, тож вони можуть бути застарілими. {{error}}",
   "errorMinecraftUnavailable": "Облікові записи Minecraft зараз недоступні на сервері Quadrant.",
   "errorMinecraftNotConnected": "Обліковий запис Minecraft більше не під'єднано. Можливо, його від'єднали на іншому комп'ютері.",

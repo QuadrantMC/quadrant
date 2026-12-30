@@ -448,7 +448,7 @@
   "minecraftChecked": "Minecraft confirmed the account",
   "minecraftTurnedOff": "Minecraft accounts are turned off on Quadrant's server right now. You can still disconnect yours.",
   "minecraftSignInAgain": "Sign in again",
-  "minecraftSignInAgainText": "You signed in to Quadrant ID before Quadrant could connect Minecraft accounts. Sign in again to use one.",
+  "minecraftSignInAgainText": "You signed in to Quadrant ID before Minecraft accounts were turned on for you. Sign in once more to let Quadrant use yours.",
   "minecraftRefreshFailed": "Couldn't refresh this, so it may be out of date. {{error}}",
   "errorMinecraftUnavailable": "Minecraft accounts aren't available on Quadrant's server right now.",
   "errorMinecraftNotConnected": "No Minecraft account is connected anymore. Another computer may have disconnected it.",

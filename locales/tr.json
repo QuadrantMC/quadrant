@@ -448,7 +448,7 @@
   "minecraftChecked": "Minecraft hesabı onayladı",
   "minecraftTurnedOff": "Minecraft hesapları şu anda Quadrant'ın sunucusunda kapalı. Hesabınızın bağlantısını yine de kesebilirsiniz.",
   "minecraftSignInAgain": "Yeniden giriş yap",
-  "minecraftSignInAgainText": "Quadrant ID'ye, Quadrant Minecraft hesaplarını bağlayabilmeden önce giriş yaptınız. Bunu kullanmak için yeniden giriş yapın.",
+  "minecraftSignInAgainText": "Quadrant ID'ye, Minecraft hesapları sizin için açılmadan önce giriş yaptınız. Quadrant'ın sizinkini kullanabilmesi için bir kez daha giriş yapın.",
   "minecraftRefreshFailed": "Bu bilgiler yenilenemedi, güncel olmayabilir. {{error}}",
   "errorMinecraftUnavailable": "Minecraft hesapları şu anda Quadrant'ın sunucusunda kullanılamıyor.",
   "errorMinecraftNotConnected": "Artık bağlı bir Minecraft hesabı yok. Bağlantısı başka bir bilgisayardan kesilmiş olabilir.",
