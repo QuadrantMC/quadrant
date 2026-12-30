@@ -17,9 +17,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, EntityId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Rgba, SharedString,
-    Style, Styled as _, Window, div, fill, point, px, size,
+    AnyElement, App, BorderStyle, Bounds, ContentMask, Context, Element, ElementId, EntityId,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Rgba,
+    SharedString, Style, Styled as _, Window, div, fill, outline, point, px, size,
 };
 
 use crate::theme;
@@ -82,14 +82,34 @@ impl Way {
         }
     }
 
-    /// How opaque the page and the card are. Halfway one is as good as the
-    /// other, so nothing shows through while they change places.
+    /// How opaque the page and the card are. They take turns on one ground:
+    /// what the card says is gone before the page says it elsewhere.
     fn opacity(&self) -> (f32, f32) {
         if self.lost.get() {
             return (self.share.get(), 0.);
         }
         let turned = turned(self.share.get());
-        ((2. * turned).min(1.), (2. - 2. * turned).min(1.))
+        ((2. * turned - 1.).max(0.), (1. - 2. * turned).max(0.))
+    }
+
+    /// How opaque the ground is that both are on.
+    fn ground(&self) -> f32 {
+        match self.lost.get() {
+            true => self.share.get(),
+            // At home it is the card's own.
+            false => f32::from(self.share.get() > 0.),
+        }
+    }
+
+    /// How opaque the edge is that sets them off from the list. Neither has it
+    /// at rest.
+    fn edge(&self) -> f32 {
+        let share = self.share.get();
+        (4. * share * (1. - share)).clamp(0., 1.)
+    }
+
+    fn radius(&self) -> Pixels {
+        theme::radius_card().to_pixels(theme::rem()) * (1. - turned(self.share.get()))
     }
 }
 
@@ -220,21 +240,23 @@ impl Element for OutOfCard {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (page, _) = self.way.opacity();
-        if page == 0. {
+        if self.way.ground() == 0. {
             return;
         }
+        let (page, _) = self.way.opacity();
         let shown = self.way.window();
         let turned = turned(self.way.share.get());
         let p = theme::palette();
         let mut ground = theme::mix(p.card, theme::page_cover().unwrap_or(CLEAR), turned);
-        ground.a *= page;
-        let radius = theme::radius_card().to_pixels(theme::rem()) * (1. - turned);
+        ground.a *= self.way.ground();
+        let radius = self.way.radius();
         window.with_content_mask(Some(self.way.mask()), |window| {
             window.paint_quad(fill(shown, ground).corner_radii(radius));
-            window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
-                self.page.paint(window, cx)
-            });
+            if page > 0. {
+                window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
+                    self.page.paint(window, cx)
+                });
+            }
         });
     }
 }
@@ -323,7 +345,20 @@ impl Element for Flying {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_content_mask(Some(self.way.mask()), |window| self.card.paint(window, cx));
+        let p = theme::palette();
+        // Most themes' cards have none, and not all stand out from the page.
+        let mut edge = if p.card_border.a > 0. {
+            p.card_border
+        } else {
+            p.control
+        };
+        edge.a *= self.way.edge();
+        let edge = outline(self.way.window(), edge, BorderStyle::default())
+            .corner_radii(self.way.radius());
+        window.with_content_mask(Some(self.way.mask()), |window| {
+            self.card.paint(window, cx);
+            window.paint_quad(edge);
+        });
     }
 }
 
@@ -437,7 +472,11 @@ mod tests {
         for step in 0..=100 {
             way.share.set(step as f32 / 100.);
             let (page, card) = way.opacity();
-            assert_eq!(page.max(card), 1., "nothing shows through at {step}%");
+            assert_eq!(page * card, 0., "only one is read at {step}%");
+            assert!(
+                way.ground().max(card) == 1.,
+                "nothing shows through at {step}%"
+            );
         }
         way.lost.set(true);
         way.share.set(0.);
