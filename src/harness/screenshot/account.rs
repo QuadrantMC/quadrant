@@ -26,10 +26,16 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "account-sign-in-failed.png").await?;
     stage.sign_in()?;
     #[cfg(feature = "launcher")]
-    super::minecraft::offer(stage)?;
+    let launcher = stage.update(|_, cx| crate::launcher::is_shown(cx))?;
+    #[cfg(feature = "launcher")]
+    if launcher {
+        super::minecraft::offer(stage)?;
+    }
     camera.take(stage, "account-signed-in.png").await?;
     #[cfg(feature = "launcher")]
-    super::minecraft::card(stage, camera).await?;
+    if launcher {
+        super::minecraft::card(stage, camera).await?;
+    }
     streamer_mode(stage, true)?;
     camera.take(stage, "account-streamer-mode.png").await?;
     streamer_mode(stage, false)?;

@@ -34,7 +34,7 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Pixels, Size, px, size};
 
 use super::stage::Stage;
-use crate::app;
+use crate::{app, launcher};
 use camera::Camera;
 
 pub use title_bar::watched;
@@ -158,14 +158,20 @@ impl Scene {
         }
     }
 
-    /// The scenes to take: all of them, or the one `only` names.
-    fn picked(only: Option<&str>) -> Result<Vec<Scene>> {
+    /// The scenes to take: all there are with or without the launcher shown, or
+    /// the one `only` names.
+    fn picked(only: Option<&str>, launcher: bool) -> Result<Vec<Scene>> {
+        let mut scenes = Self::ALL.to_vec();
+        #[cfg(feature = "launcher")]
+        scenes.retain(|scene| launcher || *scene != Scene::Instances);
+        #[cfg(not(feature = "launcher"))]
+        let _ = launcher;
         let Some(only) = only else {
-            return Ok(Self::ALL.to_vec());
+            return Ok(scenes);
         };
-        let scene = Self::ALL.iter().find(|scene| scene.name() == only);
+        let scene = scenes.iter().find(|scene| scene.name() == only);
         let scene = scene.with_context(|| {
-            let names: Vec<_> = Self::ALL.iter().map(|scene| scene.name()).collect();
+            let names: Vec<_> = scenes.iter().map(|scene| scene.name()).collect();
             format!("no scene {only}; pick one of {}", names.join(", "))
         })?;
         Ok(vec![*scene])
@@ -226,7 +232,8 @@ pub fn run(dir: PathBuf, cx: &mut App) {
         }
         let only = std::env::var("QUADRANT_NATIVE_SCREENSHOT_ONLY").ok();
         let mut failed = Vec::new();
-        for scene in Scene::picked(only.as_deref())? {
+        let launcher = stage.update(|_, cx| launcher::is_shown(cx))?;
+        for scene in Scene::picked(only.as_deref(), launcher)? {
             stage.reset().await?;
             if let Err(error) = scene.shoot(stage, &camera).await {
                 failed.push(format!("{}: {error:#}", scene.name()));
@@ -243,10 +250,12 @@ mod tests {
 
     #[test]
     fn a_scene_is_picked_by_its_name() {
-        assert_eq!(Scene::picked(None).unwrap(), Scene::ALL);
+        assert_eq!(Scene::picked(None, true).unwrap(), Scene::ALL);
         for scene in Scene::ALL {
-            assert_eq!(Scene::picked(Some(scene.name())).unwrap(), [*scene]);
+            let picked = Scene::picked(Some(scene.name()), true);
+            assert_eq!(picked.unwrap(), [*scene]);
         }
-        assert!(Scene::picked(Some("title")).is_err());
+        assert!(Scene::picked(Some("title"), true).is_err());
+        assert!(Scene::picked(Some("instances"), false).is_err());
     }
 }

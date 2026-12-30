@@ -484,7 +484,7 @@ async fn measure_idle(stage: &Stage) -> Result<Measured> {
     let mut recording = frames::Recording::default();
     let mut idle_frames = Vec::new();
     let mut profiles = serde_json::Map::new();
-    for &route in Route::ALL {
+    for route in stage.update(|_, cx| Route::listed(cx))? {
         stage.show(route)?;
         stage.timer(SETTLE).await;
         let profiling = start_profile(stage)?;
@@ -522,7 +522,7 @@ async fn prepare(
     })?;
     match scenario {
         Scenario::SwitchPages => {
-            for &route in Route::ALL {
+            for route in stage.update(|_, cx| Route::listed(cx))? {
                 stage.show(route)?;
             }
             stage.show(Route::Modpacks)?;
@@ -672,8 +672,8 @@ impl Driver {
                 }
             }
             Scenario::SwitchPages => {
-                let route = Route::ALL[(self.frame as usize + 1) % Route::ALL.len()];
-                navigate(route, window, cx);
+                let routes = Route::listed(cx);
+                navigate(routes[(self.frame as usize + 1) % routes.len()], window, cx);
             }
             Scenario::SwitchPagesCold => {
                 if self.enter_slot(elapsed, Duration::from_secs(1))
@@ -681,7 +681,7 @@ impl Driver {
                 {
                     app.update(cx, |app, _| app.forget_pages());
                 }
-                if let Some(&route) = Route::ALL.get(self.slot_frame as usize) {
+                if let Some(&route) = Route::listed(cx).get(self.slot_frame as usize) {
                     navigate(route, window, cx);
                 }
             }
