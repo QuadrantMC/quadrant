@@ -110,6 +110,11 @@ impl AccountPage {
             this.match_minecraft(cx);
             cx.notify();
         });
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe(cx, |this: &mut Self, cx| {
+            this.match_minecraft(cx);
+            cx.notify();
+        });
         let mut page = Self {
             session,
             sign_in: SignIn::Idle,
@@ -198,8 +203,13 @@ impl AccountPage {
 
     /// Keeps a Minecraft section of whoever is signed in. Another account gets
     /// a new one, so nothing of the last one's is shown or still under way.
+    /// There is none while the launcher is hidden.
     #[cfg(feature = "launcher")]
     fn match_minecraft(&mut self, cx: &mut Context<Self>) {
+        if !crate::launcher::is_shown(cx) {
+            self.minecraft = None;
+            return;
+        }
         let id = match self.session.read(cx).account() {
             Loadable::Ready(account) => account.as_ref().map(|account| account.id.clone()),
             // The account is most likely still the same, and a connection may

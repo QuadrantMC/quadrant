@@ -97,6 +97,12 @@ impl Services {
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
         notifications::install(cx);
+        // Shown, it can be for a game that another process started. Reading the
+        // instances has the host watch for its end.
+        #[cfg(feature = "launcher")]
+        if crate::launcher::is_shown(cx) {
+            crate::instances::Instances::global(cx);
+        }
     }
 }
 
@@ -188,8 +194,17 @@ pub fn build_host(
     data_dir: Option<PathBuf>,
     mc_folder: Option<PathBuf>,
     api_url: Option<String>,
-    [client_id, client_secret, api_key]: [&str; 3],
+    credentials: [&str; 3],
 ) -> Result<QuadrantHost> {
+    QuadrantHost::new(host_options(data_dir, mc_folder, api_url, credentials)?)
+}
+
+pub fn host_options(
+    data_dir: Option<PathBuf>,
+    mc_folder: Option<PathBuf>,
+    api_url: Option<String>,
+    [client_id, client_secret, api_key]: [&str; 3],
+) -> Result<QuadrantHostOptions> {
     let keyring_service = keyring_service(data_dir.as_deref());
     let data_dir = match data_dir {
         Some(data_dir) => data_dir,
@@ -206,7 +221,7 @@ pub fn build_host(
     if let Some(service) = keyring_service {
         options.keyring_service_name = service;
     }
-    QuadrantHost::new(options)
+    Ok(options)
 }
 
 /// The update channel used to live in its own `updateConfig.json`. The

@@ -12,6 +12,7 @@ use crate::instances::Instances;
 use crate::{
     backend::Backend,
     i18n::t_with,
+    launcher,
     snackbar::{self, Message, Snack, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -47,11 +48,15 @@ pub fn install(cx: &mut App) {
         settling: Task::ready(()),
     });
     cx.set_global(GlobalHostEvents(events.clone()));
+    launcher::follow_host(cx);
     cx.spawn(async move |cx| {
         loop {
             match received.recv().await {
                 Ok(event) => events.update(cx, |events, cx| events.receive(event, cx)),
-                Err(RecvError::Lagged(missed)) => log::warn!("Missed {missed} host events"),
+                Err(RecvError::Lagged(missed)) => {
+                    log::warn!("Missed {missed} host events");
+                    cx.update(launcher::follow_host);
+                }
                 Err(RecvError::Closed) => break,
             }
         }
@@ -112,7 +117,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => Instances::heard(event, cx),
         #[cfg(feature = "launcher")]
-        HostEvent::LauncherShown(_) => {}
+        HostEvent::LauncherShown(_) => launcher::follow_host(cx),
     }
 }
 

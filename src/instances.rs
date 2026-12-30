@@ -1,5 +1,6 @@
 //! Quadrant's own Minecraft instances (feature `launcher`), read once for
 //! everything that shows them: the Instances page and the modpacks' cards.
+//! There are none while the launcher is hidden.
 //!
 //! What the host tells of an instance changes its state here at once. Nothing
 //! tells of a change to the instances themselves, so whoever makes one through
@@ -17,6 +18,7 @@ use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState};
 use crate::{
     backend::Backend,
     i18n::t_with,
+    launcher,
     loadable::{Loadable, Reload},
     local_packs::LocalPacks,
     ops::InFlight,
@@ -58,11 +60,12 @@ impl Instances {
             let packs = LocalPacks::global(cx);
             cx.observe(&packs, |this: &mut Self, _, cx| this.refresh(cx))
                 .detach();
+            launcher::observe(cx, |this: &mut Self, cx| this.refresh(cx));
             let ops = InFlight::<Op>::global(cx);
             cx.observe(&ops, |this, _, cx| this.start_waiting(cx))
                 .detach();
             let mut this = Self {
-                list: Loadable::Loading,
+                list: Loadable::Idle,
                 reading: Reload::default(),
                 meanwhile: HashMap::new(),
                 ends: HashMap::new(),
@@ -136,6 +139,11 @@ impl Instances {
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
         self.meanwhile.clear();
+        if !launcher::is_shown(cx) {
+            self.list = Loadable::Idle;
+            cx.notify();
+            return;
+        }
         let task = Backend::global(cx).run(cx, |host| async move { host.launcher().list() });
         self.reading.start(cx.spawn(async move |this, cx| {
             let result = task.await;

@@ -580,15 +580,12 @@ impl Cards {
     }
 }
 
-/// The button that plays the modpack with an instance, in a build that
-/// has them.
+/// The button that plays the modpack with an instance, while the launcher is
+/// shown.
 fn play_button(place: usize, name: &str, cx: &mut App) -> Option<Button> {
     #[cfg(feature = "launcher")]
-    return Some(crate::instances::play::modpack_button(
-        &format!("pack-{place}"),
-        name,
-        cx,
-    ));
+    return crate::launcher::is_shown(cx)
+        .then(|| crate::instances::play::modpack_button(&format!("pack-{place}"), name, cx));
     #[cfg(not(feature = "launcher"))]
     {
         let _ = (place, name, cx);
@@ -611,8 +608,8 @@ fn bound_line(name: &str, cx: &mut App) -> Option<SharedString> {
     }
 }
 
-/// The menu entries for the instance the modpack is played with. A `broken` one
-/// says no game that an instance could have.
+/// The menu entries for the instance the modpack is played with, while the
+/// launcher is shown. A `broken` one says no game that an instance could have.
 #[cfg(feature = "launcher")]
 fn instance_entries(
     menu: gpui_component::menu::PopupMenu,
@@ -624,6 +621,9 @@ fn instance_entries(
         instances::{Instances, Op},
         pages::{ChooseFor, choose_instance},
     };
+    if !crate::launcher::is_shown(cx) {
+        return menu;
+    }
     let instances = Instances::global(cx);
     let is_bound = instances.read(cx).bound_to(pack).is_some();
     let choose = |purpose| {

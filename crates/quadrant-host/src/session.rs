@@ -110,16 +110,25 @@ impl Session {
     /// Asks the server for the account, and keeps which features it has.
     pub(crate) async fn account_info(&self) -> Result<AccountInfo> {
         #[cfg(feature = "launcher")]
-        let login = self.config.get(&LAST_LOGIN)?;
+        let login = self.config.get(&LAST_LOGIN);
         let answer = self.account.get_account_info().await;
         #[cfg(feature = "launcher")]
         {
-            match &answer {
-                Ok(info) => self.launcher.keep_answer(login, &info.features, || {
-                    self.account.is_signed_in().unwrap_or(false)
-                })?,
-                Err(error) if is_signed_out(error) => self.forget_once_signed_out(),
-                Err(_) => {}
+            let is_signed_in = || self.account.is_signed_in().unwrap_or(false);
+            let kept = match &answer {
+                Ok(info) => login.and_then(|login| {
+                    self.launcher
+                        .keep_answer(login, &info.features, is_signed_in)
+                }),
+                Err(error) => {
+                    if is_signed_out(error) {
+                        self.forget_once_signed_out();
+                    }
+                    Ok(())
+                }
+            };
+            if let Err(error) = kept {
+                log::warn!("Couldn't keep which features the account has: {error:#}");
             }
             self.launcher.decide();
         }
@@ -193,7 +202,6 @@ impl Session {
         #[cfg(feature = "launcher")]
         if let Err(error) = self.account_info().await {
             log::warn!("Couldn't ask which features the account has: {error:#}");
-            self.launcher.decide();
         }
         self.events.publish(HostEvent::AccountChanged);
         Ok(())

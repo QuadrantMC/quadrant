@@ -78,6 +78,11 @@ impl Backend {
         self.host.subscribe_events()
     }
 
+    /// For [`crate::launcher`]. The host has it in memory, so nothing waits.
+    pub fn shows_launcher(&self) -> bool {
+        self.host.shows_launcher()
+    }
+
     /// The client gpui's `img(url)` downloads remote images with. It runs
     /// each request on this runtime, as `run` does.
     pub fn http_client(&self) -> Arc<dyn HttpClient> {

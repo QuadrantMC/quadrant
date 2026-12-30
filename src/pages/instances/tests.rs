@@ -41,6 +41,8 @@ use crate::{
     test_app::{self, stand_in},
 };
 
+mod rollout;
+
 /// The server of every test here, which all ask it the same.
 static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
     let server = stand_in();
@@ -142,9 +144,17 @@ impl<V: Render> App<V> {
         cx: &mut TestAppContext,
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
+        Self::showing(&["launcher"], cx, build)
+    }
+
+    fn showing(
+        features: &[&str],
+        cx: &mut TestAppContext,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Self {
         LazyLock::force(&SERVER);
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, build);
+        let (page, mut cx) = test_app::open_showing(features, dir.path(), cx, build);
         cx.update(|window, _| window.activate_window());
         cx.simulate_resize(size(px(1082.), px(2400.)));
         Self { dir, page, cx }
@@ -286,7 +296,9 @@ fn fabric(version: LoaderVersion) -> InstanceLoader {
 
 #[gpui::test]
 fn the_first_instance_is_made_and_opened(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, cx| QuadrantApp::new(Route::Instances, cx));
+    let mut app = App::with(cx, |window, cx| {
+        QuadrantApp::new(Route::Instances, window, cx)
+    });
     app.click("create-instance");
     app.wait_shown("version");
     // The versions have to be there first.
@@ -309,7 +321,9 @@ fn the_first_instance_is_made_and_opened(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_new_instance_takes_the_game_of_its_modpack(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, cx| QuadrantApp::new(Route::Instances, cx));
+    let mut app = App::with(cx, |window, cx| {
+        QuadrantApp::new(Route::Instances, window, cx)
+    });
     app.has_pack("Pack");
     app.click("create-instance");
     app.pick("modpack", 1);

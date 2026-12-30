@@ -19,6 +19,7 @@ mod i18n;
 mod installs;
 #[cfg(feature = "launcher")]
 mod instances;
+mod launcher;
 mod loadable;
 mod local_packs;
 mod minecraft_versions;

@@ -671,7 +671,7 @@ impl SettingsPage {
                     .into_iter()
                     .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
             )
-            .children(self.launcher_defaults())
+            .children(self.launcher_defaults(cx))
             .child(
                 v_flex()
                     .items_start()
@@ -686,7 +686,6 @@ impl SettingsPage {
             )
     }
 
-    /// How Quadrant's own instances start, in a build that has them.
     /// Folds the launcher's defaults out, or back in.
     #[cfg(all(feature = "launcher", feature = "screenshot"))]
     pub fn preview_launcher_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -694,11 +693,15 @@ impl SettingsPage {
             .update(cx, |defaults, cx| defaults.toggle(window, cx));
     }
 
-    fn launcher_defaults(&self) -> Option<AnyElement> {
+    /// How Quadrant's own instances start, while the launcher is shown.
+    fn launcher_defaults(&self, cx: &App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
-        return Some(self.launcher.clone().into_any_element());
+        return crate::launcher::is_shown(cx).then(|| self.launcher.clone().into_any_element());
         #[cfg(not(feature = "launcher"))]
-        None
+        {
+            let _ = cx;
+            None
+        }
     }
 
     fn render_prism_folder(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {

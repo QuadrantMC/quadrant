@@ -14,9 +14,9 @@ use gpui::{
 };
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
-use quadrant_host::test_support;
+use quadrant_host::{QuadrantHost, test_support};
 
-use crate::startup::{Services, build_host};
+use crate::startup::{Services, host_options};
 
 /// What every test asks in place of the mod providers, Prism's metadata, the
 /// Quadrant API, Xbox Live and Minecraft's services. It lists two Minecraft
@@ -65,8 +65,19 @@ pub fn browser_ports() -> MutexGuard<'static, ()> {
 }
 
 /// Opens `build`'s view in a window, with `dir/data` and `dir/mc` as the
-/// data and Minecraft folders.
+/// data and Minecraft folders. It shows what a release does before the server
+/// says anything.
 pub fn open<V: Render>(
+    dir: &Path,
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> (Entity<V>, VisualTestContext) {
+    open_showing(&[], dir, cx, build)
+}
+
+/// [`open`] with these features shown.
+pub fn open_showing<V: Render>(
+    features: &[&str],
     dir: &Path,
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
@@ -75,13 +86,10 @@ pub fn open<V: Render>(
     // The host answers from its own runtime's threads.
     cx.executor().allow_parking();
     std::fs::create_dir_all(dir.join("mc/modpacks")).unwrap();
-    let host = build_host(
-        Some(dir.join("data")),
-        Some(dir.join("mc")),
-        None,
-        ["", "", ""],
-    )
-    .unwrap();
+    let (data, mc) = (dir.join("data"), dir.join("mc"));
+    let mut options = host_options(Some(data), Some(mc), None, ["", "", ""]).unwrap();
+    options.features = features.iter().map(ToString::to_string).collect();
+    let host = QuadrantHost::new(options).unwrap();
     if let Some(theme) = THEME.get() {
         host.set_config_value("colorTheme", theme.into()).unwrap();
     }

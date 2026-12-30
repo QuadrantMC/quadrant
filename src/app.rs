@@ -12,6 +12,8 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
     canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
+#[cfg(feature = "launcher")]
+use gpui_component::WindowExt as _;
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::QuadrantHost;
@@ -46,6 +48,7 @@ pub fn last_page(host: &QuadrantHost) -> Route {
         .ok()
         .flatten()
         .and_then(|name| Route::from_name(&name))
+        .filter(|route| host.shows_launcher() || !route.needs_launcher())
         .unwrap_or(Route::Modpacks)
 }
 
@@ -87,7 +90,7 @@ pub fn open_window(
     cx: &mut App,
 ) -> Task<Result<WindowHandle<Root>>> {
     cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| QuadrantApp::new(start, cx));
+        let view = cx.new(|cx| QuadrantApp::new(start, window, cx));
         cx.new(|cx| {
             backdrop::follow_theme(window, cx);
             Root::new(view, window, cx)
@@ -205,7 +208,11 @@ pub struct QuadrantApp {
 }
 
 impl QuadrantApp {
-    pub fn new(start: Route, cx: &mut Context<Self>) -> Self {
+    pub fn new(start: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe_in(window, cx, Self::follow_launcher);
+        #[cfg(not(feature = "launcher"))]
+        let _ = window;
         #[cfg(feature = "updater")]
         if let Some(updater) = crate::updater::Updater::global(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
@@ -228,6 +235,27 @@ impl QuadrantApp {
         if self.history.navigate(route) {
             self.entered(left, window, cx);
         }
+    }
+
+    /// The launcher is shown from now on, or hidden. That takes its page away,
+    /// and the open page may show something of it.
+    #[cfg(feature = "launcher")]
+    fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let left = self.history.current();
+        if !crate::launcher::is_shown(cx) {
+            // One of the launcher's may be open.
+            window.close_all_dialogs(cx);
+            self.history.replace(Route::Instances, Route::Modpacks);
+        }
+        if self.history.current() != left {
+            self.entered(left, window, cx);
+        } else if let Some(page) = self.pages.get(&left) {
+            page.shown(window, cx);
+        }
+        if !crate::launcher::is_shown(cx) {
+            self.pages.remove(&Route::Instances);
+        }
+        cx.notify();
     }
 
     /// Focuses the open page's search box, when it has one.
@@ -341,6 +369,11 @@ impl QuadrantApp {
         }
         self.pages.insert(route, page.clone());
         page
+    }
+
+    #[cfg(all(test, feature = "launcher"))]
+    pub fn route(&self) -> Route {
+        self.history.current()
     }
 
     /// Drops every built page, so each is built afresh on its next visit.
@@ -589,8 +622,8 @@ mod tests {
     #[gpui::test]
     fn ctrl_f_focuses_the_open_pages_search(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (_, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::Modpacks, cx)
+        let (_, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Modpacks, window, cx)
         });
         cx.update(|window, cx| {
             window.activate_window();
@@ -613,8 +646,8 @@ mod tests {
             r#"{"modConfigVersion":"2","name":"Alpha","version":"1.21.1","modLoader":"Fabric","mods":[]}"#,
         )
         .unwrap();
-        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::Settings, cx)
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Settings, window, cx)
         });
         let open_page = |cx: &mut VisualTestContext| {
             app.read_with(cx, |app, cx| {
@@ -660,8 +693,9 @@ mod tests {
     fn a_page_and_its_title_come_from_where_they_are_in_the_rail(cx: &mut TestAppContext) {
         const MS: Duration = Duration::from_millis(1);
         let dir = tempfile::tempdir().unwrap();
-        let (app, mut cx) =
-            test_app::open(dir.path(), cx, |_, cx| QuadrantApp::new(Route::Search, cx));
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Search, window, cx)
+        });
         test_app::at_rest(&mut cx);
         let tops = |cx: &mut VisualTestContext| {
             ["page", "page-title"].map(|name| cx.debug_bounds(name).expect(name).top())
@@ -720,8 +754,8 @@ mod tests {
     fn without_an_applied_modpack_the_page_leads_to_the_list(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("mc/modpacks/Alpha")).unwrap();
-        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::CurrentModpack, cx)
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::CurrentModpack, window, cx)
         });
         test_app::wait_for(&mut cx, "the button", |cx| {
             cx.debug_bounds("choose-modpack").is_some()
@@ -741,8 +775,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pack = dir.path().join("mc/modpacks/Alpha & co");
         std::fs::create_dir_all(&pack).unwrap();
-        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::Settings, cx)
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Settings, window, cx)
         });
         let follow = |name: &str, cx: &mut VisualTestContext| {
             let links = deep_link::plan(&[quadrant_core::links::local_modpack_link(name)]);
@@ -765,8 +799,8 @@ mod tests {
     #[gpui::test]
     fn the_bell_opens_its_panel_and_a_press_outside_closes_it(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::Modpacks, cx)
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Modpacks, window, cx)
         });
         cx.run_until_parked();
         let bell = cx.debug_bounds("bell").expect("the bell").center();

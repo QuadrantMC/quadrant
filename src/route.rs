@@ -1,6 +1,6 @@
-use gpui::{ElementId, SharedString};
+use gpui::{App, ElementId, SharedString};
 
-use crate::{assets::MdIcon, i18n::t};
+use crate::{assets::MdIcon, i18n::t, launcher};
 
 /// A top-level page, in rail order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -26,6 +26,22 @@ impl Route {
         Route::Account,
         Route::Settings,
     ];
+
+    /// The pages there are now, in rail order.
+    pub fn listed(cx: &App) -> Vec<Route> {
+        let shown = launcher::is_shown(cx);
+        let all = Route::ALL.iter().copied();
+        all.filter(|route| shown || !route.needs_launcher())
+            .collect()
+    }
+
+    /// Whether the page is only there while the launcher is shown.
+    pub fn needs_launcher(self) -> bool {
+        #[cfg(feature = "launcher")]
+        return self == Route::Instances;
+        #[cfg(not(feature = "launcher"))]
+        false
+    }
 
     /// The page's name, as the `lastPageName` setting keeps it. It is also
     /// the key of the page's title.
@@ -103,6 +119,23 @@ impl History {
         true
     }
 
+    /// Has `other` in place of every `gone` page.
+    #[cfg(feature = "launcher")]
+    pub fn replace(&mut self, gone: Route, other: Route) {
+        let current = self.cursor;
+        let mut entries: Vec<Route> = Vec::new();
+        for (index, route) in std::mem::take(&mut self.entries).into_iter().enumerate() {
+            let route = if route == gone { other } else { route };
+            if entries.last() != Some(&route) {
+                entries.push(route);
+            }
+            if index == current {
+                self.cursor = entries.len() - 1;
+            }
+        }
+        self.entries = entries;
+    }
+
     pub fn back(&mut self) -> Option<Route> {
         self.cursor = self.cursor.checked_sub(1)?;
         Some(self.current())
@@ -164,6 +197,21 @@ mod tests {
         let mut history = History::new(Route::Modpacks);
         assert!(!history.navigate(Route::Modpacks));
         assert_eq!(history.back(), None);
+    }
+
+    #[cfg(feature = "launcher")]
+    #[test]
+    fn a_page_that_is_gone_leaves_the_history() {
+        let mut history = History::new(Route::Instances);
+        for route in [Route::Modpacks, Route::Instances, Route::Settings] {
+            history.navigate(route);
+        }
+        history.back();
+        history.replace(Route::Instances, Route::Modpacks);
+        assert_eq!(history.entries, [Route::Modpacks, Route::Settings]);
+        assert_eq!(history.current(), Route::Modpacks);
+        assert_eq!(history.back(), None);
+        assert_eq!(history.forward(), Some(Route::Settings));
     }
 
     #[test]

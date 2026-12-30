@@ -25,9 +25,13 @@ use crate::{
 /// window buttons macOS draws over it.
 pub fn rail(open: Route, below_controls: bool, cx: &mut Context<QuadrantApp>) -> impl IntoElement {
     let p = theme::palette();
-    let buttons: Vec<_> = Route::ALL.iter().map(|route| button(*route, cx)).collect();
+    let routes = Route::listed(cx);
+    let place = routes.iter().position(|route| *route == open).unwrap_or(0);
     let column = v_flex().relative().gap_2();
-    let pages = motion::gliding(column, "pages", open as usize as f32, |column, at| {
+    // A page that comes or goes moves the others, over which nothing glides.
+    let id = ("pages", routes.len());
+    let buttons: Vec<_> = routes.into_iter().map(|route| button(route, cx)).collect();
+    let pages = motion::gliding(column, id, place as f32, |column, at| {
         draw(column, buttons, at)
     });
     let line = div()
@@ -151,8 +155,8 @@ mod tests {
     #[gpui::test]
     fn the_open_tile_glides_to_the_page_and_buttons_answer_meanwhile(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (app, mut cx) = test_app::open(dir.path(), cx, |_, cx| {
-            QuadrantApp::new(Route::Modpacks, cx)
+        let (app, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            QuadrantApp::new(Route::Modpacks, window, cx)
         });
         let marked = Look {
             palette: Palette {

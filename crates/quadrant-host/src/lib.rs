@@ -271,7 +271,15 @@ impl QuadrantHost {
         &self.inner.launcher
     }
 
-    /// [`Launcher::is_shown`] for a process that is only here for a moment: asks
+    /// Whether the launcher is shown, which it never is in a build without it.
+    pub fn shows_launcher(&self) -> bool {
+        #[cfg(feature = "launcher")]
+        return self.launcher().is_shown();
+        #[cfg(not(feature = "launcher"))]
+        false
+    }
+
+    /// [`Self::shows_launcher`] for a process that is only here for a moment: asks
     /// the server first, unless it lately said that the account has it.
     #[cfg(feature = "launcher")]
     pub async fn is_launcher_shown(&self) -> bool {

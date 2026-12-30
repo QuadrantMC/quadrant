@@ -89,7 +89,8 @@ impl App {
         cx: &mut TestAppContext,
     ) -> (Self, Mock<'static>) {
         let dir = tempfile::tempdir().unwrap();
-        let (page, mut cx) = test_app::open(dir.path(), cx, |_, cx| AccountPage::new(cx));
+        let (page, mut cx) =
+            test_app::open_showing(&["launcher"], dir.path(), cx, |_, cx| AccountPage::new(cx));
         // The session's own check would start the background work, and finds
         // nobody signed in.
         wait_for(&mut cx, "the session", |cx| {
@@ -322,11 +323,11 @@ fn signing_out_takes_the_section_away(cx: &mut TestAppContext) {
     app.wait_shown("minecraft-section");
     app.cx
         .update(|_, cx| InFlight::start(super::super::SignOut, cx));
-    app.wait("signing out", |app| !app.shows("minecraft-section"));
-    assert!(
+    app.wait("signing out", |app| {
         app.page
             .read_with(&app.cx, |page, _| page.minecraft.is_none())
-    );
+    });
+    assert!(!app.shows("minecraft-section"));
 }
 
 #[gpui::test]

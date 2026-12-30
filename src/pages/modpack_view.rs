@@ -750,6 +750,7 @@ mod tests {
             login: "alex".into(),
             notifications: Vec::new(),
             can_upload_mods,
+            features: Vec::new(),
         };
 
         // Signed out, or the account couldn't be read.
