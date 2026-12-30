@@ -158,14 +158,21 @@ impl Scene {
         }
     }
 
+    fn needs_launcher(self) -> bool {
+        #[cfg(feature = "launcher")]
+        return self == Scene::Instances;
+        #[cfg(not(feature = "launcher"))]
+        false
+    }
+
     /// The scenes to take: all there are with or without the launcher shown, or
     /// the one `only` names.
     fn picked(only: Option<&str>, launcher: bool) -> Result<Vec<Scene>> {
-        let mut scenes = Self::ALL.to_vec();
-        #[cfg(feature = "launcher")]
-        scenes.retain(|scene| launcher || *scene != Scene::Instances);
-        #[cfg(not(feature = "launcher"))]
-        let _ = launcher;
+        let scenes: Vec<_> = Self::ALL
+            .iter()
+            .copied()
+            .filter(|scene| launcher || !scene.needs_launcher())
+            .collect();
         let Some(only) = only else {
             return Ok(scenes);
         };
