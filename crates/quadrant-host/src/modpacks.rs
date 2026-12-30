@@ -7,7 +7,9 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::HostEvent,
-    install::modpack::{Replaced, install_modpack, install_synced_modpack, replaced_by_install},
+    install::modpack::{
+        CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
+    },
     models::{
         CloudLink, InstalledModpack, LocalModpack, ModLoader, NO_VERSION,
         QuadrantShareSubmissionResponse,
@@ -92,20 +94,26 @@ impl QuadrantHost {
         .await
     }
 
-    /// Installs a cloud pack and links it to its cloud copy, as one change.
+    /// Installs a cloud pack and links it to its cloud copy, as one change. A
+    /// cloud copy that listed a file twice is mended by a push.
     pub async fn install_synced_modpack(
         &self,
         mod_config: InstalledModpack,
         link: &CloudLink,
     ) -> Result<()> {
-        install_synced_modpack(
+        let name = mod_config.name.clone();
+        let installed = install_synced_modpack(
             &self.get_minecraft_folder()?,
             mod_config,
             link,
             &self.inner.config_store,
             &self.inner.events,
         )
-        .await
+        .await?;
+        if installed == CloudInstall::Mended {
+            self.inner.pushes.push_change(&name).await;
+        }
+        Ok(())
     }
 
     /// See [`replaced_by_install`].
