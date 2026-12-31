@@ -4,12 +4,16 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Subscription, Window,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, prelude::FluentBuilder as _,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{
+    h_flex,
+    input::{InputEvent, InputState},
+};
 use quadrant_core::{
     launcher::{options::InstanceOptions, platform},
-    models::{GameWindow, GraphicsChoice, JavaChoice},
+    models::{GameWindow, GraphicsChoice, JavaChoice, WhilePlaying},
     settings::Values,
 };
 
@@ -19,7 +23,7 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     i18n::t,
     instances::{self, Change, Group, Instances, Op},
-    widgets,
+    widgets::Picker,
 };
 
 mod environment;
@@ -27,7 +31,11 @@ mod graphics;
 mod java;
 mod lines;
 mod memory;
+mod while_playing;
 mod window;
+
+#[cfg(any(test, feature = "screenshot"))]
+pub use graphics::preview_cards;
 
 /// Whose options these are.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -50,7 +58,8 @@ pub struct OptionsForm {
     memory: memory::Memory,
     window: window::WindowFields,
     java: java::JavaFields,
-    graphics: graphics::Zink,
+    graphics: graphics::Graphics,
+    while_playing: Picker<WhilePlaying>,
 }
 
 impl OptionsForm {
@@ -79,7 +88,8 @@ impl OptionsForm {
             memory: memory::Memory::new(window, cx),
             window: window::WindowFields::new(window, cx),
             java: java::JavaFields::new(window, cx),
-            graphics: graphics::Zink::new(cx),
+            graphics: graphics::Graphics::new(window, cx),
+            while_playing: while_playing::picker(window, cx),
             saved: own.clone(),
             own,
             subject,
@@ -141,6 +151,7 @@ impl OptionsForm {
         self.fill_window(window, cx);
         self.fill_java(window, cx);
         self.fill_graphics(window, cx);
+        self.fill_while_playing(window, cx);
     }
 
     fn has_own(&self, group: Group) -> bool {
@@ -200,36 +211,93 @@ impl OptionsForm {
     ) -> AnyElement {
         let name = name(group);
         let has_own = self.has_own(group);
-        let follows = (matches!(self.subject, Subject::Instance(_)) && group != Group::QuickPlay)
-            .then(|| {
-                let id: SharedString = format!("follow-{name}").into();
-                let switch = widgets::setting_switch(id.clone(), !has_own)
-                    .debug_selector(move || id.to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_own(group, !has_own, window, cx)
-                    }));
-                ui::switch_row(switch, t("sameAsSettings"))
-            });
+        let title = t(title(group));
+        let card = if group == Group::QuickPlay {
+            let goal = self.window.goal.field();
+            let goal = goal.debug_selector(|| "quick-play".into());
+            ui::section_with(title, ui::wide(goal))
+        } else if self.subject == Subject::Settings {
+            ui::section(title)
+        } else {
+            let same = t("sameAsSettings");
+            // Several cards have one.
+            let label = SharedString::from(format!("{title}: {same}"));
+            let switch = ui::switch(format!("follow-{name}"), label, !has_own).on_click(
+                cx.listener(move |this, _, window, cx| this.set_own(group, !has_own, window, cx)),
+            );
+            let follow = h_flex().gap_3().child(ui::hint(same)).child(switch);
+            ui::section_with(title, follow)
+        };
         let body = if has_own {
             match group {
-                Group::Java => self.render_java(window, cx),
-                Group::Memory => self.render_memory(cx),
-                Group::Arguments => self.render_arguments(cx),
-                Group::Environment => self.render_environment(cx),
-                Group::Commands => self.render_commands(cx),
-                Group::Window => self.render_window(cx),
+                Group::Java => Some(self.render_java(window, cx)),
+                Group::Memory => Some(self.render_memory(cx)),
+                Group::Arguments => Some(self.render_arguments(cx)),
+                Group::Environment => Some(self.render_environment(cx)),
+                Group::Commands => Some(self.render_commands(cx)),
+                Group::Window => Some(self.render_window(cx)),
                 Group::QuickPlay => self.render_quick_play(window, cx),
-                Group::Graphics => self.render_graphics(cx),
+                Group::Graphics => Some(self.render_graphics(cx)),
+                Group::WhilePlaying => Some(self.render_while_playing(cx)),
             }
         } else {
-            ui::hint(summary(group, &self.defaults))
-                .debug_selector(move || format!("summary-{name}"))
+            let summary = ui::hint(self.summary(group));
+            Some(summary.debug_selector(move || format!("summary-{name}")))
         };
-        ui::section(t(title(group)))
-            .children(follows)
-            .child(body)
-            .children((group == Group::Graphics).then(graphics::explanation))
-            .into_any_element()
+        // The line belongs to the heading.
+        let card = card.when(!has_own, |card| card.gap_0());
+        card.children(body).into_any_element()
+    }
+
+    /// What following the settings comes to, in a line.
+    fn summary(&self, group: Group) -> SharedString {
+        let options = &self.defaults;
+        let joined = |parts: Vec<SharedString>| match parts.is_empty() {
+            true => t("optionsNone"),
+            false => parts.join(" · ").into(),
+        };
+        let typed = |lines: &[&Option<String>]| {
+            let lines = lines.iter().filter_map(|line| line.as_deref());
+            let lines = lines.filter(|line| !line.trim().is_empty());
+            joined(lines.map(|line| line.to_string().into()).collect())
+        };
+        match group {
+            Group::Java => match options.java.as_ref() {
+                None => t("javaAutomatic"),
+                Some(JavaChoice::Automatic { vendor }) => java::automatic(*vendor),
+                Some(JavaChoice::Managed { vendor, major }) => java::managed(*vendor, *major),
+                Some(JavaChoice::Path { path }) => path.clone().into(),
+            },
+            Group::Memory => memory::summary(options.max_memory),
+            Group::Arguments => typed(&[&options.jvm_args, &options.game_args]),
+            Group::Environment => {
+                let env = options.env.iter().flatten();
+                joined(env.map(|each| each.name.clone().into()).collect())
+            }
+            Group::Commands => typed(&[&options.pre_launch, &options.wrapper, &options.post_exit]),
+            Group::Window => match options.window.unwrap_or_default() {
+                GameWindow::Default => t("windowDefault"),
+                GameWindow::Size { width, height } => format!("{width} × {height}").into(),
+                GameWindow::Fullscreen => t("windowFullscreen"),
+            },
+            Group::QuickPlay => t("quickPlayTitle"),
+            Group::Graphics => {
+                let card = options.graphics_card;
+                let card = self
+                    .has_cards(card)
+                    .then(|| t(graphics::title(card.unwrap_or_default())));
+                let zink = match options.graphics.unwrap_or_default() {
+                    GraphicsChoice::Default => t("withoutZink"),
+                    GraphicsChoice::Zink => "Zink".into(),
+                };
+                joined(card.into_iter().chain([zink]).collect())
+            }
+            Group::WhilePlaying => {
+                let what = while_playing::summary(options.while_playing.unwrap_or_default());
+                let log = (options.open_log == Some(true)).then(|| t("logOpens"));
+                joined([t(what)].into_iter().chain(log).collect())
+            }
+        }
     }
 }
 
@@ -243,6 +311,7 @@ fn name(group: Group) -> &'static str {
         Group::Window => "window",
         Group::QuickPlay => "quick-play",
         Group::Graphics => "graphics",
+        Group::WhilePlaying => "while-playing",
     }
 }
 
@@ -256,46 +325,7 @@ fn title(group: Group) -> &'static str {
         Group::Window => "optionsWindow",
         Group::QuickPlay => "optionsQuickPlay",
         Group::Graphics => "optionsGraphics",
-    }
-}
-
-/// What following the settings comes to, in a line.
-fn summary(group: Group, options: &InstanceOptions) -> SharedString {
-    let typed = |lines: &[&Option<String>]| {
-        let lines = lines.iter().filter_map(|line| line.as_deref());
-        let lines: Vec<_> = lines.filter(|line| !line.trim().is_empty()).collect();
-        match lines.is_empty() {
-            true => t("optionsNone"),
-            false => lines.join(" · ").into(),
-        }
-    };
-    match group {
-        Group::Java => match options.java.as_ref() {
-            None => t("javaAutomatic"),
-            Some(JavaChoice::Automatic { vendor }) => java::automatic(*vendor),
-            Some(JavaChoice::Managed { vendor, major }) => java::managed(*vendor, *major),
-            Some(JavaChoice::Path { path }) => path.clone().into(),
-        },
-        Group::Memory => memory::summary(options.max_memory),
-        Group::Arguments => typed(&[&options.jvm_args, &options.game_args]),
-        Group::Environment => match options.env.as_deref().unwrap_or_default() {
-            [] => t("optionsNone"),
-            env => {
-                let names: Vec<_> = env.iter().map(|each| each.name.as_str()).collect();
-                names.join(", ").into()
-            }
-        },
-        Group::Commands => typed(&[&options.wrapper, &options.pre_launch, &options.post_exit]),
-        Group::Window => match options.window.unwrap_or_default() {
-            GameWindow::Default => t("windowDefault"),
-            GameWindow::Size { width, height } => format!("{width} × {height}").into(),
-            GameWindow::Fullscreen => t("windowFullscreen"),
-        },
-        Group::QuickPlay => t("quickPlayTitle"),
-        Group::Graphics => match options.graphics.unwrap_or_default() {
-            GraphicsChoice::Default => t("graphicsDefault"),
-            GraphicsChoice::Zink => "Zink".into(),
-        },
+        Group::WhilePlaying => "optionsWhilePlaying",
     }
 }
 
@@ -312,6 +342,17 @@ fn input(
         }
     });
     (input, events)
+}
+
+/// Has the form do `then` with what is picked.
+fn on_pick<V: 'static>(
+    cx: &mut Context<OptionsForm>,
+    then: impl Fn(&mut OptionsForm, V, &mut Context<OptionsForm>) + 'static,
+) -> impl Fn(V, &mut App) + 'static {
+    let form = cx.weak_entity();
+    move |value, cx| {
+        let _ = form.update(cx, |form, cx| then(form, value, cx));
+    }
 }
 
 /// Shows `text` in `input`, unless that is what it shows.

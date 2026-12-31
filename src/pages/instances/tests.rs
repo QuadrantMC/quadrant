@@ -23,7 +23,7 @@ use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
-use super::{defaults::LauncherDefaults, dialogs::lost_worlds};
+use super::{defaults::LauncherDefaults, dialogs::lost_worlds, options::preview_cards};
 use crate::{
     app::QuadrantApp,
     backend::Backend,
@@ -44,11 +44,14 @@ use crate::{
 
 mod entry;
 mod export;
+mod options;
 mod play;
 mod prism_import;
 mod rollout;
 #[cfg(unix)]
 mod start;
+
+const CARDS: [&str; 2] = ["Intel Iris Xe Graphics", "NVIDIA GeForce RTX 4070 Laptop"];
 
 /// The server of every test here, which all ask it the same.
 static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
@@ -809,7 +812,7 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_settings_have_what_every_instance_follows(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, _| LauncherDefaults::default());
+    let mut app = App::with(cx, |_, cx| LauncherDefaults::new(cx));
     assert!(!app.shows("jvmArguments"));
     app.click("launcher-defaults");
     app.write("jvmArguments", "-Xss4m");
@@ -876,6 +879,7 @@ fn everything_fits_the_page() {
     test_app::at_every_size(|locale, page| {
         let mut cx = test_app::with_real_text();
         let mut app = App::open(&mut cx);
+        app.cx.update(|_, cx| preview_cards(&CARDS, cx));
         let own = InstanceOptions {
             max_memory: Some(4096),
             jvm_args: Some(String::new()),
@@ -890,7 +894,7 @@ fn everything_fits_the_page() {
             ..Default::default()
         };
         let id = app.make("Survival", own);
-        app.cx.simulate_resize(size(page, px(3000.)));
+        app.cx.simulate_resize(size(page, px(5000.)));
         let fits = |app: &mut App, part: &'static str| {
             app.wait_shown(part);
             let bounds = app.cx.debug_bounds(part).unwrap();
@@ -905,9 +909,24 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.click("tabGameSettings");
-        app.click("follow-java");
-        app.click("launch-options");
         for part in [
+            "follow-java",
+            "follow-graphics",
+            "follow-while-playing",
+            "launch-options",
+            "follow-commands",
+            "performance",
+        ] {
+            app.click(part);
+        }
+        for part in [
+            "graphics-card",
+            "zink",
+            "while-playing",
+            "opens-log",
+            "wrapperCommand",
+            "play-and-record",
+            "choose-JProfiler",
             "version",
             "loader",
             "snapshots",
@@ -917,6 +936,7 @@ fn everything_fits_the_page() {
             "remove-variable-0",
             "quick-play",
             "follow-graphics",
+            "follow-while-playing",
         ] {
             fits(&mut app, part);
         }

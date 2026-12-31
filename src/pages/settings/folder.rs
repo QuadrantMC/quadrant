@@ -9,7 +9,7 @@ use std::{
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, Styled as _, Task, Window, div, rems,
+    Render, SharedString, Styled as _, Task, Window, div,
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::{
@@ -17,15 +17,14 @@ use quadrant_core::{
     models::Transfer,
 };
 
-use super::{hint, setting};
 use crate::{
     backend::Backend,
     dialog::{Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     instances::Instances,
-    pages::{dialog_choice, installed_content::format_size},
+    pages::{dialog_choice, installed_content::format_size, instances::ui},
     snackbar::{self, SnackbarKind},
-    theme::{self, Tone},
+    theme::Tone,
     widgets,
 };
 
@@ -272,19 +271,16 @@ impl Folder {
             .debug_selector(|| "reset-games-folder".into())
             .on_click(cx.listener(|this, _, window, cx| this.consider(None, window, cx)))
         });
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .flex_basis(rems(15.))
-                    .min_w_0()
-                    .child(folder)
-                    .children(usage.map(hint)),
-            )
-            .child(change)
-            .children(reset)
+        let old = self.old.as_ref();
+        let old = old.map(|old| t_with("oldGames", &[("folder", &old.to_string_lossy())]));
+        let about = v_flex()
+            .child(ui::hint(folder))
+            .children(usage.map(ui::hint));
+        let buttons = h_flex().flex_none().gap_2().children(reset).child(change);
+        v_flex()
+            .gap_2()
+            .child(ui::row(t("gamesFolder"), Some(about), buttons))
+            .children(old.map(ui::hint))
     }
 
     fn render_move(&self, percent: i32, is_stopping: bool, cx: &mut Context<Self>) -> Div {
@@ -315,25 +311,17 @@ fn question(plan: &MovePlan, games: usize) -> Vec<SharedString> {
 
 impl Render for Folder {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let field = match (&self.doing, &self.place) {
+        let body = match (&self.doing, &self.place) {
             (Doing::Moving { percent, follows }, _) => {
                 self.render_move(*percent, follows.is_none(), cx)
             }
             (_, Some(place)) => self.render_place(place, cx),
-            (_, None) => div(),
+            (_, None) => ui::row(t("gamesFolder"), Some(ui::hint(" ")), div()),
         };
-        let old = self
-            .old
-            .as_ref()
-            .map(|old| hint(t_with("oldGames", &[("folder", &old.to_string_lossy())])));
-        let field = field
-            .p_4()
-            .rounded(theme::radius_card())
-            .bg(theme::palette().surface);
-        let field = v_flex().gap_2().child(field).children(old);
-        div()
+        ui::card()
+            .mt_4()
             .debug_selector(|| "games-folder".into())
-            .child(setting(t("gamesFolder"), field))
+            .child(body)
     }
 }
 

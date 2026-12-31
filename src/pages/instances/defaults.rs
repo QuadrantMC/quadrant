@@ -9,28 +9,44 @@ use quadrant_core::launcher::options::InstanceOptions;
 
 use super::{
     options::{OptionsForm, Subject},
+    performance::Performance,
     ui,
 };
 use crate::{i18n::t, instances::Group};
 
-const GROUPS: [Group; 7] = [
+/// In the order that an entry has them in.
+const GROUPS: [Group; 8] = [
     Group::Java,
     Group::Memory,
-    Group::Window,
     Group::Graphics,
+    Group::WhilePlaying,
+    Group::Window,
     Group::Arguments,
     Group::Environment,
     Group::Commands,
 ];
 
 /// Folded until it is asked for: few people change these, and they are many.
-#[derive(Default)]
 pub struct LauncherDefaults {
     form: Option<Entity<OptionsForm>>,
     is_open: bool,
+    performance: Entity<Performance>,
 }
 
 impl LauncherDefaults {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            form: None,
+            is_open: false,
+            performance: cx.new(Performance::of_settings),
+        }
+    }
+
+    /// The page is shown again. Meanwhile a program can have been moved.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        self.performance.update(cx, |it, cx| it.read(cx));
+    }
+
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = !self.is_open;
         if self.form.is_none() {
@@ -41,6 +57,12 @@ impl LauncherDefaults {
             self.form = Some(form);
         }
         cx.notify();
+    }
+
+    #[cfg(feature = "screenshot")]
+    pub fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle(window, cx);
+        self.performance.update(cx, |it, cx| it.toggle(cx));
     }
 }
 
@@ -60,5 +82,6 @@ impl Render for LauncherDefaults {
             .gap_4()
             .child(fold)
             .when_some(groups, |this, groups| this.children(groups))
+            .child(self.performance.clone())
     }
 }

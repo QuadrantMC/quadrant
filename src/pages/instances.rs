@@ -15,10 +15,12 @@ mod game;
 mod game_page;
 pub mod menu;
 mod options;
+mod performance;
+mod player;
 pub mod prism_import;
 #[cfg(test)]
 mod tests;
-mod ui;
+pub mod ui;
 mod whose;
 
 pub use choose::open as choose_worlds;
@@ -27,4 +29,4 @@ pub use game_page::GamePage;
 pub use ui::last_played;
 pub use whose::Whose;
 #[cfg(feature = "screenshot")]
-pub use {dialogs::delete, export::open as export};
+pub use {dialogs::delete, export::open as export, options::preview_cards};

@@ -4,8 +4,11 @@
 use chrono::{DateTime, Local, Utc};
 use gpui::{
     AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
-    prelude::FluentBuilder as _, rems,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    accesskit::{Role, Toggled},
+    div,
+    prelude::FluentBuilder as _,
+    px, relative, rems,
 };
 use gpui_component::{
     h_flex,
@@ -52,11 +55,79 @@ pub fn card() -> Div {
 
 /// A card with a heading, on which one part of an instance stands.
 pub fn section(title: SharedString) -> Div {
-    card().child(
-        widgets::heading(title)
-            .text_lg()
-            .font_weight(FontWeight::EXTRA_BOLD),
-    )
+    card().child(title_of(title))
+}
+
+fn title_of(title: SharedString) -> Div {
+    widgets::heading(title)
+        .text_lg()
+        .font_weight(FontWeight::EXTRA_BOLD)
+}
+
+/// A [`section`] with something about all of it at the end of its heading.
+pub fn section_with(title: SharedString, beside: impl IntoElement) -> Div {
+    let heading = h_flex()
+        .w_full()
+        .min_h_10()
+        .flex_wrap()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .child(title_of(title))
+        .child(beside);
+    card().child(heading)
+}
+
+/// One thing to choose: what it is, what there is to know of it, and at the end
+/// of the line the `control`. That moves below the words where both don't fit.
+pub fn row(label: SharedString, hint: Option<Div>, control: impl IntoElement) -> Div {
+    let words = v_flex()
+        .flex_1()
+        .flex_basis(rems(14.))
+        .min_w_0()
+        .gap_0p5()
+        .child(div().font_weight(FontWeight::BOLD).child(label))
+        .children(hint);
+    h_flex()
+        .w_full()
+        .min_h_10()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_2()
+        .child(words)
+        .child(control)
+}
+
+/// A picker or a text field as the control of a [`row`], as wide as in every
+/// other one.
+pub fn wide(control: Div) -> Div {
+    div()
+        .flex_none()
+        .w(relative(0.5))
+        .min_w(rems(14.))
+        .max_w(rems(26.))
+        .child(control.max_w_full())
+}
+
+/// The switch of a [`row`], called `name` in the tests. A screen reader reads
+/// `label`, which is beside it.
+pub fn switch(name: impl Into<SharedString>, label: SharedString, on: bool) -> Stateful<Div> {
+    let name = name.into();
+    // What shows the focus is around the switch, which stays at the edge.
+    let ring = px(3.);
+    div()
+        .id(name.clone())
+        .debug_selector(move || name.to_string())
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(on))
+        .flex_none()
+        .p(ring)
+        .m(-ring)
+        .rounded(theme::radius_pill())
+        .tab_index(0)
+        .focus_visible(|this| this.bg(theme::palette().primary))
+        .child(widgets::setting_switch("track", on))
 }
 
 pub fn hint(text: impl Into<SharedString>) -> Div {
@@ -74,7 +145,7 @@ pub fn problem(text: impl Into<SharedString>) -> Div {
 }
 
 /// `control` under its bold label.
-pub fn field(label: SharedString, control: impl IntoElement) -> Div {
+pub fn field(label: impl IntoElement, control: impl IntoElement) -> Div {
     v_flex()
         .min_w_0()
         .gap_2()
@@ -132,6 +203,7 @@ pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: 
         .gap_4()
         .p_5()
         .rounded(theme::radius_card())
+        .map(theme::card)
         .cursor_pointer();
     widgets::glow(card, Colors::new(p.surface, p.control, p.text))
         .child(label)

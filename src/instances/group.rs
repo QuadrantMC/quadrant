@@ -12,11 +12,14 @@ pub enum Group {
     Window,
     /// Only an instance has this one.
     QuickPlay,
+    /// The card that draws the game, and Zink.
     Graphics,
+    /// What Quadrant does meanwhile.
+    WhilePlaying,
 }
 
 impl Group {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Java,
         Self::Memory,
         Self::Arguments,
@@ -25,6 +28,7 @@ impl Group {
         Self::Window,
         Self::QuickPlay,
         Self::Graphics,
+        Self::WhilePlaying,
     ];
 
     /// `own` with all of each group that it has something of. The rest of those
@@ -62,7 +66,14 @@ impl Group {
             }
             Self::Window => to.window = from.window,
             Self::QuickPlay => to.quick_play.clone_from(&from.quick_play),
-            Self::Graphics => to.graphics = from.graphics,
+            Self::Graphics => {
+                to.graphics_card = from.graphics_card;
+                to.graphics = from.graphics;
+            }
+            Self::WhilePlaying => {
+                to.while_playing = from.while_playing;
+                to.open_log = from.open_log;
+            }
         }
     }
 

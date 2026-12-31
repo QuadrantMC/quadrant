@@ -88,6 +88,8 @@ pub enum Op {
     },
     /// A group of the options that every instance follows.
     Defaults(Group, Box<InstanceOptions>),
+    /// Where the program is on this computer, or `None` for nowhere.
+    ProfilerAt(Profiler, Option<String>),
     Duplicate {
         id: String,
         name: String,
@@ -129,7 +131,7 @@ impl Op {
             | Self::DetachModpack(id)
             | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
-            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
+            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) | Self::ProfilerAt(..) => None,
         }
     }
 
@@ -137,6 +139,7 @@ impl Op {
     pub(super) fn replaces(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (Self::Defaults(group, _), Self::Defaults(other, _)) => group == other,
+            (Self::ProfilerAt(profiler, _), Self::ProfilerAt(other, _)) => profiler == other,
             (
                 Self::Edit { id, change },
                 Self::Edit {
@@ -182,8 +185,10 @@ impl ops::Op for Op {
         match (self, running) {
             (Self::Stop(id), Self::Stop(other)) => id == other,
             (Self::Stop(_), _) | (_, Self::Stop(_)) => false,
-            (Self::Edit { .. } | Self::Defaults(..), _)
-            | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
+            (Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..), _)
+            | (_, Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..)) => {
+                self.replaces(running)
+            }
             // There is one snackbar and one taskbar entry for how far it is.
             (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
             (
@@ -264,6 +269,9 @@ impl ops::Op for Op {
                 group.copy(&options, &mut defaults);
                 defaults.save_as_defaults(values);
             })?,
+            Self::ProfilerAt(profiler, program) => {
+                host.change_settings(|values| profiler.setting().write(values, program))?
+            }
             Self::Duplicate { id, name } => {
                 let copy = launcher.duplicate(&id, name).await?;
                 return Ok(Outcome::Made(copy.id().to_string()));

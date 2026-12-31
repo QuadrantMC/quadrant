@@ -17,6 +17,8 @@ mod camera;
 #[cfg(feature = "launcher")]
 mod entry_tabs;
 mod files;
+#[cfg(feature = "launcher")]
+mod game_settings;
 #[cfg(windows)]
 mod hit_test;
 mod installed_content;
@@ -100,6 +102,9 @@ enum Scene {
     /// The Play page and what it opens, with games made for it.
     #[cfg(feature = "launcher")]
     Play,
+    /// What there is to choose for a game, in its entry and in the settings.
+    #[cfg(feature = "launcher")]
+    GameSettings,
     /// The menu of the arrow beside Play.
     #[cfg(feature = "launcher")]
     Start,
@@ -162,6 +167,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Play,
         #[cfg(feature = "launcher")]
+        Scene::GameSettings,
+        #[cfg(feature = "launcher")]
         Scene::Start,
         #[cfg(feature = "launcher")]
         Scene::Log,
@@ -207,6 +214,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Play => "play",
             #[cfg(feature = "launcher")]
+            Scene::GameSettings => "game-settings",
+            #[cfg(feature = "launcher")]
             Scene::Start => "start",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
@@ -236,6 +245,7 @@ impl Scene {
         return matches!(
             self,
             Scene::Play
+                | Scene::GameSettings
                 | Scene::Start
                 | Scene::Log
                 | Scene::LogTab
@@ -287,6 +297,8 @@ impl Scene {
             Scene::Account => account::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Play => play::page(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::GameSettings => game_settings::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Start => start::menus(stage, camera).await,
             #[cfg(feature = "launcher")]

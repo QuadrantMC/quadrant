@@ -41,6 +41,8 @@ pub struct Players {
     all: Vec<Player>,
     /// What they are made of.
     found: Vec<Found>,
+    /// Whether the server said so, which knows of all of them.
+    are_all: bool,
     reading: Reload,
 }
 
@@ -65,6 +67,7 @@ impl Players {
             let mut this = Self {
                 all: Vec::new(),
                 found: Vec::new(),
+                are_all: false,
                 reading: Reload::default(),
             };
             this.start_read(cx);
@@ -84,6 +87,11 @@ impl Players {
 
     pub fn all(&self) -> &[Player] {
         &self.all
+    }
+
+    /// Whether there are no others, as far as the server knew.
+    pub fn are_all(&self) -> bool {
+        self.are_all
     }
 
     /// Who plays where `chosen` is the instance's own account.
@@ -113,7 +121,7 @@ impl Players {
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
         if !launcher::can_play(cx) {
-            return self.show(Vec::new(), cx);
+            return self.show(Vec::new(), false, cx);
         }
         let backend = Backend::global(cx);
         // Those on this computer are there at once.
@@ -127,12 +135,12 @@ impl Players {
             if let Some(near) = near
                 && let Ok(near) = near.await
             {
-                let _ = this.update(cx, |this, cx| this.show(near, cx));
+                let _ = this.update(cx, |this, cx| this.show(near, false, cx));
             }
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(found) => this.show(found, cx),
+                    Ok((found, are_all)) => this.show(found, are_all, cx),
                     Err(error) => log::warn!("Couldn't read who can play: {error:#}"),
                 }
                 if this.reading.landed() {
@@ -154,13 +162,14 @@ impl Players {
             plays_offline: *plays_offline,
             head: (at < 2).then(|| crate::pages::minecraft::sample_head(at + 1)),
         });
-        self.show(found.collect(), cx);
+        self.show(found.collect(), true, cx);
     }
 
-    fn show(&mut self, found: Vec<Found>, cx: &mut Context<Self>) {
-        if found == self.found {
+    fn show(&mut self, found: Vec<Found>, are_all: bool, cx: &mut Context<Self>) {
+        if found == self.found && are_all == self.are_all {
             return;
         }
+        self.are_all = are_all;
         let shown = found.iter().map(|found| Player {
             uuid: found.uuid,
             name: found.name.clone(),
@@ -188,14 +197,14 @@ fn on_this_computer(host: &QuadrantHost) -> Vec<Found> {
     found.collect()
 }
 
-async fn read(host: QuadrantHost) -> anyhow::Result<Vec<Found>> {
+async fn read(host: QuadrantHost) -> anyhow::Result<(Vec<Found>, bool)> {
     let status = host.minecraft().status().await;
     let found = tokio::task::spawn_blocking(move || {
         let here = on_this_computer(&host);
         let Ok(status) = status.inspect_err(|error| {
             log::info!("Only those who have played on this computer can be chosen: {error}");
         }) else {
-            return here;
+            return (here, false);
         };
         let connections = status
             .accounts
@@ -210,7 +219,7 @@ async fn read(host: QuadrantHost) -> anyhow::Result<Vec<Found>> {
                 head: host.minecraft().head(uuid),
             })
         });
-        found.collect()
+        (found.collect(), true)
     });
     Ok(found.await?)
 }

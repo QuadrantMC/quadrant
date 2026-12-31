@@ -122,12 +122,12 @@ mod pictures {
 
 #[cfg(all(feature = "launcher", feature = "screenshot"))]
 mod play {
-    use gpui::{Context, Window};
+    use gpui::{App, Context, Entity, Window};
     use quadrant_core::launcher::destinations::Destination;
     use quadrant_host::launcher::InstanceInfo;
 
     use super::super::{ModpacksPage, View, list::Shown, menu};
-    use crate::pages::instances;
+    use crate::pages::instances::{self, GamePage};
 
     impl ModpacksPage {
         /// Opens the arrow's menu of the modpack, or else of the instance.
@@ -157,6 +157,14 @@ mod play {
             {
                 settings.update(cx, |settings, cx| settings.toggle_launch_options(cx));
             }
+        }
+
+        /// The settings of the open entry, once they are shown.
+        pub fn game_settings(&self, cx: &App) -> Option<Entity<GamePage>> {
+            let View::Entry { view, .. } = &self.view else {
+                return None;
+            };
+            view.read(cx).settings()
         }
 
         pub fn preview_change(&mut self, pack: &str, window: &mut Window, cx: &mut Context<Self>) {

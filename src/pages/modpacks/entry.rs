@@ -226,7 +226,7 @@ impl EntryPage {
             }
             Tab::GameSettings => {
                 if let Some(settings) = &self.settings {
-                    settings.update(cx, |settings, cx| settings.read_worlds(cx));
+                    settings.update(cx, |settings, cx| settings.revalidate(cx));
                 }
             }
             Tab::Mods | Tab::Log => {}
@@ -280,7 +280,8 @@ impl EntryPage {
                 self.screenshots = Some(cx.new(|cx| Screenshots::new(id, window, cx)));
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
-                self.settings = Some(cx.new(|cx| GamePage::new(id, window, cx)));
+                let pack = self.modpack().map(|modpack| modpack.name.clone());
+                self.settings = Some(cx.new(|cx| GamePage::new(id, pack, window, cx)));
             }
             (Tab::Log, Some(id)) if self.log.is_none() => {
                 self.log = Some(cx.new(|cx| LogTab::new(id, window, cx)));
@@ -317,6 +318,7 @@ impl EntryPage {
             if self.renamed.take().is_some() {
                 self.of = with_mods(modpack, &self.list, window, cx);
                 self.whose = None;
+                self.settings = None;
             } else {
                 *known = modpack;
             }
@@ -358,6 +360,7 @@ impl EntryPage {
         if let Some(modpack) = packs.read(cx).named(&pack).cloned() {
             self.of = with_mods(modpack, &self.list, window, cx);
             self.whose = None;
+            self.settings = None;
         }
         true
     }
