@@ -228,8 +228,10 @@ async fn entries(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
     });
     preview(stage, moved)?;
     open(id(0), Tab::Mods)?;
-    let picture = format!("entry-moved{suffix}.png");
-    camera.take(stage, &picture).await?;
+    let picture = |part| format!("entry-moved{suffix}{part}.png");
+    camera.take(stage, &picture("")).await?;
+    stage.wheel(-SCROLLED)?;
+    camera.take(stage, &picture("-scrolled")).await?;
     show_states(stage, made)?;
     stage.modpacks(|page, _, cx| page.back(cx))?;
     stage.settle_frames().await
