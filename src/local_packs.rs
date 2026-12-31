@@ -280,6 +280,7 @@ mod tests {
             cx.executor().advance_clock(watch::DEBOUNCE);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        test_app::wait_for(cx, "the read", test_app::has_answers);
     }
 
     #[gpui::test]
