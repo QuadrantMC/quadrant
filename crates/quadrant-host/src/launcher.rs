@@ -272,9 +272,18 @@ impl Launcher {
         self.inner.instances.edit(id, change)
     }
 
-    /// [`Self::move_to_deleted`] for whoever offers no way back.
-    pub async fn delete(&self, id: &str) -> Result<()> {
-        self.move_to_deleted(id).await.map(drop)
+    /// Deletes an instance for good, which is for one that nobody has used yet.
+    pub async fn erase(&self, id: &str) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        slot.unlock_file();
+        lock(&self.inner.outputs).remove(id);
+        let instances = self.inner.instances.clone();
+        let id = id.to_string();
+        let erased = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            instances.erase(&id)
+        });
+        erased.await?
     }
 
     /// Moves the instance with its worlds to what was recently deleted, and

@@ -35,7 +35,7 @@ pub async fn menus(stage: &Stage, camera: &Camera) -> Result<()> {
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {
         for id in ids {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         Ok(())
     })

@@ -82,7 +82,11 @@ impl Render for CreateForm {
                             .pr_3()
                             .gap_4()
                             .child(ui::text_field("instance-name", "name", &self.name))
-                            .child(self.game.clone()),
+                            .child(self.game.clone())
+                            .child(
+                                ui::hint(t("newMinecraftLoaderHint"))
+                                    .debug_selector(|| "loader-hint".into()),
+                            ),
                     ),
             )
             .vertical_scrollbar(&self.scroll)

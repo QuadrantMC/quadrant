@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::WindowExt as _;
 use httpmock::{Method::GET, MockServer};
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
@@ -28,7 +29,7 @@ use crate::{
     app::QuadrantApp,
     backend::Backend,
     events,
-    i18n::t,
+    i18n::{describe, t, t_with},
     instances::{Instances, Op},
     local_packs::LocalPacks,
     ops::InFlight,
@@ -446,6 +447,51 @@ while [ -e "$0" ]; do sleep 0.05; done
         assert!(log(&mut app).contains("saved"));
         assert!(app.shown(&id).unwrap().last_played.is_some());
         assert_eq!(app.told(), Some(t("logCopied")), "it is no crash");
+    }
+
+    #[gpui::test]
+    fn the_demo_of_a_modpack_has_its_mods(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        let id = app.shares(options);
+        app.click("more-0");
+        app.click("menu-demo");
+        app.click("keep-game");
+        app.wait_shown("stop-pack-0");
+        app.wait("its lines", |app| log(app).contains("--demo"));
+        assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
+    }
+
+    /// The modpacks share the instance, which only knows when it was played.
+    #[gpui::test]
+    fn a_try_to_play_takes_nothing_from_what_was_played(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        app.shares(options);
+        app.click("more-1");
+        app.click("menu-demo");
+        app.click("keep-game");
+        app.wait_shown("stop-pack-0");
+        app.wait("its lines", |app| log(app).contains("ready"));
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
+
+        app.click("play-pack-1");
+        app.click("keep-game");
+        app.wait_shown("play-demo");
+        app.click("cancel");
+        app.wait_idle();
+        assert_eq!(app.runs("Survival").as_deref(), Some("Alpha"));
+        app.cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let instances = instances.read(cx);
+            assert_eq!(instances.last_played("Alpha"), None);
+            assert!(instances.last_played("Beta").is_some());
+            let on_top = instances.on_top(None);
+            assert_eq!(on_top, Some(&instances.entry_for("Beta")));
+        });
     }
 
     #[gpui::test]

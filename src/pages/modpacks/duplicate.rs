@@ -109,7 +109,10 @@ impl CopyForm {
                     name,
                     with_worlds: self.with_worlds,
                 };
-                InFlight::start(copy, cx);
+                let start = |cx: &mut App| {
+                    InFlight::start(copy, cx);
+                };
+                Instances::settle(instance.id(), start, cx);
             }
             #[cfg(feature = "launcher")]
             Of::Pack(modpack) if self.shares_mods => {

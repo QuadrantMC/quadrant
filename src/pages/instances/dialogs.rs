@@ -2,6 +2,7 @@
 
 use gpui::{App, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window};
 use gpui_component::{WindowExt as _, dialog::DialogId, v_flex};
+use quadrant_core::error::ErrorCode;
 use quadrant_host::launcher::InstanceInfo;
 
 use super::ui;
@@ -66,8 +67,9 @@ struct Deleted {
     text: SharedString,
     /// The modpack that stays.
     stays: Option<String>,
-    /// The other modpacks that lose the worlds too.
-    shared: Option<String>,
+    /// The modpacks that lose the worlds: the one it is asked for, then the
+    /// others.
+    packs: Vec<String>,
 }
 
 impl Deleted {
@@ -78,27 +80,28 @@ impl Deleted {
                 confirm: t("delete"),
                 text: t("deleteInstanceText"),
                 stays: info.modpack.clone(),
-                shared: None,
+                packs: Vec::new(),
             };
         };
         let instances = Instances::global(cx);
-        let shared = match instances.read(cx).entry_for(&pack) {
-            Entry::Pack(entry) => in_words(&entry.shared_with),
-            Entry::Own(_) => None,
-        };
+        let mut packs = vec![pack.clone()];
+        if let Entry::Pack(entry) = instances.read(cx).entry_for(&pack) {
+            packs.extend(entry.shared_with);
+        }
         Self {
             title: t_with("deleteWorldsTitle", &[("name", &pack)]),
             confirm: t("deleteWorlds"),
             text: t("deleteWorldsText"),
             stays: Some(pack),
-            shared,
+            packs,
         }
     }
 
     fn ask(self, id: String, worlds: Vec<String>, window: &mut Window, cx: &mut App) {
         let stays = self.stays;
         let stays = stays.map(|pack| t_with("deleteInstanceModpackStays", &[("name", &pack)]));
-        let shared = self.shared;
+        let packs = self.packs;
+        let shared = packs.get(1..).and_then(in_words);
         let shared = shared.map(|names| t_with("deleteWorldsShared", &[("names", &names)]));
         let body = move |_: &mut Window, _: &mut App| {
             v_flex()
@@ -121,7 +124,9 @@ impl Deleted {
             .open(
                 body,
                 move |_, cx| {
-                    InFlight::start(Op::Delete(id), cx);
+                    if !InFlight::start(Op::Delete { id, packs }, cx) {
+                        instances::fail(ErrorCode::Busy.into(), cx);
+                    }
                 },
                 window,
                 cx,

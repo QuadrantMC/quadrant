@@ -284,7 +284,7 @@ impl Render for Chooser {
         let name = (self.chosen == Chosen::New).then(|| name_field(&self.name).mt_2());
         let choices = v_flex().mx(rems(-0.5)).children(choices);
         let choices = v_flex().child(choices).children(name);
-        dialog::scrolling("groups", &self.scroll, dialog::room(window), choices)
+        dialog::scrolling("groups", &self.scroll, dialog::room(window), [choices])
     }
 }
 

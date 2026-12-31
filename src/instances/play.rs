@@ -47,53 +47,36 @@ pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
     play_with(id, how, window, cx);
 }
 
-/// [`start`] once the modpack that the instance would play is sure to stay with
-/// its own worlds.
+/// Starts the game of the instance `id`, once the modpack that it has is sure to
+/// stay with its own worlds. Without a player to start it for, asks the user for
+/// the password, or whether to connect an account or play the demo. With a Java
+/// that can't run it, asks whether to take the right one.
 pub fn play_with(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
     if sign_in::asks_first(window, cx) {
         return;
     }
-    let instances = Instances::global(cx);
-    let rival = instances.read(cx).rival_of(&id);
-    // Else the modpack would be played with this one from now on, whose worlds
-    // are others.
-    let keep = rival.map(|(pack, rival)| Op::Bind {
-        pack: pack.to_string(),
-        to: Some(rival.to_string()),
-        keep: None,
-    });
-    let Some(keep) = keep else {
-        return start(id, how, window, cx);
-    };
-    let handle = window.window_handle();
-    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
-        }
-    };
-    InFlight::start_then(keep, then, cx);
-}
-
-/// Starts the game of the instance `id`. Without a player to start it for, asks the user for the
-/// password, or whether to connect an account or play the demo. With a Java that can't run it, asks
-/// whether to take the right one.
-fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     let op = Op::Play {
         id: id.clone(),
         how: how.clone(),
     };
+    let played = id.clone();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         let _ = handle.update(cx, |_, window, cx| match result {
-            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, id, how, window, cx),
-            Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
+            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, played, how, window, cx),
+            Ok(Outcome::WrongJava(wrong)) => {
+                wrong_java::ask(wrong.clone(), played, how, window, cx)
+            }
             Ok(Outcome::Done) if how.record => {
                 snackbar::show(cx, SnackbarKind::Neutral, t("recordingRuns"))
             }
             _ => {}
         });
     };
-    InFlight::start_then(op, then, cx);
+    let start = move |cx: &mut App| {
+        InFlight::start_then(op, then, cx);
+    };
+    Instances::settle(&id, start, cx);
 }
 
 /// Says why there is nobody to play as, and what can be done about it.
@@ -111,7 +94,7 @@ pub fn no_player(
             let Some(whose) = Whose::of_player(nobody, cx) else {
                 return snackbar::show(cx, SnackbarKind::Error, said);
             };
-            let again = move |window: &mut Window, cx: &mut App| start(id, how, window, cx);
+            let again = move |window: &mut Window, cx: &mut App| play_with(id, how, window, cx);
             return minecraft::unlock(&whose, again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
@@ -152,7 +135,7 @@ pub fn no_player(
             .debug_selector(|| "play-demo".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                start(id.clone(), how.clone(), window, cx);
+                play_with(id.clone(), how.clone(), window, cx);
             });
         v_flex()
             .gap_4()
@@ -187,19 +170,31 @@ fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut A
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if result.is_ok() {
-            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
+            let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
         }
     };
     InFlight::start_then(change, then, cx);
 }
 
-/// Plays the modpack `pack` with the instance `to`, or with a new one, which it
-/// is bound to from now on. When the modpack is made for another game, asks
-/// first whether to change the instance's to it.
+/// Plays the modpack `pack` with the instance `to`, or with a new one.
 pub fn play_modpack(
     pack: String,
     to: Option<String>,
     how: PlayOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let play = move |id, window: &mut Window, cx: &mut App| play_with(id, how.clone(), window, cx);
+    with_modpack(pack, to, play, window, cx);
+}
+
+/// Has the instance `to`, or a new one, ready to play the modpack `pack`, which
+/// is bound to it from now on, and does `then` with it. When the modpack is made
+/// for another game, asks first whether to change the instance's to it.
+pub fn with_modpack(
+    pack: String,
+    to: Option<String>,
+    then: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -225,33 +220,38 @@ pub fn play_modpack(
         .and_then(|pack| PackGame::stated(&pack.version, pack.mod_loader).ok());
     let other = info.zip(needs);
     let Some((info, needs)) = other.filter(|(info, needs)| !needs.runs_in(&info.instance)) else {
-        return place_and_play(place, how, window, cx);
+        return place_and(place, then, window, cx);
     };
     let game = mismatch::game(needs.loader, &needs.minecraft_version);
     let text = mismatch::text(&pack, &game, &info.instance);
-    let then = move |takes, window: &mut Window, cx: &mut App| {
+    let chosen = move |takes, window: &mut Window, cx: &mut App| {
         let mut place = place.clone();
         if let Op::PlaceModpack { take_game, .. } = &mut place {
             *take_game = takes;
         }
-        place_and_play(place, how.clone(), window, cx);
+        place_and(place, then.clone(), window, cx);
     };
     mismatch::ask(
         text,
         &needs.minecraft_version,
         &info.instance,
-        then,
+        chosen,
         window,
         cx,
     );
 }
 
-fn place_and_play(place: Op, how: PlayOptions, window: &mut Window, cx: &mut App) {
+fn place_and(
+    place: Op,
+    then: impl FnOnce(String, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let handle = window.window_handle();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         if let Ok(Outcome::Made(id)) = result {
             let id = id.clone();
-            let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
+            let _ = handle.update(cx, |_, window, cx| then(id, window, cx));
         }
     };
     InFlight::start_then(place, then, cx);

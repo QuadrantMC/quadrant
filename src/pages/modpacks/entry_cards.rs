@@ -46,9 +46,16 @@ use crate::{
     widgets,
 };
 
-/// The facts of an entry, then when `game`, its last one, was, or for how long it
-/// was played in a list that is ordered by that.
-fn with_played(at: At, facts: &str, plays: bool, game: Option<&Instance>, cx: &mut App) -> String {
+/// The facts of an entry, then when it was played `last`, or for how long it was if `game` is
+/// its last one, in a list that is ordered by that.
+fn with_played(
+    at: At,
+    facts: &str,
+    plays: bool,
+    last: Option<DateTime<Utc>>,
+    game: Option<&Instance>,
+    cx: &mut App,
+) -> String {
     let crashed = game.is_some_and(|game| has_crashed(game.id(), cx));
     let by_time =
         !matches!(at, At::Page) && Arrangement::global(cx).read(cx).order() == Order::TimePlayed;
@@ -57,7 +64,7 @@ fn with_played(at: At, facts: &str, plays: bool, game: Option<&Instance>, cx: &m
         _ if plays => t("playingNow"),
         _ if crashed => t("runCrashed"),
         Some(time) => t_with("playedFor", &[("time", &time)]),
-        None => last_played(game.and_then(|game| game.last_played)),
+        None => last_played(last),
     };
     format!("{facts} · {played}")
 }
@@ -128,6 +135,7 @@ impl Cards {
         let has_settings = plays.is_some() && matches!(at, At::OnTop(_));
         // Another modpack that shares the instance may have been played last.
         let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
+        let last = instances.last_played(name);
         let game = plays.map(|info| info.instance.clone());
         let plays = here.is_some_and(is_running);
         let activity = here.and_then(|info| play::activity_line(info, cx));
@@ -136,7 +144,7 @@ impl Cards {
             Entry::Own(_) => None,
         };
         let shared = shared.map(|names| t_with("sharedWith", &[("names", &names)]));
-        let facts = with_played(at, &local_facts(modpack), plays, game.as_ref(), cx);
+        let facts = with_played(at, &local_facts(modpack), plays, last, game.as_ref(), cx);
         let crash = game.filter(|_| matches!(at, At::OnTop(_)) && activity.is_none());
         let crash = crash.and_then(|game| self.crash.note(&game, cx));
         let applied = places::applied_line(modpack, self.prism.read(cx));
@@ -173,7 +181,14 @@ impl Cards {
         let crash = matches!(at, At::OnTop(_)) && activity.is_none();
         let crash = crash.then(|| self.crash.note(&info.instance, cx)).flatten();
         Parts {
-            facts: with_played(at, &facts, is_running(info), Some(&info.instance), cx),
+            facts: with_played(
+                at,
+                &facts,
+                is_running(info),
+                info.instance.last_played,
+                Some(&info.instance),
+                cx,
+            ),
             lines: runs.into_iter().collect(),
             main: Some(main.into_any_element()),
             settings: matches!(at, At::OnTop(_)).then(|| {

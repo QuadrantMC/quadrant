@@ -592,16 +592,17 @@ impl ModpackList {
     fn add_missing(&self, rows: &mut Vec<Row>, cx: &mut App) {
         let instances = Instances::global(cx);
         let packs = self.local.read(cx);
+        let instances = instances.read(cx);
         let mut missing = |what, text| rows.push(Row::Missing(what, text));
         if let (Loadable::Failed(error), true) = (packs.packs(), packs.were_read()) {
             missing(Missing::Packs, error.clone());
         }
-        match instances.read(cx).list() {
+        match instances.list() {
             Loadable::Failed(error) => missing(Missing::Instances, error),
-            Loadable::Ready(list) if !list.unreadable.is_empty() => {
-                let names = list.unreadable.join(", ");
-                let text = t_with("instancesUnreadable", &[("names", &names)]);
-                missing(Missing::SomeInstances, text);
+            Loadable::Ready(_) => {
+                if let Some(text) = instances.unreadable() {
+                    missing(Missing::SomeInstances, text);
+                }
             }
             _ => {}
         }

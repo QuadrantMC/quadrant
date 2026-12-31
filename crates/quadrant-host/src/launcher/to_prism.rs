@@ -165,7 +165,7 @@ mod tests {
         assert_eq!((told[0], *told.last().unwrap()), (0, 100));
         assert!(told.is_sorted() && told.len() > 3, "{told:?}");
         // The instance is free again.
-        launcher.delete(&id).await.unwrap();
+        launcher.erase(&id).await.unwrap();
     }
 
     #[tokio::test]

@@ -517,7 +517,7 @@ pub async fn tab(stage: &Stage, camera: &Camera) -> Result<()> {
     })?;
     on_host(
         stage,
-        |host| async move { host.launcher().delete(&id).await },
+        |host| async move { host.launcher().erase(&id).await },
     )
     .await?;
     stage.update(|_, cx| Instances::changed(cx))

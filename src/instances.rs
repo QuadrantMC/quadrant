@@ -13,8 +13,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, InstanceChange, InstanceEvent, RunningGame},
     launcher::places::{self, PackPlaces, Place},
     settings::Values,
@@ -141,6 +142,23 @@ impl Instances {
         self.is_ready() && !self.reading.runs()
     }
 
+    /// Why a modpack that seems to have no instance may have one all the same,
+    /// unless they are only being read.
+    pub fn doubt(&self) -> Option<SharedString> {
+        match &self.read {
+            Loadable::Failed(error) => Some(error.clone()),
+            _ => self.unreadable(),
+        }
+    }
+
+    /// Says which instances can't be read, if any can't. One of them can be what
+    /// a modpack is bound to.
+    pub fn unreadable(&self) -> Option<SharedString> {
+        let names = &self.found.unreadable;
+        let text = || t_with("instancesUnreadable", &[("names", &names.join(", "))]);
+        (!names.is_empty()).then(text)
+    }
+
     /// Whether they are being read, for the first time or again.
     pub fn is_reading(&self) -> bool {
         self.reading.runs()
@@ -219,13 +237,63 @@ impl Instances {
         (last_used, seconds)
     }
 
-    /// Another instance that a modpack is played with only as long as it is the
-    /// best one that has it, which the instance `id` would be once it is played.
-    pub fn rival_of(&self, id: &str) -> Option<(&str, &str)> {
-        let pack = self.get(id)?.modpack.as_deref()?;
-        let plays = self.played_with(pack)?;
-        let rival = plays.instance.id();
-        (rival != id && !plays.instance.is_bound_to(pack)).then_some((pack, rival))
+    /// Does `then` once the modpack that the instance `id` has stays with the
+    /// one it is played with now, as [`Self::settle_modpack`] has it.
+    pub fn settle(id: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let info = Self::global(cx);
+        let info = info.read(cx).get(id);
+        match info.and_then(|info| info.modpack.clone()) {
+            Some(pack) => Self::settle_modpack(&pack, then, cx),
+            None => then(cx),
+        }
+    }
+
+    /// Does `then` once the modpack stays with the instance it is played with
+    /// now. Without being bound to it, it is only as long as that is the best
+    /// one that has it, and `then` may make another the best, whose worlds are
+    /// others.
+    pub fn settle_modpack(pack: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let plays = Self::global(cx);
+        let plays = plays.read(cx).played_with(pack);
+        let unbound = plays.filter(|plays| !plays.instance.is_bound_to(pack));
+        let Some(plays) = unbound else {
+            return then(cx);
+        };
+        let keep = Op::Bind {
+            pack: pack.to_string(),
+            to: plays.instance.id().to_string(),
+            keep: None,
+        };
+        let then = |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            if result.is_ok() {
+                then(cx);
+            }
+        };
+        if !InFlight::start_then(keep, then, cx) {
+            fail(ErrorCode::Busy.into(), cx);
+        }
+    }
+
+    /// When the modpack was last played in Quadrant.
+    pub fn last_played(&self, pack: &str) -> Option<DateTime<Utc>> {
+        let (_, entry) = self.entry_of(pack)?;
+        entries::last_played(entry, self.all(), &self.places)
+    }
+
+    /// Remembers which modpacks the games that run are of, since what modpacks
+    /// share only knows when it was played.
+    fn remember_games(&mut self, cx: &mut Context<Self>) {
+        for (pack, at) in entries::started(self.all()) {
+            let used = self.places.entry(pack.clone()).or_default();
+            if used.played < Some(at) {
+                used.played = Some(at);
+                self.save_place(
+                    &pack,
+                    move |values, pack| places::played(values, pack, at),
+                    cx,
+                );
+            }
+        }
     }
 
     /// Where the modpack was last chosen to go.
@@ -361,6 +429,8 @@ impl Instances {
                 this.arrange(cx);
                 if this.reading.landed() {
                     this.start_read(cx);
+                } else {
+                    this.remember_games(cx);
                 }
             });
         }));

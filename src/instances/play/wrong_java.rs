@@ -13,7 +13,7 @@ use quadrant_core::{
 };
 use quadrant_host::launcher::PlayOptions;
 
-use super::start;
+use super::play_with;
 use crate::{
     backend::Backend,
     dialog::Ask,
@@ -71,7 +71,7 @@ pub(super) fn ask(
                         any_java: true,
                         ..how.clone()
                     };
-                    start(id.clone(), how, window, cx);
+                    play_with(id.clone(), how, window, cx);
                 });
             v_flex().gap_4().child(text.clone()).child(
                 h_flex()
@@ -121,7 +121,7 @@ fn take_right(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
             };
             let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
                 if result.is_ok() {
-                    let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
+                    let _ = handle.update(cx, |_, window, cx| play_with(id, how, window, cx));
                 }
             };
             InFlight::start_then(op, then, cx);

@@ -61,7 +61,7 @@ pub async fn arranged(stage: &Stage, camera: &Camera) -> Result<()> {
     };
     stage.close_dialogs().await?;
     on_host(stage, |host| async move {
-        host.launcher().delete(&made).await?;
+        host.launcher().erase(&made).await?;
         let folder = folder(&host)?;
         let many = (0..MANY).map(name_of);
         for name in PACKS

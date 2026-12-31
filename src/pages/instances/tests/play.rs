@@ -45,6 +45,44 @@ impl<V: Render> App<V> {
     }
 }
 
+impl App {
+    /// Has the modpacks "Alpha" and "Beta", which are played with the instance
+    /// `Survival`. It has the mods of Beta.
+    pub(super) fn shares(&mut self, options: InstanceOptions) -> String {
+        let id = self.make("Survival", options);
+        for pack in ["Alpha", "Beta"] {
+            self.has_pack(pack);
+            let bound = self.host().launcher().bind_modpack(pack, Some(&id));
+            bound.unwrap();
+        }
+        self.apply(&id, "Beta", false);
+        id
+    }
+
+    /// The modpack whose mods the instance has.
+    pub(super) fn runs(&mut self, id: &str) -> Option<String> {
+        self.host().launcher().get(id).unwrap().modpack
+    }
+
+    /// The instance that the modpack is played with.
+    fn played_with(&mut self, pack: &str) -> Option<String> {
+        self.cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).played_with(pack);
+            info.map(|info| info.instance.id().to_string())
+        })
+    }
+
+    pub(super) fn wait_idle(&mut self) {
+        self.wait("the ops", |app| {
+            app.cx.update(|_, cx| {
+                let is_known = Instances::global(cx).read(cx).is_known();
+                is_known && !InFlight::<Op>::is_any(cx, |_| true)
+            })
+        });
+    }
+}
+
 /// Every folder in which a game could have its worlds.
 pub(super) fn folders<V>(app: &App<V>) -> Vec<String> {
     let folders = std::fs::read_dir(app.dir.path().join("data/instances")).unwrap();
@@ -63,6 +101,7 @@ fn minecraft_without_mods_is_made_and_opened(cx: &mut TestAppContext) {
     app.click("create-first");
     app.click("new-minecraft");
     app.wait_shown("version");
+    assert!(app.shows("loader-hint"), "it is without mods");
     // The versions have to be there first.
     app.wait("the instance to be made", |app| {
         // It can close at any time after the first press.
@@ -149,11 +188,9 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
 
     // The one whose worlds they were can leave as well.
     app.change_worlds("more-0", 0);
-    app.wait("the end of it", |app| app.bound("Alpha").is_empty());
+    app.wait("its own", |app| app.bound("Alpha") == ["Alpha-2"]);
     assert_eq!(app.bound("Beta"), ["Alpha"]);
-    assert_eq!(folders(&app), ["Alpha"]);
-    app.try_playing("play-pack-0");
-    assert_eq!(app.bound("Alpha"), ["Alpha-2"]);
+    assert_eq!(folders(&app), ["Alpha", "Alpha-2"]);
 
     // New ones, which leave the old in the list.
     app.wait("both", |app| app.shown("Alpha-2").is_some());
@@ -189,6 +226,269 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
     app.wait("both", |app| app.shows("entry-0") && !app.shows("entry-2"));
     app.try_playing("play-pack-1");
     assert_eq!(app.bound("Pack"), ["Second"]);
+}
+
+#[gpui::test]
+fn a_modpack_is_exported_and_copied_as_itself(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    app.click("more-1");
+    app.click("menu-export");
+    app.click("format-Prism Launcher");
+    app.wait_shown("export-Settings");
+    assert_eq!(app.runs(&id).as_deref(), Some("Beta"));
+    app.click("cancel");
+
+    app.click("more-0");
+    app.click("menu-export");
+    app.click("format-Prism Launcher");
+    app.wait_shown("export-Settings");
+    assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+    app.click("cancel");
+
+    app.click("more-0");
+    app.click("menu-duplicate");
+    app.click("confirm");
+    let name = t_with("copyOf", &[("name", "Alpha")]);
+    app.wait("the copy", |app| {
+        let list = app.host().launcher().list().unwrap();
+        list.instances
+            .iter()
+            .any(|info| info.instance.name == *name)
+    });
+}
+
+/// It goes by which one suits it best only until something else is done to one
+/// of them.
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_a_copy_has_its_mods(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Zeta");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.apply(&id, "Zeta", true);
+    app.click("more-0");
+    app.click("menu-duplicate");
+    app.click("same-mods");
+    app.click("confirm");
+    app.wait_shown("entry-1");
+    assert_eq!(app.played_with("Zeta"), Some(id));
+}
+
+impl App {
+    /// Has "Alpha" and "Beta" share worlds, of which there is a copy with the
+    /// mods of Beta.
+    fn shares_what_has_a_copy(&mut self) {
+        self.shares(InstanceOptions::default());
+        self.click("more-1");
+        self.click("menu-duplicate");
+        self.click("same-mods");
+        self.write("copy-name", "Backup");
+        self.click("confirm");
+        self.wait_shown("entry-1");
+        self.wait_idle();
+    }
+}
+
+#[gpui::test]
+fn a_copy_isnt_taken_for_worlds_that_are_deleted(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    let fails = Op::Delete {
+        id: "gone".into(),
+        packs: vec!["Beta".into()],
+    };
+    app.cx.update(|_, cx| InFlight::start(fails, cx));
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Backup", "Survival"], "nothing is left");
+    assert_eq!(app.bound("Beta"), ["Survival"]);
+
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.click("confirm");
+    app.wait("them to go", |app| app.shown("Survival").is_none());
+    app.wait_idle();
+    assert_eq!(app.played_with("Alpha"), None);
+    assert_eq!(app.played_with("Beta").as_deref(), Some("Beta"));
+    assert!(app.shows("entry-1"), "the copy is still in the list");
+    assert_eq!(folders(&app), ["Backup", "Beta"]);
+}
+
+#[gpui::test]
+fn a_copy_isnt_taken_for_worlds_of_its_own(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    app.change_worlds("more-2", 0);
+    app.wait("its own", |app| app.bound("Beta") == ["Beta"]);
+    app.wait_idle();
+    assert_eq!(app.played_with("Beta").as_deref(), Some("Beta"));
+    assert!(app.shows("entry-1"), "the copy is still in the list");
+    assert_eq!(folders(&app), ["Backup", "Beta", "Survival"]);
+}
+
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_a_game_changes(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    for name in ["First", "Second"] {
+        app.make(name, InstanceOptions::default());
+        app.apply(name, "Pack", true);
+    }
+    assert_eq!(app.played_with("Pack").as_deref(), Some("Second"));
+    app.show("Second", Tab::GameSettings);
+    app.wait("the loaders", |app| {
+        app.shows("loader-version") && !app.shows("loader-status")
+    });
+    app.pick("loader-version", 1);
+    app.wait_shown("save-game");
+    app.pick("version", 1);
+    app.click("save-game");
+    app.wait("the change", |app| {
+        app.instance("Second").minecraft_version != "1.20.1"
+    });
+    app.wait_idle();
+    assert_eq!(app.played_with("Pack").as_deref(), Some("Second"));
+}
+
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_others_take_its_game(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    for (name, takes) in [("First", true), ("Second", false)] {
+        app.make(name, InstanceOptions::default());
+        app.apply(name, "Pack", takes);
+    }
+    assert_eq!(app.played_with("Pack").as_deref(), Some("First"));
+    app.show("Second", Tab::Worlds);
+    app.click("take-game");
+    app.click("confirm");
+    app.wait("the change", |app| {
+        app.instance("Second").minecraft_version == "1.20.1"
+    });
+    app.wait_idle();
+    assert_eq!(app.played_with("Pack").as_deref(), Some("First"));
+}
+
+#[gpui::test]
+fn worlds_that_are_copied_are_left_alone(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.try_playing("play-pack-0");
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    let copies = |copies: bool, app: &mut App| {
+        app.cx.update(|_, cx| {
+            let op = copies.then(|| Op::Duplicate {
+                id: "Pack".into(),
+                name: "Copy".into(),
+                with_worlds: true,
+            });
+            InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
+        })
+    };
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.wait("the question", App::dialog_open);
+    copies(true, &mut app);
+    app.click("confirm");
+    let busy = app.told().unwrap();
+    assert!(busy.contains(&*describe(ErrorCode::Busy.into())), "{busy}");
+
+    for entry in ["menu-delete-worlds", "menu-demo", "menu-duplicate"] {
+        app.click("more-0");
+        app.click(entry);
+        assert!(app.shows(entry), "{entry} can't be pressed");
+        app.press("escape");
+    }
+    copies(false, &mut app);
+    assert_eq!(folders(&app), ["Pack"]);
+}
+
+/// The file says whose worlds they are.
+#[gpui::test]
+fn no_second_worlds_are_made_for_what_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.try_playing("play-pack-0");
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    let file = app.dir.path().join("data/instances/Pack/instance.json");
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{").unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait_shown("instances-unreadable");
+    app.click("play-pack-0");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Pack"]);
+
+    std::fs::write(&file, kept).unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    assert_eq!(app.bound("Pack"), ["Pack"]);
+    app.try_playing("play-pack-0");
+}
+
+/// They can be of anything, for as long as the folder is there.
+#[gpui::test]
+fn worlds_are_made_on_purpose_while_others_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.make("Broken", InstanceOptions::default());
+    let file = app.dir.path().join("data/instances/Broken/instance.json");
+    std::fs::write(&file, "{").unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait_shown("instances-unreadable");
+    app.click("play-pack-0");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Broken"]);
+
+    app.change_worlds("more-0", 1);
+    app.wait("new worlds", |app| app.bound("Pack") == ["Pack"]);
+    app.wait_idle();
+    app.try_playing("play-pack-0");
+    assert_eq!(folders(&app), ["Broken", "Pack"]);
+}
+
+/// What was under the pointer can have gone elsewhere since.
+#[gpui::test]
+fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.wait_shown("play-pack-0");
+    let position = app.cx.debug_bounds("play-pack-0").unwrap().center();
+    let button = gpui::MouseButton::Left;
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button,
+        click_count: 2,
+        ..Default::default()
+    });
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        position,
+        button,
+        click_count: 2,
+        ..Default::default()
+    });
+    app.wait_idle();
+    assert!(!app.dialog_open());
+    assert!(app.bound("Pack").is_empty());
+}
+
+#[gpui::test]
+fn what_only_quadrant_plays_has_nowhere_else_to_go_while_it_runs(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.make("Survival", InstanceOptions::default());
+    assert!(app.shows("where-0"));
+    app.report(&id, InstanceChange::Installing(assets()));
+    assert!(app.shows("cancel-pack-0") && !app.shows("where-0"));
+    app.report(&id, InstanceChange::NotInstalling);
+
+    // An open menu stays until it is closed, and doesn't come back by itself.
+    app.click("where-0");
+    app.wait_shown("play-recorded");
+    app.report(&id, InstanceChange::Installing(assets()));
+    assert!(app.shows("place-quadrant"));
+    app.press("escape");
+    assert!(!app.shows("place-quadrant") && !app.shows("where-0"));
+    app.report(&id, InstanceChange::NotInstalling);
+    assert!(app.shows("where-0") && !app.shows("play-recorded"));
 }
 
 #[gpui::test]

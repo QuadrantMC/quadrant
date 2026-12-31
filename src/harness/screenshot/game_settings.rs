@@ -63,7 +63,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.resize(WINDOW)?;
     apply(stage, base)?;
     let delete = stage.update(|_, cx| {
-        Backend::global(cx).run(cx, |host| async move { host.launcher().delete(&id).await })
+        Backend::global(cx).run(cx, |host| async move { host.launcher().erase(&id).await })
     })?;
     delete.await?;
     stage.update(|_, cx| Instances::changed(cx))

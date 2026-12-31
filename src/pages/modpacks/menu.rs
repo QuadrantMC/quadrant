@@ -31,6 +31,7 @@ use super::{entry::Tab, list::Shown, places::in_words};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_with},
+    launcher,
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
@@ -46,7 +47,6 @@ use crate::{
         Instances,
         entries::{Doing, Entry, doing},
     },
-    launcher,
     pages::{
         add_files,
         instances::{self, choose_worlds},
@@ -172,7 +172,13 @@ impl Cards {
             Op::Sync { modpack, .. } => !first_sync && modpack.name == *name,
             _ => false,
         });
-        let button = button(id("more", name), Tone::Neutral, Some(name), busy, cx)
+        // An open menu is known by its button, and goes with the launcher.
+        let kind = if launcher::is_shown(cx) {
+            "entry-more"
+        } else {
+            "more"
+        };
+        let button = button(id(kind, name), at.quiet(), Some(name), busy, cx)
             .debug_selector(move || format!("more-{at}"));
         let list = cx.entity();
         let modpack = modpack.clone();
@@ -200,7 +206,7 @@ impl Cards {
                 .disabled(broken)
             });
             // Its files are copied, with those of its worlds if it has any.
-            let copies = !broken && !is_playing(&modpack.name, cx);
+            let copies = !broken && !is_held(&modpack.name, cx);
             copying(menu, of, copies)
                 .when(shares, |menu| {
                     let op = Op::Share(modpack.name.clone());
@@ -392,6 +398,19 @@ fn is_playing(name: &str, cx: &mut App) -> bool {
     }
 }
 
+/// Whether something is done with the worlds of the modpack `name`.
+fn is_held(name: &str, cx: &mut App) -> bool {
+    #[cfg(feature = "launcher")]
+    {
+        let instances = Instances::global(cx);
+        let info = instances.read(cx).played_with(name).cloned();
+        if info.is_some_and(|info| !instances::menu::is_idle(&info, cx)) {
+            return true;
+        }
+    }
+    is_playing(name, cx)
+}
+
 /// Asks whether to delete the modpack `name`, and says what becomes of its
 /// worlds.
 pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
@@ -445,7 +464,7 @@ fn worlds_entries(
     .when_some(share, PopupMenu::item)
     .item(shortcut)
     .when_some(info.as_ref(), |menu, info| {
-        instances::menu::entries(menu, info, cx)
+        instances::menu::entries(menu, info, Some(name), cx)
     })
     .separator()
     .when_some(info.as_ref(), |menu, info| {
@@ -492,8 +511,8 @@ pub(super) fn instance_menu(
     let id = self::id("own-more", info.instance.id());
     let busy = instances::menu::is_busy(info, cx);
     let list = cx.entity();
-    let button = button(id, Tone::Neutral, Some(name), busy, cx)
-        .debug_selector(move || format!("more-{at}"));
+    let button =
+        button(id, at.quiet(), Some(name), busy, cx).debug_selector(move || format!("more-{at}"));
     let info = info.clone();
     button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
         let shown = Shown::Own(info.instance.id().to_string());
@@ -511,7 +530,7 @@ pub(super) fn instance_menu(
                 id: info.instance.id().to_string(),
                 name: info.instance.name.clone(),
             }));
-        instances::menu::entries(menu, &info, cx)
+        instances::menu::entries(menu, &info, None, cx)
             .separator()
             .item(instances::menu::delete_entry(&info, None, cx))
     })

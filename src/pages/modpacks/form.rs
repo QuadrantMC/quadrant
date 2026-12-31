@@ -277,9 +277,27 @@ fn open_form(editing: Option<Arc<LocalModpack>>, window: &mut Window, cx: &mut A
                 let _ = handle.update(cx, |_, window, cx| window.close_dialog_by_id(dialog, cx));
             }
         };
-        InFlight::start_then(op, saved, cx);
+        start(op, saved, cx);
     };
     Ask::new(title, confirm).open_form(body, ready, save, window, cx);
+}
+
+/// Starts what the form asks for.
+pub(super) fn start(
+    op: Op,
+    then: impl FnOnce(&Result<Outcome, SharedString>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    // Another version can suit another instance better.
+    #[cfg(feature = "launcher")]
+    if let Op::Update { from, .. } = &op {
+        let from = from.clone();
+        let start = |cx: &mut App| {
+            InFlight::start_then(op, then, cx);
+        };
+        return crate::instances::Instances::settle_modpack(&from, start, cx);
+    }
+    InFlight::start_then(op, then, cx);
 }
 
 pub(super) fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {

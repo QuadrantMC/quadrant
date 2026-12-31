@@ -451,7 +451,7 @@ mod tests {
         .unwrap();
         let apply = host.launcher().apply_modpack("b", "pack", false);
         apply.await.unwrap();
-        host.launcher().delete("c").await.unwrap();
+        host.launcher().erase("c").await.unwrap();
 
         let name = host.restore_deleted(&deleted.id).await.unwrap();
         assert_eq!(name, "pack (2)");

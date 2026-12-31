@@ -16,6 +16,7 @@ use quadrant_core::{
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
+        places::Place,
     },
     models::{
         EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, LogLevel,
@@ -90,7 +91,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {
         for id in ids {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         Ok(())
     })
@@ -209,6 +210,19 @@ async fn entries(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
             stage.resize(small)?;
         }
     }
+    let go = |place| {
+        stage.update(|_, cx| {
+            let instances = Instances::global(cx);
+            instances.update(cx, |instances, cx| {
+                instances.choose_place(ALPHA_PACK, place, cx)
+            })
+        })
+    };
+    go(Place::Minecraft)?;
+    open(id(0), Tab::Mods)?;
+    let picture = format!("entry-applied{suffix}.png");
+    camera.take(stage, &picture).await?;
+    go(Place::Quadrant)?;
     open(id(3), Tab::Worlds)?;
     let picture = format!("entry-own{suffix}.png");
     camera.take(stage, &picture).await?;

@@ -5,7 +5,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use quadrant_core::error::ErrorCode;
 use quadrant_host::{
     app_paths,
-    launcher::{AppStart, InstanceInfo, InstanceState, Place},
+    launcher::{AppStart, InstanceInfo, InstanceState, Place, PlayOptions},
 };
 
 use super::dialogs;
@@ -14,10 +14,12 @@ use crate::{
     backend::Backend,
     i18n::t_with,
     instances::{self, Op, play},
+    local_packs::LocalPacks,
     ops::InFlight,
     pages::{
         Target,
         modpacks::menu::{danger_entry_unless, entry},
+        pack_ui::changeable,
     },
     sign_in,
     snackbar::{self, SnackbarKind},
@@ -28,27 +30,41 @@ pub fn is_busy(info: &InstanceInfo, cx: &App) -> bool {
     InFlight::<Op>::is_any(cx, |op| {
         let does = matches!(
             op,
-            Op::Duplicate { .. } | Op::PlayApart { .. } | Op::Delete(_) | Op::ApplyModpack { .. }
+            Op::Duplicate { .. }
+                | Op::PlayApart { .. }
+                | Op::Delete { .. }
+                | Op::ApplyModpack { .. }
         );
         does && op.instance() == Some(info.instance.id())
     })
 }
 
 /// Whether nothing holds its files.
-pub fn is_idle(info: &InstanceInfo, cx: &App) -> bool {
-    let id = info.instance.id();
-    let exports = InFlight::<Op>::is_any(
-        cx,
-        |op| matches!(op, Op::Export { id: exported, .. } if exported == id),
-    );
-    info.state == InstanceState::Idle && !exports
+pub fn is_idle(info: &InstanceInfo, cx: &mut App) -> bool {
+    let id = info.instance.id().to_string();
+    let ops = InFlight::<Op>::global(cx);
+    // What the menu starts waits for the same as this.
+    info.state == InstanceState::Idle && !ops.read(cx).waits(&Op::Repair(id))
 }
 
-/// What can be done with the files of the instance.
-pub fn entries(menu: PopupMenu, info: &InstanceInfo, cx: &mut App) -> PopupMenu {
+/// What can be done with the files of the instance, which the modpack `pack` is
+/// played with if the menu is that one's.
+pub fn entries(
+    menu: PopupMenu,
+    info: &InstanceInfo,
+    pack: Option<&str>,
+    cx: &mut App,
+) -> PopupMenu {
     let id = info.instance.id().to_string();
     let idle = is_idle(info, cx);
-    let (folder, demo, repair) = (id.clone(), id.clone(), id);
+    let packs = LocalPacks::global(cx);
+    let is_broken = |pack| {
+        let packs = packs.read(cx).named(pack);
+        packs.is_some_and(|pack| !changeable(pack))
+    };
+    let is_broken = pack.is_some_and(is_broken);
+    let (folder, repair) = (id.clone(), id.clone());
+    let (demo, demo_pack) = (id, pack.map(str::to_string));
     menu.item(entry(
         "menu-folder",
         "openGameFolder",
@@ -60,9 +76,18 @@ pub fn entries(menu: PopupMenu, info: &InstanceInfo, cx: &mut App) -> PopupMenu 
             "menu-demo",
             "playDemo",
             MdIcon::PlayArrow,
-            move |window, cx| play::play(demo.clone(), true, window, cx),
+            move |window, cx| match demo_pack.clone() {
+                Some(pack) => {
+                    let how = PlayOptions {
+                        demo: true,
+                        ..PlayOptions::default()
+                    };
+                    play::play_modpack(pack, Some(demo.clone()), how, window, cx)
+                }
+                None => play::play(demo.clone(), true, window, cx),
+            },
         )
-        .disabled(!idle),
+        .disabled(!idle || is_broken),
     )
     .item(
         entry(

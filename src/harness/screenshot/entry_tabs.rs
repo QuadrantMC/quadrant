@@ -231,7 +231,7 @@ where
 async fn clear(stage: &Stage, made: Made) -> Result<()> {
     on_host(stage, |host| async move {
         for id in [made.id, made.other] {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         host.set_config_value("curseforge", true.into())
     })

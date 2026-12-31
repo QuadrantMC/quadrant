@@ -6,18 +6,20 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use quadrant_core::{
     events::LauncherAccess,
     launcher::{
-        instance::NewInstance,
+        instance::{InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
         places::{self, Place},
     },
 };
+
+use quadrant_host::launcher::PackGame;
 
 use super::*;
 use crate::{
     app::QuadrantApp,
     instances::Instances,
     launcher,
-    test_app::{at_rest, click, open_showing, wait_for},
+    test_app::{at_rest, click, open_showing, press_keys, wait_for},
 };
 
 /// The page over the modpacks "Pack" and "Zeta", with a Prism Launcher
@@ -143,6 +145,116 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir.path().join("prism/instances/survival")).unwrap();
     let (_, mut cx) = again(dir.path(), &mut cx);
     wait_shown(&mut cx, "play-pack-0");
+}
+
+/// Of two instances that have it, another suits the new version better.
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_its_version_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let fabric = || {
+        Some(InstanceLoader {
+            kind: ModLoader::Fabric,
+            version: LoaderVersion::Latest,
+        })
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (name, version) in [("First", "1.21.1"), ("Second", "1.20.1")] {
+        let launcher = host.launcher();
+        let new = NewInstance {
+            name: name.into(),
+            minecraft_version: version.into(),
+            loader: fabric(),
+            options: InstanceOptions::default(),
+        };
+        let id = launcher.create(new).unwrap().id().to_string();
+        let applied = launcher.apply_modpack(&id, "Pack", false);
+        runtime.block_on(applied).unwrap();
+    }
+    cx.update(|_, cx| Instances::changed(cx));
+    let plays = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).played_with("Pack");
+            info.map(|info| info.instance.id().to_string())
+        })
+    };
+    wait_for(&mut cx, "the better one", |cx| {
+        plays(cx).as_deref() == Some("First")
+    });
+    let op = Op::Update {
+        from: "Pack".into(),
+        to: form::NewModpack {
+            name: "Pack".into(),
+            version: "1.20.1".into(),
+            loader: ModLoader::Fabric,
+        },
+    };
+    cx.update(|_, cx| form::start(op, |_, _| {}, cx));
+    wait_for(&mut cx, "the change", |cx| {
+        let is_idle = running(cx).is_empty();
+        cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).get("First").unwrap();
+            let is_older = |game: &PackGame| game.minecraft_version == "1.20.1";
+            is_idle && info.made_for.as_ref().is_some_and(is_older)
+        })
+    });
+    assert_eq!(plays(&mut cx).as_deref(), Some("First"));
+}
+
+#[gpui::test]
+fn the_arrow_keys_go_through_the_places(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-survival");
+    // The third one is the last, and then the first comes again.
+    press_keys("down down down down down", &mut cx);
+    press_keys("enter", &mut cx);
+    wait_shown(&mut cx, "applied-0");
+    assert!(dir.path().join("mc/mods").exists());
+
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-survival");
+    press_keys("up", &mut cx);
+    press_keys("enter", &mut cx);
+    let linked = dir.path().join("prism/instances/survival/minecraft/mods");
+    wait_for(&mut cx, "the link", |_| linked.is_symlink());
+}
+
+#[gpui::test]
+fn the_places_scroll_along_with_the_focus(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_packs(dir.path());
+    let game = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
+    for number in 10..20 {
+        let name = format!("zz{number}");
+        crate::test_app::write_instance(&dir.path().join("prism"), &name, game);
+    }
+    let (_, mut cx) = again(dir.path(), cx);
+    press("where-1", &mut cx);
+    wait_shown(&mut cx, "place-prism-zz19");
+    let place = |name, cx: &mut VisualTestContext| {
+        at_rest(cx);
+        cx.debug_bounds(name).expect(name)
+    };
+    let list = place("places", &mut cx);
+    let (first, last) = ("play-recorded", "place-prism-zz19");
+    let is_in_view = |name, cx: &mut VisualTestContext| {
+        let row = place(name, cx);
+        row.top() >= list.top() && row.bottom() <= list.bottom()
+    };
+    assert!(is_in_view(first, &mut cx) && !is_in_view(last, &mut cx));
+    press_keys("up", &mut cx);
+    assert!(is_in_view(last, &mut cx) && !is_in_view(first, &mut cx));
+    press_keys("down", &mut cx);
+    assert!(is_in_view(first, &mut cx), "the first comes after the last");
+    for _ in 0..12 {
+        press_keys("tab", &mut cx);
+    }
+    assert!(is_in_view(last, &mut cx));
 }
 
 #[gpui::test]

@@ -4,9 +4,9 @@
 //! into it.
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    div, prelude::FluentBuilder as _,
 };
 use gpui_component::{Icon, h_flex, tooltip::Tooltip};
 use quadrant_core::{launcher::destinations::Destination, models::QuickPlay};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{
     list::Shown,
     main_button::Subject,
-    places::{Item, Mark},
+    places::{Item, Mark, Row, focus},
     prism::{PrismMenus, menu_item},
 };
 use crate::{
@@ -63,6 +63,23 @@ pub fn destinations(entry: &Shown, cx: &mut App) -> Option<Task<Vec<Destination>
     }))
 }
 
+/// A way to start an entry.
+struct Way {
+    item: Item,
+    how: PlayOptions,
+    /// The account that it is with.
+    account: Option<Account>,
+}
+
+struct Account {
+    /// Its place among the players.
+    at: usize,
+    uuid: Uuid,
+    name: SharedString,
+    /// Whether the instance is always played with it.
+    always: bool,
+}
+
 /// Every way to start `subject`, with the instance `to` if it has one yet.
 /// `off` while it can't be started.
 pub fn groups(
@@ -70,63 +87,51 @@ pub fn groups(
     subject: &Subject,
     to: Option<&str>,
     off: bool,
+    window: &mut Window,
     cx: &mut App,
-) -> Vec<Vec<AnyElement>> {
-    let row = |item: Item, how: PlayOptions| {
-        let (subject, to) = (subject.clone(), to.map(str::to_string));
-        let off = item.off || off;
-        item.off(off).draw(menus, move |window, cx| {
-            start(&subject, to.clone(), how.clone(), window, cx)
-        })
-    };
+) -> Vec<Vec<Row>> {
     let own = to.and_then(|id| {
         let instances = Instances::global(cx);
         instances.read(cx).get(id)?.instance.account
     });
-    let mut ways = accounts(menus, to, own, &row, cx);
-    let players = Players::global(cx);
-    if let Some(player) = players.read(cx).playing(own) {
-        let offline = Item::new(
-            "play-offline",
-            Mark::Icon(MdIcon::CloudOff),
-            t("playOffline"),
-        );
-        let line = match player.plays_offline {
-            true => "playOfflineHint",
-            false => "playOnlineFirst",
-        };
-        let how = PlayOptions {
-            player: PlayAs {
-                account: None,
-                offline: true,
-            },
-            ..PlayOptions::default()
-        };
-        ways.push(row(offline.line(t(line)).off(!player.plays_offline), how));
-    }
+    let mut ways = accounts(own, cx);
+    ways.extend(offline(own, cx));
     let mark = Mark::Icon(MdIcon::FiberManualRecord);
-    let record = Item::new("play-recorded", mark, t("recordStart")).line(t("recordStartHint"));
-    let how = PlayOptions {
-        record: true,
-        ..PlayOptions::default()
+    let record = Way {
+        item: Item::new("play-recorded", mark, t("recordStart")).line(t("recordStartHint")),
+        how: PlayOptions {
+            record: true,
+            ..PlayOptions::default()
+        },
+        account: None,
     };
-    let record = row(record, how);
-    let places = straight_into(menus, &row, cx);
+    let places = straight_into(menus, cx);
+    let mut draw = |way: Way| {
+        let (subject, started) = (subject.clone(), to.map(str::to_string));
+        let off = way.item.off || off;
+        let how = way.how;
+        let press = move |window: &mut Window, cx: &mut App| {
+            start(&subject, started.clone(), how.clone(), window, cx)
+        };
+        let row = way.item.off(off).draw(menus, press, window, cx);
+        match to.zip(way.account) {
+            Some((id, account)) => beside_pin(row, menus, id, account, window, cx),
+            None => row,
+        }
+    };
     if places.is_empty() {
         ways.push(record);
-        return vec![ways];
+        return vec![ways.into_iter().map(draw).collect()];
     }
-    vec![ways, places, vec![record]]
+    vec![
+        ways.into_iter().map(&mut draw).collect(),
+        under("straightInto", places.into_iter().map(&mut draw)),
+        vec![draw(record)],
+    ]
 }
 
 /// Whom it can be played with, if that is a choice.
-fn accounts(
-    menus: &Entity<PrismMenus>,
-    to: Option<&str>,
-    own: Option<Uuid>,
-    row: &impl Fn(Item, PlayOptions) -> AnyElement,
-    cx: &mut App,
-) -> Vec<AnyElement> {
+fn accounts(own: Option<Uuid>, cx: &mut App) -> Vec<Way> {
     let players = Players::global(cx);
     let players = players.read(cx);
     if players.all().len() < 2 {
@@ -146,28 +151,84 @@ fn accounts(
             Mark::Head(player.head.clone()),
             t_with("playAs", &[("name", &name)]),
         );
-        let how = PlayOptions {
-            player: PlayAs {
-                account: Some(player.uuid),
-                offline: false,
+        Way {
+            item: item.line(line),
+            how: PlayOptions {
+                player: PlayAs {
+                    account: Some(player.uuid),
+                    offline: false,
+                },
+                ..PlayOptions::default()
             },
-            ..PlayOptions::default()
-        };
-        let account = (!always).then_some(player.uuid);
-        h_flex()
-            .child(div().flex_1().min_w_0().child(row(item.line(line), how)))
-            .children(to.map(|id| pin(menus, id, at, account, name, cx)))
-            .into_any_element()
+            account: Some(Account {
+                at,
+                uuid: player.uuid,
+                name,
+                always,
+            }),
+        }
     })
     .collect()
 }
 
-/// The button that has the player at `at` always play the instance `id`, or no
-/// longer.
+/// Without the internet, as whoever plays.
+fn offline(own: Option<Uuid>, cx: &mut App) -> Option<Way> {
+    let players = Players::global(cx);
+    let plays_offline = players.read(cx).playing(own)?.plays_offline;
+    let mark = Mark::Icon(MdIcon::CloudOff);
+    let line = match plays_offline {
+        true => "playOfflineHint",
+        false => "playOnlineFirst",
+    };
+    Some(Way {
+        item: Item::new("play-offline", mark, t("playOffline"))
+            .line(t(line))
+            .off(!plays_offline),
+        how: PlayOptions {
+            player: PlayAs {
+                account: None,
+                offline: true,
+            },
+            ..PlayOptions::default()
+        },
+        account: None,
+    })
+}
+
+/// The row of an account, and the button that has the instance `id` always
+/// played with it, or no longer.
+fn beside_pin(
+    row: Row,
+    menus: &Entity<PrismMenus>,
+    id: &str,
+    account: Account,
+    window: &mut Window,
+    cx: &mut App,
+) -> Row {
+    let Account {
+        at,
+        uuid,
+        name,
+        always,
+    } = account;
+    let pinned = (!always).then_some(uuid);
+    let selector = SharedString::from(format!("always-{at}"));
+    let focus = focus(&selector, window, cx);
+    let pin = pin(menus, id, selector, &focus, pinned, name, cx);
+    Row {
+        focus: row.focus.into_iter().chain([focus]).collect(),
+        element: h_flex()
+            .child(div().flex_1().min_w_0().child(row.element))
+            .child(pin)
+            .into_any_element(),
+    }
+}
+
 fn pin(
     menus: &Entity<PrismMenus>,
     id: &str,
-    at: usize,
+    selector: SharedString,
+    focus: &FocusHandle,
     account: Option<Uuid>,
     name: SharedString,
     cx: &App,
@@ -177,7 +238,6 @@ fn pin(
         Some(_) => (MdIcon::OutlinePushPin, p.text_muted, "alwaysThisAccount"),
         None => (MdIcon::PushPin, p.text, "notAlwaysThisAccount"),
     };
-    let selector = SharedString::from(format!("always-{at}"));
     let change = instances::Op::Edit {
         id: id.to_string(),
         change: Change::Account(account),
@@ -194,7 +254,7 @@ fn pin(
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .child(Icon::new(icon).size_5().text_color(color))
         .when(!off, |pin| {
-            pin.on_click(move |_, _, cx| {
+            pin.track_focus(focus).on_click(move |_, _, cx| {
                 menus.update(cx, |menus, cx| menus.set_open(None, cx));
                 let name = name.clone();
                 let then = move |result: &Result<_, _>, cx: &mut App| {
@@ -212,36 +272,29 @@ fn pin(
         .into_any_element()
 }
 
-fn straight_into(
-    menus: &Entity<PrismMenus>,
-    row: &impl Fn(Item, PlayOptions) -> AnyElement,
-    cx: &App,
-) -> Vec<AnyElement> {
-    let destinations = menus.read(cx).destinations();
-    if destinations.is_empty() {
-        return Vec::new();
-    }
-    let rows = destinations.iter().enumerate().map(|(at, destination)| {
+fn straight_into(menus: &Entity<PrismMenus>, cx: &App) -> Vec<Way> {
+    let destinations = menus.read(cx).destinations().iter().enumerate();
+    let ways = destinations.map(|(at, destination)| {
         let icon = match destination.to {
             QuickPlay::World { .. } => MdIcon::Public,
             QuickPlay::Server { .. } => MdIcon::Dns,
         };
         let name = destination.name.clone().into();
-        let how = PlayOptions {
-            straight_into: Some(destination.to.clone()),
-            ..PlayOptions::default()
-        };
-        row(
-            Item::new(format!("go-to-{at}"), Mark::Icon(icon), name),
-            how,
-        )
+        Way {
+            item: Item::new(format!("go-to-{at}"), Mark::Icon(icon), name),
+            how: PlayOptions {
+                straight_into: Some(destination.to.clone()),
+                ..PlayOptions::default()
+            },
+            account: None,
+        }
     });
-    under("straightInto", rows)
+    ways.collect()
 }
 
 /// These rows below a caption.
-fn under(caption: &str, rows: impl Iterator<Item = AnyElement>) -> Vec<AnyElement> {
-    let caption = muted(t(caption)).px_3().py_1().into_any_element();
+fn under(caption: &str, rows: impl Iterator<Item = Row>) -> Vec<Row> {
+    let caption = Row::still(muted(t(caption)).px_3().py_1());
     [caption].into_iter().chain(rows).collect()
 }
 
@@ -260,9 +313,17 @@ fn start(
 }
 
 /// The programs that can look into the running game of the instance `id`.
-pub fn profilers(menus: &Entity<PrismMenus>, id: &str, cx: &mut App) -> Vec<AnyElement> {
+pub fn profilers(
+    menus: &Entity<PrismMenus>,
+    id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Row> {
     let instances = Instances::global(cx);
     let profilers = instances.read(cx).profilers().to_vec();
+    if profilers.is_empty() {
+        return Vec::new();
+    }
     let row = |profiler: Profiler| {
         let op = instances::Op::Profile {
             id: id.to_string(),
@@ -270,18 +331,16 @@ pub fn profilers(menus: &Entity<PrismMenus>, id: &str, cx: &mut App) -> Vec<AnyE
         };
         let name = t_with("openProfiler", &[("name", profiler.name())]);
         let mark = Mark::Icon(MdIcon::Speed);
-        Item::new(format!("open-{}", profiler.name()), mark, name)
-            .off(InFlight::<instances::Op>::is_any(cx, |running| {
-                matches!(running, instances::Op::Profile { .. })
-            }))
-            .draw(menus, move |_, cx| {
-                let text = t_with("openingProfiler", &[("name", profiler.name())]);
-                snackbar::show(cx, SnackbarKind::Neutral, text);
-                InFlight::start(op.clone(), cx);
-            })
+        let off = InFlight::<instances::Op>::is_any(cx, |running| {
+            matches!(running, instances::Op::Profile { .. })
+        });
+        let press = move |_: &mut Window, cx: &mut App| {
+            let text = t_with("openingProfiler", &[("name", profiler.name())]);
+            snackbar::show(cx, SnackbarKind::Neutral, text);
+            InFlight::start(op.clone(), cx);
+        };
+        let item = Item::new(format!("open-{}", profiler.name()), mark, name);
+        item.off(off).draw(menus, press, window, cx)
     };
-    if profilers.is_empty() {
-        return Vec::new();
-    }
     under("whatTheGameDoes", profilers.into_iter().map(row))
 }

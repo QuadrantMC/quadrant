@@ -58,6 +58,10 @@ pub struct UsedPlace {
     /// When the modpack was last applied or played there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<DateTime<Utc>>,
+    /// When its game last started in Quadrant. Modpacks can share an instance,
+    /// which doesn't know which of them was played then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played: Option<DateTime<Utc>>,
 }
 
 /// By the names of the modpacks.
@@ -82,6 +86,11 @@ pub fn choose(values: &mut Values, pack: &str, place: &Place) {
 /// Remembers when the modpack was last used.
 pub fn used(values: &mut Values, pack: &str, at: DateTime<Utc>) {
     change(values, pack, |used| used.at = Some(at));
+}
+
+/// Remembers when the modpack's game last started in Quadrant.
+pub fn played(values: &mut Values, pack: &str, at: DateTime<Utc>) {
+    change(values, pack, |used| used.played = Some(at));
 }
 
 fn change(values: &mut Values, pack: &str, change: impl FnOnce(&mut UsedPlace)) {
@@ -168,10 +177,13 @@ mod tests {
         let mut values = Values::new();
         choose(&mut values, "A", &Place::Minecraft);
         used(&mut values, "A", at);
+        let started = "2026-12-30T11:00:00.123456789Z".parse().unwrap();
+        played(&mut values, "A", started);
         let now = |values: &Values| read(values)["A"].clone();
         let expected = |place| UsedPlace {
             place,
             at: Some(at),
+            played: Some(started),
         };
         assert_eq!(now(&values), expected(Place::Minecraft));
         choose(&mut values, "A", &Place::Quadrant);
