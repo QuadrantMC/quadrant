@@ -6,7 +6,7 @@ use quadrant_core::models::JavaChoice;
 use quadrant_host::launcher::GiveUp;
 
 use super::*;
-use crate::ops::InFlight;
+use crate::{ops::InFlight, snackbar::Message};
 
 /// The list with an instance that has a world, a mod and a screenshot.
 fn open(options: InstanceOptions, cx: &mut TestAppContext) -> App {
@@ -166,6 +166,14 @@ fn a_cancelled_export_says_so_and_leaves_nothing(cx: &mut TestAppContext) {
         give_up,
     };
     app.cx.update(|_, cx| InFlight::start(export, cx));
-    app.wait("the end", |app| app.told() == Some(t("exportCancelled")));
+    // Here, unlike in the app, how far it was can be told after the end.
+    let cancelled = Message::Text(t("exportCancelled"));
+    app.wait("the end", |app| {
+        let snackbar = app.cx.update(|_, cx| snackbar::view(cx));
+        snackbar.read_with(&app.cx, |snackbar, _| {
+            let mut told = snackbar.history().iter();
+            told.any(|entry| entry.message == cancelled)
+        })
+    });
     assert!(!to.exists());
 }
