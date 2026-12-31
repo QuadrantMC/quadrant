@@ -28,6 +28,7 @@
 //!
 //! What is on disk, and what is on the web:
 //!
+//! - [`on_off`]: files that are turned off by their name, and where a file is now
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
@@ -130,6 +131,7 @@ pub mod launcher;
 pub mod links;
 pub mod models;
 pub mod modpacks;
+pub mod on_off;
 pub mod pack_dir;
 pub mod ports;
 pub mod prism;

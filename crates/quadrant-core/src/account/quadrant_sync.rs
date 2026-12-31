@@ -327,6 +327,7 @@ mod tests {
             last_synced: 0,
             modpack_id: Some("modpack-1".to_string()),
             manifest_error: None,
+            mod_states: Vec::new(),
         }
     }
 

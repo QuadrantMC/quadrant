@@ -3,21 +3,27 @@
 use crate::{
     Result,
     events::{HostEvent, Progress},
-    models::modpack_path,
-    pack_dir::{SYNC_INFO, validate_modpack_name},
+    on_off::{entry_file, read_name},
+    pack_dir::{LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_modpack_name},
     ports::EventSink,
 };
 use anyhow::anyhow;
-use std::path::Path;
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 use zip::write::{ExtendedFileOptions, FileOptions};
 
 /// Exports a modpack folder as a Quadrant zip archive at the provided path.
+/// `with_off` keeps the files that are turned off, still off. Without it the
+/// archive doesn't have them, and its manifest doesn't list them.
 ///
 /// Progress is emitted through [`HostEvent::ExportProgress`].
 pub fn export_modpack_to(
     mc_folder: &Path,
     modpack: &str,
     destination: &Path,
+    with_off: bool,
     event_sink: &impl EventSink,
 ) -> Result<()> {
     validate_modpack_name(modpack)?;
@@ -25,16 +31,30 @@ pub fn export_modpack_to(
         "Exporting modpack \"{modpack}\" to {}",
         destination.display()
     );
-    let modpack_folder = modpack_path(mc_folder, modpack);
+    let pack = PackDir::at(mc_folder, modpack);
+    let modpack_folder = pack.path();
+    let manifest = if with_off {
+        None
+    } else {
+        manifest_of_what_is_on(&pack)?
+    };
     // Only regular files belong in the archive. Subdirectories (for example a
     // staging folder left by an interrupted install) must not abort the export.
-    let mut entries = std::fs::read_dir(&modpack_folder)?
+    let mut files = std::fs::read_dir(&modpack_folder)?
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter(|entry| is_exported_file(&entry.file_name().to_string_lossy()))
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            (name, Contents::File(entry.path()))
+        })
+        .filter(|(name, _)| is_exported_file(name) && (with_off || read_name(name).1))
         .collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.file_name());
+    if let Some(manifest) = manifest {
+        files.retain(|(name, _)| name != MANIFEST && name != LEGACY_MANIFEST);
+        files.push((MANIFEST.to_string(), Contents::Text(manifest)));
+    }
+    files.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     // Build the archive beside the destination and rename it into place, so a
     // failed export never leaves a truncated zip where the user asked for one.
@@ -44,7 +64,7 @@ pub fn export_modpack_to(
         .to_string_lossy()
         .to_string();
     let partial_destination = destination.with_file_name(format!("{file_name}.part"));
-    let result = write_export_archive(&entries, &partial_destination, event_sink).and_then(|()| {
+    let result = write_export_archive(&files, &partial_destination, event_sink).and_then(|()| {
         std::fs::rename(&partial_destination, destination).map_err(anyhow::Error::from)
     });
     if result.is_err() {
@@ -64,8 +84,28 @@ fn is_exported_file(name: &str) -> bool {
     name != SYNC_INFO && !name.starts_with('.')
 }
 
+/// The pack's manifest without the mods that are off, if it lists any. One
+/// that can't be read goes into the archive as it is.
+fn manifest_of_what_is_on(pack: &PackDir) -> Result<Option<String>> {
+    let Ok(Some(mut manifest)) = pack.manifest() else {
+        return Ok(None);
+    };
+    let (folder, listed) = (pack.path(), manifest.mods.len());
+    manifest
+        .mods
+        .retain(|entry| entry_file(&folder, entry).is_none_or(|file| file.is_on));
+    (manifest.mods.len() < listed)
+        .then(|| pack.manifest_text(manifest))
+        .transpose()
+}
+
+enum Contents {
+    File(PathBuf),
+    Text(String),
+}
+
 fn write_export_archive(
-    entries: &[std::fs::DirEntry],
+    files: &[(String, Contents)],
     archive_path: &Path,
     event_sink: &impl EventSink,
 ) -> Result<()> {
@@ -81,18 +121,22 @@ fn write_export_archive(
         .clone()
         .compression_method(zip::CompressionMethod::Stored)
         .compression_level(None);
-    let total_files = entries.len();
+    let total_files = files.len();
 
-    for (index, file) in entries.iter().enumerate() {
-        let file_name = file.file_name().to_string_lossy().to_string();
-        let lowercase = file_name.to_ascii_lowercase();
+    for (index, (name, contents)) in files.iter().enumerate() {
+        let lowercase = read_name(name).0.to_ascii_lowercase();
         let options = if lowercase.ends_with(".jar") || lowercase.ends_with(".zip") {
             stored.clone()
         } else {
             compressed.clone()
         };
-        zip.start_file(file_name, options)?;
-        std::io::copy(&mut std::fs::File::open(file.path())?, &mut zip)?;
+        zip.start_file(name.as_str(), options)?;
+        match contents {
+            Contents::File(path) => {
+                std::io::copy(&mut std::fs::File::open(path)?, &mut zip)?;
+            }
+            Contents::Text(text) => zip.write_all(text.as_bytes())?,
+        }
         // 1.0 is sent once, after the archive is finished and in place.
         event_sink.publish(HostEvent::ExportProgress(Progress::of(
             index as u64 + 1,
@@ -108,9 +152,9 @@ fn write_export_archive(
 mod tests {
     use super::*;
     use crate::{
-        models::ModLoader,
+        models::{InstalledModpack, ModLoader, modpack_path},
         modpacks::edit::create_modpack,
-        test_support::{CollectingEvents, setup_mc_folder},
+        test_support::{CollectingEvents, online_mod, seed_pack, setup_mc_folder},
     };
     use std::io::Read as _;
 
@@ -127,7 +171,7 @@ mod tests {
 
         let destination = mc_folder.join("alpha.quadrantExport.zip");
         let events = CollectingEvents::default();
-        export_modpack_to(&mc_folder, "alpha", &destination, &events).unwrap();
+        export_modpack_to(&mc_folder, "alpha", &destination, false, &events).unwrap();
 
         let file = std::fs::File::open(destination).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -169,6 +213,7 @@ mod tests {
             &mc_folder,
             "alpha",
             &destination,
+            true,
             &CollectingEvents::default(),
         )
         .unwrap();
@@ -193,11 +238,54 @@ mod tests {
                 &mc_folder,
                 "alpha",
                 &missing_parent,
+                false,
                 &CollectingEvents::default(),
             )
             .is_err()
         );
         assert!(!missing_parent.exists());
         assert!(!mc_folder.join("missing").exists());
+    }
+
+    #[test]
+    fn what_is_off_is_left_out_unless_it_is_wanted() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let entry = |id: &str| online_mod(id, format!("https://example.invalid/{id}.jar"));
+        seed_pack(
+            &mc_folder,
+            vec![entry("on"), entry("off")],
+            &[
+                ("on.jar", "on"),
+                ("off.jar.disabled", "off"),
+                ("mine.jar.disabled", "mine"),
+            ],
+        );
+        let destination = mc_folder.join("alpha.zip");
+        let exported = |with_off| {
+            let events = CollectingEvents::default();
+            export_modpack_to(&mc_folder, "alpha", &destination, with_off, &events).unwrap();
+            let mut archive =
+                zip::ZipArchive::new(std::fs::File::open(&destination).unwrap()).unwrap();
+            let names: Vec<_> = (0..archive.len())
+                .map(|index| {
+                    let file = archive.by_index(index).unwrap();
+                    file.name().unwrap().into_owned()
+                })
+                .collect();
+            let manifest: InstalledModpack =
+                serde_json::from_reader(archive.by_name(MANIFEST).unwrap()).unwrap();
+            let listed: Vec<_> = manifest.mods.into_iter().map(|entry| entry.id).collect();
+            (names, listed)
+        };
+
+        let (names, listed) = exported(false);
+        assert_eq!(names, [MANIFEST, "on.jar"]);
+        assert_eq!(listed, ["on"]);
+        let (names, listed) = exported(true);
+        assert_eq!(
+            names,
+            ["mine.jar.disabled", MANIFEST, "off.jar.disabled", "on.jar"].map(String::from)
+        );
+        assert_eq!(listed, ["on", "off"]);
     }
 }

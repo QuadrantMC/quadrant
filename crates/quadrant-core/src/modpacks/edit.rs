@@ -2,12 +2,16 @@
 
 use crate::{
     Result,
-    download::{download_file_name, safe_download_file_name},
+    download::download_file_name,
     error::ErrorCode,
     fs::hash_file,
     game_dir::GameDir,
     models::{InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, SyncInfo},
-    modpacks::enrich::enrich_installed_mod,
+    modpacks::{
+        enrich::enrich_installed_mod,
+        items::{PackItem, delete_mods},
+    },
+    on_off::entry_file,
     pack_dir::{PackDir, lock_packs, validate_modpack_name, validate_new_modpack_name},
     prism,
 };
@@ -150,9 +154,8 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
     // The file already in the pack is what this entry installs. A hash sent
     // along (from identifying a renamed file) only stands in when it is absent.
     let file_name = download_file_name(&mod_.download_url);
-    let installed_file = file_name
-        .as_ref()
-        .map(|file_name| pack.path().join(file_name))
+    let installed_file = entry_file(&pack.path(), &mod_)
+        .map(|file| file.path)
         .filter(|path| path.is_file());
     let mut installed_sha512 = None;
     if let Some(path) = installed_file {
@@ -190,36 +193,16 @@ pub async fn register_mod(mc_folder: &Path, modpack: &str, mut mod_: InstalledMo
     })
 }
 
-/// Removes a mod entry and its downloaded file from a modpack.
+/// Removes the entries with this id and their files from a modpack.
 pub fn delete_mod(mc_folder: &Path, modpack: &str, mod_id: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, modpack)?;
-    log::info!("Deleting mod {mod_id} from modpack \"{modpack}\"");
-    pack.edit(|manifest| {
-        let (deleted, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.mods)
-            .into_iter()
-            .partition(|mod_| mod_.id == mod_id);
-        if deleted.is_empty() {
-            return Err(ErrorCode::ModMissing.into());
-        }
-        for mod_ in deleted {
-            // Entries whose download URL fails the current policy (legacy
-            // manifests, manually edited packs) must still be removable from
-            // the manifest; only their on-disk file is left alone.
-            match safe_download_file_name(&mod_.download_url, &mod_.source) {
-                Ok(name) => {
-                    let file = pack.path().join(name);
-                    if file.exists() {
-                        std::fs::remove_file(file)?;
-                    }
-                }
-                Err(error) => log::warn!(
-                    "Removing mod {mod_id} from \"{modpack}\" without deleting its file: {error}"
-                ),
-            }
-        }
-        manifest.mods = kept;
-        Ok(())
-    })
+    let mods = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?.mods;
+    let named = mods.iter().filter(|entry| entry.id == mod_id);
+    let items: Vec<_> = named.map(PackItem::of).collect();
+    if items.is_empty() {
+        return Err(ErrorCode::ModMissing.into());
+    }
+    delete_mods(&pack, &items)
 }
 
 /// Records a `sha512` for every entry whose file is in its pack folder but
@@ -254,8 +237,8 @@ fn backfill_pack_hashes(pack: &PackDir) -> Result<usize> {
         .into_iter()
         .filter(|mod_| mod_.sha512.is_none())
         .filter_map(|mod_| {
-            let path = folder.join(download_file_name(&mod_.download_url)?);
-            let hash = hash_file(&path).ok()?.sha512;
+            let file = entry_file(&folder, &mod_)?;
+            let hash = hash_file(&file.path).ok()?.sha512;
             Some((mod_.download_url, hash))
         })
         .collect();
@@ -685,14 +668,19 @@ mod tests {
         let (_dir, mc_folder) = setup_mc_folder();
         let present = online_mod("present", "https://example.invalid/present.jar".to_string());
         let missing = online_mod("missing", "https://example.invalid/missing.jar".to_string());
+        let off = online_mod("off", "https://example.invalid/off.jar".to_string());
         let known = InstalledMod {
             sha512: Some("already recorded".to_string()),
             ..online_mod("known", "https://example.invalid/known.jar".to_string())
         };
         seed_pack(
             &mc_folder,
-            vec![present, missing, known],
-            &[("present.jar", "present"), ("known.jar", "known")],
+            vec![present, missing, known, off],
+            &[
+                ("present.jar", "present"),
+                ("known.jar", "known"),
+                ("off.jar.disabled", "off"),
+            ],
         );
         let broken = modpack_path(&mc_folder, "broken");
         std::fs::create_dir_all(&broken).unwrap();
@@ -700,12 +688,13 @@ mod tests {
         std::fs::write(broken.join("mod.jar"), "jar").unwrap();
         std::fs::write(mc_folder.join("modpacks").join(".DS_Store"), "").unwrap();
 
-        assert_eq!(backfill_mod_hashes(&mc_folder).await.unwrap(), 1);
+        assert_eq!(backfill_mod_hashes(&mc_folder).await.unwrap(), 2);
 
         let mods = read_manifest(&mc_folder, "alpha").mods;
         assert_eq!(mods[0].sha512, Some(sha512_hex(b"present")));
         assert_eq!(mods[1].sha512, None);
         assert_eq!(mods[2].sha512.as_deref(), Some("already recorded"));
+        assert_eq!(mods[3].sha512, Some(sha512_hex(b"off")));
         assert_eq!(
             std::fs::read_to_string(broken.join("modConfigV2.json")).unwrap(),
             "{not json"

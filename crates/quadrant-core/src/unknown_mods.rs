@@ -8,7 +8,10 @@ use crate::{
     fs::{Hashes, is_portable_file_name},
     jar::{has_jar_extension, is_jar},
     models::{InstalledMod, ModSource, modpack_path},
-    modpacks::{get_modpack, jar_names, unlisted},
+    modpacks::{
+        get_modpack,
+        jars::{PackJar, pack_jars, unlisted},
+    },
     providers::{IdentifiedMod, UnknownJar, curseforge_fingerprint::compute_hash, identify_jars},
 };
 use serde::{Deserialize, Serialize};
@@ -23,22 +26,23 @@ pub(crate) async fn unknown_jars(mc_folder: &Path, modpack: &str) -> Result<Vec<
     let modpack_folder = modpack_path(mc_folder, modpack);
     tokio::task::spawn_blocking(move || {
         let mut jars = Vec::new();
-        for file_name in unlisted(&modpack_folder, jar_names(&modpack_folder)?, &listed.mods) {
-            let contents = match std::fs::read(modpack_folder.join(&file_name)) {
+        for PackJar { name, path, is_on } in unlisted(pack_jars(&modpack_folder)?, &listed.mods) {
+            let contents = match std::fs::read(&path) {
                 Ok(contents) => contents,
                 Err(error) => {
-                    log::warn!("Skipping unreadable file {file_name}: {error}");
+                    log::warn!("Skipping unreadable file {name}: {error}");
                     continue;
                 }
             };
             let Hashes { sha1, sha512 } = Hashes::of(&contents);
             jars.push(UnknownJar {
                 size: contents.len() as u64,
-                is_jar: is_jar(&modpack_folder.join(&file_name)),
+                is_jar: is_jar(&path),
                 sha1,
                 sha512,
                 fingerprint: compute_hash(&contents),
-                file_name,
+                file_name: name,
+                is_on,
             });
         }
         Ok(jars)
@@ -78,7 +82,11 @@ pub struct UnknownModFiles {
 /// build saved over an uploaded file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnknownModFile {
+    /// What it is called while it is on.
     pub file_name: String,
+    /// Whether it is turned off, so that the game doesn't load it.
+    #[serde(default)]
+    pub is_off: bool,
     pub size: u64,
     pub sha512: String,
     pub blocker: Option<UploadBlocker>,
@@ -141,6 +149,7 @@ pub async fn list_unknown_mods(
                     .or_else(|| upload_blocker(&jar.file_name, jar.is_jar)),
                 matches,
                 barred_on,
+                is_off: !jar.is_on,
                 file_name: jar.file_name,
                 size: jar.size,
                 sha512: jar.sha512,
