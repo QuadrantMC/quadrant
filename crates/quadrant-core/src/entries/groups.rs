@@ -145,6 +145,25 @@ impl Groups {
         self.tidy();
     }
 
+    /// Undoes [`Self::remove`] with the groups from before it. What was put in
+    /// another group since stays there.
+    pub fn bring_back(&mut self, name: &str, before: &Self) {
+        let Some(place) = before.list.iter().position(|group| group.name == name) else {
+            return;
+        };
+        if !self.names().any(|known| known == name) {
+            let group = before.list[place].clone();
+            self.list.insert(place.min(self.list.len()), group);
+        }
+        let theirs = before.members.iter().filter(|(_, group)| *group == name);
+        for (key, group) in theirs {
+            self.members
+                .entry(key.clone())
+                .or_insert_with(|| group.clone());
+        }
+        self.tidy();
+    }
+
     /// Whether what is in the group is hidden, or what is in none.
     pub fn is_folded(&self, group: Option<&str>) -> bool {
         match group {
@@ -201,6 +220,24 @@ mod tests {
         groups.remove("Testing");
         assert_eq!(groups, Groups::default());
         assert!(groups.is_empty());
+    }
+
+    #[test]
+    fn a_removed_group_comes_back_as_it_was() {
+        let mut groups = groups(&[("A", "One"), ("B", "Two"), ("C", "Two"), ("D", "Three")]);
+        groups.fold(Some("Two"), true);
+        let before = groups.clone();
+        groups.remove("Two");
+        assert_eq!(names(&groups), ["One", "Three"]);
+        groups.bring_back("Two", &before);
+        assert_eq!(groups, before);
+
+        groups.remove("Two");
+        groups.put(&key("C"), Some("Three"));
+        groups.bring_back("Two", &before);
+        assert_eq!(names(&groups), ["One", "Two", "Three"]);
+        assert_eq!(groups.of(&key("B")), Some("Two"));
+        assert_eq!(groups.of(&key("C")), Some("Three"), "it was moved since");
     }
 
     #[test]

@@ -66,6 +66,8 @@ impl QuadrantHost {
         let plays = copy.plays.clone().filter(|_| self.shows_launcher());
         let (from, name) = (of.to_string(), copy.name.clone());
         tokio::task::spawn_blocking(move || duplicate_modpack(&mc_folder, &from, &name)).await??;
+        let (from, to) = (EntryKey::pack(of), EntryKey::pack(&copy.name));
+        copy_entry(&self.inner.config_store, &from, &to);
         #[cfg(feature = "launcher")]
         if let Some(id) = plays {
             let copied = self.launcher().copy_for(&id, &copy.name, copy.with_worlds);
@@ -75,11 +77,10 @@ impl QuadrantHost {
                     None,
                     &copy.name,
                 )?;
+                follow(&self.inner.config_store, &to, None);
                 return Err(error);
             }
         }
-        let (from, to) = (EntryKey::pack(of), EntryKey::pack(copy.name));
-        copy_entry(&self.inner.config_store, &from, &to);
         Ok(())
     }
 }
