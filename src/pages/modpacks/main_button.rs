@@ -209,7 +209,8 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         _ => None,
     };
     // An open menu stays, since it would come back by itself with its arrow.
-    let has_menu = prism.read(cx).is_open(&subject.shown()) || places::has_menu(subject, &main, cx);
+    let has_menu =
+        prism.read(cx).is_open(&subject.shown()) || places::has_menu(subject, &main, off, cx);
     let button: Button = button
         .when(has_menu, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))

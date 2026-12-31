@@ -119,3 +119,25 @@ fn a_modpack_that_went_elsewhere_is_played(cx: &mut TestAppContext) {
     let kept = places::read(&app.host().config_values().unwrap());
     assert_eq!(kept["Pack"].place, Place::Minecraft, "for when it is off");
 }
+
+/// There is nothing in the menu for one that Quadrant can't play.
+#[gpui::test]
+fn a_modpack_that_cant_be_read_has_no_other_way_to_play(cx: &mut TestAppContext) {
+    let mut app = release(cx);
+    let manifest = app.dir.path().join("mc/modpacks/Pack/modConfigV2.json");
+    std::fs::write(manifest, "{").unwrap();
+    sign_in(&mut app, "only-broken", &["launcher"]);
+    wait_until(true, &mut app);
+    go(&mut app, Route::Modpacks);
+    app.cx.update(|_, cx| LocalPacks::changed(cx));
+    app.wait_shown("play-pack-0");
+    app.click("where-0");
+    app.wait_shown("place-minecraft");
+    app.press("escape");
+
+    let only = LAUNCHER_ONLY.key;
+    app.host().set_config_value(only, true.into()).unwrap();
+    wait_only(true, &mut app);
+    app.wait_shown("play-pack-0");
+    assert!(!app.shows("where-0"));
+}

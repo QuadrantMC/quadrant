@@ -275,11 +275,11 @@ impl Item {
 }
 
 /// Whether there is anything in the menu of `subject`, whose main button does
-/// `main`.
-pub fn has_menu(subject: &Subject, main: &Main, cx: &mut App) -> bool {
+/// `main` unless it is `off`.
+pub fn has_menu(subject: &Subject, main: &Main, off: Option<Off>, cx: &mut App) -> bool {
     match (subject, main) {
-        (_, Main::Play { .. }) => true,
         (Subject::Pack(_), _) if !launcher::is_only(cx) => true,
+        (_, Main::Play { .. }) => off != Some(Off::Unable),
         (_, Main::Stop(_)) => {
             let instances = Instances::global(cx);
             !instances.read(cx).profilers().is_empty()
