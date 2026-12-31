@@ -5,9 +5,10 @@
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Task, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    prelude::FluentBuilder as _,
 };
-use gpui_component::h_flex;
+use gpui_component::{Icon, h_flex, tooltip::Tooltip};
 use quadrant_core::{launcher::destinations::Destination, models::QuickPlay};
 use quadrant_host::{
     launcher::{PlayOptions, Profiler},
@@ -19,7 +20,7 @@ use super::{
     list::Shown,
     main_button::Subject,
     places::{Item, Mark},
-    prism::PrismMenus,
+    prism::{PrismMenus, menu_item},
 };
 use crate::{
     assets::MdIcon,
@@ -27,11 +28,10 @@ use crate::{
     i18n::{t, t_with},
     instances::{self, Change, Instances, Players, play},
     launcher,
-    ops::InFlight,
+    ops::{InFlight, Op as _},
     pages::pack_ui::muted,
     snackbar::{self, SnackbarKind},
-    theme::Tone,
-    widgets::{self, Round},
+    theme,
 };
 
 /// How many worlds, and how many servers, there are at most. The page of the
@@ -110,8 +110,13 @@ pub fn groups(
         record: true,
         ..PlayOptions::default()
     };
-    ways.push(row(record, how));
-    vec![ways, straight_into(menus, &row, cx)]
+    let record = row(record, how);
+    let places = straight_into(menus, &row, cx);
+    if places.is_empty() {
+        ways.push(record);
+        return vec![ways];
+    }
+    vec![ways, places, vec![record]]
 }
 
 /// Whom it can be played with, if that is a choice.
@@ -168,34 +173,42 @@ fn pin(
     name: SharedString,
     cx: &App,
 ) -> AnyElement {
-    let (tone, label) = match account {
-        Some(_) => (Tone::Neutral, "alwaysThisAccount"),
-        None => (Tone::Control, "notAlwaysThisAccount"),
+    let p = theme::palette();
+    let (icon, color, label) = match account {
+        Some(_) => (MdIcon::OutlinePushPin, p.text_muted, "alwaysThisAccount"),
+        None => (MdIcon::PushPin, p.text, "notAlwaysThisAccount"),
     };
     let selector = SharedString::from(format!("always-{at}"));
-    let (menus, id) = (menus.clone(), id.to_string());
+    let change = instances::Op::Edit {
+        id: id.to_string(),
+        change: Change::Account(account),
+    };
+    let off = InFlight::<instances::Op>::is_any(cx, |running| change.waits_for(running));
+    let menus = menus.clone();
     let label = t(label);
-    widgets::round_button(selector.clone(), tone, MdIcon::PushPin, Round::Step, cx)
+    menu_item(selector.clone(), off)
+        .w_auto()
+        .flex_none()
+        .p_2()
         .debug_selector(move || selector.to_string())
-        .accessibility_label(format!("{label}: {name}"))
-        .tooltip(label)
-        .on_click(move |_, _, cx| {
-            menus.update(cx, |menus, cx| menus.set_open(None, cx));
-            let change = instances::Op::Edit {
-                id: id.clone(),
-                change: Change::Account(account),
-            };
-            let name = name.clone();
-            let then = move |result: &Result<_, _>, cx: &mut App| {
-                if result.is_ok() {
-                    let text = match account {
-                        Some(_) => t_with("playsAlwaysAs", &[("name", &name)]),
-                        None => t("playsAsDefault"),
-                    };
-                    snackbar::show(cx, SnackbarKind::Saved, text);
-                }
-            };
-            InFlight::start_then(change, then, cx);
+        .aria_label(format!("{label}: {name}"))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .child(Icon::new(icon).size_5().text_color(color))
+        .when(!off, |pin| {
+            pin.on_click(move |_, _, cx| {
+                menus.update(cx, |menus, cx| menus.set_open(None, cx));
+                let name = name.clone();
+                let then = move |result: &Result<_, _>, cx: &mut App| {
+                    if result.is_ok() {
+                        let text = match account {
+                            Some(_) => t_with("playsAlwaysAs", &[("name", &name)]),
+                            None => t("playsAsDefault"),
+                        };
+                        snackbar::show(cx, SnackbarKind::Saved, text);
+                    }
+                };
+                InFlight::start_then(change.clone(), then, cx);
+            })
         })
         .into_any_element()
 }
@@ -209,7 +222,6 @@ fn straight_into(
     if destinations.is_empty() {
         return Vec::new();
     }
-    let title = muted(t("straightInto")).px_3().pb_1().into_any_element();
     let rows = destinations.iter().enumerate().map(|(at, destination)| {
         let icon = match destination.to {
             QuickPlay::World { .. } => MdIcon::Public,
@@ -225,7 +237,13 @@ fn straight_into(
             how,
         )
     });
-    [title].into_iter().chain(rows).collect()
+    under("straightInto", rows)
+}
+
+/// These rows below a caption.
+fn under(caption: &str, rows: impl Iterator<Item = AnyElement>) -> Vec<AnyElement> {
+    let caption = muted(t(caption)).px_3().py_1().into_any_element();
+    [caption].into_iter().chain(rows).collect()
 }
 
 fn start(
@@ -254,7 +272,6 @@ pub fn profilers(menus: &Entity<PrismMenus>, id: &str, cx: &mut App) -> Vec<AnyE
         let name = t_with("openProfiler", &[("name", profiler.name())]);
         let mark = Mark::Icon(MdIcon::Speed);
         Item::new(format!("open-{}", profiler.name()), mark, name)
-            .line(t("openProfilerHint"))
             .off(InFlight::<instances::Op>::is_any(cx, |running| {
                 matches!(running, instances::Op::Profile { .. })
             }))
@@ -264,5 +281,8 @@ pub fn profilers(menus: &Entity<PrismMenus>, id: &str, cx: &mut App) -> Vec<AnyE
                 InFlight::start(op.clone(), cx);
             })
     };
-    profilers.into_iter().map(row).collect()
+    if profilers.is_empty() {
+        return Vec::new();
+    }
+    under("whatTheGameDoes", profilers.into_iter().map(row))
 }
