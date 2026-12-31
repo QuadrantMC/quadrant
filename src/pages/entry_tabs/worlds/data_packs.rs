@@ -82,6 +82,8 @@ pub struct DataPacks {
     /// Whether a provider that was asked didn't answer.
     is_unsure: bool,
     was_checked: bool,
+    /// Whether they are asked once the packs are read.
+    wants_check: bool,
     pictures: Entity<LocalImages>,
     list: HintedList,
     rows: Vec<Row>,
@@ -97,8 +99,14 @@ impl DataPacks {
         InFlight::<instances::Op>::follow(cx);
         InFlight::<super::Op>::follow(cx);
         let ops = InFlight::<Op>::follow(cx);
-        cx.subscribe(&ops, |this, _, _: &Ended<Op>, cx| this.revalidate(cx))
-            .detach();
+        cx.subscribe(&ops, |this, _, ended: &Ended<Op>, cx| {
+            // A switch says nothing new about the files.
+            match ended.op.act {
+                Act::Switch { .. } => this.read_again(cx),
+                _ => this.revalidate(cx),
+            }
+        })
+        .detach();
         let undone = InFlight::<PutBack>::global(cx);
         cx.subscribe(&undone, |this, _, _: &Ended<PutBack>, cx| {
             this.revalidate(cx)
@@ -126,6 +134,7 @@ impl DataPacks {
             checking: Reload::default(),
             is_unsure: false,
             was_checked: false,
+            wants_check: true,
             pictures,
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
@@ -137,6 +146,11 @@ impl DataPacks {
     }
 
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        self.wants_check = true;
+        self.read_again(cx);
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
         if self.reading.ask() {
             self.read(cx);
         }
@@ -154,7 +168,7 @@ impl DataPacks {
                 this.packs = Loadable::from_result(packs);
                 if this.reading.landed() {
                     this.read(cx);
-                } else if this.checking.ask() {
+                } else if std::mem::take(&mut this.wants_check) && this.checking.ask() {
                     this.check(cx);
                 }
                 cx.notify();
