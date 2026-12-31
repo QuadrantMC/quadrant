@@ -86,6 +86,7 @@ error_codes! {
     UploadNotChecked => "errorUploadNotChecked",
     InstanceMissing => "errorInstanceMissing",
     InstanceUnreadable => "errorInstanceUnreadable",
+    ModpackWorldsUnknown => "errorModpackWorldsUnknown",
     InvalidInstanceName => "errorInvalidInstanceName",
     GameVersionMissing => "errorGameVersionMissing",
     GameVersionUnsupported => "errorGameVersionUnsupported",

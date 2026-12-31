@@ -445,6 +445,7 @@
   "errorScreenshotUnreadable": "Не вдається прочитати це зображення.",
   "errorNotSwitchable": "Цей набір не можна ввімкнути чи вимкнути тут.",
   "errorInstanceUnreadable": "Не вдалося прочитати налаштування цієї гри. Можливо, вони пошкоджені або створені новішою версією Quadrant.",
+  "errorModpackWorldsUnknown": "Quadrant не може прочитати налаштування деяких ваших ігор, а в одній із них можуть бути світи цього модпаку. Тому нових не створено.",
   "errorInvalidInstanceName": "Назва має бути завдовжки до 100 символів.",
   "errorGameVersionMissing": "У Minecraft немає версії з такою назвою.",
   "errorGameVersionUnsupported": "Ця версія Minecraft не працює на системі або процесорі цього комп'ютера.",

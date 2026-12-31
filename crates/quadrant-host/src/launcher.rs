@@ -64,7 +64,7 @@ use quadrant_core::{
         options::InstanceOptions,
         shared::Shared,
     },
-    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, stated_version},
+    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, modpack_path, stated_version},
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
     recently_deleted::{DeletedItem, ModpackPlaces},
@@ -383,19 +383,25 @@ impl Launcher {
 
     /// The instance to play a modpack with: the one it is bound to, or the one
     /// that runs it and was played last, those with the game it is made for
-    /// first, or a new one. A bound one may have another modpack until
-    /// [`Self::place_modpack`].
+    /// first and none that another modpack is bound to, or a new one, unless what can't be read may be bound to it. A
+    /// bound one may have another modpack until [`Self::place_modpack`].
     pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
         let Inner { instances, .. } = &*self.inner;
-        let mut bound = instances.list()?.instances.into_iter();
+        let list = instances.list()?;
+        let mut bound = list.instances.into_iter();
         if let Some(bound) = bound.find(|instance| instance.is_bound_to(modpack)) {
             return Ok(bound);
         }
         let mc_folder = self.inner.config.minecraft_folder()?;
         let running = instances.running_pack(&mc_folder, modpack)?;
+        let is_there = |name: &String| modpack_path(&mc_folder, name).is_dir();
         let running = running.iter().filter_map(|id| self.get(id).ok());
+        let running = running.filter(|info| !info.instance.bound_modpacks().iter().any(is_there));
         if let Some(info) = running.max_by_key(InstanceInfo::suits_its_modpack) {
             return Ok(info.instance);
+        }
+        if !list.unreadable.is_empty() {
+            return Err(ErrorCode::ModpackWorldsUnknown.into());
         }
         self.new_for_modpack(modpack)
     }

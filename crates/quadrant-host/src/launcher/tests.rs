@@ -733,6 +733,40 @@ async fn a_bound_modpack_is_played_with_its_instance() {
 }
 
 #[tokio::test]
+async fn a_modpack_doesnt_take_the_worlds_of_another() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let other = quadrant_core::models::modpack_path(&folders.mc_folder, "Other");
+    fs::create_dir_all(&other).unwrap();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack("Other", Some(&id)).unwrap();
+    assert_ne!(launcher.for_modpack(PACK).unwrap().id(), id);
+}
+
+#[tokio::test]
+async fn a_modpack_gets_no_second_worlds_while_its_own_cant_be_read() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack(PACK, Some(&id)).unwrap();
+    launcher.detach_modpack(&id).await.unwrap();
+    let file = launcher.game_folder(&id).unwrap();
+    let file = file.parent().unwrap().join("instance.json");
+    let kept = fs::read(&file).unwrap();
+    fs::write(&file, "{").unwrap();
+    let played = launcher.for_modpack(PACK);
+    assert_eq!(code(played), "errorModpackWorldsUnknown");
+    assert!(launcher.list().unwrap().instances.is_empty());
+
+    fs::write(&file, kept).unwrap();
+    assert_eq!(launcher.for_modpack(PACK).unwrap().id(), id);
+}
+
+#[tokio::test]
 async fn a_modpack_gives_its_game_only_when_asked() {
     let folders = Folders::new();
     folders.write_pack(&[] as &[InstalledMod]);
