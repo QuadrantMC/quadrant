@@ -11,8 +11,8 @@ use std::{
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use gpui::{
-    AnyView, AppContext as _, Context, Entity, FontWeight, IntoElement, Keystroke,
-    ParentElement as _, Render, Styled as _, Window, div, px, size,
+    AnyView, AppContext as _, Context, Entity, FontWeight, IntoElement, KeyDownEvent, KeyUpEvent,
+    Keystroke, ParentElement as _, PlatformInput, Render, Styled as _, Window, div, px, size,
 };
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{
@@ -315,8 +315,18 @@ fn emit(stage: &Stage, id: &str, change: InstanceChange) -> Result<()> {
 
 fn press_keys(stage: &Stage, keys: &'static str) -> Result<()> {
     for key in keys.split(' ') {
-        let key = Keystroke::parse(key)?;
-        stage.update(|window, cx| window.dispatch_keystroke(key, cx))?;
+        let keystroke = Keystroke::parse(key)?;
+        let down = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        for event in [
+            PlatformInput::KeyDown(down),
+            PlatformInput::KeyUp(KeyUpEvent { keystroke }),
+        ] {
+            stage.update(|window, cx| window.dispatch_event(event, cx))?;
+        }
         stage.draw()?;
     }
     Ok(())
@@ -396,13 +406,13 @@ async fn states(
 
     // The picker is the first thing on the tab.
     stage.draw()?;
-    press_keys(stage, "tab down")?;
+    press_keys(stage, "tab enter")?;
     camera.take(stage, &picture("runs")).await?;
     press_keys(stage, "escape")?;
 
     on_tab(|tab, window, cx| tab.preview_share(window, cx))?;
     camera.take(stage, &picture("share")).await?;
-    press_keys(stage, "tab tab enter")?;
+    press_keys(stage, "tab enter")?;
     camera.take(stage, &picture("share-text")).await?;
     stage.close_dialogs().await?;
     on_tab(|tab, window, cx| tab.preview_shared(window, cx))?;

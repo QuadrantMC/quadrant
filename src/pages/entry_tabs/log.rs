@@ -18,8 +18,9 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, div, prelude::FluentBuilder as _, rems,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    rems,
 };
 use gpui_component::{
     Icon, h_flex,
@@ -30,7 +31,7 @@ use gpui_component::{
 use quadrant_core::{
     events::{HostEvent, InstanceChange, InstanceEvent},
     launcher::logs::{Run, RunKind},
-    models::LogLine,
+    models::{LogLevel, LogLine},
 };
 use quadrant_host::launcher::{InstanceState, LAST_RUN};
 
@@ -44,10 +45,7 @@ use crate::{
     instances::{self, Instances},
     launcher,
     loadable::{Loadable, Reload},
-    pages::{
-        modpacks::menu::{button as menu_button, entry},
-        search::controls::option_chip,
-    },
+    pages::modpacks::menu::{button as menu_button, entry},
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, LogText, Round},
@@ -75,6 +73,8 @@ pub struct LogTab {
     text: Entity<LogText>,
     search: Entity<InputState>,
     errors_only: bool,
+    /// Of the note and the log, in a window too low for both.
+    scroll: ScrollHandle,
     /// Why the run on show crashed, if it did.
     note: Option<Note>,
 }
@@ -96,14 +96,14 @@ impl LogTab {
         launcher::observe_in(window, cx, |this, _, cx| this.read_runs(cx));
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(t("searchLog"))
+                .placeholder(t("search"))
                 .clean_on_escape()
         });
         cx.subscribe(&search, Self::searched).detach();
         // The placeholder follows a language change.
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
             this.search.update(cx, |search, cx| {
-                search.set_placeholder(t("searchLog"), window, cx);
+                search.set_placeholder(t("search"), window, cx);
             });
         })
         .detach();
@@ -124,6 +124,7 @@ impl LogTab {
             text,
             search,
             errors_only: false,
+            scroll: ScrollHandle::new(),
             note: None,
         };
         this.read_runs(cx);
@@ -293,9 +294,16 @@ impl LogTab {
                 let meanwhile = this.meanwhile.take().unwrap_or_default();
                 this.lines = Loadable::from_result(lines.map(|mut lines| {
                     append(&mut lines, &meanwhile);
+                    if this.shows_report() {
+                        // Lines without a level are drawn as less than others.
+                        for line in &mut lines {
+                            line.level.get_or_insert(LogLevel::Info);
+                        }
+                    }
                     let count = lines.len();
+                    this.narrow(cx);
                     // A report says at its start what happened.
-                    let is_report = this.shown_run().is_some_and(|run| run.is_report());
+                    let is_report = this.shows_report();
                     this.text.update(cx, |text, cx| match is_report {
                         true => text.show_start(lines, cx),
                         false => text.show(lines, cx),
@@ -343,6 +351,9 @@ impl LogTab {
             InputEvent::Change => {
                 let wanted = search.read(cx).value();
                 self.text.update(cx, |text, cx| text.search(&wanted, cx));
+                if !wanted.is_empty() {
+                    self.scroll.scroll_to_bottom();
+                }
                 cx.notify();
             }
             InputEvent::PressEnter { shift, .. } => self.go_to_match(!shift, cx),
@@ -353,14 +364,24 @@ impl LogTab {
     fn go_to_match(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.text
             .update(cx, |text, cx| text.go_to_match(forward, cx));
+        self.scroll.scroll_to_bottom();
         cx.notify();
+    }
+
+    fn shows_report(&self) -> bool {
+        self.shown_run().is_some_and(|run| run.is_report())
+    }
+
+    /// A report has no lines that are errors and others that aren't.
+    fn narrow(&mut self, cx: &mut Context<Self>) {
+        let errors_only = self.errors_only && !self.shows_report();
+        self.text
+            .update(cx, |text, cx| text.show_errors_only(errors_only, cx));
     }
 
     fn toggle_errors(&mut self, cx: &mut Context<Self>) {
         self.errors_only = !self.errors_only;
-        let errors_only = self.errors_only;
-        self.text
-            .update(cx, |text, cx| text.show_errors_only(errors_only, cx));
+        self.narrow(cx);
         cx.notify();
     }
 
@@ -381,18 +402,19 @@ impl LogTab {
             .rounded(theme::radius_pill())
             .map(theme::field)
             .text_sm();
-        let errors = option_chip(
-            "log-errors",
-            t("logErrorsOnly"),
-            None,
-            self.errors_only,
-            false,
-        )
-        .debug_selector(|| "log-errors".into())
-        .h_10()
-        .px_4()
-        .flex_shrink_0()
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_errors(cx)));
+        let is_narrowed = self.errors_only && !self.shows_report();
+        let tone = if is_narrowed {
+            Tone::Primary
+        } else {
+            Tone::Control
+        };
+        let errors = widgets::small_pill_button("log-errors", tone, t("logErrorsOnly"), None, cx)
+            .debug_selector(|| "log-errors".into())
+            .h_10()
+            .flex_shrink_0()
+            .toggled(is_narrowed)
+            .map(widgets::disabled_when(self.shows_report()))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_errors(cx)));
         let share = widgets::small_pill_button("share-log", Tone::Primary, t("shareLog"), None, cx)
             .debug_selector(|| "share-log".into())
             .h_10()
@@ -548,13 +570,12 @@ impl LogTab {
             return div().into_any_element();
         }
         let text = self.text.read(cx);
-        if text.is_empty() && self.errors_only {
+        if text.is_empty() {
             return nothing("logNoErrors", t("logNoErrorsHint"))
                 .debug_selector(|| "no-errors".into())
                 .into_any_element();
         }
-        let is_report = self.shown_run().is_some_and(|run| run.is_report());
-        let newest = (!text.is_following() && !is_report).then(|| {
+        let newest = (!text.is_following() && !self.shows_report()).then(|| {
             let icon = Some(MdIcon::ExpandMore);
             let button =
                 widgets::small_pill_button("follow-log", Tone::Control, t("followLog"), icon, cx)
@@ -608,27 +629,32 @@ impl Render for LogTab {
         if std::mem::take(&mut self.stale) {
             self.offer_runs(window, cx);
         }
+        let log = v_flex()
+            .flex_1()
+            .min_h(rems(12.))
+            .py_2()
+            .gap_1()
+            .overflow_hidden()
+            .rounded(theme::radius_card())
+            .map(theme::card)
+            .bg(theme::palette().surface)
+            .child(self.render_about(cx))
+            .child(div().flex_1().min_h_0().child(self.render_lines(cx)));
         v_flex()
-            .id("log-tab")
             .debug_selector(|| "log-tab".into())
             .size_full()
             .gap_3()
-            // For a low window, where the note leaves the log too little.
-            .overflow_y_scroll()
             .child(self.render_bar(cx))
-            .children(self.note.as_ref().map(|note| note.view.clone()))
             .child(
                 v_flex()
+                    .id("log-scroll")
                     .flex_1()
-                    .min_h(rems(12.))
-                    .py_2()
-                    .gap_1()
-                    .overflow_hidden()
-                    .rounded(theme::radius_card())
-                    .map(theme::card)
-                    .bg(theme::palette().surface)
-                    .child(self.render_about(cx))
-                    .child(div().flex_1().min_h_0().child(self.render_lines(cx))),
+                    .min_h_0()
+                    .gap_3()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(self.note.as_ref().map(|note| note.view.clone()))
+                    .child(log),
             )
     }
 }

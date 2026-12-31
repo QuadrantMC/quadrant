@@ -297,8 +297,13 @@ fn a_log_without_errors_says_so(cx: &mut TestAppContext) {
     let mut app = App::open(cx, |host| {
         leave_game(host, ID, "[12:00:00] [main/INFO]: a", None);
     });
-    app.click("log-errors");
-    assert!(app.shows("no-errors"));
+    let tab = app.tab.clone();
+    app.cx.update(|window, cx| {
+        tab.update(cx, |tab, cx| tab.focus_search(window, cx));
+    });
+    press_keys("tab", &mut app.cx);
+    press_keys("enter", &mut app.cx);
+    assert!(app.shows("no-errors"), "the keyboard reaches the button");
     app.prints("[12:00:01] [main/ERROR]: b");
     assert!(!app.shows("no-errors"));
 }
@@ -311,6 +316,8 @@ fn a_crash_says_why_and_leads_to_its_report(cx: &mut TestAppContext) {
     app.wait("the note", |app| app.shows("open-report"));
     app.click("open-report");
     app.wait("the report", |app| app.log() == shown(REPORT));
+    app.click("log-errors");
+    assert!(app.shows("log-lines"), "a report isn't narrowed to errors");
     assert!(app.shows("crash-note"), "the report is of the same crash");
     assert!(!app.shows("open-report"), "it is on show");
 }

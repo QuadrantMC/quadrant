@@ -115,6 +115,7 @@ impl SharedLogs {
             )
             .child(muted(about).truncate());
         h_flex()
+            .w_full()
             .h(rems(3.5))
             .gap_2()
             .child(words)
