@@ -4,17 +4,18 @@
 
 use quadrant_core::{
     Result,
+    entries::EntryKey,
     error::ErrorCode,
     modpacks::edit::restore_modpack,
     recently_deleted::{DeletedItem, DeletedKind, RecentlyDeleted},
 };
 
-use crate::QuadrantHost;
+use crate::{QuadrantHost, entries};
 
 /// One of the folders that deleted things are kept in.
 #[derive(Clone)]
-struct Root {
-    deleted: RecentlyDeleted,
+pub(crate) struct Root {
+    pub(crate) deleted: RecentlyDeleted,
     /// Whether it belongs to Quadrant's own instances.
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     is_launcher: bool,
@@ -54,6 +55,7 @@ impl QuadrantHost {
         #[cfg(not(feature = "launcher"))]
         drop(folder);
         let mc_folder = self.get_minecraft_folder()?;
+        let config = self.inner.config_store.clone();
         let id = id.to_string();
         let restored = tokio::task::spawn_blocking(move || {
             #[cfg(feature = "launcher")]
@@ -62,8 +64,8 @@ impl QuadrantHost {
                 #[cfg(feature = "launcher")]
                 DeletedKind::Instance => launcher.restore(&id),
                 DeletedKind::Modpack => {
-                    #[cfg_attr(not(feature = "launcher"), expect(unused_variables))]
                     let (name, places) = restore_modpack(&mc_folder, &id)?;
+                    entries::give(&config, &EntryKey::pack(&name), &places.entry);
                     #[cfg(feature = "launcher")]
                     launcher.give_back_modpack(&name, &places);
                     Ok(name)
@@ -101,7 +103,7 @@ impl QuadrantHost {
         Ok(())
     }
 
-    fn deleted_roots(&self) -> Result<Vec<Root>> {
+    pub(crate) fn deleted_roots(&self) -> Result<Vec<Root>> {
         let root = |deleted, is_launcher| Root {
             deleted,
             is_launcher,

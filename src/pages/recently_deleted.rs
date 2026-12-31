@@ -256,19 +256,11 @@ impl Render for RecentlyDeleted {
                 centered(widgets::circular_progress("deleted-progress").into_any_element())
             }
             Loadable::Failed(error) => centered(
-                v_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(error.clone())
+                widgets::failed_state(error)
                     .child(
-                        widgets::pill_button(
-                            "retry",
-                            Tone::Control,
-                            t("tryAgain"),
-                            Some(MdIcon::Refresh),
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                        widgets::try_again("retry", cx)
+                            .mt_4()
+                            .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
                     )
                     .into_any_element(),
             ),

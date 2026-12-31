@@ -23,15 +23,28 @@ impl ModpacksPage {
     }
 }
 
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use pictures::Dialog;
+
 #[cfg(feature = "screenshot")]
 mod pictures {
-    use std::path::PathBuf;
+    use std::sync::Arc;
 
     use gpui::{App, Context, Entity, Window};
-    use quadrant_core::account::quadrant_sync::SyncedModpack;
+    use quadrant_core::{account::quadrant_sync::SyncedModpack, models::LocalModpack};
 
-    use super::super::{ModpacksPage, Op, Shown, details::Origin, install, review::Review};
+    use super::super::{
+        ModpacksPage, Op, Shown, details::Origin, duplicate, groups, install, look, review::Review,
+    };
     use crate::{mod_catalog::ModCatalog, ops::InFlight, pages::entry_tabs::mods::ModsTab};
+
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    #[derive(Clone, Copy)]
+    pub enum Dialog {
+        Look,
+        Group,
+        Duplicate,
+    }
 
     impl ModpacksPage {
         /// Shows `records` as the account's Quadrant Sync packs. The answer to a
@@ -96,13 +109,32 @@ mod pictures {
             install::confirm(op, &synced.name, review, window, cx);
         }
 
-        /// Shows `name` as exporting, or nothing running with `None`. Nothing is
-        /// exported.
-        pub fn preview_exporting(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-            let op = name.map(|name| Op::Export {
-                name: name.to_string(),
-                to: PathBuf::new(),
-            });
+        /// Opens the dialog about `modpack` that `what` names.
+        pub fn preview_dialog(
+            &mut self,
+            what: Dialog,
+            modpack: Arc<LocalModpack>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            let of = look::Of::Pack(modpack);
+            match what {
+                Dialog::Look => look::open(of, window, cx),
+                Dialog::Group => groups::choose(of.key(), window, cx),
+                Dialog::Duplicate => duplicate::open(of, window, cx),
+            }
+        }
+
+        /// Deletes the modpack `name` as its menu does, without asking.
+        #[cfg(feature = "launcher")]
+        pub fn preview_deletion(&mut self, name: &str, cx: &mut Context<Self>) {
+            InFlight::start(Op::Delete(name.to_string()), cx);
+        }
+
+        /// Shows `name` as being shared, or nothing running with `None`. Nothing
+        /// is shared.
+        pub fn preview_sharing(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+            let op = name.map(|name| Op::Share(name.to_string()));
             InFlight::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
         }
 
@@ -127,7 +159,10 @@ mod play {
     use quadrant_host::launcher::InstanceInfo;
 
     use super::super::{ModpacksPage, View, list::Shown, menu};
-    use crate::pages::instances::{self, GamePage};
+    use crate::pages::{
+        Target, export,
+        instances::{self, GamePage},
+    };
 
     impl ModpacksPage {
         /// Opens the arrow's menu of the modpack, or else of the instance.
@@ -198,7 +233,7 @@ mod play {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) {
-            instances::export(&info.instance, window, cx);
+            export::open(Target::of_instance(info.instance.id(), cx), window, cx);
         }
     }
 }

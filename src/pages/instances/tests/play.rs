@@ -6,7 +6,7 @@ use super::*;
 
 const MS: Duration = Duration::from_millis(1);
 
-impl App {
+impl<V: Render> App<V> {
     /// The instances that `pack` is always played with.
     pub(super) fn bound(&mut self, pack: &str) -> Vec<String> {
         let list = self.host().launcher().list().unwrap();
@@ -46,7 +46,7 @@ impl App {
 }
 
 /// Every folder in which a game could have its worlds.
-pub(super) fn folders(app: &App) -> Vec<String> {
+pub(super) fn folders<V>(app: &App<V>) -> Vec<String> {
     let folders = std::fs::read_dir(app.dir.path().join("data/instances")).unwrap();
     let names = folders.map(|folder| folder.unwrap().file_name().into_string().unwrap());
     let mut names: Vec<_> = names.filter(|name| !name.starts_with('.')).collect();
@@ -159,7 +159,7 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
     app.wait("both", |app| app.shown("Alpha-2").is_some());
     app.change_worlds("more-0", 1);
     app.wait("new worlds", |app| app.bound("Alpha") == ["Alpha-3"]);
-    app.wait_shown("entry-2");
+    app.wait_shown("entry-1");
     assert_eq!(folders(&app), ["Alpha", "Alpha-2", "Alpha-3"]);
 }
 
@@ -186,7 +186,7 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
         let id = app.make(name, InstanceOptions::default());
         app.apply(&id, "Pack", name == "Second");
     }
-    app.wait("both", |app| app.shows("entry-1") && !app.shows("entry-2"));
+    app.wait("both", |app| app.shows("entry-0") && !app.shows("entry-2"));
     app.try_playing("play-pack-1");
     assert_eq!(app.bound("Pack"), ["Second"]);
 }

@@ -23,6 +23,8 @@ mod game_settings;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod list;
+#[cfg(feature = "launcher")]
 mod log_tab;
 #[cfg(feature = "launcher")]
 mod log_text;
@@ -108,6 +110,10 @@ enum Scene {
     /// The menu of the arrow beside Play.
     #[cfg(feature = "launcher")]
     Start,
+    /// The order, the groups and the icons of the list, with the launcher or
+    /// without.
+    #[cfg(feature = "launcher")]
+    List,
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
@@ -171,6 +177,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Start,
         #[cfg(feature = "launcher")]
+        Scene::List,
+        #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
         Scene::LogTab,
@@ -217,6 +225,8 @@ impl Scene {
             Scene::GameSettings => "game-settings",
             #[cfg(feature = "launcher")]
             Scene::Start => "start",
+            #[cfg(feature = "launcher")]
+            Scene::List => "list",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
@@ -301,6 +311,8 @@ impl Scene {
             Scene::GameSettings => game_settings::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Start => start::menus(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::List => list::arranged(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]

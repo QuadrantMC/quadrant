@@ -10,7 +10,6 @@ mod choose;
 mod create;
 pub mod defaults;
 mod dialogs;
-mod export;
 mod game;
 mod game_page;
 pub mod menu;
@@ -25,8 +24,11 @@ mod whose;
 
 pub use choose::open as choose_worlds;
 pub use create::open as create;
-pub use game_page::GamePage;
-pub use ui::last_played;
-pub use whose::Whose;
 #[cfg(feature = "screenshot")]
-pub use {dialogs::delete, export::open as export, options::preview_cards};
+pub use dialogs::delete;
+pub use dialogs::name;
+pub use game_page::GamePage;
+#[cfg(feature = "screenshot")]
+pub use options::preview_cards;
+pub use ui::{last_played, time_played};
+pub use whose::Whose;

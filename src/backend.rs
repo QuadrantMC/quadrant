@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::ensure;
 use gpui::{
@@ -78,6 +78,11 @@ impl Backend {
     /// this directly.
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {
         self.host.subscribe_events()
+    }
+
+    /// The folder of the pictures that the user chose for icons.
+    pub fn pictures(&self) -> PathBuf {
+        self.host.pictures()
     }
 
     /// For [`crate::launcher`]. The host has it in memory, so nothing waits.

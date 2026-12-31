@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
+    entries::{EntryKey, Kept},
     error::ErrorCode,
     game_dir::GameDir,
     give_up::GiveUp,
@@ -22,7 +23,7 @@ use quadrant_core::{
     pack_file::{PackFile, missing::MissingFile},
 };
 
-use crate::QuadrantHost;
+use crate::{QuadrantHost, entries};
 
 /// A modpack that was made of a file.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +60,8 @@ impl QuadrantHost {
         memory: Option<u64>,
     ) -> Result<MadePack> {
         let mc_folder = self.get_minecraft_folder()?;
+        let key = EntryKey::pack(&import.name);
+        let kept = Kept::from_website(import.icon.clone());
         #[cfg(not(feature = "launcher"))]
         {
             // Only an instance has it.
@@ -71,6 +74,7 @@ impl QuadrantHost {
                 &self.inner.events,
             )
             .await?;
+            entries::give(&self.inner.config_store, &key, &kept);
             Ok(MadePack {
                 pack,
                 instance: None,
@@ -93,6 +97,7 @@ impl QuadrantHost {
                 &self.inner.events,
             )
             .await?;
+            entries::give(&self.inner.config_store, &key, &kept);
             let Some(prepared) = prepared else {
                 return Ok(MadePack {
                     pack,

@@ -10,7 +10,6 @@ curseforge = []
 launcher = [
     "dep:argon2",
     "dep:chacha20poly1305",
-    "dep:image",
     "dep:regex",
     "dep:sevenz-rust2",
     "dep:sysinfo",
@@ -38,7 +37,7 @@ futures = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true }
 http-cache-reqwest = { workspace = true }
-image = { workspace = true, optional = true }
+image = { workspace = true }
 hyper-util = { workspace = true }
 log = { workspace = true }
 moka = { workspace = true }

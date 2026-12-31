@@ -126,7 +126,7 @@ fn what_only_runs_a_modpacks_mods_gets_its_own_back(cx: &mut TestAppContext) {
         app.make(name, InstanceOptions::default());
         app.apply(name, "Pack", true);
     }
-    app.go("entry-1");
+    app.go("entry-0");
     app.wait_shown("own-mods");
     assert!(!app.shows("stray-mods") && !app.shows("change-worlds"));
     let open = app.title().unwrap();

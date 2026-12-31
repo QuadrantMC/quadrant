@@ -5,9 +5,17 @@
 //! The modpack has its new name by then, or is gone. So as for Prism's
 //! instances, what can't follow is only logged.
 
-use quadrant_core::{Result, launcher::places, ports::SettingsStore as _, settings::PACK_PLACES};
+use quadrant_core::{
+    Result,
+    entries::EntryKey,
+    launcher::{instance::Instance, places},
+    ports::SettingsStore as _,
+    settings::PACK_PLACES,
+};
+use serde_json::Value;
 
 use super::{Launcher, instance_name};
+use crate::entries;
 
 impl Launcher {
     /// The instances with this modpack, for [`Self::follow_modpack`].
@@ -77,6 +85,31 @@ impl Launcher {
             places::follow(values, modpack, to);
         })
     }
+
+    /// Where the modpack was last played or applied, while it is deleted.
+    pub(crate) fn kept_place(&self, modpack: &str) -> Option<Value> {
+        places::kept(&self.inner.config.entries().ok()?, modpack)
+    }
+
+    pub(super) fn give_back_place(&self, modpack: &str, place: Option<Value>) {
+        // The one of a modpack that is gone was forgotten with it.
+        if place.is_none() {
+            return;
+        }
+        let given = self
+            .inner
+            .config
+            .edit(|values| places::give(values, modpack, place));
+        if let Err(error) = given {
+            log::warn!("The modpack {modpack:?} didn't get its place back: {error:#}");
+        }
+    }
+
+    /// Forgets what an instance that is gone had under the id of this new one.
+    pub(super) fn as_new(&self, instance: Instance) -> Instance {
+        entries::is_new(&self.inner.config, &EntryKey::own(instance.id()));
+        instance
+    }
 }
 
 #[cfg(test)]
@@ -118,8 +151,15 @@ mod tests {
             assert_eq!(places().keys().collect::<Vec<_>>(), ["again"]);
             assert_eq!(places()["again"].place, place);
 
-            host.delete_modpack("again".to_string()).await.unwrap();
+            let deleted = host.move_modpack_to_deleted("again").unwrap();
             assert!(places().is_empty());
+            // Another one has its name when it is back.
+            host.create_modpack("again".into(), "1.21.1".into(), ModLoader::Fabric)
+                .await
+                .unwrap();
+            let back = host.restore_deleted(&deleted.id).await.unwrap();
+            assert_eq!(places().keys().collect::<Vec<_>>(), [&back]);
+            assert_eq!(places()[&back].place, place);
         }
     }
 

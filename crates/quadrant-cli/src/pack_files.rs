@@ -157,7 +157,7 @@ pub async fn import_file(
     yes: bool,
 ) -> Result<Report> {
     let pack = ctx.host.read_pack_file(std::path::absolute(file)?).await?;
-    import(ctx, pack, name, options, yes).await
+    import(ctx, pack, name, None, options, yes).await
 }
 
 pub async fn install(ctx: &Ctx, request: InstallPackArgs) -> Result<Report> {
@@ -179,6 +179,7 @@ pub async fn install(ctx: &Ctx, request: InstallPackArgs) -> Result<Report> {
                 .clone()
         }
     };
+    let icon = Some(project.mod_icon_url);
     let project = ProjectRef {
         provider,
         id: project.id,
@@ -187,7 +188,7 @@ pub async fn install(ctx: &Ctx, request: InstallPackArgs) -> Result<Report> {
         let _progress = ctx.out.track_progress(&ctx.host);
         until_interrupted(ctx.host.fetch_pack(&project, &file_id)).await?
     };
-    import(ctx, pack, request.name, &request.options, request.yes).await
+    import(ctx, pack, request.name, icon, &request.options, request.yes).await
 }
 
 #[derive(Serialize)]
@@ -204,6 +205,7 @@ async fn import(
     ctx: &Ctx,
     pack: PackFile,
     name: Option<String>,
+    icon: Option<String>,
     options: &FileOptions,
     yes: bool,
 ) -> Result<Report> {
@@ -225,6 +227,7 @@ async fn import(
         pack,
         name,
         turn_on_optional: options.with_optional,
+        icon,
     };
     let made = {
         let _progress = ctx.out.track_progress(host);

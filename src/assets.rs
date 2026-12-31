@@ -109,7 +109,10 @@ md_icons! {
     Speed => "speed",
     // Title bar
     MarkEmailRead => "mark-email-read",
-    #[cfg_attr(not(feature = "updater"), expect(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "updater", feature = "launcher")),
+        expect(dead_code)
+    )]
     InstallDesktop => "install-desktop",
 }
 

@@ -27,9 +27,8 @@ type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What a note stands on, which decides where else it leads.
 #[derive(Clone)]
 pub enum Place {
-    /// The instance in a list. It leads to the log.
-    // Until the cards of the Play list have it.
-    #[cfg_attr(not(any(test, feature = "screenshot")), expect(dead_code))]
+    /// The card of the instance in the list, which has its own Play button. It
+    /// leads to the log.
     List,
     /// The log itself. It leads to the report of the crash, if there is one and
     /// that isn't on show already.
@@ -98,7 +97,7 @@ impl CrashNote {
             Place::List => {
                 let id = self.id.instance.clone();
                 let open: Press = Rc::new(move |_, cx| open_log(&id, cx));
-                ("open-the-log", Tone::Primary, t("openTheLog"), open)
+                ("open-the-log", Tone::Control, t("openTheLog"), open)
             }
             Place::Log { open_report } => (
                 "open-report",
@@ -178,29 +177,34 @@ impl Render for CrashNote {
             let fixes = fixes.clone();
             fixes.map(|(nth, fix)| self.render_fix(nth, fix, info, cx))
         });
+        let fixes: Vec<_> = fixes.collect();
+        let play = match self.place {
+            Place::List => None,
+            Place::Log { .. } => info.as_ref().map(|info| self.render_play(info, cx)),
+        };
         let buttons = h_flex()
             .flex_wrap()
             .gap_2()
             .min_h(rems(2.25))
             .children(self.render_first(cx))
             .children(fixes)
-            .children(info.as_ref().map(|info| self.render_play(info, cx)));
-        let words = self.render_words(cx);
+            .children(play);
         let note = v_flex()
             .debug_selector(|| "crash-note".into())
             .w_full()
-            .gap_3();
-        let bg = theme::palette().surface;
-        let note = match self.place {
+            .gap_3()
+            .p_4()
+            .child(self.render_words(cx))
+            .child(buttons);
+        match self.place {
             // The entry around it is a card already.
-            Place::List => note.child(words.px_4().py_3().rounded(theme::radius_tile()).bg(bg)),
+            Place::List => note
+                .rounded(theme::radius_tile())
+                .bg(theme::palette().surface),
             Place::Log { .. } => note
-                .p_4()
                 .rounded(theme::radius_card())
                 .map(theme::card)
-                .bg(bg)
-                .child(words),
-        };
-        note.child(buttons)
+                .bg(theme::palette().surface),
+        }
     }
 }

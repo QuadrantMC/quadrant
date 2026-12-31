@@ -18,6 +18,7 @@
 
 mod copying;
 mod data_packs;
+mod duplicate;
 mod follow;
 mod from_prism;
 pub(crate) mod gate;
@@ -262,26 +263,13 @@ impl Launcher {
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
         self.require_quadrant_id()?;
-        self.inner.instances.create(new)
+        self.inner.instances.create(new).map(|new| self.as_new(new))
     }
 
     /// Changes what the instance is and how it starts. A game that runs keeps
     /// what it was started with.
     pub fn edit(&self, id: &str, change: impl FnOnce(&mut Instance)) -> Result<Instance> {
         self.inner.instances.edit(id, change)
-    }
-
-    /// See [`Instances::duplicate`].
-    pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
-        self.require_quadrant_id()?;
-        let slot = self.claim(id).await?;
-        let instances = self.inner.instances.clone();
-        let from = id.to_string();
-        let copy = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            instances.duplicate(&from, &name)
-        });
-        copy.await?
     }
 
     /// [`Self::move_to_deleted`] for whoever offers no way back.
@@ -345,6 +333,7 @@ impl Launcher {
                 log::warn!("The modpack {name:?} didn't get its instance back: {error:#}");
             }
         }
+        self.give_back_place(name, places.place.clone());
     }
 
     /// The instance that a modpack is always played with.

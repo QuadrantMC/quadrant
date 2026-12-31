@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use quadrant_core::{
     events::{GameEnd, InstanceChange, InstanceEvent, RunningGame},
@@ -22,6 +22,7 @@ use quadrant_core::{
 use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState, Profiler};
 
 use crate::{
+    arrangement::Arrangement,
     backend::Backend,
     game_crash,
     i18n::t_with,
@@ -209,6 +210,15 @@ impl Instances {
         self.entries.get(place)
     }
 
+    /// When the entry was last played or applied, and for how many seconds it was
+    /// played.
+    pub fn play_of(&self, entry: &Entry) -> (Option<DateTime<Utc>>, u64) {
+        let played = entries::its_game(entry, self.all());
+        let seconds = played.map_or(0, |info| info.instance.seconds_played);
+        let last_used = entries::last_used(entry, self.all(), &self.places);
+        (last_used, seconds)
+    }
+
     /// Another instance that a modpack is played with only as long as it is the
     /// best one that has it, which the instance `id` would be once it is played.
     pub fn rival_of(&self, id: &str) -> Option<(&str, &str)> {
@@ -315,6 +325,7 @@ impl Instances {
             return;
         }
         self.placed.retain(|_, unsaved| *unsaved > 0);
+        Arrangement::changed(cx);
         let task = Backend::global(cx).run(cx, |host| async move {
             let places = host.config_values().map(|values| places::read(&values));
             let places = places.inspect_err(|error| {

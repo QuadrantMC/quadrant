@@ -381,7 +381,10 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     for launcher in [&games.launcher, &games.other().launcher] {
         assert_eq!(code(launcher.play("a", demo()).await), busy);
         assert_eq!(code(launcher.delete("a").await), busy);
-        assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
+        assert_eq!(
+            code(launcher.duplicate("a", "b".to_string(), true).await),
+            busy
+        );
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
     }
 
@@ -864,7 +867,7 @@ async fn without_a_quadrant_id_nothing_starts_or_is_made() {
     let installed = launcher.install("a", Check::Full).await;
     needs_one(installed.unwrap_err().into());
     needs_one(launcher.create(games.instance("quick")).unwrap_err());
-    needs_one(launcher.duplicate("a", "b".into()).await.unwrap_err());
+    needs_one(launcher.duplicate("a", "b".into(), true).await.unwrap_err());
     let nowhere = PathBuf::from("nowhere");
     let give_up = GiveUp::default();
     let refused = launcher.import_prism(vec!["a".into()], give_up.clone());

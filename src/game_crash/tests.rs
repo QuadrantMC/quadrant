@@ -285,7 +285,10 @@ fn to_play_again_needs_a_quadrant_id_once_everybody_has_the_launcher(cx: &mut Te
         test_app::make_survival(&host);
         leave_game(&host, "Survival", LOG, Some(NAMES_IRIS));
         Page {
-            note: CrashNote::new(CrashId::last("Survival"), Place::List, cx),
+            note: {
+                let place = Place::Log { open_report: None };
+                CrashNote::new(CrashId::last("Survival"), place, cx)
+            },
         }
     });
     cx.update(|_, cx| Instances::changed(cx));

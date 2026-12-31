@@ -58,10 +58,10 @@ const NEW: Point<Pixels> = point(px(151.), px(129.));
 const BESIDE: Point<Pixels> = point(px(93.), px(250.));
 
 /// The menu of the entry on top, from the left.
-const MORE_ON_TOP: Point<Pixels> = point(px(411.), px(376.));
+const MORE_ON_TOP: Point<Pixels> = point(px(557.), px(375.));
 
 /// The menu of the entry after it, from the right.
-const MORE: Point<Pixels> = point(px(102.), px(525.));
+const MORE: Point<Pixels> = point(px(102.), px(485.));
 
 /// How far the list is scrolled for the menus of the entries, which the
 /// smallest window doesn't show otherwise.

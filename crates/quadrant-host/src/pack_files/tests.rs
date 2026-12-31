@@ -1,6 +1,6 @@
 use std::{fs, io::Write as _, path::Path};
 
-use quadrant_core::{identify::FileKind, models::ModLoader};
+use quadrant_core::{entries::icons::Icons, identify::FileKind, models::ModLoader};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::*;
@@ -41,6 +41,7 @@ async fn import(host: &QuadrantHost, folder: &Path) -> MadePack {
         name: host.free_pack_name(&pack.name).unwrap(),
         pack,
         turn_on_optional: false,
+        icon: Some("https://cdn.modrinth.com/big.png".into()),
     };
     host.import_modpack(import, Some(1024)).await.unwrap()
 }
@@ -62,6 +63,12 @@ async fn without_the_launcher_an_import_is_a_modpack_alone() {
         ("1.20.1", ModLoader::Fabric)
     );
     assert!(pack.unknown_mods, "own.jar is there");
+    let icons = Icons::read(&host.config_values().unwrap());
+    let icon = icons.of(&EntryKey::pack("Big pack"));
+    assert_eq!(
+        icon.website.as_deref(),
+        Some("https://cdn.modrinth.com/big.png")
+    );
 }
 
 /// A modpack is everybody's, an instance needs somebody signed in.
@@ -121,6 +128,7 @@ async fn a_failed_import_leaves_no_instance() {
         pack,
         name: PACK.to_string(),
         turn_on_optional: false,
+        icon: Some("https://cdn.modrinth.com/big.png".into()),
     };
     assert!(host.import_modpack(import, None).await.is_err());
     assert!(host.launcher().list().unwrap().instances.is_empty());

@@ -14,6 +14,7 @@ mod empty;
 
 use crate::{
     Result,
+    entries::{Kept, icons::Icon},
     error::ErrorCode,
     fs::{
         folders::{free_path, is_partial, move_path, numbered, size_of},
@@ -23,6 +24,7 @@ use crate::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs::File,
     path::{Component, Path, PathBuf},
@@ -67,7 +69,8 @@ pub struct DeletedItem {
     pub size: u64,
 }
 
-/// Where a deleted modpack was applied, to apply it there again.
+/// What a deleted modpack gets back: where it was applied, and what is kept
+/// under its name, which another one can have meanwhile.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModpackPlaces {
@@ -78,6 +81,12 @@ pub struct ModpackPlaces {
     /// The instance it was always played with.
     #[serde(default)]
     pub bound: Option<String>,
+    /// Its group and icon in the list.
+    #[serde(default)]
+    pub entry: Kept,
+    /// Its place as `launcher::places` stores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Value>,
 }
 
 /// What is to be deleted.
@@ -213,6 +222,18 @@ impl RecentlyDeleted {
     pub fn find_origin(&self, id: &str) -> Option<(DeletedKind, String)> {
         let (record, _) = self.find(id)?;
         Some((record.kind, record.path.into_iter().next()?))
+    }
+
+    /// Whether something that can be put back has the picture kept under this
+    /// name as its icon.
+    pub fn have_picture(&self, name: &str) -> bool {
+        self.records().iter().any(|(_, record)| {
+            let icon = record
+                .places
+                .as_ref()
+                .and_then(|it| it.entry.icon.chosen.as_ref());
+            matches!(icon, Some(Icon::Picture(picture)) if picture == name)
+        })
     }
 
     /// The names that instances had here, so that no new one takes over what

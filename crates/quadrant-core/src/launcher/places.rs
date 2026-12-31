@@ -109,6 +109,25 @@ pub fn follow(values: &mut Values, pack: &str, to: Option<&str>) -> bool {
     true
 }
 
+/// What is stored for the modpack, for as long as it is deleted.
+pub fn kept(values: &Values, pack: &str) -> Option<Value> {
+    PACK_PLACES.read(values).remove(pack)
+}
+
+/// Gives a modpack that is back its place, or takes that of another away.
+pub fn give(values: &mut Values, pack: &str, kept: Option<Value>) {
+    let mut places = PACK_PLACES.read(values);
+    let had = places.get(pack);
+    if had == kept.as_ref() {
+        return;
+    }
+    match kept {
+        Some(kept) => places.insert(pack.to_string(), kept),
+        None => places.remove(pack),
+    };
+    PACK_PLACES.write(values, places);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +220,21 @@ mod tests {
         choose(&mut values, "A", &Place::Minecraft);
         assert!(follow(&mut values, "A", None));
         assert!(read(&values).is_empty());
+    }
+
+    #[test]
+    fn a_modpack_that_is_back_has_the_place_it_had() {
+        let mut values = Values::new();
+        choose(&mut values, "A", &Place::Minecraft);
+        let had = kept(&values, "A");
+        follow(&mut values, "A", None);
+        give(&mut values, "A 2", had);
+        assert_eq!(read(&values)["A 2"].place, Place::Minecraft);
+        give(&mut values, "A 2", None);
+        assert!(read(&values).is_empty());
+
+        let mut untouched = Values::new();
+        give(&mut untouched, "A", kept(&Values::new(), "A"));
+        assert!(untouched.is_empty());
     }
 }
