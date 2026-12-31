@@ -290,9 +290,9 @@ mod tests {
     #[test]
     fn a_backup_can_be_brought_in_again() {
         let (game, other) = (tempdir().unwrap(), tempdir().unwrap());
-        let world = make_world(game.path(), "Hill", "Hill & top", "1.21.1");
+        make_world(game.path(), "Hill", "Hill & top", "1.21.1");
         #[cfg(unix)]
-        std::os::unix::fs::symlink("/etc", world.join("link")).unwrap();
+        std::os::unix::fs::symlink("/etc", game.path().join("saves/Hill/link")).unwrap();
         let backup = back_up(game.path(), "Hill").unwrap();
         assert!(backup.starts_with(game.path().join(BACKUPS)));
         assert!(backup.to_string_lossy().ends_with("_Hill.zip"));
