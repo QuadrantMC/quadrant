@@ -9,7 +9,7 @@ use std::io::Cursor;
 use png::{BitDepth, ColorType, Decoder, Encoder, Limits, Transformations};
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, error::ErrorCode};
+use crate::{Result, error::ErrorCode, fs::sha512_hex};
 
 /// The most a file may have, and what reading one may take. The pixels are
 /// 16 KB.
@@ -181,6 +181,11 @@ impl SkinImage {
 
     pub fn to_png(&self) -> Result<Vec<u8>> {
         self.0.to_png()
+    }
+
+    /// The same for a picture that looks the same.
+    pub(super) fn fingerprint(&self) -> String {
+        sha512_hex(&self.0.pixels)
     }
 
     /// What the skin was most likely drawn for: for slim arms nothing is where

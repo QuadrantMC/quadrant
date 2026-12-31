@@ -106,7 +106,7 @@ fn a_skin_is_put_on_with_a_cape(cx: &mut TestAppContext) {
     // What is worn was added to the library.
     app.wait_shown("skin-1");
     app.wait_shown("cape-1");
-    assert_eq!(names(&app), ["Autumn", "Notch"]);
+    assert_eq!(names(&app), ["Autumn", "Skin"], "a name that tells nobody");
     assert!(!app.shows("skin-use"), "it is worn");
 
     let new = answer_change("wears", POST, SKINS, 200, notch_in("wears", "new", false));
@@ -123,7 +123,7 @@ fn a_skin_is_put_on_with_a_cape(cx: &mut TestAppContext) {
     app.wait("the change", |app| app.told() == Some(t("skinChanged")));
     app.wait("it to be worn", |app| !app.shows("skin-use"));
     assert_eq!((new.calls(), cape.calls()), (1, 1));
-    assert_eq!(names(&app), ["Autumn", "Notch"], "the old one is kept");
+    assert_eq!(names(&app), ["Autumn", "Skin"], "the old one is kept");
 
     app.click("back");
     app.wait_shown("minecraft-section");

@@ -4,15 +4,15 @@
 //! them has what a picture doesn't tell, and what the players of this computer
 //! were last seen in.
 
+mod index;
+
 use std::{
-    collections::BTreeMap,
     fs::File,
     io::{ErrorKind, Read as _},
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Duration, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::Utc;
 use uuid::Uuid;
 
 use super::{
@@ -24,6 +24,7 @@ use crate::{
     error::ErrorCode,
     fs::{is_portable_file_name, is_refused_in_names, lock_file, write_file_atomically},
 };
+use index::{Index, PAUSE, Seen};
 
 const INDEX: &str = "skins.json";
 const LOCK: &str = ".skins.lock";
@@ -31,9 +32,9 @@ const CHANGING: &str = ".changing.lock";
 /// More pictures than this are somebody's folder of other things.
 const MOST: usize = 1000;
 const MAX_NAME: usize = 60;
-/// How long Minecraft isn't asked for a change after it said that there were
-/// too many.
-const PAUSE: Duration = Duration::minutes(5);
+/// What a skin is called that somebody wore. It isn't the player's name, which
+/// a picture of the screen may not be meant to show.
+const WORN_NAME: &str = "Skin";
 
 /// A skin of the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,42 +60,6 @@ pub struct SkinChange {
     pub model: Option<SkinModel>,
     /// The cape it is worn with, or none.
     pub cape: Option<Option<String>>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Index {
-    skins: BTreeMap<String, Noted>,
-    players: BTreeMap<Uuid, Seen>,
-}
-
-/// What is known of a skin beside its picture.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Noted {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<SkinModel>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cape: Option<String>,
-}
-
-/// What a player was last seen in.
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Seen {
-    skin: Option<String>,
-    /// The name of its picture at Minecraft.
-    texture: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    paused_until: Option<DateTime<Utc>>,
-}
-
-impl Seen {
-    fn is_paused(&self) -> bool {
-        // A clock that was set back doesn't make it any longer.
-        self.paused_until
-            .is_some_and(|until| (Duration::zero()..=PAUSE).contains(&(until - Utc::now())))
-    }
 }
 
 /// The library of a data folder.
@@ -257,6 +222,10 @@ impl Skins {
             let file = self.existing(file)?;
             std::fs::remove_file(self.folder.join(&file))?;
             index.skins.remove(&file);
+            let players = index.players.values_mut();
+            players
+                .filter(|seen| seen.skin.as_ref() == Some(&file))
+                .for_each(Seen::takes_off);
             Ok(())
         })
     }
@@ -268,50 +237,54 @@ impl Skins {
         Ok(file.to_string())
     }
 
-    /// The skin that `player` was last seen in, while it is here.
+    /// The skin that `player` was last seen in, while it is here and looks as it
+    /// did then.
     pub fn worn_by(&self, player: Uuid) -> Option<Skin> {
-        let index = self.index().ok()?;
-        let file = index.players.get(&player)?.skin.clone()?;
-        self.read(file, &index).ok()
+        self.seen_in(player, |_| true)
     }
 
     /// [`Self::worn_by`], if its picture at Minecraft is still `worn`.
     pub fn known(&self, player: Uuid, worn: &WornSkin) -> Option<Skin> {
+        self.seen_in(player, |seen| {
+            seen.texture.as_deref() == Some(worn.texture.name())
+        })
+    }
+
+    fn seen_in(&self, player: Uuid, counts: impl FnOnce(&Seen) -> bool) -> Option<Skin> {
         let index = self.index().ok()?;
-        let seen = index.players.get(&player)?;
-        if seen.texture.as_deref() != Some(worn.texture.name()) {
-            return None;
-        }
-        self.read(seen.skin.clone()?, &index).ok()
+        let seen = index.players.get(&player).filter(|seen| counts(seen))?;
+        let skin = self.read(seen.skin.clone()?, &index).ok()?;
+        (seen.picture == Some(skin.image.fingerprint())).then_some(skin)
     }
 
     /// Notes what `player` wears now, and adds that to the library, so that a
     /// change never loses it.
-    pub fn saw(
-        &self,
-        player: Uuid,
-        name: &str,
-        worn: &WornSkin,
-        image: &SkinImage,
-    ) -> Result<Skin> {
+    pub fn saw(&self, player: Uuid, worn: &WornSkin, image: &SkinImage) -> Result<Skin> {
         self.edit_index(|index| {
-            let skin = self.add_to(index, name, image, None)?;
+            let file = self.add_to(index, WORN_NAME, image, None)?.file;
+            let noted = index.skins.entry(file.clone()).or_default();
+            // The player chose it, and the picture doesn't always tell.
+            noted.model.get_or_insert(worn.model);
             let seen = index.players.entry(player).or_default();
-            seen.skin = Some(skin.file.clone());
+            seen.skin = Some(file.clone());
             seen.texture = Some(worn.texture.name().to_string());
-            Ok(skin)
+            seen.picture = Some(image.fingerprint());
+            self.read(file, index)
         })
     }
 
     /// Notes that `player` wears nothing of the library.
     pub fn saw_nothing(&self, player: Uuid) -> Result<()> {
-        if self.worn_by(player).is_none() {
+        let index = self.index()?;
+        if index
+            .players
+            .get(&player)
+            .is_none_or(|seen| seen.skin.is_none())
+        {
             return Ok(());
         }
         self.edit_index(|index| {
-            let seen = index.players.entry(player).or_default();
-            seen.skin = None;
-            seen.texture = None;
+            index.players.entry(player).or_default().takes_off();
             Ok(())
         })
     }
@@ -323,12 +296,18 @@ impl Skins {
             return Ok(());
         }
         self.edit_index(|index| {
-            index.players.retain(|_, seen| {
-                (seen.skin, seen.texture) = (None, None);
-                seen.is_paused()
-            });
+            index.players.values_mut().for_each(Seen::takes_off);
             Ok(())
         })
+    }
+
+    /// Forgets the players whose pause is over and of whom nothing else is
+    /// known. Every other change does that too.
+    pub fn tidy(&self) -> Result<()> {
+        if self.index()?.players.values().all(Seen::says_something) {
+            return Ok(());
+        }
+        self.edit_index(|_| Ok(()))
     }
 
     /// Lets one change of a look be made at a time. Fails with
@@ -378,6 +357,7 @@ impl Skins {
         let changed = change(&mut index)?;
         let files = self.files()?;
         index.skins.retain(|file, _| files.contains(file));
+        index.players.retain(|_, seen| seen.says_something());
         if serde_json::to_vec(&index)? != before {
             write_file_atomically(self.folder.join(INDEX), serde_json::to_vec_pretty(&index)?)?;
         }
@@ -428,6 +408,7 @@ fn name_of(file: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, Duration};
     use tempfile::TempDir;
 
     use super::{super::skin_image::tests::png, *};
@@ -573,19 +554,55 @@ mod tests {
         let (_dir, skins) = library();
         let player = Uuid::from_u128(1);
         assert!(skins.worn_by(player).is_none());
-        let skin = skins.saw(player, "Notch", &worn("a"), &image(1)).unwrap();
-        assert_eq!(skin.file, "Notch.png");
+        let skin = skins.saw(player, &worn("a"), &image(1)).unwrap();
+        assert_eq!(skin.file, "Skin.png");
         assert_eq!(skins.known(player, &worn("a")).unwrap(), skin);
         assert!(skins.known(player, &worn("b")).is_none());
         assert!(skins.known(Uuid::from_u128(2), &worn("a")).is_none());
 
         skins.forget_players().unwrap();
         assert!(skins.worn_by(player).is_none());
-        assert_eq!(files(&skins), ["Notch.png"], "the skin stays");
+        assert_eq!(files(&skins), ["Skin.png"], "the skin stays");
+    }
 
-        skins.saw(player, "Notch", &worn("a"), &image(1)).unwrap();
-        skins.delete("Notch.png").unwrap();
-        assert!(skins.known(player, &worn("a")).is_none());
+    #[test]
+    fn another_picture_under_the_name_of_a_worn_skin_isnt_worn() {
+        let (_dir, skins) = library();
+        let player = Uuid::from_u128(1);
+        skins.saw(player, &worn("a"), &image(1)).unwrap();
+        let file = skins.folder().unwrap().join("Skin.png");
+        std::fs::write(file, image(2).to_png().unwrap()).unwrap();
+        assert!(skins.known(player, &worn("a")).is_none(), "it was edited");
+        assert!(skins.worn_by(player).is_none());
+
+        // The worn one is kept beside it.
+        let again = skins.saw(player, &worn("a"), &image(1)).unwrap();
+        assert_eq!(again.file, "Skin (2).png");
+        assert_eq!(skins.known(player, &worn("a")).unwrap(), again);
+        skins.delete("Skin (2).png").unwrap();
+        skins.add("Skin (2)", &image(1), None).unwrap();
+        assert!(skins.worn_by(player).is_none(), "it was deleted");
+    }
+
+    #[test]
+    fn a_worn_skin_has_the_arms_it_is_worn_with() {
+        let (_dir, skins) = library();
+        let player = Uuid::from_u128(1);
+        let slim = WornSkin {
+            model: SkinModel::Slim,
+            ..worn("a")
+        };
+        assert_eq!(image(1).guessed_model(), SkinModel::Classic);
+        let skin = skins.saw(player, &slim, &image(1)).unwrap();
+        assert_eq!(skin.model, SkinModel::Slim);
+
+        let chosen = SkinChange {
+            model: Some(SkinModel::Classic),
+            ..SkinChange::default()
+        };
+        skins.change(&skin.file, chosen).unwrap();
+        let again = skins.saw(player, &slim, &image(1)).unwrap();
+        assert_eq!(again.model, SkinModel::Classic, "the user chose it");
     }
 
     #[test]
@@ -603,10 +620,35 @@ mod tests {
                 })
                 .unwrap();
         };
-        set(Utc::now() - Duration::seconds(1));
-        assert!(!skins.is_paused(player));
         set(Utc::now() + Duration::days(300));
         assert!(!skins.is_paused(player), "the clock was wrong");
+    }
+
+    #[test]
+    fn nobody_is_kept_for_a_pause_that_is_over() {
+        let (_dir, skins) = library();
+        let player = Uuid::from_u128(1);
+        let is_kept = || {
+            let index = std::fs::read_to_string(skins.folder.join(INDEX)).unwrap_or_default();
+            index.contains(&player.to_string())
+        };
+        skins.tidy().unwrap();
+        assert!(!skins.folder.exists(), "there is nothing to tidy");
+        skins.pause(player).unwrap();
+        skins.tidy().unwrap();
+        assert!(is_kept());
+        // As the file is once the time is over.
+        let mut index = skins.index().unwrap();
+        let seen = index.players.get_mut(&player).unwrap();
+        seen.paused_until = Some(Utc::now() - Duration::seconds(1));
+        std::fs::write(
+            skins.folder.join(INDEX),
+            serde_json::to_vec(&index).unwrap(),
+        )
+        .unwrap();
+        assert!(is_kept() && !skins.is_paused(player));
+        skins.tidy().unwrap();
+        assert!(!is_kept());
     }
 
     #[test]

@@ -93,6 +93,9 @@ impl Minecraft {
         skins: Skins,
         user_agent: String,
     ) -> Self {
+        if let Err(error) = skins.tidy() {
+            log::warn!("Couldn't tidy what is known of the skins: {error:#}");
+        }
         Self {
             account,
             user_agent,

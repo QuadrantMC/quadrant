@@ -80,8 +80,8 @@ impl Minecraft {
                 if !is_worn {
                     look = mirror.wear_skin(&chosen.image, chosen.model).await?;
                     if let Some(worn) = look.skin.clone() {
-                        let (chosen, name) = (chosen.clone(), look.profile.name.clone());
-                        self.library(move |skins| skins.saw(player, &name, &worn, &chosen.image))
+                        let chosen = chosen.clone();
+                        self.library(move |skins| skins.saw(player, &worn, &chosen.image))
                             .await?;
                     }
                 }
@@ -179,8 +179,7 @@ impl Minecraft {
             return Ok(Some(known));
         }
         let image = worn.texture.skin().await?;
-        let name = look.profile.name.clone();
-        let skin = self.library(move |skins| skins.saw(player, &name, &worn, &image));
+        let skin = self.library(move |skins| skins.saw(player, &worn, &image));
         Ok(Some(skin.await?))
     }
 

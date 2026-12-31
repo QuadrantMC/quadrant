@@ -52,7 +52,8 @@ async fn what_a_player_wears_is_kept_when_they_are_connected() {
     let minecraft = setup.minecraft();
     let kept = minecraft.skins().list().unwrap();
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].name(), "Notch");
+    assert!(!kept[0].name().contains("Notch"), "it can be hidden");
+    assert_eq!(kept[0].model, SkinModel::Slim, "as it is worn");
     let head = minecraft.head(uuid(NOTCH)).unwrap();
     assert_eq!(head.pixels[..4], [1, 0, 0, 255]);
     assert!(minecraft.head(uuid(JEB)).is_none());
@@ -120,6 +121,23 @@ async fn a_skin_that_was_put_on_elsewhere_isnt_lost() {
     assert!(wardrobe.skin.is_none() && setup.looks().skin.is_none());
     assert!(minecraft.head(uuid(NOTCH)).is_none());
     assert_eq!(minecraft.skins().list().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_worn_skin_that_was_edited_can_be_put_on() {
+    let setup = dressed(Some(1)).await;
+    let minecraft = setup.minecraft();
+    let worn = minecraft.skins().list().unwrap().remove(0);
+    let folder = minecraft.skins().folder().unwrap();
+    std::fs::write(folder.join(&worn.file), skin(2)).unwrap();
+
+    let wardrobe = minecraft.wardrobe(setup.id()).await.unwrap();
+    assert_ne!(wardrobe.skin.unwrap().file, worn.file);
+    minecraft.wear(setup.id(), wearing(&worn)).await.unwrap();
+    assert_eq!(setup.changes(), [UPLOAD]);
+    let theirs = SkinImage::read(&skin(1)).unwrap();
+    let kept = minecraft.skins().list().unwrap();
+    assert!(kept.iter().any(|skin| skin.image == theirs), "it is kept");
 }
 
 #[tokio::test]
