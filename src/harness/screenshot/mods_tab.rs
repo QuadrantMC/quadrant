@@ -382,7 +382,7 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     let menu = stage.update(|window, _| {
         let rem = window.rem_size();
         let width = window.viewport_size().width;
-        point(width - rems(4.9) * rem, rems(17.6) * rem)
+        point(width - rems(4.9) * rem, rems(23.2) * rem)
     })?;
     stage.press(menu, 1)?;
     stage.draw()?;
