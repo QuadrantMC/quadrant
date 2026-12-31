@@ -199,7 +199,7 @@ fn launcher(folders: &Folders, base: &str, events: Events, minecraft: Arc<Minecr
         folders.config.clone(),
         events,
         minecraft,
-        &[gate::FEATURE.to_string()],
+        &["launcher".to_string()],
     )
 }
 
@@ -791,7 +791,17 @@ async fn a_rollback_waits_for_what_another_process_installs() {
     assert!(!other.is_shown());
     let starts = tokio::spawn({
         let launcher = games.launcher.clone();
-        async move { launcher.play("a", PlayOptions { demo: true }).await }
+        async move {
+            launcher
+                .play(
+                    "a",
+                    PlayOptions {
+                        demo: true,
+                        ..PlayOptions::default()
+                    },
+                )
+                .await
+        }
     });
     let installing = |event: &HostEvent| matches!(event, HostEvent::Instance(event) if matches!(event.change, InstanceChange::Installing(_)));
     next_event(&mut games.events, installing).await;
