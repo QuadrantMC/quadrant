@@ -46,6 +46,7 @@ use quadrant_core::{
     content::ContentLocation,
     events::HostEvent,
     http::get_user_agent,
+    install::modpack::delete_unfinished_modpacks,
     models::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
@@ -391,11 +392,15 @@ impl QuadrantHost {
     }
 
     /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days), and
-    /// deletes for good what was deleted long ago.
+    /// deletes for good what was deleted long ago or never got finished.
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
         if let Err(error) = self.empty_recently_deleted().await {
             log::warn!("Couldn't empty what was recently deleted: {error:#}");
+        }
+        let mc_folder = self.get_minecraft_folder();
+        if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
+            log::warn!("Couldn't delete what is left of imports: {error:#}");
         }
         if let Err(error) = self.prune_pictures() {
             log::warn!("Couldn't look for pictures that nothing has: {error:#}");
