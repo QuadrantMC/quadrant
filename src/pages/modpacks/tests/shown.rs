@@ -226,6 +226,28 @@ fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn another_tab_closes_the_uploads(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (page, mut cx) = open(dir.path(), cx);
+    let mut pack = (*local("Pack", None)).clone();
+    pack.mods = vec![online("sodium")];
+    show_local(vec![pack], &mut cx);
+    press("pack-0", &mut cx);
+    at_rest(&mut cx);
+    assert!(is_shown("mod-sodium", &mut cx));
+    page.update(&mut cx, |page, cx| {
+        let mods = page.view.mods(cx).unwrap();
+        mods.update(cx, |mods, cx| mods.toggle_uploads(cx));
+    });
+    at_rest(&mut cx);
+    assert!(!is_shown("mod-sodium", &mut cx));
+    press("tabWorlds", &mut cx);
+    press("tabMods", &mut cx);
+    at_rest(&mut cx);
+    assert!(is_shown("mod-sodium", &mut cx));
+}
+
+#[gpui::test]
 fn an_exported_modpack_is_imported_under_a_free_name(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     write_packs(dir.path());
