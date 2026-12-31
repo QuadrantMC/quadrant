@@ -117,7 +117,7 @@ impl Folder {
                 match chosen {
                     Ok(Some(paths)) => {
                         if let Some(folder) = paths.into_iter().next() {
-                            return this.consider(folder, window, cx);
+                            return this.consider(Some(folder), window, cx);
                         }
                     }
                     Ok(None) => {}
@@ -130,22 +130,19 @@ impl Folder {
         .detach();
     }
 
-    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = Backend::global(cx).host();
-        let folder = host.launcher().default_instances_folder().to_path_buf();
-        self.consider(folder, window, cx);
-    }
-
-    /// Looks what moving to `folder` takes, then asks for it.
-    fn consider(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Looks what moving to `folder`, or to the default one, takes, then asks
+    /// for it.
+    fn consider(&mut self, folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.doing = Doing::Choosing;
         cx.notify();
-        let picked = folder.clone();
         let task = Backend::global(cx).run(cx, |host| async move {
             let launcher = host.launcher();
             let list = launcher.list()?;
             let games = list.instances.len() + list.unreadable.len();
-            Ok((launcher.plan_move(picked).await?, games))
+            let default = || launcher.default_instances_folder().to_path_buf();
+            let folder = folder.unwrap_or_else(default);
+            let plan = launcher.plan_move(folder.clone()).await?;
+            Ok((folder, plan, games))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -153,7 +150,7 @@ impl Folder {
                 this.doing = Doing::Nothing;
                 cx.notify();
                 match result {
-                    Ok((plan, games)) => this.ask(folder, plan, games, window, cx),
+                    Ok((folder, plan, games)) => this.ask(folder, plan, games, window, cx),
                     Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                 }
             });
@@ -271,7 +268,7 @@ impl Folder {
                 cx,
             )
             .debug_selector(|| "reset-games-folder".into())
-            .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.consider(None, window, cx)))
         });
         h_flex()
             .flex_wrap()
@@ -390,7 +387,7 @@ mod tests {
         assert!(cx.debug_bounds("reset-games-folder").is_none());
 
         folder.update_in(&mut cx, |folder, window, cx| {
-            folder.consider(elsewhere.clone(), window, cx)
+            folder.consider(Some(elsewhere.clone()), window, cx)
         });
         asked(&mut cx);
         assert_ne!(launcher.instances_folder().unwrap(), elsewhere);

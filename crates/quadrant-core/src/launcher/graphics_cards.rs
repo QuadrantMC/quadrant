@@ -132,10 +132,12 @@ mod linux {
     /// Names and values in turns.
     fn pairs(words: Vec<String>) -> Vec<EnvVar> {
         words
-            .chunks_exact(2)
-            .map(|pair| EnvVar {
-                name: pair[0].clone(),
-                value: pair[1].clone(),
+            .as_chunks()
+            .0
+            .iter()
+            .map(|[name, value]| EnvVar {
+                name: name.clone(),
+                value: value.clone(),
             })
             .filter(EnvVar::is_usable)
             .collect()
