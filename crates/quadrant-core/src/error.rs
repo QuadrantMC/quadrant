@@ -77,10 +77,12 @@ pub enum ErrorCode {
     /// The file is no picture that Minecraft takes as a skin.
     NotASkin,
     SkinMissing,
+    /// The file is no modpack that Quadrant exported, or a damaged one.
+    NotAModpackFile,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 67] = [
+    pub const ALL: [ErrorCode; 68] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -148,6 +150,7 @@ impl ErrorCode {
         Self::InstanceModpackMissing,
         Self::NotASkin,
         Self::SkinMissing,
+        Self::NotAModpackFile,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -219,6 +222,7 @@ impl ErrorCode {
             Self::InstanceModpackMissing => "errorInstanceModpackMissing",
             Self::NotASkin => "errorNotASkin",
             Self::SkinMissing => "errorSkinMissing",
+            Self::NotAModpackFile => "errorNotAModpackFile",
         }
     }
 

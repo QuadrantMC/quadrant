@@ -7,8 +7,11 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::HostEvent,
-    install::modpack::{
-        CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
+    install::{
+        import::{PackedModpack, import_modpack, read_export},
+        modpack::{
+            CloudInstall, Replaced, install_modpack, install_synced_modpack, replaced_by_install,
+        },
     },
     models::{
         CloudLink, InstalledModpack, LocalModpack, ModLoader, NO_VERSION,
@@ -172,6 +175,18 @@ impl QuadrantHost {
             export_modpack_to(&mc_folder, &modpack, &destination, &event_sink)
         })
         .await?
+    }
+
+    /// See [`read_export`].
+    pub async fn read_export(&self, archive: PathBuf) -> Result<PackedModpack> {
+        tokio::task::spawn_blocking(move || read_export(&archive)).await?
+    }
+
+    /// Makes a file that [`Self::export_modpack_to`] wrote the new modpack
+    /// `name`.
+    pub async fn import_modpack(&self, archive: PathBuf, name: String) -> Result<()> {
+        let mc_folder = self.get_minecraft_folder()?;
+        tokio::task::spawn_blocking(move || import_modpack(&mc_folder, &archive, &name)).await?
     }
 
     /// Records the file hashes older manifests lack. Hosts run it in the

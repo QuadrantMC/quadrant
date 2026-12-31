@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod folders;
+pub(super) mod folders;
 mod same_file;
 
 use folders::{FileSwap, NewPackFolder, StagingDir};

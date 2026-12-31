@@ -41,7 +41,7 @@
 //! - [`twins`]: a mod that both providers have, and which one the user prefers
 //! - [`install_defaults`]: the modpack, game version and loader a mod is installed for
 //! - [`modpacks`]: listing, applying, editing and exporting the local modpacks
-//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack, also from a file
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - `launcher`: with the feature of that name, instances and what they need to start

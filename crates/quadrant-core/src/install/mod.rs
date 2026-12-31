@@ -1,4 +1,6 @@
-//! Installing a mod, a resource pack or a shader pack from its provider.
+//! Installing a mod, a resource pack or a shader pack from its provider. A
+//! whole modpack comes from its list of mods ([`modpack`]) or from a file
+//! ([`import`]).
 
 use crate::{
     Result,
@@ -17,6 +19,7 @@ use crate::{
 };
 use std::path::Path;
 
+pub mod import;
 pub mod modpack;
 mod newest;
 

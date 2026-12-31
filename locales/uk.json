@@ -327,6 +327,7 @@
   "errorJavaUnavailable": "Для цього комп'ютера немає такої Java. Виберіть іншу версію або власну Java.",
   "errorNotASkin": "Це не скін. Скін — це PNG-зображення розміром 64 × 64 або 64 × 32 пікселі.",
   "errorSkinMissing": "Цього скіна більше немає в теці скінів.",
+  "errorNotAModpackFile": "Це не модпак, експортований із Quadrant, або файл пошкоджено. Quadrant імпортує файли, назва яких закінчується на .quadrantExport.zip.",
   "errorJavaUnusable": "Ця Java не працює. Перевірте шлях або дозвольте Quadrant вибрати Java.",
   "errorInvalidArguments": "Не вдалося прочитати аргументи. Перевірте, чи закрито всі лапки.",
   "uploadUnknownMods": "Вивантажити невідомі моди",

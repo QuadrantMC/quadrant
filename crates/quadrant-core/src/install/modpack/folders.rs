@@ -102,9 +102,9 @@ impl Drop for FileSwap {
     }
 }
 
-/// The `.quadrant-install-*` folder a pack install downloads into. It is
+/// The folder a pack install downloads into, or an import unpacks into. It is
 /// removed however the install ends, including when its future is dropped.
-pub(super) struct StagingDir(pub(super) PathBuf);
+pub(in crate::install) struct StagingDir(pub(in crate::install) PathBuf);
 
 impl Drop for StagingDir {
     fn drop(&mut self) {

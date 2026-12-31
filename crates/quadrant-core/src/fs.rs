@@ -117,6 +117,17 @@ impl Digests for Hasher {
     }
 }
 
+impl Write for Hasher {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Copies `reader` into `writer` and hashes the bytes copied.
 pub(crate) fn copy_hashing<D: Digests>(
     reader: &mut impl Read,

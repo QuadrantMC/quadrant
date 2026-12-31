@@ -317,6 +317,7 @@
   "errorJavaUnavailable": "There is no such Java for this computer. Choose another version or your own Java.",
   "errorNotASkin": "This isn't a skin. A skin is a PNG picture of 64 × 64 or 64 × 32 pixels.",
   "errorSkinMissing": "This skin is no longer in the skins folder.",
+  "errorNotAModpackFile": "This isn't a modpack that Quadrant exported, or the file is damaged. Quadrant imports files that end in .quadrantExport.zip.",
   "errorJavaUnusable": "This Java doesn't work. Check the path, or let Quadrant pick a Java.",
   "errorInvalidArguments": "The arguments can't be read. Check that every quote is closed.",
   "uploadUnknownMods": "Upload unknown mods",
