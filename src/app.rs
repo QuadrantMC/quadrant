@@ -472,7 +472,7 @@ impl QuadrantApp {
         page
     }
 
-    #[cfg(all(test, feature = "launcher"))]
+    #[cfg(test)]
     pub fn route(&self) -> Route {
         self.history.current()
     }

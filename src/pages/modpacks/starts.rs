@@ -212,8 +212,8 @@ fn straight_into(
     let title = muted(t("straightInto")).px_3().pb_1().into_any_element();
     let rows = destinations.iter().enumerate().map(|(at, destination)| {
         let icon = match destination.to {
-            QuickPlay::World { .. } => MdIcon::WbSunny,
-            QuickPlay::Server { .. } => MdIcon::Computer,
+            QuickPlay::World { .. } => MdIcon::Public,
+            QuickPlay::Server { .. } => MdIcon::Dns,
         };
         let name = destination.name.clone().into();
         let how = PlayOptions {

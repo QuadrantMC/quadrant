@@ -99,6 +99,8 @@ md_icons! {
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     CloudOff => "cloud-off",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Dns => "dns",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     FiberManualRecord => "fiber-manual-record",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     PushPin => "push-pin",
