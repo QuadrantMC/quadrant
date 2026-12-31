@@ -5,16 +5,10 @@
 //! [`content`](crate::content) and the launcher's worlds, because other files
 //! name them.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
-    time::SystemTime,
-};
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use futures::{StreamExt as _, stream};
-use once_cell::sync::Lazy;
 use serde::Serialize;
 
 use crate::{
@@ -22,14 +16,14 @@ use crate::{
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{Hashes, hash_file, is_single_path_component, lock_file},
+    fs::{hash_file, is_single_path_component, lock_file},
     install::count_installed,
     models::{ModLoader, ModSource, ModType},
     on_off::{DiskFile, find_file},
     ports::{EventSink, SettingsStore},
     providers::{
-        FileTarget, IdentifiedMod, Provider, Release, ReleaseType, UnknownJar,
-        curseforge_fingerprint::compute_hash, identify_jars, release::pick_newer,
+        FileTarget, IdentifiedMod, Provider, Release, ReleaseType, UnknownJar, identify_jars,
+        release::pick_newer,
     },
     rules::{Rules, RulesFile},
     settings,
@@ -37,8 +31,6 @@ use crate::{
 };
 
 const RULES_LOCK: &str = ".quadrantPack.json.lock";
-/// The largest file that is looked up. It is read as a whole for that.
-const MAX_FILE: u64 = 1024 * 1024 * 1024;
 /// How many projects are asked about at once.
 const AT_ONCE: usize = 6;
 
@@ -298,49 +290,25 @@ pub(crate) fn is_file(path: &Path, sha512: &str) -> bool {
     hash_file(path).is_ok_and(|hashes| hashes.sha512.eq_ignore_ascii_case(sha512))
 }
 
-/// Hashes that were taken before, for as long as the file doesn't change.
-type Known = HashMap<(PathBuf, u64, SystemTime), Arc<(Hashes, u32)>>;
-static KNOWN: Lazy<Mutex<Known>> = Lazy::new(Mutex::default);
-
 fn read_unknown(folder: &Path, file_name: String) -> Option<UnknownJar> {
     if !is_single_path_component(&file_name) {
         return None;
     }
     let DiskFile { path, is_on } = find_file(folder, &file_name)?;
-    let metadata = path.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE {
+    if !path.is_file() {
         return None;
     }
-    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let key = (path.clone(), metadata.len(), metadata.modified().ok()?);
-    let before = known().get(&key).cloned();
-    let hashes = match before {
-        Some(hashes) => hashes,
-        None => {
-            let contents = std::fs::read(&path)
-                .inspect_err(|error| log::warn!("Can't read {}: {error}", path.display()))
-                .ok()?;
-            let hashes = Arc::new((Hashes::of(&contents), compute_hash(&contents)));
-            known().insert(key, hashes.clone());
-            hashes
-        }
-    };
-    let (Hashes { sha1, sha512 }, fingerprint) = &*hashes;
-    Some(UnknownJar {
-        file_name,
-        size: metadata.len(),
-        is_jar: false,
-        sha1: sha1.clone(),
-        sha512: sha512.clone(),
-        fingerprint: *fingerprint,
-        is_on,
-    })
+    let file = UnknownJar::read(&path, file_name)
+        .inspect_err(|error| log::warn!("Can't read {}: {error}", path.display()))
+        .ok()?;
+    Some(UnknownJar { is_on, ..file })
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::{
+        fs::Hashes,
         models::PrereleaseChoice,
         test_support::{MemorySettings, ProviderServer},
     };

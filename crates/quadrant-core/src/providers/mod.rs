@@ -1,6 +1,10 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
+    time::SystemTime,
+};
 
 use anyhow::anyhow;
 use chrono::{DateTime, Utc};
@@ -313,19 +317,35 @@ const MAX_IDENTIFIED: u64 = 2 * 1024 * 1024 * 1024;
 
 impl UnknownJar {
     /// Reads and hashes the file at `path`, which `file_name` stands for in the
-    /// answers.
+    /// answers. The hashes are remembered for as long as the file doesn't
+    /// change.
     pub fn read(path: &Path, file_name: String) -> std::io::Result<Self> {
-        if std::fs::metadata(path)?.len() > MAX_IDENTIFIED {
+        type Key = (PathBuf, u64, SystemTime);
+        static KNOWN: LazyLock<moka::sync::Cache<Key, Arc<(Hashes, u32)>>> =
+            LazyLock::new(|| moka::sync::Cache::new(4096));
+
+        let metadata = std::fs::metadata(path)?;
+        if metadata.len() > MAX_IDENTIFIED {
             return Err(std::io::ErrorKind::FileTooLarge.into());
         }
-        let contents = std::fs::read(path)?;
-        let Hashes { sha1, sha512 } = Hashes::of(&contents);
+        let key = (path.to_path_buf(), metadata.len(), metadata.modified()?);
+        let known = match KNOWN.get(&key) {
+            Some(known) => known,
+            None => {
+                let contents = std::fs::read(path)?;
+                let fingerprint = curseforge_fingerprint::compute_hash(&contents);
+                let known = Arc::new((Hashes::of(&contents), fingerprint));
+                KNOWN.insert(key, known.clone());
+                known
+            }
+        };
+        let (Hashes { sha1, sha512 }, fingerprint) = &*known;
         Ok(Self {
-            size: contents.len() as u64,
+            size: metadata.len(),
             is_jar: is_jar(path),
-            sha1,
-            sha512,
-            fingerprint: curseforge_fingerprint::compute_hash(&contents),
+            sha1: sha1.clone(),
+            sha512: sha512.clone(),
+            fingerprint: *fingerprint,
             file_name,
             is_on: true,
         })
