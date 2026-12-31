@@ -52,6 +52,8 @@ pub enum MinecraftError {
     NoMinecraft,
     /// Playing offline takes a Minecraft session on this computer first.
     NeverOnline,
+    /// Somebody who plays on this computer has the name already.
+    NameTaken,
     /// Minecraft asked to slow down with changes of the skin or the cape, so
     /// none is sent for some minutes.
     TooManyChanges,
@@ -91,6 +93,7 @@ impl fmt::Display for MinecraftError {
             Self::NotApproved => "Mojang hasn't approved Quadrant for Minecraft sign-ins yet",
             Self::NoMinecraft => "this Microsoft account has no Minecraft: Java Edition profile",
             Self::NeverOnline => "play online once on this computer before you play offline",
+            Self::NameTaken => "somebody on this computer has that name already",
             Self::TooManyChanges => {
                 "Minecraft takes no more changes of the skin for now; try again in a few minutes"
             }

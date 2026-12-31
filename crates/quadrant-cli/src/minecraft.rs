@@ -6,7 +6,9 @@ mod skin;
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
 use quadrant_core::{
-    account::minecraft::{Connection, MinecraftError, Protection},
+    account::minecraft::{
+        Connection, MinecraftError, Protection, offline_name::OfflineName, xbox::Profile,
+    },
     error::is_unreachable,
 };
 use quadrant_host::minecraft::{ConnectedAccount, Minecraft, MinecraftStatus};
@@ -35,10 +37,69 @@ pub enum MinecraftCommand {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Names of your own to play offline with on this computer. They need a
+    /// connected account that owns the game.
+    #[command(subcommand)]
+    OfflineName(OfflineNameCommand),
     /// Keep skins on this computer or on all of them, and change what your
     /// players wear.
     #[command(subcommand)]
     Skin(skin::SkinCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OfflineNameCommand {
+    /// Show the names.
+    List,
+    /// Add a name, which `instance play --account` and `instance set --account`
+    /// then take.
+    Add {
+        /// 3 to 16 letters (A to Z), digits or underscores.
+        name: String,
+    },
+    /// Remove a name. Your worlds keep what that player has in them.
+    Remove { name: String },
+}
+
+async fn offline_name(command: OfflineNameCommand, minecraft: &Minecraft) -> Result<Report> {
+    match command {
+        OfflineNameCommand::List => {
+            let names = minecraft.offline_names()?.into_iter();
+            let names: Vec<_> = names.map(|player| player.name).collect();
+            Report::new(&names, |names| match names.is_empty() {
+                true => "There are no offline names.".to_string(),
+                false => names.join("\n"),
+            })
+        }
+        OfflineNameCommand::Add { name } => {
+            let Some(offline) = OfflineName::new(&name) else {
+                bail!("a name has 3 to 16 letters (A to Z), digits or underscores");
+            };
+            minecraft.add_offline_name(offline).await?;
+            Ok(Report::message(format!(
+                "Added {name}. Play with `quadrantmc instance play ID --account {name}`."
+            )))
+        }
+        OfflineNameCommand::Remove { name } => {
+            let names = minecraft.offline_names()?;
+            let player = called_so(names, &name)
+                .ok_or_else(|| anyhow!("there is no offline name {name:?}"))?;
+            minecraft.remove_offline_name(player.uuid)?;
+            Ok(Report::message(format!("Removed {}.", player.name)))
+        }
+    }
+}
+
+fn called_so(players: Vec<Profile>, name: &str) -> Option<Profile> {
+    let mut players = players.into_iter();
+    players.find(|player| player.name.eq_ignore_ascii_case(name))
+}
+
+/// Everybody who can play offline here, under a name of an account or not.
+pub fn known_offline(minecraft: &Minecraft) -> Result<Vec<Profile>> {
+    let mut players = minecraft.offline_players();
+    players.extend(minecraft.offline_names()?);
+    Ok(players)
 }
 
 pub async fn run(command: MinecraftCommand, ctx: &Ctx) -> Result<Report> {
@@ -47,9 +108,14 @@ pub async fn run(command: MinecraftCommand, ctx: &Ctx) -> Result<Report> {
         MinecraftCommand::Skin(command) => return skin::run(command, ctx).await,
         _ => ctx.require_account_build()?,
     }
+    if let MinecraftCommand::OfflineName(command) = command {
+        return offline_name(command, minecraft).await;
+    }
     let status = minecraft.status().await?;
     match command {
-        MinecraftCommand::Skin(_) | MinecraftCommand::Status => Report::new(&status, describe),
+        MinecraftCommand::Skin(_) | MinecraftCommand::OfflineName(_) | MinecraftCommand::Status => {
+            Report::new(&status, describe)
+        }
         MinecraftCommand::Default { account } => {
             let connection = named(&status, &account)?;
             minecraft.make_default(connection.id).await?;
@@ -119,15 +185,13 @@ async fn chosen(minecraft: &Minecraft, account: Option<&str>) -> Result<Connecti
     }
 }
 
-/// The id of the Minecraft account called `account`. Those who can play
+/// The id of the Minecraft account or the offline name called `account`. Those who can play
 /// offline are known here, so that takes no network.
 pub async fn find_player(minecraft: &Minecraft, account: &str) -> Result<Uuid> {
     if let Ok(uuid) = account.parse() {
         return Ok(uuid);
     }
-    let known = minecraft.offline_players().into_iter();
-    let mut known = known.filter(|player| player.name.eq_ignore_ascii_case(account));
-    if let Some(player) = known.next() {
+    if let Some(player) = called_so(known_offline(minecraft)?, account) {
         return Ok(player.uuid);
     }
     let status = match minecraft.status().await {

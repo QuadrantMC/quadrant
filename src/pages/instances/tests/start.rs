@@ -2,7 +2,7 @@
 //! script for Java.
 
 use httpmock::Method::POST;
-use quadrant_core::events::PlayingAs;
+use quadrant_core::{account::minecraft::offline_name::OfflineName, events::PlayingAs};
 
 use super::{
     games::{log, script},
@@ -177,4 +177,39 @@ fn a_running_game_is_opened_in_the_programs_that_are_set(cx: &mut TestAppContext
     assert!(!app.shows("open-VisualVM"));
     app.press("escape");
     app.ends();
+}
+
+#[gpui::test]
+fn an_entry_is_played_with_a_made_up_name(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let options = script(&app);
+    let id = app.make("Survival", options);
+    app.has_accounts("made-up");
+    let name = OfflineName::new("Herobrine").unwrap();
+    let (host, uuid) = (app.host(), name.uuid());
+    app.cx.update(|_, cx| {
+        let add = Backend::global(cx).run(cx, |host| async move {
+            Ok(host.minecraft().add_offline_name(name).await?)
+        });
+        cx.spawn(async move |cx| {
+            add.await.unwrap();
+            cx.update(Players::changed)
+        })
+        .detach();
+    });
+    app.wait("the name", |app| app.players() == 3);
+
+    app.start("play-as-2");
+    app.wait_shown("stop-pack-0");
+    app.wait("its lines", |app| log(app).contains("ready"));
+    assert!(log(&mut app).contains("--username Herobrine"));
+    app.ends();
+
+    app.start("always-2");
+    app.wait("the player", |app| {
+        host.launcher().get(&id).unwrap().instance.account == Some(uuid) && !app.shows("always-2")
+    });
+    app.click("where-0");
+    app.wait_shown("play-as-2");
+    assert!(!app.shows("play-offline"), "they never play online");
 }

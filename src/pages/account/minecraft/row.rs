@@ -7,16 +7,17 @@ use gpui::{
     prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, v_flex};
-use quadrant_core::account::minecraft::{Connection, Protection};
+use quadrant_core::account::minecraft::{Connection, Protection, xbox::Profile};
 
 use super::{
     Asks, MinecraftSection, Shown,
     dialogs::{self, Reason, Whose},
     op::{Op, Remedy},
+    picture::Picture,
 };
 use crate::{
     assets::MdIcon,
-    i18n::t,
+    i18n::{t, t_with},
     ops::{self, InFlight, op_button, opener},
     pages::modpacks::menu::{button as menu_button, danger_entry, entry},
     prefs::Prefs,
@@ -49,7 +50,7 @@ fn button(part: &str, index: usize, tone: Tone, label: &str, cx: &App) -> Button
         .debug_selector(move || id)
 }
 
-fn head(shown: &Shown) -> Div {
+fn head(shown: Option<&Picture>) -> Div {
     let p = theme::palette();
     let place = div()
         .flex_none()
@@ -60,7 +61,7 @@ fn head(shown: &Shown) -> Div {
         .overflow_hidden()
         .rounded(theme::radius_tile())
         .bg(p.surface);
-    match &shown.head {
+    match shown {
         Some(head) => place.child(head.element().size_full().rounded(theme::radius_tile())),
         None => place.child(Icon::new(MdIcon::Person).size_6().text_color(p.text_muted)),
     }
@@ -101,6 +102,77 @@ fn who(connection: &Connection, line: SharedString, cx: &App) -> Div {
                 }),
         )
         .child(div().text_sm().text_color(p.text_muted).child(line))
+}
+
+/// The names to play offline with, and the button that adds one.
+pub(super) fn offline_names(names: &[Profile], cx: &mut Context<MinecraftSection>) -> Div {
+    let p = theme::palette();
+    let add = widgets::small_pill_button(
+        "offline-name-add",
+        Tone::Neutral,
+        t("offlineNameAddEllipsis"),
+        None,
+        cx,
+    )
+    .debug_selector(|| "offline-name-add".into())
+    .on_click(|_, window, cx| dialogs::add_name(window, cx));
+    let title = h_flex()
+        .w_full()
+        .flex_wrap()
+        .justify_between()
+        .gap_2()
+        .pl_1()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(rems(12.))
+                .child(div().font_weight(FontWeight::BOLD).child(t("offlineNames")))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.text_muted)
+                        .child(t("offlineNamesHint")),
+                ),
+        )
+        .child(add);
+    let rows = names.iter().enumerate().map(|(index, player)| {
+        let name = Prefs::hide(&player.name, cx);
+        let label = t_with("offlineNameRemove", &[("name", &name)]);
+        let remove = button(
+            "remove-name",
+            index,
+            Tone::Neutral,
+            "offlineNameRemoveShort",
+            cx,
+        )
+        .accessibility_label(label);
+        let row = h_flex().w_full().flex_wrap().gap_3();
+        card()
+            .debug_selector(move || format!("offline-name-{index}"))
+            .child(
+                row.child(head(None))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rems(9.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(name),
+                    )
+                    .child(op_button(
+                        remove,
+                        Op::RemoveName(player.uuid),
+                        ops::start,
+                        cx,
+                    )),
+            )
+    });
+    let rows: Vec<_> = rows.collect();
+    v_flex()
+        .w_full()
+        .pt_2()
+        .gap_2p5()
+        .child(title)
+        .children(rows)
 }
 
 impl MinecraftSection {
@@ -152,7 +224,7 @@ impl MinecraftSection {
                 .w_full()
                 .flex_wrap()
                 .gap_3()
-                .child(head(shown))
+                .child(head(shown.head.as_ref()))
                 .child(who(connection, protection(connection), cx))
                 .child(op_button(
                     disconnect,
@@ -214,7 +286,7 @@ impl MinecraftSection {
                     .flex_wrap()
                     .gap_3()
                     .child(default)
-                    .child(head(shown))
+                    .child(head(shown.head.as_ref()))
                     .child(who(connection, line, cx))
                     .child(
                         h_flex()

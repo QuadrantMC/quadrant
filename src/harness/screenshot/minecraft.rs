@@ -56,6 +56,11 @@ pub async fn card(stage: &Stage, camera: &Camera) -> Result<()> {
     })?;
     camera.take(stage, "minecraft-change-password.png").await?;
     stage.close_dialogs().await?;
+    on_minecraft(stage, |section, window, cx| {
+        section.preview_add_name(window, cx)
+    })?;
+    camera.take(stage, "minecraft-offline-name.png").await?;
+    stage.close_dialogs().await?;
     looks(stage, camera).await?;
     skins(stage, camera, "").await
 }

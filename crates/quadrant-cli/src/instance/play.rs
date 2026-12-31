@@ -47,7 +47,7 @@ pub struct PlayArgs {
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
-    /// Play as this Minecraft account once [default: the instance's, or else
+    /// Play as this Minecraft account or offline name once [default: the instance's, or else
     /// the default one]
     #[arg(long, value_name = "ACCOUNT", conflicts_with = "demo")]
     account: Option<String>,
@@ -126,7 +126,11 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         }
     };
     let game = started.map_err(|error| in_words(error, &id, args.offline))?;
-    ctx.out.note(describe(&game, args.offline));
+    let made_up = ctx.host.minecraft().offline_names().unwrap_or_default();
+    let is_made_up = made_up
+        .iter()
+        .any(|player| matches!(&game.player, PlayingAs::Offline { name } if *name == player.name));
+    ctx.out.note(describe(&game, args.offline || is_made_up));
     if args.detach {
         let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
         let log = log.display();

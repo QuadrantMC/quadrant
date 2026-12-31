@@ -1,6 +1,7 @@
 //! More than one connected account, and who plays.
 
 use chrono::Duration;
+use quadrant_core::account::minecraft::offline_name::OfflineName;
 use uuid::Uuid;
 
 use super::*;
@@ -319,4 +320,97 @@ async fn without_a_network_the_last_default_plays() {
     let minecraft = host.minecraft();
     assert_eq!(plays(minecraft, PlayAs::default()).await, expected("jeb_"));
     assert_eq!(plays(minecraft, as_player(NOTCH)).await, expected("Notch"));
+}
+
+fn made_up(name: &str) -> (OfflineName, PlayAs) {
+    let name = OfflineName::new(name).unwrap();
+    let who = PlayAs {
+        account: Some(name.uuid()),
+        offline: false,
+    };
+    (name, who)
+}
+
+#[tokio::test]
+async fn a_made_up_name_plays_offline_for_who_owns_the_game() {
+    let setup = Setup::new();
+    let minecraft = setup.minecraft();
+    let (name, who) = made_up("Herobrine");
+    let nobody = minecraft.add_offline_name(name.clone()).await;
+    assert!(matches!(nobody, Err(MinecraftError::NotConnected)));
+    connect(minecraft, None).await.unwrap();
+
+    // Having it connected is enough, on a computer it never played on too.
+    let (folders, other) = other_computer();
+    setup.fake.cloud().has_no_profiles = true;
+    let unowned = other.minecraft().add_offline_name(name.clone()).await;
+    assert!(matches!(unowned, Err(MinecraftError::NoMinecraft)));
+    setup.fake.cloud().has_no_profiles = false;
+    other.minecraft().add_offline_name(name).await.unwrap();
+
+    setup.fake.cloud().api_down = true;
+    let host = folders.host();
+    let expected = ("Herobrine".to_string(), false);
+    assert_eq!(plays(host.minecraft(), who).await, expected);
+    let default = plays(host.minecraft(), PlayAs::default()).await;
+    assert_eq!(default.0, "Notch", "it takes nobody's place");
+    setup.fake.cloud().api_down = false;
+
+    host.minecraft().disconnect(setup.id()).await.unwrap();
+    let error = refused_as(host.minecraft().player(who).await);
+    assert!(matches!(error, MinecraftError::NotConnected), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_made_up_name_needs_a_new_proof_after_a_while() {
+    let setup = Setup::new();
+    connect(setup.minecraft(), None).await.unwrap();
+    let (name, who) = made_up("Herobrine");
+    setup.minecraft().add_offline_name(name).await.unwrap();
+    let folders = &setup.fixture.folders;
+    let old = folders.host();
+    old.minecraft().kept.age_players(Duration::days(31));
+
+    setup.fake.cloud().api_down = true;
+    assert!(folders.host().minecraft().player(who).await.is_ok());
+    setup.fake.cloud().api_down = false;
+    setup.fake.cloud().microsoft_down = true;
+    assert!(folders.host().minecraft().player(who).await.is_ok());
+    setup.fake.cloud().microsoft_down = false;
+    setup.fake.cloud().revoked = true;
+    let error = refused_as(folders.host().minecraft().player(who).await);
+    assert!(
+        matches!(error, MinecraftError::ReconnectNeeded),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn made_up_names_are_told_apart_and_end_with_the_sign_in() {
+    let (setup, ..) = Setup::with_two().await;
+    let minecraft = setup.minecraft();
+    let (name, who) = made_up("Herobrine");
+    minecraft.add_offline_name(name.clone()).await.unwrap();
+    for taken in ["herobrine", "NOTCH", "Jeb_"] {
+        let added = minecraft.add_offline_name(made_up(taken).0).await;
+        assert!(matches!(added, Err(MinecraftError::NameTaken)), "{taken}");
+    }
+    let is_hidden = || {
+        let mut known = minecraft.known_players().into_iter();
+        known.any(|(name, _)| name == "Herobrine")
+    };
+    assert!(is_hidden());
+    minecraft.remove_offline_name(name.uuid()).unwrap();
+    assert!(minecraft.offline_names().unwrap().is_empty());
+    assert!(is_hidden(), "older logs still have it");
+    let error = refused_as(minecraft.player(who).await);
+    assert!(matches!(error, MinecraftError::AccountGone), "{error:?}");
+
+    minecraft.add_offline_name(name).await.unwrap();
+    // Another sign-in, by a build that knows nothing of the names.
+    let folders = &setup.fixture.folders;
+    folders.set(&crate::keyring::LAST_LOGIN, Some("next".to_string()));
+    assert!(minecraft.offline_names().unwrap().is_empty());
+    minecraft.forget().unwrap();
+    assert!(!is_hidden());
 }

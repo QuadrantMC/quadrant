@@ -2,8 +2,11 @@
 //! wrong with it.
 
 use gpui::{App, SharedString};
-use quadrant_core::account::minecraft::{ConnectionId, MinecraftError, secret::Password};
+use quadrant_core::account::minecraft::{
+    ConnectionId, MinecraftError, offline_name::OfflineName, secret::Password,
+};
 use quadrant_host::QuadrantHost;
+use uuid::Uuid;
 
 use crate::{
     i18n::{describe, t},
@@ -26,10 +29,14 @@ pub enum Op {
     MakeDefault(ConnectionId),
     AskEveryTime(bool),
     Disconnect(ConnectionId),
+    /// Adds a name to play offline with.
+    AddName(OfflineName),
+    RemoveName(Uuid),
 }
 
 impl Op {
-    /// The connection it does something to, unless it is about all of them.
+    /// The connection it does something to, unless it is about all of them or
+    /// about an offline name.
     pub fn account(&self) -> Option<ConnectionId> {
         match self {
             Self::Check(id)
@@ -38,8 +45,12 @@ impl Op {
             | Self::RemovePassword(id, _)
             | Self::MakeDefault(id)
             | Self::Disconnect(id) => Some(*id),
-            Self::AskEveryTime(_) => None,
+            Self::AskEveryTime(_) | Self::AddName(_) | Self::RemoveName(_) => None,
         }
+    }
+
+    fn is_of_names(&self) -> bool {
+        matches!(self, Self::AddName(_) | Self::RemoveName(_))
     }
 }
 
@@ -51,10 +62,13 @@ impl ops::Op for Op {
     type Done = Outcome;
 
     /// One thing at a time is done to an account. Asking every time decides
-    /// what becomes of every password.
+    /// what becomes of every password. The offline names are apart from both.
     fn waits_for(&self, running: &Self) -> bool {
         match (self, running) {
             (Self::MakeDefault(_), Self::MakeDefault(_)) => true,
+            _ if self.is_of_names() || running.is_of_names() => {
+                self.is_of_names() && running.is_of_names()
+            }
             _ => {
                 let (account, other) = (self.account(), running.account());
                 account.is_none() || other.is_none() || account == other
@@ -75,6 +89,8 @@ impl ops::Op for Op {
             }
             Self::MakeDefault(id) => minecraft.make_default(id).await,
             Self::AskEveryTime(ask) => minecraft.ask_every_time(ask),
+            Self::AddName(name) => minecraft.add_offline_name(name).await,
+            Self::RemoveName(player) => minecraft.remove_offline_name(player),
             Self::Disconnect(id) => match minecraft.disconnect(id).await {
                 // Another computer was faster.
                 Err(MinecraftError::NotConnected) => Ok(()),
@@ -103,7 +119,10 @@ impl ops::Op for Op {
             Self::RemovePassword(..) => "minecraftPasswordRemoved",
             Self::Disconnect(_) => "minecraftDisconnected",
             // The section shows these.
-            Self::AskEveryTime(_) | Self::MakeDefault(_) => return,
+            Self::AskEveryTime(_)
+            | Self::MakeDefault(_)
+            | Self::AddName(_)
+            | Self::RemoveName(_) => return,
         };
         snackbar::show(cx, SnackbarKind::Success, t(done));
     }
@@ -131,6 +150,7 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
         MinecraftError::NotApproved => "errorMinecraftNotApproved",
         MinecraftError::NoMinecraft => "errorMinecraftNoMinecraft",
         MinecraftError::NeverOnline => "errorMinecraftNeverOnline",
+        MinecraftError::NameTaken => "errorMinecraftNameTaken",
         MinecraftError::TooManyChanges => "errorMinecraftTooManyChanges",
         MinecraftError::Refused(_) => "errorMinecraftRefused",
         MinecraftError::Failed(_) => return None,
@@ -181,6 +201,7 @@ pub fn lasting(error: &MinecraftError) -> Option<(SharedString, Remedy)> {
         | MinecraftError::WrongPassword
         | MinecraftError::Changed
         | MinecraftError::NeverOnline
+        | MinecraftError::NameTaken
         | MinecraftError::TooManyChanges
         | MinecraftError::Failed(_) => return None,
     };

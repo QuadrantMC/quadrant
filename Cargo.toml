@@ -49,6 +49,7 @@ hyper-util = { version = "0.1.20", default-features = false, features = [
 ] }
 keyring-core = { version = "1.0.1" }
 log = "0.4.35"
+md-5 = "0.11.0"
 moka = { version = "0.12.16", features = ["future", "sync"] }
 once_cell = "1.21.4"
 open = "5.4.5"

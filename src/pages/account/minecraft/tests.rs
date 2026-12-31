@@ -1171,6 +1171,7 @@ fn every_failure_has_words_in_every_language() {
             MinecraftError::NotApproved,
             MinecraftError::NoMinecraft,
             MinecraftError::NeverOnline,
+            MinecraftError::NameTaken,
             MinecraftError::TooManyChanges,
             MinecraftError::Refused(String::new()),
         ]
@@ -1327,4 +1328,39 @@ fn the_section_fits_every_window() {
             "{locale:?} {page}: {confirm:?}"
         );
     });
+}
+
+#[gpui::test]
+fn whoever_owns_the_game_adds_a_name_to_play_offline_with(cx: &mut TestAppContext) {
+    let (mut app, _) = App::open("no-names", (200, on(Value::Null)), cx);
+    app.wait_shown("minecraft-connect");
+    assert!(!app.shows("offline-name-add"), "nobody owns the game");
+    drop(app);
+
+    let token = "offline-names";
+    let account = on(connection("server", Some("Notch")));
+    let (mut app, _) = App::open(token, (200, account), cx);
+    let tokens = json!({ "access_token": format!("ms-{token}"), "expires_in": 3600 });
+    serve(token, POST, TOKEN, 200, tokens);
+    serve_xbox(token, notch());
+    let add = |app: &mut App, name: &str| {
+        app.wait_shown("offline-name-add");
+        app.click("offline-name-add");
+        app.wait_shown("offline-name");
+        app.write("offline-name", name);
+        app.click("confirm");
+    };
+    add(&mut app, "no spaces");
+    assert!(app.dialog_open() && app.told().is_none());
+    app.write("offline-name", "notch");
+    app.click("confirm");
+    app.wait("the refusal", |app| app.told().is_some());
+    assert!(app.dialog_open(), "another name can be tried");
+    app.write("offline-name", "Herobrine");
+    app.click("confirm");
+    app.wait_shown("offline-name-0");
+    assert!(!app.dialog_open());
+
+    app.click("minecraft-remove-name-0");
+    app.wait("the name to go", |app| !app.shows("offline-name-0"));
 }

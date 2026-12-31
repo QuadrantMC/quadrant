@@ -7,6 +7,7 @@ use quadrant_core::account::minecraft::{
     Connection, ConnectionId, MinecraftError, Protection,
     cloud_skins::SkinId,
     looks::{Cape, Look, Texture, WornSkin},
+    offline_name::OfflineName,
     skin_image::{self, SkinImage, SkinModel},
     skins::Skin,
     xbox::Profile,
@@ -55,6 +56,11 @@ fn connection(player: usize, protection: Protection) -> Connection {
     }
 }
 
+fn offline_names() -> Vec<Profile> {
+    let name = OfflineName::new("LanPartyAlex").expect("it is a name");
+    vec![name.profile()]
+}
+
 /// The head of a made-up player.
 pub fn sample_head(look: usize) -> skin_image::Picture {
     sample(look).image.head()
@@ -95,6 +101,7 @@ impl MinecraftSection {
             _ => Accounts::On {
                 accounts,
                 asks_every_time: false,
+                offline_names: offline_names(),
             },
         };
         self.replace(Loadable::Ready(accounts), cx);
@@ -117,6 +124,10 @@ impl MinecraftSection {
             self.problems.insert(id(1), problem);
         }
         cx.notify();
+    }
+
+    pub fn preview_add_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        dialogs::add_name(window, cx);
     }
 
     /// The dialog that connects, with the fields of a password.

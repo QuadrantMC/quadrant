@@ -227,6 +227,8 @@ Playing needs a Minecraft account that is connected in the app. The default one 
 
 When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--offline` plays that way on purpose, with your own name, and servers that check accounts don't let you in then. It takes one online start with the account on this computer first. After 30 days it checks the account again, if there is a connection. If that takes a Minecraft password this computer doesn't have, play once without `--offline` and with `--password-stdin`. `--demo` needs no account. Minecraft has it since 1.6.
 
+To play offline under another name, add it with `minecraft offline-name add NAME` and give it to `--account`. That takes a connected account that owns the game. The names stay on this computer until you sign out.
+
 With `--world` or `--server`, `play` goes straight there this one time, whatever the instance's own options say. Joining a server works since Minecraft 1.6 and opening a world since 1.20; an older one starts at its title screen.
 
 ```sh
@@ -272,6 +274,9 @@ quadrantmc account open | register
 quadrantmc minecraft status
 quadrantmc minecraft default ACCOUNT
 quadrantmc minecraft disconnect [ACCOUNT] [--yes]
+quadrantmc minecraft offline-name list
+quadrantmc minecraft offline-name add NAME
+quadrantmc minecraft offline-name remove NAME
 quadrantmc minecraft skin list
 quadrantmc minecraft skin add FILE [--name NAME] [--model classic|slim]
 quadrantmc minecraft skin edit SKIN [--name NAME] [--model classic|slim]

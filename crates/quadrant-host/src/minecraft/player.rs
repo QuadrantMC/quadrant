@@ -4,6 +4,7 @@
 use quadrant_core::{
     account::minecraft::{
         Connection, ConnectionId, MinecraftError,
+        offline_name::OfflineName,
         xbox::{MinecraftSession, Profile},
     },
     error::is_unreachable,
@@ -15,7 +16,8 @@ use super::{Minecraft, kept::Proven};
 /// Who should play. The default account plays unless one is chosen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlayAs {
-    /// The id of a Minecraft account, not of its connection.
+    /// The id of a Minecraft account, not of its connection, or of a name that
+    /// was made up to play offline with.
     pub account: Option<Uuid>,
     /// Starts the game without a session: nothing is asked for one, and no
     /// server lets the player in that checks who they are.
@@ -27,7 +29,8 @@ pub struct PlayAs {
 pub enum Player {
     Online(MinecraftSession),
     /// The player of the last session here, by choice or because a server that
-    /// is needed for a new one can't be reached.
+    /// is needed for a new one can't be reached. Or a made-up name, which only
+    /// ever plays offline.
     Offline(Profile),
 }
 
@@ -84,6 +87,62 @@ impl Minecraft {
         players.map(|proven| proven.profile).collect()
     }
 
+    /// The names that were made up to play offline with. They can play while a
+    /// connected account owns the game.
+    pub fn offline_names(&self) -> Result<Vec<Profile>, MinecraftError> {
+        let names = self.kept.offline_names()?;
+        Ok(names.iter().map(OfflineName::profile).collect())
+    }
+
+    /// Lets the user play offline as `name` on this computer, once one of the
+    /// connected accounts has proven that they own the game.
+    pub async fn add_offline_name(&self, name: OfflineName) -> Result<(), MinecraftError> {
+        self.account.access_token()?;
+        let sign_in = self.kept.sign_in();
+        self.prove_ownership()
+            .await
+            .map_err(|nobody| nobody.error)?;
+        self.kept.add_offline_name(sign_in, name)
+    }
+
+    /// `player` is the id of a made-up name. The worlds keep what they have of
+    /// that player, who is the same one once the name is added again.
+    pub fn remove_offline_name(&self, player: Uuid) -> Result<(), MinecraftError> {
+        self.kept.remove_offline_name(self.kept.sign_in(), player)
+    }
+
+    /// Makes sure that one of the connected accounts owns the game, by the same
+    /// proof that it would play offline with itself. An old proof counts only
+    /// while no new one can be got.
+    async fn prove_ownership(&self) -> Result<(), NoPlayer> {
+        let is_away = |error: &MinecraftError| matches!(error, MinecraftError::Failed(reason) if is_unreachable(reason));
+        let proven = self.kept.players();
+        if proven.iter().any(|proven| !proven.is_old) {
+            return Ok(());
+        }
+        let connections = match self.connections().await {
+            Err(error) if is_away(&error) && !proven.is_empty() => return Ok(()),
+            status => status?.connections,
+        };
+        let mut refusal = None;
+        for connection in connections {
+            let error = match self.session(connection.id).await {
+                Ok(_) => return Ok(()),
+                Err(error) => error,
+            };
+            let mut proven = self.kept.players().into_iter();
+            if is_away(&error) && proven.any(|proven| proven.id == connection.id) {
+                return Ok(());
+            }
+            refusal.get_or_insert(NoPlayer {
+                error,
+                connection: Some(connection.id),
+                name: connection.name,
+            });
+        }
+        Err(refusal.unwrap_or_else(|| MinecraftError::NotConnected.into()))
+    }
+
     /// A session of the account that is to play, or the player it was last for
     /// on this computer while there is no network. Any refusal stays one, and
     /// after one that says the game isn't this account's, there is no offline
@@ -95,6 +154,13 @@ impl Minecraft {
         // The keyring has nobody's players once nobody is signed in, but
         // another process may have seen to that a moment ago.
         self.account.access_token().map_err(MinecraftError::from)?;
+        if let Some(account) = who.account {
+            let mut made_up = self.offline_names()?.into_iter();
+            if let Some(profile) = made_up.find(|profile| profile.uuid == account) {
+                self.prove_ownership().await?;
+                return Ok(Player::Offline(profile));
+            }
+        }
         if who.offline {
             return self.offline_player(who.account).await;
         }

@@ -13,6 +13,7 @@ use quadrant_core::{
     account::minecraft::{
         Connection, ConnectionId,
         envelope::{DataKey, Owner},
+        offline_name::OfflineName,
         secret::Secret,
         xbox::{MinecraftSession, Profile},
     },
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::Result;
+use super::{MinecraftError, Result};
 use crate::{
     config_store::ConfigStore,
     keyring::{KeyringSecretStore, LAST_LOGIN},
@@ -62,6 +63,18 @@ fn data_key(id: ConnectionId) -> String {
 /// The keyring entry of a connection's [`Verified`] player, as JSON.
 fn player_key(id: ConnectionId) -> String {
     format!("minecraftPlayer-{id}")
+}
+
+/// The keyring entry of the [`OfflineNames`], as JSON.
+const OFFLINE_NAMES: &str = "minecraftOfflineNames";
+
+/// The names that the user made up to play offline with, in the order they were
+/// added. They are in the keyring since `config.json` names nobody.
+#[derive(Default, Serialize, Deserialize)]
+struct OfflineNames {
+    /// As in [`Verified`].
+    login: Option<String>,
+    names: Vec<OfflineName>,
 }
 
 /// A player who had a Minecraft session on this computer, which proves that the
@@ -230,7 +243,7 @@ impl Kept {
     pub(super) fn forget_account(&self) -> quadrant_core::Result<()> {
         let mut state = self.state();
         state.start_over();
-        let mut forgotten = Ok(());
+        let mut forgotten = self.secrets.delete_secret(OFFLINE_NAMES);
         for id in self.known() {
             let deleted =
                 [player_key(id), data_key(id)].map(|key| self.secrets.delete_secret(&key));
@@ -329,7 +342,74 @@ impl Kept {
         let stored = stored.map(|player| (player.uuid, player.name));
         let heard_of = state.heard_of.clone().into_iter();
         let players = stored.chain(heard_of);
-        players.map(|(uuid, name)| Profile { uuid, name }).collect()
+        let players = players.map(|(uuid, name)| Profile { uuid, name });
+        let made_up = self.stored_names(&state).unwrap_or_default().into_iter();
+        players.chain(made_up.map(|name| name.profile())).collect()
+    }
+
+    /// The names that were added since the account signed in.
+    pub(super) fn offline_names(&self) -> Result<Vec<OfflineName>> {
+        self.stored_names(&self.state())
+    }
+
+    /// Fails with [`MinecraftError::NameTaken`] when a connected account or
+    /// another name here is called the same.
+    pub(super) fn add_offline_name(&self, sign_in: u64, name: OfflineName) -> Result<()> {
+        let state = self.state_of(sign_in)?;
+        let mut names = self.stored_names(&state)?;
+        let is_taken = self.known().into_iter().any(|id| {
+            let played = self.stored_player(id).map(|player| player.name);
+            let said = state
+                .named
+                .get(&id)
+                .and_then(|uuid| state.heard_of.get(uuid));
+            played.iter().chain(said).any(|other| name.is_like(other))
+        }) || names
+            .iter()
+            .any(|other| name.is_like(&other.profile().name));
+        if is_taken {
+            return Err(MinecraftError::NameTaken);
+        }
+        names.push(name);
+        self.keep_names(&state, names)
+    }
+
+    pub(super) fn remove_offline_name(&self, sign_in: u64, player: Uuid) -> Result<()> {
+        let mut state = self.state_of(sign_in)?;
+        let (gone, left): (Vec<_>, Vec<_>) = self
+            .stored_names(&state)?
+            .into_iter()
+            .partition(|name| name.uuid() == player);
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.keep_names(&state, left)?;
+        // It is still in the logs of what they played.
+        let gone = gone.iter().map(OfflineName::profile);
+        state
+            .heard_of
+            .extend(gone.map(|player| (player.uuid, player.name)));
+        Ok(())
+    }
+
+    fn stored_names(&self, state: &State) -> Result<Vec<OfflineName>> {
+        let text = self.secrets.get_secret(OFFLINE_NAMES)?;
+        let stored: OfflineNames = text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Ok(match stored.login == state.login {
+            true => stored.names,
+            false => Vec::new(),
+        })
+    }
+
+    fn keep_names(&self, state: &State, names: Vec<OfflineName>) -> Result<()> {
+        let names = OfflineNames {
+            login: state.login.clone(),
+            names,
+        };
+        let text = serde_json::to_string(&names).map_err(anyhow::Error::from)?;
+        Ok(self.secrets.set_secret(OFFLINE_NAMES, &text)?)
     }
 
     /// Whose the last session of a connection was.

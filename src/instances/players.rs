@@ -2,7 +2,8 @@
 //!
 //! The page of the accounts reads them for itself, with what is wrong with each.
 //! Here are only those that are ready to be chosen. Without the server they are
-//! the ones who have played on this computer.
+//! the ones who have played on this computer. After them come the names that the
+//! user made up to play offline with, while there is an account.
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{account::minecraft::skin_image, events::HostEvent};
@@ -25,6 +26,7 @@ struct Found {
     name: String,
     /// Whether they have played online on this computer.
     plays_offline: bool,
+    is_made_up: bool,
     head: Option<skin_image::Picture>,
 }
 
@@ -32,6 +34,8 @@ pub struct Player {
     pub uuid: Uuid,
     name: String,
     pub plays_offline: bool,
+    /// A name that is no account and only ever plays offline.
+    pub is_made_up: bool,
     /// Once this computer saw their skin.
     pub head: Option<Picture>,
 }
@@ -127,7 +131,10 @@ impl Players {
         // Those on this computer are there at once.
         let near = self.all.is_empty().then(|| {
             backend.run(cx, |host| async move {
-                Ok(tokio::task::spawn_blocking(move || on_this_computer(&host)).await?)
+                Ok(
+                    tokio::task::spawn_blocking(move || with_names(on_this_computer(&host), &host))
+                        .await?,
+                )
             })
         });
         let task = backend.run(cx, read);
@@ -160,6 +167,7 @@ impl Players {
             uuid: Uuid::from_u128(at as u128),
             name: name.to_string(),
             plays_offline: *plays_offline,
+            is_made_up: false,
             head: (at < 2).then(|| crate::pages::minecraft::sample_head(at + 1)),
         });
         self.show(found.collect(), true, cx);
@@ -174,6 +182,7 @@ impl Players {
             uuid: found.uuid,
             name: found.name.clone(),
             plays_offline: found.plays_offline,
+            is_made_up: found.is_made_up,
             head: (found.head.as_ref()).map(|head| Picture::new(head, HEAD_SCALE)),
         });
         let old = std::mem::replace(&mut self.all, shown.collect());
@@ -193,8 +202,28 @@ fn on_this_computer(host: &QuadrantHost) -> Vec<Found> {
         uuid: player.uuid,
         name: player.name,
         plays_offline: true,
+        is_made_up: false,
     });
     found.collect()
+}
+
+/// `accounts`, and after them the made-up names, which can't play without one.
+fn with_names(mut accounts: Vec<Found>, host: &QuadrantHost) -> Vec<Found> {
+    if accounts.is_empty() {
+        return accounts;
+    }
+    let names = host.minecraft().offline_names().unwrap_or_else(|error| {
+        log::warn!("Couldn't read the names to play offline with: {error}");
+        Vec::new()
+    });
+    accounts.extend(names.into_iter().map(|player| Found {
+        uuid: player.uuid,
+        name: player.name,
+        plays_offline: true,
+        is_made_up: true,
+        head: None,
+    }));
+    accounts
 }
 
 async fn read(host: QuadrantHost) -> anyhow::Result<(Vec<Found>, bool)> {
@@ -204,7 +233,7 @@ async fn read(host: QuadrantHost) -> anyhow::Result<(Vec<Found>, bool)> {
         let Ok(status) = status.inspect_err(|error| {
             log::info!("Only those who have played on this computer can be chosen: {error}");
         }) else {
-            return (here, false);
+            return (with_names(here, &host), false);
         };
         let connections = status
             .accounts
@@ -216,10 +245,11 @@ async fn read(host: QuadrantHost) -> anyhow::Result<(Vec<Found>, bool)> {
                 uuid,
                 name: connection.name?,
                 plays_offline: here.iter().any(|player| player.uuid == uuid),
+                is_made_up: false,
                 head: host.minecraft().head(uuid),
             })
         });
-        (found.collect(), true)
+        (with_names(found.collect(), &host), true)
     });
     Ok(found.await?)
 }

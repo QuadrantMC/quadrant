@@ -10,6 +10,7 @@ curseforge = []
 launcher = [
     "dep:argon2",
     "dep:chacha20poly1305",
+    "dep:md-5",
     "dep:png",
     "dep:regex",
     "dep:sevenz-rust2",
@@ -41,6 +42,7 @@ http-cache-reqwest = { workspace = true }
 image = { workspace = true }
 hyper-util = { workspace = true }
 log = { workspace = true }
+md-5 = { workspace = true, optional = true }
 moka = { workspace = true }
 once_cell = { workspace = true }
 png = { workspace = true, optional = true }

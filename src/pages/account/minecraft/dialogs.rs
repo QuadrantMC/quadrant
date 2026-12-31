@@ -17,6 +17,7 @@ use gpui_component::{
 };
 use quadrant_core::account::minecraft::{
     Connection, ConnectionId, MinecraftError, Protection,
+    offline_name::OfflineName,
     secret::{Password, PasswordRefusal},
 };
 use quadrant_host::minecraft::{Lock, NoPlayer};
@@ -438,6 +439,45 @@ fn run(
         });
     };
     InFlight::start_then(op, ended, cx);
+}
+
+/// Asks for a name to play offline with. It stays open until one was added.
+pub fn add_name(window: &mut Window, cx: &mut App) {
+    let input = cx.new(|cx| InputState::new(window, cx));
+    let chosen = {
+        let input = input.clone();
+        move |cx: &App| OfflineName::new(input.read(cx).value().trim())
+    };
+    let body = move |_: &mut Window, _: &mut App| {
+        v_flex()
+            .gap_4()
+            .child(t("offlineNameText"))
+            .child(field("offlineName", "offline-name", &input).child(hint(t("offlineNameRule"))))
+    };
+    let ready = {
+        let chosen = chosen.clone();
+        move |cx: &App| {
+            let adds = |op: &Op| matches!(op, Op::AddName(_) | Op::RemoveName(_));
+            ready_if(chosen(cx).is_some(), InFlight::is_any(cx, adds))
+        }
+    };
+    let confirm = move |dialog, window: &mut Window, cx: &mut App| {
+        let Some(name) = chosen(cx) else {
+            return;
+        };
+        let handle = window.window_handle();
+        let ended = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            let worked = matches!(result, Ok(Ok(())));
+            let _ = handle.update(cx, |_, window, cx| match worked {
+                true => window.close_dialog_by_id(dialog, cx),
+                false => window.refresh(),
+            });
+        };
+        InFlight::start_then(Op::AddName(name), ended, cx);
+    };
+    Ask::new(t("offlineNameTitle"), t("offlineNameAdd"))
+        .of_launcher()
+        .open_form(body, ready, confirm, window, cx);
 }
 
 pub fn ready_if(complete: bool, working: bool) -> Ready {

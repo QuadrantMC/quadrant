@@ -6289,6 +6289,7 @@ dependencies = [
  "hyper-util",
  "image",
  "log",
+ "md-5",
  "moka",
  "once_cell",
  "png",

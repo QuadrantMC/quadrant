@@ -19,6 +19,7 @@ pub mod cloud_skins;
 pub mod envelope;
 mod failure;
 pub mod looks;
+pub mod offline_name;
 pub mod secret;
 pub mod skin_image;
 pub mod skins;

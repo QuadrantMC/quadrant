@@ -14,6 +14,10 @@
 //!   [`Minecraft::ask_every_time`] it is not kept, and every new session needs
 //!   [`Minecraft::unlock`].
 //!
+//! It keeps the names in the keyring too that the user made up to play offline
+//! with ([`Minecraft::add_offline_name`]). They are no accounts, and work only
+//! while one that is connected has proven that the user owns the game.
+//!
 //! All are gone after signing out of Quadrant ID or signing in again. The
 //! password itself is never kept.
 //!

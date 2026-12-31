@@ -143,6 +143,7 @@ fn accounts(own: Option<Uuid>, cx: &mut App) -> Vec<Way> {
         let line = match at {
             _ if always => Some(t("alwaysThisAccount")),
             0 => Some(t("defaultAccount")),
+            _ if player.is_made_up => Some(t("offlineNameLine")),
             _ => None,
         };
         let name = players.name(at, cx);
@@ -171,10 +172,14 @@ fn accounts(own: Option<Uuid>, cx: &mut App) -> Vec<Way> {
     .collect()
 }
 
-/// Without the internet, as whoever plays.
+/// Without the internet, as whoever plays, unless they always do.
 fn offline(own: Option<Uuid>, cx: &mut App) -> Option<Way> {
     let players = Players::global(cx);
-    let plays_offline = players.read(cx).playing(own)?.plays_offline;
+    let player = players.read(cx).playing(own)?;
+    if player.is_made_up {
+        return None;
+    }
+    let plays_offline = player.plays_offline;
     let mark = Mark::Icon(MdIcon::CloudOff);
     let line = match plays_offline {
         true => "playOfflineHint",

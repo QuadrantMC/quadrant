@@ -32,7 +32,7 @@ use crate::{
     Ctx, args,
     content::note_absent,
     deleted::way_back,
-    minecraft::find_player,
+    minecraft::{find_player, known_offline},
     output::{Report, confirm, table},
 };
 use choices::{Choices, LoaderChoice};
@@ -346,7 +346,7 @@ fn shown(ctx: &Ctx, id: &str) -> Result<Report> {
     let launcher = ctx.host.launcher();
     let info = launcher.get(id)?;
     let folder = launcher.game_folder(id)?;
-    let players = ctx.host.minecraft().offline_players();
+    let players = known_offline(ctx.host.minecraft())?;
     Report::new(&show::json(&info), |_| show::one(&info, &folder, &players))
 }
 

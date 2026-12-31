@@ -1,6 +1,7 @@
 //! The Minecraft accounts connected to the signed-in Quadrant ID: connecting
 //! them through the browser, which one is the default, their optional
-//! passwords, and disconnecting them. What a player wears is on a page of its
+//! passwords, and disconnecting them, and the names to play offline with, which
+//! are there once an account is connected. What a player wears is on a page of its
 //! own, [`skins`].
 //!
 //! The section is there while someone is signed in, and draws nothing unless
@@ -28,7 +29,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::{
-    account::minecraft::{Connection, ConnectionId, MinecraftError, Protection},
+    account::minecraft::{Connection, ConnectionId, MinecraftError, Protection, xbox::Profile},
     error::is_signed_out,
     events::HostEvent,
 };
@@ -94,6 +95,7 @@ enum Accounts {
         /// The default one first.
         accounts: Vec<Shown>,
         asks_every_time: bool,
+        offline_names: Vec<Profile>,
     },
 }
 
@@ -104,6 +106,7 @@ impl Accounts {
             status => status?,
         };
         let asks_every_time = host.minecraft().asks_every_time()?;
+        let offline_names = host.minecraft().offline_names()?;
         let is_on = status.enabled;
         let show = move || {
             let head = |uuid| Some(Picture::new(&host.minecraft().head(uuid)?, HEAD_SCALE));
@@ -119,6 +122,7 @@ impl Accounts {
             Self::On {
                 accounts,
                 asks_every_time,
+                offline_names,
             }
         } else {
             Self::Off(accounts)
@@ -565,6 +569,7 @@ impl Render for MinecraftSection {
             Loadable::Ready(Accounts::On {
                 accounts,
                 asks_every_time,
+                offline_names,
             }) => {
                 if !accounts.is_empty() && self.connecting.is_none() {
                     another = Some(self.connect_button(true, *asks_every_time, cx));
@@ -574,6 +579,9 @@ impl Render for MinecraftSection {
                     .gap_2p5()
                     .children(connecting.map(|connecting| self.render_connecting(connecting, cx)))
                     .child(self.render_accounts(accounts, *asks_every_time, cx))
+                    .when(!accounts.is_empty(), |this| {
+                        this.child(row::offline_names(offline_names, cx))
+                    })
             }
         };
         let refused = self
