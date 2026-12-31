@@ -227,6 +227,125 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
     assert_eq!(app.bound("Pack"), ["Second"]);
 }
 
+#[gpui::test]
+fn a_modpack_is_exported_and_copied_as_itself(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    app.click("more-1");
+    app.click("menu-export");
+    app.wait_shown("export-Settings");
+    app.click("cancel");
+
+    app.click("more-0");
+    app.click("menu-export");
+    app.click("keep-game");
+    app.wait_shown("export-Settings");
+    assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+    app.click("cancel");
+
+    app.click("more-0");
+    app.click("menu-duplicate");
+    app.click("confirm");
+    let name = t_with("copyOf", &[("name", "Alpha")]);
+    app.wait("the copy", |app| {
+        let list = app.host().launcher().list().unwrap();
+        list.instances
+            .iter()
+            .any(|info| info.instance.name == *name)
+    });
+}
+
+/// It goes by which one suits it best only until something else is done to one
+/// of them.
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_a_copy_has_its_mods(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Zeta");
+    let id = app.make("Survival", InstanceOptions::default());
+    app.apply(&id, "Zeta", true);
+    app.click("more-0");
+    app.click("menu-duplicate");
+    app.click("confirm");
+    app.wait_shown("entry-1");
+    assert_eq!(app.played_with("Zeta"), Some(id));
+}
+
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_a_game_changes(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    for name in ["First", "Second"] {
+        app.make(name, InstanceOptions::default());
+        app.apply(name, "Pack", true);
+    }
+    assert_eq!(app.played_with("Pack").as_deref(), Some("Second"));
+    app.show("Second", Tab::GameSettings);
+    app.wait("the loaders", |app| {
+        app.shows("loader-version") && !app.shows("loader-status")
+    });
+    app.pick("loader-version", 1);
+    app.wait_shown("save-game");
+    app.pick("version", 1);
+    app.click("save-game");
+    app.wait("the change", |app| {
+        app.instance("Second").minecraft_version != "1.20.1"
+    });
+    app.wait_idle();
+    assert_eq!(app.played_with("Pack").as_deref(), Some("Second"));
+}
+
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_others_take_its_game(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    for (name, takes) in [("First", true), ("Second", false)] {
+        app.make(name, InstanceOptions::default());
+        app.apply(name, "Pack", takes);
+    }
+    assert_eq!(app.played_with("Pack").as_deref(), Some("First"));
+    app.show("Second", Tab::Worlds);
+    app.click("take-game");
+    app.click("confirm");
+    app.wait("the change", |app| {
+        app.instance("Second").minecraft_version == "1.20.1"
+    });
+    app.wait_idle();
+    assert_eq!(app.played_with("Pack").as_deref(), Some("First"));
+}
+
+#[gpui::test]
+fn worlds_that_are_copied_are_left_alone(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.try_playing("play-pack-0");
+    app.wait("its worlds", |app| app.shown("Pack").is_some());
+    let copies = |copies: bool, app: &mut App| {
+        app.cx.update(|_, cx| {
+            let op = copies.then(|| Op::Duplicate {
+                id: "Pack".into(),
+                name: "Copy".into(),
+            });
+            InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
+        })
+    };
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.wait("the question", App::dialog_open);
+    copies(true, &mut app);
+    app.click("confirm");
+    let busy = app.told().unwrap();
+    assert!(busy.contains(&*describe(ErrorCode::Busy.into())), "{busy}");
+
+    for entry in ["menu-delete-worlds", "menu-demo", "menu-duplicate"] {
+        app.click("more-0");
+        app.click(entry);
+        assert!(app.shows(entry), "{entry} can't be pressed");
+        app.press("escape");
+    }
+    copies(false, &mut app);
+    assert_eq!(folders(&app), ["Pack"]);
+}
+
 /// What was under the pointer can have gone elsewhere since.
 #[gpui::test]
 fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {

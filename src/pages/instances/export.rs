@@ -15,10 +15,7 @@ use gpui_component::{
 use quadrant_core::{
     error::ErrorCode,
     fs::file_name_for,
-    launcher::{
-        instance::Instance,
-        to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting},
-    },
+    launcher::to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting},
 };
 use quadrant_host::launcher::GiveUp;
 
@@ -53,8 +50,7 @@ pub struct ExportForm {
 }
 
 impl ExportForm {
-    fn new(instance: &Instance, cx: &mut Context<Self>) -> Self {
-        let id = instance.id().to_string();
+    fn new(id: String, name: String, cx: &mut Context<Self>) -> Self {
         let stop_looking = GiveUp::default();
         let (asked, stop) = (id.clone(), stop_looking.clone());
         let task = Backend::global(cx).run(cx, |host| async move {
@@ -67,7 +63,7 @@ impl ExportForm {
         .detach();
         Self {
             id,
-            name: instance.name.clone(),
+            name,
             choices: Loadable::Loading,
             ticked: BTreeSet::new(),
             _looking: cx.spawn(async move |this, cx| {
@@ -271,9 +267,10 @@ impl Render for ExportForm {
     }
 }
 
-/// Asks what to export of the instance and where to, then exports it.
-pub fn open(instance: &Instance, window: &mut Window, cx: &mut App) {
-    let form = cx.new(|cx| ExportForm::new(instance, cx));
+/// Asks what to export of the instance `id`, which the user knows as `name`, and
+/// where to, then exports it.
+pub fn open(id: String, name: String, window: &mut Window, cx: &mut App) {
+    let form = cx.new(|cx| ExportForm::new(id, name, cx));
     open_with(form, window, cx);
 }
 

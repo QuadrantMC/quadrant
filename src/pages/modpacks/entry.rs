@@ -487,10 +487,14 @@ fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<
                 InFlight::start(op.clone(), cx);
                 return;
             }
-            let op = op.clone();
+            let (op, id) = (op.clone(), info.instance.id().to_string());
             let then = move |take, _: &mut Window, cx: &mut App| {
                 if take {
-                    InFlight::start(op.clone(), cx);
+                    let op = op.clone();
+                    let start = |cx: &mut App| {
+                        InFlight::start(op, cx);
+                    };
+                    Instances::settle(&id, start, cx);
                 }
             };
             mismatch::ask_about(&info, then, window, cx);

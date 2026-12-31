@@ -13,8 +13,9 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, InstanceChange, InstanceEvent, RunningGame},
     launcher::places::{self, PackPlaces, Place},
     settings::Values,
@@ -195,13 +196,41 @@ impl Instances {
         self.entries.get(place)
     }
 
-    /// Another instance that a modpack is played with only as long as it is the
-    /// best one that has it, which the instance `id` would be once it is played.
-    pub fn rival_of(&self, id: &str) -> Option<(&str, &str)> {
-        let pack = self.get(id)?.modpack.as_deref()?;
-        let plays = self.played_with(pack)?;
-        let rival = plays.instance.id();
-        (rival != id && !plays.instance.is_bound_to(pack)).then_some((pack, rival))
+    /// Does `then` once the modpack that the instance `id` has stays with the
+    /// one it is played with now, as [`Self::settle_modpack`] has it.
+    pub fn settle(id: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let info = Self::global(cx);
+        let info = info.read(cx).get(id);
+        match info.and_then(|info| info.modpack.clone()) {
+            Some(pack) => Self::settle_modpack(&pack, then, cx),
+            None => then(cx),
+        }
+    }
+
+    /// Does `then` once the modpack stays with the instance it is played with
+    /// now. Without being bound to it, it is only as long as that is the best
+    /// one that has it, and `then` may make another the best, whose worlds are
+    /// others.
+    pub fn settle_modpack(pack: &str, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+        let plays = Self::global(cx);
+        let plays = plays.read(cx).played_with(pack);
+        let unbound = plays.filter(|plays| !plays.instance.is_bound_to(pack));
+        let Some(plays) = unbound else {
+            return then(cx);
+        };
+        let keep = Op::Bind {
+            pack: pack.to_string(),
+            to: Some(plays.instance.id().to_string()),
+            keep: None,
+        };
+        let then = |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            if result.is_ok() {
+                then(cx);
+            }
+        };
+        if !InFlight::start_then(keep, then, cx) {
+            fail(ErrorCode::Busy.into(), cx);
+        }
     }
 
     /// Where the modpack was last chosen to go.

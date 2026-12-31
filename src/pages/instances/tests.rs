@@ -12,6 +12,7 @@ use httpmock::{
     MockServer,
 };
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
@@ -28,7 +29,7 @@ use crate::{
     app::QuadrantApp,
     backend::Backend,
     events,
-    i18n::t,
+    i18n::{describe, t, t_with},
     instances::{Instances, Op},
     local_packs::LocalPacks,
     ops::InFlight,
@@ -447,6 +448,21 @@ while [ -e "$0" ]; do sleep 0.05; done
         assert!(log(&mut app).contains("saved"));
         assert!(app.shown(&id).unwrap().last_played.is_some());
         assert_eq!(app.told(), Some(t("logCopied")), "it is no crash");
+    }
+
+    #[gpui::test]
+    fn the_demo_of_a_modpack_has_its_mods(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        let id = app.shares(options);
+        app.click("more-0");
+        app.click("menu-demo");
+        app.click("keep-game");
+        app.wait_shown("stop-pack-0");
+        app.wait("its lines", |app| log(app).contains("--demo"));
+        assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
     }
 
     #[gpui::test]

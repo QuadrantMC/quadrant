@@ -122,7 +122,11 @@ impl GamePage {
                         loader: game.loader,
                     };
                     let id = id.clone();
-                    Instances::change(Op::Edit { id, change }, cx);
+                    let change = Op::Edit {
+                        id: id.clone(),
+                        change,
+                    };
+                    Instances::settle(&id, |cx| Instances::change(change, cx), cx);
                 });
             h_flex().child(save)
         });

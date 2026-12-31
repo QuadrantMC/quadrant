@@ -186,7 +186,9 @@ mod play {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) {
-            instances::export(&info.instance, window, cx);
+            let instance = &info.instance;
+            let (id, name) = (instance.id().to_string(), instance.name.clone());
+            instances::export(id, name, window, cx);
         }
     }
 }

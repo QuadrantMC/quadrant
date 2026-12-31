@@ -248,7 +248,7 @@ pub fn press(
 ) {
     match (main, subject) {
         (Main::Play { to }, Subject::Pack(pack)) => {
-            play::play_modpack(pack.name.clone(), to.clone(), window, cx)
+            play::play_modpack(pack.name.clone(), to.clone(), false, window, cx)
         }
         (Main::Play { to }, Subject::Own(_)) => {
             if let Some(id) = to {

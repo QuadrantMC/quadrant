@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{WindowExt as _, dialog::DialogId, input::InputState, v_flex};
-use quadrant_core::launcher::instance::Instance;
+use quadrant_core::{error::ErrorCode, launcher::instance::Instance};
 use quadrant_host::launcher::InstanceInfo;
 
 use super::ui;
@@ -68,13 +68,20 @@ pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
     ask_name(ask, instance.name.clone(), rename, window, cx);
 }
 
-pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
-    let id = instance.id().to_string();
+/// Asks what to call a copy of the instance `id`, which the user knows as `name`.
+pub fn duplicate(id: String, name: &str, window: &mut Window, cx: &mut App) {
     let duplicate = move |name, cx: &mut App| {
         let id = id.clone();
-        InFlight::start(Op::Duplicate { id, name }, cx);
+        let copy = Op::Duplicate {
+            id: id.clone(),
+            name,
+        };
+        let start = |cx: &mut App| {
+            InFlight::start(copy, cx);
+        };
+        Instances::settle(&id, start, cx);
     };
-    let name = t_with("copyOf", &[("name", &instance.name)]);
+    let name = t_with("copyOf", &[("name", name)]);
     let name = name.chars().take(MAX_NAME).collect();
     let ask = Ask::new(t("duplicate"), t("duplicate")).of_launcher();
     ask_name(ask, name, duplicate, window, cx);
@@ -178,7 +185,9 @@ impl Deleted {
             .open(
                 body,
                 move |_, cx| {
-                    InFlight::start(Op::Delete(id), cx);
+                    if !InFlight::start(Op::Delete(id), cx) {
+                        instances::fail(ErrorCode::Busy.into(), cx);
+                    }
                 },
                 window,
                 cx,

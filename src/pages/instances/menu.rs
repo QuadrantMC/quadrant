@@ -1,6 +1,6 @@
 //! What is rarely done with an instance, as entries of the ⋯ menus.
 
-use gpui::App;
+use gpui::{App, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use quadrant_host::launcher::{GiveUp, InstanceInfo, InstanceState};
 
@@ -9,8 +9,12 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     instances::{self, Op, play},
+    local_packs::LocalPacks,
     ops::InFlight,
-    pages::modpacks::menu::{danger_entry_unless, entry},
+    pages::{
+        modpacks::menu::{danger_entry_unless, entry},
+        pack_ui::changeable,
+    },
 };
 
 /// Whether something that the menu started keeps the instance.
@@ -35,7 +39,10 @@ fn exporting(info: &InstanceInfo, cx: &mut App) -> Option<GiveUp> {
 }
 
 fn is_idle(info: &InstanceInfo, cx: &mut App) -> bool {
-    info.state == InstanceState::Idle && exporting(info, cx).is_none()
+    let id = info.instance.id().to_string();
+    let ops = InFlight::<Op>::global(cx);
+    // What the menu starts waits for the same as this.
+    info.state == InstanceState::Idle && !ops.read(cx).waits(&Op::Repair(id))
 }
 
 pub fn rename_entry(info: &InstanceInfo) -> PopupMenuItem {
@@ -56,8 +63,20 @@ pub fn entries(
     let id = info.instance.id().to_string();
     let exporting = exporting(info, cx);
     let idle = is_idle(info, cx);
-    let (folder, demo, repair) = (id.clone(), id.clone(), id);
-    let (copied, exported) = (info.instance.clone(), info.instance.clone());
+    let packs = LocalPacks::global(cx);
+    let is_broken = |pack| {
+        let packs = packs.read(cx).named(pack);
+        packs.is_some_and(|pack| !changeable(pack))
+    };
+    let is_broken = pack.is_some_and(is_broken);
+    let name = pack.unwrap_or(&info.instance.name).to_string();
+    let (folder, repair) = (id.clone(), id.clone());
+    let (copied, copied_name) = (id.clone(), name.clone());
+    let (demo, demo_pack) = (id.clone(), pack.map(str::to_string));
+    // Another modpack that is played with the instance may have been last.
+    let missing_pack = demo_pack
+        .clone()
+        .filter(|_| info.modpack.as_deref() != pack);
     let duplicate = match pack {
         Some(_) => "duplicateWorlds",
         None => "duplicate",
@@ -73,16 +92,19 @@ pub fn entries(
             "menu-demo",
             "playDemo",
             MdIcon::PlayArrow,
-            move |window, cx| play::play(demo.clone(), true, window, cx),
+            move |window, cx| match demo_pack.clone() {
+                Some(pack) => play::play_modpack(pack, Some(demo.clone()), true, window, cx),
+                None => play::play(demo.clone(), true, window, cx),
+            },
         )
-        .disabled(!idle),
+        .disabled(!idle || is_broken),
     )
     .item(
         entry(
             "menu-duplicate",
             duplicate,
             MdIcon::ContentCopy,
-            move |window, cx| dialogs::duplicate(&copied, window, cx),
+            move |window, cx| dialogs::duplicate(copied.clone(), &copied_name, window, cx),
         )
         .disabled(!idle),
     )
@@ -100,7 +122,18 @@ pub fn entries(
             "menu-export",
             "exportForPrism",
             MdIcon::Archive,
-            move |window, cx| export::open(&exported, window, cx),
+            move |window, cx| {
+                let name = name.clone();
+                match missing_pack.clone() {
+                    Some(pack) => {
+                        let open = move |id, window: &mut Window, cx: &mut App| {
+                            export::open(id, name.clone(), window, cx)
+                        };
+                        play::with_modpack(pack, Some(id.clone()), open, window, cx);
+                    }
+                    None => export::open(id.clone(), name, window, cx),
+                }
+            },
         )
         .disabled(!idle),
     })

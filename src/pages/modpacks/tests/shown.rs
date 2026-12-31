@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use quadrant_core::launcher::{
-    instance::NewInstance,
+    instance::{InstanceLoader, LoaderVersion, NewInstance},
     options::InstanceOptions,
     places::{self, Place},
 };
+
+use quadrant_host::launcher::PackGame;
 
 use super::*;
 use crate::{
@@ -121,6 +123,63 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir.path().join("prism/instances/survival")).unwrap();
     let (_, mut cx) = again(dir.path(), &mut cx);
     wait_shown(&mut cx, "play-pack-0");
+}
+
+/// Of two instances that have it, another suits the new version better.
+#[gpui::test]
+fn a_modpack_keeps_its_worlds_when_its_version_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    let host = cx.update(|_, cx| Backend::global(cx).host());
+    let fabric = || {
+        Some(InstanceLoader {
+            kind: ModLoader::Fabric,
+            version: LoaderVersion::Latest,
+        })
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (name, version) in [("First", "1.21.1"), ("Second", "1.20.1")] {
+        let launcher = host.launcher();
+        let new = NewInstance {
+            name: name.into(),
+            minecraft_version: version.into(),
+            loader: fabric(),
+            options: InstanceOptions::default(),
+        };
+        let id = launcher.create(new).unwrap().id().to_string();
+        let applied = launcher.apply_modpack(&id, "Pack", false);
+        runtime.block_on(applied).unwrap();
+    }
+    cx.update(|_, cx| Instances::changed(cx));
+    let plays = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).played_with("Pack");
+            info.map(|info| info.instance.id().to_string())
+        })
+    };
+    wait_for(&mut cx, "the better one", |cx| {
+        plays(cx).as_deref() == Some("First")
+    });
+    let op = Op::Update {
+        from: "Pack".into(),
+        to: form::NewModpack {
+            name: "Pack".into(),
+            version: "1.20.1".into(),
+            loader: ModLoader::Fabric,
+        },
+    };
+    cx.update(|_, cx| form::start(op, |_, _| {}, cx));
+    wait_for(&mut cx, "the change", |cx| {
+        let is_idle = running(cx).is_empty();
+        cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).get("First").unwrap();
+            let is_older = |game: &PackGame| game.minecraft_version == "1.20.1";
+            is_idle && info.made_for.as_ref().is_some_and(is_older)
+        })
+    });
+    assert_eq!(plays(&mut cx).as_deref(), Some("First"));
 }
 
 #[gpui::test]
