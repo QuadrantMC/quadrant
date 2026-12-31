@@ -159,16 +159,17 @@ fn the_main_button_says_where_the_modpack_goes(cx: &mut TestAppContext) {
     crate::test_app::write_instance(&dir.path().join("prism"), "survival", older);
     let (page, mut cx) = again(dir.path(), &mut cx);
     wait_shown(&mut cx, "apply-0");
+    let prism = page.read_with(&cx, |page, cx| page.list.read(cx).cards.prism.clone());
+    // The button asks for them when it is drawn.
+    wait_for(&mut cx, "its plans", |cx| {
+        prism.read_with(cx, |menus, _| !menus.plans_for("Pack").is_empty())
+    });
     let mut goes_to = |place: Place| {
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            let prism = page.read(cx).list.read(cx).cards.prism.clone();
-            main_button::goes_to("Pack", &place, &prism, cx).to_string()
-        })
+        let text = |_: &mut Window, cx: &mut App| main_button::goes_to("Pack", &place, &prism, cx);
+        cx.update(text).to_string()
     };
     let minecraft = goes_to(Place::Minecraft);
     assert_eq!(minecraft, "Apply to Minecraft Launcher");
-    // The button asked for it when it was drawn.
     let prism = goes_to(Place::Prism("survival".into()));
     assert!(
         prism.starts_with("Apply to Prism Launcher (survival)"),
