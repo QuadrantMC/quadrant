@@ -12,7 +12,7 @@ use quadrant_core::{
 use super::{Camera, Stage, samples};
 use crate::{
     backend::Backend, events::HostEvents, harness::stage::BETA_PACK, local_packs::LocalPacks,
-    prefs::Prefs, route::Route,
+    prefs::Prefs, route::Route, sign_in::SignIn,
 };
 
 /// A pack in [`samples::synced`] that isn't on this computer.
@@ -22,7 +22,7 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::Account)?;
     camera.take(stage, "account-signed-out.png").await?;
     // Default builds have no Quadrant ID client, so this fails at once.
-    stage.account(|page, _, cx| page.sign_in(cx))?;
+    stage.update(|_, cx| SignIn::start(cx))?;
     camera.take(stage, "account-sign-in-failed.png").await?;
     stage.sign_in()?;
     #[cfg(feature = "launcher")]
