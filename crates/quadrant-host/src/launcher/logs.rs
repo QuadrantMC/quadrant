@@ -28,9 +28,6 @@ use super::{Launcher, output, record::Record, shared_logs::SharedLog};
 /// have it.
 pub const LAST_RUN: &str = "last";
 
-/// How long after a log's last line its crash can be written down.
-const SOON: Duration = Duration::from_secs(120);
-
 /// How far behind the game's own log Quadrant's copy can be while it is kept.
 const LATE: Duration = Duration::from_secs(5);
 
@@ -54,6 +51,7 @@ impl Folders {
             begun: self.record.or(begun),
             ended: file.modified().ok()?.into(),
             size,
+            report: None,
             path,
         };
         if run.size == 0 {
@@ -85,7 +83,8 @@ impl Folders {
 
     fn runs(&self) -> Vec<Run> {
         let mut runs = logs::runs(&self.game);
-        if let Some(last) = self.last() {
+        if let Some(mut last) = self.last() {
+            last.find_report(&runs);
             // It has the same lines and those that aren't in the game's log.
             if self.own_log(&last).is_some() {
                 runs.retain(|run| run.name != logs::LATEST);
@@ -109,19 +108,11 @@ impl Folders {
     }
 
     /// The report of the crash that `run` ended with.
-    fn report_of(&self, run: &Run) -> Option<Run> {
-        // Not every log says when it began.
-        let since = run.begun.unwrap_or(run.ended - SOON);
-        let report = logs::newest_report(&self.game, since)?;
-        if run.kind == RunKind::Last || report.ended <= run.ended + SOON {
-            return Some(report);
-        }
-        // There are newer ones, of later games.
-        let mut reports = logs::runs(&self.game).into_iter();
-        reports.find(|report| {
-            let time = report.ended;
-            report.is_report() && time >= since && time <= run.ended + SOON
-        })
+    fn read_report_of(&self, run: &Run) -> Result<Option<Vec<LogLine>>> {
+        let Some(report) = &run.report else {
+            return Ok(None);
+        };
+        logs::read(&logs::find(&self.game, report)?.path).map(Some)
     }
 }
 
@@ -169,10 +160,7 @@ impl Launcher {
             if run.is_report() {
                 return Ok(crash::explain(Some(&lines), &[], &mods));
             }
-            let report = folders
-                .report_of(&run)
-                .map(|report| logs::read(&report.path));
-            let report = report.transpose()?;
+            let report = folders.read_report_of(&run)?;
             Ok(crash::explain(report.as_deref(), &lines, &mods))
         })
         .await
@@ -188,11 +176,10 @@ impl Launcher {
         let preview = self.read_in(id, move |folders| {
             let run = folders.find(&name)?;
             let lines = folders.read(&run)?;
-            let report = folders
-                .report_of(&run)
-                .filter(|_| with_report && !run.is_report())
-                .map(|report| logs::read(&report.path))
-                .transpose()?;
+            let report = match with_report {
+                true => folders.read_report_of(&run)?,
+                false => None,
+            };
             let facts = facts(&instance, run.kind == RunKind::Last);
             let private = Private::new(players);
             Ok(Preview::new(&lines, report.as_deref(), &private, facts))

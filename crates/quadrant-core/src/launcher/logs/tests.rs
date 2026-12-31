@@ -108,20 +108,38 @@ fn only_what_is_listed_can_be_named() {
     }
 }
 
+fn write_at(game: &Path, path: &str, text: &str, seconds: u64) -> DateTime<Utc> {
+    write(game, path, text);
+    let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    let file = fs::File::options().write(true).open(game.join(path));
+    file.unwrap().set_modified(time).unwrap();
+    time.into()
+}
+
+#[test]
+fn a_run_has_the_report_of_its_own_crash() {
+    let game = tempfile::tempdir().unwrap();
+    let game = game.path();
+    let at = |path: &str, seconds: u64| write_at(game, path, "no time", seconds);
+    at("logs/crashed.log", 10_000);
+    at("crash-reports/its.txt", 10_030);
+    at("logs/fine.log", 20_000);
+    at("crash-reports/later.txt", 20_500);
+    let runs = runs(game);
+    let report_of = |name: &str| {
+        let run = runs.iter().find(|run| run.name == name).unwrap();
+        run.report.as_deref()
+    };
+    assert_eq!(report_of("crashed.log"), Some("its.txt"));
+    assert_eq!(report_of("fine.log"), None);
+    assert_eq!(report_of("its.txt"), None);
+}
+
 #[test]
 fn the_newest_report_is_found_and_none_from_before() {
     let game = tempfile::tempdir().unwrap();
     let game = game.path();
-    let set = |path: &str, seconds: u64| {
-        write(game, path, "");
-        let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
-        let file = fs::File::options()
-            .write(true)
-            .open(game.join(path))
-            .unwrap();
-        file.set_modified(time).unwrap();
-        DateTime::<Utc>::from(time)
-    };
+    let set = |path: &str, seconds: u64| write_at(game, path, "", seconds);
     set("crash-reports/a.txt", 100);
     let since = set("hs_err_pid1.log", 200);
     set("logs/latest.log", 300);
