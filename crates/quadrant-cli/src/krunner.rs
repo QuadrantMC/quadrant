@@ -115,7 +115,8 @@ impl Runner {
             log::warn!("Couldn't list the modpacks: {error:#}");
             Vec::new()
         });
-        let mut matches = match_packs(packs, query, self.language());
+        let applies = self.applies();
+        let mut matches = match_packs(packs, query, applies, self.language());
         if let Some(text) = mod_search(query) {
             matches.extend(match_mods(self.search_mods(text, search).await));
         }
@@ -161,6 +162,13 @@ impl Runner {
 impl Runner {
     fn asked(&self) {
         *lock(&self.last_asked) = Instant::now();
+    }
+
+    /// Whether there is a launcher to apply a modpack to.
+    fn applies(&self) -> bool {
+        self.host
+            .other_launchers()
+            .is_ok_and(|others| others.minecraft)
     }
 
     /// The app's language, read anew as it can change between searches.
