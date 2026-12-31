@@ -33,8 +33,8 @@ const SECOND_RESULT: Point<Pixels> = point(px(560.), px(555.));
 /// The Apply button of the second modpack, in a window of the usual size.
 const APPLY: Point<Pixels> = point(px(947.), px(525.));
 
-/// The title of the first section of Installed content, which folds it.
-const RESOURCE_PACKS: Point<Pixels> = point(px(256.), px(340.));
+/// The heading of the first game of Resource packs and shaders, which folds it.
+const FIRST_GAME: Point<Pixels> = point(px(256.), px(244.));
 
 /// The Apply button in the default theme and in one with a bevel: its row and
 /// it as the pointer comes, held down, and as the pointer leaves, which starts
@@ -158,8 +158,8 @@ pub async fn panels(stage: &Stage, camera: &Camera) -> Result<()> {
 /// In the default theme and in one that doesn't bounce, slowed down: a page
 /// coming from below and another from above as the rail's fill glides to it; a
 /// modpack's Details growing out of its card, turned back midway and closing; the
-/// sync panel and a section of Installed content unfolding; and the modpack
-/// that was just applied.
+/// sync panel and the packs of a game unfolding; and the modpack that was just
+/// applied.
 pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let open = |route| move |stage: &Stage| stage.show(route);
@@ -175,11 +175,12 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
             .await?;
         let up = open(Route::InstalledContent);
         camera.timeline(stage, &name("up"), up, &whole).await?;
-        let unfold = |stage: &Stage| stage.press(RESOURCE_PACKS, 1);
+        let unfold = |stage: &Stage| stage.press(FIRST_GAME, 1);
+        // They are unfolded at first.
+        unfold(stage)?;
         camera
             .timeline(stage, &name("unfold"), unfold, &whole)
             .await?;
-        unfold(stage)?;
 
         stage.show(Route::Modpacks)?;
         camera.take(stage, &name("list-rest.png")).await?;

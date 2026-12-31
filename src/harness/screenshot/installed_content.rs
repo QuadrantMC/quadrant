@@ -15,7 +15,11 @@ use quadrant_core::{
 
 use super::{Camera, NETWORK_SETTLE, SETTLE, Stage, WINDOW, settings::apply};
 use crate::{
-    backend::Backend, color_theme, i18n::Locale, pages::recently_deleted, prefs::Prefs,
+    backend::Backend,
+    color_theme,
+    i18n::{Locale, t_count},
+    pages::recently_deleted,
+    prefs::Prefs,
     route::Route,
 };
 
@@ -106,10 +110,12 @@ async fn parts(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
     stage.close_dialogs().await
 }
 
-/// Two packs of the sandbox deleted, listed and put back.
+/// Two packs of the sandbox and an instance deleted, listed and put back.
 async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
     let task = stage.update(|_, cx| {
         Backend::global(cx).run(cx, |host| async move {
+            #[cfg(feature = "launcher")]
+            delete_an_instance(&host).await?;
             let mut deleted = Vec::new();
             for (kind, file) in [
                 (ModType::ResourcePack, "FreshAnimations_v1.10.5.zip"),
@@ -124,18 +130,40 @@ async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
     let items = task.await?;
     stage.installed_content(|page, _, cx| page.revalidate(cx))?;
     stage.timer(SETTLE).await;
-    let offered = items.clone();
-    stage.update(|_, cx| {
-        recently_deleted::offer_undo("Deleted Fresh Animations".into(), offered, cx)
-    })?;
-    camera.take(stage, "recently-deleted-undo.png").await?;
-    stage.update(recently_deleted::open)?;
-    camera.take(stage, "recently-deleted.png").await?;
-    stage.close_dialogs().await?;
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
+    let ukrainian = Prefs {
+        locale: Locale::Ukrainian,
+        ..base.clone()
+    };
+    for (suffix, size, prefs) in [
+        ("", WINDOW, base.clone()),
+        ("-uk", size(px(800.), px(600.)), ukrainian),
+    ] {
+        stage.resize(size)?;
+        apply(stage, prefs)?;
+        let offered = items.clone();
+        stage.update(|_, cx| {
+            let text = t_count("installedContentDeletedCount", offered.len(), &[]);
+            recently_deleted::offer_undo(text, offered, cx)
+        })?;
+        camera
+            .take(stage, &format!("recently-deleted-undo{suffix}.png"))
+            .await?;
+        stage.update(recently_deleted::open)?;
+        camera
+            .take(stage, &format!("recently-deleted{suffix}.png"))
+            .await?;
+        stage.close_dialogs().await?;
+    }
+    stage.resize(WINDOW)?;
+    apply(stage, base)?;
     let task = stage.update(|_, cx| {
         Backend::global(cx).run(cx, |host| async move {
             for item in items {
                 host.restore_deleted(&item.id).await?;
+            }
+            for item in host.recently_deleted().await? {
+                host.delete_for_good(&item.id).await?;
             }
             Ok(())
         })
@@ -144,6 +172,21 @@ async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.update(recently_deleted::open)?;
     camera.take(stage, "recently-deleted-none.png").await?;
     stage.close_dialogs().await
+}
+
+#[cfg(feature = "launcher")]
+async fn delete_an_instance(host: &quadrant_host::QuadrantHost) -> Result<()> {
+    use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
+
+    let launcher = host.launcher();
+    let instance = launcher.create(NewInstance {
+        name: "Skyblock with friends, the second season".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    })?;
+    launcher.delete(instance.id()).await?;
+    Ok(())
 }
 
 /// The packs of these games, with what is known of the files in [`PACKS`].
