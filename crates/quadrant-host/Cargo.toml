@@ -15,7 +15,7 @@ single-instance = ["dep:interprocess", "dep:windows-sys"]
 updates = ["dep:base64", "dep:minisign-verify"]
 # `test_support`, for another crate's tests to enable in its dev-dependencies.
 # Never for a build.
-test-support = []
+test-support = ["quadrant-core/test-support"]
 
 [dependencies]
 anyhow = { workspace = true }
