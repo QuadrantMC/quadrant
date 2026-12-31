@@ -71,6 +71,15 @@ impl LocalPacks {
         Self::global(cx).update(cx, |packs, cx| packs.refresh(cx));
     }
 
+    /// [`Self::changed`] for a test that opened another app before, whose store
+    /// has the modpacks of that one's folder and watches it.
+    #[cfg(test)]
+    pub fn changed_if_kept(cx: &mut App) {
+        if cx.has_global::<GlobalPacks>() {
+            Self::changed(cx);
+        }
+    }
+
     /// Watches the folders until the last page drops what this returns. The
     /// first one also has them read again, as nobody watched until now.
     pub fn watch(cx: &mut App) -> Watch {
