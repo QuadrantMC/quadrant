@@ -49,6 +49,17 @@
 
   <releases>
 
+    <release date="2027-01-01" version="27.1.1~preview.9" type="development">
+      <description>
+        <p>The settings are easier to find your way in: they are one page of compact rows, with a search and a list of the sections at the side. Ctrl+F (Cmd+F on macOS) searches them</p>
+        <p>The whole page of a modpack scrolls, not only its list, and menus open and close smoothly</p>
+        <p>Resource packs and shaders have a switch in their row, and modpacks without an icon show their mods, your last world or a drawn block</p>
+        <p>The search over your modpacks has a button that empties it</p>
+        <p>For those who have the launcher: when a modpack crashes, Quadrant can fix it. It gets a mod's missing dependency or a version that works, or turns the mod off until there is one</p>
+        <p>For those who have the launcher: if you own Minecraft, you can add offline names on the Account page and choose one when you start a game, or always play an instance with it. They need a connected account that owns the game, and the command quadrantmc minecraft offline-name manages them too</p>
+        <p>For those who have the launcher: the whole page of a Minecraft scrolls too, and the Account page shows the faces of Minecraft accounts that were connected on another computer</p>
+      </description>
+    </release>
     <release date="2027-01-01" version="27.1.1~preview.8" type="development">
       <description>
         <p>Modpacks can carry resource packs and shaders. They are in the modpack's Mods tab, come along when you apply, share, sync, import or export it, and your own packs in the game stay as they are</p>
