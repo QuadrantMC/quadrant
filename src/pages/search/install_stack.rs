@@ -156,6 +156,15 @@ impl InstallStack {
         true
     }
 
+    /// Closes every page as [`Self::back`] closes one. A page that leaves at once
+    /// is still there until this is done, so going back until none is left
+    /// would never end.
+    pub fn close_all(&mut self, cx: &mut Context<Self>) {
+        for (page, _) in self.pages.iter().rev() {
+            page.close(cx);
+        }
+    }
+
     /// Whether the first page still grows out of its card, which the results
     /// draw.
     pub fn grows(&self, cx: &App) -> bool {

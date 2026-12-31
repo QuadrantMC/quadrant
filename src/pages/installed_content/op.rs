@@ -192,8 +192,19 @@ impl ops::Op for Op {
             Self::Delete(groups) => {
                 for group in groups {
                     let SectionRef { location, mod_type } = group.section;
-                    let deleted = host.delete_content(&location, mod_type, group.file_names);
-                    done.deleted.extend(deleted.await?);
+                    let files = group.file_names;
+                    let deleted = host.delete_content(&location, mod_type, files.clone());
+                    match deleted.await {
+                        Ok(deleted) => done.deleted.extend(deleted),
+                        // Another game may still let go of its own.
+                        Err(error) => {
+                            log::warn!("Couldn't delete packs of {location}: {error:#}");
+                            let why = describe(error);
+                            for file in files {
+                                done.fail(file, Some(why.clone()));
+                            }
+                        }
+                    }
                 }
             }
             Self::Add { paths, to } => {
@@ -217,6 +228,10 @@ impl ops::Op for Op {
                 [only] => t_with("installedContentDeleted", &[("file", &only.name)]),
                 all => t_count("installedContentDeletedCount", all.len(), &[]),
             };
+            let failed = self
+                .failed_text(done)
+                .map(|failed| format!("{text}. {failed}"));
+            let text = failed.map_or(text, Into::into);
             return recently_deleted::offer_undo(text, done.deleted.clone(), cx);
         }
         if let Some((kind, text)) = self.done_text(done) {
@@ -317,18 +332,25 @@ impl Op {
         }
     }
 
+    fn failed_text(&self, done: &Done) -> Option<SharedString> {
+        if done.failed.is_empty() {
+            return None;
+        }
+        let names = done.failed.iter().map(|(name, _)| &name[..]);
+        let names = names.collect::<Vec<_>>().join(", ");
+        let why = done.failed.iter().find_map(|(_, why)| why.clone());
+        let (key, why) = match self {
+            Self::Add { .. } => ("packsNotAdded", why.unwrap_or_else(|| t("packsOnly"))),
+            Self::Delete(_) => ("packsNotDeleted", why.unwrap_or_default()),
+            _ => ("packsNotUpdated", why.unwrap_or_default()),
+        };
+        Some(t_with(key, &[("names", &names), ("reason", &why)]))
+    }
+
     /// What the user is told, unless the list says it already.
     fn done_text(&self, done: &Done) -> Option<(SnackbarKind, SharedString)> {
         let said = |text| Some((SnackbarKind::Success, text));
-        if !done.failed.is_empty() {
-            let names = done.failed.iter().map(|(name, _)| &name[..]);
-            let names = names.collect::<Vec<_>>().join(", ");
-            let why = done.failed.iter().find_map(|(_, why)| why.clone());
-            let (key, why) = match self {
-                Self::Add { .. } => ("packsNotAdded", why.unwrap_or_else(|| t("packsOnly"))),
-                _ => ("packsNotUpdated", why.unwrap_or_default()),
-            };
-            let text = t_with(key, &[("names", &names), ("reason", &why)]);
+        if let Some(text) = self.failed_text(done) {
             return Some((SnackbarKind::Error, text));
         }
         match self {

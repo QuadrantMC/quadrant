@@ -94,7 +94,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        while self.back(cx) {}
+        self.close_install_pages(cx);
         self.filters.update(cx, |filters, cx| {
             filters.select_content(content, window, cx)
         });
@@ -110,7 +110,7 @@ impl SearchPage {
 
     /// Shows what there is for the modpack `target`, with no install page open.
     pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.back(cx);
+        self.close_install_pages(cx);
         self.filters
             .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
     }
@@ -176,7 +176,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        while self.back(cx) {}
+        self.close_install_pages(cx);
         self.filters
             .update(cx, |filters, cx| filters.aim_at(pack, window, cx));
         self.results
@@ -219,6 +219,11 @@ impl SearchPage {
     /// The open install page's mod, which the title bar names.
     pub fn title(&self, cx: &App) -> Option<SharedString> {
         self.install_pages.read(cx).title(cx)
+    }
+
+    fn close_install_pages(&mut self, cx: &mut Context<Self>) {
+        self.install_pages
+            .update(cx, |pages, cx| pages.close_all(cx));
     }
 
     /// See [`InstallStack::back`].
@@ -389,6 +394,21 @@ mod tests {
         // The results take their columns from the width they now have.
         test_app::frame(cx, ms(1));
         assert!(!test_app::frame(cx, ms(1)));
+    }
+
+    #[gpui::test]
+    fn the_mods_for_a_modpack_are_under_no_install_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx, _) = with_sodium(dir.path(), cx);
+        page.update_in(&mut cx, |page, window, cx| {
+            for name in ["Iris", "Lithium"] {
+                let mod_ = result(name, ModSource::Online, 10, "2026-01-01");
+                let from = OpenedFrom::Card(Default::default());
+                page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
+            }
+            page.search_mods_for("Alpha".into(), window, cx);
+        });
+        assert_eq!(page.read_with(&cx, |page, cx| page.title(cx)), None);
     }
 
     #[gpui::test]

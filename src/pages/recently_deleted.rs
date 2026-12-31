@@ -14,7 +14,7 @@ use crate::{
     assets::MdIcon,
     backend::Backend,
     dialog::{self, Ask},
-    i18n::{t, t_count, t_with},
+    i18n::{describe, t, t_count, t_with},
     loadable::{Loadable, Reload},
     local_packs::LocalPacks,
     ops::{self, Ended, InFlight, op_button},
@@ -39,9 +39,36 @@ impl Op {
     }
 }
 
-impl ops::Op for Op {
+/// What came of putting things back. One that can't be keeps none of the others
+/// away, and stays in the list.
+#[derive(Default)]
+pub struct Restored {
     /// The names of what is back, which may have got a number.
-    type Done = Vec<String>;
+    names: Vec<String>,
+    failed: Vec<String>,
+    /// Why the first of them failed.
+    why: SharedString,
+}
+
+impl Restored {
+    fn told(&self) -> (SnackbarKind, SharedString) {
+        let back = match &self.names[..] {
+            [] => None,
+            [name] => Some(t_with("restored", &[("name", name)])),
+            names => Some(t_count("restoredCount", names.len(), &[])),
+        };
+        if self.failed.is_empty() {
+            return (SnackbarKind::Success, back.unwrap_or_default());
+        }
+        let names = self.failed.join(", ");
+        let failed = t_with("notRestored", &[("names", &names), ("error", &self.why)]);
+        let back = back.map(|back| format!("{back}. {failed}"));
+        (SnackbarKind::Error, back.map_or(failed, Into::into))
+    }
+}
+
+impl ops::Op for Op {
+    type Done = Restored;
 
     fn waits_for(&self, running: &Self) -> bool {
         let theirs = running.items();
@@ -49,26 +76,35 @@ impl ops::Op for Op {
         ours.any(|item| theirs.iter().any(|other| other.id == item.id))
     }
 
-    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Vec<String>> {
+    async fn perform(self, host: QuadrantHost) -> anyhow::Result<Restored> {
         match self {
             Self::Restore(items) => {
-                let mut names = Vec::new();
+                let mut done = Restored::default();
                 for item in items {
                     let is_instance = item.kind == DeletedKind::Instance;
-                    let name = host.restore_deleted(&item.id).await?;
-                    // An instance comes back under its id.
-                    names.push(if is_instance { item.name } else { name });
+                    match host.restore_deleted(&item.id).await {
+                        // An instance comes back under its id.
+                        Ok(_) if is_instance => done.names.push(item.name),
+                        Ok(name) => done.names.push(name),
+                        Err(error) => {
+                            log::warn!("Couldn't restore {}: {error:#}", item.name);
+                            if done.failed.is_empty() {
+                                done.why = describe(error);
+                            }
+                            done.failed.push(item.name);
+                        }
+                    }
                 }
-                Ok(names)
+                Ok(done)
             }
             Self::DeleteForGood(item) => {
                 host.delete_for_good(&item.id).await?;
-                Ok(Vec::new())
+                Ok(Restored::default())
             }
         }
     }
 
-    fn ended(&self, result: &Result<Vec<String>, SharedString>, cx: &mut App) {
+    fn ended(&self, result: &Result<Restored, SharedString>, cx: &mut App) {
         if let Self::Restore(_) = self {
             LocalPacks::changed(cx);
             #[cfg(feature = "launcher")]
@@ -76,12 +112,9 @@ impl ops::Op for Op {
         }
         match (self, result) {
             (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
-            (Self::Restore(_), Ok(names)) => {
-                let text = match &names[..] {
-                    [name] => t_with("restored", &[("name", name)]),
-                    _ => t_count("restoredCount", names.len(), &[]),
-                };
-                snackbar::show(cx, SnackbarKind::Success, text);
+            (Self::Restore(_), Ok(restored)) => {
+                let (kind, text) = restored.told();
+                snackbar::show(cx, kind, text);
             }
             // The list shows it.
             (Self::DeleteForGood(_), Ok(_)) => {}
@@ -297,5 +330,29 @@ impl Render for RecentlyDeleted {
             .gap_4()
             .child(muted(t("recentlyDeletedHint")))
             .child(content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_back_is_said_beside_what_is_not() {
+        let told = |names: &[&str], failed: &[&str]| {
+            let owned = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+            let restored = Restored {
+                names: owned(names),
+                failed: owned(failed),
+                why: "No.".into(),
+            };
+            restored.told().1.to_string()
+        };
+        assert_eq!(told(&["a", "b"], &[]), "2 things are back");
+        assert_eq!(
+            told(&["a"], &["b"]),
+            "a is back. Couldn't bring back b. No."
+        );
+        assert_eq!(told(&[], &["b", "c"]), "Couldn't bring back b, c. No.");
     }
 }

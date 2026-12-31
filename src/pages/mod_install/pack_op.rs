@@ -166,6 +166,10 @@ impl Op for PackOp {
             text.push(' ');
             text.push_str(&t_count("packOptionalOff", made.turned_off.len(), &[]));
         }
+        if made.left_out > 0 {
+            let left_out = t_count("filesLeftOut", made.left_out, &[]);
+            text.push_str(&format!(" {left_out}."));
+        }
         snackbar::show(cx, SnackbarKind::Success, text);
         if !made.missing.is_empty() {
             let (name, files) = (made.name.clone(), made.missing.clone());

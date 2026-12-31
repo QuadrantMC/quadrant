@@ -26,7 +26,7 @@ use crate::{
 
 pub use crate::pages::modpacks::menu::{button as menu_button, danger_entry_unless};
 
-/// How long a name may be, as the host has it for worlds.
+/// How long a name may be, as the host has it for instances and worlds.
 pub const MAX_NAME: usize = 100;
 
 /// `typed` as a name, if it can be one.

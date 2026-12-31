@@ -221,6 +221,15 @@ impl Instances {
         })
     }
 
+    /// The modpack whose mods the instance has, unless that is played with
+    /// another one. Of several that share an instance it is the one that was
+    /// played last, where [`Self::entry_with`] has the owner.
+    pub fn plays(&self, id: &str) -> Option<&str> {
+        let pack = self.get(id)?.modpack.as_deref()?;
+        let plays = self.played_with(pack)?;
+        (plays.instance.id() == id).then_some(pack)
+    }
+
     /// The entry that is shown before the others, which can be the one of the
     /// modpack `applied` in the Minecraft folder.
     pub fn on_top(&self, applied: Option<&str>) -> Option<&Entry> {
@@ -446,11 +455,8 @@ impl Instances {
     /// its own name.
     fn name_of(&self, id: &str) -> Option<String> {
         let info = self.get(id)?;
-        let pack = info.modpack.as_deref().filter(|pack| {
-            let plays = self.played_with(pack);
-            plays.is_some_and(|plays| plays.instance.id() == id)
-        });
-        Some(pack.unwrap_or(&info.instance.name).to_string())
+        let name = self.plays(id).unwrap_or(&info.instance.name);
+        Some(name.to_string())
     }
 
     /// Follows what the host told of an instance, and says what the user should
@@ -522,6 +528,12 @@ impl Instances {
         if !InFlight::start(op.clone(), cx) {
             this.update(cx, |this, _| this.waiting.push(op));
         }
+    }
+
+    /// Whether a change of the instance itself is under way.
+    pub fn is_editing(&self, id: &str, cx: &App) -> bool {
+        let edits = |op: &Op| matches!(op, Op::Edit { id: edited, .. } if edited == id);
+        self.waiting.iter().any(edits) || InFlight::<Op>::is_any(cx, edits)
     }
 
     fn start_waiting(&mut self, cx: &mut Context<Self>) {

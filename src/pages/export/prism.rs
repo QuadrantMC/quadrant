@@ -30,6 +30,8 @@ use crate::{
 
 pub struct PrismParts {
     id: String,
+    /// The modpack that is exported, whose mods the instance has to have.
+    pack: Option<String>,
     choices: Loadable<ExportChoices>,
     ticked: BTreeSet<ExportPart>,
     _looking: Task<()>,
@@ -65,6 +67,7 @@ impl PrismParts {
         .detach();
         let mut this = Self {
             id: id.to_string(),
+            pack: pack.map(str::to_string),
             choices: Loadable::Loading,
             ticked: BTreeSet::new(),
             _looking: Task::ready(()),
@@ -73,14 +76,19 @@ impl PrismParts {
             reached: None,
             scroll: ScrollHandle::new(),
         };
-        let instances = Instances::global(cx);
-        let info = instances.read(cx).get(id);
-        let has = info.and_then(|info| info.modpack.as_deref());
-        match pack.filter(|_| has != pack) {
-            Some(pack) => this.place(pack.to_string(), cx),
-            None => this.look(cx),
-        }
+        this.begin(cx);
         this
+    }
+
+    /// Also what "Try again" does: what failed can be the first step.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        let instances = Instances::global(cx);
+        let info = instances.read(cx).get(&self.id);
+        let has = info.and_then(|info| info.modpack.clone());
+        match self.pack.clone().filter(|_| has != self.pack) {
+            Some(pack) => self.place(pack, cx),
+            None => self.look(cx),
+        }
     }
 
     fn place(&mut self, pack: String, cx: &mut Context<Self>) {
@@ -97,6 +105,8 @@ impl PrismParts {
                 Err(error) => this.fail(error.clone(), cx),
             });
         };
+        self.choices = Loadable::Loading;
+        cx.notify();
         if !InFlight::start_then(place, then, cx) {
             self.fail(describe(ErrorCode::Busy.into()), cx);
         }
@@ -136,6 +146,7 @@ impl PrismParts {
     pub fn op(&self, to: PathBuf) -> Op {
         Op::Export {
             id: self.id.clone(),
+            pack: self.pack.clone(),
             parts: self.ticked.clone(),
             to,
             give_up: GiveUp::default(),
@@ -312,7 +323,7 @@ impl Render for PrismParts {
                 super::waiting(super::is_low(window)).into_any_element()
             }
             Loadable::Failed(error) => {
-                super::failed(error, cx.listener(|this, _, _, cx| this.look(cx)), cx)
+                super::failed(error, cx.listener(|this, _, _, cx| this.begin(cx)), cx)
                     .into_any_element()
             }
             Loadable::Ready(choices) => self.render_parts(choices, cx),

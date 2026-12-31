@@ -117,6 +117,9 @@ pub enum Op {
     /// Writes these parts of it to an archive that Prism Launcher imports.
     Export {
         id: String,
+        /// The modpack it is exported as, which another can have replaced since
+        /// that was chosen.
+        pack: Option<String>,
         parts: BTreeSet<ExportPart>,
         to: PathBuf,
         give_up: GiveUp,
@@ -345,10 +348,14 @@ impl ops::Op for Op {
             }
             Self::Export {
                 id,
+                pack,
                 parts,
                 to,
                 give_up,
             } => {
+                if let Some(pack) = pack {
+                    launcher.place_modpack(&id, &pack, false).await?;
+                }
                 let result = launcher.export_to_prism(&id, parts, to, give_up.clone());
                 match result.await {
                     Err(_) if give_up.is_asked() => return Ok(Outcome::Cancelled),

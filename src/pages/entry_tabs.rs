@@ -18,4 +18,4 @@ mod ui;
 mod worlds;
 
 #[cfg(feature = "launcher")]
-pub use {log::LogTab, screenshots::Screenshots, worlds::Worlds};
+pub use {log::LogTab, screenshots::Screenshots, ui::name, worlds::Worlds};

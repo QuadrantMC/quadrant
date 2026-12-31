@@ -24,7 +24,7 @@ use crate::{
 use crate::{
     instances::{self, Instances},
     launcher,
-    pages::instances::name as instance_name,
+    pages::entry_tabs::name as instance_name,
     sign_in,
 };
 

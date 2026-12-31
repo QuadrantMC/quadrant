@@ -43,7 +43,7 @@ use crate::{
 #[cfg(feature = "launcher")]
 use crate::{
     instances::{self, Change, Instances},
-    pages::instances::name as instance_name,
+    pages::entry_tabs::name as instance_name,
 };
 
 /// What gets the name and the icon.
@@ -290,6 +290,9 @@ impl LookForm {
         };
         match &self.of {
             Of::Pack(modpack) if name != modpack.name => {
+                // Its game may have been changed since the dialog was opened.
+                let now = self.packs.read(cx).named(&modpack.name);
+                let modpack = now.unwrap_or(modpack);
                 let to = NewModpack {
                     name: name.clone(),
                     version: modpack.version.clone(),

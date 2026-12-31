@@ -16,16 +16,6 @@ use crate::{
     widgets,
 };
 
-/// How long a name may be, as the host has it.
-const MAX_NAME: usize = 100;
-
-/// `typed` as a name, if it can be one.
-pub fn name(typed: &str) -> Option<String> {
-    let name = typed.trim();
-    let fits = !name.is_empty() && name.chars().count() <= MAX_NAME;
-    (fits && !name.contains(char::is_control)).then(|| name.to_string())
-}
-
 /// How many worlds are named before the rest is counted.
 const NAMED_WORLDS: usize = 5;
 

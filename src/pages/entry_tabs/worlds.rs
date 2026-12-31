@@ -28,7 +28,7 @@ use crate::{
     local_images::LocalImages,
     motion::{Coming, PART},
     ops::{Ended, InFlight},
-    pages::{mod_grid::HintedList, recently_deleted},
+    pages::{add_files, mod_grid::HintedList, recently_deleted},
     widgets,
 };
 pub use data_packs::DataPacks;
@@ -110,6 +110,8 @@ enum Ping {
 pub struct Worlds {
     /// The instance's.
     id: String,
+    /// The modpack that is played with it on this page.
+    pack: Option<String>,
     instances: Entity<Instances>,
     game: Loadable<Game>,
     reading: Reload,
@@ -140,6 +142,7 @@ impl Worlds {
             this.read_again(cx)
         })
         .detach();
+        add_files::on_added(cx, Self::read_again);
         let events = HostEvents::global(cx);
         cx.subscribe(&events, |this: &mut Self, _, event: &HostEvent, cx| {
             this.heard(event, cx)
@@ -150,6 +153,7 @@ impl Worlds {
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id,
+            pack: None,
             instances,
             game: Loadable::Idle,
             reading: Reload::default(),
@@ -164,6 +168,13 @@ impl Worlds {
         };
         this.read(cx);
         this
+    }
+
+    /// On the page of the modpack `pack` if it has one, whose mods the worlds are
+    /// played with.
+    pub fn of(mut self, pack: Option<String>) -> Self {
+        self.pack = pack;
+        self
     }
 
     /// Has the list end with `whose`, which says who else has these worlds.

@@ -109,6 +109,7 @@ pub fn open_with(title: SharedString, found: Entity<Found>, window: &mut Window,
                 else {
                     return;
                 };
+                let waiting = found.clone();
                 let then = move |result: &Result<super::op::Report, SharedString>, cx: &mut App| {
                     let nothing = result.as_ref().map_or(true, |report| report.is_empty());
                     let _ = window.update(cx, |_, window, cx| {
@@ -119,7 +120,9 @@ pub fn open_with(title: SharedString, found: Entity<Found>, window: &mut Window,
                         }
                     });
                 };
-                InFlight::start_then(op, then, cx);
+                if !InFlight::start_then(op, then, cx) {
+                    waiting.update(cx, |found, cx| found.stay(cx));
+                }
             },
             window,
             cx,
