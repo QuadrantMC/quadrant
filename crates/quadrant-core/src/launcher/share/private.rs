@@ -52,7 +52,7 @@ impl Private {
             ids.extend([id.hyphenated().to_string(), id.simple().to_string()]);
         }
         for line in lines {
-            let of_report = Some(&*PLAYERS).filter(|_| lists_players(line));
+            let of_report = lists_players(line).then(|| &*PLAYERS);
             let patterns = NAMES.iter().chain(of_report);
             for named in patterns.flat_map(|names| names.captures_iter(line)) {
                 names.extend(named.name("name").map(|name| name.as_str()));
