@@ -6,9 +6,9 @@ use gpui_component::ActiveTheme as _;
 use quadrant_core::events::HostEvent;
 
 use super::{
-    Camera, Stage,
+    Camera, NETWORK_SETTLE, Stage,
     actions::CORNER,
-    mods::{open_first_result, search_resource_packs},
+    mods::{open_first_result, search_for, search_resource_packs},
     samples::{self, ALPHA_PACK},
     title_bar::parts,
 };
@@ -19,10 +19,11 @@ use crate::{
     harness::stage::BETA_PACK,
     local_packs::LocalPacks,
     notifications::Notifications,
+    pages::search::logic::ContentType,
     prefs::Prefs,
     route::Route,
     snackbar::{self, Snack, Snackbar, SnackbarKind},
-    theme::{self, Look, Motion},
+    theme::{self, Background, Look, Motion},
 };
 
 /// Inside the second Search result card in a 1150px wide window with the
@@ -227,7 +228,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
 /// page growing out of its card, turned back midway, opened again before it is
 /// gone and closing; the filters folding away and turned back; the results
 /// coming in as Search is shown again, scrolled down; and those of another
-/// search, whose icons are still to load.
+/// search, whose icons are still to load. Last, see [`see_through`].
 pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let press = |stage: &Stage| stage.press(SECOND_RESULT, 2);
@@ -277,7 +278,54 @@ pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
             )
             .await?;
     }
+    see_through(stage, camera, &base).await?;
     stage.update(|_, cx| base.apply(cx))
+}
+
+/// Slowed down, where nothing opaque is between two pages, because the desktop
+/// shows through the window: a mod's page growing out of its result, that of its
+/// dependency out of its card there, and both on their way back.
+async fn see_through(stage: &Stage, camera: &Camera, base: &Prefs) -> Result<()> {
+    search_for(stage, ContentType::Mods, "mod menu").await?;
+    slowed_down(stage, "quadrant", base)?;
+    stage.update(|_, cx| {
+        let look = theme::look();
+        let background = Background {
+            opacity: 0.75,
+            ..look.background
+        };
+        let look = Look {
+            background,
+            ..*look
+        };
+        theme::set_look(look, cx.theme().mode, cx);
+    })?;
+    let press = |stage: &Stage| stage.press(SECOND_RESULT, 2);
+    let dependency = |stage: &Stage| {
+        let opened = stage.search(|page, _, cx| page.open_first_dependency(cx))?;
+        ensure!(opened, "the mod needs no other");
+        Ok(())
+    };
+    let back = |stage: &Stage| stage.search(|page, _, cx| page.back(cx)).map(drop);
+    let whole = [300, 700, 1100, 1500, 2500];
+    camera
+        .timeline(stage, "cards/glass-grow", press, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.take(stage, "cards/glass-rest.png").await?;
+    camera
+        .timeline(stage, "cards/glass-over", dependency, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera
+        .timeline(stage, "cards/glass-over-back", back, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera
+        .timeline(stage, "cards/glass-back", back, &whole)
+        .await?;
+    stage.timer(NETWORK_SETTLE).await;
+    Ok(())
 }
 
 /// Frames from the page transitions: a page entering as it opens, part way

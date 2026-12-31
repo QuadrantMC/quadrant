@@ -226,6 +226,31 @@ impl ModInstallView {
             })
     }
 
+    fn open_dependency(&self, card: &ModCard, cx: &mut Context<Self>) {
+        cx.emit(InstallViewEvent::Open(OpenInstall {
+            item: card.project.clone(),
+            twin: card.twin.clone(),
+            keeps_source: false,
+            target: self.explicit_target.clone(),
+            location: self.opener_location.clone(),
+            from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
+        }))
+    }
+
+    /// Opens the first dependency out of its card, and answers whether there
+    /// is one.
+    #[cfg(feature = "screenshot")]
+    pub fn open_first_dependency(&self, cx: &mut Context<Self>) -> bool {
+        let first = match &self.details {
+            Loadable::Ready(details) => details.deps.first(),
+            _ => None,
+        };
+        if let Some(card) = first {
+            self.open_dependency(card, cx);
+        }
+        first.is_some()
+    }
+
     pub(super) fn render_deps(
         &self,
         window_width: Pixels,
@@ -238,16 +263,7 @@ impl ModInstallView {
             return None;
         }
         let on_press: OnCardPress<Self> = Rc::new(|this, press, card, _, cx| match press {
-            CardPress::Primary(_) | CardPress::Open => {
-                cx.emit(InstallViewEvent::Open(OpenInstall {
-                    item: card.project.clone(),
-                    twin: card.twin.clone(),
-                    keeps_source: false,
-                    target: this.explicit_target.clone(),
-                    location: this.opener_location.clone(),
-                    from: OpenedFrom::Card(CardId::of(card.project.id.clone(), cx)),
-                }))
-            }
+            CardPress::Primary(_) | CardPress::Open => this.open_dependency(card, cx),
             CardPress::Delete | CardPress::Select => {}
         });
         let cards: Vec<_> = deps

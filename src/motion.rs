@@ -46,7 +46,8 @@
 //!   closed while it opens, and takes neither clicks nor keys while it closes:
 //!   `PANEL.at(share).reachable(self.open).apply(panel)`.
 //!
-//!   A [`Flight`] takes a page out of its card by it, and back.
+//!   A [`Flight`] takes a page out of its card by it, and back, and what lies
+//!   under it goes by [`beneath`].
 //!
 //! - [`Entrance`]: a grid's cards coming in one after another, from the first
 //!   one on screen.
@@ -94,7 +95,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use flight::{CardId, Flight, standing};
+pub use flight::{CardId, Flight, beneath, standing};
 use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,

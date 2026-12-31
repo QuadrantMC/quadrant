@@ -228,6 +228,11 @@ impl ModInstallView {
         self.transition.growing()
     }
 
+    /// How opaque what the page lies over is while it moves.
+    pub fn beneath(&self) -> f32 {
+        self.transition.beneath()
+    }
+
     /// Leaves the page: one that grew out of a card first shrinks back into it,
     /// any other leaves at once.
     pub fn close(&mut self, cx: &mut Context<Self>) {

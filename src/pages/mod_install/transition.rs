@@ -3,7 +3,7 @@
 use gpui::{AnyElement, App, IntoElement, Window};
 
 use super::OpenedFrom;
-use crate::motion::{CardId, Flight, GROW, PAGE, Placed, Ramp};
+use crate::motion::{self, CardId, Flight, GROW, PAGE, Placed, Ramp};
 
 /// A page opened from a card grows out of it, turns back into it as it closes
 /// and may turn around anywhere on the way. Any other comes in as a page switch
@@ -13,6 +13,8 @@ pub struct Transition {
     /// While the page is on its way.
     flight: Option<Flight>,
     shown: Ramp,
+    /// How far that was as last drawn.
+    share: f32,
     closing: bool,
 }
 
@@ -26,6 +28,7 @@ impl Transition {
             flight: card.clone().map(Flight::out_of),
             card,
             shown: Ramp::default(),
+            share: 0.,
             closing: false,
         }
     }
@@ -36,6 +39,7 @@ impl Transition {
             return PAGE.at(self.shown.toward(true, PAGE, window, cx));
         }
         let share = self.shown.toward(!self.closing, GROW, window, cx);
+        self.share = share;
         if !self.closing && !self.shown.moving() {
             self.flight = None;
         }
@@ -59,6 +63,11 @@ impl Transition {
 
     pub fn growing(&self) -> bool {
         self.flight.is_some() && !self.closing
+    }
+
+    /// How opaque what the page lies over is.
+    pub fn beneath(&self) -> f32 {
+        motion::beneath(self.share)
     }
 
     /// Whether the page is back in its card, and so to be taken away.

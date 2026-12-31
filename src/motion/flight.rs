@@ -124,6 +124,14 @@ fn turned(share: f32) -> f32 {
     at * at * (3. - 2. * at)
 }
 
+/// How opaque what lies under a page is that is `share` of its way out of its
+/// card. It is gone before the page says anything: in a theme that shows what is
+/// behind the window, nothing else keeps the two apart.
+pub fn beneath(share: f32) -> f32 {
+    let (from, to) = TURNS;
+    (1. - 2. * share / (from + to)).clamp(0., 1.)
+}
+
 /// The bounds `share` of the way from `home` to `area`.
 fn between(home: Bounds<Pixels>, area: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
     let at = |home: Pixels, area: Pixels| home + (area - home) * share;
@@ -473,6 +481,8 @@ mod tests {
             way.share.set(step as f32 / 100.);
             let (page, card) = way.opacity();
             assert_eq!(page * card, 0., "only one is read at {step}%");
+            let beneath = beneath(way.share.get());
+            assert!(page * beneath < 1e-3, "two pages show at {step}%");
             assert!(
                 way.ground().max(card) == 1.,
                 "nothing shows through at {step}%"

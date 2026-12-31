@@ -172,6 +172,7 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pages = self.install_pages.read(cx);
         let (uncovered, grows) = (pages.uncovers(cx), pages.grows(cx));
+        let beneath = pages.beneath(cx);
         let share = self.uncovered.toward(uncovered, FADE, window, cx);
         let page = (share > 0. || grows).then(|| {
             let search_bar = self
@@ -193,7 +194,8 @@ impl Render for SearchPage {
                 true => page,
                 false => motion::without_keys(page),
             };
-            FADE.at(share).apply(page)
+            let page = FADE.at(share).apply(page);
+            div().size_full().opacity(beneath).child(page)
         });
         div()
             .size_full()

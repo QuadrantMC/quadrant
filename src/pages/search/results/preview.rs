@@ -64,6 +64,14 @@ impl SearchPage {
         }
     }
 
+    /// See [`ModInstallView::open_first_dependency`], for the page on top.
+    ///
+    /// [`ModInstallView::open_first_dependency`]: crate::pages::mod_install::ModInstallView::open_first_dependency
+    pub fn open_first_dependency(&mut self, cx: &mut Context<Self>) -> bool {
+        let top = self.install_pages.read(cx).top(cx).cloned();
+        top.is_some_and(|page| page.update(cx, |page, cx| page.open_first_dependency(cx)))
+    }
+
     /// Shows the first result as installing at `progress` percent, or no
     /// install with `None`. Nothing is installed.
     pub fn preview_installing(&mut self, progress: Option<i32>, cx: &mut Context<Self>) {
