@@ -141,3 +141,18 @@ fn a_modpack_that_cant_be_read_has_no_other_way_to_play(cx: &mut TestAppContext)
     app.wait_shown("play-pack-0");
     assert!(!app.shows("where-0"));
 }
+
+/// As `quadrantmc` changes it, while the page is open.
+#[gpui::test]
+fn the_switch_follows_a_change_from_elsewhere(cx: &mut TestAppContext) {
+    let mut app = release(cx);
+    sign_in(&mut app, "only-elsewhere", &["launcher"]);
+    wait_until(true, &mut app);
+    go(&mut app, Route::Settings);
+    app.wait_shown("launcherOnly");
+    let only = LAUNCHER_ONLY.key;
+    app.host().set_config_value(only, true.into()).unwrap();
+    wait_only(true, &mut app);
+    app.click("launcherOnly");
+    wait_only(false, &mut app);
+}

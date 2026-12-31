@@ -278,10 +278,11 @@ impl SettingsPage {
         .detach();
         #[cfg(feature = "launcher")]
         launcher::observe(cx, |this: &mut Self, cx| {
+            // Another process may have changed `launcherOnly`.
+            this.reload(false, cx);
             // Whether there are any to import may depend on that.
             this.prism_import
                 .update(cx, |import, cx| import.refresh(cx));
-            cx.notify();
         });
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Op>, cx| {
