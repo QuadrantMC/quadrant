@@ -8,6 +8,9 @@
 pub mod components;
 pub(crate) mod config;
 
+use crate::config::data_dir;
+#[cfg(not(target_os = "macos"))]
+use crate::config::home_dir;
 use crate::{
     Result,
     error::ErrorCode,
@@ -69,15 +72,15 @@ fn read_ini_value(path: &Path, key: &str) -> Option<String> {
 /// Well-known Prism Launcher data directories for the current platform.
 pub fn default_data_dirs() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Some(data_dir) = dirs::data_dir() {
+    if let Some(data_dir) = data_dir() {
         candidates.push(data_dir.join("PrismLauncher"));
     }
     #[cfg(target_os = "windows")]
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = home_dir() {
         candidates.push(home.join("scoop").join("persist").join("prismlauncher"));
     }
     #[cfg(target_os = "linux")]
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = home_dir() {
         candidates.push(
             home.join(".var")
                 .join("app")
