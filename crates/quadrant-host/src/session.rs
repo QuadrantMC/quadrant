@@ -193,16 +193,16 @@ impl Session {
         let mut work = self.work.lock().await;
         let was_working = end(&mut work).await;
         self.notifications.forget();
-        if was_working {
-            *work = Some(self.spawn_work());
-        }
-        drop(work);
         // Before anybody hears of the sign-in, so that the next account, or the
         // same one again, starts with what it has.
         #[cfg(feature = "launcher")]
         if let Err(error) = self.account_info().await {
             log::warn!("Couldn't ask which features the account has: {error:#}");
         }
+        if was_working {
+            *work = Some(self.spawn_work());
+        }
+        drop(work);
         self.events.publish(HostEvent::AccountChanged);
         Ok(())
     }
@@ -384,6 +384,11 @@ mod tests {
             fixture.server.mock(|when, then| {
                 when.method(POST).path("/oauth2/revoke");
                 then.status(200);
+            });
+            // Nothing of the second account may be shown before this is over.
+            fixture.server.mock(|when, then| {
+                when.method(GET).path("/account/info/get");
+                then.status(404).delay(Duration::from_millis(300));
             });
 
             let mut events = host.subscribe_events();
