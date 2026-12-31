@@ -225,8 +225,13 @@ fn the_lines_of_a_game_come_as_it_prints_them(cx: &mut TestAppContext) {
     leave_game(&host, ID, "a\nb", None);
     app.prints("a\nb");
     app.wait("the first lines", |app| app.log() == "a\nb");
+    // It is read once more when it gets listed, from a file without the next
+    // line.
+    app.wait("the log to be listed", |app| {
+        let is_read = |tab: &LogTab| tab.shown_run().is_some() && tab.meanwhile.is_none();
+        app.tab.read_with(&app.cx, |tab, _| is_read(tab))
+    });
     app.prints("c");
-    // The log may still be read once more, now that it is listed.
     app.wait("the next line", |app| app.log() == "a\nb\nc");
     assert!(!app.shows("no-log"));
 
