@@ -136,12 +136,14 @@ pub struct Snack {
     pub remember: bool,
 }
 
+type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A button on a snackbar, which sends it away and does something.
 #[derive(Clone)]
 pub struct Action {
     name: &'static str,
     label: SharedString,
-    press: Rc<dyn Fn(&mut Window, &mut App)>,
+    press: Press,
 }
 
 impl Action {

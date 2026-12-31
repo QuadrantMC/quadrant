@@ -302,7 +302,7 @@
   "packDeleteTitle": "Delete {{name}}?",
   "packsDeleteTitle_one": "Delete {{count}} pack?",
   "packsDeleteTitle_other": "Delete {{count}} packs?",
-  "packDeleteText": "It can be put back for 30 days.",
+  "packDeleteText": "This can be undone for 30 days.",
   "packCopyTitle": "Copy {{name}} to",
   "packsCopyTitle_one": "Copy {{count}} pack to",
   "packsCopyTitle_other": "Copy {{count}} packs to",

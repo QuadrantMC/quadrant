@@ -194,7 +194,7 @@ fn chosen_packs_are_deleted_and_can_be_put_back(cx: &mut TestAppContext) {
         !test.shows("file-A.zip") && !test.shows("file-B.zip")
     });
     assert!(!test.here().join("resourcepacks/A.zip").exists());
-    assert_eq!(chosen(&test), Some(0));
+    assert_eq!(chosen(&test), None, "there is nothing left to choose");
     assert_eq!(test.said().as_deref(), Some("Deleted 2 packs"));
 
     test.cx.update(recently_deleted::open);
@@ -214,6 +214,7 @@ fn chosen_packs_are_deleted_and_can_be_put_back(cx: &mut TestAppContext) {
     assert!(!test.asks());
 
     let back = |test: &mut Test| test.page.update(&mut test.cx, |page, cx| page.back(cx));
+    test.click("select");
     assert!(back(&mut test), "back leaves choosing first");
     assert!(!back(&mut test));
 }

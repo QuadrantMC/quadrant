@@ -172,8 +172,14 @@ impl InstalledContentPage {
                 this.locations = Loadable::from_result(result.map(|(locations, prereleases)| {
                     this.prereleases = prereleases;
                     this.known.keep_listed(&locations);
-                    if let Some(selection) = &mut this.selection {
+                    if let Some(selection) = &mut this.selection
+                        && !selection.is_empty()
+                    {
                         selection.keep_listed(&locations);
+                        // What was chosen is dealt with.
+                        if selection.is_empty() {
+                            this.selection = None;
+                        }
                     }
                     locations
                 }));
