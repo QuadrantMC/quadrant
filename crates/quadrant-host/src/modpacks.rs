@@ -506,7 +506,6 @@ mod tests {
         assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn a_modpack_whose_name_got_another_case_is_gone_by_the_old_one() {
         let names = ["Isles", "Other"].map(OsString::from);
@@ -514,6 +513,7 @@ mod tests {
         assert!(!is_among(&names, "isles"));
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[tokio::test]
     async fn renaming_a_modpack_follows_it_in_every_prism_instance() {
         let folders = Folders::new();
