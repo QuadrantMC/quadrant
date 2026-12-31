@@ -70,6 +70,7 @@ const icons = {
   "play-arrow": "MdPlayArrow",
   stop: "MdStop",
   build: "MdBuild",
+  image: "MdImage",
   // Title bar
   "mark-email-read": "MdMarkEmailRead",
   "install-desktop": "MdInstallDesktop",

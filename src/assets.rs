@@ -89,6 +89,8 @@ md_icons! {
     Stop => "stop",
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Build => "build",
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+    Image => "image",
     // Title bar
     MarkEmailRead => "mark-email-read",
     #[cfg_attr(not(feature = "updater"), expect(dead_code))]
