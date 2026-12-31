@@ -85,8 +85,9 @@ mod tests {
     use quadrant_core::{
         content::ContentLocationKind,
         events::{HostEvent, LauncherAccess},
+        game_dir::GameDir,
         give_up::GiveUp,
-        models::ModType,
+        models::{ModLoader, ModType},
         pack_export::ExportFormat,
         prism::PrismInstance,
     };
@@ -220,6 +221,39 @@ mod tests {
         assert!(is_applied().await);
         assert!(runs_it(&host.get_prism_instances().unwrap()));
         assert_eq!(kinds(&host), [Minecraft, Instance, Prism]);
+    }
+
+    /// Its instance has another one that was played since.
+    #[tokio::test]
+    async fn a_modpack_that_shares_an_instance_has_it_as_its_game() {
+        let folders = Folders::new();
+        folders.write_pack(&[]);
+        let host = folders.host();
+        let launcher = host.launcher();
+        let shared = launcher.for_modpack(PACK).unwrap();
+        host.create_modpack("other".into(), "1.21.1".into(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        for pack in [PACK, "other"] {
+            launcher.bind_modpack(pack, Some(shared.id())).unwrap();
+        }
+        let is_shared = || {
+            let content = &host.inner.content;
+            let games = content.games_of(Some(PACK), None).unwrap();
+            let game = launcher.game_folder(shared.id()).unwrap();
+            games.iter().map(GameDir::root).eq([game.as_path()])
+        };
+        assert!(is_shared());
+        launcher
+            .apply_modpack(shared.id(), "other", false)
+            .await
+            .unwrap();
+        assert!(
+            is_shared(),
+            "it is played there, not in the Minecraft folder"
+        );
+        only_quadrant(&host, true);
+        assert!(is_shared());
     }
 
     #[test]

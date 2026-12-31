@@ -143,24 +143,27 @@ impl InstalledContent {
             .collect()
     }
 
-    /// Quadrant's own instances that a modpack is applied to are among `dirs`
-    /// afterwards. The Minecraft folder is there when nothing runs the modpack,
-    /// so it goes if one of them does.
+    /// Quadrant's own instances that a modpack is applied to, or always played
+    /// with, are among `dirs` afterwards. The Minecraft folder is there when
+    /// nothing runs the modpack, so it goes if one of them does.
     #[cfg(feature = "launcher")]
-    fn add_instances_running(&self, modpack: &str, dirs: &mut Vec<GameDir>) -> Result<()> {
+    fn add_instances_playing(&self, modpack: &str, dirs: &mut Vec<GameDir>) -> Result<()> {
         let mc_folder = self.config.minecraft_folder()?;
         let Some(instances) = self.launcher.shown_instances() else {
             return Ok(());
         };
-        let running = instances.running_pack(&mc_folder, modpack)?;
-        if running.is_empty() {
+        let mut playing = instances.running_pack(&mc_folder, modpack)?;
+        // Another modpack that shares it may have been played since.
+        let bound = self.launcher.bound_to(modpack);
+        playing.extend(bound.filter(|id| !playing.contains(id)));
+        if playing.is_empty() {
             return Ok(());
         }
         let minecraft = GameDir::minecraft(&mc_folder);
         if minecraft.applied_pack(&mc_folder).as_deref() != Some(modpack) {
             dirs.retain(|dir| *dir != minecraft);
         }
-        for id in running {
+        for id in playing {
             dirs.push(instances.game_dir(&id)?);
         }
         Ok(())
@@ -274,8 +277,8 @@ impl InstalledContent {
     }
 
     /// The game at `content_location`, or else every one the modpack is applied
-    /// to, which is the Minecraft folder if none is. Without Minecraft Launcher
-    /// there can be none.
+    /// to or always played with, which is the Minecraft folder if none is.
+    /// Without Minecraft Launcher there can be none.
     pub(crate) fn games_of(
         &self,
         modpack: Option<&str>,
@@ -292,7 +295,7 @@ impl InstalledContent {
                 #[cfg_attr(not(feature = "launcher"), expect(unused_mut))]
                 let mut dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
                 #[cfg(feature = "launcher")]
-                self.add_instances_running(modpack, &mut dirs)?;
+                self.add_instances_playing(modpack, &mut dirs)?;
                 dirs
             }
             None => vec![minecraft.clone()],
