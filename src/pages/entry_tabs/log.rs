@@ -174,7 +174,9 @@ impl LogTab {
 
     /// Where the note and the lines are scrolled to.
     pub fn place(&self, cx: &App) -> (Pixels, (usize, Pixels)) {
-        (self.scroll.offset().y, self.text.read(cx).place())
+        // The wheel takes it past the start until the next frame.
+        let scrolled = self.scroll.offset().y.min(Pixels::ZERO);
+        (scrolled, self.text.read(cx).place())
     }
 
     /// For Ctrl+F.
