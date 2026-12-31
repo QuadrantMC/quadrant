@@ -10,6 +10,12 @@ use super::*;
 use crate::{
     fs::{Hashes, sha512_hex},
     identify::MODRINTH_INDEX,
+    install::modpack::install_modpack,
+    models::ModLoader,
+    modpacks::{
+        duplicate::duplicate_modpack,
+        edit::{PackChange, create_modpack, delete_modpack, restore_modpack, update_modpack},
+    },
     test_support::{
         CollectingEvents, MemorySettings, ProviderServer, read_manifest, seed_pack, set_cache_dir,
         setup_mc_folder, zip_of,
@@ -157,6 +163,50 @@ async fn an_import_never_touches_a_pack_that_is_there() {
     assert_eq!(free_pack_name(&mc_folder, " a/b: ").unwrap(), "ab");
     assert_eq!(free_pack_name(&mc_folder, "...").unwrap(), "Modpack");
     assert_eq!(free_pack_name(&mc_folder, "NUL").unwrap(), "Modpack");
+}
+
+/// One that found another at the end would have been for nothing.
+#[tokio::test]
+async fn an_import_has_its_name_from_the_start() {
+    let server = modrinth(json!({})).await;
+    let (dir, mc_folder) = setup_mc_folder();
+    let file = modrinth_pack(dir.path(), &server, "00");
+    let (settings, events) = (MemorySettings::default(), CollectingEvents::default());
+    let import = |name: &str| {
+        let import = import_of(&file, name);
+        import_modpack(&mc_folder, import, None, &settings, &events)
+    };
+    let code = |result: Result<()>| ErrorCode::classify(&result.unwrap_err());
+    let create = |name: &str| create_modpack(&mc_folder, name, "1.21.1", ModLoader::Fabric);
+    create("Fast").unwrap();
+    let deleted = delete_modpack(&mc_folder, None, "Fast", Default::default()).unwrap();
+    create("Other").unwrap();
+
+    let mut first = Box::pin(import("Fast"));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert_eq!(free_pack_name(&mc_folder, "fast").unwrap(), "fast 2");
+    import("Fast 2").await.unwrap();
+    let taken = Some(ErrorCode::ModpackExists);
+    assert_eq!(code(import("Fast").await.map(drop)), taken);
+    assert_eq!(code(create("fast")), taken);
+    assert_eq!(code(duplicate_modpack(&mc_folder, "Other", "Fast")), taken);
+    let renamed = PackChange {
+        name: Some("Fast".to_string()),
+        ..Default::default()
+    };
+    let renamed = update_modpack(&mc_folder, None, "Other", renamed);
+    assert_eq!(code(renamed), taken);
+    let shared = PackDir::at(&mc_folder, "Fast").empty_manifest();
+    let installed = install_modpack(&mc_folder, shared, &settings, &events).await;
+    assert_eq!(code(installed), taken);
+    let (restored, _) = restore_modpack(&mc_folder, &deleted.id).unwrap();
+    assert_eq!(restored, "Fast (2)");
+    assert_eq!(first.await.unwrap().name, "Fast");
+
+    let mut given_up = Box::pin(import("Slow"));
+    assert!(futures::poll!(given_up.as_mut()).is_pending());
+    drop(given_up);
+    create("Slow").unwrap();
 }
 
 #[tokio::test]

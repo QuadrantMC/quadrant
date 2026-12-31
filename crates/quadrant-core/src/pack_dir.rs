@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod importing;
 pub(crate) mod rules;
 
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
@@ -185,15 +186,19 @@ impl PackDir {
     pub(crate) fn manifest_or_empty(&self) -> Result<InstalledModpack> {
         match self.manifest()? {
             Some(manifest) => Ok(manifest),
-            None if self.path().is_dir() => Ok(InstalledModpack {
-                mod_config_version: String::new(),
-                quadrant_version: String::new(),
-                name: self.name.clone(),
-                version: NO_VERSION.to_string(),
-                mod_loader: ModLoader::Unknown,
-                mods: Vec::new(),
-            }),
+            None if self.path().is_dir() => Ok(self.empty_manifest()),
             None => Err(anyhow::Error::from(ErrorCode::ModpackMissing)),
+        }
+    }
+
+    pub(crate) fn empty_manifest(&self) -> InstalledModpack {
+        InstalledModpack {
+            mod_config_version: String::new(),
+            quadrant_version: String::new(),
+            name: self.name.clone(),
+            version: NO_VERSION.to_string(),
+            mod_loader: ModLoader::Unknown,
+            mods: Vec::new(),
         }
     }
 

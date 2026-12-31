@@ -19,8 +19,7 @@ pub fn duplicate_modpack(mc_folder: &Path, of: &str, name: &str) -> Result<()> {
     log::info!("Duplicating modpack \"{of}\" as \"{name}\"");
     let lock = pack.lock()?;
     let manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
-    let is_taken = || copy.path().symlink_metadata().is_ok();
-    if is_taken() {
+    if copy.is_taken()? {
         return Err(ErrorCode::ModpackExists.into());
     }
     // There is only ever one, as the lock is held until it has its name.

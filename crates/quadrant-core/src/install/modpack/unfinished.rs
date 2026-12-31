@@ -11,7 +11,13 @@ use std::{
 use super::folders::StagingDir;
 use crate::{
     Result,
-    pack_dir::{COPYING, IMPORTING, lock_packs},
+    error::ErrorCode,
+    fs::write_file_atomically,
+    pack_dir::{
+        COPYING, IMPORTING, MANIFEST, PackDir,
+        importing::{lock_of, locked_by},
+        lock_packs,
+    },
 };
 
 /// The folder of a modpack that isn't one yet. It is deleted at the end, unless
@@ -22,16 +28,24 @@ pub(super) struct Unfinished {
 }
 
 impl Unfinished {
-    pub fn create(mc_folder: &Path) -> Result<Self> {
-        let _lock = lock_packs(mc_folder)?;
+    /// For `pack`, whose name no other can get meanwhile. Fails with
+    /// [`ErrorCode::ModpackExists`] if one has it.
+    pub fn create(pack: &PackDir) -> Result<Self> {
+        let _lock = pack.lock()?;
+        if pack.is_taken()? {
+            return Err(ErrorCode::ModpackExists.into());
+        }
         let name = format!("{IMPORTING}{}", uuid::Uuid::new_v4().simple());
-        let folder = mc_folder.join("modpacks").join(name);
+        let folder = pack.path().with_file_name(name);
         let in_use = InUse::take(&folder)?;
         std::fs::create_dir(&folder)?;
-        Ok(Self {
+        let unfinished = Self {
             folder: StagingDir(folder),
             _in_use: in_use,
-        })
+        };
+        let manifest = pack.manifest_text(pack.empty_manifest())?;
+        write_file_atomically(unfinished.folder().join(MANIFEST), manifest)?;
+        Ok(unfinished)
     }
 
     pub fn folder(&self) -> &Path {
@@ -45,13 +59,11 @@ struct InUse {
     file: Option<File>,
 }
 
-const LOCK: &str = ".lock";
-
 impl InUse {
     /// Fails when somebody has it. Whoever calls this holds the lock of the
     /// modpacks, so that a new file isn't deleted before it is locked.
     fn take(folder: &Path) -> std::io::Result<Self> {
-        let path = Self::path(folder);
+        let path = lock_of(folder);
         let file = File::options()
             .create(true)
             .truncate(false)
@@ -60,12 +72,6 @@ impl InUse {
         file.try_lock()?;
         let file = Some(file);
         Ok(Self { path, file })
-    }
-
-    fn path(folder: &Path) -> PathBuf {
-        let mut path = folder.as_os_str().to_os_string();
-        path.push(LOCK);
-        path.into()
     }
 }
 
@@ -91,13 +97,13 @@ fn delete_unfinished(mc_folder: &Path, now: SystemTime) -> Result<()> {
     let entries = std::fs::read_dir(&modpacks)?.flatten();
     let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
     let names: BTreeSet<_> = names
-        .map(|name| name.strip_suffix(LOCK).unwrap_or(&name).to_string())
+        .map(|name| locked_by(&name).to_string())
         .filter(|name| is_unfinished(name))
         .collect();
     for name in names {
         let is_copy = name == COPYING;
         let folder = modpacks.join(name);
-        let was_locked = InUse::path(&folder).is_file();
+        let was_locked = lock_of(&folder).is_file();
         // A copy is only made under the lock of the modpacks.
         if !is_copy && !was_locked && !is_old(&folder, now) {
             continue;
@@ -128,7 +134,7 @@ fn is_old(folder: &Path, now: SystemTime) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{pack_dir::PackDir, test_support::setup_mc_folder};
+    use crate::test_support::setup_mc_folder;
 
     const LEFT: &str = ".quadrant-import-0193b3a47c1e7d2a9f001234567890ab";
     const OLDER: &str = ".quadrant-import-0193b3a47c1e7d2a9f001234567890ac";
@@ -152,9 +158,14 @@ mod tests {
             std::fs::write(modpacks.join(name).join("a.jar"), "a").unwrap();
         }
         std::fs::write(modpacks.join(format!("{LEFT}.lock")), "").unwrap();
-        let working = Unfinished::create(&mc_folder).unwrap();
+        let working = Unfinished::create(&PackDir::at(&mc_folder, "Pack")).unwrap();
         std::fs::write(working.folder().join("b.jar"), "b").unwrap();
         assert_eq!(PackDir::all(&mc_folder).unwrap().len(), 2);
+        let text = std::fs::read_to_string(working.folder().join(MANIFEST)).unwrap();
+        let of_left = text.replace("Pack", "Left");
+        std::fs::write(modpacks.join(LEFT).join(MANIFEST), of_left).unwrap();
+        let has_name = |name: &str| PackDir::at(&mc_folder, name).is_taken().unwrap();
+        assert!(has_name("Pack") && !has_name("Left"));
 
         delete_unfinished_modpacks(&mc_folder).unwrap();
         assert!(!modpacks.join(LEFT).exists() && !modpacks.join(COPYING).exists());

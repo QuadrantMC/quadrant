@@ -24,7 +24,7 @@ use crate::{
     missing_files,
     models::{InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{MANIFEST, PackDir, clean_name, validate_new_modpack_name},
+    pack_dir::{MANIFEST, PackDir, clean_name, importing::importing, validate_new_modpack_name},
     pack_file::{
         PackFile,
         contents::{Contents, PackMod, resolve},
@@ -101,10 +101,9 @@ pub fn free_pack_name(mc_folder: &Path, wanted: &str) -> Result<String> {
     } else {
         "Modpack"
     };
-    let taken: HashSet<_> = PackDir::all(mc_folder)?
-        .iter()
-        .map(|pack| pack.name().to_lowercase())
-        .collect();
+    let mut taken = importing(mc_folder)?;
+    let packs = PackDir::all(mc_folder)?;
+    taken.extend(packs.iter().map(|pack| pack.name().to_lowercase()));
     let mut name = base.to_string();
     let mut number = 2;
     while taken.contains(&name.to_lowercase()) {
@@ -141,11 +140,7 @@ pub async fn import_modpack(
     );
     let pack = PackDir::at(mc_folder, &name);
     let folder = pack.path();
-    let is_taken = || folder.symlink_metadata().is_ok();
-    if is_taken() {
-        return Err(ErrorCode::ModpackExists.into());
-    }
-    let unfinished = Unfinished::create(mc_folder)?;
+    let unfinished = Unfinished::create(&pack)?;
     let files = unfinished.folder().to_path_buf();
     let mut announced = AnnouncedInstall {
         modpack: name.clone(),
@@ -243,9 +238,9 @@ pub async fn import_modpack(
 
     let lock = pack.lock()?;
     write_file_atomically(files.join(MANIFEST), pack.manifest_text(config)?)?;
-    // Asked again, as the downloads can take long. A new name would replace an
-    // empty folder.
-    if is_taken() {
+    // Somebody else can have made it meanwhile. A new name would replace an empty
+    // folder.
+    if folder.symlink_metadata().is_ok() {
         return Err(ErrorCode::ModpackExists.into());
     }
     std::fs::rename(&files, &folder)?;
