@@ -430,7 +430,7 @@
   "errorLogMissing": "Цього журналу чи звіту про збій більше немає.",
   "errorLogShareRefused": "mclo.gs не прийняв запит. Спробуйте пізніше.",
   "errorDeletedMissing": "Цього вже немає в нещодавно видаленому.",
-  "errorDeletedFromMissing": "Гри, у якій це було, більше немає. Спочатку поверніть її.",
+  "errorDeletedFromMissing": "Гри або світу, де це було, більше немає. Спочатку поверніть їх.",
   "errorWorldMissing": "Цього світу більше не існує.",
   "errorWorldUnreadable": "Не вдається прочитати цей світ.",
   "errorWorldInUse": "Цей світ відкрито в грі. Спочатку закрийте його там.",
