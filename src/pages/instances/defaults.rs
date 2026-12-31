@@ -1,23 +1,17 @@
 //! The part of the Settings page about how every instance starts.
 
 use gpui::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rems,
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, prelude::FluentBuilder as _,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use quadrant_core::launcher::options::InstanceOptions;
 
 use super::{
     options::{OptionsForm, Subject},
     ui,
 };
-use crate::{
-    i18n::t,
-    instances::Group,
-    theme::{self, Colors},
-    widgets,
-};
+use crate::{i18n::t, instances::Group};
 
 const GROUPS: [Group; 7] = [
     Group::Java,
@@ -52,29 +46,9 @@ impl LauncherDefaults {
 
 impl Render for LauncherDefaults {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme::palette();
-        let label = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .child(t("launcherDefaults")),
-            )
-            .child(ui::hint(t("launcherDefaultsHint")));
-        let fold = h_flex()
-            .id("launcher-defaults")
-            .debug_selector(|| "launcher-defaults".into())
-            .w_full()
-            .gap_4()
-            .p_5()
-            .rounded(theme::radius_card())
-            .cursor_pointer();
-        let fold = widgets::glow(fold, Colors::new(p.surface, p.control, p.text))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
-            .child(label)
-            .child(widgets::fold_arrow("fold", self.is_open, rems(1.5)));
+        let (title, hint) = (t("launcherDefaults"), t("launcherDefaultsHint"));
+        let fold = ui::fold("launcher-defaults", title, hint, self.is_open)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)));
         let form = self.form.as_ref().filter(|_| self.is_open);
         let groups = form.map(|form| {
             form.update(cx, |form, cx| {

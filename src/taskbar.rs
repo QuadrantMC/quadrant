@@ -1,5 +1,5 @@
-//! Progress on the app's taskbar button, for an update download, an export
-//! and a modpack download.
+//! Progress on the app's taskbar button, for an update download, an export,
+//! a modpack download, a game's install and an import from Prism Launcher.
 //!
 //! Windows draws it on the taskbar button (`ITaskbarList3`); Linux sends the
 //! Unity `LauncherEntry` signal that the GNOME dash-to-dock, KDE's task
@@ -19,6 +19,8 @@ pub enum Job {
     ModpackDownload,
     #[cfg(feature = "launcher")]
     GameInstall,
+    #[cfg(feature = "launcher")]
+    Import,
 }
 
 /// The jobs under way and their percentages, the most recently moved last. The

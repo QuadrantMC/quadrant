@@ -2,7 +2,8 @@
 
 use gpui::{
     Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
+    SharedString, StatefulInteractiveElement as _, Styled as _, accesskit::Role, div,
+    prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     h_flex,
@@ -10,7 +11,11 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::{i18n::t, theme, widgets};
+use crate::{
+    i18n::t,
+    theme::{self, Colors},
+    widgets::{self, Glow},
+};
 
 /// A card with a heading, on which one part of an instance stands.
 pub fn section(title: SharedString) -> Div {
@@ -77,6 +82,33 @@ pub fn text(name: &'static str, label: SharedString, state: &Entity<InputState>)
 pub fn text_field(name: &'static str, label: &str, state: &Entity<InputState>) -> Div {
     let label = t(label);
     field(label.clone(), text(name, label, state))
+}
+
+/// The card that folds a part of the Settings page out, or back in.
+pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: bool) -> Glow {
+    let p = theme::palette();
+    let label = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_1()
+        .child(div().font_weight(FontWeight::BOLD).child(title.clone()))
+        .child(self::hint(hint));
+    let card = h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(is_open)
+        .tab_index(0)
+        .focus_visible(|card| card.bg(p.control))
+        .w_full()
+        .gap_4()
+        .p_5()
+        .rounded(theme::radius_card())
+        .cursor_pointer();
+    widgets::glow(card, Colors::new(p.surface, p.control, p.text))
+        .child(label)
+        .child(widgets::fold_arrow("fold", is_open, rems(1.5)))
 }
 
 /// A `switch` beside its label.

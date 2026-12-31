@@ -189,7 +189,7 @@ fn progress_line(event: &HostEvent) -> Option<(String, bool)> {
         HostEvent::ModpackDownloadProgress { progress, .. } => {
             ("Downloading modpack".to_string(), progress)
         }
-        HostEvent::ExportProgress(progress) => ("Exporting modpack".to_string(), progress),
+        HostEvent::ExportProgress(progress) => ("Exporting".to_string(), progress),
         #[cfg(feature = "launcher")]
         HostEvent::Instance(event) => return install_line(&event.change),
         _ => return None,
@@ -312,7 +312,7 @@ mod tests {
         );
         assert_eq!(
             progress_line(&HostEvent::ExportProgress(Progress::new(0.5))),
-            line("Exporting modpack: 50%", false)
+            line("Exporting: 50%", false)
         );
         assert_eq!(
             progress_line(&HostEvent::ModpackDownloadProgress {
@@ -327,11 +327,8 @@ mod tests {
     #[tokio::test]
     async fn progress_sent_before_the_stop_is_still_shown() {
         for (interactive, shown) in [
-            (false, "Exporting modpack: 100%\n"),
-            (
-                true,
-                "\rExporting modpack: 50%\x1b[K\rExporting modpack: 100%\x1b[K\n",
-            ),
+            (false, "Exporting: 100%\n"),
+            (true, "\rExporting: 50%\x1b[K\rExporting: 100%\x1b[K\n"),
         ] {
             let (events, receiver) = broadcast::channel(4);
             let (stop, stopped) = oneshot::channel();

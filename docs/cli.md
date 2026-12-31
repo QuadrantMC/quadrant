@@ -123,6 +123,7 @@ quadrantmc instance create NAME [--minecraft latest|snapshot|VERSION] [--loader 
 quadrantmc instance set ID [--name NAME] [--minecraft VERSION] [--loader LOADER] [--loader-version VERSION] [--modpack NAME [--take-game] | --no-modpack] [--account ACCOUNT|default] [options] [--unset OPTION,…]
 quadrantmc instance duplicate ID NAME
 quadrantmc instance delete ID [--yes]
+quadrantmc instance export ID [-o PATH] [--yes] [--without PART]... [--with PART]...
 quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
@@ -138,6 +139,8 @@ quadrantmc instance logs ID [-n LINES | --folder]
 The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS` and `--graphics default|zink`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
 
 `show` also says when the instance's modpack is made for another Minecraft version or loader (`modpackMadeFor` in JSON), and when its mods come from a folder that isn't its modpack's or no longer exists (`strayMods`). `--no-modpack` gives it its own mods back. `play` refuses to start an instance with a loader whose modpack was deleted, because worlds lose the blocks of mods that are missing.
+
+`export` writes `./NAME.zip` unless `-o` names another file or a folder, for Prism Launcher's "Add Instance", and asks before overwriting a file. A PART is `settings`, `commands` (the path of Java, the variables and the commands), `worlds` or one as `saves/FOLDER`, `mods`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`, `options`, or the name of something else in the game's folder. All are in it except `commands`, `screenshots`, the history of commands, hidden folders and mods that were set aside, which `--with` adds. `--without` takes the names above for an instance that has nothing of the kind too.
 
 `play --modpack` gives the instance the modpack first, which takes the place of the one it had. Without an instance it plays with the one the modpack is bound to, else with the last one that had it, else with a new one; `--new` always makes a new one. `bind` has a modpack always played with one instance, and several modpacks can share it. The instance gets the modpack when that is played.
 

@@ -106,7 +106,7 @@ pub(super) fn has_a_game(folder: &Path) -> bool {
 
 impl Launcher {
     /// Whether the account has the launcher, or something of it is under way:
-    /// a game keeps the page it can be stopped on.
+    /// a game keeps the page it can be stopped on, and a copy too.
     pub fn is_shown(&self) -> bool {
         *lock(&self.inner.shown)
     }
@@ -131,8 +131,10 @@ impl Launcher {
     /// couldn't tell of.
     fn has_a_job(&self) -> bool {
         let jobs: Vec<_> = lock(&self.inner.jobs).values().cloned().collect();
-        jobs.iter()
-            .any(|job| *lock(&job.state) != InstanceState::Idle)
+        self.is_copying()
+            || jobs
+                .iter()
+                .any(|job| *lock(&job.state) != InstanceState::Idle)
     }
 
     fn answer(&self) -> Option<Answer> {

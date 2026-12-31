@@ -218,6 +218,8 @@ pub struct SettingsPage {
     preferred_provider: Picker<Provider>,
     #[cfg(feature = "launcher")]
     launcher: Entity<super::instances::defaults::LauncherDefaults>,
+    #[cfg(feature = "launcher")]
+    prism_import: Entity<super::instances::prism_import::PrismImport>,
 }
 
 fn listed_themes(cx: &App) -> Vec<Choice<ThemeId>> {
@@ -246,7 +248,12 @@ impl SettingsPage {
         // Settings sync can change keys behind the page's back.
         cx.subscribe(
             &HostEvents::global(cx),
-            |this, _, _: &SettingsChanged, cx| this.reload(false, cx),
+            |this, _, _: &SettingsChanged, cx| {
+                this.reload(false, cx);
+                #[cfg(feature = "launcher")]
+                this.prism_import
+                    .update(cx, |import, cx| import.refresh(cx));
+            },
         )
         .detach();
         let ops = InFlight::follow(cx);
@@ -254,6 +261,17 @@ impl SettingsPage {
             let key = ended.op.key();
             if let Some(place) = this.waiting.iter().position(|op| op.key() == key) {
                 InFlight::start(this.waiting.remove(place), cx);
+            }
+            // It lists what is in that folder.
+            #[cfg(feature = "launcher")]
+            if [
+                Toggle::PrismLauncher.setting().key,
+                settings::PRISM_LAUNCHER_FOLDER.key,
+            ]
+            .contains(&key)
+            {
+                this.prism_import
+                    .update(cx, |import, cx| import.start_over(cx));
             }
             this.reload(false, cx);
         })
@@ -313,6 +331,13 @@ impl SettingsPage {
             preferred_provider,
             #[cfg(feature = "launcher")]
             launcher: gpui::AppContext::new(cx, |_| Default::default()),
+            #[cfg(feature = "launcher")]
+            prism_import: {
+                let import = super::instances::prism_import::PrismImport::new;
+                let import = gpui::AppContext::new(cx, import);
+                cx.observe(&import, |_, _, cx| cx.notify()).detach();
+                import
+            },
         };
         page.reload(true, cx);
         page
@@ -322,6 +347,9 @@ impl SettingsPage {
     /// user's themes, which may have changed in their folder meanwhile.
     pub fn revalidate(&mut self, cx: &mut Context<Self>) {
         self.reload(true, cx);
+        #[cfg(feature = "launcher")]
+        self.prism_import
+            .update(cx, |import, cx| import.refresh(cx));
     }
 
     /// Reads the settings, and with `rescan` the themes folder. Config
@@ -552,8 +580,10 @@ impl SettingsPage {
                     setting(t("preferredProvider"), field).into_any_element()
                 })
             }
-            Toggle::PrismLauncher if on => {
-                Some(self.render_prism_folder(settings, cx).into_any_element())
+            Toggle::PrismLauncher => {
+                let folder = on.then(|| self.render_prism_folder(settings, cx).into_any_element());
+                let parts = folder.into_iter().chain(self.prism_import(on, cx));
+                Some(div().children(parts).into_any_element())
             }
             Toggle::ExperimentalFeatures => self.autostart.map(|on| {
                 let switch = widgets::setting_switch("launchAtLogin", on)
@@ -693,6 +723,11 @@ impl SettingsPage {
             .update(cx, |defaults, cx| defaults.toggle(window, cx));
     }
 
+    #[cfg(all(feature = "launcher", feature = "screenshot"))]
+    pub fn prism_import_view(&self) -> Entity<super::instances::prism_import::PrismImport> {
+        self.prism_import.clone()
+    }
+
     /// How Quadrant's own instances start, while the launcher is shown.
     fn launcher_defaults(&self, cx: &App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
@@ -700,6 +735,26 @@ impl SettingsPage {
         #[cfg(not(feature = "launcher"))]
         {
             let _ = cx;
+            None
+        }
+    }
+
+    /// The way to copy Prism Launcher's instances, while the launcher is shown.
+    /// Of a copy that runs, the way out stays when Prism Launcher is turned
+    /// `on` no longer.
+    fn prism_import(&self, on: bool, cx: &mut App) -> Option<AnyElement> {
+        #[cfg(feature = "launcher")]
+        return if !crate::launcher::is_shown(cx) {
+            None
+        } else if on {
+            Some(self.prism_import.clone().into_any_element())
+        } else {
+            self.prism_import
+                .update(cx, |import, cx| import.render_progress(cx))
+        };
+        #[cfg(not(feature = "launcher"))]
+        {
+            let _ = (on, cx);
             None
         }
     }

@@ -13,8 +13,11 @@
 //! then.
 //!
 //! What the user typed for an instance, commands included, runs as it is. So
-//! nothing imported, shared or synced may ever get into one.
+//! nothing imported, shared or synced may ever get into one, and a copy of
+//! another launcher's instance goes without.
 
+mod copying;
+mod from_prism;
 mod gate;
 mod hooks;
 mod others;
@@ -26,6 +29,7 @@ mod run;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;
+mod to_prism;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -55,8 +59,11 @@ use serde::Serialize;
 
 use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
+pub use copying::GiveUp;
+pub use from_prism::{Imported, PrismChoice};
 pub use play::{PlayError, PlayOptions};
 pub use slot::Stop;
+pub use to_prism::Exported;
 
 use output::Output;
 use slot::Job;
@@ -126,6 +133,8 @@ struct Inner {
     /// The instances whose game another process started, and that are watched
     /// for its end.
     watched: Mutex<HashSet<String>>,
+    /// The copies of instances that this process makes.
+    copies: Mutex<Vec<GiveUp>>,
     /// Whether what is left of deleted instances was looked for.
     cleaned: Once,
     /// Whether [`Self::shown`] doesn't depend on the account.
@@ -157,6 +166,7 @@ impl Launcher {
                 jobs: Mutex::default(),
                 outputs: Mutex::default(),
                 watched: Mutex::default(),
+                copies: Mutex::default(),
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
                 shown: Mutex::default(),

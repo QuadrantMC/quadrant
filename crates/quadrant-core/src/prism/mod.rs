@@ -6,6 +6,7 @@
 //! persisted, so a link changed outside Quadrant is read correctly.
 
 pub mod components;
+pub(crate) mod config;
 
 use crate::{
     Result,
@@ -19,6 +20,7 @@ use components::{
     MINECRAFT_UID, loader_for_component_uid, plan_sync, resolve_loader_version, sync_components,
     validated_components,
 };
+use config::ini_value;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -58,28 +60,6 @@ pub struct PrismInstance {
     pub mod_loader_version: Option<String>,
     /// Modpack the instance's `mods` folder currently links to.
     pub applied_modpack: Option<String>,
-}
-
-/// Reads `key=value` out of a Prism config file. Prism writes flat INI without
-/// sections, so the first match wins and the value is everything after the `=`.
-///
-/// Qt quotes a value containing `;`, `=` or `,`, so one surrounding pair of
-/// double quotes is stripped.
-fn ini_value(contents: &str, key: &str) -> Option<String> {
-    contents.lines().find_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        if name.trim() != key {
-            return None;
-        }
-        let value = value.trim();
-        Some(
-            value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value)
-                .to_string(),
-        )
-    })
 }
 
 fn read_ini_value(path: &Path, key: &str) -> Option<String> {
@@ -176,7 +156,7 @@ pub fn list_instances(instances_dir: &Path, mc_folder: &Path) -> Result<Vec<Pris
     Ok(instances)
 }
 
-fn instance_dirs(instances_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub(crate) fn instance_dirs(instances_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     if !instances_dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -190,7 +170,7 @@ fn instance_dirs(instances_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-fn read_instance(dir: &Path, id: String, mc_folder: &Path) -> Result<PrismInstance> {
+pub(crate) fn read_instance(dir: &Path, id: String, mc_folder: &Path) -> Result<PrismInstance> {
     let pack = read_pack_manifest(dir)?;
     let components = validated_components(&pack)?;
 

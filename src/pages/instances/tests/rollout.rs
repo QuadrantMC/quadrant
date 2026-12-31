@@ -46,7 +46,7 @@ fn a_release_shows_nothing_of_the_launcher(cx: &mut TestAppContext) {
 
     go(&mut app, Route::Settings);
     app.wait_shown("settings");
-    assert!(!app.shows("launcher-defaults"));
+    assert!(!app.shows("launcher-defaults") && !app.shows("prism-import"));
     let places = app.host().get_installed_content(false).unwrap();
     assert!(
         places
@@ -70,6 +70,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     app.wait_shown("play-pack-0");
     go(&mut app, Route::Settings);
     app.wait_shown("launcher-defaults");
+    assert!(app.shows("prism-import"));
     go(&mut app, Route::Account);
     go(&mut app, Route::Instances);
     app.click("play-Survival");

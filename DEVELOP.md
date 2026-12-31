@@ -219,6 +219,29 @@ The app shows them on the Instances page, the first in the rail (`src/pages/inst
 
 An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and its page and the modpack's Play button offer to follow. An instance can be bound to several modpacks (`boundModpacks` in its file), and a modpack to one instance; Play gives the instance the modpack if it has another one. If the modpack is deleted, an instance with a loader doesn't start until it gets another one or its own mods.
 
+### Copies of Prism Launcher's instances
+
+Under the Prism Launcher folder on the Settings page, "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
+
+- A copy has the game folder, the Minecraft version and the loader in exactly the version it had, the play time, and of the options only the memory and the window's size. It never gets arguments, variables, commands or the path of a Java: an instance runs those as they are, and somebody else may have made the one in Prism.
+- `logs` and `crash-reports` aren't copied and don't count for the size.
+- A link stays a link, so a modpack that was applied still is. Only one that leads to another of Prism's instances is copied as what it leads to, since the copy has to outlive that instance.
+- An instance without a known Minecraft version can't be ticked. One with parts that Quadrant can't install, such as a jar mod or a version file changed by hand, says that the copy won't have them.
+
+`prismInstance` in `instance.json` names the instance it is a copy of, which is how the list knows what was imported before.
+
+### Exports for Prism Launcher
+
+"Export for Prism Launcher" in an instance's menu asks what to export and writes a zip archive that Prism Launcher's "Add Instance" imports (`src/pages/instances/export.rs`, `launcher::to_prism` in quadrant-core). `quadrantmc instance export` does the same. What there is to pick, with its size, comes from `launcher::export_parts`, which knows nothing of Prism Launcher's format.
+
+- The name, the Minecraft version and the loader are always in it. A loader that shall be the latest is written as the version the instance starts with. Prism Launcher can't install Legacy Fabric, Ornithe and Babric itself, so their version file goes along as a patch.
+- Prism Launcher's server can lack the newest Forge or NeoForge, and an instance with a version that isn't there doesn't start. So an instance on the latest or the recommended version gets the newest that is there. An exact version stays, and the user is told to choose another one in Prism Launcher.
+- The settings are those the instance starts with, its own and those it follows. A game that starts in fullscreen gets a maximized window, and arguments for the game and the version of a Java that Quadrant installs stay behind: Prism Launcher has nothing closer. Memory among the arguments for Java moves to the memory settings, since Prism Launcher refuses to start with it there.
+- The path of Java, variables and commands are a part of their own that isn't ticked at first, since people keep secrets in them. Screenshots, the history of commands, hidden folders and mods that were set aside aren't either.
+- Links are followed, so the mods of an applied modpack are in the archive.
+- `logs`, `crash-reports`, what Java leaves when it crashes and the files in which mods keep accounts are never in it. The last two let somebody else sign in as the player.
+- A file that can't be read doesn't keep its part from being listed. An export with that part fails and names the file.
+
 ### Where the files come from
 
 `launcher/sources.rs` in quadrant-core has every address and the list of hosts that files may come from, whatever a version file says; redirects to other hosts aren't followed. A new source also goes into section 9 of `PRIVACY_POLICY.md`. A file is checked against the hash its publisher states, where there is one.
@@ -248,7 +271,7 @@ To see whether it is used, look at the renderer in F3 or in the log: it starts w
 
 ## Taskbar progress
 
-An update download, an export and a modpack download show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
+An update download, an export, a modpack download, a game's install and an import from Prism Launcher show their progress on the app's taskbar button. Windows draws it through `ITaskbarList3`. On Linux the app sends Unity's `com.canonical.Unity.LauncherEntry` signal for `quadrant_next.desktop`, which KDE's task manager and GNOME's Dash to Dock read. On macOS the app draws the bar over its icon in the dock tile, which has none of its own. Screenshot and perf runs leave the taskbar alone.
 
 ## Updates
 

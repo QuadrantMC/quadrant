@@ -46,7 +46,7 @@ pub struct SyncPlan {
 }
 
 /// The Prism component uid for `loader`, if Prism installs that loader.
-fn loader_component_uid(loader: ModLoader) -> Option<&'static str> {
+pub(crate) fn loader_component_uid(loader: ModLoader) -> Option<&'static str> {
     LOADER_COMPONENTS
         .iter()
         .find(|(candidate, _)| *candidate == loader)
@@ -58,6 +58,56 @@ pub(super) fn loader_for_component_uid(uid: &str) -> Option<ModLoader> {
         .iter()
         .find(|(_, candidate)| *candidate == uid)
         .map(|(loader, _)| *loader)
+}
+
+/// What the game of an instance consists of.
+#[cfg(feature = "launcher")]
+pub(crate) struct Parts {
+    /// The loader and its version.
+    pub loader: Option<(ModLoader, Option<String>)>,
+    /// Whether there is anything besides Minecraft, the loader and what these
+    /// need, such as a jar mod.
+    pub has_others: bool,
+}
+
+#[cfg(feature = "launcher")]
+impl Parts {
+    /// Prism keeps a component that is switched off, which then is no part.
+    pub fn of(pack: &Value) -> Result<Self> {
+        let mut parts = Self {
+            loader: None,
+            has_others: false,
+        };
+        let components = validated_components(pack)?.iter();
+        for component in components.filter(|component| component["disabled"] != true) {
+            let uid = component["uid"].as_str().unwrap_or_default();
+            let is_needed = component["dependencyOnly"] == true
+                || FABRIC_FAMILY_MAPPINGS.contains(&uid)
+                || [MINECRAFT_UID, "org.lwjgl", "org.lwjgl3"].contains(&uid);
+            match loader_for_component_uid(uid) {
+                Some(loader) if parts.loader.is_none() => {
+                    let version = component["version"].as_str().map(ToOwned::to_owned);
+                    parts.loader = Some((loader, version));
+                }
+                _ => parts.has_others |= !is_needed,
+            }
+        }
+        Ok(parts)
+    }
+}
+
+/// The manifest of an instance with this game. `loader` is the uid of its
+/// component and its version. Prism finds out itself what these need.
+#[cfg(feature = "launcher")]
+pub(crate) fn new_pack(minecraft_version: &str, loader: Option<(&str, &str)>) -> Value {
+    let minecraft = json!({
+        "uid": MINECRAFT_UID,
+        "version": minecraft_version,
+        "important": true,
+    });
+    let loader = loader.map(|(uid, version)| json!({"uid": uid, "version": version}));
+    let components: Vec<_> = std::iter::once(minecraft).chain(loader).collect();
+    json!({"formatVersion": PACK_FORMAT_VERSION, "components": components})
 }
 
 /// The components of a manifest Quadrant may touch. `formatVersion` is Prism's
@@ -252,6 +302,8 @@ struct MetaIndex {
 #[serde(rename_all = "camelCase")]
 struct MetaVersion {
     version: String,
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     recommended: bool,
     #[serde(default)]
@@ -280,6 +332,44 @@ struct MetaRequirement {
     equals: Option<String>,
 }
 
+/// The builds of a loader that Prism can install.
+pub(crate) struct LoaderIndex(MetaIndex);
+
+impl LoaderIndex {
+    pub async fn fetch(loader: ModLoader) -> Result<Self> {
+        let uid = loader_component_uid(loader).ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
+        Ok(Self(META.get(&format!("/v1/{uid}/index.json"), &[]).await?))
+    }
+
+    #[cfg(feature = "launcher")]
+    pub fn has(&self, version: &str) -> bool {
+        self.0.versions.iter().any(|each| each.version == version)
+    }
+
+    /// The newest build for this Minecraft version, or the newest that upstream
+    /// marks as recommended if `recommended` and there is one. A beta only if
+    /// there is nothing else.
+    pub fn newest(&self, minecraft_version: &str, recommended: bool) -> Result<String> {
+        let mut candidates: Vec<&MetaVersion> = self
+            .0
+            .versions
+            .iter()
+            .filter(|version| version.supports(minecraft_version))
+            .collect();
+        if recommended && candidates.iter().any(|version| version.recommended) {
+            candidates.retain(|version| version.recommended);
+        }
+        if candidates.iter().any(|version| version.kind != "beta") {
+            candidates.retain(|version| version.kind != "beta");
+        }
+        let newest = candidates
+            .into_iter()
+            .max_by_key(|version| version.released_at())
+            .ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
+        Ok(newest.version.clone())
+    }
+}
+
 /// Looks up the loader build Prism should use for a Minecraft version.
 ///
 /// Prefers the newest build upstream marks as recommended, falling back to the
@@ -288,23 +378,8 @@ pub(super) async fn resolve_loader_version(
     loader: ModLoader,
     minecraft_version: &str,
 ) -> Result<String> {
-    let uid = loader_component_uid(loader).ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
-    let index: MetaIndex = META.get(&format!("/v1/{uid}/index.json"), &[]).await?;
-
-    let mut candidates: Vec<&MetaVersion> = index
-        .versions
-        .iter()
-        .filter(|version| version.supports(minecraft_version))
-        .collect();
-    if candidates.iter().any(|version| version.recommended) {
-        candidates.retain(|version| version.recommended);
-    }
-
-    let newest = candidates
-        .into_iter()
-        .max_by_key(|version| version.released_at())
-        .ok_or(ErrorCode::PrismLoaderVersionNotFound)?;
-    Ok(newest.version.clone())
+    let index = LoaderIndex::fetch(loader).await?;
+    index.newest(minecraft_version, true)
 }
 
 #[cfg(test)]

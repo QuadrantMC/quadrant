@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// A loader and a Minecraft version: "Fabric · 1.21.1"
-pub(super) fn game(loader: Option<ModLoader>, minecraft: &str) -> SharedString {
+pub fn game(loader: Option<ModLoader>, minecraft: &str) -> SharedString {
     let loader = loader.map_or_else(|| t("vanilla"), |loader| loader.to_string().into());
     format!("{loader} · {minecraft}").into()
 }

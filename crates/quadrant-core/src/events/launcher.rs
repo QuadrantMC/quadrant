@@ -30,6 +30,22 @@ pub enum InstanceChange {
     Ended(GameEnd),
 }
 
+/// How far a copy of Prism Launcher's instances has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportProgress {
+    /// The instance that is copied now.
+    pub name: String,
+    /// Of all that are copied.
+    pub bytes_done: u64,
+    pub bytes: u64,
+}
+
+impl ImportProgress {
+    pub fn progress(&self) -> Progress {
+        Progress::of(self.bytes_done, self.bytes)
+    }
+}
+
 /// A game that runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

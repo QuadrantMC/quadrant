@@ -32,7 +32,7 @@ use crate::{
 
 use adoptium::Publisher;
 
-pub use check::check;
+pub use check::{check, program_at};
 pub use installed::find_installed;
 
 /// A Java that can start the game.

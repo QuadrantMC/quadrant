@@ -50,7 +50,7 @@ impl PrismLauncher {
 
     /// The folder of an instance to act on. A disabled feature and a missing
     /// Prism install are different errors.
-    fn instance_dir(&self, instance_id: &str) -> Result<PathBuf> {
+    pub(crate) fn instance_dir(&self, instance_id: &str) -> Result<PathBuf> {
         if !self.config.get(&settings::PRISM_LAUNCHER)? {
             return Err(ErrorCode::Forbidden.into());
         }

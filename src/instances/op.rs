@@ -1,5 +1,7 @@
 //! What is done to an instance.
 
+use std::{collections::BTreeSet, path::PathBuf};
+
 use gpui::{App, SharedString};
 use quadrant_core::{
     account::minecraft::MinecraftError,
@@ -8,11 +10,12 @@ use quadrant_core::{
         files::Check,
         instance::{InstanceLoader, NewInstance},
         options::InstanceOptions,
+        to_prism::ExportPart,
     },
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{PlayError, PlayOptions, Stop},
+    launcher::{GiveUp, PlayError, PlayOptions, Stop},
     minecraft::NoPlayer,
 };
 
@@ -21,6 +24,7 @@ use crate::{
     i18n::{t, t_with},
     ops,
     snackbar::{self, SnackbarKind},
+    taskbar::{self, Job},
 };
 
 #[derive(Clone, Debug)]
@@ -86,6 +90,13 @@ pub enum Op {
         name: String,
     },
     Delete(String),
+    /// Writes these parts of it to an archive that Prism Launcher imports.
+    Export {
+        id: String,
+        parts: BTreeSet<ExportPart>,
+        to: PathBuf,
+        give_up: GiveUp,
+    },
     ApplyModpack {
         id: String,
         pack: String,
@@ -105,6 +116,7 @@ impl Op {
             | Self::Edit { id, .. }
             | Self::Duplicate { id, .. }
             | Self::Delete(id)
+            | Self::Export { id, .. }
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id) => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
@@ -142,6 +154,9 @@ pub enum Outcome {
     /// The user's command before the game failed, with this exit code if it has
     /// one.
     PreLaunchFailed(Option<i32>),
+    /// The export is written, with this loader that Prism Launcher can't
+    /// download.
+    MissingLoader(String),
 }
 
 impl ops::Op for Op {
@@ -155,7 +170,9 @@ impl ops::Op for Op {
             (Self::Stop(_), _) | (_, Self::Stop(_)) => false,
             (Self::Edit { .. } | Self::Defaults(..), _)
             | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
-            (Self::Create { .. }, Self::Create { .. }) => true,
+            // There is one snackbar and one taskbar entry for how far it is.
+            (Self::Create { .. }, Self::Create { .. })
+            | (Self::Export { .. }, Self::Export { .. }) => true,
             (
                 Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
                 Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
@@ -244,6 +261,22 @@ impl ops::Op for Op {
                 return Ok(Outcome::Made(copy.id().to_string()));
             }
             Self::Delete(id) => launcher.delete(&id).await?,
+            Self::Export {
+                id,
+                parts,
+                to,
+                give_up,
+            } => {
+                let result = launcher.export_to_prism(&id, parts, to, give_up.clone());
+                match result.await {
+                    Err(_) if give_up.is_asked() => return Ok(Outcome::Cancelled),
+                    result => {
+                        if let Some(loader) = result?.missing_loader {
+                            return Ok(Outcome::MissingLoader(loader));
+                        }
+                    }
+                }
+            }
             Self::ApplyModpack {
                 id,
                 pack,
@@ -257,6 +290,9 @@ impl ops::Op for Op {
     fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
         if !matches!(self, Self::Defaults(..)) {
             Instances::changed(cx);
+        }
+        if matches!(self, Self::Export { .. }) {
+            taskbar::clear(cx, Job::Export);
         }
         match (self, result) {
             (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
@@ -289,6 +325,14 @@ impl ops::Op for Op {
             (Self::Duplicate { name, .. }, Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
+            }
+            // It takes the place of how far it was.
+            (Self::Export { .. }, Ok(Outcome::Cancelled)) => {
+                snackbar::show(cx, SnackbarKind::Neutral, t("exportCancelled"));
+            }
+            (Self::Export { .. }, Ok(Outcome::MissingLoader(loader))) => {
+                let text = t_with("exportMissingLoader", &[("loader", loader)]);
+                snackbar::present(cx, snackbar::warning(text));
             }
             // The page shows these.
             _ => {}

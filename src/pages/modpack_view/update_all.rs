@@ -8,11 +8,9 @@ use std::{
 };
 
 use gpui::{
-    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, MouseButton,
-    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window,
-    accesskit::{Role, Toggled},
-    div, rems,
+    App, Div, ElementId, FocusHandle, FontWeight, InteractiveElement as _, ParentElement as _,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Toggled, div, rems,
 };
 use gpui_component::{WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use quadrant_core::error::ErrorCode;
@@ -24,7 +22,7 @@ use crate::{
     local_packs::LocalPacks,
     ops::{InFlight, Op as _},
     snackbar::{self, SnackbarKind},
-    theme::{self, Colors},
+    theme,
     widgets::{self, Glow},
 };
 
@@ -189,8 +187,7 @@ fn draw(list: &Rc<List>, window: &Window) -> Div {
         )
 }
 
-/// A checkbox before what the caller adds. A press on any of it, or Space,
-/// has `toggle` change what is ticked.
+/// The row at whose press `toggle` changes what is ticked.
 fn tick_row(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -198,30 +195,11 @@ fn tick_row(
     list: &Rc<List>,
     toggle: impl Fn(&mut Vec<bool>) + 'static,
 ) -> Glow {
-    let p = theme::palette();
     let list = list.clone();
-    let row = h_flex()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(label)
-        .aria_toggled(state)
-        .tab_index(0)
-        .focus_visible(|row| row.bg(p.control))
-        .w_full()
-        .flex_shrink_0()
-        .gap_3()
-        .px_2()
-        .py_2()
-        .rounded(theme::radius(0.5))
-        .cursor_pointer()
-        // A press doesn't move the focus, which would scroll the list.
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(move |_, window, _| {
-            toggle(&mut list.ticked.borrow_mut());
-            window.refresh();
-        });
-    let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
-    widgets::glow(row, colors).child(widgets::checkbox("tick", state == Toggled::True))
+    widgets::tick_row(id, label, state).on_click(move |_, window, _| {
+        toggle(&mut list.ticked.borrow_mut());
+        window.refresh();
+    })
 }
 
 /// Updates still to come and how the others went. The running ones own it, so

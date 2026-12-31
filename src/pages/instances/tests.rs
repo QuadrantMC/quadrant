@@ -41,6 +41,8 @@ use crate::{
     test_app::{self, stand_in},
 };
 
+mod export;
+mod prism_import;
 mod rollout;
 
 /// The server of every test here, which all ask it the same.
@@ -246,6 +248,18 @@ impl<V: Render> App<V> {
             self.cx.simulate_keystrokes("down");
         }
         self.cx.simulate_keystrokes("enter");
+        self.cx.run_until_parked();
+    }
+
+    /// Presses `key` as a keyboard does, which lets it go too.
+    fn press(&mut self, key: &'static str) {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        self.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(gpui::KeyUpEvent { keystroke });
         self.cx.run_until_parked();
     }
 

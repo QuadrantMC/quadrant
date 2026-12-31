@@ -150,6 +150,8 @@ pub struct Snackbar {
     up: Ramp,
     leaving: Leaving<Shown>,
     generation: u64,
+    /// How far the export that runs was last.
+    exported: Option<u8>,
     history: History,
 }
 
@@ -160,6 +162,7 @@ impl Snackbar {
             up: Ramp::default(),
             leaving: Leaving::default(),
             generation: 0,
+            exported: None,
             history: History::default(),
         }
     }
@@ -215,6 +218,20 @@ impl Snackbar {
             }
             _ => false,
         }
+    }
+
+    /// Whether `message` is of an export whose snackbar was sent away or made
+    /// way for another since it started. An export can take minutes, and it
+    /// comes back when it is done.
+    fn is_unwanted(&mut self, kind: SnackbarKind, message: &Message) -> bool {
+        let Message::Export { percent } = *message else {
+            return false;
+        };
+        let runs = kind == SnackbarKind::Neutral;
+        let before = std::mem::replace(&mut self.exported, runs.then_some(percent));
+        // The one before can have failed anywhere.
+        let is_new = percent == 0;
+        runs && !is_new && before.is_some_and(|before| before <= percent)
     }
 
     /// Sends the snackbar that is up away.
@@ -333,14 +350,26 @@ pub fn present(cx: &mut App, snack: Snack) {
             snackbar.history.record(kind, message.clone());
         }
         cx.notify();
-        (!snackbar.update_export(kind, &message)).then(|| snackbar.replace(kind, message, cx))
+        let is_unwanted = snackbar.is_unwanted(kind, &message);
+        let is_new = !snackbar.update_export(kind, &message) && !is_unwanted;
+        is_new.then(|| snackbar.replace(kind, message, cx))
     });
     let Some(generation) = generation else {
         return;
     };
     cx.spawn(async move |cx| {
         cx.background_executor().timer(timeout).await;
-        snackbar.update(cx, |snackbar, cx| snackbar.expire(generation, cx));
+        snackbar.update(cx, |snackbar, cx| {
+            let is_up = snackbar.shown.as_ref().is_some_and(|shown| {
+                let is_export = matches!(shown.message, Message::Export { .. });
+                is_export && shown.generation == generation
+            });
+            if is_up {
+                // Nobody sent it away, so it comes back with the next percent.
+                snackbar.exported = None;
+            }
+            snackbar.expire(generation, cx)
+        });
     })
     .detach();
 }
@@ -364,6 +393,8 @@ mod tests {
         Modifiers, Pixels, Point, StatefulInteractiveElement as _, TestAppContext,
         VisualTestContext, px,
     };
+
+    use quadrant_core::events::Progress;
 
     use super::*;
     use crate::test_app::{at_rest, frame};
@@ -491,6 +522,31 @@ mod tests {
         assert_eq!((clear(1, cx), clear(2, cx).unwrap().y), (None, rest.y));
         cx.simulate_click(rest, Modifiers::default());
         assert_eq!(clear(2, cx), None);
+    }
+
+    #[gpui::test]
+    fn an_export_keeps_no_other_snackbar_from_being_read(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |_, _| gpui::Empty);
+        let shown = |percent, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let progress = Progress::of(percent, 100);
+                present(cx, crate::events::export_snack(progress));
+                view(cx).read(cx).shown.as_ref().unwrap().message.clone()
+            })
+        };
+        let export = |percent| Message::Export { percent };
+        assert_eq!(shown(0, &mut cx), export(0));
+        assert_eq!(shown(20, &mut cx), export(20));
+        cx.update(|_, cx| show(cx, SnackbarKind::Error, "It failed"));
+        assert_eq!(shown(21, &mut cx), Message::from("It failed"));
+        assert_eq!(shown(100, &mut cx), export(100));
+        assert_eq!(shown(1, &mut cx), export(1), "the next export");
+        cx.update(|_, cx| show(cx, SnackbarKind::Error, "It failed"));
+        assert_eq!(shown(0, &mut cx), export(0), "another try");
+        cx.executor().advance_clock(Duration::from_secs(501));
+        cx.run_until_parked();
+        assert_eq!(shown(2, &mut cx), export(2), "after its time ran out");
     }
 
     #[gpui::test]
