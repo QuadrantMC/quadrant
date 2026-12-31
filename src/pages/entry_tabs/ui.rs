@@ -238,6 +238,8 @@ pub fn show_dialog<B: IntoElement>(
             .bg(theme::palette().surface)
             .border_0()
             .p_6()
+            // One without a title has its own.
+            .close_button(title.is_some())
             .w((width * rem).min(room.max(px(0.))))
             .when_some(title.clone(), |this, title| {
                 let title = widgets::heading(title).text_xl();
