@@ -610,7 +610,7 @@ fn mods_and_off(modpack: &LocalModpack) -> String {
 }
 
 /// How much a modpack has of each type.
-pub fn contents(mods: &[InstalledMod]) -> String {
+fn contents(mods: &[InstalledMod]) -> String {
     let counts = [
         (ModType::Mod, "mod"),
         (ModType::ResourcePack, "resource pack"),
