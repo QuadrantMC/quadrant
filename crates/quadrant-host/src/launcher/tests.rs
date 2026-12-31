@@ -20,12 +20,21 @@ use crate::{
     testing::{FakeMinecraft, Fixture, Folders, PACK, next_event},
 };
 
+mod starts;
+
+fn demo() -> PlayOptions {
+    PlayOptions {
+        demo: true,
+        ..Default::default()
+    }
+}
+
 /// Answers as a Java does when it is asked, and else plays the game, in the way
 /// that `$PLAY` says.
 const JAVA: &str = r#"#!/bin/sh
 case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
 echo "arguments: $*"
-echo "variables: $PLAY $QUADRANT_TEST_LEAK"
+echo "variables: $PLAY $QUADRANT_TEST_LEAK$JAVA_OPTIONS"
 echo "trouble" >&2
 mkdir -p logs; echo log >logs/latest.log
 case "$PLAY" in
@@ -147,7 +156,7 @@ impl Games {
     }
 
     async fn demo(&self) -> Result<RunningGame, PlayError> {
-        self.launcher.play("a", PlayOptions { demo: true }).await
+        self.launcher.play("a", demo()).await
     }
 
     async fn until_printed(&self, text: &str) {
@@ -216,7 +225,10 @@ fn code<T>(result: Result<T, impl Into<anyhow::Error>>) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_game_is_installed_played_and_counted() {
-    unsafe { std::env::set_var("QUADRANT_TEST_LEAK", "leaked") };
+    unsafe {
+        std::env::set_var("QUADRANT_TEST_LEAK", "leaked");
+        std::env::set_var("JAVA_OPTIONS", "leaked");
+    }
     let mut games = Games::new();
     games
         .launcher
@@ -252,6 +264,9 @@ async fn a_game_is_installed_played_and_counted() {
         "{text}"
     );
     assert!(!text.contains("leaked"), "{text}");
+    let left_out = text.find("has set for Java: ").map(|at| &text[at..]);
+    let left_out = left_out.and_then(|rest| rest.lines().next()).unwrap();
+    assert!(left_out.contains("JAVA_OPTIONS"), "{text}");
     // Another process reads the same out of the file.
     assert_eq!(printed(&games.other().launcher), text);
 
@@ -267,7 +282,12 @@ async fn what_happens_is_told_in_order() {
     games.demo().await.unwrap();
     games.launcher.over("a").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(games.told(), ["installing", "started", "printed", "ended"]);
+    let told = games.told();
+    // A computer with variables for Java has a line about them first.
+    let is_in_order = told.starts_with(&["installing"])
+        && told.ends_with(&["started", "printed", "ended"])
+        && told.len() <= 5;
+    assert!(is_in_order, "{told:?}");
     games.launcher.install("a", Check::Full).await.unwrap();
     assert_eq!(games.told(), ["installing", "not installing"]);
 }
@@ -336,10 +356,7 @@ async fn an_instance_does_one_thing_at_a_time_and_is_stopped() {
     assert!(matches!(games.state(), InstanceState::Running { .. }));
     let busy = "errorInstanceRunning";
     for launcher in [&games.launcher, &games.other().launcher] {
-        assert_eq!(
-            code(launcher.play("a", PlayOptions { demo: true }).await),
-            busy
-        );
+        assert_eq!(code(launcher.play("a", demo()).await), busy);
         assert_eq!(code(launcher.delete("a").await), busy);
         assert_eq!(code(launcher.duplicate("a", "b".to_string()).await), busy);
         assert_eq!(code(launcher.apply_modpack("a", PACK, false).await), busy);
@@ -664,7 +681,7 @@ async fn an_instance_tells_when_its_modpack_moved_on_or_is_gone() {
     let stray = info.stray_mods.unwrap();
     assert_eq!((info.modpack, stray.is_there), (None, false));
     assert_eq!(stray.target, pack);
-    let played = launcher.play(&id, PlayOptions { demo: true }).await;
+    let played = launcher.play(&id, demo()).await;
     assert_eq!(code(played), "errorInstanceModpackMissing");
     launcher.detach_modpack(&id).await.unwrap();
     assert_eq!(get().stray_mods, None);

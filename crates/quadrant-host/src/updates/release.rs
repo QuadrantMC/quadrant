@@ -116,7 +116,7 @@ impl Updater {
         channel: Channel,
         mut progress: impl FnMut(f32),
     ) -> Result<Option<Update>> {
-        let client = reqwest::Client::builder()
+        let client = quadrant_core::http::client_builder()
             .user_agent(&self.user_agent)
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(Duration::from_secs(60))
