@@ -185,6 +185,11 @@ pub struct HintedList {
     hint: Pixels,
     /// The list's width when its items were last hinted.
     hinted: Option<Pixels>,
+    /// How tall the first item was when it was last on screen. It can be the
+    /// head of a page, which is much taller than `hint`.
+    first: Option<Pixels>,
+    /// Where in the first item the next [`Self::show`] begins.
+    start: Option<Pixels>,
 }
 
 impl HintedList {
@@ -193,6 +198,8 @@ impl HintedList {
             state: ListState::new(0, ListAlignment::Top, px(0.)),
             hint,
             hinted: None,
+            first: None,
+            start: None,
         }
     }
 
@@ -205,7 +212,15 @@ impl HintedList {
     /// Points the list at `count` items, each `hint` tall until drawn, with
     /// `top` at the top.
     pub fn reset(&mut self, count: usize, top: ListOffset) {
-        self.state.reset_with_uniform_height(count, self.hint);
+        match self.first {
+            Some(first) if count > 0 => {
+                self.state.reset_with_uniform_height(1, first);
+                self.state.splice(1..1, count - 1);
+                // Only of those that have no hint yet.
+                self.state.clone().with_uniform_item_height(self.hint);
+            }
+            _ => self.state.reset_with_uniform_height(count, self.hint),
+        }
         self.state.scroll_to(top);
         self.hinted = Some(self.state.viewport_bounds().size.width);
     }
@@ -214,6 +229,18 @@ impl HintedList {
     /// position past the rows that changed, or at the very top, and hints them
     /// again when gpui dropped their heights.
     pub fn show<T: PartialEq>(&mut self, shown: &mut Vec<T>, rows: Vec<T>) {
+        if let Some(first) = self.state.bounds_for_item(0) {
+            self.first = Some(first.size.height);
+        }
+        if let Some(offset_in_item) = self.start.take() {
+            let top = ListOffset {
+                item_ix: 0,
+                offset_in_item,
+            };
+            self.reset(rows.len(), top);
+            *shown = rows;
+            return;
+        }
         if rows == *shown && !self.stale() {
             return;
         }
@@ -243,6 +270,23 @@ impl HintedList {
         };
         self.reset(rows.len(), top);
         *shown = rows;
+    }
+
+    /// How much of the first item is above the screen, while the rest of it is on
+    /// it.
+    #[cfg(feature = "launcher")]
+    pub fn first_scrolled(&self) -> Pixels {
+        match self.state.logical_scroll_top() {
+            top if top.item_ix == 0 => top.offset_in_item,
+            _ => px(0.),
+        }
+    }
+
+    /// Has the next [`Self::show`] begin with that much of the first item above
+    /// the screen.
+    #[cfg(feature = "launcher")]
+    pub fn start_into_first(&mut self, offset: Pixels) {
+        self.start = Some(offset);
     }
 
     /// An invisible element to lay after the list. In the frame where the

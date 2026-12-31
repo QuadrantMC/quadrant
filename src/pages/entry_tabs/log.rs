@@ -21,7 +21,7 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
     rems,
 };
@@ -170,6 +170,11 @@ impl LogTab {
         if self.shown.as_deref() != Some(name) {
             self.show(name.to_string(), cx);
         }
+    }
+
+    /// Where the note and the lines are scrolled to.
+    pub fn place(&self, cx: &App) -> (Pixels, (usize, Pixels)) {
+        (self.scroll.offset().y, self.text.read(cx).place())
     }
 
     /// For Ctrl+F.

@@ -87,6 +87,14 @@ impl Button {
         self
     }
 
+    /// Has the button keep the focus under `focus`, also where it is drawn in
+    /// another view than before.
+    #[cfg(feature = "launcher")]
+    pub fn keep_focus(mut self, focus: &gpui::FocusHandle) -> Self {
+        self.base = self.base.track_focus(focus);
+        self
+    }
+
     /// `icon` before what is on the button.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.children.insert(0, icon.into_any_element());

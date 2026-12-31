@@ -1,15 +1,15 @@
 //! One local modpack with its mods, where no page of its own has them: the
 //! Current modpack page shows the applied pack in it, and a pack's Details on
-//! the Apply page opens it. What the pack is stands over its [`ModsTab`].
+//! the Apply page opens it. What the pack is stands over its [`ModsTab`] and
+//! scrolls away with the mods.
 
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use gpui::{
     AnyView, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, div,
 };
-use gpui_component::v_flex;
 use quadrant_core::models::LocalModpack;
 
 use crate::{
@@ -104,7 +104,12 @@ impl ModpackView {
         })
         .detach();
         let panel = elsewhere.as_ref().and_then(|it| it.sync_panel.clone());
-        mods.update(cx, |mods, cx| mods.show_sync_panel(panel, cx));
+        let page = cx.entity().downgrade();
+        let top = cx.new(|_| Top(page)).into();
+        mods.update(cx, |mods, cx| {
+            mods.show_sync_panel(panel, cx);
+            mods.set_top(top, cx);
+        });
         Self {
             modpack,
             elsewhere,
@@ -137,18 +142,30 @@ impl ModpackView {
     }
 }
 
-impl Render for ModpackView {
+/// What the pack is, over its mods.
+struct Top(WeakEntity<ModpackView>);
+
+impl Render for Top {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = self.0.update(cx, |page, cx| page.render_header(cx)).ok();
+        div().px_4().pt_4().children(header)
+    }
+}
+
+impl ModpackView {
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let elsewhere = self.elsewhere.as_ref();
         let back = elsewhere
             .is_some()
             .then(|| back_button("backToModpacks", cx));
-        let header = header_bar(back, details(&self.modpack, elsewhere), [] as [Button; 0])
+        header_bar(back, details(&self.modpack, elsewhere), [] as [Button; 0])
             .debug_selector(|| "pack-header".into())
-            .children(header_notes(unreadable_notice(&self.modpack)));
-        v_flex()
-            .size_full()
-            .child(div().flex_none().px_4().pt_4().child(header))
-            .child(div().flex_1().min_h_0().child(self.mods.clone()))
+            .children(header_notes(unreadable_notice(&self.modpack)))
+    }
+}
+
+impl Render for ModpackView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.mods.clone())
     }
 }

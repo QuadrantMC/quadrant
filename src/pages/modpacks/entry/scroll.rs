@@ -1,0 +1,224 @@
+//! How the page of an entry scrolls: all of it does, the header and the tabs
+//! too. A tab with a list has them as the list's first item. Another tab scrolls
+//! under them with the page. The log is as long as a game made it and is read
+//! from its end, so over it they fold away instead ([`Folding`]).
+//!
+//! Whichever tab is opened next has them where the last one had them.
+
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, Entity, Hitbox, HitboxBehavior,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollEvent,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div,
+    point, px,
+};
+use gpui_component::{scroll::ScrollableElement as _, v_flex};
+
+use super::{EntryPage, Tab};
+use crate::{motion, pages::entry_tabs::LogTab};
+
+/// The header and the tabs, drawn wherever the open tab scrolls them.
+pub(super) struct Top(pub WeakEntity<EntryPage>);
+
+impl Render for Top {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let top = self.0.update(cx, |page, cx| page.render_top(cx)).ok();
+        div().w_full().px_4().pt_4().pb_4().children(top.flatten())
+    }
+}
+
+/// How far they are scrolled over the tabs without a list.
+#[derive(Default)]
+pub(super) struct Scroll {
+    /// Of the page, where the tab scrolls with it.
+    page: ScrollHandle,
+    folding: Folding,
+}
+
+/// How much of the header and the tabs is folded away over the log.
+#[derive(Clone, Default)]
+struct Folding {
+    folded: Rc<Cell<Pixels>>,
+    /// How high they were drawn last.
+    height: Rc<Cell<Pixels>>,
+}
+
+impl Folding {
+    /// Folds `by` more of them, or less below 0. Says whether that moved them.
+    fn fold(&self, by: Pixels) -> bool {
+        let before = self.folded.get();
+        let after = (before + by).clamp(px(0.), self.height.get());
+        self.folded.set(after);
+        after != before
+    }
+
+    /// Takes the wheel over the page before the `log` does while it goes down
+    /// and there is something to fold, and after it on the way up, once the log
+    /// is at its start.
+    fn follow_wheel(&self, page: Entity<EntryPage>, log: Entity<LogTab>) -> impl IntoElement {
+        let folding = self.clone();
+        let paint = move |_: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+            let place = Cell::new(None);
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let down = -event.delta.pixel_delta(window.line_height()).y;
+                let takes = match phase {
+                    DispatchPhase::Capture if down > px(0.) => folding.fold(down),
+                    DispatchPhase::Capture => {
+                        place.set(Some(log.read(cx).place(cx)));
+                        false
+                    }
+                    DispatchPhase::Bubble => {
+                        let stayed = place.take() == Some(log.read(cx).place(cx));
+                        down < px(0.) && stayed && folding.fold(down)
+                    }
+                };
+                if takes {
+                    page.update(cx, |_, cx| cx.notify());
+                    cx.stop_propagation();
+                }
+            });
+        };
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            paint,
+        )
+        .absolute()
+        .size_full()
+    }
+}
+
+impl EntryPage {
+    /// How far the open tab has the header and the tabs scrolled, unless they
+    /// are wholly gone.
+    pub(super) fn top_scrolled(&self, cx: &mut Context<Self>) -> Pixels {
+        match self.tab {
+            Tab::Mods => self.mods().cloned().map_or(px(0.), |mods| {
+                mods.update(cx, |mods, _| mods.list().first_scrolled())
+            }),
+            Tab::Worlds if self.worlds.is_some() => {
+                let worlds = self.worlds.clone();
+                worlds.map_or(px(0.), |worlds| {
+                    worlds.update(cx, |worlds, cx| {
+                        worlds.with_list(cx, |list| list.first_scrolled())
+                    })
+                })
+            }
+            Tab::Screenshots => self.screenshots.clone().map_or(px(0.), |screenshots| {
+                screenshots.update(cx, |screenshots, _| screenshots.list().first_scrolled())
+            }),
+            Tab::Worlds | Tab::GameSettings => {
+                let scrolled = -self.scroll.page.offset().y;
+                match scrolled < self.scroll.folding.height.get() {
+                    true => scrolled,
+                    false => px(0.),
+                }
+            }
+            Tab::Log => self.scroll.folding.folded.get(),
+        }
+    }
+
+    /// Has the tab that was opened just now begin with them scrolled so far, and
+    /// what it shows come in.
+    pub(super) fn begin_at(&mut self, scrolled: Pixels, cx: &mut Context<Self>) {
+        match (self.tab, &self.worlds, &self.screenshots) {
+            (Tab::Mods, ..) => {
+                if let Some(mods) = self.mods().cloned() {
+                    mods.update(cx, |mods, _| {
+                        mods.list().start_into_first(scrolled);
+                        mods.come_in();
+                    });
+                }
+            }
+            (Tab::Worlds, Some(worlds), _) => worlds.update(cx, |worlds, cx| {
+                worlds.with_list(cx, |list| list.start_into_first(scrolled));
+                worlds.come_in();
+            }),
+            (Tab::Screenshots, _, Some(screenshots)) => screenshots.update(cx, |screenshots, _| {
+                screenshots.list().start_into_first(scrolled);
+                screenshots.come_in();
+            }),
+            (Tab::Log, ..) => self.scroll.folding.folded.set(scrolled),
+            _ => self.scroll.page.set_offset(point(px(0.), -scrolled)),
+        }
+    }
+
+    /// The page with the open tab on it.
+    pub(super) fn render_scrolling(&self, cx: &mut Context<Self>) -> AnyElement {
+        let list = match self.tab {
+            Tab::Mods => self.mods().cloned().map(IntoElement::into_any_element),
+            Tab::Worlds => self.worlds.clone().map(IntoElement::into_any_element),
+            Tab::Screenshots => self.screenshots.clone().map(IntoElement::into_any_element),
+            Tab::GameSettings | Tab::Log => None,
+        };
+        if let Some(list) = list {
+            return list;
+        }
+        if let (Tab::Log, Some(log)) = (self.tab, &self.log) {
+            return self.render_folding(log, cx);
+        }
+        let shown = match self.tab {
+            Tab::Worlds => self.whose.clone().map(IntoElement::into_any_element),
+            Tab::GameSettings => self.settings.clone().map(IntoElement::into_any_element),
+            _ => None,
+        };
+        let page = &self.scroll.page;
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("entry-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(page)
+                    .child(self.measured_top())
+                    .child(self.coming_in(div().w_full().children(shown))),
+            )
+            .vertical_scrollbar(page)
+            .into_any_element()
+    }
+
+    fn render_folding(&self, log: &Entity<LogTab>, cx: &mut Context<Self>) -> AnyElement {
+        let folding = &self.scroll.folding;
+        // It can be lower than it was, when a note went or the window grew.
+        folding.fold(px(0.));
+        let body = div().flex_1().min_h_0().pl_6().pr_8().pb_4();
+        v_flex()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(folding.follow_wheel(cx.entity(), log.clone()))
+            .child(self.measured_top().mt(-folding.folded.get()))
+            .child(self.coming_in(body.child(log.clone())))
+            .into_any_element()
+    }
+
+    fn measured_top(&self) -> Div {
+        let height = self.scroll.folding.height.clone();
+        let measure = canvas(
+            move |bounds, _, _| height.set(bounds.size.height),
+            |_, _, _, _| {},
+        );
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .child(self.top.clone())
+            .child(measure.absolute().size_full())
+    }
+
+    /// `body`, which comes in unless the page does, with the tab on it.
+    fn coming_in(&self, body: Div) -> AnyElement {
+        match self.changed_tab {
+            true => {
+                let id = ("tab", self.tab as usize);
+                motion::entering(body, id, motion::PART).into_any_element()
+            }
+            false => body.into_any_element(),
+        }
+    }
+}

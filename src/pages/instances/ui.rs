@@ -10,7 +10,7 @@ use gpui::{
     prelude::FluentBuilder as _,
     px, relative, rems,
 };
-use gpui_component::{h_flex, input::InputState, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{h_flex, input::InputState, v_flex};
 
 use crate::{
     i18n::{t, t_count, t_with},
@@ -18,24 +18,16 @@ use crate::{
     widgets::{self, Glow},
 };
 
-/// The `cards` of a tab, which scroll together.
+/// The `cards` of a tab.
 pub fn cards(name: &'static str, cards: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
     // As far from the edges as a modpack's mods, which are a tab too.
-    let cards = v_flex()
+    v_flex()
         .debug_selector(move || name.into())
-        .pt_4()
         .pl_6()
         .pr_8()
         .pb_6()
         .gap_4()
-        .children(cards);
-    div().relative().size_full().child(
-        div()
-            .id(name)
-            .size_full()
-            .overflow_y_scrollbar()
-            .child(cards),
-    )
+        .children(cards)
 }
 
 pub fn card() -> Div {
