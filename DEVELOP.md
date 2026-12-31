@@ -264,7 +264,7 @@ These loaders that Quadrant knows from mod sites can't be chosen for an instance
 
 ### Java
 
-"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
+"Automatic" takes the major version that the Minecraft version asks for: Adoptium's Temurin, or else Mojang's build, or else Azul's Zulu. Forge for Minecraft 1.13 to 1.16.5 gets Mojang's first, since most of its versions break on Java 8u321 and later. A preferred vendor is asked before the others, after Mojang for those versions of Forge, and its Java runs the installers of loaders too. One can also choose a vendor and a major version: Temurin, Zulu, IBM's Semeru or Mojang's. Those come from that vendor only. A path is used as it is.
 
 Which versions are offered for each system is a table in `launcher/java/mod.rs`, except for Mojang's, which are listed. A version that isn't in it can still be named with `quadrantmc instance set --java zulu-20`.
 

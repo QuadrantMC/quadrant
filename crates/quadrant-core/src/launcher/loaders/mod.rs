@@ -32,7 +32,7 @@ use crate::{
     Result,
     error::{ErrorCode, is_not_found, is_temporary},
     fs::write_file_atomically,
-    models::{InstallProgress, ModLoader, Step, Transfer},
+    models::{InstallProgress, JavaVendor, ModLoader, Step, Transfer},
 };
 pub use pinned::{PinnedLoader, pin, version_file};
 use record::{Record, Stamp};
@@ -159,11 +159,13 @@ fn list_path(shared: &Shared, kind: ModLoader, what: &str) -> PathBuf {
 }
 
 /// Installs the Minecraft version `minecraft` with the loader an instance
-/// wants, or finds it installed.
+/// wants, or finds it installed. A loader's installer runs with `vendor`'s Java
+/// where they have one.
 pub async fn install(
     shared: &Shared,
     minecraft: &str,
     wanted: Option<&InstanceLoader>,
+    vendor: Option<JavaVendor>,
     check: Check,
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
@@ -174,7 +176,7 @@ pub async fn install(
     if !OFFERED.contains(&wanted.kind) {
         return Err(ErrorCode::LoaderUnavailable.into());
     }
-    let error = match install_wanted(shared, minecraft, wanted, check, report).await {
+    let error = match install_wanted(shared, minecraft, wanted, vendor, check, report).await {
         Ok(game) => return Ok(game),
         Err(error) => error,
     };
@@ -215,6 +217,7 @@ async fn install_wanted(
     shared: &Shared,
     minecraft: &str,
     wanted: &InstanceLoader,
+    vendor: Option<JavaVendor>,
     check: Check,
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
@@ -231,10 +234,11 @@ async fn install_wanted(
     let listed = versions(shared, wanted.kind, minecraft, AT_START).await?;
     let mut candidates = candidates(&listed, &wanted.version).into_iter().peekable();
     while let Some(loader) = candidates.next() {
-        match install_listed(shared, minecraft, wanted.kind, loader, check, report).await {
+        let kind = wanted.kind;
+        match install_listed(shared, minecraft, kind, loader, vendor, check, report).await {
             // Quilt's server lists some versions it then doesn't have.
             Err(error) if candidates.peek().is_some() && is_not_found(&error) => {
-                log::warn!("{:?} {} is listed but missing", wanted.kind, loader.version);
+                log::warn!("{kind:?} {} is listed but missing", loader.version);
             }
             result => return result,
         }
@@ -247,6 +251,7 @@ async fn install_listed(
     minecraft: &str,
     kind: ModLoader,
     loader: &ListedLoader,
+    vendor: Option<JavaVendor>,
     check: Check,
     report: OnProgress<'_>,
 ) -> Result<InstalledGame> {
@@ -261,7 +266,7 @@ async fn install_listed(
             // Another instance may have installed it meanwhile.
             match Record::read(shared, &id, check).await {
                 Some(record) => record,
-                None => install_new(shared, id, minecraft, kind, loader, report).await?,
+                None => install_new(shared, id, minecraft, kind, loader, vendor, report).await?,
             }
         }
     };
@@ -284,10 +289,11 @@ async fn install_new(
     minecraft: &str,
     kind: ModLoader,
     loader: &ListedLoader,
+    vendor: Option<JavaVendor>,
     report: OnProgress<'_>,
 ) -> Result<Record> {
     log::info!("Installing {id}");
-    let made = make(shared, &id, minecraft, kind, loader, report).await?;
+    let made = make(shared, &id, minecraft, kind, loader, vendor, report).await?;
     write_version_file(shared, &id, minecraft, made.version_file)?;
     let game_jar = shared.client_jar(&id)?;
     let record = Record {
@@ -315,6 +321,7 @@ async fn make(
     minecraft: &str,
     kind: ModLoader,
     loader: &ListedLoader,
+    vendor: Option<JavaVendor>,
     report: OnProgress<'_>,
 ) -> Result<installer::Made> {
     if !is_made(kind) {
@@ -328,6 +335,7 @@ async fn make(
         shared,
         minecraft,
         id,
+        vendor,
         report: &|transfer| {
             report(InstallProgress {
                 step: Step::Loader,

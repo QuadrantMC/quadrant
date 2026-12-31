@@ -51,7 +51,8 @@ async fn install(minecraft: &str, kind: ModLoader, version: LoaderVersion) -> In
         }
     };
     let wanted = InstanceLoader { kind, version };
-    let installed = loaders::install(&shared, minecraft, Some(&wanted), Check::Quick, &report)
+    let wanted = Some(&wanted);
+    let installed = loaders::install(&shared, minecraft, wanted, None, Check::Quick, &report)
         .await
         .unwrap_or_else(|error| panic!("{kind:?} for {minecraft}: {error:?}"));
     let loader = installed.loader.as_ref().unwrap();

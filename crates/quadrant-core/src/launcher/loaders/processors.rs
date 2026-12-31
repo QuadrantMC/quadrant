@@ -30,7 +30,7 @@ use crate::{
         shared::Shared,
         version::JavaRequirement,
     },
-    models::{JavaChoice, Transfer},
+    models::{JavaChoice, JavaVendor, Transfer},
 };
 
 /// `install_profile.json` since Minecraft 1.12.2.
@@ -83,6 +83,8 @@ pub(super) struct Work<'a> {
     /// Mojang's jar.
     pub game: &'a Path,
     pub java: (&'a JavaRequirement, &'a Platform),
+    /// Whose Java runs the processors where they have one.
+    pub vendor: Option<JavaVendor>,
     /// The libraries of the profile, which are there already.
     pub listed: &'a HashSet<String>,
     pub report: OnTransfer<'a>,
@@ -104,7 +106,9 @@ pub(super) async fn run(work: &Work<'_>) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let (required, platform) = work.java;
-    let automatic = JavaChoice::Automatic;
+    let automatic = JavaChoice::Automatic {
+        vendor: work.vendor,
+    };
     let shared = work.shared;
     let java = java::install(
         shared,

@@ -149,7 +149,10 @@ fn modpack(info: &InstanceInfo) -> String {
 
 fn java(java: &JavaChoice) -> String {
     match java {
-        JavaChoice::Automatic => "automatic".to_string(),
+        JavaChoice::Automatic { vendor: None } => "automatic".to_string(),
+        JavaChoice::Automatic {
+            vendor: Some(vendor),
+        } => format!("{}-auto", vendor.id()),
         JavaChoice::Managed { vendor, major } => format!("{}-{major}", vendor.id()),
         JavaChoice::Path { path } => path.clone(),
     }

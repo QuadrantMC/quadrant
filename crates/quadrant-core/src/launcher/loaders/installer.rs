@@ -23,6 +23,7 @@ use crate::{
         shared::Shared,
         version::{Version, VersionFile},
     },
+    models::JavaVendor,
 };
 
 /// What an installer left.
@@ -37,6 +38,8 @@ pub(super) struct Job<'a> {
     pub minecraft: &'a str,
     /// The id the version file gets.
     pub id: &'a str,
+    /// Whose Java the installer runs with where they have one.
+    pub vendor: Option<JavaVendor>,
     /// Hears of downloads and of the processors that ran.
     pub report: OnTransfer<'a>,
 }
@@ -200,6 +203,7 @@ async fn install_current(job: &Job<'_>, installer: &Path, profile: &Profile) -> 
         installer,
         game: &game,
         java: (&version.java, &platform),
+        vendor: job.vendor,
         listed: &listed,
         report: job.report,
     })

@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(followed.jvm_args, ["-Da=1", "-Db=2"]);
         assert_eq!(followed.graphics, GraphicsChoice::Zink);
         assert_eq!(followed.env.len(), 1);
-        assert_eq!(followed.java, JavaChoice::Automatic);
+        assert_eq!(followed.java, JavaChoice::default());
 
         let own = InstanceOptions {
             min_memory: Some(4096),

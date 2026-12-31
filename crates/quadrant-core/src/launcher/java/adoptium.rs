@@ -166,7 +166,7 @@ mod tests {
             };
             java::install(
                 &shared,
-                &JavaChoice::Automatic,
+                &JavaChoice::default(),
                 &wanted,
                 &arm,
                 check,
@@ -212,6 +212,16 @@ mod tests {
             when.path("/semeru/v3/assets/latest/21/openj9");
             then.status(200).body(assets.to_string());
         });
+        server.mock(|when, then| {
+            when.path("/java/all.json");
+            then.status(200).body("{\"linux\": {}}");
+        });
+        let temurin = |major: u32| {
+            server.mock(|when, then| {
+                when.path(format!("/adoptium/v3/assets/latest/{major}/hotspot"));
+                then.status(200).body(assets.to_string());
+            });
+        };
         let linux = Platform {
             os: Os::Linux,
             arch: Arch::X64,
@@ -226,6 +236,22 @@ mod tests {
         let java = install(JavaVendor::Semeru).await.unwrap();
         assert_eq!(java.vendor.as_deref(), Some("IBM Semeru"));
         assert_eq!(java.version, "21.0.13.0");
+        // One that is preferred is asked first, and others are when it has none.
+        let prefer = async |vendor, major| {
+            let choice = JavaChoice::Automatic {
+                vendor: Some(vendor),
+            };
+            let required = JavaRequirement {
+                major,
+                ..JavaRequirement::default()
+            };
+            let quick = Check::Quick;
+            java::install(&shared, &choice, &required, &linux, quick, &|_| {}).await
+        };
+        assert_eq!(prefer(JavaVendor::Semeru, 21).await.unwrap(), java);
+        temurin(17);
+        let other = prefer(JavaVendor::Semeru, 17).await.unwrap();
+        assert_eq!(other.vendor.as_deref(), Some("Eclipse Temurin"));
         // Its Java 21 is there, but another vendor's was wanted.
         for vendor in [JavaVendor::Temurin, JavaVendor::Zulu] {
             let refused = install(vendor).await.unwrap_err();
