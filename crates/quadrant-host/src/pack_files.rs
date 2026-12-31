@@ -50,7 +50,7 @@ impl QuadrantHost {
 
     /// Makes a modpack of a file and, while the launcher is shown and doesn't
     /// wait for a Quadrant ID, an instance that plays it with `memory` in MB and
-    /// gets its settings, resource packs and shaders. It is all of it or
+    /// gets its settings. It is all of it or
     /// nothing, also when the future is dropped.
     pub async fn import_modpack(
         &self,
@@ -134,8 +134,11 @@ impl QuadrantHost {
     ) -> Result<String> {
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_of(Some(&modpack), None)?;
-        let take = move || missing_files::take(&mc_folder, &modpack, &wanted, &file, &games);
-        tokio::task::spawn_blocking(take).await?
+        let name = modpack.clone();
+        let take = move || missing_files::take(&mc_folder, &name, &wanted, &file, &games);
+        let taken = tokio::task::spawn_blocking(take).await?;
+        self.inner.content.refresh(&modpack).await;
+        taken
     }
 
     /// Takes what `folder` has of `wanted`. See [`missing_files::look_into`].
@@ -147,8 +150,11 @@ impl QuadrantHost {
     ) -> Result<LookedInto> {
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_of(Some(&modpack), None)?;
-        let look = move || missing_files::look_into(&mc_folder, &modpack, &wanted, &folder, &games);
-        tokio::task::spawn_blocking(look).await?
+        let name = modpack.clone();
+        let look = move || missing_files::look_into(&mc_folder, &name, &wanted, &folder, &games);
+        let looked = tokio::task::spawn_blocking(look).await?;
+        self.inner.content.refresh(&modpack).await;
+        looked
     }
 
     /// Stops asking for the files with these keys.
@@ -170,7 +176,7 @@ impl QuadrantHost {
     }
 
     /// Adds mods to `modpack`, and resource packs and shaders to the game at
-    /// `content_location`, or else to those that play the modpack. See
+    /// `content_location`, or else to the modpack too. See
     /// [`local_files::add`]. While a game runs with the modpack, no file may take
     /// the place of one it has open.
     pub async fn add_files(
@@ -189,19 +195,26 @@ impl QuadrantHost {
         let is_changed = added
             .iter()
             .any(|file| file.result.as_ref().is_ok_and(|added| added.is_listed));
-        if let Some(modpack) = modpack.filter(|_| is_changed) {
-            self.inner.pushes.push_change(modpack).await;
+        if let Some(modpack) = modpack {
+            self.inner.content.refresh(modpack).await;
+            if is_changed {
+                self.inner.pushes.push_change(modpack).await;
+            }
         }
         Ok(added)
     }
 
     fn add_target(&self, modpack: Option<&str>, location: Option<&str>) -> Result<AddTarget> {
         let mc_folder = self.get_minecraft_folder()?;
+        let pack = modpack.map(|modpack| PackDir::open(&mc_folder, modpack));
+        let games = match (modpack, location) {
+            (Some(_), None) => Vec::new(),
+            _ => self.inner.content.games_of(None, location)?,
+        };
         Ok(AddTarget {
-            pack: modpack
-                .map(|modpack| PackDir::open(&mc_folder, modpack))
-                .transpose()?,
-            games: self.inner.content.games_of(modpack, location)?,
+            pack: pack.transpose()?,
+            games,
+            mc_folder,
         })
     }
 

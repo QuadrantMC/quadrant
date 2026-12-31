@@ -14,7 +14,7 @@ mod empty;
 mod from;
 mod packs;
 
-pub use from::DeletedFrom;
+pub use from::{DeletedFiles, DeletedFrom};
 
 use crate::{
     Result,

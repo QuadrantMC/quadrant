@@ -319,7 +319,7 @@ mod tests {
             account.clone(),
             config.clone(),
             events.clone(),
-            PackUpdates::new(account, config, events, Arc::new(pushes)),
+            PackUpdates::new(account, config, events, Arc::new(pushes), folders.content()),
             "Quadrant tests".to_string(),
             "connection".to_string(),
         )

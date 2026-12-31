@@ -12,8 +12,10 @@ use quadrant_host::{CheckedMod, UpdateOffer};
 use serde::Serialize;
 
 use crate::{
-    Ctx, i18n,
-    modpack::{file_name, mod_count, project_of},
+    Ctx,
+    content::note_absent,
+    i18n,
+    modpack::{file_name, project_of},
     mods::explain_installed,
     output::{Report, table},
 };
@@ -80,19 +82,14 @@ pub async fn updates(
         project_of(entry).await.unwrap_or_else(|_| entry.into())
     }));
     let details = details.await;
-    let mut failure = (!failed.is_empty()).then(|| {
-        anyhow!(
-            "couldn't check {}: {}",
-            mod_count(failed.len()),
-            failed.join(", ")
-        )
-    });
+    let mut failure = (!failed.is_empty()).then(|| anyhow!("couldn't check {}", failed.join(", ")));
 
     let mut left_out = Vec::new();
     if apply && !newer.is_empty() {
         let _progress = ctx.out.track_progress(host);
         let plan = host.install_with_needed(&modpack.name, &newer).await?;
         failure = failure.or(explain_installed(ctx, &plan));
+        note_absent(ctx, &modpack.name).await;
         left_out.extend(plan.failed.into_iter().map(|update| update.id));
     }
 
@@ -131,7 +128,7 @@ pub async fn updates(
         } else if some_failed {
             "No updates for the mods that could be checked.".to_string()
         } else {
-            "Every mod is up to date.".to_string()
+            "Everything is up to date.".to_string()
         }
     })?;
     Ok(report.failing_with(failure))

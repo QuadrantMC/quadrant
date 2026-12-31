@@ -192,6 +192,11 @@ impl Launcher {
         self.is_shown().then_some(&self.inner.instances)
     }
 
+    /// The instances even while nobody sees them, for keeping order in them.
+    pub(crate) fn instances_for_maintenance(&self) -> &Instances {
+        &self.inner.instances
+    }
+
     /// Finds out what there is of it now, and tells if that changed.
     pub(crate) fn decide(&self) {
         let mut access = lock(&self.inner.access);

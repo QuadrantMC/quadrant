@@ -21,6 +21,15 @@ pub(crate) struct PrismLauncher {
     places: Places,
 }
 
+/// See [`PrismLauncher::instances_dir_for_maintenance`].
+pub(crate) fn instances_dir_for_maintenance(config: &ConfigStore) -> Result<Option<PathBuf>> {
+    let override_dir = config
+        .get(&settings::PRISM_LAUNCHER_FOLDER)?
+        .filter(|folder| !folder.trim().is_empty())
+        .map(PathBuf::from);
+    Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
+}
+
 impl PrismLauncher {
     pub(crate) fn new(config: ConfigStore, places: Places) -> Self {
         Self { config, places }
@@ -31,12 +40,7 @@ impl PrismLauncher {
     /// while Prism is no place for one must still not leave an instance pointing at a
     /// folder that is not there.
     pub(crate) fn instances_dir_for_maintenance(&self) -> Result<Option<PathBuf>> {
-        let override_dir = self
-            .config
-            .get(&settings::PRISM_LAUNCHER_FOLDER)?
-            .filter(|folder| !folder.trim().is_empty())
-            .map(PathBuf::from);
-        Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
+        instances_dir_for_maintenance(&self.config)
     }
 
     /// The instances folder for callers that list, or `None` when Prism is none

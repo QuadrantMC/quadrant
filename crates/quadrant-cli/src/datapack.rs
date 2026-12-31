@@ -11,7 +11,7 @@ use quadrant_host::launcher::Launcher;
 
 use crate::{
     Ctx, args,
-    deleted::ways_back,
+    deleted::report_deleted,
     instance::find,
     loose::{self, RuleArgs},
     output::{Report, confirm, table},
@@ -160,12 +160,8 @@ pub async fn run(command: DataPackCommand, ctx: &Ctx) -> Result<Report> {
         DataPackCommand::Delete { world, files, yes } => {
             let (id, world) = world.find(launcher).await?;
             confirm(&format!("Delete {} of {world}?", files.join(", ")), yes)?;
-            let deleted = launcher.delete_data_packs(&id, &world, files).await?;
-            Report::new(&deleted, |deleted| match deleted.len() {
-                0 => "No such data packs.".to_string(),
-                1 => format!("Deleted 1 data pack. {}", ways_back()),
-                count => format!("Deleted {count} data packs. {}", ways_back()),
-            })
+            let done = launcher.delete_data_packs(&id, &world, files).await?;
+            report_deleted(done, ["data pack", "data packs"], <[_]>::to_vec, ctx)
         }
     }
 }

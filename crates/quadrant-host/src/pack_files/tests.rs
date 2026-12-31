@@ -49,10 +49,10 @@ async fn import(host: &QuadrantHost, folder: &Path) -> MadePack {
 }
 
 /// A modpack that was imported before the launcher was there has no game until it
-/// is played.
+/// is played, and only what isn't the modpack's own needs one.
 #[cfg(feature = "launcher")]
 #[tokio::test]
-async fn a_missing_pack_without_a_game_keeps_no_mod_out() {
+async fn a_missing_setting_without_a_game_keeps_no_mod_out() {
     let folders = Folders::new();
     folders.write_pack(&[]);
     let host = folders.host();
@@ -62,10 +62,7 @@ async fn a_missing_pack_without_a_game_keeps_no_mod_out() {
         })
     };
     let missing = serde_json::json!([
-        missing(
-            "resourcepacks/a.zip",
-            "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"
-        ),
+        missing("config/a.zip", "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"),
         missing("mods/b.jar", "e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98"),
     ]);
     fs::write(
@@ -94,7 +91,7 @@ async fn a_missing_pack_without_a_game_keeps_no_mod_out() {
     let looked = look().await.unwrap();
     assert!(looked.refused.is_none());
     let game = host.launcher().game_folder(instance.id()).unwrap();
-    assert!(game.join("resourcepacks/a.zip").exists());
+    assert!(game.join("config/a.zip").exists());
     assert_eq!(host.count_missing_files(PACK).unwrap(), 0);
 }
 
@@ -187,7 +184,7 @@ async fn a_failed_import_leaves_no_instance() {
 }
 
 #[tokio::test]
-async fn resource_packs_go_to_the_games_of_the_modpack_and_other_files_nowhere() {
+async fn resource_packs_go_into_the_modpack_and_other_files_nowhere() {
     let folders = Folders::new();
     let host = folders.host_with(&[]);
     let files = [("pack.mcmeta", "{}"), ("assets/minecraft/a.png", "")];
@@ -203,9 +200,17 @@ async fn resource_packs_go_to_the_games_of_the_modpack_and_other_files_nowhere()
     let kinds: Vec<_> = found.iter().map(|file| file.kind).collect();
     assert_eq!(kinds, [FileKind::ResourcePack, FileKind::Unknown]);
     let added = host.add_files(found, Some(PACK), None).await.unwrap();
-    assert_eq!(added[0].result.as_ref().unwrap().file_name, "Look.zip");
+    assert_eq!(
+        added[0].result.as_ref().unwrap().file_name,
+        "resourcepacks/Look.zip"
+    );
     assert!(added[1].result.is_err());
-    assert!(folders.mc_folder.join("resourcepacks/Look.zip").is_file());
+    assert!(
+        folders
+            .mc_folder
+            .join("modpacks/pack/resourcepacks/Look.zip")
+            .is_file()
+    );
 }
 
 #[cfg(unix)]

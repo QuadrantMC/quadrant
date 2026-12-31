@@ -11,6 +11,7 @@ use crate::{
     error::ErrorCode,
     fs::{Hashes, hash_file, is_portable_file_name, write_file_atomically},
     game_dir::GameDir,
+    models::ContentKind,
     pack_dir::PackDir,
     pack_file::missing::{Missing, MissingFile, describe},
     placing::put_copy,
@@ -63,8 +64,8 @@ pub struct LookedInto {
 }
 
 /// Takes `file` for the one of `wanted` that it is, and returns that one's key.
-/// A mod goes into the pack, where no entry lists it, and anything else into
-/// each of `games`. The file itself stays where it is.
+/// A mod, resource pack or shader goes into the pack, where no entry lists it,
+/// and anything else into each of `games`. The file itself stays where it is.
 ///
 /// Fails with [`ErrorCode::WrongFile`] when it is none of them, and with
 /// [`ErrorCode::NoGameYet`] when it needs a game and there is none.
@@ -160,6 +161,8 @@ fn put(
     let folder = found.folder.as_deref().unwrap_or_default();
     let (first, rest) = folder.split_once('/').unwrap_or((folder, ""));
     let is_mod = first.eq_ignore_ascii_case("mods");
+    let kinds = ContentKind::ALL.into_iter();
+    let is_in_pack = is_mod || kinds.map(ContentKind::folder).any(|it| it == folder);
     let within = if is_mod { rest } else { folder };
     let within = if within.is_empty() {
         PathBuf::new()
@@ -168,7 +171,7 @@ fn put(
     };
 
     let lock = pack.lock()?;
-    if is_mod {
+    if is_in_pack {
         put_copy(file, &pack.path().join(within), &name, &hashes.sha512)?;
     } else {
         if games.is_empty() {
@@ -214,6 +217,7 @@ mod tests {
             &[
                 missing("mods/a.jar", b"right"),
                 missing("resourcepacks/r.zip", b"pack"),
+                missing("config/c.toml", b"settings"),
             ],
         )
         .unwrap();
@@ -226,20 +230,31 @@ mod tests {
         std::fs::write(&wrong, "wrong").unwrap();
         let error = take(&mc_folder, "alpha", &wanted, &wrong, &[]).unwrap_err();
         assert_eq!(ErrorCode::classify(&error), Some(ErrorCode::WrongFile));
-        assert_eq!(count(&mc_folder, "alpha").unwrap(), 2);
+        assert_eq!(count(&mc_folder, "alpha").unwrap(), 3);
 
         // Browsers number a second download.
         std::fs::write(downloads.join("a (1).jar"), "right").unwrap();
         std::fs::write(downloads.join("other.zip"), "pack").unwrap();
+        std::fs::write(downloads.join("c.toml"), "settings").unwrap();
         let games = [GameDir::minecraft(&mc_folder)];
         let looked = look_into(&mc_folder, "alpha", &wanted, &downloads, &games).unwrap();
         assert!(looked.refused.is_none());
         let mut taken = looked.taken;
         taken.sort();
-        assert_eq!(taken, ["mods/a.jar", "resourcepacks/r.zip"]);
+        assert_eq!(
+            taken,
+            ["config/c.toml", "mods/a.jar", "resourcepacks/r.zip"]
+        );
         assert_eq!(std::fs::read(pack.join("a.jar")).unwrap(), b"right");
-        let resource_pack = mc_folder.join("resourcepacks/r.zip");
-        assert_eq!(std::fs::read(resource_pack).unwrap(), b"pack");
+        assert_eq!(
+            std::fs::read(pack.join("resourcepacks/r.zip")).unwrap(),
+            b"pack"
+        );
+        assert!(!mc_folder.join("resourcepacks").exists());
+        assert_eq!(
+            std::fs::read(mc_folder.join("config/c.toml")).unwrap(),
+            b"settings"
+        );
         assert_eq!(count(&mc_folder, "alpha").unwrap(), 0);
         assert!(!pack.join(FILE).exists());
         assert!(

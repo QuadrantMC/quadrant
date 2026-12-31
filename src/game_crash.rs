@@ -176,6 +176,22 @@ impl Crashes {
     }
 }
 
+/// Has no version fit the mods that the crash `id` is about.
+#[cfg(feature = "screenshot")]
+pub fn preview_lack(id: &CrashId, cx: &mut App) {
+    use quadrant_core::launcher::repair::Lack;
+    Crashes::global(cx).update(cx, |crashes, cx| {
+        let Some(found) = crashes.found(id).cloned() else {
+            return;
+        };
+        for repair in found.fixes.iter().filter_map(Fix::repair) {
+            let outcome = offers::Outcome::Lacks(Lack::NoneForGame);
+            crashes.progress.repairs.insert(repair.key(), outcome);
+        }
+        cx.notify();
+    });
+}
+
 /// Tells the user that the last game of the instance `id`, called `name`,
 /// crashed, with the reason if that is known soon.
 pub fn tell(id: String, name: String, cx: &mut App) {

@@ -22,7 +22,10 @@ use quadrant_core::{
     settings,
 };
 
-use crate::{config_store::ConfigStore, events::Events, keyring::Account, pack_pushes::PackPushes};
+use crate::{
+    config_store::ConfigStore, content::InstalledContent, events::Events, keyring::Account,
+    pack_pushes::PackPushes,
+};
 
 /// How long after an update failed it is tried again. Each failure doubles it.
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -41,6 +44,7 @@ pub(crate) struct PackUpdates {
     config: ConfigStore,
     events: Events,
     pushes: Arc<PackPushes>,
+    content: InstalledContent,
     /// The versions of the notifications carried out, since the history can
     /// bring one again.
     done: Mutex<HashSet<(String, String)>>,
@@ -54,12 +58,14 @@ impl PackUpdates {
         config: ConfigStore,
         events: Events,
         pushes: Arc<PackPushes>,
+        content: InstalledContent,
     ) -> Self {
         Self {
             account,
             config,
             events,
             pushes,
+            content,
             done: Mutex::default(),
             failed: Mutex::default(),
         }
@@ -241,6 +247,7 @@ impl PackUpdates {
             &self.events,
         )
         .await?;
+        self.content.refresh(&local.name).await;
         if updated == CloudInstall::Mended {
             self.pushes.push_change(&local.name).await;
         }
@@ -294,7 +301,7 @@ mod tests {
         let (config, events) = (folders.config.clone(), Events::new());
         let connection = "connection".to_string();
         let pushes = PackPushes::new(account.clone(), config.clone(), events.clone(), connection);
-        PackUpdates::new(account, config, events, Arc::new(pushes))
+        PackUpdates::new(account, config, events, Arc::new(pushes), folders.content())
     }
 
     fn pushed_elsewhere(mods: &[InstalledMod]) -> SyncedModpack {

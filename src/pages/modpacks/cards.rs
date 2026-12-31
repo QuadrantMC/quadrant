@@ -345,8 +345,8 @@ impl Cards {
             _ => None,
         });
         let shared = install.map(|(coming, _)| {
-            let mods = Some(coming.mods.len());
-            facts(coming.mod_loader, &coming.version, mods)
+            let content = Some(coming.mods.as_slice());
+            facts(coming.mod_loader, &coming.version, content)
         });
         // One from a share code may only have the name of a synced one.
         let cloud = cloud.filter(|cloud| {
@@ -583,8 +583,9 @@ fn is_arriving(modpack: &LocalModpack) -> bool {
 /// The facts of the copy in Quadrant Sync.
 fn cloud_facts(pack: &CloudPack) -> String {
     let record = &pack.record;
-    let mods = pack.manifest.as_ref().ok().map(|pack| pack.mods.len());
-    facts(record.mod_loader, &record.minecraft_version, mods)
+    let manifest = pack.manifest.as_ref().ok();
+    let content = manifest.map(|pack| pack.mods.as_slice());
+    facts(record.mod_loader, &record.minecraft_version, content)
 }
 
 /// Whether the copy in Quadrant Sync was synced after `modpack` was, as the

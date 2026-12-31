@@ -220,7 +220,7 @@ fn is_running(info: &InstanceInfo) -> bool {
 fn render_play_time(instance: &Instance) -> AnyElement {
     let mut parts = vec![last_played(instance.last_played)];
     parts.extend(time_played(instance.seconds_played));
-    ui::section_with(t("played"), ui::hint(parts.join(" · "))).into_any_element()
+    ui::section_with(t("played"), widgets::hint(parts.join(" · "))).into_any_element()
 }
 
 impl Render for GamePage {

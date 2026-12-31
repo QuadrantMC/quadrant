@@ -291,3 +291,44 @@ async fn an_export_that_fails_leaves_the_old_file() {
     assert_eq!(std::fs::read(&to).unwrap(), b"old");
     assert!(!dir.path().join("a.mrpack.part").exists());
 }
+
+#[tokio::test]
+async fn the_resource_packs_of_a_modpack_are_in_its_export_once() {
+    let _server = sites().await;
+    let (dir, mc_folder) = setup_mc_folder();
+    let pack = seed(&mc_folder);
+    for (file, text) in [
+        ("resourcepacks/Own.zip", "own look"),
+        ("resourcepacks/Look.zip", "the modpack's"),
+        ("shaderpacks/Off.zip.disabled", "off"),
+    ] {
+        let file = pack.path().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    crate::modpacks::apply_modpack(&mc_folder, "alpha").unwrap();
+    std::fs::write(mc_folder.join("resourcepacks/Mine.zip"), "mine").unwrap();
+    let game = GameDir::minecraft(&mc_folder);
+    let loader = Some("0.16.0".to_string());
+    let plan = plan(&pack, ExportFormat::Modrinth, Some(&game), loader)
+        .await
+        .unwrap();
+    let content: Vec<_> = plan.files.iter().filter(|file| !file.is_mod).collect();
+    let content: Vec<_> = content
+        .iter()
+        .map(|file| (file.target.as_str(), file.is_on))
+        .collect();
+    assert_eq!(
+        content,
+        [
+            ("resourcepacks/Look.zip", true),
+            ("resourcepacks/Mine.zip", true),
+            ("resourcepacks/Own.zip", true),
+            ("shaderpacks/Off.zip", false),
+        ]
+    );
+    let (names, texts) = export(&plan, &ALL, &dir.path().join("a.mrpack"));
+    assert_eq!(texts["overrides/resourcepacks/Look.zip"], "the modpack's");
+    assert!(names.contains(&"overrides/shaderpacks/Off.zip.disabled".to_string()));
+    assert!(names.iter().all(|name| !name.contains("quadrantContent")));
+}

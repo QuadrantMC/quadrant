@@ -79,7 +79,10 @@ async fn a_player_connected_elsewhere_is_seen_when_their_head_is_asked_for() {
     assert!(minecraft.head(player).is_none());
     assert_eq!(minecraft.see_head(setup.id()).await.unwrap(), seen);
     assert_eq!(minecraft.head(player), seen, "it is kept");
+}
 
+#[tokio::test]
+async fn a_player_without_a_skin_of_their_own_has_no_head_to_show() {
     let setup = dressed(None).await;
     let head = setup.minecraft().see_head(setup.id()).await.unwrap();
     assert_eq!(head, None);

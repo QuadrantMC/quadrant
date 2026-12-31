@@ -1,4 +1,5 @@
-//! Where a pack's own files go: its mods to the modpack, the rest to the game.
+//! Where a pack's own files go: its mods, resource packs and shaders to the
+//! modpack, the rest to the game.
 
 use std::{
     collections::HashSet,
@@ -10,18 +11,20 @@ use futures::StreamExt as _;
 use super::super::DOWNLOAD_CONCURRENCY;
 use crate::{
     Result,
-    archive::{Archive, relative},
+    archive::relative,
     download::get_file,
+    game_dir::placed,
     give_up::GiveUp,
     identify::FileKind,
+    models::FileInPack,
     on_off,
-    pack_dir::is_own_file,
+    pack_dir::{files::is_of_a_pack, is_own_file},
     pack_file::{PackFile, contents::OtherFile},
 };
 
 #[derive(Debug, PartialEq)]
 enum Place {
-    /// A path in the modpack's folder, which is the game's `mods`.
+    /// A path in the modpack's folder, whose top is the game's `mods`.
     Pack(String),
     /// A path in the game's own folder.
     Game(String),
@@ -32,6 +35,12 @@ impl Place {
     /// For a path in the game's folder.
     fn of(path: &str) -> Self {
         let (folder, rest) = path.split_once('/').unwrap_or((path, ""));
+        if let Some(file) = content(path) {
+            return Self::Pack(file.to_string());
+        }
+        if path.eq_ignore_ascii_case(placed::FILE) {
+            return Self::Nowhere;
+        }
         if !folder.eq_ignore_ascii_case("mods") {
             return Self::Game(path.to_string());
         }
@@ -41,6 +50,13 @@ impl Place {
         }
         Self::Pack(rest.to_string())
     }
+}
+
+/// The resource pack or shader that a path in a game's folder is and that a
+/// modpack can have. An unzipped one stays the game's.
+fn content(path: &str) -> Option<FileInPack> {
+    FileInPack::read(path)
+        .filter(|file| file.kind.is_some() && is_of_a_pack(file.mod_type(), &file.name))
 }
 
 /// Takes what the archive of `file` brings to `pack` and `game`, but no file
@@ -53,11 +69,12 @@ pub(super) fn unpack(
     game: Option<&Path>,
     give_up: &GiveUp,
 ) -> Result<usize> {
-    let mut archive = Archive::open(&file.path)?;
+    let mut archive = file.archive.open()?;
     if file.kind == FileKind::QuadrantPack {
         let place = |path: &str| {
-            let is_kept = !path.contains('/') && !is_own_file(path);
-            is_kept.then(|| path.to_string())
+            let is_at_the_top = !path.contains('/') && !is_own_file(path);
+            let file = content(path).map(|file| file.to_string());
+            file.or_else(|| is_at_the_top.then(|| path.to_string()))
         };
         archive.unpack(pack, place, give_up)?;
         return Ok(0);
@@ -161,10 +178,27 @@ mod tests {
         assert_eq!(Place::of("Mods/a/b.txt"), pack("a/b.txt"));
         assert_eq!(Place::of("config/mods/a.txt"), game("config/mods/a.txt"));
         assert_eq!(Place::of("options.txt"), game("options.txt"));
+        assert_eq!(
+            Place::of("resourcepacks/Look.zip"),
+            pack("resourcepacks/Look.zip")
+        );
+        assert_eq!(
+            Place::of("ShaderPacks/Glow.zip.disabled"),
+            pack("shaderpacks/Glow.zip.disabled")
+        );
+        for games in [
+            "resourcepacks/Unzipped/pack.mcmeta",
+            "resourcepacks/deep/Look.zip",
+            "shaderpacks/Glow.zip.txt",
+            "shaderpacks/.Glow.zip",
+        ] {
+            assert_eq!(Place::of(games), game(games));
+        }
         for nowhere in [
             "mods",
             "mods/.quadrantMissing.json",
             "mods/MODCONFIGV2.json",
+            ".quadrantContent.json",
         ] {
             assert_eq!(Place::of(nowhere), Place::Nowhere, "{nowhere}");
         }

@@ -195,7 +195,13 @@ impl ops::Op for Op {
                     let files = group.file_names;
                     let deleted = host.delete_content(&location, mod_type, files.clone());
                     match deleted.await {
-                        Ok(deleted) => done.deleted.extend(deleted),
+                        Ok(those) => {
+                            done.deleted.extend(those.deleted);
+                            for (file, error) in those.failed {
+                                log::warn!("Couldn't delete {file} of {location}: {error:#}");
+                                done.fail(file, Some(describe(error)));
+                            }
+                        }
                         // Another game may still let go of its own.
                         Err(error) => {
                             log::warn!("Couldn't delete packs of {location}: {error:#}");

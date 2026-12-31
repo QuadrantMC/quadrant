@@ -31,11 +31,11 @@ fn items(mods: &[RelatedMod]) -> Vec<PackItem> {
     mods.iter().map(|it| it.item.clone()).collect()
 }
 
-/// `key` in its form for one mod, named, or for several.
-fn of(key: &str, names: &[SharedString]) -> SharedString {
+/// `named` for a single one, or `several` with how many there are.
+fn of(named: &str, several: &str, names: &[SharedString]) -> SharedString {
     match names {
-        [name] => t_with(&format!("{key}Named"), &[("name", name)]),
-        _ => t_count(key, names.len(), &[]),
+        [name] => t_with(named, &[("name", name)]),
+        _ => t_count(several, names.len(), &[]),
     }
 }
 
@@ -61,11 +61,15 @@ pub fn turn_off(
         needing.len(),
         &[("names", &related(&needing))],
     );
+    let [title, all] = match tab.only_mods(&turned) {
+        true => ["turnOffMods", "turnOffAll"],
+        false => ["turnOffFiles", "turnOffAllFiles"],
+    };
     let words = Words {
-        title: of("turnOffMods", &names),
+        title: of("turnOffModsNamed", title, &names),
         text,
-        all: t_count("turnOffAll", turned.len() + needing.len(), &[]),
-        only: of("onlyMods", &names),
+        all: t_count(all, turned.len() + needing.len(), &[]),
+        only: of("onlyModsNamed", "onlyMods", &names),
     };
     with_others(words, turned, items(&needing), false, window, cx);
 }
@@ -95,11 +99,15 @@ pub fn turn_on(
         lacking.off.len(),
         &[("names", &related(&lacking.off))],
     );
+    let [title, all] = match tab.only_mods(&turned) {
+        true => ["turnOnMods", "turnOnAll"],
+        false => ["turnOnFiles", "turnOnAllFiles"],
+    };
     let words = Words {
-        title: of("turnOnMods", &names),
+        title: of("turnOnModsNamed", title, &names),
         text,
-        all: t_count("turnOnAll", turned.len() + lacking.off.len(), &[]),
-        only: of("onlyMods", &names),
+        all: t_count(all, turned.len() + lacking.off.len(), &[]),
+        only: of("onlyModsNamed", "onlyMods", &names),
     };
     with_others(words, turned, items(&lacking.off), true, window, cx);
 }
@@ -200,8 +208,12 @@ pub fn delete(
             &[("names", &related(&needing))],
         ));
     }
+    let title = match tab.only_mods(&deleted) {
+        true => "deleteMods",
+        false => "deleteFiles",
+    };
     let tab = cx.weak_entity();
-    Ask::destructive(of("deleteMods", &names), t("delete")).open(
+    Ask::destructive(of("deleteModsNamed", title, &names), t("delete")).open(
         move |_, _| v_flex().gap_2().children(says.iter().cloned()),
         move |_, cx| {
             let _ = tab.update(cx, |tab, cx| tab.delete_now(deleted, cx));

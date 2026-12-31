@@ -619,14 +619,14 @@ impl SettingsPage {
                     let field = v_flex()
                         .gap_2()
                         .child(self.preferred_provider.field())
-                        .child(hint(t("preferredProviderHint")));
+                        .child(widgets::hint(t("preferredProviderHint")));
                     setting(t("preferredProvider"), field).into_any_element()
                 })
             }
             Toggle::LauncherOnly => {
                 let import = launcher::is_only(cx).then(|| self.prism_import(true, cx));
                 let parts = v_flex()
-                    .child(hint(t("launcherOnlyHint")))
+                    .child(widgets::hint(t("launcherOnlyHint")))
                     .children(import.flatten());
                 Some(parts.into_any_element())
             }
@@ -908,16 +908,6 @@ fn setting(label: SharedString, field: Div) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(label)
         .child(field.my_4())
-}
-
-/// What there is to know about a setting, under it.
-fn hint(text: impl Into<SharedString>) -> Div {
-    div()
-        .max_w(rems(40.))
-        .text_sm()
-        .font_weight(FontWeight::NORMAL)
-        .text_color(theme::palette().text_muted)
-        .child(text.into())
 }
 
 /// A setting's `switch` with its bold label.

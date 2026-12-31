@@ -36,6 +36,17 @@ fn other(name: &str) -> ExportPart {
 }
 
 #[test]
+fn half_a_copy_of_a_pack_is_in_no_export() {
+    let game = game(&[
+        "resourcepacks/pack/pack.mcmeta",
+        "resourcepacks/.quadrant-1.part/pack.mcmeta",
+        "resourcepacks/.pack.zip.12.0.tmp",
+        "shaderpacks/.quadrant-2.part/shaders/a.fsh",
+    ]);
+    assert_eq!(parts(game.path()), [(ExportPart::ResourcePacks, 5)]);
+}
+
+#[test]
 fn every_file_belongs_to_a_part() {
     let game = game(&[
         "saves/Home/level.dat",
@@ -203,4 +214,17 @@ fn a_folder_that_cannot_be_read_only_keeps_its_own_part_back() {
     assert_eq!(options.unwrap().len(), 1);
     let error = format!("{:#}", config.unwrap_err());
     assert!(error.contains("closed"), "{error}");
+}
+
+#[test]
+fn a_modpacks_resource_packs_are_only_in_the_games_folders() {
+    let game = game(&[
+        "mods/mod.jar",
+        "mods/resourcepacks/pack.zip",
+        "mods/shaderpacks/pack.zip",
+        "resourcepacks/pack.zip",
+        ".quadrantContent.json",
+    ]);
+    let names = names(game.path(), all(game.path()));
+    assert_eq!(names, ["mods/mod.jar", "resourcepacks/pack.zip"]);
 }

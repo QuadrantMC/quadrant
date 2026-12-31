@@ -38,7 +38,7 @@
 //! - [`identify`]: what a file is that somebody picked or dropped
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
-//! - [`game_dir`]: a folder Minecraft runs from and the link that applies a modpack
+//! - [`game_dir`]: a folder Minecraft runs from and what applying a modpack puts there
 //! - [`prism`]: Prism Launcher instance discovery and modpack application
 //! - `placing`: putting a file somewhere without losing one that is there
 //! - [`providers`]: what Modrinth and CurseForge know about mods and jars
@@ -58,7 +58,7 @@
 //! - [`loose`]: whose a pack is that no manifest lists, and its newer files
 //! - [`content`]: installed resource packs and shader packs per game directory
 //! - [`local_files`]: adding files from this computer to a modpack or a game
-//! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
+//! - [`unknown_mods`]: the files in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - `launcher`: with the feature of that name, instances and what they need to start
 //! - [`telemetry`]: telemetry payload construction and submission

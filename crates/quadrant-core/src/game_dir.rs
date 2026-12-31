@@ -1,52 +1,29 @@
 //! A folder Minecraft runs from, and the only code that links its `mods` to a
-//! modpack or removes that link.
+//! modpack or removes that link. [`placed`] says what becomes of the modpack's
+//! resource packs and shaders.
 
 use crate::{
     Result,
     error::ErrorCode,
     fs::folders::create_link,
-    models::ModType,
+    models::ContentKind,
     pack_dir::{PackDir, PacksLock},
 };
 use std::path::{Path, PathBuf};
 #[cfg(feature = "launcher")]
 use std::time::SystemTime;
 
+#[cfg(feature = "launcher")]
+mod choose_new;
+pub(crate) mod chosen;
+pub(crate) mod placed;
+
+#[cfg(feature = "launcher")]
+pub use choose_new::GameVersion;
+pub use placed::AbsentContent;
+
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
-
-/// What a game folder holds beside `mods`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContentKind {
-    ResourcePack,
-    ShaderPack,
-}
-
-impl ContentKind {
-    /// In the order every listing reports them.
-    pub const ALL: [Self; 2] = [Self::ResourcePack, Self::ShaderPack];
-
-    /// `None` for a type game folders have no folder for.
-    pub fn of(mod_type: ModType) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.mod_type() == mod_type)
-    }
-
-    pub fn mod_type(self) -> ModType {
-        match self {
-            Self::ResourcePack => ModType::ResourcePack,
-            Self::ShaderPack => ModType::ShaderPack,
-        }
-    }
-
-    fn folder(self) -> &'static str {
-        match self {
-            Self::ResourcePack => "resourcepacks",
-            Self::ShaderPack => "shaderpacks",
-        }
-    }
-}
 
 /// The Minecraft folder or the game folder of an instance. A
 /// modpack is applied to one by making its `mods` a link to the pack's folder.
@@ -145,6 +122,12 @@ impl GameDir {
         self.mods().is_symlink()
     }
 
+    /// Whether a modpack is applied that is still there, whichever Minecraft
+    /// folder it is of.
+    fn has_a_pack(&self) -> bool {
+        self.is_linked() && self.mods().is_dir()
+    }
+
     /// Whether there are mods, or a pack that has none on purpose. A link to a
     /// pack that is gone is nothing, and so is the empty folder a loader makes.
     pub(crate) fn has_mods(&self) -> bool {
@@ -160,9 +143,21 @@ impl GameDir {
         self.has_mods() && changed.map_or(true, |changed| changed > SystemTime::from(when))
     }
 
-    /// Makes `mods` a link to the pack. A real folder there is set aside, and
-    /// put back when linking fails.
-    pub(crate) fn link(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
+    /// [`Self::link_mods`], and puts the pack's resource packs and shaders into the
+    /// other folders. Those that can't be put there don't keep the pack from being
+    /// applied, and [`Self::absent_content`] names them.
+    pub(crate) fn link(&self, lock: &PacksLock, pack: &PackDir) -> Result<()> {
+        self.link_mods(lock, pack)?;
+        if let Err(error) = self.place_content(lock, Some(pack)) {
+            let folder = self.root.display();
+            log::warn!("{folder} doesn't have all of its modpack: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// Makes `mods` a link to the pack. A real folder there is set aside, and put
+    /// back when linking fails.
+    pub(crate) fn link_mods(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
         let target = pack.path();
         if !target.is_dir() {
             return Err(anyhow::Error::from(ErrorCode::ModpackMissing));
@@ -184,11 +179,17 @@ impl GameDir {
         put_back_on_error(create_link(&target, &mods), set_aside.as_deref(), &mods)
     }
 
-    /// Removes the link to a pack. A real `mods` folder is the user's and
-    /// stays.
-    pub(crate) fn unlink(&self, _lock: &PacksLock) -> Result<()> {
+    /// Removes the link to a pack, and what the pack has in the other folders. A
+    /// real `mods` folder is the user's and stays.
+    pub(crate) fn unlink(&self, lock: &PacksLock) -> Result<()> {
         if self.is_linked() {
             remove_link(&self.mods())?;
+        }
+        if let Err(error) = self.place_content(lock, None) {
+            log::warn!(
+                "Couldn't take a modpack's files out of {}: {error:#}",
+                self.root.display()
+            );
         }
         Ok(())
     }
@@ -264,6 +265,7 @@ fn put_back_on_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModType;
     use crate::models::modpack_path;
     #[cfg(not(target_os = "windows"))]
     use crate::pack_dir::lock_packs;

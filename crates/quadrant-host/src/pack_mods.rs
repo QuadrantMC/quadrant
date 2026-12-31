@@ -73,7 +73,9 @@ impl QuadrantHost {
     ) -> Result<usize> {
         self.require_stopped(modpack)?;
         let pack = self.pack_dir(modpack)?;
-        tokio::task::spawn_blocking(move || switch_mods(&pack, &items, on)).await?
+        let switched = tokio::task::spawn_blocking(move || switch_mods(&pack, &items, on)).await?;
+        self.inner.content.refresh(modpack).await;
+        switched
     }
 
     /// Deletes mods of a pack with their files. When a file can't be deleted
@@ -85,6 +87,7 @@ impl QuadrantHost {
             .iter()
             .any(|item| matches!(item, PackItem::Mod { .. }));
         let deleted = tokio::task::spawn_blocking(move || delete_mods(&pack, &items)).await?;
+        self.inner.content.refresh(modpack).await;
         if changes_manifest {
             self.inner.pushes.push_change(modpack).await;
         }
@@ -140,7 +143,7 @@ impl QuadrantHost {
         if installed.as_ref().is_ok_and(|plan| !plan.files.is_empty())
             || pack.changed_since_sync().unwrap_or(false)
         {
-            self.inner.pushes.push_change(modpack).await;
+            self.modpack_changed(modpack).await;
         }
         installed
     }

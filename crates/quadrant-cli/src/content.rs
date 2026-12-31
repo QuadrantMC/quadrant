@@ -3,12 +3,14 @@ use clap::{Args, Subcommand};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind, parse_location_id},
     loose::LooseFile,
-    models::ModType,
+    models::{FileInPack, ModType},
 };
+use quadrant_host::AbsentIn;
 
 use crate::{
     Ctx, args,
-    deleted::ways_back,
+    deleted::report_deleted,
+    i18n,
     loose::{self, RuleArgs},
     output::{Report, confirm, table},
 };
@@ -192,10 +194,8 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
                 &format!("Delete {} from {location}?", files.join(", ")),
                 yes,
             )?;
-            let deleted = host.delete_content(&location, mod_type, files).await?;
-            Report::new(&deleted.len(), |deleted| {
-                format!("Deleted {}. {}", packs(*deleted), ways_back())
-            })
+            let done = host.delete_content(&location, mod_type, files).await?;
+            report_deleted(done, ["pack", "packs"], <[_]>::len, ctx)
         }
         ContentCommand::Folder {
             location,
@@ -225,6 +225,38 @@ async fn switch(ctx: &Ctx, packs: PacksRef, on: bool) -> Result<Report> {
         "Turned {} {state}.",
         files.join(", ")
     )))
+}
+
+/// Says which files of the modpack its games don't have, once it was changed or
+/// applied.
+pub async fn note_absent(ctx: &Ctx, modpack: &str) {
+    match ctx.host.absent_content(modpack).await {
+        Ok(absent) => {
+            let names = |files: &[FileInPack]| {
+                let names: Vec<_> = files.iter().map(ToString::to_string).collect();
+                names.join(", ")
+            };
+            for AbsentIn { location, content } in absent {
+                let title = title(&location);
+                if !content.kept_out.is_empty() {
+                    ctx.out.note(format!(
+                        "{title} already has other files called {}. They stay, and those of {modpack} aren't used there.",
+                        names(&content.kept_out)
+                    ));
+                }
+                if !content.missing.is_empty() {
+                    ctx.out.warn(format!(
+                        "{title} didn't get {} of {modpack}. If the game is running, close it. Applying the modpack again tries once more.",
+                        names(&content.missing)
+                    ));
+                }
+            }
+        }
+        Err(error) => ctx.out.warn(format!(
+            "Couldn't check what the games of {modpack} have: {}",
+            i18n::describe(error)
+        )),
+    }
 }
 
 /// The host's own error for a malformed id speaks of a download.
@@ -257,14 +289,17 @@ fn file_names(locations: &[ContentLocation], id: &str, mod_type: ModType) -> Res
         .collect())
 }
 
-fn describe_location(location: &ContentLocation, with_files: bool) -> String {
-    let title = match location.kind {
+fn title(location: &ContentLocation) -> String {
+    match location.kind {
         ContentLocationKind::Minecraft => "Minecraft".to_string(),
         ContentLocationKind::Prism => format!("Prism: {}", location.name),
         #[cfg(feature = "launcher")]
         ContentLocationKind::Instance => format!("Instance: {}", location.name),
-    };
-    let mut text = format!("{title} [{}]\n{}", location.id, location.path);
+    }
+}
+
+fn describe_location(location: &ContentLocation, with_files: bool) -> String {
+    let mut text = format!("{} [{}]\n{}", title(location), location.id, location.path);
     if !with_files {
         return text;
     }
@@ -283,8 +318,12 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
                 } else {
                     format_size(file.size)
                 };
-                let state = if file.is_on { "" } else { "off" };
-                [format!("    {}", file.file_name), size, state.to_string()]
+                let state = [
+                    (!file.is_on).then_some("off"),
+                    file.is_of_modpack.then_some("of the modpack"),
+                ];
+                let state: Vec<_> = state.into_iter().flatten().collect();
+                [format!("    {}", file.file_name), size, state.join(", ")]
             })
             .collect();
         if !rows.is_empty() {

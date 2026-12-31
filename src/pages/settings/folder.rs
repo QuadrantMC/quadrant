@@ -274,13 +274,13 @@ impl Folder {
         let old = self.old.as_ref();
         let old = old.map(|old| t_with("oldGames", &[("folder", &old.to_string_lossy())]));
         let about = v_flex()
-            .child(ui::hint(folder))
-            .children(usage.map(ui::hint));
+            .child(widgets::hint(folder))
+            .children(usage.map(widgets::hint));
         let buttons = h_flex().flex_none().gap_2().children(reset).child(change);
         v_flex()
             .gap_2()
             .child(ui::row(t("gamesFolder"), Some(about), buttons))
-            .children(old.map(ui::hint))
+            .children(old.map(widgets::hint))
     }
 
     fn render_move(&self, percent: i32, is_stopping: bool, cx: &mut Context<Self>) -> Div {
@@ -316,7 +316,7 @@ impl Render for Folder {
                 self.render_move(*percent, follows.is_none(), cx)
             }
             (_, Some(place)) => self.render_place(place, cx),
-            (_, None) => ui::row(t("gamesFolder"), Some(ui::hint(" ")), div()),
+            (_, None) => ui::row(t("gamesFolder"), Some(widgets::hint(" ")), div()),
         };
         ui::card()
             .mt_4()

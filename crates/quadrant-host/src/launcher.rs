@@ -57,6 +57,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{InstanceChange, InstanceEvent, LauncherAccess, RunningGame},
+    game_dir::GameDir,
     game_dir::StrayMods,
     launcher::{
         graphics_cards,
@@ -73,7 +74,9 @@ use quadrant_core::{
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
+use crate::{
+    PutBack, config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
+};
 
 pub use from_prism::{Imported, PrismChoice};
 pub use logs::LAST_RUN;
@@ -254,16 +257,24 @@ impl Launcher {
         let instance = self.inner.instances.get(instance.id())?;
         let game_dir = self.inner.instances.game_dir(instance.id())?;
         let modpack = game_dir.applied_pack(&mc_folder);
-        let game = modpack
+        let made_for = modpack
             .as_ref()
-            .and_then(|modpack| PackGame::of(&mc_folder, modpack).ok());
+            .and_then(|modpack| self.other_game(&instance, modpack));
         Ok(InstanceInfo {
-            made_for: game.filter(|game| !game.runs_in(&instance)),
+            made_for,
             stray_mods: game_dir.stray_mods(&mc_folder),
             modpack,
             instance,
             state,
         })
+    }
+
+    /// What the modpack is made for, if the instance has another Minecraft
+    /// version or loader.
+    pub fn other_game(&self, instance: &Instance, modpack: &str) -> Option<PackGame> {
+        let mc_folder = self.inner.config.minecraft_folder().ok()?;
+        let game = PackGame::of(&mc_folder, modpack).ok()?;
+        (!game.runs_in(instance)).then_some(game)
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
@@ -324,15 +335,19 @@ impl Launcher {
 
     /// Applies a modpack that is back to the instances that had it when it was
     /// `deleted`, unless they are gone, run right now or have other mods since.
+    /// Notes in `back` which of them can't have it now, if the user sees them.
     pub(crate) async fn give_back_modpack(
         &self,
-        name: &str,
+        back: &mut PutBack,
         places: &ModpackPlaces,
         deleted: DateTime<Utc>,
     ) {
+        let name = &back.name;
+        let mut without = Vec::new();
         for id in &places.instances {
             if let Err(error) = self.give_back_to(id, name, deleted).await {
                 log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
+                without.push((id, error));
             }
         }
         if let Some(id) = &places.bound {
@@ -342,6 +357,20 @@ impl Launcher {
             }
         }
         self.give_back_place(name, places.place.clone());
+        if !self.is_shown() {
+            return;
+        }
+        let bound = self.bound_to(name);
+        for (id, error) in without {
+            let Ok(instance) = self.inner.instances.get(id) else {
+                continue;
+            };
+            if bound.as_ref() == Some(id) {
+                back.waits = Some(instance.name);
+            } else {
+                back.without.push((instance.name, error));
+            }
+        }
     }
 
     async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {
@@ -380,7 +409,11 @@ impl Launcher {
 
     /// The folder the game runs in.
     pub fn game_folder(&self, id: &str) -> Result<PathBuf> {
-        Ok(self.inner.instances.game_dir(id)?.root().to_path_buf())
+        Ok(self.game_dir(id)?.root().to_path_buf())
+    }
+
+    pub(crate) fn game_dir(&self, id: &str) -> Result<GameDir> {
+        self.inner.instances.game_dir(id)
     }
 
     /// Makes the instance run a modpack, and with `take_game` also the modpack's
@@ -397,6 +430,7 @@ impl Launcher {
         if let Some(game) = game {
             self.edit(id, |instance| game.give(instance))?;
         }
+        settle_games(&self.inner.config);
         Ok(())
     }
 
@@ -404,24 +438,34 @@ impl Launcher {
     pub async fn detach_modpack(&self, id: &str) -> Result<()> {
         let _slot = self.claim(id).await?;
         let mc_folder = self.inner.config.minecraft_folder()?;
-        self.inner.instances.detach_modpack(id, &mc_folder)
+        self.inner.instances.detach_modpack(id, &mc_folder)?;
+        settle_games(&self.inner.config);
+        Ok(())
     }
 
     /// The instance to play a modpack with: the one it is bound to, or the one
     /// that runs it and was played last, those with the game it is made for
-    /// first, or a new one. A bound one may have another modpack until
-    /// [`Self::place_modpack`].
+    /// first and none that another modpack is bound to, or a new one. Fails
+    /// rather than make one while another can't be read, which may be its own. A
+    /// bound one may have another modpack until [`Self::place_modpack`].
     pub fn for_modpack(&self, modpack: &str) -> Result<Instance> {
         let Inner { instances, .. } = &*self.inner;
-        let mut bound = instances.list()?.instances.into_iter();
+        let list = instances.list()?;
+        let mut bound = list.instances.into_iter();
         if let Some(bound) = bound.find(|instance| instance.is_bound_to(modpack)) {
             return Ok(bound);
         }
         let mc_folder = self.inner.config.minecraft_folder()?;
         let running = instances.running_pack(&mc_folder, modpack)?;
+        let packs = PackDir::all(&mc_folder)?;
+        let is_there = |name: &String| packs.iter().any(|pack| pack.name() == name);
         let running = running.iter().filter_map(|id| self.get(id).ok());
+        let running = running.filter(|info| !info.instance.bound_modpacks().iter().any(is_there));
         if let Some(info) = running.max_by_key(InstanceInfo::suits_its_modpack) {
             return Ok(info.instance);
+        }
+        if !list.unreadable.is_empty() {
+            return Err(ErrorCode::ModpackWorldsUnknown.into());
         }
         self.new_for_modpack(modpack)
     }

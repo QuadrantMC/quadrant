@@ -61,8 +61,8 @@ pub enum PackModCommand {
 #[derive(Debug, Args)]
 pub struct Picked {
     pub modpack: String,
-    /// Project ids (or Modrinth slugs), or names of jars the modpack doesn't
-    /// track, as `uploads unknown` lists them.
+    /// Project ids (or Modrinth slugs), or names of files the modpack
+    /// doesn't track, as `uploads unknown` lists them.
     #[arg(required = true, value_name = "ID")]
     pub ids: Vec<String>,
 }

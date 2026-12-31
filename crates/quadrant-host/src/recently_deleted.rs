@@ -30,6 +30,30 @@ impl Root {
     }
 }
 
+/// Something that is where it was again.
+#[derive(Debug, Default)]
+pub struct PutBack {
+    /// What it is called there: an instance's id, a modpack's name or the name of
+    /// a file or folder. If that was taken meanwhile, it got a number.
+    pub name: String,
+    /// The games that had this modpack and can't have it now, and why. The
+    /// Minecraft folder has no name.
+    pub without: Vec<(String, anyhow::Error)>,
+    /// The instance that this modpack is always played with, if it couldn't have
+    /// it now either. It gets it as the modpack is played, but not when it is
+    /// started by itself.
+    pub waits: Option<String>,
+}
+
+impl PutBack {
+    fn named(name: String) -> Self {
+        Self {
+            name,
+            ..Self::default()
+        }
+    }
+}
+
 impl QuadrantHost {
     /// Everything that can be put back, the latest first. What was deleted from
     /// a game is only there while that game is.
@@ -52,12 +76,10 @@ impl QuadrantHost {
         Ok(listed.await?)
     }
 
-    /// Puts something back where it was and returns what it is called there: an
-    /// instance's id, a modpack's name or the name of a file or folder. If that
-    /// is taken meanwhile, it got a number. A modpack is applied again to the
-    /// games that had it, except for Prism's, for those that have other mods now and
-    /// for those of Quadrant's own that run.
-    pub async fn restore_deleted(&self, id: &str) -> Result<String> {
+    /// Puts something back where it was. A modpack is applied again to the games
+    /// that had it, except for Prism's, for those that have other mods now and for
+    /// those of Quadrant's own that run.
+    pub async fn restore_deleted(&self, id: &str) -> Result<PutBack> {
         let (root, kind, folder) = self.find_deleted(id)?;
         #[cfg(feature = "launcher")]
         let launcher = self.inner.launcher.clone();
@@ -80,20 +102,25 @@ impl QuadrantHost {
             let _slot = slot;
             match kind {
                 #[cfg(feature = "launcher")]
-                DeletedKind::Instance => launcher.restore(&id),
+                DeletedKind::Instance => launcher.restore(&id).map(PutBack::named),
                 DeletedKind::Modpack => {
-                    let (name, places, deleted) = restore_modpack(&mc_folder, &id)?;
-                    #[cfg(not(feature = "launcher"))]
-                    let _ = deleted;
-                    entries::give(&config, &EntryKey::pack(&name), &places.entry);
+                    let pack = restore_modpack(&mc_folder, &id)?;
+                    entries::give(&config, &EntryKey::pack(&pack.name), &pack.places.entry);
+                    let mut back = PutBack::named(pack.name);
+                    let minecraft = pack.not_applied.map(|error| (String::new(), error));
+                    back.without.extend(minecraft);
                     #[cfg(feature = "launcher")]
-                    runtime.block_on(launcher.give_back_modpack(&name, &places, deleted));
-                    Ok(name)
+                    runtime.block_on(launcher.give_back_modpack(
+                        &mut back,
+                        &pack.places,
+                        pack.deleted,
+                    ));
+                    Ok(back)
                 }
                 _ => {
                     let path = root.deleted.restore(&id)?.path;
                     let name = path.file_name().unwrap_or_default();
-                    Ok(name.to_string_lossy().into_owned())
+                    Ok(PutBack::named(name.to_string_lossy().into_owned()))
                 }
             }
         });
@@ -109,12 +136,12 @@ impl QuadrantHost {
     }
 
     /// Deletes for good what was kept for its time, or longer than the drive has
-    /// room for.
+    /// room for, also where nobody sees it right now.
     pub(crate) async fn empty_recently_deleted(&self) -> Result<()> {
-        let roots = self.deleted_roots()?;
+        let everywhere = self.deleted_anywhere()?;
         tokio::task::spawn_blocking(move || {
-            for root in roots {
-                if let Err(error) = root.deleted.empty_old() {
+            for deleted in everywhere {
+                if let Err(error) = deleted.empty_old() {
                     log::warn!("Couldn't delete what was kept long enough: {error:#}");
                 }
             }
@@ -123,7 +150,30 @@ impl QuadrantHost {
         Ok(())
     }
 
-    pub(crate) fn deleted_roots(&self) -> Result<Vec<Root>> {
+    /// What was deleted in every folder that Quadrant has deleted something in,
+    /// whatever the settings say about that place now and whether or not the
+    /// launcher is shown.
+    pub(crate) fn deleted_anywhere(&self) -> Result<Vec<RecentlyDeleted>> {
+        let mut found = vec![RecentlyDeleted::of(&self.get_minecraft_folder()?)];
+        #[cfg(feature = "launcher")]
+        match self
+            .inner
+            .launcher
+            .instances_for_maintenance()
+            .recently_deleted()
+        {
+            Ok(deleted) => found.push(deleted),
+            Err(error) => log::warn!("Ignoring what was deleted from instances: {error:#}"),
+        }
+        match self.inner.prism.instances_dir_for_maintenance() {
+            Ok(dir) => found.extend(dir.map(|dir| RecentlyDeleted::of(&dir))),
+            Err(error) => log::warn!("Ignoring what was deleted from Prism's: {error:#}"),
+        }
+        Ok(found)
+    }
+
+    /// The folders whose deleted things the user sees.
+    fn deleted_roots(&self) -> Result<Vec<Root>> {
         let root = |deleted, is_launcher| Root {
             deleted,
             is_launcher,

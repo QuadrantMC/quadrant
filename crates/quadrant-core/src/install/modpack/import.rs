@@ -10,7 +10,9 @@ use std::{
 mod files;
 
 use super::{
-    AnnouncedInstall, download_missing_files, same_file::keep_one_per_file, unfinished::Unfinished,
+    AnnouncedInstall, download_missing_files,
+    same_file::{files_of, keep_one_per_file},
+    unfinished::Unfinished,
 };
 use crate::{
     Result,
@@ -22,9 +24,12 @@ use crate::{
     identify::FileKind,
     install::{ProjectRef, count_installed},
     missing_files,
-    models::{InstalledMod, InstalledModpack, ModSource, NO_VERSION},
+    models::{FileInPack, InstalledMod, InstalledModpack, ModSource, NO_VERSION},
     on_off,
-    pack_dir::{MANIFEST, PackDir, clean_name, validate_new_modpack_name},
+    pack_dir::{
+        MANIFEST, PackDir, clean_name, files::move_into_folders, importing::importing,
+        validate_new_modpack_name,
+    },
     pack_file::{
         PackFile,
         contents::{Contents, PackMod, resolve},
@@ -81,8 +86,8 @@ pub struct ImportedPack {
     pub missing: Vec<MissingFile>,
     /// The mods that came turned off, since the pack leaves them to the player.
     pub turned_off: Vec<String>,
-    /// How many files, such as settings and resource packs, were left out
-    /// because they go into the folder of a game and there was none for them.
+    /// How many files, such as settings, were left out because they go
+    /// into the folder of a game and there was none for them.
     pub left_out: usize,
 }
 
@@ -101,10 +106,9 @@ pub fn free_pack_name(mc_folder: &Path, wanted: &str) -> Result<String> {
     } else {
         "Modpack"
     };
-    let taken: HashSet<_> = PackDir::all(mc_folder)?
-        .iter()
-        .map(|pack| pack.name().to_lowercase())
-        .collect();
+    let mut taken = importing(mc_folder)?;
+    let packs = PackDir::all(mc_folder)?;
+    taken.extend(packs.iter().map(|pack| pack.name().to_lowercase()));
     let mut name = base.to_string();
     let mut number = 2;
     while taken.contains(&name.to_lowercase()) {
@@ -135,14 +139,13 @@ pub async fn import_modpack(
         icon: _,
     } = import;
     validate_new_modpack_name(&name)?;
-    log::info!("Making the modpack \"{name}\" of {}", file.path.display());
+    log::info!(
+        "Making the modpack \"{name}\" of {}",
+        file.archive.path().display()
+    );
     let pack = PackDir::at(mc_folder, &name);
     let folder = pack.path();
-    let is_taken = || folder.symlink_metadata().is_ok();
-    if is_taken() {
-        return Err(ErrorCode::ModpackExists.into());
-    }
-    let unfinished = Unfinished::create(mc_folder)?;
+    let unfinished = Unfinished::create(&pack)?;
     let files = unfinished.folder().to_path_buf();
     let mut announced = AnnouncedInstall {
         modpack: name.clone(),
@@ -168,7 +171,8 @@ pub async fn import_modpack(
         mod_loader: file.mod_loader,
         mods: mods.into_iter().map(|it| it.entry).collect(),
     };
-    let mut names = keep_one_per_file(&mut config.mods, enabled.first().copied())?;
+    keep_one_per_file(&mut config.mods, enabled.first().copied())?;
+    let mut wanted = files_of(&config.mods)?;
 
     let give_up = GiveUp::default();
     // After the folder, so that it is dropped before that is deleted.
@@ -180,7 +184,7 @@ pub async fn import_modpack(
         let listed = if file.kind == FileKind::QuadrantPack {
             HashSet::new()
         } else {
-            names.iter().map(|name| name.to_lowercase()).collect()
+            wanted.iter().map(FileInPack::key).collect()
         };
         let (file, give_up) = (file.clone(), give_up.clone());
         tokio::task::spawn_blocking(move || {
@@ -189,7 +193,9 @@ pub async fn import_modpack(
         .await??
     };
     let brought = if file.kind == FileKind::QuadrantPack {
-        keep_brought(&mut config.mods, &mut names, &files).await?
+        // One that an older version exported has everything at the top.
+        move_into_folders(&files, &config.mods);
+        keep_brought(&mut config.mods, &mut wanted, &files).await?
     } else {
         Vec::new()
     };
@@ -214,7 +220,7 @@ pub async fn import_modpack(
     downloaded.extend(
         download_missing_files(
             &mut config,
-            &names,
+            &wanted,
             &files,
             &files,
             Some(&old),
@@ -223,16 +229,16 @@ pub async fn import_modpack(
         .await?,
     );
     let turned_off = {
-        let (files, names) = (files.clone(), names.clone());
+        let (files, wanted) = (files.clone(), wanted.clone());
         tokio::task::spawn_blocking(move || {
-            check_and_turn_off(&files, &names, &facts, !turn_on_optional)
+            check_and_turn_off(&files, &wanted, &facts, !turn_on_optional)
         })
         .await??
     };
-    let turned_off = names
+    let turned_off = wanted
         .iter()
         .zip(&config.mods)
-        .filter(|(name, _)| turned_off.contains(*name))
+        .filter(|(file, _)| turned_off.contains(*file))
         .map(|(_, entry)| entry.display_name().to_string())
         .collect();
     let (kept, missing): (Vec<_>, Vec<_>) = missing.into_iter().unzip();
@@ -240,9 +246,9 @@ pub async fn import_modpack(
 
     let lock = pack.lock()?;
     write_file_atomically(files.join(MANIFEST), pack.manifest_text(config)?)?;
-    // Asked again, as the downloads can take long. A new name would replace an
-    // empty folder.
-    if is_taken() {
+    // Somebody else can have made it meanwhile. A new name would replace an empty
+    // folder.
+    if folder.symlink_metadata().is_ok() {
         return Err(ErrorCode::ModpackExists.into());
     }
     std::fs::rename(&files, &folder)?;
@@ -270,15 +276,15 @@ struct Facts {
 }
 
 impl Facts {
-    /// By the lowercase name of the file.
+    /// By the [key](FileInPack::key) of the file.
     fn of(it: &PackMod) -> Option<(String, Self)> {
-        let name = crate::download::download_file_name(&it.entry.download_url)?;
+        let file = on_off::file_of(&it.entry)?;
         let facts = Self {
             // The entry's SHA-512 is checked during the download.
             sha1: it.sha1.clone().filter(|_| it.entry.sha512.is_none()),
             is_optional: it.is_optional,
         };
-        Some((name.to_lowercase(), facts))
+        Some((file.key(), facts))
     }
 }
 
@@ -309,13 +315,16 @@ impl<E: EventSink> EventSink for After<'_, E> {
 /// otherwise decide what passes for a mod from Modrinth.
 async fn keep_brought(
     mods: &mut Vec<InstalledMod>,
-    names: &mut Vec<String>,
+    files: &mut Vec<FileInPack>,
     staging: &Path,
 ) -> Result<Vec<InstalledMod>> {
     // One that is off stays off.
-    let there: Vec<_> = names
+    let there: Vec<_> = files
         .iter()
-        .filter_map(|name| Some((name.clone(), on_off::find_file(staging, name)?.path)))
+        .filter_map(|file| {
+            let there = on_off::find_file(&file.folder_in(staging), &file.name)?;
+            Some((file.to_string(), there.path))
+        })
         .filter(|(_, path)| path.is_file())
         .collect();
     let jars = tokio::task::spawn_blocking(move || {
@@ -328,14 +337,14 @@ async fn keep_brought(
     // Each site only about its own, so that one that is down keeps out nothing
     // but those.
     let of = |site| {
-        let from: HashSet<_> = names
+        let from: HashSet<_> = files
             .iter()
             .zip(mods.iter())
             .filter(|(_, entry)| entry.source.site() == Some(site))
-            .map(|(name, _)| name.as_str())
+            .map(|(file, _)| file.to_string())
             .collect();
         let jars = jars.iter();
-        let jars = jars.filter(|jar| from.contains(jar.file_name.as_str()));
+        let jars = jars.filter(|jar| from.contains(&jar.file_name));
         jars.cloned().collect::<Vec<_>>()
     };
     let from_modrinth = of(Provider::Modrinth);
@@ -363,44 +372,45 @@ async fn keep_brought(
         .map(|jar| (jar.file_name.as_str(), jar))
         .collect();
     let mut brought = Vec::new();
-    let entries = std::mem::take(mods).into_iter().zip(std::mem::take(names));
-    for (mut entry, name) in entries {
-        if let Some(jar) = jars.get(name.as_str()) {
+    let entries = std::mem::take(mods).into_iter().zip(std::mem::take(files));
+    for (mut entry, file) in entries {
+        if let Some(jar) = jars.get(file.to_string().as_str()) {
             if !is_genuine(&entry, jar) {
-                log::warn!("{name} isn't the file of {} that it is listed as", entry.id);
+                log::warn!("{file} isn't the file of {} that it is listed as", entry.id);
                 continue;
             }
             entry.sha512 = Some(jar.sha512.clone());
             brought.push(entry.clone());
         }
         mods.push(entry);
-        names.push(name);
+        files.push(file);
     }
     Ok(brought)
 }
 
 /// Checks the files that only have a SHA-1, and turns those off that the
-/// player is to turn on. Returns the names of these.
+/// player is to turn on. Returns these.
 fn check_and_turn_off(
     folder: &Path,
-    names: &[String],
+    files: &[FileInPack],
     facts: &HashMap<String, Facts>,
     turn_off: bool,
-) -> Result<HashSet<String>> {
+) -> Result<HashSet<FileInPack>> {
     let mut turned_off = HashSet::new();
-    for name in names {
-        let Some(facts) = facts.get(&name.to_lowercase()) else {
+    for file in files {
+        let Some(facts) = facts.get(&file.key()) else {
             continue;
         };
-        let path = folder.join(name);
+        let path = file.path_in(folder);
         if let Some(sha1) = &facts.sha1
             && !hash_file(&path)?.sha1.eq_ignore_ascii_case(sha1)
         {
             return Err(ErrorCode::Checksum.into());
         }
         if facts.is_optional && turn_off {
-            std::fs::rename(&path, folder.join(on_off::off_name(name)))?;
-            turned_off.insert(name.clone());
+            let off = file.renamed(on_off::off_name(&file.name));
+            std::fs::rename(&path, off.path_in(folder))?;
+            turned_off.insert(file.clone());
         }
     }
     Ok(turned_off)

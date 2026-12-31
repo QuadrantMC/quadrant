@@ -12,7 +12,7 @@ use quadrant_core::{
 };
 
 use super::{
-    look::pack_facts,
+    look::{is_without_game, pack_facts},
     op::{Add, Chosen, NewPack, Report},
 };
 #[cfg(feature = "launcher")]
@@ -62,7 +62,7 @@ pub fn open_with(import: Entity<Import>, window: &mut Window, cx: &mut App) {
     let title = t_with("importFileTitle", &[("name", name)]);
     Ask::new(title, t("prismImportStart"))
         .on_cancel(move |_, cx| cancelled.read(cx).stop())
-        .notes(move |cx| noted.read(cx).notes())
+        .notes(move |cx| noted.read(cx).notes(cx))
         .open_form(
             move |_, _| shown.clone(),
             move |cx| asked.read(cx).ready(cx),
@@ -201,7 +201,7 @@ impl Import {
     }
 
     /// What Quadrant can't vouch for.
-    fn notes(&self) -> Vec<Div> {
+    fn notes(&self, cx: &App) -> Vec<Div> {
         let Source::Modpack(pack) = &self.source else {
             return Vec::new();
         };
@@ -214,13 +214,18 @@ impl Import {
             widgets::note(t_count("importFileUnlisted", pack.unlisted, &[]))
                 .debug_selector(|| "import-unlisted".into())
         });
-        sites.into_iter().chain(unlisted).collect()
+        let without_game = is_without_game(pack, cx)
+            .then(|| widgets::hint(t("packWithoutGame")).debug_selector(|| "without-game".into()));
+        let notes = sites.into_iter().chain(unlisted);
+        notes.chain(without_game).collect()
     }
 
     fn render_modpack(&self, pack: &PackFile, cx: &mut Context<Self>) -> Div {
         let wrong_name = self.typed_name(cx).err();
         let wrong_name = wrong_name.filter(|_| self.importing.is_none());
         let optional = pack.optional_count();
+        let makes_game =
+            crate::launcher::makes_game(pack.minecraft_version.as_deref(), pack.mod_loader, cx);
         v_flex()
             .gap_4()
             .child(muted(pack_facts(pack)))
@@ -228,6 +233,7 @@ impl Import {
             .children(
                 self.memory
                     .as_ref()
+                    .filter(|_| makes_game)
                     .map(|memory| field(t("packMemory"), memory.field().max_w_full())),
             )
             .when(optional > 0, |this| {

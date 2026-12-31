@@ -18,7 +18,9 @@ use quadrant_host::{MadePack, QuadrantHost};
 use serde::Serialize;
 
 use crate::{
-    Ctx, args, i18n,
+    Ctx, args,
+    content::note_absent,
+    i18n,
     modpack::{find_modpack, valid_name},
     output::{Report, confirm, table},
 };
@@ -26,7 +28,7 @@ use crate::{
 /// What an import of a file does beside making the modpack.
 #[derive(Debug, Args)]
 pub struct FileOptions {
-    /// Turn the mods on that the modpack leaves to you.
+    /// Turn on what the modpack leaves to you.
     #[arg(long)]
     with_optional: bool,
     /// Memory for the instance that plays it, in MB [default: what the modpack
@@ -61,7 +63,8 @@ pub struct InstallPackArgs {
     name: Option<String>,
     #[command(flatten)]
     options: FileOptions,
-    /// Install it without asking about other websites it downloads from.
+    /// Install it without asking about files that aren't from CurseForge or
+    /// Modrinth.
     #[arg(long, short)]
     yes: bool,
 }
@@ -84,7 +87,7 @@ pub struct ExportArgs {
     /// Archive path [default: ./<NAME> with the format's extension]
     #[arg(long, short)]
     pub output: Option<PathBuf>,
-    /// Include the mods that are turned off. They stay off in Quadrant's own
+    /// Include what is turned off. They stay off in Quadrant's own
     /// format, and are optional in the others.
     #[arg(long)]
     pub with_off: bool,
@@ -226,6 +229,8 @@ async fn import(
             "This modpack also downloads files from {}.",
             sites.join(", ")
         ));
+    }
+    if pack.unlisted > 0 || !sites.is_empty() {
         confirm("Install it anyway?", yes)?;
     }
     let memory = options.memory(&pack);
@@ -240,6 +245,7 @@ async fn import(
         until_interrupted(host.import_modpack(import, memory)).await?
     };
     let MadePack { pack, instance } = made;
+    note_absent(ctx, &pack.name).await;
     let imported = Imported {
         name: pack.name,
         instance,
@@ -263,7 +269,7 @@ fn describe_import(imported: &Imported) -> String {
     }
     if imported.left_out > 0 {
         text.push_str(&format!(
-            "\nLeft out {}, since settings, resource packs and shaders go into a game.",
+            "\nLeft out {}, since settings and unzipped packs go into a game.",
             files(imported.left_out)
         ));
     }
@@ -328,6 +334,9 @@ pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
         let keys: Vec<_> = missing.iter().map(|file| file.key.clone()).collect();
         host.leave_out_missing_files(&modpack, &keys)?;
         missing.clear();
+    }
+    if !taken.is_empty() {
+        note_absent(ctx, &modpack).await;
     }
     let still = Still { taken, missing };
     Report::new(&still, |still| {
@@ -508,6 +517,7 @@ pub async fn add_file(ctx: &Ctx, request: AddFileArgs) -> Result<Report> {
     let mut failed = 0;
     if !dry_run {
         failed += add(host, &modpack, found, &mut reports).await?;
+        note_absent(ctx, &modpack).await;
     }
     let failure = (failed > 0).then(|| anyhow!("couldn't add {}", self::files(failed)));
     Ok(Report::new(&reports, |reports| {
@@ -704,7 +714,7 @@ mod tests {
         assert!(ctx.out.print(report).is_err());
     }
 
-    /// The resource pack has no game to go to.
+    /// What isn't a modpack's own has no game to go to.
     #[cfg(feature = "launcher")]
     #[tokio::test]
     async fn what_was_taken_is_told_when_another_file_is_refused() {
@@ -719,10 +729,7 @@ mod tests {
             })
         };
         let missing = serde_json::json!([
-            missing(
-                "resourcepacks/a.zip",
-                "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"
-            ),
+            missing("config/a.zip", "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"),
             missing("mods/b.jar", "e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98"),
         ]);
         let pack = ctx
@@ -761,7 +768,7 @@ mod tests {
             describe_import(&imported),
             "Installed Big pack. The instance Big-pack plays it.\n\
              Turned off, since the modpack leaves them to you: Minimap\n\
-             Left out 1 file, since settings, resource packs and shaders go into a game."
+             Left out 1 file, since settings and unzipped packs go into a game."
         );
     }
 }

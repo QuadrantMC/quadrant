@@ -85,10 +85,10 @@ pub fn in_window(window: &Window, cx: &App) -> Option<Entity<QuadrantApp>> {
     root.read(cx).view().clone().downcast::<QuadrantApp>().ok()
 }
 
-/// Opens Search for mods that go into `modpack`.
-pub fn add_mods(modpack: String, window: &mut Window, cx: &mut App) {
-    on_search(window, cx, |page, window, cx| {
-        page.search_mods_for(modpack, window, cx);
+/// Opens Search for content of this kind that goes into `modpack`.
+pub fn add_to(modpack: String, content: ContentType, window: &mut Window, cx: &mut App) {
+    on_search(window, cx, move |page, window, cx| {
+        page.search_into(modpack, content, window, cx);
     });
 }
 

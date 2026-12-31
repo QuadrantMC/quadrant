@@ -8,6 +8,7 @@ use gpui_component::{Icon, h_flex, menu::DropdownMenu as _};
 use quadrant_core::{
     error::ErrorCode,
     launcher::{
+        destinations::OPENS_WORLDS,
         manifest::is_older,
         worlds::{Difficulty, GameMode, World, world_path},
     },
@@ -33,9 +34,6 @@ use crate::{
     theme::{self, Tone},
     widgets::{self, Button},
 };
-
-/// The first Minecraft that opens a world by itself.
-const OPENS_WORLDS: &str = "1.20";
 
 fn mode_key(mode: GameMode) -> &'static str {
     match mode {

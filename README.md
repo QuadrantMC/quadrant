@@ -32,9 +32,9 @@
 
 ## Features
 
-- **Modpacks**: create, apply, clear, import and export modpacks for Forge, Fabric and other loaders.
+- **Modpacks**: create, apply, clear, import and export modpacks for Forge, Fabric and other loaders, with their mods, resource packs and shaders.
 - **Search and install**: browse mods, resource packs and shaders from Modrinth and CurseForge, with dependencies installed alongside.
-- **Updates**: update the mods in a modpack from Modrinth and CurseForge, one by one or all at once.
+- **Updates**: update what is in a modpack from Modrinth and CurseForge, one by one or all at once.
 - **Resource packs and shaders**: see those of all your games in one list, update them, turn them off, copy them to another game, and put back what you deleted.
 - **Quadrant ID**: share modpacks with friends via Quadrant Share, back them up and collaborate on them with Quadrant Sync, and sync your settings across devices.
 - **Prism Launcher**: apply modpacks to Prism Launcher instances.

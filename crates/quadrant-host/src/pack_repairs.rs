@@ -66,3 +66,75 @@ impl QuadrantHost {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::testing::{Fixture, PACK, named_mod};
+
+    #[tokio::test]
+    async fn a_mod_gets_another_version_each_time_until_none_is_left() {
+        let fixture = Fixture::new();
+        fixture.accept_pushes();
+        let (host, folders) = (&fixture.host, &fixture.folders);
+        folders.write_pack(&[named_mod("a")]);
+        std::fs::write(folders.pack_file("a.jar"), "a").unwrap();
+        let mut versions = Vec::new();
+        for (day, version) in ["a1", "a2"].iter().enumerate() {
+            let file = fixture.cached_file(version).await;
+            let version = json!({
+                "id": version, "project_id": "a", "version_number": version,
+                "version_type": "release", "dependencies": [],
+                "date_published": format!("2026-01-0{}T00:00:00Z", day + 1),
+                "game_versions": ["1.21.1"], "loaders": ["fabric"],
+                "files": [{
+                    "hashes": { "sha1": file.sha1, "sha512": "" },
+                    "url": format!(
+                        "https://cdn.modrinth.com/data/a/versions/{version}/{}", file.file_name
+                    ),
+                    "filename": file.file_name, "primary": true, "size": file.size
+                }]
+            });
+            let path = format!("/v2/version/{}", version["id"].as_str().unwrap());
+            fixture.server.mock(|when, then| {
+                when.path(path);
+                then.status(200).json_body(version.clone());
+            });
+            versions.push(version);
+        }
+        let project = json!({ "id": "a", "slug": "a", "title": "a", "project_type": "mod" });
+        fixture.server.mock(|when, then| {
+            when.path("/v2/project/a");
+            then.status(200).json_body(project.clone());
+        });
+        fixture.server.mock(|when, then| {
+            when.path("/v2/projects");
+            then.status(200).json_body(json!([project]));
+        });
+        fixture.server.mock(|when, then| {
+            when.path("/v2/project/a/version");
+            then.status(200).json_body(json!(versions));
+        });
+
+        let mut all_tried: Vec<String> = Vec::new();
+        for (now, next) in [("a", "a2"), ("a2", "a1")] {
+            let file = format!("{now}.jar");
+            let repair = Repair::Change { file: file.clone() };
+            let repaired = host.repair_mod(PACK, &repair, &all_tried).await.unwrap();
+            let Repaired::Installed { version, tried, .. } = repaired else {
+                panic!("nothing took the place of {now}");
+            };
+            assert_eq!(version, next);
+            assert!(folders.pack_file(&format!("{next}.jar")).is_file());
+            assert!(!folders.pack_file(&file).exists());
+            all_tried.extend(tried);
+        }
+        let file = "a1.jar".to_string();
+        let repair = Repair::Change { file };
+        let last = host.repair_mod(PACK, &repair, &all_tried).await.unwrap();
+        assert!(matches!(last, Repaired::Lacks(Lack::NoneFits)));
+        assert!(folders.pack_file("a1.jar").is_file(), "it stays as it was");
+    }
+}

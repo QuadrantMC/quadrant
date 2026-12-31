@@ -1,16 +1,16 @@
 //! What a modpack or a game has already of a file that is to be added.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{Already, FoundFile};
 use crate::{
-    download::{download_file_name, safe_download_file_name},
+    download::safe_download_file_name,
     fs::hash_file,
-    game_dir::{ContentKind, GameDir},
+    game_dir::GameDir,
     identify::jar_info::JarInfo,
-    jar::has_jar_extension,
-    models::InstalledMod,
-    on_off::{find_file, read_name},
+    models::{ContentKind, FileInPack, InstalledMod, ModType},
+    on_off::{file_of, find_file},
+    pack_dir::files::{FileThere, pack_files},
 };
 
 /// In every one of `games`, since only then it needn't be added.
@@ -33,12 +33,17 @@ pub(super) fn in_games(file: &FoundFile, kind: ContentKind, games: &[GameDir]) -
 }
 
 /// In the folder `pack` of a modpack that lists `mods`.
-pub(super) fn in_pack(file: &FoundFile, pack: &Path, mods: &[InstalledMod]) -> Option<Already> {
+pub(super) fn in_pack(
+    file: &FoundFile,
+    mod_type: ModType,
+    pack: &Path,
+    mods: &[InstalledMod],
+) -> Option<Already> {
     let listed: Vec<_> = mods
         .iter()
-        .filter_map(|entry| Some((download_file_name(&entry.download_url)?, entry)))
+        .filter_map(|entry| Some((file_of(entry)?, entry)))
         .collect();
-    if same_jar(file, pack).is_some() {
+    if same_in_pack(file, mod_type, pack).is_some() {
         return Some(Already::Same);
     }
     let is_other_version = |path: &Path, entry: Option<&InstalledMod>| {
@@ -47,13 +52,11 @@ pub(super) fn in_pack(file: &FoundFile, pack: &Path, mods: &[InstalledMod]) -> O
         }
         file.own_title.is_some() && JarInfo::read(path).name == file.own_title
     };
-    let other_version = jars(pack).into_iter().find_map(|path| {
-        let name = path.file_name()?.to_string_lossy();
-        let jar = read_name(&name).0;
-        let entry = listed.iter().find(|(name, _)| name == jar);
+    let other_version = files(mod_type, pack).into_iter().find_map(|there| {
+        let entry = listed.iter().find(|(file, _)| *file == there.file);
         let entry = entry.map(|(_, entry)| *entry);
-        is_other_version(&path, entry).then(|| {
-            let shown = entry.map_or(jar, InstalledMod::display_name);
+        is_other_version(&there.path, entry).then(|| {
+            let shown = entry.map_or(&*there.file.name, InstalledMod::display_name);
             Already::OtherVersion(shown.to_string())
         })
     });
@@ -62,22 +65,22 @@ pub(super) fn in_pack(file: &FoundFile, pack: &Path, mods: &[InstalledMod]) -> O
         .as_ref()
         .and_then(|entry| safe_download_file_name(&entry.download_url, &entry.source).ok())
         .unwrap_or_else(|| file.own_name());
-    other_version.or_else(|| find_file(pack, &name).map(|_| Already::SameName))
+    let there = FileInPack::new(mod_type, &name)
+        .and_then(|file| find_file(&file.folder_in(pack), &file.name));
+    other_version.or_else(|| there.map(|_| Already::SameName))
 }
 
-/// The jar in the folder `pack` with the same bytes as `file`, turned on or
+/// The one in the folder `pack` with the same bytes as `file`, turned on or
 /// off.
-pub(super) fn same_jar(file: &FoundFile, pack: &Path) -> Option<PathBuf> {
-    jars(pack).into_iter().find(|path| is_same(file, path))
+pub(super) fn same_in_pack(file: &FoundFile, mod_type: ModType, pack: &Path) -> Option<FileThere> {
+    let mut files = files(mod_type, pack).into_iter();
+    files.find(|there| is_same(file, &there.path))
 }
 
-fn jars(pack: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(pack).into_iter().flatten().flatten();
-    let is_jar = |path: &PathBuf| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        has_jar_extension(read_name(&name).0) && path.is_file()
-    };
-    entries.map(|entry| entry.path()).filter(is_jar).collect()
+fn files(mod_type: ModType, pack: &Path) -> Vec<FileThere> {
+    let mut files = pack_files(pack).unwrap_or_default();
+    files.retain(|there| there.file.mod_type() == mod_type && there.path.is_file());
+    files
 }
 
 fn is_same(file: &FoundFile, there: &Path) -> bool {

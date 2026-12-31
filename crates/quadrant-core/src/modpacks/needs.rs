@@ -14,12 +14,10 @@ use serde::Serialize;
 
 use crate::{
     Result,
-    modpacks::{
-        items::PackItem,
-        jars::{pack_jars, unlisted},
-    },
+    models::ContentKind,
+    modpacks::{items::PackItem, jars::unlisted},
     on_off::entry_file,
-    pack_dir::PackDir,
+    pack_dir::{PackDir, files::pack_files},
 };
 
 mod fit;
@@ -83,6 +81,8 @@ impl PackMod {
 /// The mods of a pack with what each needs and brings.
 pub struct PackNeeds {
     mods: Vec<PackMod>,
+    /// Where its resource packs and shaders are, which need nothing.
+    others: Vec<(PackItem, PathBuf)>,
 }
 
 impl PackNeeds {
@@ -95,9 +95,16 @@ impl PackNeeds {
     fn read_now(pack: &PackDir) -> Result<Self> {
         let manifest = pack.manifest_or_empty()?;
         let (folder, loader) = (pack.path(), manifest.mod_loader);
-        let mut mods: Vec<_> = manifest
+        let (listed, packs): (Vec<_>, Vec<_>) = manifest
             .mods
             .iter()
+            .partition(|entry| ContentKind::of(entry.content_type()).is_none());
+        let packs = packs.into_iter();
+        let mut others: Vec<_> = packs
+            .filter_map(|entry| Some((PackItem::of(entry), entry_file(&folder, entry)?.path)))
+            .collect();
+        let mut mods: Vec<_> = listed
+            .into_iter()
             .filter_map(|entry| {
                 let file = entry_file(&folder, entry)?;
                 let jar = read_jar(&file.path, loader);
@@ -110,21 +117,26 @@ impl PackNeeds {
                 })
             })
             .collect();
-        for file in unlisted(pack_jars(&folder)?, &manifest.mods) {
+        let files = unlisted(&folder, pack_files(&folder)?, &manifest.mods);
+        for file in files {
+            if file.file.kind.is_some() {
+                others.push((PackItem::File(file.file.to_string()), file.path));
+                continue;
+            }
             let jar = read_jar(&file.path, loader);
             if let Some(known) = mods.iter_mut().find(|known| Arc::ptr_eq(&known.jar, &jar)) {
-                known.items.push(PackItem::File(file.name));
+                known.items.push(PackItem::File(file.file.name));
                 continue;
             }
             mods.push(PackMod {
-                name: jar.name_or("", &file.name),
-                items: vec![PackItem::File(file.name)],
+                name: jar.name_or("", &file.file.name),
+                items: vec![PackItem::File(file.file.name)],
                 is_on: file.is_on,
                 path: file.path,
                 jar,
             });
         }
-        Ok(Self { mods })
+        Ok(Self { mods, others })
     }
 
     /// Whether a mod that is on and none of `gone` brings what goes by this name
@@ -145,6 +157,14 @@ impl PackNeeds {
             version: it.jar.version.as_deref(),
             path: &it.path,
         })
+    }
+
+    /// Where the resource pack or shader `item` is, on or off.
+    pub fn pack_of(&self, item: &PackItem) -> Option<&Path> {
+        let mut others = self.others.iter();
+        others
+            .find(|(it, _)| it == item)
+            .map(|(_, path)| path.as_path())
     }
 
     /// The mods that are on and don't work without `items`: what needs one of
@@ -275,7 +295,7 @@ fn note_missing(missing: &mut Vec<MissingNeed>, need: &Need, needed_by: &str) {
 mod tests {
     use super::*;
     use crate::{
-        models::InstalledMod,
+        models::{InstalledMod, ModType},
         modpacks::items::switch_mods,
         test_support::{online_mod, seed_pack, setup_mc_folder, zip_of},
     };
@@ -382,6 +402,39 @@ mod tests {
         assert_eq!(jar(item("iris")), None);
         let lithium = needs.jar_of(&item("lithium")).unwrap();
         assert!(lithium.path.ends_with("lithium.jar.disabled"));
+    }
+
+    #[tokio::test]
+    async fn the_file_of_a_pack_is_there_and_no_mod() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        let look = InstalledMod {
+            mod_type: ModType::ResourcePack.into(),
+            ..online_mod("look", "https://example.invalid/Look.zip".into())
+        };
+        let gone = InstalledMod {
+            mod_type: ModType::ShaderPack.into(),
+            ..online_mod("gone", "https://example.invalid/Gone.zip".into())
+        };
+        let (listed, missing) = (PackItem::of(&look), PackItem::of(&gone));
+        seed_pack(
+            &mc_folder,
+            vec![look, gone],
+            &[
+                ("resourcepacks/Look.zip.disabled", "look"),
+                ("shaderpacks/Mine.zip", "mine"),
+            ],
+        );
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let needs = PackNeeds::read(&pack).await.unwrap();
+        let path = |item: &PackItem| Some(needs.pack_of(item)?.strip_prefix(pack.path()).unwrap());
+        let mine = PackItem::File("shaderpacks/Mine.zip".into());
+        assert_eq!(
+            path(&listed),
+            Some(Path::new("resourcepacks/Look.zip.disabled"))
+        );
+        assert_eq!(path(&mine), Some(Path::new("shaderpacks/Mine.zip")));
+        assert_eq!(path(&missing), None);
+        assert_eq!(needs.jar_of(&listed), None);
     }
 
     #[tokio::test]
