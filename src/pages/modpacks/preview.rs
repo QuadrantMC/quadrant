@@ -27,11 +27,11 @@ impl ModpacksPage {
 mod pictures {
     use std::path::PathBuf;
 
-    use gpui::{Context, Window};
+    use gpui::{App, Context, Entity, Window};
     use quadrant_core::account::quadrant_sync::SyncedModpack;
 
     use super::super::{ModpacksPage, Op, Shown, details::Origin, install, review::Review};
-    use crate::{mod_catalog::ModCatalog, ops::InFlight};
+    use crate::{mod_catalog::ModCatalog, ops::InFlight, pages::entry_tabs::mods::ModsTab};
 
     impl ModpacksPage {
         /// Shows `records` as the account's Quadrant Sync packs. The answer to a
@@ -39,6 +39,11 @@ mod pictures {
         pub fn preview_synced(&mut self, records: Vec<SyncedModpack>, cx: &mut Context<Self>) {
             let cloud = self.list.read(cx).cloud.clone();
             cloud.update(cx, |cloud, cx| cloud.preview(records, cx));
+        }
+
+        /// The mods of the open modpack.
+        pub fn mods(&self, cx: &App) -> Option<Entity<ModsTab>> {
+            self.view.mods(cx)
         }
 
         /// Unfolds or folds the Quadrant Sync panel of the open Details.

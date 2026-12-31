@@ -262,7 +262,7 @@ fn another_tab_closes_the_uploads(cx: &mut TestAppContext) {
     assert!(is_shown("mod-sodium", &mut cx));
     page.update(&mut cx, |page, cx| {
         let mods = page.view.mods(cx).unwrap();
-        mods.update(cx, |mods, cx| mods.toggle_uploads(cx));
+        mods.update(cx, |mods, cx| mods.open_uploads(cx));
     });
     at_rest(&mut cx);
     assert!(!is_shown("mod-sodium", &mut cx));

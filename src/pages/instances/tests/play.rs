@@ -139,6 +139,7 @@ fn modpacks_share_worlds_and_part_again(cx: &mut TestAppContext) {
     app.change_worlds("more-1", 1);
     app.wait("the share", |app| app.bound("Beta") == ["Alpha"]);
     assert_eq!(app.bound("Alpha"), ["Alpha"]);
+    app.wait("what it says", |app| app.told().is_some());
     let told = app.told().unwrap();
     assert!(told.contains("Alpha") && told.contains("Beta"), "{told}");
     app.report("Alpha", InstanceChange::Installing(assets()));

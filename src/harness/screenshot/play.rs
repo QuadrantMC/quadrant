@@ -40,9 +40,10 @@ use crate::{
     route::Route,
 };
 
-const TABS: [(Tab, &str); 4] = [
+const TABS: [(Tab, &str); 5] = [
     (Tab::Mods, "mods"),
     (Tab::Worlds, "worlds"),
+    (Tab::Screenshots, "screenshots"),
     (Tab::GameSettings, "game-settings"),
     (Tab::Log, "log"),
 ];
@@ -300,7 +301,7 @@ async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()
     stage.resize(small)
 }
 
-async fn on_host<T: Send + 'static, Fut>(
+pub(super) async fn on_host<T: Send + 'static, Fut>(
     stage: &Stage,
     f: impl FnOnce(QuadrantHost) -> Fut + Send + 'static,
 ) -> Result<T>

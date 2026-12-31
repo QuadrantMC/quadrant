@@ -68,6 +68,14 @@ impl Button {
         self
     }
 
+    /// Tells a screen reader that the button switches something, and whether
+    /// that is on.
+    #[cfg(feature = "launcher")]
+    pub fn toggled(mut self, on: bool) -> Self {
+        self.base = self.base.toggled(on);
+        self
+    }
+
     /// `icon` before what is on the button.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.children.insert(0, icon.into_any_element());

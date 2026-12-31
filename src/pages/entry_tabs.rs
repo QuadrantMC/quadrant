@@ -3,6 +3,8 @@
 
 #[cfg(feature = "launcher")]
 mod dates;
+#[cfg(feature = "launcher")]
+mod log;
 pub mod mods;
 #[cfg(all(feature = "launcher", any(test, feature = "screenshot")))]
 pub mod samples;
@@ -16,5 +18,4 @@ mod ui;
 mod worlds;
 
 #[cfg(feature = "launcher")]
-#[cfg_attr(not(feature = "screenshot"), expect(unused_imports))]
-pub use {screenshots::Screenshots, worlds::Worlds};
+pub use {log::LogTab, screenshots::Screenshots, worlds::Worlds};

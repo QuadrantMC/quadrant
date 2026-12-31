@@ -409,7 +409,8 @@ pub fn present(cx: &mut App, snack: Snack) {
     put_up(cx, snack, Vec::new());
 }
 
-fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
+/// [`present`] with buttons. Give it time enough to press one.
+pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
     let Snack {
         kind,
         message,
@@ -599,8 +600,10 @@ mod tests {
         cx.executor().advance_clock(TIMEOUT);
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| text(cx)), Some("Gone".into()));
-        let button = cx.debug_bounds("snackbar-cancel").unwrap().center();
-        cx.simulate_click(button, Modifiers::default());
+        let button = cx.debug_bounds("snackbar-cancel").unwrap();
+        let clear = cx.debug_bounds("snackbar-clear-1").unwrap();
+        assert!(clear.left() > button.right() && clear.top() < button.bottom());
+        cx.simulate_click(button.center(), Modifiers::default());
         assert_eq!(cx.update(|_, cx| text(cx)), Some("Back".into()));
         assert_eq!(done.get(), 1);
         assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);

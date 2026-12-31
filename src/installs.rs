@@ -99,10 +99,6 @@ impl InstallRequest {
 #[derive(Clone, Debug)]
 pub enum ModOp {
     Install(InstallRequest),
-    Delete {
-        modpack: String,
-        id: String,
-    },
     /// Records an unknown file as the mod the user picked for it.
     Register {
         modpack: String,
@@ -115,9 +111,7 @@ pub enum ModOp {
 impl ModOp {
     pub fn id(&self) -> &str {
         match self {
-            Self::Install(InstallRequest { id, .. })
-            | Self::Delete { id, .. }
-            | Self::Register { id, .. } => id,
+            Self::Install(InstallRequest { id, .. }) | Self::Register { id, .. } => id,
         }
     }
 
@@ -127,7 +121,7 @@ impl ModOp {
         match self {
             Self::Install(request) if is_pack(request.mod_type) => None,
             Self::Install(request) => request.modpack.as_deref(),
-            Self::Delete { modpack, .. } | Self::Register { modpack, .. } => Some(modpack),
+            Self::Register { modpack, .. } => Some(modpack),
         }
     }
 
@@ -187,7 +181,6 @@ impl Op for ModOp {
                 )
                 .await?;
             }
-            Self::Delete { modpack, id } => host.delete_mod(modpack, id).await?,
             Self::Register {
                 modpack,
                 id,
@@ -210,7 +203,6 @@ impl Op for ModOp {
             Ok(brought) => {
                 let done = match self {
                     Self::Install(_) => "downloadSuccess",
-                    Self::Delete { .. } => "modDeleted",
                     Self::Register { .. } => "modIdentified",
                 };
                 match brought {
@@ -297,7 +289,6 @@ impl Progress {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Running {
     Download(Progress),
-    Delete,
     Register,
 }
 
@@ -400,7 +391,6 @@ impl Installs {
         let mut ops = self.ops.read(cx).iter();
         match ops.find(|op| modpack.is_some() && op.changes(id, modpack))? {
             ModOp::Install(_) => None,
-            ModOp::Delete { .. } => Some(Running::Delete),
             ModOp::Register { .. } => Some(Running::Register),
         }
     }
@@ -451,16 +441,18 @@ mod tests {
 
     #[test]
     fn a_mod_of_a_modpack_is_changed_once_at_a_time() {
-        let delete = |id: &str, modpack: &str| ModOp::Delete {
+        let register = |id: &str, modpack: &str| ModOp::Register {
             modpack: modpack.into(),
             id: id.into(),
+            source: ModSource::Online,
+            download_url: String::new(),
         };
         let running = install("sodium", "Alpha");
         assert!(install("sodium", "Alpha").waits_for(&running));
         assert!(!install("sodium", "Beta").waits_for(&running));
         assert!(!install("lithium", "Alpha").waits_for(&running));
-        assert!(delete("sodium", "Alpha").waits_for(&running));
-        assert!(!delete("sodium", "Beta").waits_for(&running));
+        assert!(register("sodium", "Alpha").waits_for(&running));
+        assert!(!register("sodium", "Beta").waits_for(&running));
     }
 
     #[test]

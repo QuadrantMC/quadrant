@@ -2,7 +2,13 @@
 
 use super::{play::folders, *};
 
-const TABS: [&str; 4] = ["tabMods", "tabWorlds", "tabGameSettings", "tabLog"];
+const TABS: [&str; 5] = [
+    "tabMods",
+    "tabWorlds",
+    "tabScreenshots",
+    "tabGameSettings",
+    "tabLog",
+];
 
 impl App {
     fn tabs(&mut self) -> Vec<&'static str> {
@@ -42,15 +48,15 @@ fn a_press_on_a_modpack_opens_its_page(cx: &mut TestAppContext) {
     assert!(app.shows("where-open") && !app.shows("pack-header"));
     app.click("tabWorlds");
     assert!(app.shows("no-worlds") && app.shows("change-worlds"));
-    assert!(!app.shows("open-folder"));
+    assert!(!app.shows("import-world"));
 
     app.try_playing_open();
-    assert!(app.shows("open-folder"), "the tab stays");
+    app.wait_shown("import-world");
     app.write_world("Pack", "Castle");
     app.click("tabGameSettings");
     app.wait_shown("version");
     app.click("tabWorlds");
-    app.wait("the world", |app| app.shows("world-0"));
+    app.wait_shown("world-Castle");
     app.go("back");
     app.wait_shown("play-pack-0");
 }
@@ -81,7 +87,7 @@ fn a_modpack_changes_its_worlds_on_its_page(cx: &mut TestAppContext) {
     app.click("tabWorlds");
     app.click("change-worlds");
     app.choose_worlds(1);
-    app.wait_shown("world-0");
+    app.wait_shown("world-Castle");
     assert_eq!(app.tabs(), TABS);
     assert_eq!(app.bound("Pack"), ["Survival"]);
 
@@ -103,13 +109,13 @@ fn a_page_outlives_the_worlds_of_its_modpack(cx: &mut TestAppContext) {
     app.go("pack-0");
     app.try_playing_open();
     app.click("tabLog");
-    app.wait_shown("log");
+    app.wait_shown("log-tab");
     app.click("more-open");
     app.click("menu-delete-worlds");
     app.click("confirm");
     app.wait("them to go", |app| app.tabs() == TABS[..2]);
     assert_eq!(app.title(), Some("Pack".into()));
-    assert!(!app.shows("log"));
+    assert!(!app.shows("log-tab"));
 }
 
 #[gpui::test]

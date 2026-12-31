@@ -237,7 +237,7 @@ impl Screenshots {
                     .children((0..empty).map(|_| div().flex_1()))
             }
             (_, Loadable::Failed(error)) => {
-                let failed = div().px_4().child(widgets::failed_state(error));
+                let failed = div().pl_6().pr_8().child(widgets::failed_state(error));
                 return self.coming.place(failed, |_| true).into_any_element();
             }
             _ => {

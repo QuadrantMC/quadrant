@@ -7,10 +7,7 @@ use gpui::{
     Context, Entity, Render, SharedString, TestAppContext, VisualTestContext, Window, px, size,
 };
 use gpui_component::WindowExt as _;
-use httpmock::{
-    Method::{GET, POST, PUT},
-    MockServer,
-};
+use httpmock::{Method::GET, MockServer};
 use quadrant_core::{
     events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
     launcher::{
@@ -22,7 +19,7 @@ use quadrant_core::{
         Step, Transfer,
     },
 };
-use quadrant_host::{QuadrantHost, test_support};
+use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
@@ -37,7 +34,7 @@ use crate::{
     ops::InFlight,
     pages::{
         ModpacksPage,
-        minecraft::tests::{SEALED, TOKEN, connection, notch, on, serve, serve_locked, serve_xbox},
+        minecraft::tests::{on, serve},
         modpacks::Tab,
     },
     route::Route,
@@ -257,7 +254,7 @@ impl<V: Render> App<V> {
     #[track_caller]
     fn write(&mut self, field: &'static str, text: &str) {
         self.click(field);
-        self.cx.simulate_keystrokes("ctrl-a backspace");
+        self.cx.simulate_keystrokes("secondary-a backspace");
         self.cx.simulate_input(text);
         self.cx.run_until_parked();
     }
@@ -390,7 +387,13 @@ fn assets() -> InstallProgress {
 mod games {
     use std::os::unix::fs::PermissionsExt as _;
 
+    use httpmock::Method::{POST, PUT};
+    use quadrant_host::test_support;
+
     use super::*;
+    use crate::pages::minecraft::tests::{
+        SEALED, TOKEN, connection, notch, serve_locked, serve_xbox,
+    };
 
     const JAVA: &str = r#"#!/bin/sh
 case "$*" in *-XshowSettings*) echo ' java.version = 21.0.5' >&2; exit 0;; esac
@@ -429,7 +432,8 @@ while [ -e "$0" ]; do sleep 0.05; done
         app.show(&id, Tab::Log);
         app.wait("its lines", |app| log(app).contains("ready"));
         assert!(log(&mut app).contains("--demo"));
-        app.click("copy-log");
+        app.click("log-menu");
+        app.click("menu-copy-log");
         let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
         assert!(copied.contains("ready"), "{copied}");
         app.click("stop-pack-open");
@@ -854,11 +858,11 @@ fn what_a_game_does_is_shown_as_it_happens(cx: &mut TestAppContext) {
         crash_report: None,
     };
     app.report(&id, InstanceChange::Ended(end));
-    let told = app.told().unwrap();
-    assert!(
-        told.contains("Survival") && !told.contains("0.17.2"),
-        "{told}"
-    );
+    // It looks for the reason first.
+    app.wait("the crash", |app| {
+        let told = app.told().unwrap();
+        told.contains("Survival") && !told.contains("0.17.2")
+    });
     assert!(app.shows("play-pack-0"));
 }
 
@@ -895,7 +899,7 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.show(&id, Tab::Worlds);
-        for part in ["tabLog", "play-pack-open", "more-open", "open-folder"] {
+        for part in ["tabLog", "play-pack-open", "more-open", "import-world"] {
             fits(&mut app, part);
         }
         app.click("tabGameSettings");
@@ -915,7 +919,7 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.click("tabLog");
-        for part in ["copy-log", "log"] {
+        for part in ["log-menu", "log-tab"] {
             fits(&mut app, part);
         }
         app.go("back");

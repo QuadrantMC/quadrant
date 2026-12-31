@@ -150,7 +150,7 @@ A release can contain a feature that only some accounts see. The first is `launc
 - It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes.
 - Signed out, it is hidden until everybody has it. Then it is there but needs a Quadrant ID: the host refuses to play, install and make instances, a demo too (`ErrorCode::QuadrantIdNeeded`), and the app asks people to sign in where Play would be. What people already have stays theirs: worlds, folders, logs, export, delete and stopping a game work. Once somebody signs in, only what their account has counts, and giving it to fewer than everybody hides it from the signed-out again.
 - Before a server said anything, it is hidden.
-- Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
+- Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers. Only the sign-in is the same for everybody: it always asks for `minecraft:access`, so that nobody has to sign in a second time when they get the launcher. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
 The last answer is in `config.json` with the sign-in it was for, and is never synced: `accountFeatures` for the account, `featuresOfAll` for everybody. A start begins with it, also without a network. Signing out or another sign-in forgets the account's.
 
@@ -158,20 +158,20 @@ A change arrives without a restart, within an hour while Quadrant runs. The app 
 
 A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
 
-### Before the launcher is opened to anybody
+### Before a build with the launcher is released
 
-With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. So before the first account gets it:
+Its sign-in asks Quadrant ID for the scope `minecraft:access`, and the API refuses a sign-in that asks for a scope its client may not have. All of this is done for Quadrant's own server. For another one, before anybody signs in to it:
 
-1. Apply the API's SQL for `quadrant_minecraft_accounts` and for the rollouts by hand.
+1. Run the API's migrations with `cargo migration up`.
 2. Deploy the API with `MINECRAFT_TOKEN_KEYS`, and with `http://localhost:4000` to `4005` among the redirect URIs of its Entra app.
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
-4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
+4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. Before this step nobody can sign in, whether they have the launcher or not.
 
-Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher, unless everybody has it. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
+Whoever signed in with a version up to 27.1.1-preview.6 may have a token without the scope. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
 
 ## Minecraft accounts
 
-Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft accounts" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, connections that exist are still shown and can be disconnected, and nothing else. Someone whose sign-in is from before they had the launcher is asked to sign in again instead, unless it is off.
+Only while the launcher is shown (see "Rollouts"). Signed in to Quadrant ID, the Account page has a "Minecraft accounts" card (`src/pages/account/minecraft.rs`). It isn't there while signed out, or when the server has Minecraft accounts turned off or is from before them. While they are off, connections that exist are still shown and can be disconnected, and nothing else. Someone whose sign-in is from before Quadrant asked for the scope is asked to sign in again instead, unless it is off.
 
 Connect opens Microsoft's sign-in in the browser and waits for it for up to five minutes. Cancel, signing out or another Quadrant ID ends the wait; a Quadrant ID that can't be reached for a moment doesn't. The dialog before it offers a Minecraft password, off unless chosen, and then also "Ask for the password every time on this computer", which takes effect once the connection is made and counts for every account. A password under 8 characters gets a note and is accepted.
 
@@ -231,7 +231,7 @@ Everything there can be downloaded again. "Repair" in an entry's menu (`quadrant
 
 `run/output.log` has what the last game printed, without the access token and at most 8 MB, and `output.old.log` what came before. Stopping a game asks it to save and end, and ends it by force after 20 seconds.
 
-The game's own logs and crash reports are read where the game leaves them (`launcher/logs` in quadrant-core), at most 25 MB of each. `launcher/crash` finds out why a game crashed: `signs.rs` has a pattern for each thing that the game, a mod loader or Java says about itself, with such a line as its test, and `suspects.rs` follows the stack trace to the jars in the `mods` folder. A new pattern goes there. `launcher/share` takes out what is private and puts a log on mclo.gs. `shared-logs.json` in the data folder has the token of each log that was shared, without which nobody can delete it again, so an instance's end leaves it alone.
+The game's own logs and crash reports are read where the game leaves them (`launcher/logs` in quadrant-core), at most 25 MB of each. `launcher/crash` finds out why a game crashed: `signs.rs` has a pattern for each thing that the game, a mod loader or Java says about itself, with such a line as its test, and `suspects.rs` follows the stack trace to the jars in the `mods` folder. A new pattern goes there. What the app says of a crash and offers to do about it, on the Log tab, on the instance and as a message, is `src/game_crash`. `launcher/share` takes out what is private and puts a log on mclo.gs. `shared-logs.json` in the data folder has the token of each log that was shared, without which nobody can delete it again, so an instance's end leaves it alone.
 
 The app has one list of what can be played, on the first page in the rail (`src/pages/modpacks.rs`), which is called Play then and Apply while the launcher is hidden. The user sees no instances there, only entries (`src/instances/entries.rs`): each modpack, together with the instance it is played with, and each instance that no modpack is played with, which is a Minecraft without mods or what is left of a deleted modpack. The first press on a modpack's Play button makes an instance for it. The arrow of that button lists where else the modpack can go, the Minecraft folder or an instance of Prism Launcher, and the button then does that again (`packPlaces` in config.json, `launcher::places` in quadrant-core). Each group of options, such as Java or the window, follows the settings until the entry gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. What is deleted stays in Recently deleted for 30 days.
 

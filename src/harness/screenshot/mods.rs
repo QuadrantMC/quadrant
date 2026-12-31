@@ -14,6 +14,7 @@ use crate::{
     backend::Backend,
     harness::stage::BETA_PACK,
     local_packs::LocalPacks,
+    pages::entry_tabs::mods::Press,
     pages::{OpenedFrom, mod_install::missing, search::logic::ContentType},
     route::Route,
 };
@@ -76,11 +77,12 @@ async fn register_old_mod(stage: &Stage) -> Result<()> {
     stage.update(|_, cx| LocalPacks::changed(cx))
 }
 
-/// The Update button of Current modpack.
-fn toggle_updates(stage: &Stage) -> Result<()> {
-    stage.current_modpack(|page, _, cx| {
+/// Presses something in Current modpack.
+fn press(stage: &Stage, press: Press) -> Result<()> {
+    stage.current_modpack(|page, window, cx| {
         if let Some(view) = page.view() {
-            view.update(cx, |view, cx| view.toggle_updates(cx));
+            let mods = view.read(cx).mods().clone();
+            mods.update(cx, |mods, cx| mods.press(press, window, cx));
         }
     })
 }
@@ -109,19 +111,14 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     register_old_mod(stage).await?;
     stage.show(Route::CurrentModpack)?;
     camera.take(stage, "mods/current-modpack.png").await?;
-    toggle_updates(stage)?;
+    press(stage, Press::Updates)?;
     stage.timer(NETWORK_SETTLE).await;
     camera
         .take(stage, "mods/current-modpack-updates.png")
         .await?;
-    stage.current_modpack(|page, window, cx| {
-        if let Some(view) = page.view() {
-            view.update(cx, |view, cx| view.ask_update_all(window, cx));
-        }
-    })?;
-    camera.take(stage, "mods/update-all.png").await?;
-    stage.close_dialogs().await?;
-    toggle_updates(stage)
+    stage.current_modpack(|page, _, cx| {
+        page.back(cx);
+    })
 }
 
 /// Search for modpacks, the page of one, and the dialog for what an imported

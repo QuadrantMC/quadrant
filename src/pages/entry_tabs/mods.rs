@@ -4,6 +4,8 @@
 //! The view shows its modpack as [`LocalPacks`] has it. A press on a switch
 //! first asks the host what the mods need of each other, and meanwhile the row
 //! already shows where it goes ([`Switching`]).
+//!
+//! Its page watches the modpacks while it is shown.
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
@@ -32,7 +34,7 @@ use crate::{
     i18n::{describe, t},
     installs::{Installs, ModOp},
     loadable::Reload,
-    local_packs::{LocalPacks, Watch},
+    local_packs::LocalPacks,
     mod_catalog::ModCatalog,
     motion::{self, Coming, PART},
     ops::{Ended, InFlight},
@@ -44,7 +46,6 @@ use crate::{
 
 mod ask;
 mod changelog;
-mod from_disk;
 mod menu;
 mod op;
 #[cfg(feature = "screenshot")]
@@ -143,7 +144,6 @@ pub struct ModsTab {
     list: HintedList,
     parts: Vec<Part>,
     coming: Coming<New>,
-    _watch: Watch,
 }
 
 impl ModsTab {
@@ -234,12 +234,15 @@ impl ModsTab {
             list: HintedList::new(ROW_HINT),
             parts: Vec::new(),
             coming,
-            _watch: LocalPacks::watch(cx),
             name,
         };
         tab.take_pack(cx);
         tab.read_update_settings(cx);
         tab
+    }
+
+    pub fn modpack(&self) -> &str {
+        &self.name
     }
 
     /// Takes the modpack as it is now.
@@ -421,7 +424,7 @@ impl ModsTab {
         cx.notify();
     }
 
-    fn open_uploads(&mut self, cx: &mut Context<Self>) {
+    pub fn open_uploads(&mut self, cx: &mut Context<Self>) {
         match &self.uploads {
             Some(panel) => panel.update(cx, |panel, cx| panel.reopen(cx)),
             None => {
@@ -651,7 +654,8 @@ impl Render for ModsTab {
                     .id("uploads")
                     .size_full()
                     .overflow_y_scroll()
-                    .px_4()
+                    .pl_6()
+                    .pr_8()
                     .pb_4()
                     .child(panel.clone());
                 (self.uploads_bar(cx), body.into_any_element())

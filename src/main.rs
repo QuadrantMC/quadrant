@@ -13,6 +13,8 @@ mod deep_link;
 mod dialog;
 mod events;
 mod fonts;
+#[cfg(feature = "launcher")]
+mod game_crash;
 #[cfg(any(feature = "screenshot", feature = "perf"))]
 mod harness;
 mod i18n;

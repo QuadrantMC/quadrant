@@ -122,6 +122,11 @@ impl PackInstallView {
         self.transition.growing()
     }
 
+    /// See [`Transition::beneath`].
+    pub fn beneath(&mut self, cx: &App) -> f32 {
+        self.transition.beneath(cx)
+    }
+
     /// See [`ModInstallView::close`](super::ModInstallView::close).
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.transition.closing() {

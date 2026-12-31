@@ -174,6 +174,18 @@ async fn a_start_is_recorded_when_java_can() {
     games.demo().await.unwrap();
     games.end().await;
     assert_eq!(games.launcher.recordings("a").unwrap().len(), 1);
+
+    let settings = recorded[0].path.with_file_name("settings.jfc");
+    for other in [&settings, &java, &home.join("other.jfr")] {
+        let refused = games.launcher.delete_recording("a", other);
+        assert_eq!(code(refused), ErrorCode::InvalidRequest.to_string());
+        assert_eq!(other.exists(), !other.ends_with("other.jfr"));
+    }
+    for _ in 0..2 {
+        let deleted = games.launcher.delete_recording("a", &recorded[0].path);
+        deleted.unwrap();
+        assert!(games.launcher.recordings("a").unwrap().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

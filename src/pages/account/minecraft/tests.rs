@@ -195,7 +195,7 @@ impl App {
     #[track_caller]
     pub fn write(&mut self, field: &'static str, text: &str) {
         self.click(field);
-        self.cx.simulate_keystrokes("ctrl-a backspace");
+        self.cx.simulate_keystrokes("secondary-a backspace");
         self.cx.simulate_input(text);
         self.cx.run_until_parked();
     }

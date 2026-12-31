@@ -49,6 +49,14 @@
 
   <releases>
 
+    <release date="2026-12-31" version="27.1.1~preview.6" type="development">
+      <description>
+        <p>Quadrant can start Minecraft itself. This is turned on for a few Quadrant IDs at first, and for more over time. Until it is on for yours, everything looks and works as before</p>
+        <p>With it, the Apply page becomes Play: one list of your modpacks and of Minecraft without mods, each with one button that plays it, or applies it where you last did</p>
+        <p>You can connect your Minecraft accounts, change skins and capes, and copy your instances from Prism Launcher</p>
+      </description>
+    </release>
+
     <release date="2026-12-30" version="27.1.1~preview.5" type="development">
       <description>
         <p>A modpack that lists the same file from both CurseForge and Modrinth can be installed: the one from your preferred source stays, and the copy in Quadrant Sync is mended too</p>

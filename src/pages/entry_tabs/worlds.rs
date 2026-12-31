@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Window, div, list, px,
+    AnyElement, AnyView, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Window, div, list,
+    px,
 };
 use gpui_component::{h_flex, scroll::ScrollableElement as _};
 use quadrant_core::{
@@ -65,11 +66,13 @@ enum Row {
     Servers,
     NoServers,
     Server(usize),
+    /// What the page has to say of all of them.
+    Whose,
 }
 
 impl Row {
     fn is_first(self) -> bool {
-        matches!(self, Self::Worlds | Self::Servers)
+        matches!(self, Self::Worlds | Self::Servers | Self::Whose)
     }
 
     fn rows(game: &Loadable<Game>) -> Vec<Self> {
@@ -119,6 +122,7 @@ pub struct Worlds {
     rows: Vec<Row>,
     /// The data packs of one world, in place of the list.
     packs: Option<Entity<DataPacks>>,
+    whose: Option<AnyView>,
     coming: Coming<()>,
 }
 
@@ -155,10 +159,17 @@ impl Worlds {
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
             packs: None,
+            whose: None,
             coming: Coming::default(),
         };
         this.read(cx);
         this
+    }
+
+    /// Has the list end with `whose`, which says who else has these worlds.
+    pub fn above(mut self, whose: AnyView) -> Self {
+        self.whose = Some(whose);
+        self
     }
 
     fn heard(&mut self, event: &HostEvent, cx: &mut Context<Self>) {
@@ -253,9 +264,12 @@ impl Worlds {
             return div().into_any_element();
         };
         let last = self.rows.get(ix + 1).is_none_or(|next| next.is_first());
+        if let (Row::Whose, Some(whose)) = (row, &self.whose) {
+            return whose.clone().into_any_element();
+        }
         let content: Div = match (row, &self.game) {
             (Row::Worlds, _) => self.render_worlds_head(cx),
-            (Row::NoWorlds, _) => ui::nothing(t("noWorlds")),
+            (Row::NoWorlds, _) => ui::nothing(t("noWorlds")).debug_selector(|| "no-worlds".into()),
             (Row::World(index), Loadable::Ready(game)) => {
                 let world = game.worlds[index].clone();
                 self.render_world(world, cx)
@@ -276,7 +290,7 @@ impl Worlds {
                 self.render_server(index, count, server, cx)
             }
             (_, Loadable::Failed(error)) => {
-                let failed = div().px_4().child(widgets::failed_state(error));
+                let failed = div().pl_6().pr_8().child(widgets::failed_state(error));
                 return self.coming.place(failed, |_| true).into_any_element();
             }
             _ => {
@@ -295,13 +309,17 @@ impl Worlds {
 impl Render for Worlds {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.coming.frame(window, cx);
-        let view = div().size_full().relative();
+        let view = div()
+            .debug_selector(|| "worlds".into())
+            .size_full()
+            .relative();
         if let Some(packs) = &self.packs {
             return view.child(packs.clone());
         }
         self.pictures
             .update(cx, |pictures, cx| pictures.next_drawing(cx));
-        let rows = Row::rows(&self.game);
+        let mut rows = Row::rows(&self.game);
+        rows.extend(self.whose.as_ref().map(|_| Row::Whose));
         self.list.show(&mut self.rows, rows);
         view.child(
             list(

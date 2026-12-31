@@ -91,7 +91,10 @@ fn open_showing(
     let (tab, mut cx) = test_app::open_showing(features, dir, cx, |window, cx| {
         ModsTab::new(PACK.into(), window, cx)
     });
-    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| {
+        window.activate_window();
+        LocalPacks::changed(cx);
+    });
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
     wait_for(&mut cx, "the jars to be read", |cx| {
         tab.read_with(cx, |tab, _| tab.needs.is_some())

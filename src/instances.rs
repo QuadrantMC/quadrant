@@ -23,6 +23,7 @@ use quadrant_host::launcher::{InstanceInfo, InstanceInfos, InstanceState};
 
 use crate::{
     backend::Backend,
+    game_crash,
     i18n::t_with,
     launcher,
     loadable::{Loadable, Reload},
@@ -394,8 +395,7 @@ impl Instances {
         let name = name.unwrap_or_else(|| id.clone());
         match &event.change {
             InstanceChange::Ended(end) if end.is_crash() => {
-                let text = t_with("instanceCrashed", &[("name", &name)]);
-                snackbar::present(cx, snackbar::warning(text));
+                game_crash::tell(id.to_string(), name, cx);
             }
             InstanceChange::Started(RunningGame {
                 loader: Some(loader),

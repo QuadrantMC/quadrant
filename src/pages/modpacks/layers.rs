@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{ModpacksPage, View};
 use crate::{
-    motion::{FADE, GROW, PART},
+    motion::{self, FADE, GROW, PART},
     theme,
 };
 
@@ -75,6 +75,10 @@ impl ModpacksPage {
         let layer = || div().absolute().inset_0();
         // Hides what is under. Without a color that could, that fades instead.
         let cover = theme::page_cover();
+        let beneath = match self.flight {
+            Some(_) => motion::beneath(share),
+            None => 1. - share.min(1.),
+        };
         let covers = layer()
             .occlude()
             .when_some(cover, |this, cover| this.bg(cover));
@@ -93,7 +97,7 @@ impl ModpacksPage {
             .relative()
             .child(
                 layer()
-                    .when(cover.is_none(), |this| this.opacity(1. - share.min(1.)))
+                    .when(cover.is_none(), |this| this.opacity(beneath))
                     .child(under),
             )
             .child(FADE.at(share).reachable(!to_list).apply(covers))

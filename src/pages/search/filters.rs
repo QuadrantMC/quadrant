@@ -77,6 +77,9 @@ enum Wanted {
     Kind(ContentType),
     /// Mods that go into the modpack of this name.
     ModsFor(String),
+    /// See [`FiltersPanel::aim_at`].
+    #[cfg(feature = "launcher")]
+    AnyModFor(String),
 }
 
 impl EventEmitter<FiltersChanged> for FiltersPanel {}
@@ -201,8 +204,11 @@ impl FiltersPanel {
         self.sync_pickers(window, cx);
         self.load_categories(cx);
         cx.emit(FiltersChanged);
-        if let Some(Wanted::ModsFor(modpack)) = wanted {
-            self.pick_mods_for(modpack, window, cx);
+        match wanted {
+            Some(Wanted::ModsFor(modpack)) => self.pick_mods_for(modpack, window, cx),
+            #[cfg(feature = "launcher")]
+            Some(Wanted::AnyModFor(modpack)) => self.aim_at(modpack, window, cx),
+            Some(Wanted::Kind(_)) | None => {}
         }
     }
 
@@ -216,6 +222,18 @@ impl FiltersPanel {
             self.select_content(ContentType::Mods, window, cx);
         }
         self.pick_target(Some(modpack), window, cx);
+    }
+
+    /// [`Self::pick_mods_for`] without the other filters, which could hide the
+    /// one mod that is wanted.
+    #[cfg(feature = "launcher")]
+    pub fn aim_at(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.booted() {
+            self.wanted = Some(Wanted::AnyModFor(modpack));
+            return;
+        }
+        self.change(window, cx, Filters::clear_all);
+        self.pick_mods_for(modpack, window, cx);
     }
 
     /// Fills the target picker with the modpacks as they are now.

@@ -506,7 +506,7 @@ mod tests {
         let mut events = host.subscribe_events();
         sign_in(&host).await;
         assert_eq!(told(&mut events), [Shown]);
-        // Asking again for the scope that connecting Minecraft needs.
+        // The same account signs in once more.
         sign_in(&host).await;
         assert!(told(&mut events).is_empty());
         assert!(is_shown(&start(&fixture)));

@@ -55,14 +55,19 @@ pub fn is_running(id: &str, cx: &mut App) -> bool {
 /// bottom if it is the `first` or the `last` one.
 pub fn slice(first: bool, last: bool, content: impl IntoElement) -> Div {
     let card = div()
-        .mx_4()
+        .ml_2()
+        .mr_4()
         .px_4()
         .bg(theme::palette().surface)
         .when(first, |this| this.pt_4().rounded_t(theme::radius_card()))
         .when(last, |this| this.pb_4().rounded_b(theme::radius_card()))
         .child(content);
     // Flex items keep their margins inside the item.
-    v_flex().w_full().when(last, |this| this.pb_4()).child(card)
+    v_flex()
+        .w_full()
+        .px_4()
+        .when(last, |this| this.pb_4())
+        .child(card)
 }
 
 /// A part's heading, with what is done to all of it at the right.

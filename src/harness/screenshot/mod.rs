@@ -21,6 +21,8 @@ mod files;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod log_tab;
+#[cfg(feature = "launcher")]
 mod log_text;
 #[cfg(feature = "launcher")]
 mod minecraft;
@@ -99,6 +101,9 @@ enum Scene {
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
+    /// The Log tab, its dialogs, and a crash wherever it is told of.
+    #[cfg(feature = "launcher")]
+    LogTab,
     /// The worlds, servers and data packs of a game.
     #[cfg(feature = "launcher")]
     Worlds,
@@ -121,6 +126,8 @@ enum Scene {
     Pages,
     /// Frames of the mod cards, an install page and the filters, slowed down.
     Cards,
+    /// Frames of one install page over another in a see-through window.
+    Glass,
     /// The title bar's update button.
     #[cfg(feature = "updater")]
     Updater,
@@ -152,6 +159,8 @@ impl Scene {
         #[cfg(feature = "launcher")]
         Scene::Log,
         #[cfg(feature = "launcher")]
+        Scene::LogTab,
+        #[cfg(feature = "launcher")]
         Scene::Worlds,
         #[cfg(feature = "launcher")]
         Scene::Screenshots,
@@ -163,6 +172,7 @@ impl Scene {
         Scene::Panels,
         Scene::Pages,
         Scene::Cards,
+        Scene::Glass,
         #[cfg(feature = "updater")]
         Scene::Updater,
         Scene::Revalidate,
@@ -192,6 +202,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
             #[cfg(feature = "launcher")]
+            Scene::LogTab => "log-tab",
+            #[cfg(feature = "launcher")]
             Scene::Worlds => "worlds",
             #[cfg(feature = "launcher")]
             Scene::Screenshots => "screenshots",
@@ -203,6 +215,7 @@ impl Scene {
             Scene::Panels => "panels",
             Scene::Pages => "pages",
             Scene::Cards => "cards",
+            Scene::Glass => "glass",
             #[cfg(feature = "updater")]
             Scene::Updater => "updater",
             Scene::Revalidate => "revalidate",
@@ -213,7 +226,12 @@ impl Scene {
         #[cfg(feature = "launcher")]
         return matches!(
             self,
-            Scene::Play | Scene::Log | Scene::Worlds | Scene::Screenshots | Scene::SignIn
+            Scene::Play
+                | Scene::Log
+                | Scene::LogTab
+                | Scene::Worlds
+                | Scene::Screenshots
+                | Scene::SignIn
         );
         #[cfg(not(feature = "launcher"))]
         false
@@ -262,6 +280,8 @@ impl Scene {
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
             #[cfg(feature = "launcher")]
+            Scene::LogTab => log_tab::tab(stage, camera).await,
+            #[cfg(feature = "launcher")]
             Scene::Worlds => entry_tabs::worlds(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
@@ -273,6 +293,7 @@ impl Scene {
             Scene::Panels => motion::panels(stage, camera).await,
             Scene::Pages => motion::pages(stage, camera).await,
             Scene::Cards => motion::cards(stage, camera).await,
+            Scene::Glass => motion::see_through(stage, camera).await,
             #[cfg(feature = "updater")]
             Scene::Updater => title_bar::updater(stage, camera).await,
             Scene::Revalidate => modpacks::revalidate(stage, camera).await,
