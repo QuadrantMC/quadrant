@@ -99,22 +99,29 @@ fn the_keyboard_goes_through_the_pictures(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_deleted_picture_makes_way_for_the_next_and_comes_back(cx: &mut TestAppContext) {
+fn a_deleted_picture_comes_back_with_undo(cx: &mut TestAppContext) {
     let mut tab = open(cx, &[noon(0), noon(1)]);
     tab.open_picture(0);
     tab.click("delete-picture");
-    wait_for(&mut tab.cx, "it to be gone", |cx| {
-        tab.view.update(cx, |view, _| view.all().count() == 1)
-    });
-    assert!(tab.is_viewing(), "the next one is shown");
-    press_keys("delete", &mut tab.cx);
-    wait_for(&mut tab.cx, "the viewer to close", |cx| {
-        cx.update(|window, cx| !window.has_active_dialog(cx))
-    });
-    assert_eq!(tab.count(), 0);
+    assert!(!tab.is_viewing(), "Undo would be under it");
+    let count = |tab: &mut Tab, count| {
+        wait_for(&mut tab.cx, "the pictures", |cx| {
+            tab.view.update(cx, |view, _| view.all().count() == count)
+        });
+    };
+    count(&mut tab, 1);
     tab.click("snackbar-offer");
-    wait_for(&mut tab.cx, "the last one to be back", |cx| {
-        tab.view.update(cx, |view, _| view.all().count() == 1)
+    count(&mut tab, 2);
+}
+
+#[gpui::test]
+fn the_viewer_closes_when_its_picture_is_gone(cx: &mut TestAppContext) {
+    let mut tab = open(cx, &[noon(0)]);
+    tab.open_picture(0);
+    std::fs::remove_dir_all(tab.game.join("screenshots")).unwrap();
+    tab.view.update(&mut tab.cx, |view, cx| view.revalidate(cx));
+    wait_for(&mut tab.cx, "it to close", |cx| {
+        cx.update(|window, cx| !window.has_active_dialog(cx))
     });
 }
 

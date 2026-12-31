@@ -2,7 +2,7 @@
 //! away.
 
 use gpui::{
-    AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ObjectFit, ParentElement as _, Render, SharedString, Styled as _, Subscription,
     Window, div, prelude::FluentBuilder as _, px, rems,
 };
@@ -15,13 +15,12 @@ use crate::{
     i18n::t,
     instances,
     local_images::{Filling, LocalImages, Source},
-    ops::{Ended, InFlight},
+    ops::InFlight,
     pages::{
         entry_tabs::{dates, ui},
         pack_ui::muted,
     },
     platform::clipboard,
-    snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Button, Round},
 };
@@ -32,26 +31,27 @@ const LARGE: u32 = 2560;
 /// The width of the dialog at most, in rems.
 const WIDTH: f32 = 72.;
 
+/// How far the copy of this picture is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copy {
+    None,
+    Running,
+    Done,
+}
+
 pub struct Viewer {
     page: Entity<Screenshots>,
     /// The picture that is shown.
     file_name: String,
-    /// Where it is among all of them, for when it is gone.
-    at: usize,
     pictures: Entity<LocalImages>,
     focus: FocusHandle,
     dialog: Option<DialogId>,
-    copies: bool,
-    _subscriptions: [Subscription; 3],
+    copy: Copy,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Viewer {
-    pub fn open(
-        page: &Entity<Screenshots>,
-        file_name: String,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
+    pub fn open(page: &Entity<Screenshots>, file_name: String, window: &mut Window, cx: &mut App) {
         let viewer = cx.new(|cx| Self::new(page.clone(), file_name, window, cx));
         let shown = viewer.clone();
         let dialog = ui::show_dialog(None, rems(WIDTH), move |_, _| shown.clone(), window, cx);
@@ -65,45 +65,30 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> Self {
         let pictures = cx.new(|cx| LocalImages::new(LARGE, 1, cx));
-        let ops = InFlight::<Op>::global(cx);
         let subscriptions = [
             cx.observe(&pictures, |_, _, cx| cx.notify()),
-            cx.observe_in(&page, window, Self::page_changed),
-            cx.subscribe(&ops, |_, _, _: &Ended<Op>, cx| cx.notify()),
+            // Something else can delete it.
+            cx.observe_in(&page, window, |this, _, window, cx| {
+                if this.at(cx).is_none() {
+                    this.close(window, cx);
+                }
+            }),
         ];
-        let at = page.read(cx).all();
-        let at = at.take_while(|picture| picture.file_name != file_name);
         Self {
-            at: at.count(),
             page,
             file_name,
             pictures,
             focus: cx.focus_handle().tab_stop(true),
             dialog: None,
-            copies: false,
+            copy: Copy::None,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Goes to the next picture where this one was deleted, or closes after the
-    /// last one.
-    fn page_changed(
-        &mut self,
-        page: Entity<Screenshots>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let page = page.read(cx);
-        let all: Vec<_> = page.all().map(|picture| &picture.file_name).collect();
-        if let Some(at) = all.iter().position(|name| **name == self.file_name) {
-            self.at = at;
-        } else if let Some(name) = all.get(self.at.min(all.len().saturating_sub(1))) {
-            self.file_name = (*name).clone();
-            self.at = self.at.min(all.len() - 1);
-        } else {
-            self.close(window, cx);
-        }
-        cx.notify();
+    /// Where the picture is among all of them.
+    fn at(&self, cx: &App) -> Option<usize> {
+        let mut all = self.page.read(cx).all();
+        all.position(|picture| picture.file_name == self.file_name)
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -115,16 +100,14 @@ impl Viewer {
 
     /// Shows the picture `by` places further, if there is one.
     fn go(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.at(cx).and_then(|at| at.checked_add_signed(by));
         let page = self.page.read(cx);
-        let Some(to) = self.at.checked_add_signed(by) else {
+        let Some((to, picture)) = to.and_then(|to| Some((to, page.all().nth(to)?))) else {
             return;
         };
-        let Some(name) = page.all().nth(to).map(|picture| picture.file_name.clone()) else {
-            return;
-        };
-        let is_end = to == 0 || to + 1 == page.all().count();
-        (self.at, self.file_name) = (to, name);
-        if is_end {
+        self.file_name = picture.file_name.clone();
+        self.copy = Copy::None;
+        if to == 0 || to + 1 == page.all().count() {
             // The button that brought here may be gone.
             self.focus.focus(window, cx);
         }
@@ -138,37 +121,38 @@ impl Viewer {
         match event.keystroke.key.as_str() {
             "left" => self.go(-1, window, cx),
             "right" => self.go(1, window, cx),
-            "delete" => self.delete(cx),
+            "delete" => self.delete(window, cx),
             _ => return,
         }
         cx.stop_propagation();
     }
 
-    fn op(&self, cx: &gpui::App) -> Op {
-        Op {
-            of: self.page.read(cx).id.clone(),
-            file_name: self.file_name.clone(),
-        }
-    }
-
-    fn delete(&mut self, cx: &mut Context<Self>) {
-        InFlight::start(self.op(cx), cx);
-        cx.notify();
+    /// Undo is offered under the dialog, so that makes way.
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let of = self.page.read(cx).id.clone();
+        let file_name = self.file_name.clone();
+        InFlight::start(Op { of, file_name }, cx);
+        self.close(window, cx);
     }
 
     fn copy(&mut self, picture: &Screenshot, cx: &mut Context<Self>) {
-        self.copies = true;
+        self.copy = Copy::Running;
         let copied = clipboard::copy_picture(picture.path.clone(), cx);
+        let file_name = picture.file_name.clone();
         cx.spawn(async move |this, cx| {
             let copied = copied.await;
             let _ = this.update(cx, |this, cx| {
-                this.copies = false;
-                cx.notify();
+                if this.file_name == file_name {
+                    this.copy = match copied {
+                        Ok(()) => Copy::Done,
+                        Err(_) => Copy::None,
+                    };
+                    cx.notify();
+                }
             });
-            cx.update(|cx| match copied {
-                Ok(()) => snackbar::show(cx, SnackbarKind::Success, t("copied")),
-                Err(error) => instances::fail(error, cx),
-            });
+            if let Err(error) = copied {
+                cx.update(|cx| instances::fail(error, cx));
+            }
         })
         .detach();
         cx.notify();
@@ -189,6 +173,7 @@ impl Viewer {
     fn render_picture(
         &self,
         picture: &Screenshot,
+        at: usize,
         count: usize,
         window: &Window,
         cx: &mut Context<Self>,
@@ -219,10 +204,10 @@ impl Viewer {
             .h(height.max(px(80.)))
             .child(filling("small", small))
             .child(filling("large", large))
-            .when(self.at > 0, |this| {
+            .when(at > 0, |this| {
                 this.child(side(self.beside(-1, cx)).left_2())
             })
-            .when(self.at + 1 < count, |this| {
+            .when(at + 1 < count, |this| {
                 this.child(side(self.beside(1, cx)).right_2())
             })
     }
@@ -233,24 +218,18 @@ impl Viewer {
         if let Some((width, height)) = picture.dimensions {
             facts.push_str(&format!(" · {width} × {height}"));
         }
-        let deletes = {
-            let op = self.op(cx);
-            InFlight::<Op>::is_any(cx, |running| *running == op)
-        };
         let copy = {
             let picture = picture.clone();
-            widgets::wide_button(
-                "copy-picture",
-                Tone::Control,
-                t("copyPicture"),
-                MdIcon::ContentCopy,
-                cx,
-            )
-            .debug_selector(|| "copy-picture".into())
-            .loading(self.copies)
-            .on_click(cx.listener(move |this, _, _, cx| this.copy(&picture, cx)))
+            let (icon, label) = match self.copy {
+                Copy::Done => (MdIcon::Check, t("copied")),
+                _ => (MdIcon::ContentCopy, t("copyPicture")),
+            };
+            widgets::wide_button("copy-picture", Tone::Control, label, icon, cx)
+                .debug_selector(|| "copy-picture".into())
+                .loading(self.copy == Copy::Running)
+                .on_click(cx.listener(move |this, _, _, cx| this.copy(&picture, cx)))
         };
-        let round = |name: &'static str, icon: MdIcon, label: SharedString, cx: &gpui::App| {
+        let round = |name: &'static str, icon: MdIcon, label: SharedString, cx: &App| {
             widgets::round_button(name, Tone::Control, icon, Round::Toolbar, cx)
                 .debug_selector(move || name.into())
                 .accessibility_label(label.clone())
@@ -260,8 +239,7 @@ impl Viewer {
         let show = round("show-picture", MdIcon::Folder, t("showInFolder"), cx)
             .on_click(move |_, _, cx| cx.reveal_path(&path));
         let delete = round("delete-picture", MdIcon::Delete, t("delete"), cx)
-            .loading(deletes)
-            .on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
         let close = round("close-picture", MdIcon::Close, t("close"), cx)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         h_flex()
@@ -290,15 +268,16 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pictures
             .update(cx, |pictures, cx| pictures.next_drawing(cx));
+        let at = self.at(cx);
         let page = self.page.read(cx);
-        let picture = page.all().nth(self.at).cloned();
         let count = page.all().count();
+        let picture = at.and_then(|at| Some((at, page.all().nth(at)?.clone())));
         v_flex()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::pressed))
             .gap_4()
-            .when_some(picture, |this, picture| {
-                this.child(self.render_picture(&picture, count, window, cx))
+            .when_some(picture, |this, (at, picture)| {
+                this.child(self.render_picture(&picture, at, count, window, cx))
                     .child(self.render_bar(&picture, cx))
             })
     }

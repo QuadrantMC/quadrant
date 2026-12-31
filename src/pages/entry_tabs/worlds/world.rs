@@ -58,10 +58,11 @@ fn difficulty_key(difficulty: Difficulty) -> &'static str {
 /// "Survival · Hard · Played today · 412MB", with the Minecraft version it was
 /// saved with where that isn't the game's, `version`.
 pub fn facts(world: &World, version: &str) -> String {
-    let mut facts = Vec::new();
     if !world.is_readable {
-        facts.push(t("errorWorldUnreadable"));
-    } else if world.hardcore {
+        return t("errorWorldUnreadable").to_string();
+    }
+    let mut facts = Vec::new();
+    if world.hardcore {
         facts.push(t("modeHardcore"));
     } else {
         facts.extend(world.mode.map(|mode| t(mode_key(mode))));
@@ -71,9 +72,9 @@ pub fn facts(world: &World, version: &str) -> String {
             .filter(|_| world.mode != Some(GameMode::Creative));
         facts.extend(hard.map(|difficulty| t(difficulty_key(difficulty))));
     }
-    facts.extend(world.last_played.map(dates::played));
     let other = world.version.as_deref().filter(|other| *other != version);
     facts.extend(other.map(|other| format!("Minecraft {other}").into()));
+    facts.extend(world.last_played.map(dates::played));
     facts.push(format_size(world.size).into());
     facts.join(" · ")
 }

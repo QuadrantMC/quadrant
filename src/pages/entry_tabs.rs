@@ -11,5 +11,5 @@ mod tests;
 mod ui;
 mod worlds;
 
-pub use screenshots::Screenshots;
-pub use worlds::Worlds;
+#[cfg_attr(not(feature = "screenshot"), expect(unused_imports))]
+pub use {screenshots::Screenshots, worlds::Worlds};

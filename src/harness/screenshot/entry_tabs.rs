@@ -137,6 +137,8 @@ struct Made {
 /// Two games: one that has everything and one with nothing in it.
 async fn make(stage: &Stage) -> Result<Made> {
     on_host(stage, |host| async move {
+        // It wants a key, which a picture shouldn't.
+        host.set_config_value("curseforge", false.into())?;
         let launcher = host.launcher();
         let make = |name: &str, version: &str| {
             let made = launcher.create(NewInstance {
@@ -230,7 +232,7 @@ async fn clear(stage: &Stage, made: Made) -> Result<()> {
         for id in [made.id, made.other] {
             host.launcher().delete(&id).await?;
         }
-        Ok(())
+        host.set_config_value("curseforge", true.into())
     })
     .await?;
     stage.update(|_, cx| Instances::changed(cx))
@@ -278,7 +280,7 @@ fn first_menu(window: &mut Window, _: &mut App) -> Point<Pixels> {
     let rem = window.rem_size();
     point(
         window.viewport_size().width - rems(4.) * rem,
-        rems(18.25) * rem,
+        rems(19.8) * rem,
     )
 }
 
@@ -332,6 +334,10 @@ async fn worlds_in(
 ) -> Result<()> {
     let picture = |part: &str| format!("worlds{part}{suffix}.png");
     camera.take(stage, &picture("")).await?;
+    stage.wheel(-2000.)?;
+    camera.take(stage, &picture("-servers")).await?;
+    stage.wheel(2000.)?;
+    stage.draw()?;
     let menu = stage.update(first_menu)?;
     stage.press(menu, 1)?;
     camera.take(stage, &picture("-menu")).await?;

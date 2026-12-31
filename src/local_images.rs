@@ -253,10 +253,15 @@ impl RenderOnce for Filling {
         let share = motion::arrived(id, self.image.is_some(), motion::FADE, window, cx);
         div()
             .absolute()
-            .inset_0()
+            .top_0()
+            .left_0()
+            .size_full()
             .when_some(self.image, |this, image| {
                 this.child(
+                    // Without a place of its own it would be as high as its width
+                    // makes it.
                     img(image)
+                        .absolute()
                         .size_full()
                         .rounded(self.corners)
                         .object_fit(self.fit)

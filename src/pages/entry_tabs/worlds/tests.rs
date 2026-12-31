@@ -123,7 +123,7 @@ fn a_world_is_described_in_a_line() {
         };
         let line = facts(&hardcore);
         assert!(
-            line.starts_with("Hardcore · Played today · Minecraft 1.20.1 · "),
+            line.starts_with("Hardcore · Minecraft 1.20.1 · Played today · "),
             "{line}"
         );
         let creative = World {

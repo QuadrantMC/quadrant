@@ -248,7 +248,12 @@ impl DataPacks {
                 self.render_pack(pack, cx)
             }
             (Row::Note, _) => {
-                let mut note = t("dataPacksWhen").to_string();
+                let runs = ui::is_running(&self.of, cx);
+                let note = match runs {
+                    true => "worldsWhileRunning",
+                    false => "dataPacksWhen",
+                };
+                let mut note = t(note).to_string();
                 if self.is_unsure {
                     note = format!("{} {note}", t("dataPacksUnsure"));
                 }

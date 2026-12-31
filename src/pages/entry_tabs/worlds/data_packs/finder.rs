@@ -66,6 +66,8 @@ pub struct Finder {
     added: HashSet<String>,
     list: HintedList,
     rows: Vec<Row>,
+    /// What was found is another search's, so it starts at its top.
+    is_new: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -109,6 +111,7 @@ impl Finder {
             added: HashSet::new(),
             list: HintedList::new(ROW_HINT),
             rows: Vec::new(),
+            is_new: false,
             _subscriptions: subscriptions,
         };
         this.search(Duration::ZERO, cx);
@@ -178,9 +181,9 @@ impl Finder {
         cx.notify();
     }
 
-    pub(super) fn show(&mut self, found: anyhow::Result<Found>) {
+    fn show(&mut self, found: anyhow::Result<Found>) {
         self.found = Loadable::from_result(found);
-        self.list.state.scroll_to(Default::default());
+        self.is_new = true;
     }
 
     fn search_further(&mut self, cx: &mut Context<Self>) {
@@ -316,6 +319,9 @@ impl Render for Finder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows();
         self.list.show(&mut self.rows, rows);
+        if std::mem::take(&mut self.is_new) {
+            self.list.state.scroll_to(Default::default());
+        }
         let content = match &self.found {
             Loadable::Ready(found) if found.shown.is_empty() => ui::nothing(t("noDataPacksFound"))
                 .text_center()

@@ -331,7 +331,10 @@ impl Render for CopyForm {
         };
         v_flex()
             .gap_4()
-            .child(ui::labelled(t("copyWorldTo"), self.target.field()))
+            .child(ui::labelled(
+                t("copyWorldTo"),
+                self.target.field().max_w_full(),
+            ))
             .child(ui::text_field("copy-name", t("name"), &self.name))
             // The dialog doesn't move under the pointer when this is there.
             .child(
