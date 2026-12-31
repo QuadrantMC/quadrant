@@ -23,6 +23,7 @@ pub mod loaders;
 pub mod log_config;
 pub mod manifest;
 pub mod natives;
+pub(crate) mod nbt;
 pub mod options;
 mod paths;
 pub mod platform;

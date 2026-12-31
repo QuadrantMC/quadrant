@@ -15,6 +15,7 @@
 //! What the user typed for an instance, commands included, runs as it is. So
 //! nothing imported, shared or synced may ever get into one.
 
+mod data_packs;
 mod gate;
 mod hooks;
 mod others;
@@ -26,6 +27,7 @@ mod run;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;
+mod worlds;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -45,7 +47,6 @@ use quadrant_core::{
         loaders,
         options::InstanceOptions,
         shared::Shared,
-        worlds,
     },
     models::{InstallProgress, LogLine, ModLoader, stated_version},
     pack_dir::PackDir,
@@ -405,11 +406,6 @@ impl Launcher {
         if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
             log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
         }
-    }
-
-    /// The folders of the instance's worlds.
-    pub fn worlds(&self, id: &str) -> Result<Vec<String>> {
-        Ok(worlds::worlds(&self.game_folder(id)?))
     }
 
     /// The newest report of a crash there is, however old.

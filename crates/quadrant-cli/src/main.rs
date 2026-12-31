@@ -2,6 +2,8 @@ mod account;
 mod args;
 mod config;
 mod content;
+#[cfg(feature = "launcher")]
+mod datapack;
 mod deeplink;
 mod deleted;
 mod i18n;
@@ -23,6 +25,8 @@ mod prism;
 mod settings;
 mod sync;
 mod uploads;
+#[cfg(feature = "launcher")]
+mod world;
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -108,6 +112,14 @@ enum Command {
     #[cfg(feature = "launcher")]
     #[command(subcommand, hide = true)]
     Instance(instance::InstanceCommand),
+    /// List, copy, back up and import the worlds of an instance.
+    #[cfg(feature = "launcher")]
+    #[command(subcommand, hide = true)]
+    World(world::WorldCommand),
+    /// Manage the data packs of a world.
+    #[cfg(feature = "launcher")]
+    #[command(name = "datapack", subcommand, hide = true)]
+    DataPack(datapack::DataPackCommand),
     /// Read and answer Quadrant ID notifications.
     #[command(subcommand)]
     Notifications(notifications::NotificationsCommand),
@@ -281,6 +293,16 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
             launcher::require(&ctx.host).await?;
             instance::run(command, ctx).await
         }
+        #[cfg(feature = "launcher")]
+        Command::World(command) => {
+            launcher::require(&ctx.host).await?;
+            world::run(command, ctx).await
+        }
+        #[cfg(feature = "launcher")]
+        Command::DataPack(command) => {
+            launcher::require(&ctx.host).await?;
+            datapack::run(command, ctx).await
+        }
         Command::Notifications(command) => notifications::run(command, ctx).await,
         Command::Sync(command) => sync::run(command, ctx).await,
         Command::Uploads(command) => uploads::run(command, ctx).await,
@@ -333,6 +355,8 @@ mod tests {
         for name in [
             "minecraft",
             "instance",
+            "world",
+            "datapack",
         ] {
             let is_there = command.find_subcommand(name).is_some();
             assert_eq!(is_there, cfg!(feature = "launcher"), "{name}");
