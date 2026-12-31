@@ -16,7 +16,10 @@ use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
 use quadrant_host::{QuadrantHost, QuadrantHostOptions, test_support};
 
-use crate::startup::{Services, host_options};
+use crate::{
+    local_packs::LocalPacks,
+    startup::{Services, host_options},
+};
 
 /// What every test asks in place of the mod providers, Prism's metadata, the
 /// Quadrant API, Xbox Live and Minecraft's services. It lists two Minecraft
@@ -196,7 +199,10 @@ fn open_with<V: Render>(
         host.set_config_value("colorTheme", theme.into()).unwrap();
     }
     let services = Services::new(host).unwrap();
-    cx.update(|cx| services.install(cx));
+    cx.update(|cx| {
+        services.install(cx);
+        LocalPacks::host_changed(cx);
+    });
     let mut view = None;
     let window = cx.add_window(|window, cx| {
         let built = cx.new(|cx| build(window, cx));

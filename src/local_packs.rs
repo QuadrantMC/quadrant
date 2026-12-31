@@ -70,6 +70,15 @@ impl LocalPacks {
         Self::global(cx).update(cx, |packs, cx| packs.refresh(cx));
     }
 
+    /// Reads the folder of the host that a test has put in place of its last one.
+    /// What was still being read of that one would stay otherwise.
+    #[cfg(test)]
+    pub fn host_changed(cx: &mut App) {
+        if cx.has_global::<GlobalPacks>() {
+            Self::changed(cx);
+        }
+    }
+
     /// Watches the folders until the last page drops what this returns. The
     /// first one also has them read again, as nobody watched until now.
     pub fn watch(cx: &mut App) -> Watch {
