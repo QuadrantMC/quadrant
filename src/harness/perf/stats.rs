@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 /// One frame request the platform delivered to the window: on Windows, one
-/// `WM_PAINT`, which gpui's vsync thread sends every refresh.
+/// `WM_PAINT`, which gpui's vsync thread sends every refresh. On Linux one that
+/// drew nothing ends as it starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tick {
     pub start: Instant,
