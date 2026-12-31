@@ -14,6 +14,7 @@ use quadrant_host::QuadrantHost;
 
 use crate::{
     backend::Backend,
+    events::HostEvents,
     i18n::describe,
     snackbar::{self, SnackbarKind},
     widgets::Button,
@@ -141,6 +142,7 @@ impl<O: Op> InFlight<O> {
         });
         cx.spawn(async move |cx| {
             let result = task.await.map_err(describe);
+            cx.update(|cx| HostEvents::received(cx)).await;
             cx.update(|cx| {
                 ops.update(cx, |ops, cx| {
                     ops.running.retain(|(running, _)| *running != id);
