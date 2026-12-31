@@ -329,14 +329,14 @@ pub fn room(window: &Window) -> Pixels {
     room.max(rems(6.).to_pixels(rem))
 }
 
-/// `body` in `room`, with a scrollbar beside it that stays when that is too
+/// `parts` in `room`, with a scrollbar beside them that stays when that is too
 /// little: the dialog's own shows only while it scrolls, and a body that is cut
 /// off between two parts looks like all of it.
-pub fn scrolling(
+pub fn scrolling<E: IntoElement>(
     id: &'static str,
     scroll: &ScrollHandle,
     room: Pixels,
-    body: impl IntoElement,
+    parts: impl IntoIterator<Item = E>,
 ) -> Div {
     let gutter = rems(0.75);
     let bar = Scrollbar::vertical(scroll)
@@ -352,7 +352,7 @@ pub fn scrolling(
                 .px(gutter)
                 .track_scroll(scroll)
                 .overflow_y_scroll()
-                .child(body),
+                .children(parts),
         )
         .child(div().absolute().inset_0().child(bar))
 }

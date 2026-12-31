@@ -19,12 +19,9 @@ use crate::{
     snackbar::{self, SnackbarKind},
 };
 
-// The Play list shows them once it is there.
 #[cfg(feature = "launcher")]
-#[cfg_attr(not(test), expect(dead_code))]
 mod card;
 #[cfg(feature = "launcher")]
-#[expect(unused_imports)]
 pub use card::{SignInCard, asks_first, to_play};
 
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";

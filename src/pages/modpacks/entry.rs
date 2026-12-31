@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Rems, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    Styled as _, Window, accesskit::Role, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{h_flex, v_flex};
 use quadrant_core::models::LocalModpack;
@@ -33,7 +33,7 @@ use crate::{
         instances::{GamePage, Whose},
         modpack_view::ModpackView,
         pack_ui::{Back, back_button, header_bar, header_notes, unreadable_notice},
-        search::controls::option_chip,
+        search::controls::option_tab,
     },
     theme::Tone,
     widgets,
@@ -226,7 +226,7 @@ impl EntryPage {
             }
             Tab::GameSettings => {
                 if let Some(settings) = &self.settings {
-                    settings.update(cx, |settings, cx| settings.read_worlds(cx));
+                    settings.update(cx, |settings, cx| settings.revalidate(cx));
                 }
             }
             Tab::Mods | Tab::Log => {}
@@ -280,7 +280,8 @@ impl EntryPage {
                 self.screenshots = Some(cx.new(|cx| Screenshots::new(id, window, cx)));
             }
             (Tab::GameSettings, Some(id)) if self.settings.is_none() => {
-                self.settings = Some(cx.new(|cx| GamePage::new(id, window, cx)));
+                let pack = self.modpack().map(|modpack| modpack.name.clone());
+                self.settings = Some(cx.new(|cx| GamePage::new(id, pack, window, cx)));
             }
             (Tab::Log, Some(id)) if self.log.is_none() => {
                 self.log = Some(cx.new(|cx| LogTab::new(id, window, cx)));
@@ -317,6 +318,7 @@ impl EntryPage {
             if self.renamed.take().is_some() {
                 self.of = with_mods(modpack, &self.list, window, cx);
                 self.whose = None;
+                self.settings = None;
             } else {
                 *known = modpack;
             }
@@ -358,6 +360,7 @@ impl EntryPage {
         if let Some(modpack) = packs.read(cx).named(&pack).cloned() {
             self.of = with_mods(modpack, &self.list, window, cx);
             self.whose = None;
+            self.settings = None;
         }
         true
     }
@@ -454,17 +457,24 @@ impl EntryPage {
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = self.tabs().iter().map(|&tab| {
             let (name, label) = tab.names();
-            option_chip(name, t(label), None, tab == self.tab, false)
+            option_tab(name, t(label), tab == self.tab, cx)
                 .debug_selector(move || name.into())
                 .on_click(cx.listener(move |this, _, window, cx| this.show_tab(tab, window, cx)))
         });
-        h_flex().ml_2().mr_4().flex_wrap().gap_2().children(tabs)
+        h_flex()
+            .id("tabs")
+            .role(Role::TabList)
+            .ml_2()
+            .mr_4()
+            .flex_wrap()
+            .gap_2()
+            .children(tabs)
     }
 
     /// What is on `tab`.
     fn body(&self, tab: Tab) -> Option<AnyElement> {
         Some(match tab {
-            Tab::Mods => self.mods()?.clone().into_any_element(),
+            Tab::Mods => below_tabs().child(self.mods()?.clone()).into_any_element(),
             Tab::Worlds => match (&self.worlds, &self.whose) {
                 (Some(worlds), _) => below_tabs().child(worlds.clone()).into_any_element(),
                 (None, whose) => whose.clone()?.into_any_element(),
@@ -549,10 +559,14 @@ fn render_mods_note(info: &InstanceInfo, cx: &mut Context<EntryPage>) -> Option<
                 InFlight::start(op.clone(), cx);
                 return;
             }
-            let op = op.clone();
+            let (op, id) = (op.clone(), info.instance.id().to_string());
             let then = move |take, _: &mut Window, cx: &mut App| {
                 if take {
-                    InFlight::start(op.clone(), cx);
+                    let op = op.clone();
+                    let start = |cx: &mut App| {
+                        InFlight::start(op, cx);
+                    };
+                    Instances::settle(&id, start, cx);
                 }
             };
             mismatch::ask_about(&info, then, window, cx);
@@ -587,13 +601,18 @@ impl ModpacksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_shown = launcher::is_shown(cx);
         match shown {
             Shown::Local(name) => {
                 let packs = LocalPacks::global(cx);
-                if let Some(modpack) = packs.read(cx).named(&name).cloned() {
-                    self.open_pack(modpack, tab, window, cx);
+                match packs.read(cx).named(&name).cloned() {
+                    Some(modpack) if is_shown => self.open_pack(modpack, tab, window, cx),
+                    Some(modpack) => self.open_details(modpack, window, cx),
+                    None => {}
                 }
             }
+            // It was asked for just before the launcher was hidden.
+            Shown::Own(_) if !is_shown => {}
             Shown::Own(id) => {
                 if !self.turn_to(&Shown::Own(id.clone()), tab, window, cx) {
                     let view = self.entry_view(Of::Own(id, None), tab, window, cx);

@@ -144,6 +144,7 @@ impl Add {
             pack: new.pack,
             name,
             turn_on_optional: new.turn_on_optional,
+            icon: None,
         };
         self.give_up.or(host.import_modpack(import, memory)).await
     }

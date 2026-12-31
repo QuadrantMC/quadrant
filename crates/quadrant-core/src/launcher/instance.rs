@@ -299,10 +299,10 @@ impl Instances {
         Ok(instance)
     }
 
-    /// A copy called `name` with the same worlds, mods and options. A modpack
-    /// that is applied is applied to the copy too, but those bound to it stay
-    /// with the original. This can take a while.
-    pub fn duplicate(&self, id: &str, name: &str) -> Result<Instance> {
+    /// A copy called `name` with the same mods and options, and `with_worlds`
+    /// the same worlds. A modpack that is applied is applied to the copy too,
+    /// but those bound to it stay with the original. This can take a while.
+    pub fn duplicate(&self, id: &str, name: &str, with_worlds: bool) -> Result<Instance> {
         let from = self.folder(id)?;
         let mut copy = self.get(id)?;
         copy.name = name.trim().to_string();
@@ -321,7 +321,10 @@ impl Instances {
             skip: &|path| {
                 path == Path::new(FILE)
                     || path == Path::new(RUN)
-                    || path.strip_prefix("minecraft").is_ok_and(is_about_the_past)
+                    || path.strip_prefix("minecraft").is_ok_and(|path| {
+                        let is_worlds = ["saves", "backups"].map(Path::new).contains(&path);
+                        is_about_the_past(path) || is_worlds && !with_worlds
+                    })
             },
             links: Links::Same,
             is_lenient: false,
@@ -495,7 +498,7 @@ mod tests {
             .edit(&id, |instance| instance.account = Some(notch))
             .unwrap();
         assert_eq!(read()["account"], notch.to_string());
-        let copy = instances.duplicate(&id, "b").unwrap();
+        let copy = instances.duplicate(&id, "b", true).unwrap();
         assert_eq!(instances.get(copy.id()).unwrap().account, Some(notch));
     }
 
@@ -558,7 +561,7 @@ mod tests {
             "errorModpackMissing"
         );
 
-        let copy = instances.duplicate(&id, "Copy").unwrap();
+        let copy = instances.duplicate(&id, "Copy", true).unwrap();
         assert_eq!(applied(copy.id()).as_deref(), Some("alpha"));
         let copied = instances.game_dir(copy.id()).unwrap().root().to_path_buf();
         assert_eq!(

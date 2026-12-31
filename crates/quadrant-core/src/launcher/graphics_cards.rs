@@ -10,7 +10,7 @@
 
 use crate::models::{EnvVar, GraphicsCard};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     /// Whether programs get it that don't ask for another.

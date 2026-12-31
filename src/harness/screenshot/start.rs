@@ -4,6 +4,7 @@ use anyhow::Result;
 use gpui::{px, size};
 use quadrant_core::{launcher::destinations::Destination, models::QuickPlay};
 use quadrant_host::launcher::{InstanceInfos, Profiler};
+use uuid::Uuid;
 
 use super::{
     Camera, Stage, WINDOW,
@@ -34,7 +35,7 @@ pub async fn menus(stage: &Stage, camera: &Camera) -> Result<()> {
     let ids: Vec<_> = ids.map(str::to_string).collect();
     on_host(stage, |host| async move {
         for id in ids {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         Ok(())
     })
@@ -64,22 +65,24 @@ async fn shots(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
     open(stage, None, running, Vec::new())?;
     camera.take(stage, "start-running.png").await?;
     close(stage)?;
+    play_as(stage, &[("Alex", true)])?;
+    open(stage, Some(ALPHA_PACK), "", Vec::new())?;
+    camera.take(stage, "start-places.png").await?;
+    close(stage)?;
     play_as(stage, &[("Alex", false)])?;
     let own = made.instances[3].instance.id();
     open(stage, None, own, places())?;
     camera.take(stage, "start-one-account.png").await?;
     close(stage)?;
-    stage.update(|_, cx| {
-        let actions = vec![
-            Action::new("seeMods", |_, _| {}),
-            Action::new("undo", |_, _| {}),
-        ];
-        let text = t("downloadSuccess");
-        snackbar::offer(cx, SnackbarKind::Success, text, actions);
-    })?;
-    camera.take(stage, "start-quick-install.png").await?;
 
     play_as(stage, &ACCOUNTS)?;
+    let mut always = made.clone();
+    always.instances[3].instance.account = Some(Uuid::from_u128(1));
+    show_states(stage, &always)?;
+    open(stage, None, own, places())?;
+    camera.take(stage, "start-always.png").await?;
+    close(stage)?;
+    show_states(stage, made)?;
     stage.resize(SMALLEST)?;
     of_pack("-small").await?;
     stage.resize(size(px(800.), px(600.)))?;
@@ -118,7 +121,16 @@ async fn shots(stage: &Stage, camera: &Camera, made: &InstanceInfos) -> Result<(
         of_pack(name).await?;
     }
     stage.resize(WINDOW)?;
-    apply(stage, base)
+    apply(stage, base)?;
+    stage.update(|_, cx| {
+        let actions = vec![
+            Action::new("seeMods", |_, _| {}),
+            Action::new("undo", |_, _| {}),
+        ];
+        let text = t("downloadSuccess");
+        snackbar::offer(cx, SnackbarKind::Success, text, actions);
+    })?;
+    camera.take(stage, "start-quick-install.png").await
 }
 
 fn places() -> Vec<Destination> {

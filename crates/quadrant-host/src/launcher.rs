@@ -18,6 +18,7 @@
 
 mod copying;
 mod data_packs;
+mod duplicate;
 mod follow;
 mod from_prism;
 pub(crate) mod gate;
@@ -266,7 +267,7 @@ impl Launcher {
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
         self.require_quadrant_id()?;
-        self.inner.instances.create(new)
+        self.inner.instances.create(new).map(|new| self.as_new(new))
     }
 
     /// Changes what the instance is and how it starts. A game that runs keeps
@@ -275,22 +276,18 @@ impl Launcher {
         self.inner.instances.edit(id, change)
     }
 
-    /// See [`Instances::duplicate`].
-    pub async fn duplicate(&self, id: &str, name: String) -> Result<Instance> {
-        self.require_quadrant_id()?;
-        let slot = self.claim(id).await?;
+    /// Deletes an instance for good, which is for one that nobody has used yet.
+    pub async fn erase(&self, id: &str) -> Result<()> {
+        let mut slot = self.claim(id).await?;
+        slot.unlock_file();
+        lock(&self.inner.outputs).remove(id);
         let instances = self.inner.instances.clone();
-        let from = id.to_string();
-        let copy = tokio::task::spawn_blocking(move || {
+        let id = id.to_string();
+        let erased = tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            instances.duplicate(&from, &name)
+            instances.erase(&id)
         });
-        copy.await?
-    }
-
-    /// [`Self::move_to_deleted`] for whoever offers no way back.
-    pub async fn delete(&self, id: &str) -> Result<()> {
-        self.move_to_deleted(id).await.map(drop)
+        erased.await?
     }
 
     /// Moves the instance with its worlds to what was recently deleted, and
@@ -349,6 +346,7 @@ impl Launcher {
                 log::warn!("The modpack {name:?} didn't get its instance back: {error:#}");
             }
         }
+        self.give_back_place(name, places.place.clone());
     }
 
     /// The instance that a modpack is always played with.

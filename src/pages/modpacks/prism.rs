@@ -12,6 +12,8 @@ use gpui::{
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Task,
     Window, div, prelude::FluentBuilder as _, px, rems,
 };
+#[cfg(feature = "launcher")]
+use gpui::{FocusHandle, ScrollHandle};
 use gpui_component::{Icon, h_flex, popover::Popover};
 #[cfg(feature = "launcher")]
 use quadrant_core::launcher::destinations::Destination;
@@ -162,6 +164,15 @@ pub struct PrismMenus {
     destinations: Vec<Destination>,
     #[cfg(feature = "launcher")]
     opening: Task<()>,
+    /// Of the menu that is open.
+    #[cfg(feature = "launcher")]
+    scroll: ScrollHandle,
+    /// The row of that menu with the focus.
+    #[cfg(feature = "launcher")]
+    reached: Option<usize>,
+    /// Of the open menu while the launcher is shown. Its items are in it.
+    #[cfg(feature = "launcher")]
+    pub(super) places: FocusHandle,
     ops: Entity<InFlight<Op>>,
     listing: Task<()>,
     /// Plan requests in flight; a reload drops them with the plans.
@@ -195,6 +206,12 @@ impl PrismMenus {
             destinations: Vec::new(),
             #[cfg(feature = "launcher")]
             opening: Task::ready(()),
+            #[cfg(feature = "launcher")]
+            scroll: ScrollHandle::new(),
+            #[cfg(feature = "launcher")]
+            reached: None,
+            #[cfg(feature = "launcher")]
+            places: cx.focus_handle(),
             ops,
             listing: Task::ready(()),
             planning: Vec::new(),
@@ -208,6 +225,22 @@ impl PrismMenus {
             Loadable::Ready(instances) => instances,
             Loadable::Idle | Loadable::Loading | Loadable::Failed(_) => &[],
         }
+    }
+
+    /// Scrolls the open menu to its row `reached`, which got the focus, if it is
+    /// another than before.
+    #[cfg(feature = "launcher")]
+    pub(super) fn follow_focus(&mut self, reached: Option<usize>) {
+        if std::mem::replace(&mut self.reached, reached) != reached
+            && let Some(row) = reached
+        {
+            self.scroll.scroll_to_item(row);
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    pub(super) fn is_open(&self, entry: &Shown) -> bool {
+        self.open.as_ref() == Some(entry)
     }
 
     #[cfg(feature = "launcher")]
@@ -276,6 +309,11 @@ impl PrismMenus {
         &self.destinations
     }
 
+    #[cfg(feature = "launcher")]
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     /// Opens the menu of this entry, or closes the open one with `None`. The
     /// launcher's has everything in it before it opens, since nothing may move
     /// under the pointer.
@@ -321,6 +359,10 @@ impl PrismMenus {
         {
             self.load_plans(modpack.clone(), cx);
         }
+        #[cfg(feature = "launcher")]
+        if entry.is_some() {
+            self.scroll = ScrollHandle::new();
+        }
         self.open = entry;
         cx.notify();
     }
@@ -354,7 +396,7 @@ impl PrismMenus {
         }
         let content = {
             let (this, name, applied) = (this.clone(), modpack.name.clone(), modpack.is_applied);
-            move |_: &Window, cx: &mut App| render_items(&this, &name, applied, cx)
+            move |_: &mut Window, cx: &mut App| render_items(&this, &name, applied, cx)
         };
         let shown = Shown::Local(modpack.name.clone());
         Some(Self::popover(this, shown, button, anchor, content, cx))
@@ -366,7 +408,7 @@ impl PrismMenus {
         entry: Shown,
         button: Button,
         anchor: Anchor,
-        content: impl Fn(&Window, &mut App) -> E + 'static,
+        content: impl Fn(&mut Window, &mut App) -> E + 'static,
         cx: &App,
     ) -> AnyElement {
         let menus = this.read(cx);

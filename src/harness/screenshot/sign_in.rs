@@ -42,7 +42,7 @@ pub async fn to_play(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.update(|_, cx| launcher::show(LauncherAccess::Shown, cx))?;
     let deleted = stage.update(|_, cx| {
         Backend::global(cx).run(cx, |host| async move {
-            host.launcher().delete(&made).await?;
+            host.launcher().erase(&made).await?;
             Ok(())
         })
     })?;

@@ -147,7 +147,12 @@ pub fn open(target: Target, window: &mut Window, cx: &mut App) -> Entity<ExportF
     let asks = form.clone();
     let (shown, asked) = (form.clone(), form.clone());
     let opening = Cell::new(true);
-    Ask::new(title, t("export")).open_form(
+    #[cfg(feature = "launcher")]
+    let of_launcher = matches!(form.read(cx).target, Target::Instance { .. });
+    let ask = Ask::new(title, t("export"));
+    #[cfg(feature = "launcher")]
+    let ask = if of_launcher { ask.of_launcher() } else { ask };
+    ask.open_form(
         move |window, cx| {
             if opening.take() {
                 let focus = shown.read(cx).focus.clone();
@@ -234,7 +239,7 @@ impl ExportForm {
             #[cfg(feature = "launcher")]
             Format::Prism => {
                 if let Some(id) = self.target.instance().filter(|_| self.parts.is_none()) {
-                    let parts = cx.new(|cx| prism::PrismParts::new(id, cx));
+                    let parts = cx.new(|cx| prism::PrismParts::new(id, self.target.modpack(), cx));
                     cx.observe(&parts, |_, _, cx| cx.notify()).detach();
                     self.parts = Some(parts);
                 }
@@ -710,7 +715,7 @@ impl Render for ExportForm {
                 .into_any_element(),
             _ => {
                 let form = form.child(self.render_what(is_low, cx));
-                dialog::scrolling("export-form", &self.scroll, room, form).into_any_element()
+                dialog::scrolling("export-form", &self.scroll, room, [form]).into_any_element()
             }
         };
         v_flex()

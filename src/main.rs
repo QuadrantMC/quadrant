@@ -3,6 +3,7 @@
 
 mod app;
 mod args;
+mod arrangement;
 mod assets;
 mod autostart;
 mod backend;

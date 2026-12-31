@@ -2,15 +2,27 @@
 
 use gpui::App;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use quadrant_host::launcher::{GiveUp, InstanceInfo, InstanceState};
+use quadrant_core::error::ErrorCode;
+use quadrant_host::{
+    app_paths,
+    launcher::{AppStart, InstanceInfo, InstanceState, Place, PlayOptions},
+};
 
-use super::{dialogs, export};
+use super::dialogs;
 use crate::{
     assets::MdIcon,
     backend::Backend,
+    i18n::t_with,
     instances::{self, Op, play},
+    local_packs::LocalPacks,
     ops::InFlight,
-    pages::modpacks::menu::{danger_entry_unless, entry},
+    pages::{
+        Target,
+        modpacks::menu::{danger_entry_unless, entry},
+        pack_ui::changeable,
+    },
+    sign_in,
+    snackbar::{self, SnackbarKind},
 };
 
 /// Whether something that the menu started keeps the instance.
@@ -18,35 +30,25 @@ pub fn is_busy(info: &InstanceInfo, cx: &App) -> bool {
     InFlight::<Op>::is_any(cx, |op| {
         let does = matches!(
             op,
-            Op::Duplicate { .. } | Op::Delete(_) | Op::ApplyModpack { .. }
+            Op::Duplicate { .. }
+                | Op::PlayApart { .. }
+                | Op::Delete { .. }
+                | Op::ApplyModpack { .. }
         );
         does && op.instance() == Some(info.instance.id())
     })
 }
 
-/// How to end the export of the instance, while one runs.
-fn exporting(info: &InstanceInfo, cx: &mut App) -> Option<GiveUp> {
+/// Whether nothing holds its files.
+pub fn is_idle(info: &InstanceInfo, cx: &mut App) -> bool {
+    let id = info.instance.id().to_string();
     let ops = InFlight::<Op>::global(cx);
-    let mut running = ops.read(cx).iter();
-    running.find_map(|op| match op {
-        Op::Export { id, give_up, .. } if id == info.instance.id() => Some(give_up.clone()),
-        _ => None,
-    })
+    // What the menu starts waits for the same as this.
+    info.state == InstanceState::Idle && !ops.read(cx).waits(&Op::Repair(id))
 }
 
-fn is_idle(info: &InstanceInfo, cx: &mut App) -> bool {
-    info.state == InstanceState::Idle && exporting(info, cx).is_none()
-}
-
-pub fn rename_entry(info: &InstanceInfo) -> PopupMenuItem {
-    let instance = info.instance.clone();
-    entry("menu-rename", "rename", MdIcon::Edit, move |window, cx| {
-        dialogs::rename(&instance, window, cx)
-    })
-}
-
-/// What can be done with the instance, which the modpack `pack` is played with
-/// if the menu is that one's.
+/// What can be done with the files of the instance, which the modpack `pack` is
+/// played with if the menu is that one's.
 pub fn entries(
     menu: PopupMenu,
     info: &InstanceInfo,
@@ -54,14 +56,15 @@ pub fn entries(
     cx: &mut App,
 ) -> PopupMenu {
     let id = info.instance.id().to_string();
-    let exporting = exporting(info, cx);
     let idle = is_idle(info, cx);
-    let (folder, demo, repair) = (id.clone(), id.clone(), id);
-    let (copied, exported) = (info.instance.clone(), info.instance.clone());
-    let duplicate = match pack {
-        Some(_) => "duplicateWorlds",
-        None => "duplicate",
+    let packs = LocalPacks::global(cx);
+    let is_broken = |pack| {
+        let packs = packs.read(cx).named(pack);
+        packs.is_some_and(|pack| !changeable(pack))
     };
+    let is_broken = pack.is_some_and(is_broken);
+    let (folder, repair) = (id.clone(), id.clone());
+    let (demo, demo_pack) = (id, pack.map(str::to_string));
     menu.item(entry(
         "menu-folder",
         "openGameFolder",
@@ -73,37 +76,32 @@ pub fn entries(
             "menu-demo",
             "playDemo",
             MdIcon::PlayArrow,
-            move |window, cx| play::play(demo.clone(), true, window, cx),
+            move |window, cx| match demo_pack.clone() {
+                Some(pack) => {
+                    let how = PlayOptions {
+                        demo: true,
+                        ..PlayOptions::default()
+                    };
+                    play::play_modpack(pack, Some(demo.clone()), how, window, cx)
+                }
+                None => play::play(demo.clone(), true, window, cx),
+            },
         )
-        .disabled(!idle),
+        .disabled(!idle || is_broken),
     )
     .item(
         entry(
-            "menu-duplicate",
-            duplicate,
-            MdIcon::ContentCopy,
-            move |window, cx| dialogs::duplicate(&copied, window, cx),
+            "menu-repair",
+            "repairFiles",
+            MdIcon::Build,
+            move |window, cx| {
+                if !sign_in::asks_first(window, cx) {
+                    InFlight::start(Op::Repair(repair.clone()), cx);
+                }
+            },
         )
         .disabled(!idle),
     )
-    .item(
-        entry("menu-repair", "repairFiles", MdIcon::Build, move |_, cx| {
-            InFlight::start(Op::Repair(repair.clone()), cx);
-        })
-        .disabled(!idle),
-    )
-    .item(match exporting {
-        Some(give_up) => entry("menu-export", "cancelExport", MdIcon::Close, move |_, _| {
-            give_up.now()
-        }),
-        None => entry(
-            "menu-export",
-            "exportForPrism",
-            MdIcon::Archive,
-            move |window, cx| export::open(&exported, window, cx),
-        )
-        .disabled(!idle),
-    })
 }
 
 /// Deletes the instance, which are the worlds of the modpack `pack` if the menu
@@ -117,6 +115,49 @@ pub fn delete_entry(info: &InstanceInfo, pack: Option<&str>, cx: &mut App) -> Po
     danger_entry_unless(!is_idle(info, cx), name, label, move |window, cx| {
         dialogs::delete(&deleted, pack.clone(), window, cx)
     })
+}
+
+/// Puts something on the desktop that plays `target`.
+pub fn shortcut_entry(target: Target) -> PopupMenuItem {
+    entry(
+        "menu-shortcut",
+        "addShortcut",
+        MdIcon::InstallDesktop,
+        move |window, cx| {
+            // What it does needs one, and a modpack may get an instance first.
+            if !sign_in::asks_first(window, cx) {
+                add_shortcut(target.clone(), cx);
+            }
+        },
+    )
+}
+
+fn add_shortcut(target: Target, cx: &mut App) {
+    let name = target.name().to_string();
+    let task = Backend::global(cx).run(cx, move |host| async move {
+        let program = app_paths::current_executable().ok_or(ErrorCode::ShortcutUnavailable)?;
+        let app = AppStart::new(program, &host)?;
+        let id = match (target.instance(), target.modpack()) {
+            (None, Some(modpack)) => {
+                let instance = host.launcher().for_modpack(modpack)?;
+                instance.id().to_string()
+            }
+            (id, _) => id.unwrap_or_default().to_string(),
+        };
+        host.launcher().make_shortcut(&id, Place::Desktop, app)
+    });
+    cx.spawn(async move |cx| {
+        let made = task.await;
+        cx.update(|cx| match made {
+            Ok(_) => {
+                let text = t_with("shortcutAdded", &[("name", &name)]);
+                snackbar::show(cx, SnackbarKind::Success, text);
+                instances::Instances::changed(cx);
+            }
+            Err(error) => instances::fail(error, cx),
+        });
+    })
+    .detach();
 }
 
 /// Shows the folder the game runs in, which is there from the start.

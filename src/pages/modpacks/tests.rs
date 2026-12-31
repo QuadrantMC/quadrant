@@ -14,6 +14,7 @@ use quadrant_core::{
 use super::{review::Review, *};
 use crate::{minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session};
 
+mod arranged;
 #[cfg(feature = "launcher")]
 mod shown;
 
@@ -475,8 +476,8 @@ fn enter_opens_the_row_that_has_the_focus(cx: &mut gpui::TestAppContext) {
         window.activate_window();
         page.focus_search(window, cx);
     });
-    // Past New modpack and the ⋯ menu.
-    cx.simulate_keystrokes("tab tab tab");
+    // Past the order, New modpack and the ⋯ menu.
+    cx.simulate_keystrokes("tab tab tab tab");
     cx.update(press_enter);
     cx.run_until_parked();
     let title = page.read_with(&cx, |page, cx| page.title(cx));
@@ -600,6 +601,9 @@ fn the_menu_edits_and_exports_a_modpack(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     pick("more-0", "menu-export", &mut cx);
+    assert!(asks(&mut cx));
+    press("format-Quadrant", &mut cx);
+    press("confirm", &mut cx);
     let to = dir.path().join("out.zip");
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| Some(to.clone()));
@@ -1322,7 +1326,7 @@ fn enter_on_cancel_only_closes_the_dialog(cx: &mut gpui::TestAppContext) {
         ("sync", SYNC, 1),
         ("invite", INVITE, 2),
         ("create", CREATE, 3),
-        ("edit", EDIT, 4),
+        ("edit", EDIT, 3),
     ] {
         let keys = vec!["tab"; stops].join(" ");
         let running = enter_runs(open, &keys, cx);

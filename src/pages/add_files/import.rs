@@ -268,7 +268,7 @@ impl Render for Import {
                 "import-form",
                 &self.scroll,
                 dialog::room(window),
-                about,
+                [about],
             ))
             .children(bar)
     }

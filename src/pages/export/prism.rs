@@ -12,13 +12,16 @@ use gpui_component::{
     scroll::{Scrollbar, ScrollbarMode},
     v_flex,
 };
-use quadrant_core::launcher::to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting};
+use quadrant_core::{
+    error::ErrorCode,
+    launcher::to_prism::{ExportChoice, ExportChoices, ExportPart, LostSetting},
+};
 use quadrant_host::launcher::GiveUp;
 
 use crate::{
     backend::Backend,
-    i18n::{t, t_with},
-    instances::Op,
+    i18n::{describe, t, t_with},
+    instances::{Instances, Op, Outcome},
     loadable::Loadable,
     ops::InFlight,
     pages::{installed_content::format_size, pack_ui::muted},
@@ -51,7 +54,9 @@ pub fn running(cx: &App) -> Option<GiveUp> {
 }
 
 impl PrismParts {
-    pub fn new(id: &str, cx: &mut Context<Self>) -> Self {
+    /// Of the instance `id`, which gets the mods of the modpack `pack` first if
+    /// another one that is played with it was last.
+    pub fn new(id: &str, pack: Option<&str>, cx: &mut Context<Self>) -> Self {
         let stop_looking = GiveUp::default();
         cx.on_app_quit(|this, _| {
             this.stop_looking.now();
@@ -68,8 +73,38 @@ impl PrismParts {
             reached: None,
             scroll: ScrollHandle::new(),
         };
-        this.look(cx);
+        let instances = Instances::global(cx);
+        let info = instances.read(cx).get(id);
+        let has = info.and_then(|info| info.modpack.as_deref());
+        match pack.filter(|_| has != pack) {
+            Some(pack) => this.place(pack.to_string(), cx),
+            None => this.look(cx),
+        }
         this
+    }
+
+    fn place(&mut self, pack: String, cx: &mut Context<Self>) {
+        let place = Op::PlaceModpack {
+            pack,
+            to: Some(self.id.clone()),
+            take_game: false,
+            bind: None,
+        };
+        let this = cx.weak_entity();
+        let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(_) => this.look(cx),
+                Err(error) => this.fail(error.clone(), cx),
+            });
+        };
+        if !InFlight::start_then(place, then, cx) {
+            self.fail(describe(ErrorCode::Busy.into()), cx);
+        }
+    }
+
+    fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        self.choices = Loadable::Failed(error);
+        cx.notify();
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {

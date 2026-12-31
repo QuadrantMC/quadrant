@@ -179,7 +179,8 @@ async fn make(stage: &Stage) -> Result<Made> {
     .await
 }
 
-fn fill(game: &Path) -> Result<()> {
+/// Puts worlds, data packs and screenshots into a game's folder.
+pub fn fill(game: &Path) -> Result<()> {
     let now = Utc::now();
     let level = |name, mode, days| Level {
         name,
@@ -230,7 +231,7 @@ where
 async fn clear(stage: &Stage, made: Made) -> Result<()> {
     on_host(stage, |host| async move {
         for id in [made.id, made.other] {
-            host.launcher().delete(&id).await?;
+            host.launcher().erase(&id).await?;
         }
         host.set_config_value("curseforge", true.into())
     })

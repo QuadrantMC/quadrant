@@ -84,6 +84,7 @@ const icons = {
   dns: "MdDns",
   "fiber-manual-record": "MdFiberManualRecord",
   "push-pin": "MdPushPin",
+  "outline-push-pin": "MdOutlinePushPin",
   speed: "MdSpeed",
   // Title bar
   "mark-email-read": "MdMarkEmailRead",

@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::WindowExt as _;
 use httpmock::{Method::GET, MockServer};
 use quadrant_core::{
+    error::ErrorCode,
     events::{GameEnd, HostEvent, InstanceChange, InstanceEvent, RunningGame, RunningLoader},
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
@@ -23,12 +24,12 @@ use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
-use super::{defaults::LauncherDefaults, dialogs::lost_worlds};
+use super::{defaults::LauncherDefaults, dialogs::lost_worlds, options::preview_cards};
 use crate::{
     app::QuadrantApp,
     backend::Backend,
     events,
-    i18n::t,
+    i18n::{describe, t, t_with},
     instances::{Instances, Op},
     local_packs::LocalPacks,
     ops::InFlight,
@@ -38,18 +39,21 @@ use crate::{
         modpacks::Tab,
     },
     route::Route,
-    snackbar,
+    snackbar::{self, SnackbarKind},
     test_app::{self, stand_in},
 };
 
 mod entry;
-mod export;
+mod listed;
 mod only;
+mod options;
 mod play;
 mod prism_import;
 mod rollout;
 #[cfg(unix)]
 mod start;
+
+const CARDS: [&str; 2] = ["Intel Iris Xe Graphics", "NVIDIA GeForce RTX 4070 Laptop"];
 
 /// The server of every test here, which all ask it the same.
 static SERVER: LazyLock<&MockServer> = LazyLock::new(|| {
@@ -447,6 +451,51 @@ while [ -e "$0" ]; do sleep 0.05; done
     }
 
     #[gpui::test]
+    fn the_demo_of_a_modpack_has_its_mods(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        let id = app.shares(options);
+        app.click("more-0");
+        app.click("menu-demo");
+        app.click("keep-game");
+        app.wait_shown("stop-pack-0");
+        app.wait("its lines", |app| log(app).contains("--demo"));
+        assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
+    }
+
+    /// The modpacks share the instance, which only knows when it was played.
+    #[gpui::test]
+    fn a_try_to_play_takes_nothing_from_what_was_played(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        app.shares(options);
+        app.click("more-1");
+        app.click("menu-demo");
+        app.click("keep-game");
+        app.wait_shown("stop-pack-0");
+        app.wait("its lines", |app| log(app).contains("ready"));
+        app.click("stop-pack-0");
+        app.wait_shown("play-pack-0");
+
+        app.click("play-pack-1");
+        app.click("keep-game");
+        app.wait_shown("play-demo");
+        app.click("cancel");
+        app.wait_idle();
+        assert_eq!(app.runs("Survival").as_deref(), Some("Alpha"));
+        app.cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let instances = instances.read(cx);
+            assert_eq!(instances.last_played("Alpha"), None);
+            assert!(instances.last_played("Beta").is_some());
+            let on_top = instances.on_top(None);
+            assert_eq!(on_top, Some(&instances.entry_for("Beta")));
+        });
+    }
+
+    #[gpui::test]
     fn the_default_account_can_take_over_from_one_that_is_gone(cx: &mut TestAppContext) {
         let mut app = App::open(cx);
         let options = script(&app);
@@ -559,13 +608,13 @@ fn an_instance_is_renamed_and_copied(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     let id = app.make("Survival", InstanceOptions::default());
     app.click("more-0");
-    app.click("menu-rename");
-    app.write("instance-name", "Home");
+    app.click("menu-look");
+    app.write("entry-name", "Home");
     app.click("confirm");
     app.wait("the name", |app| app.shown(&id).unwrap().name == "Home");
     app.click("more-0");
     app.click("menu-duplicate");
-    app.write("instance-name", "Away");
+    app.write("copy-name", "Away");
     app.click("confirm");
     app.wait("the copy", |app| app.shown("Away").is_some());
 }
@@ -810,7 +859,7 @@ fn own_memory_is_a_number(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_settings_have_what_every_instance_follows(cx: &mut TestAppContext) {
-    let mut app = App::with(cx, |_, _| LauncherDefaults::default());
+    let mut app = App::with(cx, |_, cx| LauncherDefaults::new(cx));
     assert!(!app.shows("jvmArguments"));
     app.click("launcher-defaults");
     app.write("jvmArguments", "-Xss4m");
@@ -877,6 +926,7 @@ fn everything_fits_the_page() {
     test_app::at_every_size(|locale, page| {
         let mut cx = test_app::with_real_text();
         let mut app = App::open(&mut cx);
+        app.cx.update(|_, cx| preview_cards(&CARDS, cx));
         let own = InstanceOptions {
             max_memory: Some(4096),
             jvm_args: Some(String::new()),
@@ -891,7 +941,7 @@ fn everything_fits_the_page() {
             ..Default::default()
         };
         let id = app.make("Survival", own);
-        app.cx.simulate_resize(size(page, px(3000.)));
+        app.cx.simulate_resize(size(page, px(5000.)));
         let fits = |app: &mut App, part: &'static str| {
             app.wait_shown(part);
             let bounds = app.cx.debug_bounds(part).unwrap();
@@ -906,9 +956,24 @@ fn everything_fits_the_page() {
             fits(&mut app, part);
         }
         app.click("tabGameSettings");
-        app.click("follow-java");
-        app.click("launch-options");
         for part in [
+            "follow-java",
+            "follow-graphics",
+            "follow-while-playing",
+            "launch-options",
+            "follow-commands",
+            "performance",
+        ] {
+            app.click(part);
+        }
+        for part in [
+            "graphics-card",
+            "zink",
+            "while-playing",
+            "opens-log",
+            "wrapperCommand",
+            "play-and-record",
+            "choose-JProfiler",
             "version",
             "loader",
             "snapshots",
@@ -918,6 +983,7 @@ fn everything_fits_the_page() {
             "remove-variable-0",
             "quick-play",
             "follow-graphics",
+            "follow-while-playing",
         ] {
             fits(&mut app, part);
         }

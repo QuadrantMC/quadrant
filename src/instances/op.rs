@@ -13,10 +13,11 @@ use quadrant_core::{
         options::InstanceOptions,
         to_prism::ExportPart,
     },
+    recently_deleted::DeletedItem,
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{GiveUp, PlayError, PlayOptions, Profiler, Stop},
+    launcher::{GiveUp, Launcher, PlayError, PlayOptions, Profiler, Stop},
     minecraft::NoPlayer,
 };
 use uuid::Uuid;
@@ -25,6 +26,7 @@ use super::{Group, Instances};
 use crate::{
     i18n::{t, t_with},
     ops,
+    pages::recently_deleted,
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -68,15 +70,17 @@ pub enum Op {
         /// Binds the modpack to the instance, or to none any more.
         bind: Option<bool>,
     },
-    /// Has the modpack always played with this instance, or with none in
-    /// particular.
+    /// Has the modpack always played with the instance `to`.
     Bind {
         pack: String,
-        to: Option<String>,
+        to: String,
         /// Another modpack to bind to it first. It is played with it too, but
         /// would no longer be once the instance is bound to others only.
         keep: Option<String>,
     },
+    /// Has the modpack no longer played with an instance that others are played
+    /// with too. It gets a new one, or none if none can be made for it.
+    Unshare(String),
     /// Ends the game or the install.
     Stop(String),
     /// Installs all it needs, and replaces files that something has changed.
@@ -88,11 +92,28 @@ pub enum Op {
     },
     /// A group of the options that every instance follows.
     Defaults(Group, Box<InstanceOptions>),
+    /// Where the program is on this computer, or `None` for nowhere.
+    ProfilerAt(Profiler, Option<String>),
     Duplicate {
         id: String,
         name: String,
+        with_worlds: bool,
     },
-    Delete(String),
+    /// Makes another instance with the same modpack as `plays`, or as the one
+    /// that `pack` gets if it has none yet.
+    PlayApart {
+        pack: String,
+        plays: Option<String>,
+        name: String,
+        with_worlds: bool,
+    },
+    Delete {
+        id: String,
+        /// The modpacks that are played with it. None of them goes on with
+        /// another instance that has its mods, such as a copy: it gets a new one
+        /// if there is any, unless none can be made for it.
+        packs: Vec<String>,
+    },
     /// Writes these parts of it to an archive that Prism Launcher imports.
     Export {
         id: String,
@@ -123,13 +144,30 @@ impl Op {
             | Self::Repair(id)
             | Self::Edit { id, .. }
             | Self::Duplicate { id, .. }
-            | Self::Delete(id)
+            | Self::Delete { id, .. }
             | Self::Export { id, .. }
             | Self::ApplyModpack { id, .. }
             | Self::DetachModpack(id)
             | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
-            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) => None,
+            Self::PlayApart { plays, .. } => plays.as_deref(),
+            Self::Bind { .. }
+            | Self::Unshare(_)
+            | Self::Create(_)
+            | Self::Defaults(..)
+            | Self::ProfilerAt(..) => None,
+        }
+    }
+
+    /// The modpacks that can be played with another instance after it.
+    fn packs(&self) -> Vec<&String> {
+        match self {
+            Self::PlaceModpack { pack, .. }
+            | Self::PlayApart { pack, .. }
+            | Self::Unshare(pack) => vec![pack],
+            Self::Bind { pack, keep, .. } => keep.iter().chain([pack]).collect(),
+            Self::Delete { packs, .. } => packs.iter().collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -137,6 +175,7 @@ impl Op {
     pub(super) fn replaces(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (Self::Defaults(group, _), Self::Defaults(other, _)) => group == other,
+            (Self::ProfilerAt(profiler, _), Self::ProfilerAt(other, _)) => profiler == other,
             (
                 Self::Edit { id, change },
                 Self::Edit {
@@ -157,6 +196,8 @@ pub enum Outcome {
     Cancelled,
     /// The instance with this id was made, or made ready.
     Made(String),
+    /// What can be put back.
+    Deleted(DeletedItem),
     /// There is no player to start the game for. Only a window can ask what to
     /// do about it.
     NoPlayer(NoPlayer),
@@ -182,14 +223,25 @@ impl ops::Op for Op {
         match (self, running) {
             (Self::Stop(id), Self::Stop(other)) => id == other,
             (Self::Stop(_), _) | (_, Self::Stop(_)) => false,
-            (Self::Edit { .. } | Self::Defaults(..), _)
-            | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
+            (Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..), _)
+            | (_, Self::Edit { .. } | Self::Defaults(..) | Self::ProfilerAt(..)) => {
+                self.replaces(running)
+            }
             // There is one snackbar and one taskbar entry for how far it is.
             (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
-            (
-                Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
-                Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
-            ) if pack == other => true,
+            (Self::Bind { to, .. }, Self::Delete { id, .. })
+            | (Self::Delete { id, .. }, Self::Bind { to, .. })
+                if to == id =>
+            {
+                true
+            }
+            _ if self
+                .packs()
+                .iter()
+                .any(|pack| running.packs().contains(pack)) =>
+            {
+                true
+            }
             _ => self.instance().is_some() && self.instance() == running.instance(),
         }
     }
@@ -217,9 +269,13 @@ impl ops::Op for Op {
             }
             Self::Bind { pack, to, keep } => {
                 if let Some(keep) = keep {
-                    launcher.bind_modpack(&keep, to.as_deref())?;
+                    launcher.bind_modpack(&keep, Some(&to))?;
                 }
-                launcher.bind_modpack(&pack, to.as_deref())?;
+                launcher.bind_modpack(&pack, Some(&to))?;
+            }
+            Self::Unshare(pack) => {
+                let new = new_if_possible(launcher, &pack);
+                launcher.bind_modpack(&pack, new.as_deref())?;
             }
             Self::Play { id, how } => {
                 match launcher.play(&id, how).await {
@@ -264,11 +320,29 @@ impl ops::Op for Op {
                 group.copy(&options, &mut defaults);
                 defaults.save_as_defaults(values);
             })?,
-            Self::Duplicate { id, name } => {
-                let copy = launcher.duplicate(&id, name).await?;
+            Self::ProfilerAt(profiler, program) => {
+                host.change_settings(|values| profiler.setting().write(values, program))?
+            }
+            Self::Duplicate {
+                id,
+                name,
+                with_worlds,
+            } => {
+                let copy = launcher.duplicate(&id, name, with_worlds).await?;
                 return Ok(Outcome::Made(copy.id().to_string()));
             }
-            Self::Delete(id) => launcher.delete(&id).await?,
+            Self::PlayApart {
+                pack,
+                plays,
+                name,
+                with_worlds,
+            } => {
+                let copy = launcher.play_apart(&pack, plays.as_deref(), name, with_worlds);
+                return Ok(Outcome::Made(copy.await?.id().to_string()));
+            }
+            Self::Delete { id, packs } => {
+                return Ok(Outcome::Deleted(delete(launcher, &id, packs).await?));
+            }
             Self::Export {
                 id,
                 parts,
@@ -319,14 +393,15 @@ impl ops::Op for Op {
             (Self::Repair(_), Ok(Outcome::Done)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("instanceRepaired"))
             }
-            (Self::Delete(_), Ok(_)) => {
-                snackbar::show(cx, SnackbarKind::Deleted, "");
+            (_, Ok(Outcome::Deleted(item))) => {
+                let text = t_with("deletedNamed", &[("name", &item.name)]);
+                recently_deleted::offer_undo(text, vec![item.clone()], cx);
             }
             (Self::Create(new), Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", &new.name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
             }
-            (Self::Duplicate { name, .. }, Ok(_)) => {
+            (Self::Duplicate { name, .. } | Self::PlayApart { name, .. }, Ok(_)) => {
                 let text = t_with("instanceCreated", &[("name", name)]);
                 snackbar::show(cx, SnackbarKind::Saved, text);
             }
@@ -347,4 +422,44 @@ impl ops::Op for Op {
             _ => {}
         }
     }
+}
+
+/// A new instance for a modpack that gives up the one it has. The user wants
+/// that also where none can be made, such as for a modpack that can't be read or
+/// whose loader Quadrant doesn't offer.
+fn new_if_possible(launcher: &Launcher, pack: &str) -> Option<String> {
+    match launcher.new_for_modpack(pack) {
+        Ok(new) => Some(new.id().to_string()),
+        Err(error) => {
+            log::warn!("Couldn't make a new instance for \"{pack}\": {error:#}");
+            None
+        }
+    }
+}
+
+/// Deletes the instance `id`, and has those of `packs` that another one has the
+/// mods of played with new ones.
+async fn delete(launcher: &Launcher, id: &str, packs: Vec<String>) -> anyhow::Result<DeletedItem> {
+    // Made first, so that none of them is played with another meanwhile.
+    let mut made = Vec::new();
+    let deleted = async {
+        let all = launcher.list()?.instances;
+        for pack in packs {
+            let mut others = all.iter().filter(|info| info.instance.id() != id);
+            if others.any(|info| info.modpack.as_ref() == Some(&pack))
+                && let Some(new) = new_if_possible(launcher, &pack)
+            {
+                made.push((pack, new));
+            }
+        }
+        launcher.move_to_deleted(id).await
+    };
+    let deleted = deleted.await;
+    for (pack, new) in made {
+        match &deleted {
+            Ok(_) => launcher.bind_modpack(&pack, Some(&new))?,
+            Err(_) => launcher.erase(&new).await?,
+        }
+    }
+    deleted
 }

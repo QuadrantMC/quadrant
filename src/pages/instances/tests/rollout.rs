@@ -276,3 +276,38 @@ fn an_open_page_follows_the_launcher(cx: &mut TestAppContext) {
     app.click("create");
     app.wait("the question for a modpack", App::dialog_open);
 }
+
+/// Its entries would open what isn't there without the launcher.
+#[gpui::test]
+fn an_open_menu_goes_with_the_launcher(cx: &mut TestAppContext) {
+    let token = "rollout-menu";
+    let mut app = release(cx);
+    let mut account = sign_in(&mut app, token, &["launcher"]);
+    wait_until(true, &mut app);
+    let host = app.host();
+    host.launcher()
+        .bind_modpack("Pack", Some("Survival"))
+        .unwrap();
+    app.cx.update(|_, cx| Instances::changed(cx));
+    app.wait("one entry", |app| !app.shows("entry-1"));
+    app.click("more-0");
+    app.wait_shown("menu-game-settings");
+    account.delete();
+    account = sign_in(&mut app, token, &[]);
+    wait_until(false, &mut app);
+    assert!(app.shows("more-0") && !app.shows("menu-game-settings"));
+
+    let page = app.page.clone();
+    app.cx.update(|window, cx| {
+        let page = page.update(cx, |app, cx| app.page(Route::Modpacks, window, cx));
+        let Page::Modpacks(page) = page else {
+            panic!("another page")
+        };
+        page.clone().update(cx, |page, cx| {
+            page.open_instance("Survival".into(), Tab::GameSettings, window, cx)
+        });
+    });
+    test_app::at_rest(&mut app.cx);
+    assert!(app.shows("pack-0") && !app.shows("play-pack-open"));
+    account.delete();
+}

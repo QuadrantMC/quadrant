@@ -80,7 +80,7 @@ mod tests {
         assert!(instances.bind("Pack", Some("gone")).is_err());
         assert_eq!(bound("b"), ["Pack"]);
 
-        let copy = instances.duplicate("b", "c").unwrap();
+        let copy = instances.duplicate("b", "c", true).unwrap();
         assert!(copy.bound_modpacks.is_empty(), "it has one instance");
         instances.follow_binding("Pack", Some("Renamed")).unwrap();
         assert_eq!(bound("b"), ["Renamed"]);

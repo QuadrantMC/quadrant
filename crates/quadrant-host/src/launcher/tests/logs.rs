@@ -173,7 +173,7 @@ async fn a_shared_log_is_kept_with_its_token_until_it_is_deleted() {
     assert!(kept.contains("abctoken"));
 
     // Another start of Quadrant deletes it, even after the instance.
-    games.launcher.delete("a").await.unwrap();
+    games.launcher.erase("a").await.unwrap();
     let next = games.other();
     assert_eq!(
         next.launcher.shared_logs().unwrap(),

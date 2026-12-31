@@ -18,6 +18,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use quadrant_core::{models::LocalModpack, modpacks::FREE_MODPACK, pack_dir::clean_name};
 
 use crate::{
+    arrangement::Arrangement,
     backend::Backend,
     i18n::t,
     loadable::{Loadable, Reload},
@@ -152,6 +153,7 @@ impl LocalPacks {
     }
 
     fn start_read(&mut self, cx: &mut Context<Self>) {
+        Arrangement::changed(cx);
         let known = self.known();
         let task = Backend::global(cx).run(cx, |host| async move {
             let read = host.get_modpacks(false).await?;

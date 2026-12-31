@@ -205,7 +205,7 @@ impl Launcher {
             Ok(())
         })?;
         log::info!("Copied {:?} from Prism Launcher", game.id);
-        Ok(made)
+        Ok(self.as_new(made))
     }
 }
 

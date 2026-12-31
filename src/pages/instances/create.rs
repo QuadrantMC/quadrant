@@ -21,6 +21,7 @@ use crate::{
     instances::{Op, Outcome},
     ops::InFlight,
     pages::modpacks::{Tab, in_page},
+    sign_in,
 };
 
 pub struct CreateForm {
@@ -81,7 +82,11 @@ impl Render for CreateForm {
                             .pr_3()
                             .gap_4()
                             .child(ui::text_field("instance-name", "name", &self.name))
-                            .child(self.game.clone()),
+                            .child(self.game.clone())
+                            .child(
+                                ui::hint(t("newMinecraftLoaderHint"))
+                                    .debug_selector(|| "loader-hint".into()),
+                            ),
                     ),
             )
             .vertical_scrollbar(&self.scroll)
@@ -90,6 +95,9 @@ impl Render for CreateForm {
 
 /// Opens the dialog, and what it made once it is there.
 pub fn open(window: &mut Window, cx: &mut App) {
+    if sign_in::asks_first(window, cx) {
+        return;
+    }
     let form = cx.new(|cx| CreateForm::new(window, cx));
     open_with(form, window, cx);
 }

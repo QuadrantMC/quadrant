@@ -12,7 +12,6 @@ use super::{choose, ui};
 use crate::{
     i18n::{t, t_with},
     instances::{Instances, Op, entries::Entry},
-    loadable::Loadable,
     ops::InFlight,
     pages::modpacks::{in_words, menu::can_change_worlds},
     theme::Tone,
@@ -47,18 +46,15 @@ impl Whose {
             Entry::Pack(entry) => in_words(&entry.shared_with),
             Entry::Own(_) => None,
         };
-        let text = match (&self.id, shared, instances.list()) {
-            (_, Some(names), _) => t_with("sharedWith", &[("names", &names)]),
-            (Some(_), None, _) => t("onlyThisModpack"),
-            (None, None, Loadable::Failed(error)) => error,
-            (None, None, _) => t("worldsAtFirstPlay"),
+        let text = match (&self.id, shared) {
+            (_, Some(names)) => t_with("sharedWith", &[("names", &names)]),
+            (Some(_), None) => t("onlyThisModpack"),
+            (None, None) => {
+                let doubt = instances.doubt();
+                doubt.unwrap_or_else(|| t("worldsAtFirstPlay"))
+            }
         };
-        let changes = Op::Bind {
-            pack: pack.to_string(),
-            to: None,
-            keep: None,
-        };
-        let busy = InFlight::<Op>::global(cx).read(cx).waits(&changes);
+        let busy = choose::is_changing(pack, cx);
         let can_change = can_change_worlds(pack, cx);
         let pack = pack.to_string();
         let change = widgets::pill_button("change-worlds", Tone::Control, t("change"), None, cx)
