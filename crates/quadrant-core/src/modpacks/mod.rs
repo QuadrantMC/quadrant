@@ -2,25 +2,25 @@
 
 use crate::{
     Result,
-    download::download_file_name,
-    fs::hash_file,
     game_dir::GameDir,
-    jar::has_jar_extension,
     models::{
         InstalledMod, LocalModpack, ModLoader, ModSource, NO_VERSION, UnreadableManifest,
         pack_matches,
     },
-    modpacks::enrich::{enrich_unnamed_mods, record_names},
+    modpacks::{
+        enrich::{enrich_unnamed_mods, record_names},
+        jars::{PackJar, mod_states, pack_jars, unlisted},
+    },
     pack_dir::{PackDir, validate_modpack_name},
 };
-use std::{
-    cmp::Ordering,
-    path::{Path, PathBuf},
-};
+use std::{cmp::Ordering, path::Path};
 
 pub mod edit;
 pub(crate) mod enrich;
 pub mod export;
+pub mod items;
+pub(crate) mod jars;
+pub mod needs;
 pub mod review;
 
 /// The empty pack that is applied so that no mods are.
@@ -107,7 +107,7 @@ pub async fn get_modpack(mc_folder: &Path, name: &str) -> Result<Option<LocalMod
 async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
     let folder = pack.path();
     // One unreadable pack must not blank the whole listing.
-    let jars = match jar_names(&folder) {
+    let jars = match pack_jars(&folder) {
         Ok(jars) => jars,
         Err(error) => {
             log::warn!(
@@ -128,6 +128,7 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         modpack_id: None,
         unknown_mods: !jars.is_empty(),
         manifest_error: None,
+        mod_states: Vec::new(),
     };
     let Some(manifest) = pack.manifest().transpose() else {
         return Ok(Some(listed));
@@ -162,7 +163,8 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
         );
     }
 
-    listed.unknown_mods = has_unknown_mods(&folder, jars, &manifest.mods).await?;
+    listed.unknown_mods = has_unknown_mods(jars, &manifest.mods).await?;
+    listed.mod_states = mod_states(pack, &manifest.mods);
     listed.version = manifest.version;
     listed.mod_loader = manifest.mod_loader;
     listed.mods = manifest.mods;
@@ -171,12 +173,12 @@ async fn list_modpack(pack: &PackDir) -> Result<Option<LocalModpack>> {
 
 /// Whether any of `jars` is an unknown mod. Uploaded jars are hashed for it, on
 /// a blocking thread.
-async fn has_unknown_mods(folder: &Path, jars: Vec<String>, mods: &[InstalledMod]) -> Result<bool> {
+async fn has_unknown_mods(jars: Vec<PackJar>, mods: &[InstalledMod]) -> Result<bool> {
     if mods.iter().all(|mod_| mod_.source != ModSource::Quadrant) {
-        return Ok(!unlisted(folder, jars, mods).is_empty());
+        return Ok(!unlisted(jars, mods).is_empty());
     }
-    let (folder, mods) = (folder.to_path_buf(), mods.to_vec());
-    let check = move || !unlisted(&folder, jars, &mods).is_empty();
+    let mods = mods.to_vec();
+    let check = move || !unlisted(jars, &mods).is_empty();
     Ok(tokio::task::spawn_blocking(check).await?)
 }
 
@@ -192,64 +194,6 @@ pub fn apply_modpack(mc_folder: &Path, name: &str) -> Result<()> {
 pub fn check_manifest_readable(mc_folder: &Path, name: &str) -> Result<()> {
     validate_modpack_name(name)?;
     PackDir::at(mc_folder, name).manifest().map(drop)
-}
-
-/// The names of the `.jar` files in a pack's folder.
-pub(crate) fn jar_names(folder: &Path) -> std::io::Result<Vec<String>> {
-    Ok(std::fs::read_dir(folder)?
-        .flatten()
-        .filter(|entry| !entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.file_name().to_string_lossy().to_string())
-        .filter(|name| has_jar_extension(name))
-        .collect())
-}
-
-/// The `jars` in `folder` none of `mods` put there: a pack's unknown mods,
-/// which a listing announces and identification looks up. An uploaded entry is
-/// named by its file's hash, so a jar rebuilt over an uploaded one is unknown
-/// again: the entry would install the old build.
-pub(crate) fn unlisted(folder: &Path, mut jars: Vec<String>, mods: &[InstalledMod]) -> Vec<String> {
-    let listed: std::collections::HashMap<String, &InstalledMod> = mods
-        .iter()
-        .filter_map(|mod_| Some((download_file_name(&mod_.download_url)?, mod_)))
-        .collect();
-    jars.retain(|jar| {
-        listed
-            .get(jar)
-            .is_none_or(|entry| is_changed_upload(entry, &folder.join(jar)))
-    });
-    jars
-}
-
-/// Whether `file`, the jar of `entry`, is another build than the one uploaded.
-fn is_changed_upload(entry: &InstalledMod, file: &Path) -> bool {
-    entry.source == ModSource::Quadrant
-        && cached_sha512(file).is_ok_and(|sha512| sha512 != entry.id)
-}
-
-/// A file's SHA-512, remembered until the file's size or modification
-/// time changes: every listing of a pack asks for its uploaded jars.
-fn cached_sha512(file: &Path) -> std::io::Result<String> {
-    type Hashed = (u64, std::time::SystemTime, String);
-    static HASHES: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, Hashed>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let hashes = || {
-        HASHES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
-
-    let metadata = std::fs::metadata(file)?;
-    let (size, modified) = (metadata.len(), metadata.modified()?);
-    if let Some((known_size, known_modified, sha512)) = hashes().get(file)
-        && (*known_size, *known_modified) == (size, modified)
-    {
-        return Ok(sha512.clone());
-    }
-    let sha512 = hash_file(file)?.sha512;
-    hashes().insert(file.to_path_buf(), (size, modified, sha512.clone()));
-    Ok(sha512)
 }
 
 #[cfg(test)]
@@ -506,6 +450,7 @@ mod tests {
             last_synced,
             modpack_id: None,
             manifest_error: None,
+            mod_states: Vec::new(),
         };
         let mut packs = [
             pack("beta", 0, false),
