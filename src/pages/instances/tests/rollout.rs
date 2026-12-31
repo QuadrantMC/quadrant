@@ -5,14 +5,21 @@ use httpmock::Mock;
 use super::*;
 use crate::dialog::{Ask, text};
 
-/// A release's window that was last on the instances, with a modpack and an
-/// instance from when the launcher was shown.
+/// A release's window that was last on the instances, with a modpack, an
+/// instance from when the launcher was shown, and an empty Prism Launcher.
 fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
     let mut app = App::showing(&[], cx, |window, cx| {
         QuadrantApp::new(Route::Instances, window, cx)
     });
     app.has_pack("Pack");
-    test_app::make_survival(&app.host());
+    let host = app.host();
+    test_app::make_survival(&host);
+    let prism = app.dir.path().join("prism");
+    std::fs::create_dir_all(prism.join("instances")).unwrap();
+    let folder = prism.to_string_lossy().into();
+    host.set_config_value("prismLauncherFolder", folder)
+        .unwrap();
+    host.set_config_value("prismLauncher", true.into()).unwrap();
     app
 }
 

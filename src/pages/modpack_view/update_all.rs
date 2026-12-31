@@ -369,20 +369,6 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Presses `keys` as a keyboard does, which lets each go too.
-    fn keys(keys: &'static str, cx: &mut VisualTestContext) {
-        for key in keys.split(' ') {
-            let keystroke = gpui::Keystroke::parse(key).unwrap();
-            cx.simulate_event(gpui::KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            cx.simulate_event(gpui::KeyUpEvent { keystroke });
-            cx.run_until_parked();
-        }
-    }
-
     #[gpui::test]
     fn the_keyboard_ticks_and_confirms(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -410,7 +396,7 @@ mod tests {
                 ask(updates(count), window, cx)
             });
             test_app::at_rest(&mut cx);
-            keys(answer, &mut cx);
+            test_app::press_keys(answer, &mut cx);
             assert_eq!(updated(&ids, &mut cx), wanted, "{answer}");
             cx.update(|window, cx| window.close_all_dialogs(cx));
         }
@@ -467,7 +453,7 @@ mod tests {
         }
         // Tab brings what it reaches into view.
         cx.update(|window, _| window.activate_window());
-        keys("tab tab tab tab tab tab tab tab tab tab", &mut cx);
+        test_app::press_keys("tab tab tab tab tab tab tab tab tab tab", &mut cx);
         test_app::at_rest(&mut cx);
         let row = cx.debug_bounds("update-8").unwrap();
         let confirm = cx.debug_bounds("confirm").unwrap();

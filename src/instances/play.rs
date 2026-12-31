@@ -13,9 +13,12 @@ use quadrant_core::{
     events::{PlayingAs, RunningGame},
     models::{InstallProgress, Step},
 };
-use quadrant_host::launcher::{InstanceInfo, InstanceState, PackGame, PlayOptions};
+use quadrant_host::{
+    launcher::{InstanceInfo, InstanceState, PackGame, PlayOptions},
+    minecraft::{NoPlayer, PlayAs},
+};
 
-use super::{Instances, Op, Outcome, mismatch};
+use super::{Change, Instances, Op, Outcome, mismatch};
 use crate::{
     app,
     assets::MdIcon,
@@ -25,7 +28,11 @@ use crate::{
     local_packs::LocalPacks,
     motion,
     ops::InFlight,
-    pages::{ChooseFor, choose_instance, minecraft, muted},
+    pages::{
+        ChooseFor, choose_instance,
+        minecraft::{self, Whose},
+        muted,
+    },
     route::Route,
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
@@ -52,7 +59,7 @@ pub fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
         let _ = handle.update(cx, |_, window, cx| match result {
-            Ok(Outcome::NoPlayer(error)) => no_player(error, id, how, window, cx),
+            Ok(Outcome::NoPlayer(nobody)) => no_player(nobody, id, how, window, cx),
             Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
             _ => {}
         });
@@ -62,30 +69,46 @@ pub fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
 
 /// Says why there is nobody to play as, and what can be done about it.
 pub fn no_player(
-    error: &MinecraftError,
+    nobody: &NoPlayer,
     id: String,
     how: PlayOptions,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let error = &nobody.error;
     let said = minecraft::known_words(error);
     let text = match error {
         MinecraftError::PasswordRequired => {
+            let Some(whose) = Whose::of_player(nobody, cx) else {
+                return snackbar::show(cx, SnackbarKind::Error, said);
+            };
             let again = move |window: &mut Window, cx: &mut App| start(id, how, window, cx);
-            return minecraft::unlock(again, window, cx);
+            return minecraft::unlock(&whose, again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
         // Nothing the user could do on the account page.
         MinecraftError::Unavailable
         | MinecraftError::Changed
         | MinecraftError::WrongPassword
+        | MinecraftError::NeverOnline
         | MinecraftError::Failed(_) => {
             return snackbar::show(cx, SnackbarKind::Error, said);
         }
         MinecraftError::NotConnected => t("playConnectText"),
         _ => said,
     };
+    let is_gone = matches!(error, MinecraftError::AccountGone);
     let body = move |_: &mut Window, cx: &mut App| {
+        let default = is_gone.then(|| {
+            let (label, id, how) = (t("playDefaultAccount"), id.clone(), how.clone());
+            let default = widgets::pill_button("play-default", Tone::Control, label, None, cx)
+                .debug_selector(|| "play-default".into())
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    play_as_default(id.clone(), how.clone(), window, cx);
+                });
+            h_flex().child(default)
+        });
         let id = id.clone();
         let how = PlayOptions {
             demo: true,
@@ -100,6 +123,7 @@ pub fn no_player(
         v_flex()
             .gap_4()
             .child(text.clone())
+            .children(default)
             .child(t("playDemoHint"))
             .child(h_flex().child(demo))
     };
@@ -111,6 +135,28 @@ pub fn no_player(
             window,
             cx,
         );
+}
+
+/// Has the default account play the instance from now on, and starts it.
+fn play_as_default(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
+    let how = PlayOptions {
+        player: PlayAs {
+            account: None,
+            ..how.player
+        },
+        ..how
+    };
+    let handle = window.window_handle();
+    let change = Op::Edit {
+        id: id.clone(),
+        change: Change::DefaultAccount,
+    };
+    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+        if result.is_ok() {
+            let _ = handle.update(cx, |_, window, cx| start(id, how, window, cx));
+        }
+    };
+    InFlight::start_then(change, then, cx);
 }
 
 /// Plays the modpack `pack` with the instance `to`, or with a new one. `always`

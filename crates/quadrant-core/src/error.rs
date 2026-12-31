@@ -98,6 +98,9 @@ error_codes! {
     InstanceRunning => "errorInstanceRunning",
     /// The modpack an instance plays with is gone.
     InstanceModpackMissing => "errorInstanceModpackMissing",
+    /// The file is no picture that Minecraft takes as a skin.
+    NotASkin => "errorNotASkin",
+    SkinMissing => "errorSkinMissing",
     DeletedMissing => "errorDeletedMissing",
     DeletedFromMissing => "errorDeletedFromMissing",
     WorldMissing => "errorWorldMissing",

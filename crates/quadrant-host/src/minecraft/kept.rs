@@ -1,21 +1,27 @@
-//! What this computer keeps of a connected Minecraft account: the session in
-//! memory, and the data key and the verified player in the keyring.
+//! What this computer keeps of the connected Minecraft accounts: the sessions
+//! in memory, and the data keys and the verified players in the keyring. Each
+//! connection has entries of its own there, since Windows takes only short
+//! ones, and [`KNOWN`] has the connections there can be entries of.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use quadrant_core::{
     account::minecraft::{
-        Connection,
-        envelope::DataKey,
+        Connection, ConnectionId,
+        envelope::{DataKey, Owner},
         secret::Secret,
         xbox::{MinecraftSession, Profile},
     },
     error::ErrorCode,
     ports::{SecretStore as _, SettingsStore as _},
-    settings::ASK_MINECRAFT_PASSWORD,
+    settings::{ASK_MINECRAFT_PASSWORD, Setting},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::Result;
@@ -24,12 +30,39 @@ use crate::{
     keyring::{KeyringSecretStore, LAST_LOGIN},
 };
 
-/// The keyring entry of the data key: the id of the Quadrant account, a colon
-/// and the key.
-const DATA_KEY: &str = "minecraftDataKey";
+/// The connections as they were last heard of, the default one first, and any
+/// other that has something in the keyring. It names nobody.
+const KNOWN: Setting<Known> = Setting::new("minecraftAccounts", Known::default);
 
-/// The keyring entry of the [`Verified`] player, as JSON.
-const PLAYER: &str = "minecraftPlayer";
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+struct Known(Vec<ConnectionId>);
+
+impl From<Known> for Value {
+    fn from(Known(ids): Known) -> Self {
+        // Without any there is no setting.
+        if ids.is_empty() {
+            Self::Null
+        } else {
+            ids.into()
+        }
+    }
+}
+
+/// How long a player who can reach the network plays offline without a new
+/// proof that the game is theirs.
+const PROOF_LASTS: Duration = Duration::days(30);
+
+/// The keyring entry of a connection's data key: whose envelope it opens, a
+/// colon and the key.
+fn data_key(id: ConnectionId) -> String {
+    format!("minecraftDataKey-{id}")
+}
+
+/// The keyring entry of a connection's [`Verified`] player, as JSON.
+fn player_key(id: ConnectionId) -> String {
+    format!("minecraftPlayer-{id}")
+}
 
 /// A player who had a Minecraft session on this computer, which proves that the
 /// game is theirs. It is in the keyring rather than in a file, so that nobody
@@ -39,16 +72,25 @@ struct Verified {
     /// [`LAST_LOGIN`] of the sign-in to Quadrant ID it belongs to. A build
     /// without Minecraft accounts signs out and in without deleting this.
     login: Option<String>,
-    /// The connection it belongs to, as in [`State::session_of`].
+    /// The connection it belongs to, as in [`Held`].
     connected_at: DateTime<Utc>,
-    uuid: String,
+    uuid: Uuid,
     name: String,
+    /// When that session was got.
+    at: DateTime<Utc>,
 }
 
-/// The account a data key is for, which is part of what it encrypts, and the
-/// key.
+/// A player who may play offline.
+pub(super) struct Proven {
+    pub(super) id: ConnectionId,
+    pub(super) profile: Profile,
+    /// Whether the proof counts only while no new one can be got.
+    pub(super) is_old: bool,
+}
+
+/// Whose envelope a data key opens, and the key.
 pub(super) struct AccountKey {
-    pub(super) account_id: String,
+    pub(super) owner: Owner,
     pub(super) key: DataKey,
 }
 
@@ -56,6 +98,14 @@ pub(super) struct Kept {
     secrets: KeyringSecretStore,
     config: ConfigStore,
     state: Mutex<State>,
+}
+
+/// The session of a connection.
+struct Held {
+    session: MinecraftSession,
+    /// When the connection was made, which tells it from a later sign-in under
+    /// the same id.
+    connected_at: DateTime<Utc>,
 }
 
 #[derive(Default)]
@@ -66,15 +116,26 @@ struct State {
     /// Counts the sign-ins and sign-outs, so nothing that began before one is
     /// kept after it.
     sign_in: u64,
-    /// Counts what was kept, so an older answer about the connection doesn't
+    /// Counts what was kept, so an older answer about the connections doesn't
     /// throw away something newer.
     changes: u64,
-    session: Option<MinecraftSession>,
-    /// When the connection the session came from was made, which tells it from
-    /// one that replaced it.
-    session_of: Option<DateTime<Utc>>,
-    /// The revision of the envelope that the stored key was last seen to open.
-    key_fits: Option<i64>,
+    sessions: HashMap<ConnectionId, Held>,
+    /// Every player that was heard of since the sign-in, also of a connection
+    /// that is gone or refused by now.
+    heard_of: HashMap<Uuid, String>,
+    /// The revision of the envelope that a stored key was last seen to open.
+    key_fits: HashMap<ConnectionId, i64>,
+}
+
+impl State {
+    /// Forgets the account that was signed in.
+    fn start_over(&mut self) {
+        self.sign_in += 1;
+        self.changes += 1;
+        self.sessions.clear();
+        self.heard_of.clear();
+        self.key_fits.clear();
+    }
 }
 
 impl Kept {
@@ -98,13 +159,10 @@ impl Kept {
     }
 
     /// The session, while it is good.
-    pub(super) fn session(&self) -> Option<MinecraftSession> {
+    pub(super) fn session(&self, id: ConnectionId) -> Option<MinecraftSession> {
         let state = self.state();
-        state
-            .session
-            .as_ref()
-            .filter(|session| session.is_fresh())
-            .cloned()
+        let held = state.sessions.get(&id)?;
+        held.session.is_fresh().then(|| held.session.clone())
     }
 
     /// Fails when the account of `sign_in` is no longer signed in.
@@ -112,49 +170,60 @@ impl Kept {
         self.state_of(sign_in).map(drop)
     }
 
-    /// Drops what belongs to a connection that another computer removed or
-    /// replaced.
-    pub(super) fn follow(&self, changes: u64, connection: Option<&Connection>) {
+    /// Drops what belongs to connections that are gone, over or made anew, as
+    /// `connections` are all there are.
+    pub(super) fn follow(&self, changes: u64, connections: &[Connection]) {
         let mut state = self.state();
+        state.heard_of.extend(
+            connections
+                .iter()
+                .filter_map(|connection| Some((connection.uuid?, connection.name.clone()?))),
+        );
         if state.changes != changes {
             return;
         }
-        match connection {
-            None => {
-                state.session = None;
-                self.delete_key();
-                self.delete_player();
-            }
-            Some(connection) => {
-                let replaced = state.session_of != Some(connection.connected_at);
-                let is_another = |session: &mut MinecraftSession| {
-                    connection.uuid.as_deref().is_some_and(|uuid| {
-                        Uuid::parse_str(uuid).ok() != Some(session.profile.uuid)
-                    })
-                };
-                state
-                    .session
-                    .take_if(|session| replaced || is_another(session));
-                if self
-                    .stored_player()
-                    .is_some_and(|player| player.connected_at != connection.connected_at)
-                {
-                    self.delete_player();
-                }
+        let ids: Vec<_> = connections.iter().map(|connection| connection.id).collect();
+        for id in self.known() {
+            if !ids.contains(&id) {
+                self.forget(&mut state, id);
             }
         }
+        for connection in connections {
+            let id = connection.id;
+            let is_other = state.sessions.get(&id).is_some_and(|held| {
+                let player = held.session.profile.uuid;
+                held.connected_at != connection.connected_at
+                    || connection.uuid.is_some_and(|uuid| uuid != player)
+            });
+            if is_other {
+                state.sessions.remove(&id);
+            }
+            // Another computer may have been told that the sign-in is over.
+            if self.stored_player(id).is_some_and(|player| {
+                connection.needs_reconnect || player.connected_at != connection.connected_at
+            }) {
+                self.delete_player(id);
+            }
+        }
+        self.keep_known(|known| known.clone_from(&ids));
     }
 
     /// Forgets everything of the account, for a sign-out or another sign-in.
     /// What is under way for it keeps nothing afterwards.
     pub(super) fn forget_account(&self) -> quadrant_core::Result<()> {
         let mut state = self.state();
-        state.sign_in += 1;
-        state.changes += 1;
-        state.session = None;
-        self.secrets
-            .delete_secret(PLAYER)
-            .and(self.secrets.delete_secret(DATA_KEY))
+        state.start_over();
+        let mut forgotten = Ok(());
+        for id in self.known() {
+            let deleted =
+                [player_key(id), data_key(id)].map(|key| self.secrets.delete_secret(&key));
+            forgotten = forgotten.and(deleted.into_iter().collect());
+        }
+        if forgotten.is_ok() {
+            self.config
+                .edit(|values| KNOWN.write(values, Known::default()))?;
+        }
+        forgotten
     }
 
     pub(super) fn keep_session(
@@ -164,141 +233,223 @@ impl Kept {
         connection: &Connection,
     ) -> Result<()> {
         let mut state = self.state_of(sign_in)?;
-        self.keep_player(&Verified {
+        let verified = Verified {
             login: state.login.clone(),
             connected_at: connection.connected_at,
-            uuid: session.profile.uuid.to_string(),
+            uuid: session.profile.uuid,
             name: session.profile.name.clone(),
-        });
-        state.session = Some(session);
-        state.session_of = Some(connection.connected_at);
+            at: Utc::now(),
+        };
+        self.keep_player(connection.id, &verified);
+        state.heard_of.insert(verified.uuid, verified.name);
+        let held = Held {
+            session,
+            connected_at: connection.connected_at,
+        };
+        state.sessions.insert(connection.id, held);
         state.changes += 1;
         Ok(())
     }
 
     /// Forgets everything of a connection that is gone.
-    pub(super) fn forget_connection(&self, sign_in: u64) {
+    pub(super) fn forget_connection(&self, sign_in: u64, id: ConnectionId) {
         if let Ok(mut state) = self.state_of(sign_in) {
-            state.session = None;
             state.changes += 1;
-            self.delete_key();
-            self.delete_player();
+            self.forget(&mut state, id);
         }
     }
 
+    fn forget(&self, state: &mut State, id: ConnectionId) {
+        state.sessions.remove(&id);
+        state.key_fits.remove(&id);
+        self.delete_key(id);
+        self.delete_player(id);
+    }
+
     /// Forgets what a password locked meanwhile. Who the player is stays true.
-    pub(super) fn lock(&self, sign_in: u64) {
+    pub(super) fn lock(&self, sign_in: u64, id: ConnectionId) {
         if let Ok(mut state) = self.state_of(sign_in) {
-            state.session = None;
+            state.sessions.remove(&id);
             state.changes += 1;
-            self.delete_key();
+            self.delete_key(id);
         }
     }
 
     /// Forgets who the player is once Microsoft or Minecraft refused them.
-    pub(super) fn forget_player(&self, sign_in: u64) {
+    pub(super) fn forget_player(&self, sign_in: u64, id: ConnectionId) {
         if let Ok(_state) = self.state_of(sign_in) {
-            self.delete_player();
+            self.delete_player(id);
         }
     }
 
-    /// Whoever last had a session for the account that is signed in now.
-    pub(super) fn player(&self) -> Option<Profile> {
+    /// The players who last had a session for the account that is signed in
+    /// now, the one of the default connection first.
+    pub(super) fn players(&self) -> Vec<Proven> {
         let state = self.state();
-        let player = self.stored_player()?;
-        if player.login != state.login {
-            return None;
+        let ids = self.known().into_iter();
+        let proven = ids.filter_map(|id| {
+            let player = self.stored_player(id)?;
+            let age = Utc::now() - player.at;
+            (player.login == state.login).then_some(Proven {
+                id,
+                profile: Profile {
+                    uuid: player.uuid,
+                    name: player.name,
+                },
+                // One from the future is as good as none.
+                is_old: !(Duration::zero()..PROOF_LASTS).contains(&age),
+            })
+        });
+        proven.collect()
+    }
+
+    /// Everybody that is known here, whether or not they may play.
+    pub(super) fn everybody(&self) -> Vec<Profile> {
+        let state = self.state();
+        let stored = self.known().into_iter();
+        let stored = stored.filter_map(|id| self.stored_player(id));
+        let stored = stored.map(|player| (player.uuid, player.name));
+        let heard_of = state.heard_of.clone().into_iter();
+        let players = stored.chain(heard_of);
+        players.map(|(uuid, name)| Profile { uuid, name }).collect()
+    }
+
+    /// Whose the last session of a connection was.
+    pub(super) fn player(&self, id: ConnectionId) -> Option<Uuid> {
+        let _state = self.state();
+        Some(self.stored_player(id)?.uuid)
+    }
+
+    /// The default connection, as far as this computer heard.
+    pub(super) fn default_id(&self) -> Option<ConnectionId> {
+        let _state = self.state();
+        self.known().first().copied()
+    }
+
+    fn known(&self) -> Vec<ConnectionId> {
+        self.config
+            .get(&KNOWN)
+            .unwrap_or_else(|error| {
+                log::warn!("Couldn't read which Minecraft accounts are known: {error:#}");
+                Known::default()
+            })
+            .0
+    }
+
+    fn keep_known(&self, change: impl Fn(&mut Vec<ConnectionId>)) {
+        let mut known = self.known();
+        change(&mut known);
+        if known == self.known() {
+            return;
         }
-        Some(Profile {
-            uuid: Uuid::parse_str(&player.uuid).ok()?,
-            name: player.name,
-        })
+        let kept = self.config.edit(|values| {
+            let Known(mut known) = KNOWN.read(values);
+            change(&mut known);
+            KNOWN.write(values, Known(known));
+        });
+        if let Err(error) = kept {
+            log::warn!("Couldn't keep which Minecraft accounts there are: {error:#}");
+        }
+    }
+
+    /// Before anything of it goes into the keyring, so that it is found again.
+    fn know(&self, id: ConnectionId) {
+        self.keep_known(|known| {
+            if !known.contains(&id) {
+                known.push(id);
+            }
+        });
     }
 
     /// Without it there is no playing offline, which is no reason to fail.
-    fn keep_player(&self, player: &Verified) {
-        let kept = serde_json::to_string(player)
+    fn keep_player(&self, id: ConnectionId, verified: &Verified) {
+        self.know(id);
+        let kept = serde_json::to_string(verified)
             .map_err(anyhow::Error::from)
-            .and_then(|text| self.secrets.set_secret(PLAYER, &text));
+            .and_then(|text| self.secrets.set_secret(&player_key(id), &text));
         if let Err(error) = kept {
             log::warn!("Couldn't keep who plays Minecraft: {error:#}");
         }
     }
 
-    fn stored_player(&self) -> Option<Verified> {
-        let text = self.secrets.get_secret(PLAYER).ok()??;
+    fn stored_player(&self, id: ConnectionId) -> Option<Verified> {
+        let text = self.secrets.get_secret(&player_key(id)).ok()??;
         serde_json::from_str(&text).ok()
     }
 
-    fn delete_player(&self) {
-        if let Err(error) = self.secrets.delete_secret(PLAYER) {
+    fn delete_player(&self, id: ConnectionId) {
+        if let Err(error) = self.secrets.delete_secret(&player_key(id)) {
             log::warn!("Couldn't delete who plays Minecraft: {error:#}");
         }
     }
 
     /// Without it the password is asked for again, which is no reason to fail.
-    pub(super) fn keep_key(&self, sign_in: u64, key: &AccountKey) {
+    pub(super) fn keep_key(&self, sign_in: u64, id: ConnectionId, key: &AccountKey) {
         // The guard is held until the end, so that signing out waits and then
         // deletes the key.
         let Ok(mut state) = self.state_of(sign_in) else {
             return;
         };
         state.changes += 1;
-        state.key_fits = None;
+        state.key_fits.remove(&id);
         if self.asks_every_time().unwrap_or(true) {
-            return self.delete_key();
+            return self.delete_key(id);
         }
-        let text = Secret::new(format!("{}:{}", key.account_id, key.key.to_text().expose()));
-        if let Err(error) = self.secrets.set_secret(DATA_KEY, text.expose()) {
+        self.know(id);
+        let (owner, key) = (key.owner.as_text(), key.key.to_text());
+        let text = Secret::new(format!("{owner}:{}", key.expose()));
+        if let Err(error) = self.secrets.set_secret(&data_key(id), text.expose()) {
             log::warn!("Couldn't keep the Minecraft key: {error:#}");
         }
     }
 
-    pub(super) fn forget_key(&self, sign_in: u64) {
+    pub(super) fn forget_key(&self, sign_in: u64, id: ConnectionId) {
         if let Ok(mut state) = self.state_of(sign_in) {
             state.changes += 1;
-            self.delete_key();
+            self.delete_key(id);
         }
     }
 
     /// Whether the stored key is known to open the envelope at `revision`.
-    pub(super) fn key_fits(&self, revision: i64) -> bool {
-        self.state().key_fits == Some(revision)
+    pub(super) fn key_fits(&self, id: ConnectionId, revision: i64) -> bool {
+        self.state().key_fits.get(&id) == Some(&revision)
     }
 
     /// Takes in whether the stored key opens the envelope at `revision`, and
     /// forgets one that doesn't. Nothing of that counts once something was kept
     /// since `changes`, which can have been another key.
-    pub(super) fn tried_key(&self, changes: u64, revision: i64, fits: bool) {
+    pub(super) fn tried_key(&self, changes: u64, id: ConnectionId, revision: i64, fits: bool) {
         let mut state = self.state();
         if state.changes != changes {
             return;
         }
-        state.key_fits = fits.then_some(revision);
-        if !fits {
-            self.delete_key();
+        if fits {
+            state.key_fits.insert(id, revision);
+        } else {
+            state.key_fits.remove(&id);
+            self.delete_key(id);
         }
     }
 
     /// Deletes a key that is of no more use, so failing to does no harm.
-    fn delete_key(&self) {
-        if let Err(error) = self.secrets.delete_secret(DATA_KEY) {
+    fn delete_key(&self, id: ConnectionId) {
+        if let Err(error) = self.secrets.delete_secret(&data_key(id)) {
             log::warn!("Couldn't delete the Minecraft key: {error:#}");
         }
     }
 
-    pub(super) fn stored_key(&self) -> Result<Option<AccountKey>> {
+    pub(super) fn stored_key(&self, id: ConnectionId) -> Result<Option<AccountKey>> {
         if self.asks_every_time()? {
             // The setting can have been changed without `ask_every_time`.
-            self.delete_key();
+            self.delete_key(id);
             return Ok(None);
         }
-        let Some(text) = self.secrets.get_secret(DATA_KEY)?.map(Secret::new) else {
+        let Some(text) = self.secrets.get_secret(&data_key(id))?.map(Secret::new) else {
             return Ok(None);
         };
-        Ok(text.expose().rsplit_once(':').and_then(|(id, key)| {
+        Ok(text.expose().rsplit_once(':').and_then(|(owner, key)| {
             Some(AccountKey {
-                account_id: id.to_string(),
+                owner: Owner::from_text(owner),
                 key: DataKey::from_text(&Secret::new(key.to_string()))?,
             })
         }))
@@ -312,7 +463,9 @@ impl Kept {
         self.config
             .change(|values| ASK_MINECRAFT_PASSWORD.write(values, ask))?;
         if ask {
-            self.secrets.delete_secret(DATA_KEY)?;
+            for id in self.known() {
+                self.secrets.delete_secret(&data_key(id))?;
+            }
         }
         Ok(())
     }
@@ -323,10 +476,7 @@ impl Kept {
             && login != state.login
         {
             state.login = login;
-            state.sign_in += 1;
-            state.changes += 1;
-            state.session = None;
-            state.key_fits = None;
+            state.start_over();
         }
         state
     }
@@ -337,6 +487,17 @@ impl Kept {
             return Err(anyhow::Error::from(ErrorCode::SignedOut).into());
         }
         Ok(state)
+    }
+
+    /// Has the proof of everybody here be as old as this.
+    #[cfg(test)]
+    pub(super) fn age_players(&self, age: Duration) {
+        for id in self.known() {
+            if let Some(mut verified) = self.stored_player(id) {
+                verified.at -= age;
+                self.keep_player(id, &verified);
+            }
+        }
     }
 }
 
@@ -356,11 +517,10 @@ mod tests {
         let kept = Kept::new(folders.secrets(), folders.config.clone());
         let token = Secret::new("token".into());
         let password = Password::new("p".into()).unwrap();
-        let (_, key) = Envelope::seal(&token, &password, "user-1").unwrap();
-        let key = AccountKey {
-            account_id: "user-1".to_string(),
-            key,
-        };
+        let id = ConnectionId(Uuid::from_u128(7));
+        let owner = Owner::new("user-1", id);
+        let (_, key) = Envelope::seal(&token, &password, &owner).unwrap();
+        let key = AccountKey { owner, key };
         let session = MinecraftSession {
             access_token: token,
             profile: Profile {
@@ -370,6 +530,8 @@ mod tests {
             expires_at: Utc::now() + Duration::days(1),
         };
         let connection = Connection {
+            id,
+            is_default: true,
             protection: Protection::Password,
             revision: 1,
             needs_reconnect: false,
@@ -378,7 +540,7 @@ mod tests {
             connected_at: Utc::now(),
         };
         let keep = |sign_in| {
-            kept.keep_key(sign_in, &key);
+            kept.keep_key(sign_in, id, &key);
             kept.keep_session(sign_in, session.clone(), &connection)
                 .is_ok()
         };
@@ -386,13 +548,13 @@ mod tests {
         let over = kept.sign_in();
         kept.forget_account().unwrap();
         assert!(!keep(over));
-        assert!(kept.session().is_none() && kept.stored_key().unwrap().is_none());
+        assert!(kept.session(id).is_none() && kept.stored_key(id).unwrap().is_none());
 
         let over = kept.sign_in();
         assert!(keep(over));
         // As another process does when it signs in.
         folders.set(&LAST_LOGIN, Some("another".to_string()));
-        assert!(kept.session().is_none());
+        assert!(kept.session(id).is_none());
         assert!(!keep(over));
         assert!(keep(kept.sign_in()));
     }

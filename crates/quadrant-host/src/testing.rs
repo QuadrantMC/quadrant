@@ -38,7 +38,7 @@ mod minecraft;
 
 pub(crate) use cloud::{ApiBase, Fixture};
 #[cfg(feature = "launcher")]
-pub(crate) use minecraft::{FakeMinecraft, JEB, NOTCH};
+pub(crate) use minecraft::{FakeMinecraft, JEB, Looks, NOTCH, skin, uuid};
 
 /// The one modpack here, and its id in the cloud once it is synced.
 pub(crate) const PACK: &str = "pack";

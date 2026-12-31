@@ -173,7 +173,7 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
     let other = made.instances[3].instance.id().to_string();
     stage.update(|window, cx| {
         play::no_player(
-            &MinecraftError::NotConnected,
+            &MinecraftError::NotConnected.into(),
             other,
             Default::default(),
             window,

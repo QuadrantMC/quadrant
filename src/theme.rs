@@ -700,6 +700,7 @@ pub enum Tone {
     Neutral,
     /// slate-800 on a slate-700 bar, where [`Self::Neutral`]'s hover would
     /// melt into the bar: slate-600 on hover.
+    #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     Inset,
     /// slate-800 that turns red-700 on hover: delete.
     Destructive,

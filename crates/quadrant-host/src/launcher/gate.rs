@@ -3,7 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
 };
 
 use chrono::Utc;
@@ -17,7 +17,9 @@ use quadrant_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{InstanceState, Launcher, lock, record::Record, slot::is_installing};
+use super::{
+    InstanceState, Launcher, lock, others::LOOK_AGAIN, record::Record, slot::is_installing,
+};
 use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN};
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
@@ -51,10 +53,9 @@ fn kept(values: &Values) -> Option<Answer> {
     answer.filter(|answer| answer.login == LAST_LOGIN.read(values))
 }
 
-/// Whether the launcher is shown, as far as the data folder says.
-fn is_due(always_shown: bool, values: &Values, instances: &Instances) -> bool {
-    let is_granted = || kept(values).is_some_and(|answer| names_it(&answer.features));
-    always_shown || is_granted() || is_busy(instances)
+/// Whether the launcher is shown whatever is under way.
+fn is_granted(always_shown: bool, values: &Values) -> bool {
+    always_shown || kept(values).is_some_and(|answer| names_it(&answer.features))
 }
 
 pub(super) fn names_it(features: &[String]) -> bool {
@@ -71,7 +72,7 @@ impl QuadrantHostOptions {
         let folder = INSTANCES_FOLDER.read(&values).map(PathBuf::from);
         let chosen = Arc::new(move || Ok(folder.clone()));
         let instances = Instances::in_chosen(&self.data_dir, chosen);
-        is_due(names_it(&self.features), &values, &instances)
+        is_granted(names_it(&self.features), &values) || is_busy(&instances)
     }
 }
 
@@ -125,11 +126,35 @@ impl Launcher {
     pub(crate) fn decide(&self) {
         let mut shown = lock(&self.inner.shown);
         let values = self.inner.config.entries().unwrap_or_default();
-        let now =
-            is_due(self.inner.always_shown, &values, &self.inner.instances) || self.has_a_job();
+        let is_settled = is_granted(self.inner.always_shown, &values) || self.has_a_job();
+        let is_others = !is_settled && is_busy(&self.inner.instances);
+        let now = is_settled || is_others;
         if std::mem::replace(&mut *shown, now) != now {
             self.inner.events.publish(HostEvent::LauncherShown(now));
         }
+        drop(shown);
+        if is_others {
+            self.decide_again();
+        }
+    }
+
+    /// Decides again in a moment, since another process doesn't tell when it is
+    /// done. The session's work can't look for that: it ends with the sign-in.
+    fn decide_again(&self) {
+        // The app has no runtime yet when it makes its host. It asks for the
+        // account soon after, which decides too.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.inner.decides_again.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let launcher = self.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(LOOK_AGAIN).await;
+            launcher.inner.decides_again.store(false, Ordering::Relaxed);
+            launcher.decide();
+        });
     }
 
     /// Whether this process has a game or an install, also one that its files

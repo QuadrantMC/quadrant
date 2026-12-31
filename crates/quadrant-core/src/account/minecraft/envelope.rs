@@ -13,8 +13,9 @@
 //! - Argon2id (version 0x13, 32 bytes out) of the password in NFC and the
 //!   16 byte salt gives the key that encrypts the data key.
 //! - Both use XChaCha20-Poly1305 with a random 24 byte nonce. Their associated
-//!   data is `quadrant-minecraft/v1/wrapped-key/<account id>` and
-//!   `quadrant-minecraft/v1/refresh-token/<account id>`.
+//!   data is `quadrant-minecraft/v1/wrapped-key/<account id>/<connection id>`
+//!   and `quadrant-minecraft/v1/refresh-token/<account id>/<connection id>`, so
+//!   no envelope opens as another account's or another connection's.
 //!
 //! Renewing the token needs only the data key. A new password makes a new data
 //! key and salt.
@@ -31,7 +32,10 @@ use chacha20poly1305::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::secret::{Password, Secret};
+use super::{
+    ConnectionId,
+    secret::{Password, Secret},
+};
 
 const VERSION: u32 = 1;
 const ALGORITHM: &str = "argon2id";
@@ -55,6 +59,27 @@ pub enum EnvelopeError {
     WrongKey,
     /// This computer couldn't derive the key, for example for want of memory.
     Failed,
+}
+
+/// Whose sign-in an envelope holds: the Quadrant ID's and which of its
+/// connections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner(String);
+
+impl Owner {
+    pub fn new(account_id: &str, connection: ConnectionId) -> Self {
+        Self(format!("{account_id}/{connection}"))
+    }
+
+    /// As text for a keyring.
+    pub fn as_text(&self) -> &str {
+        &self.0
+    }
+
+    /// What [`Self::as_text`] gave.
+    pub fn from_text(text: &str) -> Self {
+        Self(text.to_string())
+    }
 }
 
 /// Opens one envelope and the ones resealed from it, without the password.
@@ -147,12 +172,12 @@ enum Part {
 }
 
 impl Part {
-    fn associated_data(self, account_id: &str) -> String {
+    fn associated_data(self, owner: &Owner) -> String {
         let label = match self {
             Self::WrappedKey => "wrapped-key",
             Self::RefreshToken => "refresh-token",
         };
-        format!("quadrant-minecraft/v{VERSION}/{label}/{account_id}")
+        format!("quadrant-minecraft/v{VERSION}/{label}/{}", owner.0)
     }
 }
 
@@ -161,29 +186,29 @@ impl Envelope {
     pub fn seal(
         refresh_token: &Secret,
         password: &Password,
-        account_id: &str,
+        owner: &Owner,
     ) -> Result<(Self, DataKey), EnvelopeError> {
-        Self::seal_with(Kdf::new(65_536, 3, 1)?, refresh_token, password, account_id)
+        Self::seal_with(Kdf::new(65_536, 3, 1)?, refresh_token, password, owner)
     }
 
     fn seal_with(
         kdf: Kdf,
         refresh_token: &Secret,
         password: &Password,
-        account_id: &str,
+        owner: &Owner,
     ) -> Result<(Self, DataKey), EnvelopeError> {
         let key = DataKey::generate()?;
         let (key_nonce, wrapped_key) = encrypt(
             &kdf.derive(password)?,
             key.0.as_slice(),
             Part::WrappedKey,
-            account_id,
+            owner,
         )?;
         let (nonce, ciphertext) = encrypt(
             &key,
             refresh_token.expose().as_bytes(),
             Part::RefreshToken,
-            account_id,
+            owner,
         )?;
         let envelope = Self {
             v: VERSION,
@@ -222,25 +247,25 @@ impl Envelope {
 
     /// The data key, which [`EnvelopeError::WrongKey`] says `password` doesn't
     /// give.
-    pub fn unlock(&self, password: &Password, account_id: &str) -> Result<DataKey, EnvelopeError> {
+    pub fn unlock(&self, password: &Password, owner: &Owner) -> Result<DataKey, EnvelopeError> {
         let key = decrypt(
             &self.kdf.derive(password)?,
             &self.key_nonce,
             &self.wrapped_key,
             Part::WrappedKey,
-            account_id,
+            owner,
         )?;
         DataKey::from_bytes(&key).ok_or(EnvelopeError::Damaged)
     }
 
     /// The refresh token inside.
-    pub fn open(&self, key: &DataKey, account_id: &str) -> Result<Secret, EnvelopeError> {
+    pub fn open(&self, key: &DataKey, owner: &Owner) -> Result<Secret, EnvelopeError> {
         let token = decrypt(
             key,
             &self.nonce,
             &self.ciphertext,
             Part::RefreshToken,
-            account_id,
+            owner,
         )?;
         let token = std::str::from_utf8(&token).map_err(|_| EnvelopeError::Damaged)?;
         Ok(Secret::new(token.to_string()))
@@ -252,13 +277,13 @@ impl Envelope {
         &self,
         key: &DataKey,
         refresh_token: &Secret,
-        account_id: &str,
+        owner: &Owner,
     ) -> Result<Self, EnvelopeError> {
         let (nonce, ciphertext) = encrypt(
             key,
             refresh_token.expose().as_bytes(),
             Part::RefreshToken,
-            account_id,
+            owner,
         )?;
         Ok(Self {
             nonce,
@@ -273,7 +298,7 @@ fn encrypt(
     key: &DataKey,
     plaintext: &[u8],
     part: Part,
-    account_id: &str,
+    owner: &Owner,
 ) -> Result<(String, String), EnvelopeError> {
     let nonce = random::<NONCE_BYTES>()?;
     let ciphertext = cipher(key)
@@ -281,7 +306,7 @@ fn encrypt(
             &XNonce::from(nonce),
             Payload {
                 msg: plaintext,
-                aad: part.associated_data(account_id).as_bytes(),
+                aad: part.associated_data(owner).as_bytes(),
             },
         )
         .map_err(|_| EnvelopeError::Failed)?;
@@ -293,7 +318,7 @@ fn decrypt(
     nonce: &str,
     ciphertext: &str,
     part: Part,
-    account_id: &str,
+    owner: &Owner,
 ) -> Result<Zeroizing<Vec<u8>>, EnvelopeError> {
     let nonce = decode::<NONCE_BYTES>(nonce)?;
     let ciphertext = STANDARD
@@ -304,7 +329,7 @@ fn decrypt(
             &XNonce::from(nonce),
             Payload {
                 msg: &ciphertext,
-                aad: part.associated_data(account_id).as_bytes(),
+                aad: part.associated_data(owner).as_bytes(),
             },
         )
         .map(Zeroizing::new)
@@ -334,7 +359,13 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    const ACCOUNT: &str = "user-1";
+    fn owner() -> Owner {
+        of("user-1", "8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42")
+    }
+
+    fn of(account: &str, connection: &str) -> Owner {
+        Owner::new(account, ConnectionId(connection.parse().unwrap()))
+    }
 
     fn token(text: &str) -> Secret {
         Secret::new(text.to_string())
@@ -347,7 +378,7 @@ mod tests {
     /// Sealed with the least Argon2 takes.
     fn sealed(text: &str) -> (Envelope, DataKey) {
         let kdf = Kdf::new(8, 1, 1).unwrap();
-        Envelope::seal_with(kdf, &token("refresh"), &password(text), ACCOUNT).unwrap()
+        Envelope::seal_with(kdf, &token("refresh"), &password(text), &owner()).unwrap()
     }
 
     fn with(envelope: &Envelope, pointer: &str, value: Value) -> String {
@@ -359,7 +390,7 @@ mod tests {
     #[test]
     fn a_new_envelope_has_the_agreed_cost_and_opens_with_its_password() {
         let (envelope, _) =
-            Envelope::seal(&token("refresh"), &password("password"), ACCOUNT).unwrap();
+            Envelope::seal(&token("refresh"), &password("password"), &owner()).unwrap();
         let json: Value = serde_json::from_str(&envelope.to_json()).unwrap();
         assert_eq!(json["v"], 1);
         assert_eq!(json["kdf"]["alg"], "argon2id");
@@ -369,48 +400,56 @@ mod tests {
         assert!(!json.to_string().contains("refresh"));
 
         let read = Envelope::parse(&envelope.to_json()).unwrap();
-        let key = read.unlock(&password("password"), ACCOUNT).unwrap();
-        assert_eq!(read.open(&key, ACCOUNT).unwrap().expose(), "refresh");
+        let key = read.unlock(&password("password"), &owner()).unwrap();
+        assert_eq!(read.open(&key, &owner()).unwrap().expose(), "refresh");
     }
 
-    /// Made without this module, by Node's Argon2 and libsodium. If it stops
+    /// Made without this module, by libsodium. If it stops
     /// opening, so do the envelopes of everyone who has a password.
     #[test]
     fn an_envelope_made_by_other_libraries_opens() {
-        let envelope = r#"{"v":1,"kdf":{"alg":"argon2id","m":64,"t":2,"p":1,"salt":"AAECAwQFBgcICQoLDA0ODw=="},"key_nonce":"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX","wrapped_key":"hJwwnz2DlHNxue0FaWhfStpSecf6GDDy9fTLVHt6J3OVHgwwvzzrtz1enoQO8nxT","nonce":"WFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5v","ciphertext":"23m+8D6kthTgajow8WAzZxXiS6J/bvIT+MRcBK4="}"#;
+        let envelope = r#"{"v":1,"kdf":{"alg":"argon2id","m":64,"t":2,"p":1,"salt":"AAECAwQFBgcICQoLDA0ODw=="},"key_nonce":"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX","wrapped_key":"hJwwnz2DlHNxue0FaWhfStpSecf6GDDy9fTLVHt6J3O5k0wTwtYqUrfnhMDLhp43","nonce":"WFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5v","ciphertext":"23m+8D6kthTgajow8Y4eLRq1gAVldsAO/pCTHYI="}"#;
         let envelope = Envelope::parse(envelope).unwrap();
-        let key = envelope.unlock(&password("cafe\u{301} ключ"), ACCOUNT);
-        let token = envelope.open(&key.unwrap(), ACCOUNT).unwrap();
+        let key = envelope.unlock(&password("cafe\u{301} ключ"), &owner());
+        let token = envelope.open(&key.unwrap(), &owner()).unwrap();
         assert_eq!(token.expose(), "refresh-token");
     }
 
     #[test]
-    fn only_the_password_and_the_account_it_was_sealed_with_open_it() {
+    fn only_the_password_and_the_connection_it_was_sealed_with_open_it() {
         let (envelope, key) = sealed("password");
-        let unlocked = |text, account| envelope.unlock(&password(text), account).map(drop);
-        assert_eq!(unlocked("password", ACCOUNT), Ok(()));
-        assert_eq!(unlocked("Password", ACCOUNT), Err(EnvelopeError::WrongKey));
-        assert_eq!(unlocked("password", "user-2"), Err(EnvelopeError::WrongKey));
-        assert_eq!(envelope.open(&key, "user-2"), Err(EnvelopeError::WrongKey));
+        let unlocked = |text, owner: &Owner| envelope.unlock(&password(text), owner).map(drop);
+        assert_eq!(unlocked("password", &owner()), Ok(()));
+        assert_eq!(unlocked("Password", &owner()), Err(EnvelopeError::WrongKey));
+        for other in [
+            of("user-2", "8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e42"),
+            of("user-1", "8b0f2c5e-6f0e-4a53-9d0a-0c5b9a1d7e43"),
+        ] {
+            assert_eq!(unlocked("password", &other), Err(EnvelopeError::WrongKey));
+            assert_eq!(envelope.open(&key, &other), Err(EnvelopeError::WrongKey));
+        }
         let (_, other) = sealed("password");
-        assert_eq!(envelope.open(&other, ACCOUNT), Err(EnvelopeError::WrongKey));
+        assert_eq!(
+            envelope.open(&other, &owner()),
+            Err(EnvelopeError::WrongKey)
+        );
     }
 
     #[test]
     fn a_password_opens_it_however_its_letters_are_composed() {
         let (envelope, _) = sealed("caf\u{e9}");
-        assert!(envelope.unlock(&password("cafe\u{301}"), ACCOUNT).is_ok());
+        assert!(envelope.unlock(&password("cafe\u{301}"), &owner()).is_ok());
     }
 
     #[test]
     fn a_resealed_envelope_holds_the_new_token_under_the_same_password() {
         let (envelope, key) = sealed("password");
         let kept = DataKey::from_text(&key.to_text()).unwrap();
-        let resealed = envelope.reseal(&kept, &token("renewed"), ACCOUNT).unwrap();
+        let resealed = envelope.reseal(&kept, &token("renewed"), &owner()).unwrap();
 
         let read = Envelope::parse(&resealed.to_json()).unwrap();
-        let key = read.unlock(&password("password"), ACCOUNT).unwrap();
-        assert_eq!(read.open(&key, ACCOUNT).unwrap().expose(), "renewed");
+        let key = read.unlock(&password("password"), &owner()).unwrap();
+        assert_eq!(read.open(&key, &owner()).unwrap().expose(), "renewed");
         assert_ne!(read.nonce, envelope.nonce);
     }
 
@@ -424,10 +463,10 @@ mod tests {
         };
         let wrapping_key = envelope.kdf.derive(&password("password")).unwrap();
         assert_eq!(
-            swapped.open(&wrapping_key, ACCOUNT),
+            swapped.open(&wrapping_key, &owner()),
             Err(EnvelopeError::WrongKey)
         );
-        assert!(envelope.open(&key, ACCOUNT).is_ok());
+        assert!(envelope.open(&key, &owner()).is_ok());
     }
 
     #[test]
@@ -465,7 +504,7 @@ mod tests {
             ("/wrapped_key", json!("not base64")),
         ] {
             let read = Envelope::parse(&with(&envelope, pointer, value)).unwrap();
-            let unlocked = read.unlock(&password("password"), ACCOUNT);
+            let unlocked = read.unlock(&password("password"), &owner());
             assert_eq!(unlocked.unwrap_err(), EnvelopeError::Damaged, "{pointer}");
         }
     }

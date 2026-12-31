@@ -98,6 +98,47 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .child(square)
 }
 
+/// One choice of several, a ring with a dot in it while it is `chosen`. A
+/// screen reader reads `label`, since what it chooses is beside it.
+#[cfg_attr(not(feature = "launcher"), expect(dead_code))]
+pub fn radio(
+    id: impl Into<ElementId>,
+    chosen: bool,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let p = theme::palette();
+    let ring = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2();
+    let ring = motion::gliding(ring, "chosen", f32::from(chosen), |ring, chosen| {
+        let dot = rems(0.625 * chosen.clamp(0., 1.));
+        ring.border_color(mix(p.text_muted, p.positive, chosen))
+            .child(div().size(dot).rounded_full().bg(p.positive))
+    });
+    div()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(label)
+        .aria_toggled(if chosen {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .flex_shrink_0()
+        .size_5()
+        .rounded_full()
+        .cursor_pointer()
+        .when(!chosen, |this| {
+            this.tab_index(0)
+                .focus_visible(|this| this.bg(p.control_hover))
+        })
+        .child(ring)
+}
+
 /// The tick of a checkbox that is `checked` so far, growing as it fades in.
 pub fn tick(checked: f32, length: Rems, color: Rgba) -> Option<Icon> {
     let grown = 0.6 + 0.4 * checked;

@@ -17,6 +17,7 @@ use quadrant_core::{
 use quadrant_host::{
     QuadrantHost,
     launcher::{GiveUp, PlayError, PlayOptions, Stop},
+    minecraft::NoPlayer,
 };
 
 use super::{Group, Instances};
@@ -34,6 +35,8 @@ pub enum Change {
         minecraft_version: String,
         loader: Option<InstanceLoader>,
     },
+    /// The default Minecraft account plays it, instead of one of its own.
+    DefaultAccount,
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
 }
@@ -148,7 +151,7 @@ pub enum Outcome {
     Made(String),
     /// There is no player to start the game for. Only a window can ask what to
     /// do about it.
-    NoPlayer(MinecraftError),
+    NoPlayer(NoPlayer),
     /// The user chose a Java that can't run the version. Only a window can ask
     /// what to do about it.
     WrongJava(WrongJava),
@@ -211,7 +214,7 @@ impl ops::Op for Op {
                     Err(PlayError::Account(error)) => return Ok(Outcome::NoPlayer(error)),
                     // Nobody is signed in to Quadrant ID, which keeps the account.
                     Err(PlayError::Failed(error)) if is_signed_out(&error) => {
-                        return Ok(Outcome::NoPlayer(MinecraftError::Failed(error)));
+                        return Ok(Outcome::NoPlayer(MinecraftError::Failed(error).into()));
                     }
                     Err(PlayError::WrongJava(wrong)) => return Ok(Outcome::WrongJava(wrong)),
                     Err(PlayError::PreLaunch(code)) => return Ok(Outcome::PreLaunchFailed(code)),
@@ -241,6 +244,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
+                    Change::DefaultAccount => instance.account = None,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }

@@ -2,7 +2,7 @@
 //! wrong with it.
 
 use gpui::{App, SharedString};
-use quadrant_core::account::minecraft::{MinecraftError, secret::Password};
+use quadrant_core::account::minecraft::{ConnectionId, MinecraftError, secret::Password};
 use quadrant_host::QuadrantHost;
 
 use crate::{
@@ -14,15 +14,33 @@ use crate::{
 #[derive(Clone)]
 pub enum Op {
     /// Finds out whether Microsoft and Minecraft still accept the account.
-    Check,
-    Unlock(Password),
+    Check(ConnectionId),
+    Unlock(ConnectionId, Password),
     ChangePassword {
+        id: ConnectionId,
         current: Password,
         new: Password,
     },
-    RemovePassword(Password),
+    RemovePassword(ConnectionId, Password),
+    /// Has the account play wherever no other one is chosen.
+    MakeDefault(ConnectionId),
     AskEveryTime(bool),
-    Disconnect,
+    Disconnect(ConnectionId),
+}
+
+impl Op {
+    /// The connection it does something to, unless it is about all of them.
+    pub fn account(&self) -> Option<ConnectionId> {
+        match self {
+            Self::Check(id)
+            | Self::Unlock(id, _)
+            | Self::ChangePassword { id, .. }
+            | Self::RemovePassword(id, _)
+            | Self::MakeDefault(id)
+            | Self::Disconnect(id) => Some(*id),
+            Self::AskEveryTime(_) => None,
+        }
+    }
 }
 
 /// How an op ended. A failure that isn't about the Minecraft account goes the
@@ -32,22 +50,32 @@ pub type Outcome = Result<(), MinecraftError>;
 impl ops::Op for Op {
     type Done = Outcome;
 
-    /// They all work on the one connection.
-    fn waits_for(&self, _: &Self) -> bool {
-        true
+    /// One thing at a time is done to an account. Asking every time decides
+    /// what becomes of every password.
+    fn waits_for(&self, running: &Self) -> bool {
+        match (self, running) {
+            (Self::MakeDefault(_), Self::MakeDefault(_)) => true,
+            _ => {
+                let (account, other) = (self.account(), running.account());
+                account.is_none() || other.is_none() || account == other
+            }
+        }
     }
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Outcome> {
         let minecraft = host.minecraft();
         let outcome = match self {
-            Self::Check => minecraft.check().await,
-            Self::Unlock(password) => minecraft.unlock(password).await.map(drop),
-            Self::ChangePassword { current, new } => {
-                minecraft.change_password(current, new).await.map(drop)
+            Self::Check(id) => minecraft.check(id).await,
+            Self::Unlock(id, password) => minecraft.unlock(id, password).await.map(drop),
+            Self::ChangePassword { id, current, new } => {
+                minecraft.change_password(id, current, new).await.map(drop)
             }
-            Self::RemovePassword(current) => minecraft.remove_password(current).await.map(drop),
+            Self::RemovePassword(id, current) => {
+                minecraft.remove_password(id, current).await.map(drop)
+            }
+            Self::MakeDefault(id) => minecraft.make_default(id).await,
             Self::AskEveryTime(ask) => minecraft.ask_every_time(ask),
-            Self::Disconnect => match minecraft.disconnect().await {
+            Self::Disconnect(id) => match minecraft.disconnect(id).await {
                 // Another computer was faster.
                 Err(MinecraftError::NotConnected) => Ok(()),
                 disconnected => disconnected,
@@ -69,13 +97,13 @@ impl ops::Op for Op {
             return snackbar::show(cx, SnackbarKind::Error, failure);
         }
         let done = match self {
-            Self::Check => "minecraftChecked",
-            Self::Unlock(_) => "minecraftUnlocked",
+            Self::Check(_) => "minecraftChecked",
+            Self::Unlock(..) => "minecraftUnlocked",
             Self::ChangePassword { .. } => "minecraftPasswordChanged",
-            Self::RemovePassword(_) => "minecraftPasswordRemoved",
-            Self::Disconnect => "minecraftDisconnected",
-            // The switch shows it.
-            Self::AskEveryTime(_) => return,
+            Self::RemovePassword(..) => "minecraftPasswordRemoved",
+            Self::Disconnect(_) => "minecraftDisconnected",
+            // The section shows these.
+            Self::AskEveryTime(_) | Self::MakeDefault(_) => return,
         };
         snackbar::show(cx, SnackbarKind::Success, t(done));
     }
@@ -87,6 +115,9 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
         MinecraftError::Unavailable => "errorMinecraftUnavailable",
         MinecraftError::SignInAgain => "minecraftSignInAgainText",
         MinecraftError::NotConnected => "errorMinecraftNotConnected",
+        MinecraftError::AccountGone => "errorMinecraftAccountGone",
+        MinecraftError::TooManyAccounts => "errorMinecraftTooManyAccounts",
+        MinecraftError::OtherAccount => "errorMinecraftOtherAccount",
         MinecraftError::PasswordRequired => "errorMinecraftPasswordRequired",
         MinecraftError::WrongPassword => "errorMinecraftWrongPassword",
         MinecraftError::ReconnectNeeded => "errorMinecraftReconnectNeeded",
@@ -99,6 +130,9 @@ fn key(error: &MinecraftError) -> Option<&'static str> {
         MinecraftError::ChildAccount => "errorMinecraftChildAccount",
         MinecraftError::NotApproved => "errorMinecraftNotApproved",
         MinecraftError::NoMinecraft => "errorMinecraftNoMinecraft",
+        MinecraftError::NeverOnline => "errorMinecraftNeverOnline",
+        MinecraftError::TooManyChanges => "errorMinecraftTooManyChanges",
+        MinecraftError::Refused(_) => "errorMinecraftRefused",
         MinecraftError::Failed(_) => return None,
     })
 }
@@ -135,13 +169,19 @@ pub fn lasting(error: &MinecraftError) -> Option<(SharedString, Remedy)> {
         | MinecraftError::AdultVerification
         | MinecraftError::ChildAccount
         | MinecraftError::NotApproved
-        | MinecraftError::NoMinecraft => Remedy::TryAgain,
+        | MinecraftError::NoMinecraft
+        | MinecraftError::Refused(_) => Remedy::TryAgain,
         MinecraftError::Unavailable
         | MinecraftError::SignInAgain
         | MinecraftError::NotConnected
+        | MinecraftError::AccountGone
+        | MinecraftError::TooManyAccounts
+        | MinecraftError::OtherAccount
         | MinecraftError::PasswordRequired
         | MinecraftError::WrongPassword
         | MinecraftError::Changed
+        | MinecraftError::NeverOnline
+        | MinecraftError::TooManyChanges
         | MinecraftError::Failed(_) => return None,
     };
     Some((t(key(error)?), remedy))

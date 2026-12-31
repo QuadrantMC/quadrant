@@ -314,3 +314,17 @@ pub fn frame(cx: &mut VisualTestContext, after: Duration) -> bool {
     cx.run_until_parked();
     asked
 }
+
+/// Presses `keys` as a keyboard does, which lets each go too.
+pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+}

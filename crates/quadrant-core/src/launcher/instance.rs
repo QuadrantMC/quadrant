@@ -21,6 +21,7 @@ use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::{java::WrongJava, options::InstanceOptions};
 use crate::{
@@ -88,6 +89,10 @@ pub struct Instance {
     /// them is applied now. See [`Instances::bind`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bound_modpacks: Vec<String>,
+    /// The id of the Minecraft account that plays it, where that isn't the
+    /// default one. It is on this computer only, and may not be connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Uuid>,
     #[serde(default)]
     pub options: InstanceOptions,
     /// The folder's name of the Prism Launcher instance it was copied from.
@@ -117,6 +122,7 @@ impl Instance {
             minecraft_version: new.minecraft_version,
             loader: new.loader,
             bound_modpacks: Vec::new(),
+            account: None,
             options: new.options,
             prism_instance: None,
             accepted_java: None,
@@ -475,6 +481,22 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
             assert_eq!(instances.list().unwrap().unreadable, ["a"]);
         }
+    }
+
+    #[test]
+    fn its_minecraft_account_is_named_only_when_one_was_chosen() {
+        let (dir, instances) = instances();
+        let id = instances.create(new("a")).unwrap().id;
+        let path = dir.path().join("instances").join(&id).join(FILE);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read().get("account"), None);
+        let notch: Uuid = "069a79f4-44e9-4726-a5be-fca90e38aaf5".parse().unwrap();
+        instances
+            .edit(&id, |instance| instance.account = Some(notch))
+            .unwrap();
+        assert_eq!(read()["account"], notch.to_string());
+        let copy = instances.duplicate(&id, "b").unwrap();
+        assert_eq!(instances.get(copy.id()).unwrap().account, Some(notch));
     }
 
     #[test]

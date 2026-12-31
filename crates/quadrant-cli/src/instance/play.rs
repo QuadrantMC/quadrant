@@ -13,8 +13,12 @@ use quadrant_core::{
     launcher::java::WrongJava,
     models::QuickPlay,
 };
-use quadrant_host::launcher::{Launcher, PlayError, PlayOptions, Stop};
+use quadrant_host::{
+    launcher::{Launcher, PlayError, PlayOptions, Stop},
+    minecraft::PlayAs,
+};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
+use uuid::Uuid;
 
 use super::{
     find,
@@ -22,6 +26,7 @@ use super::{
 };
 use crate::{
     Ctx,
+    minecraft::find_player,
     output::{Report, plain},
     world::find_world,
 };
@@ -42,6 +47,14 @@ pub struct PlayArgs {
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
+    /// Play as this Minecraft account once [default: the instance's, or else
+    /// the default one]
+    #[arg(long, value_name = "ACCOUNT", conflicts_with = "demo")]
+    account: Option<String>,
+    /// Play without going online, with your own name. It takes one online start
+    /// on this computer first.
+    #[arg(long, conflicts_with_all = ["demo", "password_stdin"])]
+    offline: bool,
     /// Go straight into this world, by its folder or name. Works since
     /// Minecraft 1.20.
     #[arg(long, value_name = "WORLD", conflicts_with = "server")]
@@ -71,6 +84,10 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         ctx.require_account_build()?;
     }
     let id = chosen(&args, launcher).await?;
+    let account = match &args.account {
+        Some(account) => Some(find_player(ctx.host.minecraft(), account).await?),
+        None => None,
+    };
     if args.password_stdin {
         let mut typed = String::new();
         std::io::stdin().read_to_string(&mut typed)?;
@@ -79,7 +96,7 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
             PasswordRefusal::Empty => anyhow!("the password is empty"),
             PasswordRefusal::TooLong => anyhow!("the password is too long"),
         })?;
-        ctx.host.minecraft().unlock(password).await?;
+        unlock(ctx, &id, account, password).await?;
     }
     let straight_into = match (&args.world, &args.server) {
         (Some(world), _) => Some(QuickPlay::World {
@@ -95,6 +112,10 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         straight_into,
         any_java: args.any_java,
         record: args.record,
+        player: PlayAs {
+            account,
+            offline: args.offline,
+        },
     };
     let events = ctx.host.subscribe_events();
     let started = {
@@ -104,8 +125,8 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
             _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
         }
     };
-    let game = started.map_err(|error| in_words(error, &id))?;
-    ctx.out.note(describe(&game));
+    let game = started.map_err(|error| in_words(error, &id, args.offline))?;
+    ctx.out.note(describe(&game, args.offline));
     if args.detach {
         let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
         let log = log.display();
@@ -142,14 +163,26 @@ pub(super) async fn chosen(args: &PlayArgs, launcher: &Launcher) -> Result<Strin
     Ok(id)
 }
 
-fn in_words(error: PlayError, id: &str) -> anyhow::Error {
-    match error {
-        PlayError::Account(MinecraftError::NotConnected) => anyhow!(
-            "no Minecraft account is connected; connect one in the Quadrant app, or add --demo to try the game's demo"
-        ),
-        PlayError::Account(MinecraftError::PasswordRequired) => anyhow!(
-            "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"
-        ),
+/// Unlocks whoever is about to play. Playing itself says what is wrong when
+/// that account isn't connected.
+async fn unlock(ctx: &Ctx, id: &str, account: Option<Uuid>, password: Password) -> Result<()> {
+    let minecraft = ctx.host.minecraft();
+    let account = account.or(ctx.host.launcher().get(id)?.instance.account);
+    let status = minecraft.status().await?;
+    let mut connections = status.accounts.iter().map(|account| &account.connection);
+    let connection = match account {
+        Some(uuid) => connections.find(|connection| connection.uuid == Some(uuid)),
+        None => connections.next(),
+    };
+    if let Some(connection) = connection {
+        minecraft.unlock(connection.id, password).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn in_words(error: PlayError, id: &str, chose_offline: bool) -> anyhow::Error {
+    let nobody = match error {
+        PlayError::Account(nobody) => nobody,
         PlayError::WrongJava(WrongJava {
             minecraft_version,
             needed,
@@ -157,17 +190,36 @@ fn in_words(error: PlayError, id: &str) -> anyhow::Error {
         }) => {
             // What was made for 8 breaks on every later one.
             let later = if needed > 8 { " or later" } else { "" };
-            anyhow!(
+            return anyhow!(
                 "Minecraft {minecraft_version} needs Java {needed}{later}, and Java {chosen} was chosen for it; `quadrantmc instance set {id} --java auto` has Quadrant choose, and --any-java tries it all the same"
-            )
+            );
         }
+        error => return error.into(),
+    };
+    match nobody.error {
+        MinecraftError::AccountGone => anyhow!(
+            "the Minecraft account that was chosen isn't connected; name another with --account, or let the default one play with `quadrantmc instance set {id} --account default`"
+        ),
+        MinecraftError::NeverOnline => anyhow!(
+            "this account hasn't played on this computer yet; play once without --offline first"
+        ),
+        MinecraftError::NotConnected => anyhow!(
+            "no Minecraft account is connected; connect one in the Quadrant app, or add --demo to try the game's demo"
+        ),
+        MinecraftError::PasswordRequired if chose_offline => anyhow!(
+            "this account was last checked over 30 days ago, and checking it again takes its Minecraft password; play once without --offline and with --password-stdin first"
+        ),
+        MinecraftError::PasswordRequired => anyhow!(
+            "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"
+        ),
         error => error.into(),
     }
 }
 
-fn describe(game: &RunningGame) -> String {
+fn describe(game: &RunningGame, chose_offline: bool) -> String {
     let who = match &game.player {
         PlayingAs::Player { name } => format!("as {name}"),
+        PlayingAs::Offline { name } if chose_offline => format!("as {name}, offline"),
         PlayingAs::Offline { name } => {
             format!("as {name}, offline, since Minecraft's servers can't be reached")
         }

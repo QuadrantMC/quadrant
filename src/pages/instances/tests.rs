@@ -34,7 +34,7 @@ use crate::{
     i18n::t,
     pages::{
         ModpacksPage,
-        minecraft::tests::{connection, notch, on, serve, serve_locked, serve_xbox},
+        minecraft::tests::{SEALED, TOKEN, connection, notch, on, serve, serve_locked, serve_xbox},
     },
     route::Route,
     snackbar,
@@ -616,6 +616,35 @@ while [ -e "$0" ]; do sleep 0.05; done
     }
 
     #[gpui::test]
+    fn the_default_account_can_take_over_from_one_that_is_gone(cx: &mut TestAppContext) {
+        let mut app = App::open(cx);
+        let options = script(&app);
+        let id = app.make("Survival", options);
+        let token = "launcher-gone";
+        let connected = connection("server", Some("Notch"));
+        serve(token, GET, "/account/minecraft", 200, on(connected));
+        let tokens = json!({ "access_token": format!("ms-{token}"), "expires_in": 3600 });
+        serve(token, POST, TOKEN, 200, tokens);
+        serve_xbox(token, notch());
+        let host = app.host();
+        test_support::sign_in(&host, token).unwrap();
+        let jeb = "853c80ef-3c37-49fd-aa49-938b674adae6".parse().unwrap();
+        host.launcher()
+            .edit(&id, |instance| instance.account = Some(jeb))
+            .unwrap();
+
+        app.click("play-Survival");
+        app.wait_shown("play-default");
+        app.click("play-default");
+        app.wait_shown("stop-Survival");
+        app.wait("its lines", |app| log(app).contains("ready"));
+        assert!(log(&mut app).contains("--username Notch"));
+        assert_eq!(app.instance(&id).account, None, "from now on");
+        app.click("stop-Survival");
+        app.wait_shown("play-Survival");
+    }
+
+    #[gpui::test]
     fn a_locked_account_asks_for_its_password_and_plays(cx: &mut TestAppContext) {
         let mut app = App::open(cx);
         let options = script(&app);
@@ -636,7 +665,7 @@ while [ -e "$0" ]; do sleep 0.05; done
         for (has_it, status, body) in [(true, 200, tokens), (false, 409, json!(null))] {
             stand_in().mock(|when, then| {
                 when.method(POST)
-                    .path("/account/minecraft/token")
+                    .path(TOKEN)
                     .header("authorization", format!("Bearer {token}"))
                     .is_true(move |request| {
                         request.body_string().contains("\"refresh\"") == has_it
@@ -646,7 +675,7 @@ while [ -e "$0" ]; do sleep 0.05; done
                     .json_body(body);
             });
         }
-        serve(token, PUT, "/account/minecraft/sealed", 200, connected);
+        serve(token, PUT, SEALED, 200, connected);
         serve_xbox(token, notch());
         let host = app.host();
         test_support::sign_in(&host, token).unwrap();

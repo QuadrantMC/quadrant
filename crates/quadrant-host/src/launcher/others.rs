@@ -10,7 +10,8 @@ use quadrant_core::{
 
 use super::{InstanceState, Launcher, Stop, lock, record::Record, run::PATIENCE};
 
-const LOOK_AGAIN: Duration = Duration::from_secs(1);
+/// How often it is looked whether another process is done.
+pub(super) const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 impl Launcher {
     pub fn state(&self, id: &str) -> Result<InstanceState> {

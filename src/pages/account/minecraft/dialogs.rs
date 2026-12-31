@@ -16,10 +16,10 @@ use gpui_component::{
     v_flex,
 };
 use quadrant_core::account::minecraft::{
-    MinecraftError,
+    Connection, ConnectionId, MinecraftError, Protection,
     secret::{Password, PasswordRefusal},
 };
-use quadrant_host::minecraft::Lock;
+use quadrant_host::minecraft::{Lock, NoPlayer};
 
 use super::{
     MinecraftSection,
@@ -28,20 +28,85 @@ use super::{
 use crate::{
     dialog::{self, Ask, Ready},
     i18n::{t, t_with},
-    ops::InFlight,
+    ops::{InFlight, Op as _},
+    prefs::Prefs,
     theme, widgets,
 };
 
 /// Why the user is sent to Microsoft.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone)]
 pub enum Reason {
-    First,
-    /// To replace a connection, which may have had a password.
-    Again {
-        had_password: bool,
-    },
+    /// To connect one more account.
+    Another,
+    /// To renew a connection, which may have had a password.
+    Again { whose: Whose, had_password: bool },
     /// Turning a password on takes a fresh sign-in.
-    AddPassword,
+    AddPassword(Whose),
+}
+
+impl Reason {
+    pub fn again(connection: &Connection, cx: &App) -> Self {
+        Self::Again {
+            whose: Whose::of(connection, cx),
+            had_password: connection.protection == Protection::Password,
+        }
+    }
+
+    /// The connection that it makes anew.
+    fn connection(&self) -> Option<ConnectionId> {
+        match self {
+            Self::Another => None,
+            Self::Again { whose, .. } | Self::AddPassword(whose) => Some(whose.id),
+        }
+    }
+
+    fn had_password(&self) -> bool {
+        matches!(
+            self,
+            Self::Again {
+                had_password: true,
+                ..
+            }
+        )
+    }
+}
+
+/// The account a dialog is about.
+#[derive(Clone)]
+pub struct Whose {
+    pub id: ConnectionId,
+    /// As it may be shown, once it is known.
+    pub name: Option<SharedString>,
+}
+
+impl Whose {
+    pub fn of(connection: &Connection, cx: &App) -> Self {
+        Self {
+            id: connection.id,
+            name: shown(connection.name.as_deref(), cx),
+        }
+    }
+
+    /// Whoever there was nobody to play as for want of.
+    pub fn of_player(nobody: &NoPlayer, cx: &App) -> Option<Self> {
+        Some(Self {
+            id: nobody.connection?,
+            name: shown(nobody.name.as_deref(), cx),
+        })
+    }
+
+    /// The words of `key`, or of `<key>Unnamed`, since no name fits into every
+    /// sentence.
+    pub fn text(&self, key: &str) -> SharedString {
+        match &self.name {
+            Some(name) => t_with(key, &[("name", name)]),
+            None => t(&format!("{key}Unnamed")),
+        }
+    }
+}
+
+fn shown(name: Option<&str>, cx: &App) -> Option<SharedString> {
+    name.map(|name| Prefs::hide(name, cx))
 }
 
 pub fn password_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
@@ -108,7 +173,7 @@ impl NewPassword {
     }
 }
 
-fn field(label: &str, selector: &'static str, input: &Entity<InputState>) -> Div {
+pub fn field(label: &str, selector: &'static str, input: &Entity<InputState>) -> Div {
     let label = t(label);
     v_flex()
         .gap_2()
@@ -167,32 +232,38 @@ pub fn connect(
     window: &mut Window,
     cx: &mut Context<MinecraftSection>,
 ) {
-    let protect = cx.new(|_| {
-        matches!(
-            reason,
-            Reason::AddPassword | Reason::Again { had_password: true }
-        )
-    });
+    let adds_password = matches!(reason, Reason::AddPassword(_));
+    let protect = cx.new(|_| adds_password || reason.had_password());
     let ask_every_time = cx.new(|_| asks_every_time);
     let password = NewPassword::new(window, cx);
     let title = match reason {
-        Reason::First => "minecraftConnectTitle",
+        Reason::Another => "minecraftConnectTitle",
         Reason::Again { .. } => "minecraftConnectAgainTitle",
-        Reason::AddPassword => "minecraftAddPassword",
+        Reason::AddPassword(_) => "minecraftAddPassword",
     };
     let body = {
         let (protect, ask_every_time) = (protect.clone(), ask_every_time.clone());
-        let password = password.clone();
+        let (password, reason) = (password.clone(), reason.clone());
         move |_: &mut Window, cx: &mut App| {
             let protects = *protect.read(cx);
+            let (text, other) = match &reason {
+                Reason::Another => (t("minecraftConnectText"), None),
+                Reason::Again { whose, .. } => (
+                    whose.text("minecraftReplaceText"),
+                    // With a password it is refused.
+                    (!protects).then(|| whose.text("minecraftReplacesOther")),
+                ),
+                Reason::AddPassword(_) => (t("minecraftAddPasswordText"), None),
+            };
             v_flex()
                 .gap_4()
-                .child(t(match reason {
-                    Reason::First => "minecraftConnectText",
-                    Reason::Again { .. } => "minecraftReplaceText",
-                    Reason::AddPassword => "minecraftAddPasswordText",
+                .child(text)
+                .children(other.map(|other| {
+                    div()
+                        .debug_selector(|| "minecraft-replaces-other".into())
+                        .child(other)
                 }))
-                .when(reason != Reason::AddPassword, |this| {
+                .when(!adds_password, |this| {
                     this.child(switch(
                         "minecraft-protect",
                         "minecraftProtect",
@@ -210,16 +281,13 @@ pub fn connect(
                             cx,
                         ))
                 })
-                .when(
-                    !protects && reason == Reason::Again { had_password: true },
-                    |this| {
-                        this.child(
-                            div()
-                                .debug_selector(|| "minecraft-password-dropped".into())
-                                .child(widgets::warning_note(t("minecraftPasswordDropped"))),
-                        )
-                    },
-                )
+                .when(!protects && reason.had_password(), |this| {
+                    this.child(
+                        div()
+                            .debug_selector(|| "minecraft-password-dropped".into())
+                            .child(widgets::warning_note(t("minecraftPasswordDropped"))),
+                    )
+                })
         }
     };
     // How confirming locks the connection, if at all, or nothing while the passwords don't do.
@@ -232,15 +300,19 @@ pub fn connect(
             ask_every_time: *ask_every_time.read(cx),
         }))
     };
+    let again = reason.connection();
     let ready = {
         let chosen = chosen.clone();
-        move |cx: &App| ready_if(chosen(cx).is_some(), cx)
+        move |cx: &App| {
+            let is_its = |op: &Op| op.account().is_some() && op.account() == again;
+            ready_if(chosen(cx).is_some(), InFlight::is_any(cx, is_its))
+        }
     };
     let section = cx.weak_entity();
     let confirm = move |dialog, window: &mut Window, cx: &mut App| {
         if let Some(lock) = chosen(cx) {
             window.close_dialog_by_id(dialog, cx);
-            let _ = section.update(cx, |section, cx| section.connect(lock, cx));
+            let _ = section.update(cx, |section, cx| section.connect(again, lock, cx));
         }
     };
     Ask::new(t(title), t("minecraftOpenBrowser"))
@@ -248,56 +320,53 @@ pub fn connect(
         .open_form(body, ready, confirm, window, cx);
 }
 
-/// Asks for the password, and runs `then` once it was right.
+/// Asks for the password of `whose`, and runs `then` once it was right.
 pub fn unlock(
+    whose: &Whose,
     then: impl FnOnce(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock")).of_launcher();
-    let op = |current, _: &App| Some(Op::Unlock(current));
-    with_password(ask, "minecraftUnlockText", None, op, then, window, cx);
+    let id = whose.id;
+    let op = move |current, _: &App| Some(Op::Unlock(id, current));
+    let text = whose.text("minecraftUnlockText");
+    with_password(ask, text, None, op, then, window, cx);
 }
 
-pub fn remove_password(window: &mut Window, cx: &mut App) {
+pub fn remove_password(whose: &Whose, window: &mut Window, cx: &mut App) {
     let ask = Ask::new(
         t("minecraftRemovePassword"),
         t("minecraftRemovePasswordConfirm"),
     )
     .of_launcher();
-    let op = |current, _: &App| Some(Op::RemovePassword(current));
-    let text = "minecraftRemovePasswordText";
+    let id = whose.id;
+    let op = move |current, _: &App| Some(Op::RemovePassword(id, current));
+    let text = whose.text("minecraftRemovePasswordText");
     with_password(ask, text, None, op, |_, _| {}, window, cx);
 }
 
-pub fn change_password(window: &mut Window, cx: &mut App) {
+pub fn change_password(whose: &Whose, window: &mut Window, cx: &mut App) {
     let ask = Ask::new(
         t("minecraftChangePassword"),
         t("minecraftChangePasswordConfirm"),
     )
     .of_launcher();
     let new = NewPassword::new(window, cx);
-    let chosen = new.clone();
+    let (id, chosen) = (whose.id, new.clone());
     let op = move |current, cx: &App| {
         let new = chosen.read(cx).ok()?;
-        Some(Op::ChangePassword { current, new })
+        Some(Op::ChangePassword { id, current, new })
     };
-    with_password(
-        ask,
-        "minecraftChangePasswordText",
-        Some(new),
-        op,
-        |_, _| {},
-        window,
-        cx,
-    );
+    let text = whose.text("minecraftChangePasswordText");
+    with_password(ask, text, Some(new), op, |_, _| {}, window, cx);
 }
 
 /// Asks for the current password, and the `new` one's fields when there are
 /// some, runs what `op` makes of them, and `then` once that worked.
 fn with_password(
     ask: Ask,
-    text: &'static str,
+    text: SharedString,
     new: Option<NewPassword>,
     op: impl Fn(Password, &App) -> Option<Op> + 'static,
     then: impl FnOnce(&mut Window, &mut App) + 'static,
@@ -320,7 +389,7 @@ fn with_password(
                 .or_else(|| typed(&current, cx).err().flatten());
             v_flex()
                 .gap_4()
-                .child(t(text))
+                .child(text.clone())
                 .child(
                     field(label, "minecraft-current-password", &current)
                         .when_some(wrong, |this, wrong| this.child(problem(wrong))),
@@ -334,7 +403,11 @@ fn with_password(
     let chosen = Rc::new(move |cx: &App| op(typed(&current, cx).ok()?, cx));
     let ready = {
         let chosen = chosen.clone();
-        move |cx: &App| ready_if(chosen(cx).is_some(), cx)
+        move |cx: &App| {
+            let op = chosen(cx);
+            let waits = |op: &Op| InFlight::is_any(cx, |running| op.waits_for(running));
+            ready_if(op.is_some(), op.as_ref().is_some_and(waits))
+        }
     };
     let then = Rc::new(Cell::new(Some(then)));
     let confirm = move |dialog, window: &mut Window, cx: &mut App| {
@@ -381,8 +454,8 @@ fn run(
     InFlight::start_then(op, ended, cx);
 }
 
-fn ready_if(complete: bool, cx: &App) -> Ready {
-    if InFlight::<Op>::is_any(cx, |_| true) {
+pub fn ready_if(complete: bool, working: bool) -> Ready {
+    if working {
         Ready::Working
     } else if complete {
         Ready::Yes
@@ -391,13 +464,23 @@ fn ready_if(complete: bool, cx: &App) -> Ready {
     }
 }
 
-pub fn disconnect(op: Op, window: &mut Window, cx: &mut App) {
-    Ask::destructive(t("minecraftDisconnectTitle"), t("minecraftDisconnect"))
+/// Asks before disconnecting `whose`. While something else is done to the
+/// account it can't be confirmed yet.
+pub fn disconnect(whose: &Whose, window: &mut Window, cx: &mut App) {
+    let title = whose.text("minecraftDisconnectTitle");
+    let op = Op::Disconnect(whose.id);
+    let ready = {
+        let op = op.clone();
+        move |cx: &App| ready_if(true, InFlight::is_any(cx, |running| op.waits_for(running)))
+    };
+    Ask::destructive(title, t("minecraftDisconnect"))
         .of_launcher()
-        .open(
+        .open_form(
             dialog::text(t("minecraftDisconnectText")),
-            move |_, cx| {
-                InFlight::start(op, cx);
+            ready,
+            move |dialog, window, cx| {
+                window.close_dialog_by_id(dialog, cx);
+                InFlight::start(op.clone(), cx);
             },
             window,
             cx,
