@@ -258,6 +258,34 @@ fn a_modpack_is_exported_and_copied_as_itself(cx: &mut TestAppContext) {
     });
 }
 
+/// It can be the first thing that the app does.
+#[gpui::test]
+fn a_shortcut_plays_its_modpack_whatever_was_played_last(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    let play = |pack: &'static str, app: &mut App| {
+        app.cx.update(|window, cx| {
+            LocalPacks::changed(cx);
+            Instances::changed(cx);
+            crate::instances::play::play_kept(pack.into(), "Survival".into(), window, cx);
+        })
+    };
+    play("Gone", &mut app);
+    app.wait("the missing modpack", |app| {
+        app.told() == Some(t("errorModpackMissing"))
+    });
+    app.wait_idle();
+    assert_eq!(app.runs(&id).as_deref(), Some("Beta"));
+
+    play("Alpha", &mut app);
+    // It is for another game than the instance.
+    app.wait_shown("keep-game");
+    app.click("keep-game");
+    app.wait_shown("play-demo");
+    assert_eq!(app.runs(&id).as_deref(), Some("Alpha"));
+    assert_eq!(folders(&app), ["Survival"]);
+}
+
 /// What the instance has is what goes into the archive.
 #[gpui::test]
 fn an_export_never_has_the_mods_of_another_modpack(cx: &mut TestAppContext) {

@@ -220,12 +220,13 @@ pub fn follow_messages(
         while let Some(message) = inbox.next().await {
             let urls = match message {
                 Message::Links(urls) => urls,
-                Message::Play { play } => {
+                Message::Play { play, modpack } => {
                     log::info!("Playing {play:?} for a shortcut");
                     if let Some(window) = tray::reveal(window, cx).await {
                         cx.update(|cx| {
-                            let _ = window
-                                .update(cx, |_, window, cx| play_for_shortcut(play, window, cx));
+                            let _ = window.update(cx, |_, window, cx| {
+                                play_for_shortcut(play, modpack, window, cx)
+                            });
                         });
                     }
                     continue;
@@ -250,13 +251,16 @@ pub fn follow_messages(
 }
 
 /// While the launcher isn't shown, a shortcut only opens the app.
-fn play_for_shortcut(id: String, window: &mut Window, cx: &mut App) {
+fn play_for_shortcut(id: String, modpack: Option<String>, window: &mut Window, cx: &mut App) {
     #[cfg(feature = "launcher")]
     if !sign_in::asks_first(window, cx) && crate::launcher::is_shown(cx) {
-        crate::instances::play::play(id, false, window, cx);
+        match modpack {
+            Some(pack) => crate::instances::play::play_kept(pack, id, window, cx),
+            None => crate::instances::play::play(id, false, window, cx),
+        }
     }
     #[cfg(not(feature = "launcher"))]
-    let _ = (id, window, cx);
+    let _ = (id, modpack, window, cx);
 }
 
 actions!(

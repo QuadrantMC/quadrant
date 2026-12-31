@@ -37,9 +37,14 @@ pub enum Message {
     /// Opens these, or only brings the window back. This is all that
     /// Quadrant-Native knows.
     Links(Vec<String>),
-    /// Plays the instance with this id. Only a launch on this computer can ask
-    /// for it, so that no website's link ever starts a game.
-    Play { play: String },
+    /// Plays the instance with this id, or the modpack that is played with it.
+    /// Only a launch on this computer can ask for it, so that no website's link
+    /// ever starts a game.
+    Play {
+        play: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modpack: Option<String>,
+    },
 }
 
 impl Default for Message {
@@ -286,11 +291,17 @@ mod tests {
     fn links_stay_a_list_and_a_game_is_no_link() {
         let read = |text: &str| serde_json::from_str::<Message>(text).unwrap();
         assert_eq!(read(r#"["a://b"]"#), Message::Links(vec!["a://b".into()]));
-        let play = Message::Play {
-            play: "isles".to_string(),
-        };
-        let sent = serde_json::to_string(&play).unwrap();
-        assert_eq!((sent.as_str(), read(&sent)), (r#"{"play":"isles"}"#, play));
+        for (modpack, expected) in [
+            (None, r#"{"play":"isles"}"#),
+            (Some("Alpha"), r#"{"play":"isles","modpack":"Alpha"}"#),
+        ] {
+            let play = Message::Play {
+                play: "isles".to_string(),
+                modpack: modpack.map(str::to_string),
+            };
+            let sent = serde_json::to_string(&play).unwrap();
+            assert_eq!((sent.as_str(), read(&sent)), (expected, play));
+        }
         assert_eq!(serde_json::to_string(&Message::default()).unwrap(), "[]");
     }
 

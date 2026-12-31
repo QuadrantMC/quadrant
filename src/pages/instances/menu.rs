@@ -144,7 +144,8 @@ fn add_shortcut(target: Target, cx: &mut App) {
             }
             (id, _) => id.unwrap_or_default().to_string(),
         };
-        host.launcher().make_shortcut(&id, Place::Desktop, app)
+        host.launcher()
+            .make_shortcut(&id, target.modpack(), Place::Desktop, app)
     });
     cx.spawn(async move |cx| {
         let made = task.await;
