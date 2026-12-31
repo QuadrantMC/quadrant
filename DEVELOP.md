@@ -197,6 +197,15 @@ A session at Minecraft proves that the player owns the game. Quadrant keeps the 
 - One look is changed at a time, over all of the user's Quadrants. A change isn't sent again by itself, whatever it failed with. After Minecraft's answer 429 none is sent for that player for five minutes, also after a restart.
 - Pictures come only from `textures.minecraft.net`, without following redirects.
 
+The user can have some of the skins kept with their Quadrant ID, which brings them to every computer and to the website. Core's `account::minecraft::cloud_skins` asks the API, `skins::cloud` decides what a sync has to do, and `skins::sync` does it. quadrant-host's `minecraft::synced` runs one at a time, for the account that is signed in.
+
+- A synced skin is a picture, known by the SHA-512 of its pixels. So a file that was renamed by hand is still the same skin, and one with another picture is another skin.
+- Nothing is uploaded by itself, because the library also collects what players wore. What the account has comes to every computer by itself.
+- `skins.json` remembers under `cloud` what the account said at the last sync and what the skin was called here then. What differs from that was changed since. A name or a model that was changed in both places is the account's.
+- A sync never deletes a picture from a computer. A skin that the account no longer has is an ordinary one from then on. One that is deleted in Quadrant is noted under `removed` until the account doesn't have it either, while a file that is only gone from the folder comes back.
+- Signing out forgets all of this and keeps the skins.
+- An API from before synced skins answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`SkinSyncError::Unavailable`).
+
 ## Launch at login
 
 Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
