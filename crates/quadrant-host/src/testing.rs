@@ -227,6 +227,9 @@ pub(crate) fn jar() -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// The process has one proxy, so one test at a time changes it.
+pub(crate) static PROXY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Tells an account that `pushed` is the newest version of a cloud modpack.
 pub(crate) fn update_notification(id: &str, pushed: &SyncedModpack) -> Notification {
     let message = json!({ "notification_type": "modpack_sync", "modpack": pushed });

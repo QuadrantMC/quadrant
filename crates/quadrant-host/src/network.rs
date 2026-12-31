@@ -82,10 +82,11 @@ fn kept_password(choice: &ProxyChoice, secrets: &KeyringSecretStore) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Folders;
+    use crate::testing::{self, Folders};
 
     #[test]
     fn the_password_stays_in_the_keyring_and_with_its_proxy() {
+        let _proxy = testing::PROXY.blocking_lock();
         let folders = Folders::new();
         let host = folders.host();
         let own = |address: &str| ProxyChoice::Own(OwnProxy::parse(address).unwrap());

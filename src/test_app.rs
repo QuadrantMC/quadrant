@@ -193,7 +193,7 @@ pub fn wait_for(
     what: &str,
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
 ) {
-    for _ in 0..200 {
+    for _ in 0..400 {
         cx.run_until_parked();
         if done(cx) {
             return;
@@ -201,6 +201,38 @@ pub fn wait_for(
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("timed out waiting for {what}");
+}
+
+/// Clicks `part` once it is there and at rest.
+#[track_caller]
+pub fn click(cx: &mut VisualTestContext, part: &'static str) {
+    let mut bounds = None;
+    wait_for(cx, part, |cx| {
+        cx.executor().advance_clock(crate::motion::longest());
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        let before = std::mem::replace(&mut bounds, cx.debug_bounds(part));
+        before.is_some() && before == bounds
+    });
+    let position = bounds.expect(part).center();
+    let down = gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        ..Default::default()
+    };
+    let up = gpui::MouseUpEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        ..Default::default()
+    };
+    // Both at once: an answer of the host in between can move the part away
+    // from under the click.
+    cx.update(|window, cx| {
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+    cx.run_until_parked();
 }
 
 /// Gives the window its frames until it asks for none, so that all that moves

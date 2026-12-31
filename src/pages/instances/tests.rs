@@ -218,18 +218,7 @@ impl<V: Render> App<V> {
 
     #[track_caller]
     fn click(&mut self, part: &'static str) {
-        self.wait_shown(part);
-        // Where it is once what moves it is over.
-        let mut bounds = None;
-        self.wait("it to rest", |app| {
-            app.cx.executor().advance_clock(crate::motion::longest());
-            app.cx.update(|window, cx| window.simulate_next_frame(cx));
-            let before = std::mem::replace(&mut bounds, app.cx.debug_bounds(part));
-            before.is_some() && before == bounds
-        });
-        let at = bounds.unwrap().center();
-        self.cx.simulate_click(at, Default::default());
-        self.cx.run_until_parked();
+        test_app::click(&mut self.cx, part);
     }
 
     #[track_caller]
@@ -315,10 +304,10 @@ fn the_first_instance_is_made_and_opened(cx: &mut TestAppContext) {
     });
     app.click("create-instance");
     app.wait_shown("version");
-    // The versions have to be there first.
+    // It is refused until the versions are there.
     app.wait("the instance to be made", |app| {
         if app.dialog_open() {
-            app.click("confirm");
+            app.cx.simulate_keystrokes("enter");
         }
         app.shows("play-open")
     });

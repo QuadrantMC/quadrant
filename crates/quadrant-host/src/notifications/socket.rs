@@ -157,7 +157,7 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::ApiBase;
+    use crate::testing::{self, ApiBase};
     use futures::SinkExt as _;
     use quadrant_core::proxy::{self, OwnProxy, ProxyChoice};
     use tokio::{
@@ -269,6 +269,7 @@ mod tests {
     /// The API is reached through the proxy, and never past it.
     #[tokio::test]
     async fn the_socket_goes_through_the_chosen_proxy() {
+        let _guard = testing::PROXY.lock().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = OwnProxy::parse(&listener.local_addr().unwrap().to_string()).unwrap();
         proxy::set(&ProxyChoice::Own(proxy), None).unwrap();
