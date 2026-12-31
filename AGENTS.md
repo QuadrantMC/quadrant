@@ -89,7 +89,7 @@ Worktrees share `refs/stash`, so `git stash pop` can take another agent's work. 
 - A setting is declared once, in core's `settings.rs`, and read with `host.setting(&settings::NAME)`, so its key and default aren't repeated here. One that is on or off gets a row of `toggles!` in `pages/settings.rs`.
 - Icons are `MdIcon`. Add one by listing it in `scripts/extract-icons.mjs` and the `md_icons!` table in `assets.rs`.
 - Durations, springs and curves live in `motion.rs`, as shares of the theme's. A view names a `motion::Play` and hands its element to `entering`, `arriving`, `gliding` or `lively`, a grid's cards to `Entrance`, or the new rows of a list to `Coming`; it times nothing itself, which the test `only_this_file_times_a_motion` checks. The module's docs show each of them in use.
-- A dialog is a `dialog::Ask`.
+- A dialog is a `dialog::Ask`, and one about something of the launcher is `of_launcher` too, which closes it when that is hidden.
 - The spinners are `widgets::circular_progress` for a page, `widgets::spinner` for a line of text, and gpui-component's only in a button.
 - Strings go through `i18n::t`, `t_with` and `t_count`, and a new key goes into all of `locales/{en,uk,tr}.json`. A string kept across frames (an input's placeholder) observes `Prefs` to follow a language change; a fixed select choice is `Choice::translated`.
 - Addresses from provider data, the news feed and shared packs aren't trusted. A remote image is `remote_images::img(url, draw)`, never a bare `img(url)`; `draw` puts a placeholder where it gets no image, and fades the image in by the share it gets. An address opened in the browser goes through `web::open_external`, never `cx.open_url`.
