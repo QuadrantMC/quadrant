@@ -2,6 +2,7 @@ use gpui::{AnyView, App, AppContext as _, Entity, SharedString, Window};
 
 mod account;
 pub mod add_files;
+mod content_words;
 mod current_modpack;
 mod entry_icon;
 pub mod entry_tabs;

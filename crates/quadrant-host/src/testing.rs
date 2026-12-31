@@ -11,7 +11,7 @@ use quadrant_core::{
     account::{client::AppCredentials, quadrant_sync::SyncedModpack},
     events::HostEvent,
     models::{
-        InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, Notification,
+        InstalledMod, InstalledModpack, LocalModpack, ModLoader, ModSource, ModType, Notification,
         modpack_path,
     },
     modpacks::edit::set_modpack_sync_date,
@@ -190,6 +190,21 @@ impl Folders {
     }
 
     /// Makes the pack a synced one, or one an old version synced without an id.
+    /// Has the modpack list these resource packs, each with its name in it.
+    pub(crate) fn write_resource_packs(&self, names: &[&str]) {
+        let entry = |name: &&str| InstalledMod {
+            mod_type: ModType::ResourcePack.into(),
+            download_url: format!("https://cdn.modrinth.com/data/a/versions/b/{name}"),
+            ..named_mod(name)
+        };
+        self.write_pack(&names.iter().map(entry).collect::<Vec<_>>());
+        let folder = modpack_path(&self.mc_folder, PACK).join("resourcepacks");
+        fs::create_dir_all(&folder).unwrap();
+        for name in names {
+            fs::write(folder.join(name), name).unwrap();
+        }
+    }
+
     pub(crate) fn link(&self, modpack_id: Option<&str>) {
         set_modpack_sync_date(&self.mc_folder, SYNCED_AT as u64, PACK, modpack_id).unwrap();
     }

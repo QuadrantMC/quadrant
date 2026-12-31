@@ -14,6 +14,7 @@ use serde_json::json;
 use super::ModsTab;
 use crate::{
     local_packs::LocalPacks,
+    pages::{content_words, mod_install::tests::from_host},
     snackbar,
     test_app::{self, click, wait_for},
 };
@@ -141,6 +142,129 @@ fn a_switch_turns_a_mod_off_and_on(cx: &mut TestAppContext) {
     click(&mut cx, "switch-Lithium");
     wait_until_idle(&tab, &mut cx);
     assert!(is_on(dir.path(), "lithium"));
+}
+
+/// The mods of [`write_pack`] with two resource packs, a shader and one that
+/// nobody listed.
+fn write_mixed(dir: &Path) {
+    write_pack(dir);
+    let pack = |name: &str, kind: &str, downloads| {
+        let mut entry = entry(name, downloads);
+        entry["modType"] = json!(kind);
+        entry["downloadUrl"] = json!(format!(
+            "https://cdn.modrinth.com/data/a/versions/b/{name}.zip"
+        ));
+        entry
+    };
+    let mods = vec![
+        pack("Glow", "ShaderPack", 9),
+        entry("Lithium", 1),
+        pack("Look", "ResourcePack", 7),
+        entry("Sodium", 3),
+        pack("Faithful", "ResourcePack", 8),
+        entry("Iris", 2),
+    ];
+    write_manifest(dir, mods);
+    for file in [
+        "resourcepacks/Look.zip",
+        "resourcepacks/Faithful.zip",
+        "resourcepacks/Mine.zip",
+        "shaderpacks/Glow.zip",
+    ] {
+        let file = folder(dir).join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "pack").unwrap();
+    }
+}
+
+#[gpui::test]
+fn resource_packs_and_shaders_are_under_headings_of_their_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_mixed(dir.path());
+    let (tab, mut cx) = open(dir.path(), cx);
+    // Every row and heading at once.
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1400.)));
+    assert_eq!(
+        names(&tab, &cx),
+        [
+            "Sodium", "Iris", "Lithium", "Faithful", "Look", "Glow", "Mine.zip"
+        ]
+    );
+    tab.read_with(&cx, |tab, _| {
+        assert!(tab.rows.iter().all(|row| row.file().is_some()));
+    });
+    for head in [
+        "head-mods",
+        "head-resourcepacks",
+        "head-shaderpacks",
+        "unlisted-head",
+    ] {
+        assert!(has(&mut cx, head), "{head}");
+    }
+
+    click(&mut cx, "switch-Look");
+    wait_until_idle(&tab, &mut cx);
+    let packs = folder(dir.path()).join("resourcepacks");
+    assert!(packs.join("Look.zip.disabled").exists());
+    click(&mut cx, "switch-Mine.zip");
+    wait_until_idle(&tab, &mut cx);
+    assert!(packs.join("Mine.zip.disabled").exists());
+
+    // Only what the search finds has a heading.
+    tab.update_in(&mut cx, |tab, window, cx| tab.focus_search(window, cx));
+    cx.simulate_input("glow");
+    assert!(has(&mut cx, "head-shaderpacks") && has(&mut cx, "mod-Glow"));
+    assert!(!has(&mut cx, "head-mods") && !has(&mut cx, "head-resourcepacks"));
+}
+
+#[gpui::test]
+fn only_mods_are_called_mods(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_mixed(dir.path());
+    let (tab, mut cx) = open(dir.path(), cx);
+    for (picked, said, left) in [
+        (["mod-Look", "mod-Iris"], "2 files deleted", 5),
+        (["mod-Lithium", "mod-Sodium"], "2 mods deleted", 3),
+    ] {
+        click(&mut cx, "select");
+        for row in picked {
+            click(&mut cx, row);
+        }
+        click(&mut cx, "selected-delete");
+        click(&mut cx, "confirm");
+        wait_until_idle(&tab, &mut cx);
+        assert_eq!(cx.update(|_, cx| snackbar::text(cx)).unwrap(), said);
+        wait_for(&mut cx, "the list to be read again", |cx| {
+            names(&tab, cx).len() == left
+        });
+    }
+    assert_eq!(names(&tab, &cx), ["Faithful", "Glow", "Mine.zip"]);
+}
+
+#[gpui::test]
+fn what_a_game_doesnt_have_of_its_modpack_is_said(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_mixed(dir.path());
+    let own = dir.path().join("mc/resourcepacks");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("Look.zip"), "own").unwrap();
+    // No folder can be made there.
+    std::fs::write(dir.path().join("mc/shaderpacks"), "").unwrap();
+    let (tab, mut cx) = open(dir.path(), cx);
+    assert!(!has(&mut cx, "absent-content"));
+    from_host(&mut cx, |host| async move {
+        host.frontend_apply_modpack(PACK.into())
+    });
+    cx.update(|_, cx| LocalPacks::changed(cx));
+    wait_for(&mut cx, "the note", |cx| has(cx, "absent-content"));
+    let said = tab.read_with(&cx, |tab, _| content_words::absent(&tab.absent[0]));
+    assert_eq!(
+        said,
+        "Minecraft folder: your own Look.zip is used there, not the modpack's. \
+         Minecraft folder: Glow.zip couldn't be put there. \
+         Close the game if it's running. Quadrant tries again whenever you open the modpack."
+    );
+    assert_eq!(std::fs::read(own.join("Look.zip")).unwrap(), b"own");
 }
 
 #[gpui::test]

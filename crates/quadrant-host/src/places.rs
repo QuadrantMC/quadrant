@@ -208,14 +208,13 @@ mod tests {
             content.install_target(ModType::ShaderPack, modpack, None)
         };
         assert_eq!(code(target(None)), ErrorCode::NoGameYet);
-        assert_eq!(code(target(Some(PACK))), ErrorCode::NoGameYet);
-        // It has no game, which nothing but packs need.
+        // It has no game, which nothing of its own needs.
+        assert!(target(Some(PACK)).is_ok());
         assert!(host.missing_files(PACK).await.unwrap().is_empty());
         host.plan_export(PACK, ExportFormat::Modrinth)
             .await
             .unwrap();
         host.launcher().for_modpack(PACK).unwrap();
-        assert!(target(Some(PACK)).is_ok(), "Quadrant's own game has it");
         assert_eq!(kinds(&host), [Instance]);
 
         only_quadrant(&host, false);
@@ -317,7 +316,7 @@ mod tests {
         for location in ["minecraft", "prism:alpha"] {
             let names = vec!["Bliss.zip".to_string()];
             let deleted = host.delete_content(location, ModType::ShaderPack, names);
-            packs.extend(deleted.await.unwrap());
+            packs.extend(deleted.await.unwrap().deleted);
         }
         let modpack = host.move_modpack_to_deleted(PACK).unwrap();
 

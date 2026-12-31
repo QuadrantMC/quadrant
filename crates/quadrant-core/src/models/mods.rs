@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ContentKind;
 use crate::fs::Hashes;
 
 /// Broad category of downloadable Minecraft content.
@@ -33,6 +34,11 @@ impl From<String> for ModType {
 }
 
 impl ModType {
+    /// Whether a modpack can have it: a mod, a resource pack or a shader.
+    pub fn is_in_modpacks(self) -> bool {
+        self == Self::Mod || ContentKind::of(self).is_some()
+    }
+
     /// Returns the CurseForge class identifier for this content type.
     pub fn curseforge_id(&self) -> i32 {
         match *self {
@@ -135,6 +141,12 @@ pub struct InstalledMod {
 #[serde(transparent)]
 pub struct RecordedType(String);
 
+impl RecordedType {
+    pub(crate) fn known(&self) -> Option<ModType> {
+        Some(ModType::from(self.0.clone())).filter(|known| *known != ModType::Unknown)
+    }
+}
+
 impl From<ModType> for RecordedType {
     fn from(mod_type: ModType) -> Self {
         let word = match mod_type {
@@ -157,11 +169,18 @@ impl InstalledMod {
     /// also be recorded under its Modrinth slug instead of the project's id.
     /// `testdata/same_mod_cases.json` holds test cases for the rule.
     pub fn is_same_mod(&self, other: &InstalledMod) -> bool {
-        self.is_mod(&other.id, &other.source, &other.slug)
+        self.is_mod(&other.id, &other.source, &other.slug, other.content_type())
     }
 
-    /// Whether this is the entry of the mod with these.
-    pub(crate) fn is_mod(&self, id: &str, source: &ModSource, slug: &str) -> bool {
+    /// Whether this is the entry of the mod with these. A mod and a resource
+    /// pack of two providers can share a slug and are two things.
+    pub(crate) fn is_mod(
+        &self,
+        id: &str,
+        source: &ModSource,
+        slug: &str,
+        mod_type: ModType,
+    ) -> bool {
         let is = |a: &str, b: &str| {
             let a = a.trim();
             !a.is_empty() && a.to_lowercase() == b.trim().to_lowercase()
@@ -169,7 +188,9 @@ impl InstalledMod {
         let named_by_slug = *source == ModSource::Modrinth
             && self.source == ModSource::Modrinth
             && (is(&self.id, slug) || is(&self.slug, id));
-        self.id == id || named_by_slug || (self.source != *source && is(&self.slug, slug))
+        self.id == id
+            || named_by_slug
+            || (self.source != *source && self.content_type() == mod_type && is(&self.slug, slug))
     }
 
     /// Creates an `InstalledMod` with only the required fields populated;
@@ -195,10 +216,7 @@ impl InstalledMod {
     /// What the entry installs. One that was never enriched doesn't say, and
     /// a modpack holds mods.
     pub fn content_type(&self) -> ModType {
-        match ModType::from(self.mod_type.0.clone()) {
-            ModType::Unknown => ModType::Mod,
-            mod_type => mod_type,
-        }
+        self.mod_type.known().unwrap_or(ModType::Mod)
     }
 
     /// The name shown for this entry, which may never have been enriched with

@@ -28,7 +28,8 @@ impl ops::Op for Op {
 
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Vec<DeletedItem>> {
         let files = vec![self.file_name];
-        host.launcher().delete_screenshots(&self.of, files).await
+        let launcher = host.launcher();
+        launcher.delete_screenshots(&self.of, files).await?.whole()
     }
 
     fn ended(&self, result: &Result<Vec<DeletedItem>, SharedString>, cx: &mut App) {

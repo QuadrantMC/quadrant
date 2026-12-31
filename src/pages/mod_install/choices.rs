@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use gpui_component::select::{SearchableVec, SelectEvent};
 use quadrant_core::{
     content::ContentLocation,
@@ -12,15 +12,15 @@ use quadrant_core::{
 use quadrant_host::QuadrantHost;
 
 use super::{
-    LastUsed, ModInstallView, PickVersion,
+    LastUsed, ModInstallView, PickPlace, PickVersion,
     last_used::{last_used, remember},
 };
 use crate::{
     backend::Backend,
-    i18n::{describe, t_with},
+    i18n::describe,
     loadable::Loadable,
     pages::{
-        install_location::{self, initial_location},
+        install_location::{self, Place, initial_place, is_pack},
         mod_ui::pack_label,
         search::logic::loader_options,
     },
@@ -96,7 +96,7 @@ impl ModInstallView {
         };
         if is_filled {
             if let Some(choices) = self.choices.take() {
-                self.fill_locations(choices.locations, &modpacks, window, cx);
+                self.locations = choices.locations;
             }
             return self.offer_modpacks(&modpacks, window, cx);
         }
@@ -109,8 +109,8 @@ impl ModInstallView {
             return;
         };
         let versions = versions.unwrap_or_else(|| known_versions(&modpacks, &choices.saved));
+        self.locations = choices.locations;
         self.fill_pickers(&versions, &modpacks, &choices.saved, window, cx);
-        self.fill_locations(choices.locations, &modpacks, window, cx);
         self.pickers = Loadable::Ready(());
         self.target_changed(cx);
         self.progress = self.download(cx).unwrap_or_default();
@@ -173,8 +173,8 @@ impl ModInstallView {
         });
     }
 
-    /// Lists `modpacks` in their picker, which keeps the picked one while it
-    /// is among them.
+    /// Lists `modpacks` in their picker and among the places for a pack. Both
+    /// keep the picked one while it is among them.
     fn offer_modpacks(
         &self,
         modpacks: &[Arc<LocalModpack>],
@@ -188,6 +188,7 @@ impl ModInstallView {
                 .collect();
             select.set_items(SearchableVec::new(choices), window, cx);
         });
+        self.offer_places(window, cx);
     }
 
     fn fill_pickers(
@@ -218,38 +219,54 @@ impl ModInstallView {
         }
     }
 
-    /// Offers the content locations a pack can go to, and keeps the picked one
-    /// while it is among them. Following the target modpack is a choice only
-    /// when the opener named one that exists.
-    fn fill_locations(
-        &self,
-        locations: Vec<ContentLocation>,
-        modpacks: &[Arc<LocalModpack>],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = self
-            .explicit_target
-            .as_deref()
-            .filter(|name| modpacks.iter().any(|modpack| &modpack.name == name));
-        let picked = self.install_to.read(cx).choice(cx);
-        let picked = picked.filter(|picked| match picked {
-            Some(id) => locations.iter().any(|location| &location.id == id),
-            None => target.is_some(),
+    fn places(&self, cx: &App) -> Vec<Choice<Place>> {
+        if !is_pack(self.item.mod_type) {
+            return Vec::new();
+        }
+        let modpacks = self.packs.read(cx).listed().map(Arc::as_ref);
+        install_location::places(modpacks, &self.locations)
+    }
+
+    /// Whether the user has to say where a resource pack or shader goes.
+    pub(super) fn has_places(&self, cx: &App) -> bool {
+        install_location::is_choice(&self.places(cx))
+    }
+
+    /// Offers the places a resource pack or shader can go to.
+    fn offer_places(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let places = self.places(cx);
+        let picked = self.picked_place.clone();
+        let picked = picked.filter(|it| places.iter().any(|place| place.value == *it));
+        let picked = picked.or_else(|| {
+            let location = self.opener_location.as_deref();
+            initial_place(&places, self.explicit_target.as_deref(), location)
         });
-        let selected = picked.unwrap_or_else(|| {
-            let opener = self.opener_location.as_deref();
-            initial_location(&locations, target.is_some(), opener)
-        });
-        let automatic =
-            target.map(|name| t_with("installedContentInstallAutomatic", &[("modpack", name)]));
-        self.install_to.update(cx, |picker, cx| {
-            picker.set_locations(locations, automatic, selected, window, cx)
+        self.install_to.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(places), window, cx);
+            match &picked {
+                Some(place) => select.set_selected_value(place, window, cx),
+                None => select.set_selected_index(None, window, cx),
+            }
         });
     }
 
-    /// Picking a modpack adopts its version and loader as far as it has them,
-    /// and remembers all three.
+    pub(super) fn place_picked(
+        &mut self,
+        _: &Entity<PickPlace>,
+        event: &SelectEvent<SearchableVec<Choice<Place>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let SelectEvent::Confirm(Some(place)) = event else {
+            return;
+        };
+        self.picked_place = Some(place.clone());
+        match place {
+            Place::Modpack(name) => self.install_for(name, window, cx),
+            Place::Location(_) => self.goes_elsewhere(cx),
+        }
+    }
+
     pub(super) fn modpack_picked(
         &mut self,
         _: &Entity<PickVersion>,
@@ -257,10 +274,15 @@ impl ModInstallView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let SelectEvent::Confirm(Some(name)) = event else {
-            return;
-        };
-        let Some(modpack) = self.packs.read(cx).named(name).cloned() else {
+        if let SelectEvent::Confirm(Some(name)) = event {
+            self.install_for(name, window, cx);
+        }
+    }
+
+    /// Adopts the version and the loader of the picked modpack as far as it has
+    /// them, and remembers all three.
+    fn install_for(&mut self, modpack: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(modpack) = self.packs.read(cx).named(modpack).cloned() else {
             return;
         };
         if stated_version(&modpack.version).is_some() {
@@ -281,6 +303,10 @@ impl ModInstallView {
             self.offer_loaders(modpack.mod_loader, window, cx);
         }
         remember(cx, LastUsed::Pack(&modpack));
+        self.goes_elsewhere(cx);
+    }
+
+    fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
         self.target_changed(cx);
         self.progress = self.download(cx).unwrap_or_default();
         cx.notify();
@@ -289,7 +315,6 @@ impl ModInstallView {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use gpui::App;
     use quadrant_core::{install::FileChoice, models::ModSource, modpacks::FREE_MODPACK};
 
     use super::*;
@@ -322,6 +347,19 @@ pub(super) mod tests {
         view.pickers = Loadable::Loading;
         view.versions.update(cx, |versions, cx| versions.fail(cx));
         view.offer(window, cx);
+    }
+
+    pub fn pick(
+        view: &mut ModInstallView,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<ModInstallView>,
+    ) {
+        let picker = view.install_to.clone();
+        picker.update(cx, |picker, cx| {
+            picker.set_selected_value(&place, window, cx)
+        });
+        view.place_picked(&picker, &SelectEvent::Confirm(Some(place)), window, cx);
     }
 
     #[test]
@@ -379,6 +417,19 @@ pub(super) mod tests {
                 offer_offline(view, window, cx);
                 assert!(view.request(cx).is_some(), "a version is offered");
                 if mod_type != ModType::Mod {
+                    for (name, version) in packs {
+                        pick(view, Place::Modpack(name.into()), window, cx);
+                        let request = view.request(cx).expect("it goes into the modpack");
+                        assert_eq!(request.modpack.as_deref(), Some(name));
+                        assert_eq!(request.content_location, None);
+                        let FileChoice::Newest { minecraft, .. } = request.file else {
+                            panic!("no link names a file");
+                        };
+                        assert_eq!(minecraft, version);
+                    }
+                    pick(view, Place::Location("minecraft".into()), window, cx);
+                    let location = view.request(cx).unwrap().content_location;
+                    assert_eq!(location.as_deref(), Some("minecraft"));
                     return;
                 }
                 for (name, version) in packs {
@@ -531,13 +582,7 @@ pub(super) mod tests {
             view.read_with(cx, |view, _| view.offers())
         });
         let goes_to = |cx: &mut gpui::VisualTestContext| {
-            view.read_with(cx, |view, cx| view.install_to.read(cx).selected(cx))
-        };
-        let pick = |id: &str, cx: &mut gpui::VisualTestContext| {
-            view.update_in(cx, |view, window, cx| {
-                let picker = view.install_to.clone();
-                picker.update(cx, |picker, cx| picker.pick(Some(id.into()), window, cx));
-            })
+            view.read_with(cx, |view, cx| view.request(cx)?.content_location)
         };
         let token = "install-locations";
         let mut account = test_app::sign_in(token, &["launcher"], &mut cx);
@@ -547,14 +592,20 @@ pub(super) mod tests {
 
         account.delete();
         account = test_app::sign_in(token, &[], &mut cx);
-        test_app::wait_for(&mut cx, "the instance to go", |cx| goes_to(cx).is_none());
+        test_app::wait_for(&mut cx, "the instance to go", |cx| {
+            goes_to(cx).as_deref() == Some("minecraft")
+        });
         account.delete();
         account = test_app::sign_in(token, &["launcher"], &mut cx);
-        test_app::wait_for(&mut cx, "the instance", |cx| goes_to(cx).is_some());
+        test_app::wait_for(&mut cx, "the instance", |cx| {
+            goes_to(cx).as_deref() == Some("instance:Survival")
+        });
 
         // What was picked stays while it is there.
-        pick("minecraft", &mut cx);
-        view.update_in(&mut cx, |view, window, cx| view.load_choices(window, cx));
+        view.update_in(&mut cx, |view, window, cx| {
+            pick(view, Place::Location("minecraft".into()), window, cx);
+            view.load_choices(window, cx);
+        });
         test_app::wait_for(&mut cx, "the locations", |cx| {
             view.read_with(cx, |view, _| view.reading.is_ready())
         });

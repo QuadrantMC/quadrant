@@ -63,6 +63,9 @@ pub struct PlannedFile {
     pub listed: Option<ProjectFile>,
     /// The names of what needs it, none for what was asked for.
     pub needed_by: Vec<String>,
+    /// What it is in the pack.
+    #[serde(skip)]
+    mod_type: ModType,
     #[serde(skip)]
     chosen: Chosen,
     /// The id its progress goes by: the one it was asked for by.
@@ -149,6 +152,32 @@ pub async fn plan_install(
     Rest::of(wishes, pack)?.plan(settings).await
 }
 
+/// What was asked for: a mod, a resource pack or a shader. The pack or the
+/// project's record knows it.
+async fn type_of(wish: &Wish, mods: &[InstalledMod]) -> Result<ModType> {
+    let ProjectRef { provider, id } = &wish.project;
+    let source = ModSource::from(*provider);
+    let mut entries = mods.iter();
+    let entry = entries.find(|entry| {
+        entry.id == *id && entry.source == source && (!entry.name.is_empty() || wish.is_update())
+    });
+    let mod_type = match (&wish.file, entry) {
+        (
+            FileChoice::Newest {
+                record: Some(record),
+                ..
+            },
+            _,
+        ) => record.mod_type,
+        (_, Some(entry)) => entry.content_type(),
+        _ => provider.project(id).await?.mod_type,
+    };
+    if !mod_type.is_in_modpacks() {
+        return Err(ErrorCode::UnsupportedDownload.into());
+    }
+    Ok(mod_type)
+}
+
 /// The file `wish` means. An update that was found earlier is looked up again,
 /// for what it needs.
 async fn ask(
@@ -158,7 +187,8 @@ async fn ask(
     settings: &impl SettingsStore,
 ) -> Result<PlannedFile> {
     let Wish { project, file } = wish;
-    let mut chosen = choose(project, file.clone(), ModType::Mod, Some(pack), settings).await?;
+    let mod_type = type_of(wish, mods).await?;
+    let mut chosen = choose(project, file.clone(), mod_type, Some(pack), settings).await?;
     if chosen.file.is_barred() {
         return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
     }
@@ -187,6 +217,7 @@ async fn ask(
         details,
         listed: chosen.listed.clone(),
         needed_by: Vec::new(),
+        mod_type,
         chosen,
         progress_id: project.id.clone(),
         is_off,
@@ -253,7 +284,11 @@ mod tests {
     async fn modrinth(mods: &[(&str, Value)]) -> ProviderServer {
         let server = ProviderServer::start().await;
         let project = |id: &str| {
-            let kind = if id == "pack" { "resourcepack" } else { "mod" };
+            let kind = match id {
+                "pack" => "resourcepack",
+                "bundle" => "modpack",
+                _ => "mod",
+            };
             json!({ "id": id, "slug": format!("{id}-slug"), "title": id.to_uppercase(),
                 "project_type": kind })
         };
@@ -464,17 +499,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_mods_come_along() {
+    async fn a_resource_pack_comes_along_into_its_folder_and_a_modpack_does_not() {
         let _guard = set_cache_dir();
-        let mods = [("iris", needs("pack")), ("pack", needs(""))];
+        let mods = [
+            ("iris", needs("pack bundle")),
+            ("pack", needs("")),
+            ("bundle", needs("")),
+        ];
         let _server = modrinth(&mods).await;
         let (_dir, mc_folder) = setup_mc_folder();
         seed_pack(&mc_folder, Vec::new(), &[]);
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        let store = MemorySettings::default();
 
-        let plan = plan(&mc_folder, "iris").await;
-        assert_eq!(files(&plan), [("iris", String::new())]);
+        let error = install(&pack, &store, &[wish("bundle")]).await.err();
+        let code = error.and_then(|error| ErrorCode::classify(&error));
+        assert_eq!(code, Some(ErrorCode::UnsupportedDownload));
+        let plan = install(&pack, &store, &[wish("iris")]).await.unwrap();
+
+        assert_eq!(
+            files(&plan),
+            [("pack", "IRIS".to_string()), ("iris", String::new())]
+        );
         let missing: Vec<_> = plan.missing.iter().map(|it| it.name.as_str()).collect();
-        assert_eq!(missing, ["PACK"]);
+        assert_eq!(missing, ["bundle"]);
+        let mods = read_manifest(&mc_folder, "alpha").mods;
+        assert_eq!(mods[0].content_type(), ModType::ResourcePack);
+        assert!(pack.path().join("resourcepacks/pack.jar").is_file());
+        assert!(pack.path().join("iris.jar").is_file());
+
+        // It is there from now on, and gets its update there.
+        let plan = super::tests::plan(&mc_folder, "iris").await;
+        assert_eq!(files(&plan), [("iris", String::new())]);
+        install(&pack, &store, &[update("pack").await])
+            .await
+            .unwrap();
+        assert!(pack.path().join("resourcepacks/pack.jar").is_file());
+        assert!(!pack.path().join("pack.jar").exists());
     }
 
     #[tokio::test]

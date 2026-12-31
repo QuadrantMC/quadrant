@@ -1,13 +1,13 @@
 //! The index of a `.mrpack`.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
 use super::{PackFile, PackFiles};
 use crate::{
     Result,
-    archive::relative,
+    archive::{SeenFile, relative},
     download::safe_download_file_name,
     error::ErrorCode,
     identify::FileKind,
@@ -82,7 +82,7 @@ pub(crate) struct Download {
     pub project: Option<String>,
 }
 
-pub(super) fn read(index: Index, path: PathBuf) -> Result<PackFile> {
+pub(super) fn read(index: Index, archive: SeenFile) -> Result<PackFile> {
     if index.format_version != 1 || index.game != "minecraft" {
         return Err(ErrorCode::UnsupportedPackFile.into());
     }
@@ -124,7 +124,7 @@ pub(super) fn read(index: Index, path: PathBuf) -> Result<PackFile> {
         unlisted: 0,
         files: PackFiles::Modrinth(files),
         overrides: vec!["overrides/".to_string(), "client-overrides/".to_string()],
-        path,
+        archive,
     })
 }
 

@@ -146,7 +146,7 @@ impl OptionsForm {
         }));
         v_flex()
             .gap_3()
-            .child(ui::hint(t("environmentHint")))
+            .child(widgets::hint(t("environmentHint")))
             .children(rows)
             .child(h_flex().child(add))
     }

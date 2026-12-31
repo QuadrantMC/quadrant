@@ -38,8 +38,7 @@ impl Chosen {
     }
 }
 
-/// The file `choice` means, for a pack's mod or, without a `pack`, for a
-/// resource or shader pack.
+/// The file `choice` means, for `pack` or, without one, for a game's folder.
 pub(super) async fn choose(
     project: &ProjectRef,
     choice: FileChoice,

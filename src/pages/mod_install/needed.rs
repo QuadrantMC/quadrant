@@ -1,4 +1,4 @@
-//! What comes along with a mod: what it needs, what goes well with it, and
+//! What comes along with a mod, a resource pack or a shader: what it needs, what goes well with it, and
 //! what in the picked modpack it doesn't work with. The form's Download
 //! installs what is needed without asking, and of the rest what is ticked.
 
@@ -15,7 +15,7 @@ use quadrant_core::{
         FileChoice, ProjectRef,
         plan::{InstallPlan, Wish},
     },
-    models::{ModLoader, ModType},
+    models::ModLoader,
     modpacks::items::PackItem,
     providers::{FileQuery, Project, ProjectFile, ReleaseType},
 };
@@ -45,9 +45,9 @@ pub(super) struct Needed {
 /// What an [`InstallPlan`] says, for the page to show.
 #[derive(Debug, Default)]
 struct Plan {
-    /// How many mods are downloaded.
+    /// How many files are downloaded.
     downloads: usize,
-    /// Whether the mod itself comes as a beta or an alpha that nobody picked.
+    /// Whether what was asked for comes as a beta or an alpha that nobody picked.
     is_prerelease: bool,
     rows: Vec<Row>,
     optional: Vec<Arc<Project>>,
@@ -153,7 +153,7 @@ impl Needed {
         all
     }
 
-    /// How many mods Download gets.
+    /// How many files Download gets.
     pub fn downloads(&self) -> usize {
         match &self.plan {
             Loadable::Ready(plan) => plan.downloads,
@@ -167,9 +167,12 @@ fn is_same(a: &Project, b: &Project) -> bool {
 }
 
 impl ModInstallView {
-    /// The ticked mods as something to install, for the picked version and
-    /// loader.
+    /// The ticked mods as something to install into the modpack, for the picked
+    /// version and loader.
     pub(super) fn extra_wishes(&self, cx: &App) -> Vec<Wish> {
+        if !self.goes_into_pack(cx) {
+            return Vec::new();
+        }
         let version = self.version.read(cx).selected_value();
         let loader = self.loader.read(cx).selected_value().copied();
         let extras = self.needed.extras.iter().filter_map(|extra| {
@@ -188,9 +191,9 @@ impl ModInstallView {
         extras.collect()
     }
 
-    /// Whether the mod goes into a modpack, so that something can come along.
+    /// Whether it goes into a modpack, so that something can come along.
     pub(super) fn goes_into_pack(&self, cx: &App) -> bool {
-        self.item.mod_type == ModType::Mod && self.picked(cx).is_some()
+        self.picked(cx).is_some()
     }
 
     /// Finds out what comes along after another version, loader, modpack, file
@@ -278,7 +281,7 @@ impl ModInstallView {
         }
     }
 
-    /// What comes along with a mod that goes into a modpack.
+    /// What comes along with what goes into a modpack.
     pub(super) fn render_needed(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.goes_into_pack(cx) {
             return None;
@@ -458,14 +461,18 @@ fn line(icon: &str, name: &str, says: SharedString, round: bool) -> Div {
 mod tests {
     use quadrant_core::{
         install::plan::{Clash, Unavailable},
-        models::ModSource,
+        models::{ModSource, ModType},
         modpacks::needs::RelatedMod,
     };
 
     use super::*;
     use crate::{
         pages::{
-            mod_install::{choices::tests::offer_offline, tests::opened},
+            install_location::Place,
+            mod_install::{
+                choices::tests::{offer_offline, pick},
+                tests::opened,
+            },
             search::logic::tests::{modpack, result},
         },
         test_app,
@@ -526,6 +533,52 @@ mod tests {
             ]
         );
         assert_eq!(shown.clashes, ["Iris doesn't work together with OptiFine."]);
+    }
+
+    #[gpui::test]
+    fn what_comes_along_with_a_shader_shows_while_it_goes_into_a_modpack(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut glow = mod_named("Glow");
+        glow.mod_type = ModType::ShaderPack;
+        let (view, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            ModInstallView::new(opened(glow), window, cx)
+        });
+        let plan = || {
+            Loadable::Ready(Plan {
+                downloads: 2,
+                rows: vec![Row {
+                    name: "Iris".into(),
+                    project: Some(mod_named("Iris").into()),
+                    comes: Comes::Along(None),
+                }],
+                optional: vec![mod_named("Zoom").into()],
+                ..Plan::default()
+            })
+        };
+        view.update_in(&mut cx, |view, window, cx| {
+            let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
+            view.packs
+                .update(cx, |packs, cx| packs.found(Ok(vec![alpha]), cx));
+            offer_offline(view, window, cx);
+            pick(view, Place::Modpack("Alpha".into()), window, cx);
+            assert!(matches!(view.needed.plan, Loadable::Loading), "asked for");
+            view.needed.asked += 1;
+            view.needed.plan = plan();
+            view.needed.extras = vec![mod_named("Zoom").into()];
+            assert_eq!(view.request(cx).unwrap().extras.len(), 1);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("needed-Iris").is_some());
+
+        view.update_in(&mut cx, |view, window, cx| {
+            pick(view, Place::Location("minecraft".into()), window, cx);
+            view.needed.plan = plan();
+            assert!(view.request(cx).unwrap().extras.is_empty());
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("needed-Iris").is_none());
     }
 
     #[gpui::test]

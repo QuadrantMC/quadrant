@@ -96,7 +96,8 @@ impl ops::Op for Op {
                 rules,
             } => launcher.set_data_pack_rules(id, world, (&source, &project), rules)?,
             Act::Delete { file, .. } => {
-                return launcher.delete_data_packs(id, world, vec![file]).await;
+                let deleted = launcher.delete_data_packs(id, world, vec![file]);
+                return deleted.await?.whole();
             }
         }
         Ok(Vec::new())

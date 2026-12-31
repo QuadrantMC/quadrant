@@ -7,21 +7,21 @@ mod curseforge;
 pub mod missing;
 mod modrinth;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) use curseforge::CurseForgeFile;
 pub(crate) use modrinth::{ModrinthFile, download as allowed_link};
 
 use crate::{
     Result,
-    archive::Archive,
-    download::download_file_name,
+    archive::{Archive, SeenFile},
     error::ErrorCode,
     identify::{CURSEFORGE_MANIFEST, FileKind, MODRINTH_INDEX, QUADRANT_MANIFESTS, identify},
-    jar::has_jar_extension,
-    models::{InstalledMod, InstalledModpack, ModLoader, ModSource, stated_version},
-    on_off::read_name,
-    pack_dir::is_own_file,
+    models::{
+        FileInPack, InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
+    },
+    on_off::{file_of, read_name},
+    pack_dir::{files::is_of_a_pack, is_own_file},
 };
 
 /// What a modpack's file says of itself.
@@ -38,14 +38,14 @@ pub struct PackFile {
     pub loader_version: Option<String>,
     /// How much memory it asks for, in MB.
     pub memory: Option<u64>,
-    /// How many mods come in the file itself without a website that they are
-    /// from. Say so before the pack is installed.
+    /// How many mods, resource packs and shaders come in the file itself without
+    /// a website that they are from. Say so before the pack is installed.
     pub unlisted: usize,
     pub(crate) files: PackFiles,
     /// The folders in the archive whose files go to the game as they are. A
     /// later one wins.
     pub(crate) overrides: Vec<String>,
-    pub(crate) path: PathBuf,
+    pub(crate) archive: SeenFile,
 }
 
 /// The files that the pack names and that have to be downloaded.
@@ -65,20 +65,18 @@ impl PackFile {
         if !kind.is_modpack() {
             return Err(ErrorCode::UnsupportedPackFile.into());
         }
-        let mut archive = Archive::open(path)?;
+        let (mut archive, seen) = Archive::open_seen(path)?;
         let mut pack = match kind {
-            FileKind::ModrinthPack => {
-                modrinth::read(archive.read_json(MODRINTH_INDEX)?, path.to_path_buf())?
-            }
+            FileKind::ModrinthPack => modrinth::read(archive.read_json(MODRINTH_INDEX)?, seen)?,
             FileKind::CurseForgePack => {
-                curseforge::read(archive.read_json(CURSEFORGE_MANIFEST)?, path.to_path_buf())?
+                curseforge::read(archive.read_json(CURSEFORGE_MANIFEST)?, seen)?
             }
             _ => {
                 let manifest = QUADRANT_MANIFESTS
                     .into_iter()
                     .find(|name| archive.has(name))
                     .ok_or(ErrorCode::UnsupportedPackFile)?;
-                read_quadrant(archive.read_json(manifest)?, path.to_path_buf())
+                read_quadrant(archive.read_json(manifest)?, seen)
             }
         };
         if pack.name.trim().is_empty() {
@@ -92,31 +90,35 @@ impl PackFile {
     }
 
     fn count_unlisted(&self, archive: &mut Archive) -> Result<usize> {
-        // What is in the folder of the mods, as an import finds it.
-        let in_mods = |path: &str| {
+        // A path in a game's folder, as an import finds it.
+        let in_a_game = |path: &str| {
             let path = self.overrides.iter().find_map(|it| path.strip_prefix(it))?;
-            let (folder, name) = path.split_once('/')?;
-            folder
-                .eq_ignore_ascii_case("mods")
-                .then(|| name.to_string())
+            match path.split_once('/')? {
+                (folder, name) if folder.eq_ignore_ascii_case("mods") => {
+                    FileInPack::new(ModType::Mod, name.rsplit('/').next()?)
+                }
+                _ => FileInPack::read(path).filter(|file| file.kind.is_some()),
+            }
         };
         let mut count = 0;
         for entry in archive.entries().to_vec() {
-            let name = match &self.files {
-                PackFiles::Quadrant(_) => Some(entry.path.clone()).filter(|it| !it.contains('/')),
-                _ => in_mods(&entry.path),
+            let file = match &self.files {
+                PackFiles::Quadrant(_) => FileInPack::read(&entry.path),
+                _ => in_a_game(&entry.path),
             };
-            let name = name.unwrap_or_default();
-            let (name, _) = read_name(&name);
-            if !has_jar_extension(name) || is_own_file(name) {
+            let is_one = |file: &FileInPack| {
+                is_of_a_pack(file.mod_type(), &file.name) && !is_own_file(&file.name)
+            };
+            let on = |file: FileInPack| file.renamed(read_name(&file.name).0.to_string());
+            let Some(file) = file.map(on).filter(is_one) else {
                 continue;
-            }
+            };
             let mut listed = match &self.files {
                 PackFiles::Quadrant(mods) => mods.as_slice(),
                 _ => &[],
             }
             .iter()
-            .filter(|listed| download_file_name(&listed.download_url).as_deref() == Some(name))
+            .filter(|listed| file_of(listed).as_ref() == Some(&file))
             .peekable();
             if listed.peek().is_some() {
                 let sha512 = archive.sha512(&entry)?;
@@ -182,7 +184,7 @@ fn host(url: &str) -> Option<String> {
     Some(reqwest::Url::parse(url).ok()?.host_str()?.to_string())
 }
 
-fn read_quadrant(manifest: InstalledModpack, path: PathBuf) -> PackFile {
+fn read_quadrant(manifest: InstalledModpack, archive: SeenFile) -> PackFile {
     PackFile {
         kind: FileKind::QuadrantPack,
         name: manifest.name,
@@ -194,7 +196,7 @@ fn read_quadrant(manifest: InstalledModpack, path: PathBuf) -> PackFile {
         unlisted: 0,
         files: PackFiles::Quadrant(manifest.mods),
         overrides: Vec::new(),
-        path,
+        archive,
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{
     error::ErrorCode,
     export_parts::is_about_the_past,
     fs::tree::{Links, Tree},
-    game_dir::GameDir,
+    game_dir::{GameDir, placed},
     give_up::GiveUp,
     launcher::options::InstanceOptions,
     models::GameWindow,
@@ -118,7 +118,10 @@ impl PrismGame {
         }
         let tree = Tree {
             root: game_dir.root(),
-            skip: &is_about_the_past,
+            // Somebody else's record says nothing of this computer's modpacks.
+            skip: &|path| {
+                is_about_the_past(path) || self.is_elsewhere && path == Path::new(placed::FILE)
+            },
             // Prism can make instances whose files are links to another one's,
             // and a copy has to outlive both. A modpack stays applied even if
             // it is in there.
@@ -529,6 +532,8 @@ mod tests {
         let game = folders.prism().join("a/minecraft");
         folders.write("a/minecraft/config/one.txt", "1");
         symlink("one.txt", game.join("config/two.txt")).unwrap();
+        // It would have the resource packs in there taken away again.
+        folders.write("a/minecraft/.quadrantContent.json", "{}");
         // To the folder beside it, and to anywhere.
         symlink(&mine, game.join("servers.dat")).unwrap();
         symlink(folders.dir.path(), game.join("screenshots")).unwrap();
@@ -538,7 +543,7 @@ mod tests {
         let copy = folders.instances.game_dir(copy.unwrap().id()).unwrap();
         let text = std::fs::read_to_string(copy.root().join("config/two.txt"));
         assert_eq!(text.unwrap(), "1");
-        for name in ["servers.dat", "screenshots"] {
+        for name in ["servers.dat", "screenshots", ".quadrantContent.json"] {
             assert!(!copy.root().join(name).is_symlink(), "{name}");
             assert!(!copy.root().join(name).exists(), "{name}");
         }

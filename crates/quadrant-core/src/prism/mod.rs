@@ -23,7 +23,7 @@ use components::{
     MINECRAFT_UID, loader_for_component_uid, plan_sync, resolve_loader_version, sync_components,
     validated_components,
 };
-use config::ini_value;
+use config::{ini_value, literal_value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -107,14 +107,20 @@ pub fn find_data_dir(override_dir: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Resolves the instances folder of a Prism data directory.
 pub fn instances_dir(data_dir: &Path) -> PathBuf {
-    match read_ini_value(&data_dir.join("prismlauncher.cfg"), "InstanceDir")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(dir) if dir.is_absolute() => dir,
-        Some(dir) => data_dir.join(dir),
-        None => data_dir.join("instances"),
+    let config = std::fs::read_to_string(data_dir.join("prismlauncher.cfg")).unwrap_or_default();
+    // An absolute one stays as it is.
+    let folder = |value: Option<String>| {
+        let value = value.filter(|value| !value.is_empty())?;
+        Some(data_dir.join(value))
+    };
+    let Some(meant) = folder(ini_value(&config, "InstanceDir")) else {
+        return data_dir.join("instances");
+    };
+    if meant.is_dir() {
+        return meant;
     }
+    let literal = folder(literal_value(&config, "InstanceDir"));
+    literal.filter(|dir| dir.is_dir()).unwrap_or(meant)
 }
 
 /// Resolves an existing instance's folder, rejecting an id that is not a single
@@ -326,9 +332,7 @@ pub(crate) fn instances_running(instances_dir: Option<&Path>, pack: &PackDir) ->
     dirs
 }
 
-/// Every game folder the modpack is applied to, which is where its resource and
-/// shader packs go: they live beside `mods` and not in the modpack. The
-/// Minecraft folder stands in for a modpack that is applied nowhere.
+/// Every game folder the modpack is applied to, the Minecraft folder first.
 pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &str) -> Vec<GameDir> {
     let pack = PackDir::at(mc_folder, modpack);
     let mut dirs: Vec<_> = instances_running(instances_dir, &pack)
@@ -336,10 +340,28 @@ pub fn game_dirs_of(mc_folder: &Path, instances_dir: Option<&Path>, modpack: &st
         .map(|dir| GameDir::prism(dir))
         .collect();
     let minecraft = GameDir::minecraft(mc_folder);
-    if dirs.is_empty() || minecraft.runs(&pack) {
+    if minecraft.runs(&pack) {
         dirs.insert(0, minecraft);
     }
     dirs
+}
+
+/// Has the Minecraft folder and every instance hold the resource packs and
+/// shaders of the modpack applied there, and none of one that left it. That can
+/// be otherwise when a file couldn't be taken back, or when two games have the
+/// same folder and one of them took its files from the other.
+pub fn settle_content(mc_folder: &Path, instances_dir: Option<&Path>) -> Result<()> {
+    let instances = instances_dir.map_or(Ok(Vec::new()), instance_dirs)?;
+    let instances = instances.iter().map(|dir| GameDir::prism(dir));
+    for game in std::iter::once(GameDir::minecraft(mc_folder)).chain(instances) {
+        if game.has_content_to_refresh(mc_folder)
+            && let Err(error) = game.refresh_content(mc_folder)
+        {
+            let folder = game.root().display();
+            log::warn!("{folder} doesn't have what its modpack says: {error:#}");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -353,7 +375,7 @@ mod tests {
         super::components::tests::{component, uids},
         crate::{
             modpacks::edit::{PackChange, create_modpack, delete_modpack, update_modpack},
-            test_support::ProviderServer,
+            test_support::{ProviderServer, game_with_packs, seed_pack_named, without_its_modpack},
         },
         httpmock::Method::GET,
     };
@@ -421,6 +443,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(instances_dir(data_dir), absolute);
+    }
+
+    #[test]
+    fn instances_dir_finds_a_folder_whose_backslashes_nobody_escaped() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path();
+        // Only on Windows these are folders in each other.
+        let by_hand = dir.path().join(r"my\games\new");
+        for quote in ["", "\""] {
+            let config = format!("InstanceDir={quote}{}{quote}\n", by_hand.display());
+            std::fs::write(data_dir.join("prismlauncher.cfg"), config).unwrap();
+            assert_ne!(instances_dir(data_dir), by_hand, "it isn't there");
+            std::fs::create_dir_all(&by_hand).unwrap();
+            assert_eq!(instances_dir(data_dir), by_hand);
+            std::fs::remove_dir_all(&by_hand).unwrap();
+        }
+
+        // What the value means goes first.
+        std::fs::create_dir_all(&by_hand).unwrap();
+        let meant = dir.path().join("my games");
+        std::fs::create_dir_all(&meant).unwrap();
+        let config = format!("InstanceDir={}\n", meant.display()).replace('\\', r"\\");
+        std::fs::write(data_dir.join("prismlauncher.cfg"), config).unwrap();
+        assert_eq!(instances_dir(data_dir), meant);
     }
 
     #[test]
@@ -668,6 +714,70 @@ mod tests {
         assert!(!instance.join(PACK_MANIFEST_BACKUP).exists());
     }
 
+    /// Something is in the way of its shaders.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_modpack_whose_files_cant_be_put_there_is_applied_all_the_same() {
+        let (_dir, mc_folder, instances_dir) = setup_dirs();
+        let own = pack_with(json!([
+            { "uid": MINECRAFT_UID, "version": "1.20.1", "important": true },
+            { "uid": "net.minecraftforge", "version": "47.2.0" }
+        ]));
+        let instance = write_instance(&instances_dir, "alpha", "Alpha", &own);
+        let game = GameDir::prism(&instance);
+        std::fs::write(game.root().join("shaderpacks"), "").unwrap();
+        let shader = [("shaderpacks/Glow.zip", "glow")];
+        seed_pack_named(&mc_folder, "pack", Vec::new(), &shader);
+        let manifest = instance.join(PACK_MANIFEST);
+        let original = std::fs::read(&manifest).unwrap();
+
+        let pack = ("pack", "1.21.1", ModLoader::Fabric);
+        apply(&mc_folder, &instance, pack, Some("0.16.9")).unwrap();
+        let version = || {
+            let instances = list_instances(&instances_dir, &mc_folder).unwrap();
+            instances[0].minecraft_version.clone().unwrap()
+        };
+        assert_eq!(version(), "1.21.1");
+        let missing = || game.absent_content(&mc_folder).unwrap().missing;
+        assert_eq!(missing()[0].to_string(), "shaderpacks/Glow.zip");
+
+        let change = PackChange {
+            name: Some("renamed".to_string()),
+            version: Some("1.21.4".to_string()),
+            ..Default::default()
+        };
+        update_modpack(&mc_folder, Some(&instances_dir), "pack", change).unwrap();
+        let of_minecraft = || GameDir::minecraft(&mc_folder).applied_pack(&mc_folder);
+        assert_eq!(of_minecraft(), None);
+        assert_eq!(game.applied_pack(&mc_folder).as_deref(), Some("renamed"));
+
+        detach_instance(&mc_folder, &instance).unwrap();
+        assert_eq!(std::fs::read(&manifest).unwrap(), original);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn games_with_the_same_folder_all_have_what_is_applied_to_them() {
+        let (dir, mc_folder, instances_dir) = setup_dirs();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let components = pack_with(json!([{ "uid": MINECRAFT_UID, "version": "1.21.1" }]));
+        let instance = write_instance(&instances_dir, "alpha", "Alpha", &components);
+        for root in [&mc_folder, &instance.join("minecraft")] {
+            std::os::unix::fs::symlink(&shared, root.join("resourcepacks")).unwrap();
+        }
+        game_with_packs(&mc_folder, &[("Look.zip", "look")]);
+        let pack = ("of-game", "1.21.1", ModLoader::Unknown);
+        apply(&mc_folder, &instance, pack, None).unwrap();
+
+        // The first one's, which it takes along.
+        assert!(without_its_modpack(&mc_folder).is_empty());
+        settle_content(&mc_folder, Some(&instances_dir)).unwrap();
+        assert!(shared.join("Look.zip").exists());
+        detach_instance(&mc_folder, &instance).unwrap();
+        assert!(!shared.join("Look.zip").exists());
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn an_apply_that_changes_no_components_saves_no_manifest() {
@@ -862,7 +972,7 @@ mod tests {
         let alpha = GameDir::prism(&instances_dir.join("alpha"));
         let dirs_of = |modpack| game_dirs_of(&mc_folder, Some(&instances_dir), modpack);
 
-        assert_eq!(dirs_of("pack"), [minecraft.clone()]);
+        assert_eq!(dirs_of("pack"), []);
 
         apply(
             &mc_folder,
@@ -875,7 +985,7 @@ mod tests {
 
         crate::modpacks::apply_modpack(&mc_folder, "pack").unwrap();
         assert_eq!(dirs_of("pack"), [minecraft.clone(), alpha]);
-        assert_eq!(dirs_of("other"), [minecraft.clone()]);
+        assert_eq!(dirs_of("other"), []);
         assert_eq!(game_dirs_of(&mc_folder, None, "pack"), [minecraft]);
     }
 

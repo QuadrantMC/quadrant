@@ -53,6 +53,8 @@ error_codes! {
     /// A mod's file is there on and off, so neither can take the other's name.
     ModFileTwice => "errorModFileTwice",
     ContentMissing => "errorContentMissing",
+    /// A resource pack or shader in a game's folder is there for a modpack.
+    ContentOfModpack => "errorContentOfModpack",
     FileAccess => "errorFileAccess",
     FileInUse => "errorFileInUse",
     DiskFull => "errorDiskFull",
@@ -91,6 +93,7 @@ error_codes! {
     UploadNotChecked => "errorUploadNotChecked",
     InstanceMissing => "errorInstanceMissing",
     InstanceUnreadable => "errorInstanceUnreadable",
+    ModpackWorldsUnknown => "errorModpackWorldsUnknown",
     InvalidInstanceName => "errorInvalidInstanceName",
     GameVersionMissing => "errorGameVersionMissing",
     GameVersionUnsupported => "errorGameVersionUnsupported",

@@ -384,6 +384,7 @@ pub mod tests {
             modified: 0,
             is_directory: false,
             is_on: true,
+            is_of_modpack: false,
         }
     }
 

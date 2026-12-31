@@ -37,6 +37,7 @@ use crate::{
     motion::{CardId, Entrance, PART, arriving},
     ops::{Ended, InFlight},
     pages::{
+        install_location::Place,
         installed_content::op::Op as ContentOp,
         mod_grid::{self, RowHeights, WidthProbe},
         mod_ui::{CardPress, CardStatus, ModCard, Primary},
@@ -95,20 +96,18 @@ impl SearchResults {
         let packs = LocalPacks::global(cx);
         let subscriptions = vec![
             cx.observe(&installs, |_, _, cx| cx.notify()),
-            // From here on the modpack itself says whether it has a mod. It
-            // knows nothing of resource and shader packs.
-            cx.observe(&packs, |this, _, cx| {
-                if this.filters.read(cx).filters().content == ContentType::Mods
-                    && let Loadable::Ready(found) = &mut this.found
-                {
-                    found.installed.clear();
+            // From here on the modpack itself says what it has.
+            cx.observe(&packs, |this, _, _| {
+                if let Loadable::Ready(found) = &mut this.found {
+                    let in_game = |place: &Place| matches!(place, Place::Location(_));
+                    found.installed.retain(|(_, place)| in_game(place));
                 }
             }),
             cx.subscribe(&ops, |this, _, ended: &Ended<ModOp>, cx| {
                 if let (ModOp::Install(request), Ok(_)) = (&ended.op, &ended.result)
                     && !request.is_update()
                 {
-                    this.retire(request, cx);
+                    this.retire(request);
                     cx.notify();
                 }
             }),
@@ -320,34 +319,35 @@ impl SearchResults {
         }
     }
 
-    /// Retires the download button of what `done` installed. Another target
-    /// or location still offers it.
-    fn retire(&mut self, done: &InstallRequest, cx: &App) {
-        if self.filters.read(cx).filters().target == done.modpack
-            && let Loadable::Ready(found) = &mut self.found
-        {
-            let place = (done.id.clone(), done.content_location.clone());
-            found.installed.insert(place);
+    /// Retires the download button of what `done` installed. Another place still
+    /// offers it.
+    fn retire(&mut self, done: &InstallRequest) {
+        if let Loadable::Ready(found) = &mut self.found {
+            let place = Place::of(done.modpack.as_deref(), done.content_location.as_deref());
+            found.installed.insert((done.id.clone(), place));
         }
     }
 
     /// Its install page may have installed it from either provider.
     fn card_status(&self, card: &ModCard, found: &Found, cx: &App) -> CardStatus {
         let filters = self.filters.read(cx);
-        let location = filters.install_location(cx);
+        let target = filters.filters().target.as_deref();
+        let place = Place::of(target, filters.install_location(cx).as_deref());
+        let modpack = filters
+            .target_modpack(cx)
+            .filter(|_| matches!(place, Place::Modpack(_)));
         CardStatus {
-            installed: filters.target_modpack(cx).is_some_and(|target| {
+            installed: modpack.is_some_and(|modpack| {
                 card.records()
-                    .any(|record| record.installed_in(&target.mods).is_some())
+                    .any(|record| record.installed_in(&modpack.mods).is_some())
             }),
             finished: card.records().any(|record| {
-                let place = (record.id.clone(), location.clone());
-                found.installed.contains(&place)
+                let installed = (record.id.clone(), place.clone());
+                found.installed.contains(&installed)
             }),
-            running: card.records().find_map(|record| {
-                let target = filters.filters().target.as_deref();
-                self.installs.read(cx).running(&record.id, target, cx)
-            }),
+            running: card
+                .records()
+                .find_map(|record| self.installs.read(cx).running(&record.id, target, cx)),
         }
     }
 
@@ -766,8 +766,7 @@ pub mod tests {
             show(page, found(vec![vec![shader.clone()]]), cx);
         };
         let retire = |page: &SearchPage, done: InstallRequest, cx: &mut App| {
-            page.results
-                .update(cx, |results, cx| results.retire(&done, cx))
+            page.results.update(cx, |results, _| results.retire(&done))
         };
         let offered = |page: &SearchPage, cx: &App| !first_card(page, cx).finished;
         page.update_in(&mut cx, |page, window, cx| {
@@ -843,8 +842,7 @@ pub mod tests {
         };
         page.update(&mut cx, |page, cx| {
             let done = InstallRequest::into_target(&sodium, &alpha, None);
-            page.results
-                .update(cx, |results, cx| results.retire(&done, cx));
+            page.results.update(cx, |results, _| results.retire(&done));
             assert!(first_card(page, cx).finished, "before the modpack is read");
         });
         let jar = "https://example.com/sodium.jar".to_string();
@@ -866,8 +864,7 @@ pub mod tests {
             show(page, found(vec![vec![shader.clone()]]), cx);
             let alpha = modpack("Alpha", "1.21.1", ModLoader::Fabric);
             let done = InstallRequest::into_target(&shader, &alpha, None);
-            page.results
-                .update(cx, |results, cx| results.retire(&done, cx));
+            page.results.update(cx, |results, _| results.retire(&done));
             assert!(first_card(page, cx).finished);
             let delete = ContentOp::Delete(vec![SectionFiles::of(
                 "minecraft",

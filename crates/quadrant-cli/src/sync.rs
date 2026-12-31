@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx,
+    content::note_absent,
     modpack::{confirm_replace, confirm_unverifiable_files, find_modpack, valid_name},
     output::{Report, confirm, date, table},
 };
@@ -148,6 +149,7 @@ pub async fn run(command: SyncCommand, ctx: &Ctx) -> Result<Report> {
             confirm_replace(host, &name, yes)?;
             let _progress = ctx.out.track_progress(host);
             host.install_synced_modpack(modpack, &synced.link()).await?;
+            note_absent(ctx, &name).await;
             Ok(Report::message(format!("Pulled {name}.")))
         }
         SyncCommand::Members { modpack_id } => {

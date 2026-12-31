@@ -8,7 +8,7 @@ use quadrant_core::{
     error::is_signed_out,
     launcher::{
         files::Check,
-        instance::{InstanceLoader, NewInstance},
+        instance::{Instance, InstanceLoader, NewInstance},
         java::WrongJava,
         options::InstanceOptions,
         to_prism::ExportPart,
@@ -17,7 +17,7 @@ use quadrant_core::{
 };
 use quadrant_host::{
     QuadrantHost,
-    launcher::{GiveUp, Launcher, PlayError, PlayOptions, Profiler, Stop},
+    launcher::{GiveUp, Launcher, PackGame, PlayError, PlayOptions, Profiler, Stop},
     minecraft::NoPlayer,
 };
 use uuid::Uuid;
@@ -61,7 +61,9 @@ pub enum Op {
         id: String,
         how: PlayOptions,
     },
-    /// Has the instance `to`, or a new one, ready to play a modpack.
+    /// Has the instance `to` ready to play a modpack, or else the one it is
+    /// played with by now, or a new one. One that nobody named is left as it is
+    /// if it has another game, see [`Outcome::OtherGame`].
     PlaceModpack {
         pack: String,
         to: Option<String>,
@@ -70,6 +72,8 @@ pub enum Op {
         /// Binds the modpack to the instance, or to none any more.
         bind: Option<bool>,
     },
+    /// Has the modpack always played with a new instance, whatever it has.
+    NewWorlds(String),
     /// Has the modpack always played with the instance `to`.
     Bind {
         pack: String,
@@ -154,7 +158,8 @@ impl Op {
             | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
             Self::PlayApart { plays, .. } => plays.as_deref(),
-            Self::Bind { .. }
+            Self::NewWorlds(_)
+            | Self::Bind { .. }
             | Self::Unshare(_)
             | Self::Create(_)
             | Self::Defaults(..)
@@ -167,6 +172,7 @@ impl Op {
         match self {
             Self::PlaceModpack { pack, .. }
             | Self::PlayApart { pack, .. }
+            | Self::NewWorlds(pack)
             | Self::Unshare(pack) => vec![pack],
             Self::Bind { pack, keep, .. } => keep.iter().chain([pack]).collect(),
             Self::Delete { packs, .. } => packs.iter().collect(),
@@ -199,6 +205,12 @@ pub enum Outcome {
     Cancelled,
     /// The instance with this id was made, or made ready.
     Made(String),
+    /// The modpack is played with this instance and made for another game. Only
+    /// a window can ask whether the instance is to get that.
+    OtherGame {
+        instance: Box<Instance>,
+        needs: PackGame,
+    },
     /// What can be put back.
     Deleted(DeletedItem),
     /// There is no player to start the game for. Only a window can ask what to
@@ -259,16 +271,26 @@ impl ops::Op for Op {
                 bind,
             } => {
                 let id = match to {
-                    Some(id) => {
-                        launcher.place_modpack(&id, &pack, take_game).await?;
-                        id
+                    Some(id) => id,
+                    None => {
+                        let instance = launcher.for_modpack(&pack)?;
+                        let needs = launcher.other_game(&instance, &pack);
+                        if let Some(needs) = needs.filter(|_| !take_game) {
+                            let instance = Box::new(instance);
+                            return Ok(Outcome::OtherGame { instance, needs });
+                        }
+                        instance.id().to_string()
                     }
-                    None => launcher.new_for_modpack(&pack)?.id().to_string(),
                 };
+                launcher.place_modpack(&id, &pack, take_game).await?;
                 if let Some(binds) = bind {
                     launcher.bind_modpack(&pack, binds.then_some(&id))?;
                 }
                 return Ok(Outcome::Made(id));
+            }
+            Self::NewWorlds(pack) => {
+                let new = launcher.new_for_modpack(&pack)?;
+                launcher.bind_modpack(&pack, Some(new.id()))?;
             }
             Self::Bind { pack, to, keep } => {
                 if let Some(keep) = keep {

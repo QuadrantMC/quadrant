@@ -18,8 +18,10 @@ use crate::{
     Result,
     events::HostEvent,
     fs::sha512_hex,
+    game_dir::GameDir,
     http,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, modpack_path},
+    pack_dir::{PackDir, lock_packs},
     ports::{EventSink, SettingsStore},
     providers::curseforge_fingerprint,
     settings::Values,
@@ -215,6 +217,14 @@ pub(crate) fn online_mod(id: &str, download_url: String) -> InstalledMod {
     }
 }
 
+/// A resource pack or shader from a link that ends in `file`, which is its id.
+pub(crate) fn content(mod_type: ModType, file: &str) -> InstalledMod {
+    InstalledMod {
+        mod_type: mod_type.into(),
+        ..online_mod(file, format!("https://example.invalid/{file}"))
+    }
+}
+
 pub(crate) fn incoming(mods: Vec<InstalledMod>) -> InstalledModpack {
     InstalledModpack {
         mod_config_version: "2".to_string(),
@@ -238,12 +248,21 @@ pub(crate) fn seed_pack(
     mods: Vec<InstalledMod>,
     files: &[(&str, &str)],
 ) -> String {
-    let folder = modpack_path(mc_folder, "alpha");
+    seed_pack_named(mc_folder, "alpha", mods, files)
+}
+
+pub(crate) fn seed_pack_named(
+    mc_folder: &Path,
+    name: &str,
+    mods: Vec<InstalledMod>,
+    files: &[(&str, &str)],
+) -> String {
+    let folder = modpack_path(mc_folder, name);
     std::fs::create_dir_all(&folder).unwrap();
     let manifest = serde_json::to_string_pretty(&InstalledModpack {
         mod_config_version: "2".to_string(),
         quadrant_version: String::new(),
-        name: "alpha".to_string(),
+        name: name.to_string(),
         version: "1.20.1".to_string(),
         mod_loader: ModLoader::Fabric,
         mods,
@@ -251,9 +270,37 @@ pub(crate) fn seed_pack(
     .unwrap();
     std::fs::write(folder.join("modConfigV2.json"), &manifest).unwrap();
     for (name, contents) in files {
-        std::fs::write(folder.join(name), contents).unwrap();
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
     }
     manifest
+}
+
+/// The Minecraft folder with the resource packs `files` of the modpack applied
+/// to it.
+pub(crate) fn game_with_packs(mc_folder: &Path, files: &[(&str, &str)]) -> GameDir {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, text)| (format!("resourcepacks/{name}"), *text))
+        .collect();
+    let files: Vec<_> = files.iter().map(|(name, text)| (&**name, *text)).collect();
+    seed_pack_named(mc_folder, "of-game", Vec::new(), &files);
+    let game = GameDir::minecraft(mc_folder);
+    let pack = PackDir::at(mc_folder, "of-game");
+    game.link(&pack.lock().unwrap(), &pack).unwrap();
+    game
+}
+
+/// The resource packs that stay in the Minecraft folder without its modpack.
+pub(crate) fn without_its_modpack(mc_folder: &Path) -> Vec<String> {
+    let game = GameDir::minecraft(mc_folder);
+    game.unlink(&lock_packs(mc_folder).unwrap()).unwrap();
+    let entries = std::fs::read_dir(mc_folder.join("resourcepacks")).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
 }
 
 pub(crate) fn read_manifest(mc_folder: &Path, name: &str) -> InstalledModpack {

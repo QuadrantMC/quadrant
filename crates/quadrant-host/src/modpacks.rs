@@ -1,7 +1,7 @@
 //! What the host does with whole modpacks: the ones in the Minecraft folder,
 //! their copies in the cloud and the links that share them.
 
-use std::{ffi::OsString, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use quadrant_core::{
     Result,
@@ -25,13 +25,14 @@ use quadrant_core::{
         export::export_modpack_to,
         get_modpack, get_modpacks, summarize_modpacks,
     },
+    pack_dir::PackDir,
     ports::EventSink as _,
     providers::get_versions,
     recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use tokio::time::timeout;
 
-use crate::{QuadrantHost, config_store::ConfigStore, entries};
+use crate::{QuadrantHost, config_store::ConfigStore, content::settle_games, entries};
 
 impl QuadrantHost {
     /// The modpacks in the Minecraft folder. None of them is applied while
@@ -84,6 +85,7 @@ impl QuadrantHost {
         version: Option<String>,
         mod_loader: Option<ModLoader>,
     ) -> Result<()> {
+        let modpack_source = self.listed_name(&modpack_source)?;
         let modpack = name.clone().unwrap_or_else(|| modpack_source.clone());
         #[cfg(feature = "launcher")]
         let instances = self.inner.launcher.running_pack(&modpack_source);
@@ -105,7 +107,7 @@ impl QuadrantHost {
             },
         );
         // It can also fail after the rename.
-        if modpack != modpack_source && self.is_gone(&modpack_source)? {
+        if modpack != modpack_source && !PackDir::is_listed(&mc_folder, &modpack_source)? {
             entries::follow(config, &from, Some(&to));
             #[cfg(feature = "launcher")]
             let launcher = &self.inner.launcher;
@@ -115,7 +117,7 @@ impl QuadrantHost {
             entries::give(config, &to, &replaced);
         }
         updated?;
-        self.inner.pushes.push_change(&modpack).await;
+        self.modpack_changed(&modpack).await;
         Ok(())
     }
 
@@ -127,6 +129,7 @@ impl QuadrantHost {
     /// Moves a modpack to what was recently deleted, from where
     /// [`Self::restore_deleted`] brings it back. Its cloud copy stays.
     pub fn move_modpack_to_deleted(&self, name: &str) -> Result<DeletedItem> {
+        self.require_stopped(name)?;
         let (config, key) = (&self.inner.config_store, EntryKey::pack(name));
         let places = ModpackPlaces {
             #[cfg(feature = "launcher")]
@@ -149,6 +152,7 @@ impl QuadrantHost {
         let launcher = &self.inner.launcher;
         #[cfg(feature = "launcher")]
         launcher.follow_modpack(&places.instances, name, None);
+        settle_games(config);
         Ok(deleted)
     }
 
@@ -168,23 +172,31 @@ impl QuadrantHost {
         Ok(())
     }
 
-    fn is_gone(&self, modpack: &str) -> Result<bool> {
-        let folder = quadrant_core::models::modpack_path(&self.get_minecraft_folder()?, modpack);
-        let Some(modpacks) = folder.parent().filter(|_| folder.is_dir()) else {
-            return Ok(true);
-        };
-        let names = modpacks.read_dir()?.map(|entry| Ok(entry?.file_name()));
-        Ok(!is_among(&names.collect::<Result<Vec<_>>>()?, modpack))
+    /// The name of the modpack that is found by `name`, which can have it in
+    /// another case. All that is kept of a modpack goes by its own.
+    fn listed_name(&self, name: &str) -> Result<String> {
+        let mc_folder = self.get_minecraft_folder()?;
+        PackDir::open(&mc_folder, name)?;
+        if PackDir::is_listed(&mc_folder, name)? {
+            return Ok(name.to_string());
+        }
+        let packs = PackDir::all(&mc_folder)?;
+        let mut packs = packs.iter().map(PackDir::name);
+        let found = packs.find(|pack| pack.to_lowercase() == name.to_lowercase());
+        Ok(found.ok_or(ErrorCode::ModpackMissing)?.to_string())
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
+        let name = mod_config.name.clone();
         install_modpack(
             &self.get_minecraft_folder()?,
             mod_config,
             &self.inner.config_store,
             &self.inner.events,
         )
-        .await
+        .await?;
+        self.inner.content.refresh(&name).await;
+        Ok(())
     }
 
     /// Installs a cloud pack and links it to its cloud copy, as one change. A
@@ -203,6 +215,7 @@ impl QuadrantHost {
             &self.inner.events,
         )
         .await?;
+        self.inner.content.refresh(&name).await;
         if installed == CloudInstall::Mended {
             self.inner.pushes.push_change(&name).await;
         }
@@ -218,7 +231,9 @@ impl QuadrantHost {
     /// while that is none of [`Self::other_launchers`].
     pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
         self.inner.places.require_others()?;
-        apply_modpack(&self.get_minecraft_folder()?, &name)
+        apply_modpack(&self.get_minecraft_folder()?, &name)?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// Applies an empty pack for the newest Minecraft version, so that no mods
@@ -346,12 +361,6 @@ impl QuadrantHost {
     }
 }
 
-/// Whether one of the folders `names` is the modpack's. Where the case of a name
-/// doesn't count, a modpack that got another one is also found by the old name.
-fn is_among(names: &[OsString], modpack: &str) -> bool {
-    names.iter().any(|name| name == modpack)
-}
-
 /// The named modpack as the listing shows it, or `ModpackMissing`.
 pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<LocalModpack> {
     Ok(get_modpack(&config.minecraft_folder()?, name)
@@ -361,11 +370,10 @@ pub(crate) async fn require_modpack(config: &ConfigStore, name: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    #[cfg(not(target_os = "windows"))]
     use super::*;
     use crate::testing::{Fixture, Folders, PACK};
     use httpmock::Method::GET;
-    use quadrant_core::{models::modpack_path, modpacks::FREE_MODPACK};
+    use quadrant_core::{entries::Kept, models::modpack_path, modpacks::FREE_MODPACK};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -488,7 +496,7 @@ mod tests {
         apply.await.unwrap();
         host.launcher().erase("c").await.unwrap();
 
-        let name = host.restore_deleted(&deleted.id).await.unwrap();
+        let name = host.restore_deleted(&deleted.id).await.unwrap().name;
         assert_eq!(name, "pack (2)");
         assert_eq!(applied("a"), Some(name.clone()));
         assert_eq!(applied("b").as_deref(), Some("pack"));
@@ -529,12 +537,32 @@ mod tests {
         assert!(!modpack_path(&mc_folder, "pack").exists());
     }
 
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn a_modpack_whose_name_got_another_case_is_gone_by_the_old_one() {
-        let names = ["Isles", "Other"].map(OsString::from);
-        assert!(is_among(&names, "Isles"));
-        assert!(!is_among(&names, "isles"));
+    /// The modpack is only found by that name where case doesn't count.
+    #[tokio::test]
+    async fn a_failed_rename_of_a_name_in_another_case_costs_no_modpack_its_group() {
+        let folders = Folders::new();
+        let host = folders.host();
+        host.create_modpack("Other".into(), "1.21.1".into(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        let group = |name: &str| Kept {
+            group: Some(name.to_string()),
+            ..Kept::default()
+        };
+        let of = |pack: &str| entries::kept(&folders.config, &EntryKey::pack(pack));
+        for pack in [PACK, "Other"] {
+            entries::give(&folders.config, &EntryKey::pack(pack), &group(pack));
+        }
+        host.update_modpack("PACK".to_string(), Some("Other".to_string()), None, None)
+            .await
+            .unwrap_err();
+        assert_eq!((of(PACK), of("Other")), (group(PACK), group("Other")));
+
+        let is_found = modpack_path(&folders.mc_folder, "PACK").is_dir();
+        let renamed = host.update_modpack("PACK".into(), Some("renamed".into()), None, None);
+        assert_eq!(renamed.await.is_ok(), is_found);
+        let now = if is_found { "renamed" } else { PACK };
+        assert_eq!(of(now), group(PACK));
     }
 
     #[tokio::test]

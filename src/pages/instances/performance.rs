@@ -188,13 +188,13 @@ impl Performance {
             )
             .debug_selector(|| "show-recording".into())
             .on_click(move |_, _, cx| cx.reveal_path(&path));
-            ui::row(t("lastRecording"), Some(ui::hint(about)), show)
+            ui::row(t("lastRecording"), Some(widgets::hint(about)), show)
         });
         v_flex()
             .gap_3()
             .child(ui::row(
                 "Flight Recorder".into(),
-                Some(ui::hint(t("flightRecorderHint"))),
+                Some(widgets::hint(t("flightRecorderHint"))),
                 record,
             ))
             .children(last)
@@ -246,7 +246,7 @@ impl Performance {
             v_flex()
                 .gap_3()
                 .children(Profiler::ALL.map(|profiler| self.render_program(profiler, cx)))
-                .child(ui::hint(t("profilersHint")))
+                .child(widgets::hint(t("profilersHint")))
         });
         ui::card().children(recorder).children(programs)
     }

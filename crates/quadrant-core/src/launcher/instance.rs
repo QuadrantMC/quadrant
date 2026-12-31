@@ -383,6 +383,14 @@ impl Instances {
         game_dir.link(&pack.lock()?, &pack)
     }
 
+    /// Has the instance find its modpack, which is called `pack` now. That is safe
+    /// while its game runs, as nothing else changes.
+    pub fn follow_modpack(&self, id: &str, mc_folder: &Path, pack: &str) -> Result<()> {
+        let game_dir = self.game_dir(id)?;
+        let pack = PackDir::open(mc_folder, pack)?;
+        game_dir.link_mods(&pack.lock()?, &pack)
+    }
+
     /// Gives the instance its own `mods` folder back.
     pub fn detach_modpack(&self, id: &str, mc_folder: &Path) -> Result<()> {
         let game_dir = self.game_dir(id)?;

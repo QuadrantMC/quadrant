@@ -33,8 +33,9 @@ use crate::{
     dialog::{self, Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     loadable::Loadable,
+    local_packs::LocalPacks,
     ops::InFlight,
-    pages::{dialog_choice, pack_ui::muted, target::Target},
+    pages::{content_words, dialog_choice, pack_ui::muted, target::Target},
     snackbar::{self, SnackbarKind},
     theme::{self, Colors, Tone},
     widgets::{self, Glow},
@@ -94,12 +95,13 @@ impl Format {
         }
     }
 
-    fn hint(self) -> SharedString {
+    fn hint(self, has_packs: bool) -> SharedString {
         t(match self {
             Self::Site(ExportFormat::Modrinth) => "exportModrinthHint",
             Self::Site(ExportFormat::CurseForge) => "exportCurseForgeHint",
             #[cfg(feature = "launcher")]
             Self::Prism => "exportPrismHint",
+            Self::Quadrant if has_packs => "exportQuadrantFilesHint",
             Self::Quadrant => "exportQuadrantHint",
         })
     }
@@ -123,6 +125,8 @@ struct Plan {
 
 pub struct ExportForm {
     target: Target,
+    /// Whether the modpack has resource packs or shaders.
+    has_packs: bool,
     format: Format,
     formats: Vec<Format>,
     plans: Vec<Plan>,
@@ -204,8 +208,12 @@ impl ExportForm {
         InFlight::<Export>::follow(cx);
         #[cfg(feature = "launcher")]
         InFlight::<crate::instances::Op>::follow(cx);
+        let packs = LocalPacks::global(cx);
+        let pack = target.modpack().and_then(|name| packs.read(cx).named(name));
+        let has_packs = pack.is_some_and(|pack| content_words::holds_packs(pack));
         let mut this = Self {
             target,
+            has_packs,
             format,
             formats,
             plans: Vec::new(),
@@ -380,7 +388,9 @@ impl ExportForm {
         widgets::glow(card, Colors::new(p.card, p.control, p.text))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(format, cx)))
             .child(div().font_weight(FontWeight::BOLD).child(format.name()))
-            .when(!is_low, |card| card.child(muted(format.hint())))
+            .when(!is_low, |card| {
+                card.child(muted(format.hint(self.has_packs)))
+            })
     }
 
     fn render_name(&self) -> Div {
@@ -561,7 +571,11 @@ impl ExportForm {
             #[cfg(feature = "launcher")]
             Format::Prism => div(),
             Format::Quadrant => {
-                switches().child(self.render_off(t("exportOffAny"), Some(t("exportOffStays")), cx))
+                let off = match self.has_packs {
+                    true => "exportOffAnyFile",
+                    false => "exportOffAny",
+                };
+                switches().child(self.render_off(t(off), Some(t("exportOffStays")), cx))
             }
         }
     }

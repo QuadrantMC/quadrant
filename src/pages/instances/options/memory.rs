@@ -187,7 +187,7 @@ impl OptionsForm {
             let min = style.row(min_label, None, min);
             return style.stack([max, min].map(Div::into_any_element));
         }
-        let total = total.map(ui::hint);
+        let total = total.map(widgets::hint);
         let max = v_flex()
             .child(ui::field(
                 max_label.clone(),

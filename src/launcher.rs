@@ -8,6 +8,9 @@ use gpui::Context;
 use gpui::{App, Global, Subscription, Window};
 #[cfg(feature = "launcher")]
 use quadrant_core::events::LauncherAccess;
+use quadrant_core::models::ModLoader;
+#[cfg(feature = "launcher")]
+use quadrant_host::launcher::PackGame;
 
 #[cfg(feature = "launcher")]
 use crate::backend::Backend;
@@ -64,6 +67,17 @@ pub fn can_play(cx: &App) -> bool {
         return false;
     }
     is_shown(cx)
+}
+
+/// Whether a modpack for this game gets an instance here, which its settings,
+/// resource packs and shaders go into. Without one they are left out.
+pub fn makes_game(minecraft: Option<&str>, loader: ModLoader, cx: &App) -> bool {
+    #[cfg(feature = "launcher")]
+    if can_play(cx) {
+        return PackGame::stated(minecraft.unwrap_or_default(), loader).is_ok();
+    }
+    let _ = (minecraft, loader, cx);
+    false
 }
 
 /// Whether everybody has the launcher and nobody is signed in. It is shown

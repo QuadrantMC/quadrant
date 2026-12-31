@@ -21,7 +21,7 @@ use crate::{
     cache::cache_dir,
     error::ErrorCode,
     fs::{Hashes, is_single_path_component, write_file_atomically},
-    recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
+    recently_deleted::{DeletedFiles, DeletedFrom, DeletedKind},
 };
 
 pub const FOLDER: &str = "screenshots";
@@ -161,20 +161,20 @@ fn shrink(path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Moves screenshots to what was recently deleted. One that is gone already is
-/// left out.
+/// left out, and one that can't go is among the failed.
 pub fn delete(
     game_folder: &Path,
     file_names: &[String],
     from: &DeletedFrom,
-) -> Result<Vec<DeletedItem>> {
+) -> Result<DeletedFiles> {
     if !file_names.iter().all(|name| is_single_path_component(name)) {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    file_names
-        .iter()
+    let there = file_names.iter();
+    let there: Vec<_> = there
         .filter_map(|name| find(game_folder, name).ok())
-        .map(|path| from.put_file(DeletedKind::Screenshot, &path))
-        .collect()
+        .collect();
+    Ok(from.put_files(DeletedKind::Screenshot, &there))
 }
 
 /// Deletes the thumbnails that were made long ago. They are made again when
@@ -307,6 +307,7 @@ mod tests {
         let escape = delete(game.path(), &names(&["a.png", "../a.png"]), &from);
         assert_eq!(code(escape), "errorInvalidRequest");
         let deleted = delete(game.path(), &names(&["gone.png", "a.png"]), &from).unwrap();
+        let deleted = deleted.whole().unwrap();
         assert_eq!(deleted.len(), 1);
         assert!(deleted[0].size > 0);
         assert!(list(game.path()).is_empty());

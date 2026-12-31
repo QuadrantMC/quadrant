@@ -1,11 +1,15 @@
+use std::path::Path;
+
 use httpmock::Method::{GET, POST};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::{
+    error::ErrorCode,
     fs::{Hashes, sha512_hex},
     test_support::{
-        ProviderServer, hashed, online_mod, read_manifest, seed_pack, setup_mc_folder, zip_of,
+        ProviderServer, game_with_packs, hashed, online_mod, read_manifest, seed_pack,
+        setup_mc_folder, without_its_modpack, zip_of,
     },
 };
 
@@ -67,7 +71,8 @@ async fn modrinth_with(jar: &[u8], url_name: &str) -> ProviderServer {
 fn target(mc_folder: &Path) -> AddTarget {
     AddTarget {
         pack: Some(PackDir::open(mc_folder, "alpha").unwrap()),
-        games: vec![GameDir::minecraft(mc_folder)],
+        games: Vec::new(),
+        mc_folder: mc_folder.to_path_buf(),
     }
 }
 
@@ -276,6 +281,7 @@ async fn packs_go_into_every_game_zipped_or_not() {
     let target = AddTarget {
         pack: None,
         games: vec![GameDir::minecraft(&mc_folder), GameDir::minecraft(&other)],
+        mc_folder: mc_folder.clone(),
     };
     let paths = vec![zipped, folder];
     let found = look_at(paths.clone(), &target, &[]).await.unwrap();
@@ -289,4 +295,85 @@ async fn packs_go_into_every_game_zipped_or_not() {
     assert_eq!(found[0].already, Some(Already::Same));
     let added = results(add(found, &target));
     assert_eq!(added[1].file_name, "Shine-2");
+}
+
+#[tokio::test]
+async fn a_pack_added_over_a_modpacks_stays_after_it() {
+    let (dir, mc_folder) = setup_mc_folder();
+    let look = zip_of(&[("pack.mcmeta", b"{}"), ("assets/a.png", b"x")]);
+    let added = dir.path().join("Look.zip");
+    std::fs::write(&added, &look).unwrap();
+    let game = game_with_packs(&mc_folder, &[("Look.zip", ""), ("Own.zip", "own")]);
+    let of_pack = mc_folder.join("modpacks/of-game/resourcepacks/Look.zip");
+    std::fs::remove_file(&of_pack).unwrap();
+    std::fs::write(of_pack, &look).unwrap();
+    game.refresh_content(&mc_folder).unwrap();
+    let target = AddTarget {
+        pack: None,
+        games: vec![game],
+        mc_folder: mc_folder.clone(),
+    };
+    let found = look_at(vec![added], &target, &[]).await.unwrap();
+    assert_eq!(found[0].already, Some(Already::Same));
+    results(add(found, &target));
+    assert_eq!(without_its_modpack(&mc_folder), ["Look.zip"]);
+}
+
+#[tokio::test]
+async fn packs_go_into_the_modpack_and_only_what_a_provider_has_is_listed() {
+    let (dir, mc_folder) = setup_mc_folder();
+    seed_pack(
+        &mc_folder,
+        vec![],
+        &[("shaderpacks/Shine.zip", "mine"), ("Look.zip", "no mod")],
+    );
+    let look = zip_of(&[("pack.mcmeta", b"{}"), ("assets/a.png", b"x")]);
+    let _server = modrinth_with(&look, "Look.zip").await;
+    let zipped = dir.path().join("download.zip");
+    std::fs::write(&zipped, &look).unwrap();
+    let folder = dir.path().join("Shine");
+    std::fs::create_dir_all(folder.join("shaders")).unwrap();
+    std::fs::write(folder.join("shaders/a.fsh"), "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&zipped, folder.join("elsewhere.zip")).unwrap();
+    let target = target(&mc_folder);
+    let paths = vec![zipped.clone(), folder.clone()];
+
+    let found = look_at(paths.clone(), &target, &[Provider::Modrinth]);
+    let added = results(add(found.await.unwrap(), &target));
+
+    let named = |added: &[Added]| -> Vec<_> {
+        let names = added.iter();
+        names
+            .map(|added| (added.file_name.clone(), added.is_listed))
+            .collect()
+    };
+    assert_eq!(
+        named(&added),
+        [
+            ("resourcepacks/Look.zip".to_string(), true),
+            ("shaderpacks/Shine-2.zip".to_string(), false)
+        ]
+    );
+    let pack = mc_folder.join("modpacks/alpha");
+    let read = |file: &str| std::fs::read(pack.join(file)).unwrap();
+    assert_eq!(read("resourcepacks/Look.zip"), look);
+    assert_eq!(read("Look.zip"), b"no mod");
+    assert_eq!(read("shaderpacks/Shine.zip"), b"mine");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(read("shaderpacks/Shine-2.zip")));
+    let mut archive = archive.unwrap();
+    assert_eq!(archive.len(), 1, "nothing from outside the folder");
+    assert!(archive.by_name("shaders/a.fsh").is_ok());
+    // Where the provider's record says it is a mod, the file knows better.
+    let mods = read_manifest(&mc_folder, "alpha").mods;
+    assert_eq!(mods[0].content_type(), ModType::ResourcePack);
+    assert!(folder.is_dir() && zipped.is_file());
+
+    // Again, nothing comes twice.
+    let found = look_at(paths, &target, &[]).await.unwrap();
+    assert_eq!(found[0].already, Some(Already::Same));
+    let again = results(add(found, &target));
+    assert_eq!(named(&again), named(&added));
+    let shaders = std::fs::read_dir(pack.join("shaderpacks")).unwrap();
+    assert_eq!(shaders.count(), 2);
 }

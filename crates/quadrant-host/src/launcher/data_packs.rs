@@ -10,7 +10,7 @@ use quadrant_core::{
     launcher::worlds::data_packs::DataPacks,
     loose::{LooseFile, LooseFiles},
     models::ModSource,
-    recently_deleted::DeletedItem,
+    recently_deleted::DeletedFiles,
     rules::Rules,
 };
 
@@ -114,7 +114,7 @@ impl Launcher {
         id: &str,
         world: &str,
         file_names: Vec<String>,
-    ) -> Result<Vec<DeletedItem>> {
+    ) -> Result<DeletedFiles> {
         self.hold_packs(id, world, move |packs, held| {
             packs.delete(&file_names, &held.deleted)
         })

@@ -14,7 +14,7 @@ use quadrant_core::{
     modpacks::review::review_incoming_mods,
 };
 
-use crate::{i18n::t, theme, widgets};
+use crate::{i18n::t, pages::content_words, theme, widgets};
 
 /// A mod a warning names, and the host its file downloads from (empty when
 /// the link doesn't parse).
@@ -32,6 +32,8 @@ pub struct Review {
     pub unverified: Vec<Reviewed>,
     /// Files an account other than this one uploaded to Quadrant.
     pub uploaded: Vec<Reviewed>,
+    /// Whether `online` has a resource pack or shader.
+    has_online_packs: bool,
 }
 
 impl Review {
@@ -42,6 +44,7 @@ impl Review {
         let found = review_incoming_mods(&[], mods, own_uploads);
         let reviewed = |mods: Vec<InstalledMod>| mods.iter().map(reviewed).collect();
         Self {
+            has_online_packs: content_words::has_packs(&found.online),
             online: reviewed(found.online),
             unverified: reviewed(found.unverified),
             uploaded: reviewed(found.uploaded_by_others),
@@ -98,6 +101,10 @@ pub fn warnings(id: &str, review: &Review) -> Vec<Div> {
             )
         })
     };
+    let from_links = match review.has_online_packs {
+        true => "reviewOnlineFilesWarning",
+        false => "reviewOnlineWarning",
+    };
     let warnings = [
         warning(
             "unverified",
@@ -105,7 +112,7 @@ pub fn warnings(id: &str, review: &Review) -> Vec<Div> {
             &review.unverified,
             false,
         ),
-        warning("online", t("reviewOnlineWarning"), &review.online, true),
+        warning("online", t(from_links), &review.online, true),
         warning(
             "uploaded",
             t("reviewUploadedWarning"),

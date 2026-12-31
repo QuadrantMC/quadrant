@@ -28,7 +28,7 @@ impl GameForm {
         let name = name.unwrap_or_default();
         let version = &self.game.minecraft_version;
         let status = match &self.loaders {
-            Loadable::Loading => Some(ui::hint(t("loadingLoaders"))),
+            Loadable::Loading => Some(widgets::hint(t("loadingLoaders"))),
             Loadable::Ready(_) if self.is_missing() => {
                 let values = [("loader", name.as_str()), ("version", version.as_str())];
                 Some(ui::problem(t_with("loaderHasNoVersion", &values)))
@@ -46,7 +46,7 @@ impl GameForm {
             loader.is_some_and(|loader| !matches!(loader.version, LoaderVersion::Exact { .. }));
         let updated = meant.filter(|_| follows).map(|meant| {
             let values = [("loader", name.as_str()), ("version", &meant.version)];
-            ui::hint(t_with("loaderKeptUpToDate", &values))
+            widgets::hint(t_with("loaderKeptUpToDate", &values))
         });
         let beta = meant.filter(|meant| !meant.stable).map(|meant| {
             let values = [("loader", name.as_str()), ("version", &meant.version)];
@@ -76,7 +76,7 @@ fn forge_links(cx: &App) -> impl IntoElement + use<> {
     };
     v_flex()
         .gap_2()
-        .child(ui::hint(t("forgeSupportText")))
+        .child(widgets::hint(t("forgeSupportText")))
         .child(
             h_flex()
                 .flex_wrap()

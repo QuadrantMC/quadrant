@@ -12,6 +12,7 @@ use quadrant_core::{
     account::minecraft::MinecraftError,
     error::is_signed_out,
     events::{PlayingAs, RunningGame},
+    launcher::instance::Instance,
     models::{InstallProgress, Step},
 };
 use quadrant_host::{
@@ -276,46 +277,64 @@ pub fn with_modpack(
         take_game: false,
         bind: (!is_bound).then_some(true),
     };
+    let Some(info) = info else {
+        return place_and(place, then, window, cx);
+    };
     let packs = LocalPacks::global(cx);
     let needs = packs
         .read(cx)
         .named(&pack)
         .and_then(|pack| PackGame::stated(&pack.version, pack.mod_loader).ok());
-    let other = info.zip(needs);
-    let Some((info, needs)) = other.filter(|(info, needs)| !needs.runs_in(&info.instance)) else {
-        return place_and(place, then, window, cx);
+    match needs.filter(|needs| !needs.runs_in(&info.instance)) {
+        Some(needs) => ask_and_place(place, &info.instance, &needs, then, window, cx),
+        None => place_and(place, then, window, cx),
+    }
+}
+
+/// [`place_and`] with `instance`, once the user said whether that gets what the
+/// modpack `needs`.
+fn ask_and_place(
+    place: Op,
+    instance: &Instance,
+    needs: &PackGame,
+    then: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Op::PlaceModpack { pack, bind, .. } = place else {
+        return;
     };
     let game = mismatch::game(needs.loader, &needs.minecraft_version);
-    let text = mismatch::text(&pack, &game, &info.instance);
-    let chosen = move |takes, window: &mut Window, cx: &mut App| {
-        let mut place = place.clone();
-        if let Op::PlaceModpack { take_game, .. } = &mut place {
-            *take_game = takes;
-        }
+    let text = mismatch::text(&pack, &game, instance);
+    let id = instance.id().to_string();
+    let chosen = move |take_game, window: &mut Window, cx: &mut App| {
+        let place = Op::PlaceModpack {
+            pack: pack.clone(),
+            to: Some(id.clone()),
+            take_game,
+            bind,
+        };
         place_and(place, then.clone(), window, cx);
     };
-    mismatch::ask(
-        text,
-        &needs.minecraft_version,
-        &info.instance,
-        chosen,
-        window,
-        cx,
-    );
+    mismatch::ask(text, &needs.minecraft_version, instance, chosen, window, cx);
 }
 
 fn place_and(
     place: Op,
-    then: impl FnOnce(String, &mut Window, &mut App) + 'static,
+    then: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let handle = window.window_handle();
+    let placed = place.clone();
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if let Ok(Outcome::Made(id)) = result {
-            let id = id.clone();
-            let _ = handle.update(cx, |_, window, cx| then(id, window, cx));
-        }
+        let _ = handle.update(cx, |_, window, cx| match result {
+            Ok(Outcome::Made(id)) => then(id.clone(), window, cx),
+            Ok(Outcome::OtherGame { instance, needs }) => {
+                ask_and_place(placed, instance, needs, then, window, cx)
+            }
+            _ => {}
+        });
     };
     InFlight::start_then(place, then, cx);
 }

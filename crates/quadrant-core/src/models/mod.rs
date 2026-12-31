@@ -3,19 +3,21 @@
 //! have them.
 
 mod account;
+mod file_in_pack;
 #[cfg(feature = "launcher")]
 mod launcher;
 mod modpacks;
 mod mods;
 
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
+pub use file_in_pack::{ContentKind, FileInPack};
 #[cfg(feature = "launcher")]
 pub use launcher::{
     EnvVar, GameWindow, GraphicsCard, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor,
     LogLevel, LogLine, QuickPlay, Step, Transfer, WhilePlaying,
 };
 pub use modpacks::{
-    InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, UnlistedJar,
+    InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, UnlistedFile,
     modpack_path, quadrant_version, set_quadrant_version, stated_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};

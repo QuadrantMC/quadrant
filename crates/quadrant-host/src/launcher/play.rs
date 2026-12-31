@@ -15,6 +15,7 @@ use quadrant_core::{
     account::minecraft::MinecraftError,
     error::ErrorCode,
     events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
+    game_dir::{AbsentContent, GameVersion},
     launcher::{
         command::{self, GameCommand, Named, Start},
         files::Check,
@@ -247,6 +248,7 @@ impl Launcher {
         }
         let Prepared { game, graphics, .. } = &prepared;
         game.game.assets.place(&game_folder).await?;
+        let absent = self.give_content(&instance, game).await?;
         let run_folder = instances.run_folder(id)?;
         let recording = play.record.then(|| {
             let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
@@ -278,6 +280,14 @@ impl Launcher {
         let (lines, following) = Lines::follow(self.clone(), id.clone(), output);
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
+        }
+        for file in absent.kept_out {
+            let text = format!("The game has another {file} than its modpack, and that one stays");
+            lines.note(LogLevel::Warning, text).await;
+        }
+        for file in absent.missing {
+            let text = format!("The game couldn't get {file} of its modpack");
+            lines.note(LogLevel::Warning, text).await;
         }
         let leftovers = java::leftovers();
         if !leftovers.is_empty() {
@@ -385,6 +395,39 @@ impl Launcher {
             graphics,
             _installing: installing,
         })
+    }
+
+    /// Gives the game the resource packs and shaders of its modpack, and switches
+    /// on the new ones. Returns those it still doesn't have, and starts all the
+    /// same.
+    async fn give_content(
+        &self,
+        instance: &Instance,
+        game: &InstalledGame,
+    ) -> quadrant_core::Result<AbsentContent> {
+        let game_dir = self.game_dir(instance.id())?;
+        let mc_folder = self.inner.config.minecraft_folder()?;
+        let minecraft = instance.minecraft_version.clone();
+        let client_jar = game.game.client_jar.clone();
+        let loader = game.loader.as_ref().map(|loader| loader.kind);
+        let give = tokio::task::spawn_blocking(move || {
+            let version = GameVersion {
+                minecraft: &minecraft,
+                client_jar: &client_jar,
+                loader,
+            };
+            if let Err(error) = game_dir.refresh_content(&mc_folder) {
+                log::warn!("The game doesn't have all of its modpack: {error:#}");
+            }
+            if let Err(error) = game_dir.choose_new_content(&mc_folder, version) {
+                log::warn!("What is new of the modpack isn't switched on: {error:#}");
+            }
+            game_dir.absent_content(&mc_folder)
+        });
+        Ok(give.await?.unwrap_or_else(|error| {
+            log::warn!("Can't tell what the game has of its modpack: {error:#}");
+            AbsentContent::default()
+        }))
     }
 
     fn shared_lock(&self) -> std::io::Result<File> {

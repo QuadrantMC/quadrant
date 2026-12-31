@@ -116,7 +116,7 @@ async fn a_world_is_renamed_copied_backed_up_and_put_back() {
     );
     assert_eq!(both.worlds("b").await, ["Away"]);
     let restored = both.host.restore_deleted(&deleted.id).await.unwrap();
-    assert_eq!(restored, "Home");
+    assert_eq!(restored.name, "Home");
     assert_eq!(both.worlds("b").await.len(), 2);
 }
 
@@ -240,10 +240,38 @@ async fn data_packs_belong_to_one_world() {
         .unwrap();
 
     let deleted = launcher.delete_data_packs("a", "Home", names()).await;
-    let deleted = deleted.unwrap().remove(0);
+    let deleted = deleted.unwrap().deleted.remove(0);
     assert!(packs().await.is_empty());
     both.host.restore_deleted(&deleted.id).await.unwrap();
     assert_eq!(packs().await, [("More.zip".to_string(), false)]);
+}
+
+#[tokio::test]
+async fn what_was_deleted_long_ago_goes_while_nobody_sees_the_launcher_too() {
+    let both = TwoInstances::new();
+    both.write_world("a");
+    let launcher = both.host.launcher();
+    let world = launcher.delete_world("a", "Home").await.unwrap();
+    let kept = both.host.deleted_anywhere().unwrap();
+    assert!(kept.iter().any(|it| it.find_origin(&world.id).is_some()));
+    let hidden = both.folders.host_with(&[]);
+    hidden.empty_recently_deleted().await.unwrap();
+    assert_eq!(both.host.recently_deleted().await.unwrap().len(), 1);
+
+    let game = both.game("a");
+    let mut above = game.ancestors();
+    let folder = above.find_map(|folder| {
+        let folder = folder.join(".quadrant-deleted");
+        folder.is_dir().then_some(folder)
+    });
+    let record = folder.unwrap().join(format!("{}.json", world.id));
+    let mut text: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let long_ago = world.deleted - chrono::TimeDelta::days(31);
+    text["deleted"] = serde_json::to_value(long_ago).unwrap();
+    fs::write(&record, text.to_string()).unwrap();
+    hidden.empty_recently_deleted().await.unwrap();
+    assert!(!record.exists());
+    assert!(both.host.recently_deleted().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -262,10 +290,12 @@ async fn what_was_in_a_deleted_instance_waits_for_it() {
     // The game never looks at them.
     let game = launcher.claim("a").await.unwrap();
     let deleted = launcher.delete_screenshots("a", name()).await.unwrap();
+    let deleted = deleted.deleted;
     host.restore_deleted(&deleted[0].id).await.unwrap();
     drop(game);
     both.write_world("a");
     let shot = launcher.delete_screenshots("a", name()).await.unwrap();
+    let shot = shot.deleted;
     let world = launcher.delete_world("a", "Home").await.unwrap();
 
     let instance = launcher.move_to_deleted("a").await.unwrap();
@@ -276,7 +306,7 @@ async fn what_was_in_a_deleted_instance_waits_for_it() {
             "errorDeletedFromMissing"
         );
     }
-    assert_eq!(host.restore_deleted(&instance.id).await.unwrap(), "a");
+    assert_eq!(host.restore_deleted(&instance.id).await.unwrap().name, "a");
     host.restore_deleted(&world.id).await.unwrap();
     assert_eq!(both.worlds("a").await, ["Home"]);
     host.delete_for_good(&shot[0].id).await.unwrap();

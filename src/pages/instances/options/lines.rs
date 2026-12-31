@@ -7,7 +7,7 @@ use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::launcher::options::{InstanceOptions, split_arguments};
 
 use super::{OptionsForm, input, show};
-use crate::{i18n::t, instances::Group, pages::instances::ui, theme};
+use crate::{i18n::t, instances::Group, pages::instances::ui, theme, widgets};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Line {
@@ -110,7 +110,7 @@ impl OptionsForm {
         ui::text_field(label, label, field).child(if is_wrong {
             ui::problem(t("errorInvalidArguments"))
         } else {
-            ui::hint(t(&format!("{label}Hint")))
+            widgets::hint(t(&format!("{label}Hint")))
         })
     }
 
@@ -125,7 +125,7 @@ impl OptionsForm {
         let field = self.lines.field(line);
         let is_wrong = split_arguments(&field.read(cx).value()).is_err();
         let name = line.label();
-        let hint = ui::hint(t(&format!("{name}Hint")));
+        let hint = widgets::hint(t(&format!("{name}Hint")));
         let control = ui::wide(ui::text(name, t(name), field));
         v_flex()
             .gap_2()

@@ -43,10 +43,10 @@ impl QuadrantHost {
 
     /// Deletes the pictures that are no icon of anything any more.
     pub(crate) fn prune_pictures(&self) -> Result<()> {
-        let roots = self.deleted_roots()?;
+        let deleted = self.deleted_anywhere()?;
         let icons = icons::Icons::read(&self.config_values()?);
         pictures::prune(&self.pictures(), |name| {
-            icons.have_picture(name) || roots.iter().any(|root| root.deleted.have_picture(name))
+            icons.have_picture(name) || deleted.iter().any(|it| it.have_picture(name))
         });
         Ok(())
     }
@@ -169,7 +169,7 @@ mod tests {
             host.create_modpack("again".into(), "1.21.1".into(), ModLoader::Fabric)
                 .await
                 .unwrap();
-            let back = host.restore_deleted(&deleted.id).await.unwrap();
+            let back = host.restore_deleted(&deleted.id).await.unwrap().name;
             assert_ne!(back, "again");
             assert_eq!((of(&back), of("again")), (had.clone(), Kept::default()));
 

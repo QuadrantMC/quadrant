@@ -2,9 +2,13 @@
 //! free name for one more.
 
 use std::{
+    fs::DirEntry,
     io::{Error, ErrorKind, Result},
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+use super::is_half_written;
 
 #[cfg(target_os = "windows")]
 pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
@@ -101,6 +105,8 @@ pub(crate) fn remove_any(path: &Path) -> Result<()> {
 }
 
 const PARTIAL: (&str, &str) = (".quadrant-", ".part");
+/// From when on nobody works on something partial any more.
+const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A new name beside `path` for something that isn't whole yet.
 pub(crate) fn partial_beside(path: &Path) -> Result<PathBuf> {
@@ -121,8 +127,23 @@ pub(crate) fn is_partial(name: &str) -> bool {
 /// Deletes what [`partial_beside`] named in `folder` and was cut short. Only for
 /// whoever keeps everybody else from working there.
 pub(crate) fn remove_partial(folder: &Path) {
+    remove_named(folder, is_partial, |_| true);
+}
+
+/// [`remove_partial`] where others can work too, for files that were cut short as
+/// well: only what is too old for anybody to be at it still.
+pub(crate) fn remove_abandoned(folder: &Path) {
+    let is_unfinished = |name: &str| is_partial(name) || is_half_written(name);
+    remove_named(folder, is_unfinished, |entry| {
+        let changed = entry.metadata().and_then(|metadata| metadata.modified());
+        changed.is_ok_and(|it| it.elapsed().is_ok_and(|age| age > ABANDONED))
+    });
+}
+
+fn remove_named(folder: &Path, is_named: impl Fn(&str) -> bool, goes: impl Fn(&DirEntry) -> bool) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if is_partial(&entry.file_name().to_string_lossy())
+        if is_named(&entry.file_name().to_string_lossy())
+            && goes(&entry)
             && let Err(error) = remove_any(&entry.path())
         {
             log::warn!("Couldn't delete {}: {error}", entry.path().display());

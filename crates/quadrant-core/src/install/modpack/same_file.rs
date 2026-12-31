@@ -5,48 +5,61 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use anyhow::anyhow;
 
-use crate::{Result, download::safe_download_file_name, models::InstalledMod, providers::Provider};
+use crate::{
+    Result,
+    download::safe_download_file_name,
+    error::ErrorCode,
+    models::{FileInPack, InstalledMod},
+    providers::Provider,
+};
 
-/// Leaves one entry of `mods` for each file and returns the names of their
-/// files, in the same order. A mod listed from both providers keeps the entry
+/// The files of `mods`, in the same order.
+pub(super) fn files_of(mods: &[InstalledMod]) -> Result<Vec<FileInPack>> {
+    mods.iter().map(file_of).collect()
+}
+
+fn file_of(entry: &InstalledMod) -> Result<FileInPack> {
+    let name = safe_download_file_name(&entry.download_url, &entry.source)?;
+    let file = FileInPack::new(entry.content_type(), &name);
+    Ok(file.ok_or(ErrorCode::InvalidRequest)?)
+}
+
+/// Leaves one entry of `mods` for each file. A mod listed from both providers keeps the entry
 /// from `preferred`. Two that aren't the same mod as far as anyone can tell
 /// are an error, since either may be the one that is meant.
 pub(super) fn keep_one_per_file(
     mods: &mut Vec<InstalledMod>,
     preferred: Option<Provider>,
-) -> Result<Vec<String>> {
+) -> Result<()> {
     let mut kept: Vec<InstalledMod> = Vec::with_capacity(mods.len());
-    let mut names: Vec<String> = Vec::with_capacity(mods.len());
     let mut places = HashMap::new();
     for mod_ in mods.iter() {
-        let name = safe_download_file_name(&mod_.download_url, &mod_.source)?;
+        let file = file_of(mod_)?;
         // Case-insensitive file systems would download both into one file.
-        match places.entry(name.to_lowercase()) {
+        match places.entry(file.key()) {
             Entry::Vacant(place) => {
                 place.insert(kept.len());
                 kept.push(mod_.clone());
-                names.push(name);
             }
             Entry::Occupied(place) => {
                 let place = *place.get();
                 let there = &kept[place];
                 let replaces = replaces(mod_, there, preferred)
-                    .ok_or_else(|| anyhow!("Duplicate download file name: {name}"))?;
+                    .ok_or_else(|| anyhow!("Duplicate download file name: {file}"))?;
                 let dropped = if replaces { there } else { mod_ };
                 log::warn!(
-                    "{name} is listed twice, so {} from {:?} is left out",
+                    "{file} is listed twice, so {} from {:?} is left out",
                     dropped.id,
                     dropped.source
                 );
                 if replaces {
                     kept[place] = mod_.clone();
-                    names[place] = name;
                 }
             }
         }
     }
     *mods = kept;
-    Ok(names)
+    Ok(())
 }
 
 /// Whether `mod_` is to be installed rather than `there`, which names the same
@@ -67,7 +80,7 @@ fn replaces(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ModSource;
+    use crate::models::{ModSource, ModType};
 
     fn entry(id: &str, source: ModSource, file: &str) -> InstalledMod {
         let host = match source {
@@ -83,7 +96,8 @@ mod tests {
 
     fn left(mods: &[InstalledMod], preferred: Provider) -> Result<Vec<(String, String)>> {
         let mut mods = mods.to_vec();
-        let names = keep_one_per_file(&mut mods, Some(preferred))?;
+        keep_one_per_file(&mut mods, Some(preferred))?;
+        let names: Vec<_> = files_of(&mods)?.iter().map(FileInPack::to_string).collect();
         let ids = mods.into_iter().map(|mod_| mod_.id);
         Ok(ids.zip(names).collect())
     }
@@ -131,5 +145,16 @@ mod tests {
             let error = left(&[one.clone(), other], Provider::Modrinth).unwrap_err();
             assert_eq!(error.to_string(), "Duplicate download file name: mod.jar");
         }
+    }
+
+    #[test]
+    fn a_mod_and_a_shader_may_have_one_file_name() {
+        let mod_ = entry("one", ModSource::Modrinth, "same.zip");
+        let mut shader = entry("two", ModSource::Modrinth, "same.zip");
+        shader.mod_type = ModType::ShaderPack.into();
+        assert_eq!(
+            left(&[mod_, shader], Provider::Modrinth).unwrap(),
+            pairs(&[("one", "same.zip"), ("two", "shaderpacks/same.zip")])
+        );
     }
 }

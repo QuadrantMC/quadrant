@@ -405,7 +405,7 @@ impl OptionsForm {
             Loadable::Idle | Loadable::Loading => None,
             Loadable::Ready(java) => {
                 let java = described(java);
-                Some(ui::hint(t_with("javaWorks", &[("java", &java)])))
+                Some(widgets::hint(t_with("javaWorks", &[("java", &java)])))
             }
             Loadable::Failed(error) => Some(ui::problem(error.clone())),
         };

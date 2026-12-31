@@ -59,15 +59,17 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use places::OtherLaunchers;
 pub use quadrant_core::error::{ErrorCode, user_facing};
+pub use recently_deleted::PutBack;
 
 use config_store::ConfigStore;
-use content::InstalledContent;
+use content::{InstalledContent, settle_games};
 use events::Events;
 use keyring::Account;
 use notifications::Notifications;
@@ -199,20 +201,6 @@ impl QuadrantHost {
             events.clone(),
             connection_id.clone(),
         ));
-        let notifications = Arc::new(Notifications::new(
-            account.clone(),
-            config_store.clone(),
-            events.clone(),
-            PackUpdates::new(
-                account.clone(),
-                config_store.clone(),
-                events.clone(),
-                pushes.clone(),
-            ),
-            options.user_agent.clone(),
-            connection_id,
-        ));
-
         #[cfg(feature = "launcher")]
         let minecraft = Arc::new(Minecraft::new(
             account.clone(),
@@ -237,15 +225,31 @@ impl QuadrantHost {
         );
         let prism = PrismLauncher::new(config_store.clone(), places.clone());
 
+        let content = InstalledContent::new(
+            config_store.clone(),
+            places.clone(),
+            prism.clone(),
+            #[cfg(feature = "launcher")]
+            launcher.clone(),
+        );
+        let notifications = Arc::new(Notifications::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+            PackUpdates::new(
+                account.clone(),
+                config_store.clone(),
+                events.clone(),
+                pushes.clone(),
+                content.clone(),
+            ),
+            options.user_agent.clone(),
+            connection_id,
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
-                content: InstalledContent::new(
-                    config_store.clone(),
-                    places.clone(),
-                    prism.clone(),
-                    #[cfg(feature = "launcher")]
-                    launcher.clone(),
-                ),
+                content,
                 places,
                 prism,
                 pushes,
@@ -415,6 +419,7 @@ impl QuadrantHost {
         if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
             log::warn!("Couldn't delete what is left of imports: {error:#}");
         }
+        settle_games(&self.inner.config_store);
         if let Err(error) = self.prune_pictures() {
             log::warn!("Couldn't look for pictures that nothing has: {error:#}");
         }
@@ -445,7 +450,9 @@ impl QuadrantHost {
         name: String,
         instance_id: String,
     ) -> Result<()> {
-        self.inner.prism.apply(&name, &instance_id).await
+        self.inner.prism.apply(&name, &instance_id).await?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// What applying the named modpack would change about each listed
@@ -456,7 +463,9 @@ impl QuadrantHost {
     }
 
     pub fn detach_prism_instance(&self, instance_id: String) -> Result<()> {
-        self.inner.prism.detach(&instance_id)
+        self.inner.prism.detach(&instance_id)?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// Every place installed resource packs and shader packs can live: the

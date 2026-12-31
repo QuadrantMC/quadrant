@@ -12,7 +12,7 @@ use gpui_component::{Icon, h_flex, input::InputState, v_flex};
 use quadrant_core::{
     events::{HostEvent, ModStage},
     install::ProjectRef,
-    models::ModSource,
+    models::{ModLoader, ModSource},
     providers::{FileQuery, Project, ProjectFile, ReleaseType, newest_release},
 };
 
@@ -245,6 +245,20 @@ impl PackInstallView {
             && loader.is_none_or(|loader| file.loaders.contains(&loader))
     }
 
+    /// Whether it gets an instance, as far as the website says what it is for.
+    fn makes_game(&self, cx: &App) -> bool {
+        let file = self.picked(cx);
+        let Some((file, version)) = file.and_then(|it| Some((it, it.minecraft_versions.first()?)))
+        else {
+            return crate::launcher::can_play(cx);
+        };
+        let makes = |loader| crate::launcher::makes_game(Some(version), loader, cx);
+        match &file.loaders[..] {
+            [] => makes(ModLoader::Unknown),
+            loaders => loaders.iter().any(|loader| makes(*loader)),
+        }
+    }
+
     fn picked(&self, cx: &App) -> Option<&ProjectFile> {
         let Loadable::Ready(Versions { files, picker }) = &self.versions else {
             return None;
@@ -403,7 +417,7 @@ impl PackInstallView {
             }
         };
         // Another one gets no instance, and its settings go nowhere.
-        let makes_game = crate::launcher::can_play(cx);
+        let makes_game = self.makes_game(cx);
         widgets::panel()
             .p_5()
             .flex()
@@ -415,6 +429,9 @@ impl PackInstallView {
                 let hint = hint(t("packMemoryHint"));
                 field(t("packMemory"), memory.field().max_w_full()).child(hint)
             }))
+            .when(!makes_game && !barred, |this| {
+                this.child(hint(t("packWithoutGame")).debug_selector(|| "without-game".into()))
+            })
             .when(
                 self.item.source == ModSource::CurseForge && !barred,
                 |this| this.child(hint(t("packWebsiteHint"))),

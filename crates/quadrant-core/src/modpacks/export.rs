@@ -4,8 +4,11 @@ use crate::{
     Result,
     events::{HostEvent, Progress},
     give_up::GiveUp,
+    models::FileInPack,
     on_off::{entry_file, read_name},
-    pack_dir::{LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, validate_modpack_name},
+    pack_dir::{
+        LEGACY_MANIFEST, MANIFEST, PackDir, SYNC_INFO, files::content_files, validate_modpack_name,
+    },
     ports::EventSink,
 };
 use anyhow::anyhow;
@@ -43,14 +46,22 @@ pub fn export_modpack_to(
     };
     // Only regular files belong in the archive. Subdirectories (for example a
     // staging folder left by an interrupted install) must not abort the export.
+    let listed = pack.manifest().ok().flatten();
+    let listed = listed.map_or_else(Vec::new, |manifest| manifest.mods);
+    let content = content_files(&modpack_folder, &listed)?;
     let mut files = std::fs::read_dir(&modpack_folder)?
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| content.iter().all(|there| there.path != entry.path()))
         .map(|entry| {
             let name = entry.file_name().to_string_lossy().to_string();
             (name, Contents::File(entry.path()))
         })
+        .chain(content.iter().map(|there| {
+            let name = name_of(&there.file, &there.path);
+            (name, Contents::File(there.path.clone()))
+        }))
         .filter(|(name, _)| is_exported_file(name) && (with_off || read_name(name).1))
         .collect::<Vec<_>>();
     if let Some(manifest) = manifest {
@@ -87,6 +98,12 @@ pub fn export_modpack_to(
 /// interrupted atomic write (`.modConfigV2.json.<pid>.<n>.tmp`) or of the OS.
 pub(crate) fn is_exported_file(name: &str) -> bool {
     !name.eq_ignore_ascii_case(SYNC_INFO) && !name.starts_with('.')
+}
+
+/// What the archive calls `file`, which is at `path`, on or off.
+fn name_of(file: &FileInPack, path: &Path) -> String {
+    let on_disk = path.file_name().unwrap_or_default().to_string_lossy();
+    file.renamed(on_disk.into_owned()).to_string()
 }
 
 /// The pack's manifest without the mods that are off, if it lists any. One
@@ -160,9 +177,9 @@ fn write_export_archive(
 mod tests {
     use super::*;
     use crate::{
-        models::{InstalledModpack, ModLoader, modpack_path},
+        models::{InstalledModpack, ModLoader, ModType, modpack_path},
         modpacks::edit::create_modpack,
-        test_support::{CollectingEvents, online_mod, seed_pack, setup_mc_folder},
+        test_support::{CollectingEvents, content, online_mod, seed_pack, setup_mc_folder},
     };
     use std::io::Read as _;
 
@@ -285,8 +302,17 @@ mod tests {
         let entry = |id: &str| online_mod(id, format!("https://example.invalid/{id}.jar"));
         seed_pack(
             &mc_folder,
-            vec![entry("on"), entry("off")],
+            vec![
+                entry("on"),
+                entry("off"),
+                content(ModType::ResourcePack, "Look.zip"),
+                content(ModType::ShaderPack, "Glow.zip"),
+            ],
             &[
+                // As an older version left it.
+                ("Look.zip", "look"),
+                ("shaderpacks/Glow.zip.disabled", "glow"),
+                ("shaderpacks/notes.txt", "mine"),
                 ("on.jar", "on"),
                 ("off.jar.disabled", "off"),
                 ("mine.jar.disabled", "mine"),
@@ -319,13 +345,20 @@ mod tests {
         };
 
         let (names, listed) = exported(false);
-        assert_eq!(names, [MANIFEST, "on.jar"]);
-        assert_eq!(listed, ["on"]);
+        assert_eq!(names, [MANIFEST, "on.jar", "resourcepacks/Look.zip"]);
+        assert_eq!(listed, ["on", "Look.zip"]);
         let (names, listed) = exported(true);
         assert_eq!(
             names,
-            ["mine.jar.disabled", MANIFEST, "off.jar.disabled", "on.jar"].map(String::from)
+            [
+                "mine.jar.disabled",
+                MANIFEST,
+                "off.jar.disabled",
+                "on.jar",
+                "resourcepacks/Look.zip",
+                "shaderpacks/Glow.zip.disabled"
+            ]
         );
-        assert_eq!(listed, ["on", "off"]);
+        assert_eq!(listed, ["on", "off", "Look.zip", "Glow.zip"]);
     }
 }

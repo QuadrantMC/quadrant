@@ -5,6 +5,7 @@ use std::{mem::discriminant, sync::Arc};
 
 use gpui::{App, ClipboardItem, SharedString, Window};
 use quadrant_core::{
+    content::MINECRAFT_LOCATION_ID,
     error::is_cloud_sync_conflict,
     links::share_link,
     models::{CloudLink, InstalledModpack, LocalModpack},
@@ -20,7 +21,7 @@ use crate::{
     installs::ModOp,
     local_packs::LocalPacks,
     ops::{self, InFlight},
-    pages::{mod_uploads::FileOp, recently_deleted},
+    pages::{content_words, mod_uploads::FileOp, recently_deleted},
     snackbar::{self, SnackbarKind},
     taskbar::{self, Job},
 };
@@ -192,6 +193,9 @@ impl ops::Op for Op {
         if let Op::Install { .. } = self {
             taskbar::clear(cx, Job::ModpackDownload);
         }
+        if let (Op::Apply(name), Ok(_)) = (self, result) {
+            content_words::tell_absent(name, MINECRAFT_LOCATION_ID.into(), cx);
+        }
         match (self, result) {
             // The Apply page asks what to do.
             (_, Ok(Outcome::OlderThanCloud)) => {}
@@ -329,7 +333,7 @@ enum Lane<'a> {
 mod tests {
     use super::*;
     use crate::ops::Op as _;
-    use quadrant_core::models::{ModLoader, ModSource};
+    use quadrant_core::models::{ModLoader, ModSource, ModType};
     use quadrant_host::QuadrantHostOptions;
 
     #[test]
@@ -410,6 +414,7 @@ mod tests {
             modpack: modpack.into(),
             id: "sodium".into(),
             source: ModSource::Online,
+            mod_type: ModType::Mod,
             download_url: String::new(),
         }
     }

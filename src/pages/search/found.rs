@@ -7,7 +7,7 @@ use quadrant_core::{
     search::merge_results,
 };
 
-use crate::pages::mod_ui::ModCard;
+use crate::pages::{install_location::Place, mod_ui::ModCard};
 
 /// Whether "search further" can fetch more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,10 +32,10 @@ pub struct Found {
     /// `lists` merged in the sort order.
     pub shown: Vec<ModCard>,
     pub more: More,
-    /// Installed since they were found, by mod id and the location picked for
-    /// it: their download button retires. A mod is here only until its modpack
-    /// is read again, a resource or shader pack until one is deleted.
-    pub installed: HashSet<(String, Option<String>)>,
+    /// Installed since they were found, by project id and where it went: their
+    /// download button retires. What went into a modpack is here only until that
+    /// is read again, what went into a game until something there is deleted.
+    pub installed: HashSet<(String, Place)>,
 }
 
 impl Found {

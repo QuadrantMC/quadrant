@@ -428,6 +428,56 @@ async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_modpacks_resource_packs_are_there_and_on_before_its_game_starts() {
+    let mut games = Games::new();
+    let has = |names: &[&str]| games.folders.write_resource_packs(names);
+    has(&["Look.zip"]);
+    let launcher = games.launcher.clone();
+    launcher.apply_modpack("a", PACK, false).await.unwrap();
+    let game = launcher.game_folder("a").unwrap();
+    let options = || fs::read_to_string(game.join("options.txt")).unwrap_or_default();
+    let is_there = |name: &str| game.join("resourcepacks").join(name).is_file();
+    assert!(is_there("Look.zip"));
+    assert_eq!(options(), "");
+
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    assert_eq!(options(), "resourcePacks:[\"file/Look.zip\"]\n");
+
+    // Nothing of a game that runs changes, whoever changed the modpack.
+    fs::write(game.join("resourcepacks/Both.zip"), "the player's").unwrap();
+    has(&["Look.zip", "New.zip", "Both.zip"]);
+    let content = games.folders.content();
+    content.refresh(PACK).await;
+    assert!(!is_there("New.zip"));
+    let deleted = games.folders.host().delete_modpack(PACK.to_string()).await;
+    assert_eq!(code(deleted), "errorInstanceRunning");
+    let host = games.folders.host();
+    for (from, to) in [(PACK, "renamed"), ("renamed", PACK)] {
+        let renamed = host.update_modpack(from.into(), Some(to.into()), None, None);
+        renamed.await.unwrap();
+        let runs = launcher.get("a").unwrap().modpack;
+        assert_eq!(runs.as_deref(), Some(to));
+        assert!(!is_there("New.zip"));
+    }
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    content.refresh(PACK).await;
+    assert!(is_there("New.zip"));
+    assert_eq!(options(), "resourcePacks:[\"file/Look.zip\"]\n");
+
+    // The player turned the first one off.
+    fs::write(game.join("options.txt"), "resourcePacks:[]\n").unwrap();
+    games.does("quick");
+    games.demo().await.unwrap();
+    games.end().await;
+    assert_eq!(options(), "resourcePacks:[\"file/New.zip\"]\n");
+    let kept_out = "The game has another resourcepacks/Both.zip than its modpack";
+    assert!(printed(&launcher).contains(kept_out));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_game_from_another_process_is_no_crash() {
     let mut games = Games::new();
     games.does("wait");
@@ -661,15 +711,8 @@ async fn a_modpack_finds_its_instance_and_keeps_it() {
     assert_eq!(instance.loader, Some(newest(ModLoader::Fabric)));
     assert_eq!(launcher.for_modpack(PACK).unwrap().id(), instance.id());
 
-    // Its packs go where the modpack runs, and not into the Minecraft folder.
-    let content = folders.content();
-    let target = content
-        .install_target(ModType::ShaderPack, Some(PACK), None)
-        .unwrap();
     let game_folder = launcher.game_folder(instance.id()).unwrap();
-    let quadrant_core::install::InstallTarget::GameDirs { dirs, .. } = target else {
-        panic!("a shader pack doesn't go into a modpack");
-    };
+    let dirs = folders.content().games_of(Some(PACK), None).unwrap();
     let dirs: Vec<_> = dirs.iter().map(|dir| dir.root().to_path_buf()).collect();
     assert_eq!(dirs, std::slice::from_ref(&game_folder));
     let locations = host.get_installed_content(true).unwrap();
@@ -730,6 +773,56 @@ async fn a_bound_modpack_is_played_with_its_instance() {
     assert!(launcher.bind_modpack("gone", Some(bound.id())).is_err());
     host.delete_modpack("renamed".to_string()).await.unwrap();
     assert!(get().instance.bound_modpacks().is_empty());
+}
+
+#[tokio::test]
+async fn a_modpack_doesnt_take_the_worlds_of_another() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let other = quadrant_core::models::modpack_path(&folders.mc_folder, "Other");
+    fs::create_dir_all(&other).unwrap();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack("Other", Some(&id)).unwrap();
+    assert_ne!(launcher.for_modpack(PACK).unwrap().id(), id);
+}
+
+/// A file manager changed the case of its name, which only counts on Linux.
+#[tokio::test]
+async fn a_modpack_isnt_taken_for_another_by_its_old_case() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack(PACK, Some(&id)).unwrap();
+    let path = |name| quadrant_core::models::modpack_path(&folders.mc_folder, name);
+    fs::rename(path(PACK), path("between")).unwrap();
+    fs::rename(path("between"), path("Pack")).unwrap();
+    launcher.apply_modpack(&id, "Pack", false).await.unwrap();
+    assert_eq!(launcher.for_modpack("Pack").unwrap().id(), id);
+}
+
+#[tokio::test]
+async fn a_modpack_gets_no_second_worlds_while_its_own_cant_be_read() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack(PACK, Some(&id)).unwrap();
+    launcher.detach_modpack(&id).await.unwrap();
+    let file = launcher.game_folder(&id).unwrap();
+    let file = file.parent().unwrap().join("instance.json");
+    let kept = fs::read(&file).unwrap();
+    fs::write(&file, "{").unwrap();
+    let played = launcher.for_modpack(PACK);
+    assert_eq!(code(played), "errorModpackWorldsUnknown");
+    assert!(launcher.list().unwrap().instances.is_empty());
+
+    fs::write(&file, kept).unwrap();
+    assert_eq!(launcher.for_modpack(PACK).unwrap().id(), id);
 }
 
 #[tokio::test]

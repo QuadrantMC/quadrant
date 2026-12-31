@@ -35,7 +35,7 @@ use crate::{
     local_packs::LocalPacks,
     ops::InFlight,
     pages::{
-        Target, export,
+        Target, content_words, export,
         pack_ui::{changeable, muted},
     },
     theme::{self, Tone},
@@ -415,7 +415,14 @@ fn is_held(name: &str, cx: &mut App) -> bool {
 /// worlds.
 pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
     let title = t_with("confirmDeleteModpack", &[("name", &name)]);
-    let text = t("confirmDeleteModpackText");
+    let packs = LocalPacks::global(cx);
+    let pack = packs.read(cx).named(&name);
+    let text = t(
+        match pack.is_some_and(|pack| content_words::holds_packs(pack)) {
+            true => "confirmDeleteModpackFilesText",
+            false => "confirmDeleteModpackText",
+        },
+    );
     #[cfg(feature = "launcher")]
     let text = match worlds_stay(&name, cx) {
         Some(stay) => format!("{text}\n\n{stay}").into(),

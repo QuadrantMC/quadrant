@@ -5,21 +5,23 @@
 //! one of Quadrant's own instances, so a location is identified by a string a host can hand back
 //! later ([`parse_location_id`]) instead of by a filesystem path.
 
-mod game_settings;
+mod copy;
 pub(crate) mod switch;
 pub(crate) mod updates;
 
+pub(crate) use copy::copy_dir_into;
+pub use copy::{copy_content_files, copy_content_to_game};
 pub use switch::switch_content_files;
 pub use updates::{check_content_updates, set_content_rules, update_content_file};
 
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{is_single_path_component, write_atomically},
-    game_dir::{ContentKind, GameDir},
-    models::{ModLoader, ModType},
-    on_off::{DiskFile, find_file, read_name, switch_file},
-    recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
+    fs::is_single_path_component,
+    game_dir::GameDir,
+    models::{ContentKind, ModLoader, ModType},
+    on_off::{DiskFile, find_file, read_name},
+    recently_deleted::{DeletedFiles, DeletedFrom, DeletedKind},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -48,6 +50,9 @@ pub struct ContentFile {
     pub is_directory: bool,
     /// Whether the game loads it if it is chosen there.
     pub is_on: bool,
+    /// Whether it is there for the modpack that is applied, which is where it is
+    /// updated and deleted.
+    pub is_of_modpack: bool,
 }
 
 /// Which launcher owns a content location.
@@ -163,6 +168,7 @@ pub fn list_content_files(dir: &Path, kind: ContentKind) -> Vec<ContentFile> {
                 modified: modified_millis(&metadata),
                 is_directory,
                 is_on,
+                is_of_modpack: false,
             })
         })
         .collect();
@@ -196,7 +202,14 @@ pub fn content_location(
     name: &str,
     game_dir: &GameDir,
 ) -> ContentLocation {
-    location(id, kind, name, game_dir, list_content_files)
+    location(id, kind, name, game_dir, |folder, kind| {
+        let mut files = list_content_files(folder, kind);
+        let of_modpack = game_dir.content_of_modpack(kind);
+        for file in &mut files {
+            file.is_of_modpack = of_modpack(&file.file_name);
+        }
+        files
+    })
 }
 
 /// The same location without reading the pack folders at all: every section is
@@ -235,53 +248,8 @@ fn location(
     }
 }
 
-/// Copies the named packs from one folder to another, returning how many were
-/// copied.
-///
-/// Every name is resolved before anything is written, so a bad name anywhere in
-/// the batch leaves the destination untouched. Copying is idempotent: an entry
-/// that already exists in `to_dir` is overwritten rather than refused, and
-/// stays on or off there. A new one is what it was.
-pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String]) -> Result<usize> {
-    if is_same_dir(from_dir, to_dir) {
-        return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
-    }
-    let packs = file_names
-        .iter()
-        .map(|file_name| resolve_pack(from_dir, file_name))
-        .collect::<Result<Vec<_>>>()?;
-
-    std::fs::create_dir_all(to_dir)?;
-    for (file_name, (source, is_directory)) in file_names.iter().zip(&packs) {
-        let there = find_file(to_dir, read_name(file_name).0);
-        let new = || to_dir.join(source.file_name().unwrap_or_default());
-        let target = there.map_or_else(new, |there| there.path);
-        if *is_directory {
-            copy_folder_over(source, &target)?;
-        } else {
-            copy_file_atomically(source, &target)?;
-        }
-    }
-    Ok(packs.len())
-}
-
-/// Locates one pack to copy, refusing a name that is not a single path
-/// component or does not name something [`list_content_files`] would list.
-fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
-    if !is_single_path_component(file_name) {
-        return Err(anyhow::Error::from(ErrorCode::InvalidRequest));
-    }
-    let source = find_file(from_dir, file_name)
-        .ok_or(ErrorCode::ContentMissing)?
-        .path;
-    let metadata = source.metadata().map_err(|_| ErrorCode::ContentMissing)?;
-    if !is_listed_pack(file_name, &metadata) {
-        return Err(anyhow::Error::from(ErrorCode::ContentMissing));
-    }
-    Ok((source, metadata.is_dir()))
-}
-
-/// Moves the named packs of a folder to what was recently deleted.
+/// Moves the named packs of a game to what was recently deleted. One that is a
+/// modpack's fails, since the modpack would only bring it back.
 ///
 /// Every name is resolved before anything is removed, so a bad name anywhere in
 /// the batch leaves the folder untouched. A name that is already gone is
@@ -289,26 +257,30 @@ fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
 /// on the same folder instead of erroring on what the first run removed.
 pub fn delete_content_files(
     from: &DeletedFrom,
+    game_dir: &GameDir,
     kind: ContentKind,
-    dir: &Path,
     file_names: &[String],
-) -> Result<Vec<DeletedItem>> {
+) -> Result<DeletedFiles> {
+    let dir = &game_dir.content_folder(kind);
+    let of_modpack = game_dir.content_of_modpack(kind);
+    if file_names.iter().any(|name| of_modpack(name)) {
+        return Err(ErrorCode::ContentOfModpack.into());
+    }
     let packs = file_names
         .iter()
-        .map(|file_name| resolve_pack_to_delete(dir, file_name))
+        .filter_map(|file_name| resolve_pack_to_delete(dir, file_name).transpose())
         .collect::<Result<Vec<_>>>()?;
 
-    let kind = match kind {
-        ContentKind::ResourcePack => DeletedKind::ResourcePack,
-        ContentKind::ShaderPack => DeletedKind::ShaderPack,
-    };
     // A pack linked in from elsewhere is only unlinked: the link moves, and
     // never what it points at.
-    packs
-        .iter()
-        .flatten()
-        .map(|pack| from.put_file(kind, pack))
-        .collect()
+    Ok(from.put_files(deleted_kind(kind), &packs))
+}
+
+fn deleted_kind(kind: ContentKind) -> DeletedKind {
+    match kind {
+        ContentKind::ResourcePack => DeletedKind::ResourcePack,
+        ContentKind::ShaderPack => DeletedKind::ShaderPack,
+    }
 }
 
 /// Locates one pack to delete, or `None` when nothing by that name is there.
@@ -334,92 +306,43 @@ fn resolve_pack_to_delete(dir: &Path, file_name: &str) -> Result<Option<PathBuf>
     Ok(Some(path))
 }
 
-/// Whether both paths name the same folder, so that copying a pack onto itself
-/// is caught however each side spells the path.
-fn is_same_dir(from_dir: &Path, to_dir: &Path) -> bool {
-    match (from_dir.canonicalize(), to_dir.canonicalize()) {
-        (Ok(from_dir), Ok(to_dir)) => from_dir == to_dir,
-        _ => from_dir == to_dir,
-    }
-}
-
-fn copy_file_atomically(source: &Path, target: &Path) -> Result<()> {
-    let mut reader = std::fs::File::open(source)?;
-    write_atomically(target, |file| std::io::copy(&mut reader, file).map(|_| ()))?;
-    Ok(())
-}
-
-/// Copies an unzipped pack into the folder `target`. One that is there stays on
-/// or off, which its folder says by the name of what makes it a pack.
-fn copy_folder_over(source: &Path, target: &Path) -> Result<()> {
-    let mut differ = Vec::new();
-    for marker in ContentKind::ALL.map(switch::marker) {
-        let states = switch::folder_state(source, marker).zip(switch::folder_state(target, marker));
-        differ.extend(states.filter(|(from, to)| from != to).map(|_| marker));
-    }
-    // As in the source for as long as it takes, so that no file is there twice.
-    let switch = |back: bool| -> Result<()> {
-        for marker in &differ {
-            let is_on = switch::folder_state(source, marker) == Some(true);
-            switch_file(target, marker, is_on != back)?;
-        }
-        Ok(())
-    };
-    switch(false)?;
-    copy_dir_into(source, target).and(switch(true))
-}
-
-/// Copies what is in the folder `source` into `target`, over what is there.
-pub(crate) fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
-    std::fs::create_dir_all(target)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        // A link inside a pack can point anywhere on disk, and following it
-        // would copy whatever it reaches into the other game directory.
-        if file_type.is_symlink() {
-            log::warn!(
-                "Skipping symlinked entry \"{}\" while copying a pack",
-                entry.path().display()
-            );
-            continue;
-        }
-        let entry_target = target.join(entry.file_name());
-        if file_type.is_dir() {
-            copy_dir_into(&entry.path(), &entry_target)?;
-        } else {
-            std::fs::copy(entry.path(), &entry_target)?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recently_deleted::RecentlyDeleted;
+    use crate::test_support::{game_with_packs, without_its_modpack};
 
     fn list(dir: &Path) -> Vec<ContentFile> {
         list_content_files(dir, ContentKind::ResourcePack)
     }
 
+    /// Copies resource packs into the folder of packs of the game around it.
+    fn copy(from_dir: &Path, to_dir: &Path, file_names: &[String]) -> Result<usize> {
+        let to = DeletedFrom::minecraft(to_dir.parent().unwrap());
+        copy_content_files(from_dir, to_dir, ContentKind::ResourcePack, file_names, &to)
+    }
+
     /// How many went.
     fn delete(dir: &Path, file_names: &[String]) -> Result<usize> {
         let from = DeletedFrom::minecraft(dir.parent().unwrap());
-        let deleted = delete_content_files(&from, ContentKind::ResourcePack, dir, file_names)?;
-        assert_eq!(
-            deleted.len(),
-            deleted
-                .iter()
-                .filter(|item| item.kind == DeletedKind::ResourcePack)
-                .count()
-        );
-        Ok(deleted.len())
+        let game = GameDir::minecraft(dir.parent().unwrap());
+        assert_eq!(game.content_folder(ContentKind::ResourcePack), dir);
+        let done = delete_content_files(&from, &game, ContentKind::ResourcePack, file_names)?;
+        assert!(done.failed.is_empty());
+        let mut kinds = done.deleted.iter().map(|item| item.kind);
+        assert!(kinds.all(|kind| kind == DeletedKind::ResourcePack));
+        Ok(done.deleted.len())
     }
 
     use tempfile::{TempDir, tempdir};
 
     fn names(files: &[ContentFile]) -> Vec<&str> {
         files.iter().map(|file| file.file_name.as_str()).collect()
+    }
+
+    #[cfg(unix)]
+    fn names_of(dir: &Path) -> Vec<String> {
+        list(dir).into_iter().map(|file| file.file_name).collect()
     }
 
     fn pack_folders() -> (TempDir, PathBuf, PathBuf) {
@@ -563,7 +486,7 @@ mod tests {
         std::fs::write(from_dir.join("Unzipped").join("pack.mcmeta"), "meta").unwrap();
         std::fs::write(assets.join("grass.png"), "png").unwrap();
 
-        let copied = copy_content_files(
+        let copied = copy(
             &from_dir,
             &to_dir,
             &["Faithful.zip".to_string(), "Unzipped".to_string()],
@@ -593,6 +516,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_copied_over_a_modpacks_stays_after_it() {
+        let dir = tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("Look.zip"), "look").unwrap();
+        let files = [("Look.zip", "look"), ("Own.zip", "own")];
+        let game = game_with_packs(dir.path(), &files);
+        let kind = ContentKind::ResourcePack;
+        let names = ["Look.zip".to_string()];
+        let deleted = DeletedFrom::minecraft(dir.path());
+        copy_content_to_game(&from, &game, kind, &names, &deleted, dir.path()).unwrap();
+        assert_eq!(without_its_modpack(dir.path()), ["Look.zip"]);
+    }
+
+    #[test]
     fn copying_the_same_packs_again_overwrites_the_destination() {
         let (_dir, from_dir, to_dir) = pack_folders();
         std::fs::write(from_dir.join("pack.zip"), "new").unwrap();
@@ -601,17 +539,11 @@ mod tests {
         std::fs::create_dir_all(to_dir.join("folder")).unwrap();
         std::fs::write(to_dir.join("pack.zip"), "stale and much longer").unwrap();
         std::fs::write(to_dir.join("folder").join("pack.mcmeta"), "stale").unwrap();
-        std::fs::write(to_dir.join("folder").join("extra.png"), "kept").unwrap();
+        std::fs::write(to_dir.join("folder").join("extra.png"), "stale").unwrap();
 
         let file_names = ["pack.zip".to_string(), "folder".to_string()];
-        assert_eq!(
-            copy_content_files(&from_dir, &to_dir, &file_names).unwrap(),
-            2
-        );
-        assert_eq!(
-            copy_content_files(&from_dir, &to_dir, &file_names).unwrap(),
-            2
-        );
+        assert_eq!(copy(&from_dir, &to_dir, &file_names).unwrap(), 2);
+        assert_eq!(copy(&from_dir, &to_dir, &file_names).unwrap(), 2);
 
         assert_eq!(
             std::fs::read_to_string(to_dir.join("pack.zip")).unwrap(),
@@ -621,10 +553,65 @@ mod tests {
             std::fs::read_to_string(to_dir.join("folder").join("pack.mcmeta")).unwrap(),
             "new"
         );
-        assert_eq!(
-            std::fs::read_to_string(to_dir.join("folder").join("extra.png")).unwrap(),
-            "kept"
-        );
+        // Nor is anything left of the old one, in there or beside it.
+        assert!(!to_dir.join("folder").join("extra.png").exists());
+        assert_eq!(std::fs::read_dir(&to_dir).unwrap().count(), 2);
+
+        // What the user had changed in it can be put back.
+        let deleted = RecentlyDeleted::of(to_dir.parent().unwrap());
+        let first = deleted.list().pop().unwrap();
+        assert_eq!(first.kind, DeletedKind::ResourcePack);
+        let back = deleted.restore(&first.id).unwrap().path;
+        assert_eq!(back, to_dir.join("folder (2)"));
+        assert!(back.join("extra.png").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_crash_has_left_of_a_copy_goes_with_a_later_one() {
+        use std::time::{Duration, SystemTime};
+
+        let (_dir, from_dir, to_dir) = pack_folders();
+        std::fs::write(from_dir.join("pack.zip"), "new").unwrap();
+        let [old, new] = ["old", "new"].map(|name| to_dir.join(format!(".quadrant-{name}.part")));
+        for folder in [&old, &new] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let days_ago = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let zip = to_dir.join(".pack.zip.12.0.tmp");
+        let own = to_dir.join(".mine.tmp");
+        for file in [&zip, &own] {
+            std::fs::write(file, "half").unwrap();
+        }
+        for path in [&old, &zip, &own] {
+            let file = std::fs::File::open(path).unwrap();
+            file.set_modified(days_ago).unwrap();
+        }
+
+        copy(&from_dir, &to_dir, &["pack.zip".to_string()]).unwrap();
+
+        assert!(!old.exists() && !zip.exists());
+        // Another Quadrant may be at the new one, and one isn't Quadrant's.
+        assert!(new.exists() && own.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_gives_way_to_a_copy_and_keeps_its_own_files() {
+        let (dir, from_dir, to_dir) = pack_folders();
+        let mine = dir.path().join("mine");
+        for (folder, text) in [(from_dir.join("Pack"), "new"), (mine.clone(), "mine")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("pack.mcmeta"), text).unwrap();
+        }
+        std::fs::create_dir_all(&to_dir).unwrap();
+        std::os::unix::fs::symlink(&mine, to_dir.join("Pack")).unwrap();
+
+        copy(&from_dir, &to_dir, &["Pack".to_string()]).unwrap();
+
+        let read = |folder: PathBuf| std::fs::read_to_string(folder.join("pack.mcmeta")).unwrap();
+        assert_eq!(read(to_dir.join("Pack")), "new");
+        assert_eq!(read(mine), "mine");
     }
 
     #[test]
@@ -637,7 +624,7 @@ mod tests {
                 std::fs::write(dir.join(marker(state)), text).unwrap();
             }
 
-            copy_content_files(&from_dir, &to_dir, &["Unzipped".to_string()]).unwrap();
+            copy(&from_dir, &to_dir, &["Unzipped".to_string()]).unwrap();
 
             assert_eq!(list(&to_dir)[0].is_on, to.is_empty());
             assert_eq!(
@@ -661,7 +648,7 @@ mod tests {
         for file_name in ["../escape", "a/b", absolute, "", ".", ".."] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorInvalidRequest"),
@@ -681,7 +668,7 @@ mod tests {
         for file_name in ["ghost.zip", "Foo.zip.txt", ".hidden.zip"] {
             let file_names = ["good.zip".to_string(), file_name.to_string()];
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorContentMissing"),
@@ -699,7 +686,7 @@ mod tests {
 
         for to_dir in [from_dir.clone(), from_dir.join("..").join("resourcepacks")] {
             assert!(
-                copy_content_files(&from_dir, &to_dir, &file_names)
+                copy(&from_dir, &to_dir, &file_names)
                     .unwrap_err()
                     .to_string()
                     .contains("errorInvalidRequest"),
@@ -724,6 +711,35 @@ mod tests {
         // A second run has nothing left to remove and says so.
         assert_eq!(delete(&dir, &file_names).unwrap(), 0);
         assert_eq!(names(&list(&dir)), ["keep.zip"]);
+    }
+
+    /// A folder that may not be changed can't be moved out of where it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_pack_that_cant_go_keeps_none_of_the_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempdir().unwrap();
+        let packs = dir.path().join("resourcepacks");
+        std::fs::create_dir_all(packs.join("Kept")).unwrap();
+        for name in ["A.zip", "B.zip"] {
+            std::fs::write(packs.join(name), name).unwrap();
+        }
+        let allow = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(packs.join("Kept"), mode).unwrap();
+        };
+        allow(0o555);
+        let from = DeletedFrom::minecraft(dir.path());
+        let names = ["A.zip", "Kept", "B.zip"].map(str::to_string);
+        let game = GameDir::minecraft(dir.path());
+        let done = delete_content_files(&from, &game, ContentKind::ResourcePack, &names).unwrap();
+        allow(0o755);
+
+        let gone: Vec<_> = done.deleted.iter().map(|item| &item.name[..]).collect();
+        assert_eq!(gone, ["A.zip", "B.zip"]);
+        let failed: Vec<_> = done.failed.iter().map(|(name, _)| &name[..]).collect();
+        assert_eq!(failed, ["Kept"]);
+        assert_eq!(names_of(&packs), ["Kept"]);
     }
 
     #[test]

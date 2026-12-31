@@ -49,4 +49,43 @@ impl DeletedFrom {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         self.put(kind, path, read_name(&name).0)
     }
+
+    /// Undoes a [`Self::put_file`], for whoever fails afterwards.
+    pub(crate) fn put_back(&self, item: &DeletedItem) -> Result<()> {
+        self.deleted.restore(&item.id).map(drop)
+    }
+
+    /// [`Self::put_file`] for several, of which one that can't go keeps none of
+    /// the others.
+    pub(crate) fn put_files(&self, kind: DeletedKind, paths: &[PathBuf]) -> DeletedFiles {
+        let mut done = DeletedFiles::default();
+        for path in paths {
+            match self.put_file(kind, path) {
+                Ok(item) => done.deleted.push(item),
+                Err(error) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    done.failed.push((read_name(&name).0.to_string(), error));
+                }
+            }
+        }
+        done
+    }
+}
+
+/// What came of deleting several files.
+#[derive(Debug, Default)]
+pub struct DeletedFiles {
+    pub deleted: Vec<DeletedItem>,
+    /// The names of those that are still there, and why.
+    pub failed: Vec<(String, anyhow::Error)>,
+}
+
+impl DeletedFiles {
+    /// For whoever asked for one file: it is gone, or why not.
+    pub fn whole(self) -> Result<Vec<DeletedItem>> {
+        match self.failed.into_iter().next() {
+            Some((_, error)) => Err(error),
+            None => Ok(self.deleted),
+        }
+    }
 }

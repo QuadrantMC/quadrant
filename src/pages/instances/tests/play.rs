@@ -589,6 +589,65 @@ fn no_second_worlds_are_made_for_what_cant_be_read(cx: &mut TestAppContext) {
     app.try_playing("play-pack-0");
 }
 
+/// Another process made them after the list was read.
+#[gpui::test]
+fn play_takes_the_worlds_that_the_modpack_got_meanwhile(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.wait_shown("play-pack-0");
+    let host = app.host();
+    let launcher = host.launcher();
+    let made = launcher.new_for_modpack("Pack").unwrap();
+    launcher.bind_modpack("Pack", Some(made.id())).unwrap();
+    assert!(app.played_with("Pack").is_none(), "the list knows already");
+    app.try_playing("play-pack-0");
+    assert_eq!(folders(&app), ["Pack"]);
+    assert_eq!(app.bound("Pack"), ["Pack"]);
+
+    app.change_worlds("more-0", 1);
+    app.wait("new worlds", |app| app.bound("Pack") != ["Pack"]);
+    app.wait_idle();
+    assert_eq!(folders(&app).len(), 2);
+}
+
+#[gpui::test]
+fn worlds_of_another_game_that_a_modpack_got_meanwhile_can_keep_it(cx: &mut TestAppContext) {
+    asks_about_worlds_got_meanwhile(false, cx);
+}
+
+#[gpui::test]
+fn worlds_of_another_game_that_a_modpack_got_meanwhile_can_take_its(cx: &mut TestAppContext) {
+    asks_about_worlds_got_meanwhile(true, cx);
+}
+
+/// The list knew of none to ask about.
+fn asks_about_worlds_got_meanwhile(takes: bool, cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.wait_shown("play-pack-0");
+    let host = app.host();
+    let launcher = host.launcher();
+    let made = launcher.create(NewInstance {
+        name: "Survival".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    });
+    let id = made.unwrap().id().to_string();
+    launcher.bind_modpack("Pack", Some(&id)).unwrap();
+
+    app.click("play-pack-0");
+    app.wait_shown("keep-game");
+    assert!(app.shows("older-version"), "its worlds may not survive it");
+    assert_eq!(app.runs(&id), None, "nothing is done yet");
+    app.click(if takes { "confirm" } else { "keep-game" });
+    app.wait_shown("play-demo");
+    assert_eq!(app.runs(&id).as_deref(), Some("Pack"));
+    let version = if takes { "1.20.1" } else { "1.21.1" };
+    assert_eq!(app.instance(&id).minecraft_version, version);
+    assert_eq!(folders(&app), [id]);
+}
+
 /// They can be of anything, for as long as the folder is there.
 #[gpui::test]
 fn worlds_are_made_on_purpose_while_others_cant_be_read(cx: &mut TestAppContext) {
