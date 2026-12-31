@@ -169,7 +169,7 @@ mod tests {
             host.create_modpack("again".into(), "1.21.1".into(), ModLoader::Fabric)
                 .await
                 .unwrap();
-            let back = host.restore_deleted(&deleted.id).await.unwrap();
+            let back = host.restore_deleted(&deleted.id).await.unwrap().name;
             assert_ne!(back, "again");
             assert_eq!((of(&back), of("again")), (had.clone(), Kept::default()));
 

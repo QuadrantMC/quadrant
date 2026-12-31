@@ -30,6 +30,25 @@ impl Root {
     }
 }
 
+/// Something that is where it was again.
+#[derive(Debug, Default)]
+pub struct PutBack {
+    /// What it is called there: an instance's id, a modpack's name or the name of
+    /// a file or folder. If that was taken meanwhile, it got a number.
+    pub name: String,
+    /// The games that had this modpack and can't have it now, and why.
+    pub without: Vec<(String, anyhow::Error)>,
+}
+
+impl PutBack {
+    fn named(name: String) -> Self {
+        Self {
+            name,
+            without: Vec::new(),
+        }
+    }
+}
+
 impl QuadrantHost {
     /// Everything that can be put back, the latest first. What was deleted from
     /// a game is only there while that game is.
@@ -52,12 +71,10 @@ impl QuadrantHost {
         Ok(listed.await?)
     }
 
-    /// Puts something back where it was and returns what it is called there: an
-    /// instance's id, a modpack's name or the name of a file or folder. If that
-    /// is taken meanwhile, it got a number. A modpack is applied again to the
-    /// games that had it, except for Prism's, for those that have other mods now and
-    /// for those of Quadrant's own that run.
-    pub async fn restore_deleted(&self, id: &str) -> Result<String> {
+    /// Puts something back where it was. A modpack is applied again to the games
+    /// that had it, except for Prism's, for those that have other mods now and for
+    /// those of Quadrant's own that run.
+    pub async fn restore_deleted(&self, id: &str) -> Result<PutBack> {
         let (root, kind, folder) = self.find_deleted(id)?;
         #[cfg(feature = "launcher")]
         let launcher = self.inner.launcher.clone();
@@ -80,20 +97,25 @@ impl QuadrantHost {
             let _slot = slot;
             match kind {
                 #[cfg(feature = "launcher")]
-                DeletedKind::Instance => launcher.restore(&id),
+                DeletedKind::Instance => launcher.restore(&id).map(PutBack::named),
                 DeletedKind::Modpack => {
                     let (name, places, deleted) = restore_modpack(&mc_folder, &id)?;
                     #[cfg(not(feature = "launcher"))]
                     let _ = deleted;
                     entries::give(&config, &EntryKey::pack(&name), &places.entry);
+                    let back = PutBack::named(name);
                     #[cfg(feature = "launcher")]
-                    runtime.block_on(launcher.give_back_modpack(&name, &places, deleted));
-                    Ok(name)
+                    let back = PutBack {
+                        without: runtime
+                            .block_on(launcher.give_back_modpack(&back.name, &places, deleted)),
+                        ..back
+                    };
+                    Ok(back)
                 }
                 _ => {
                     let path = root.deleted.restore(&id)?.path;
                     let name = path.file_name().unwrap_or_default();
-                    Ok(name.to_string_lossy().into_owned())
+                    Ok(PutBack::named(name.to_string_lossy().into_owned()))
                 }
             }
         });

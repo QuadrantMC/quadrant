@@ -159,7 +159,7 @@ mod tests {
             host.create_modpack("again".into(), "1.21.1".into(), ModLoader::Fabric)
                 .await
                 .unwrap();
-            let back = host.restore_deleted(&deleted.id).await.unwrap();
+            let back = host.restore_deleted(&deleted.id).await.unwrap().name;
             assert_eq!(places().keys().collect::<Vec<_>>(), [&back]);
             assert_eq!(places()[&back].place, place);
         }
@@ -204,13 +204,27 @@ mod tests {
     }
 
     /// Deletes the modpack of an instance, does `meanwhile` to the instance's
-    /// folder of mods, puts the modpack back and returns what the instance runs.
+    /// folder of mods, puts the modpack back and returns whether the instance has
+    /// it again. `bound` is what the modpack is always played with.
     async fn put_back(own_mods: bool, meanwhile: impl AsyncFnOnce(&Launcher, &Path)) -> bool {
+        let (has_it, without) = put_back_into(true, own_mods, meanwhile).await;
+        assert!(without.is_empty(), "{without:?}");
+        has_it
+    }
+
+    /// The same, and which games are said to be without it.
+    async fn put_back_into(
+        bound: bool,
+        own_mods: bool,
+        meanwhile: impl AsyncFnOnce(&Launcher, &Path),
+    ) -> (bool, Vec<String>) {
         let folders = Folders::new();
         folders.write_pack(&[]);
         let host = folders.host();
         let launcher = host.launcher();
         let id = launcher.new_for_modpack(PACK).unwrap().id().to_string();
+        let binds = bound.then_some(&id[..]);
+        launcher.bind_modpack(PACK, binds).unwrap();
         let mods = launcher.game_folder(&id).unwrap().join("mods");
         if own_mods {
             launcher.detach_modpack(&id).await.unwrap();
@@ -224,8 +238,16 @@ mod tests {
         assert_eq!(mods.join("old.jar").exists(), own_mods);
         wait().await;
         meanwhile(launcher, &mods).await;
-        host.restore_deleted(&deleted.id).await.unwrap();
-        launcher.get(&id).unwrap().modpack.is_some()
+        let back = host.restore_deleted(&deleted.id).await.unwrap();
+        let mut without = Vec::new();
+        for (name, error) in back.without {
+            assert_eq!(
+                quadrant_core::error::user_facing(error).to_string(),
+                "errorInstanceRunning"
+            );
+            without.push(name);
+        }
+        (launcher.get(&id).unwrap().modpack.is_some(), without)
     }
 
     #[tokio::test]
@@ -260,6 +282,11 @@ mod tests {
                 .to_string();
             *slot.borrow_mut() = Some(launcher.claim(&id).await.unwrap());
         };
+        // The game it is always played with gets it before it starts again.
         assert!(!put_back(false, run).await);
+        slot.take();
+        let (has_it, without) = put_back_into(false, false, run).await;
+        assert!(!has_it);
+        assert_eq!(without, [PACK]);
     }
 }

@@ -116,7 +116,7 @@ async fn a_world_is_renamed_copied_backed_up_and_put_back() {
     );
     assert_eq!(both.worlds("b").await, ["Away"]);
     let restored = both.host.restore_deleted(&deleted.id).await.unwrap();
-    assert_eq!(restored, "Home");
+    assert_eq!(restored.name, "Home");
     assert_eq!(both.worlds("b").await.len(), 2);
 }
 
@@ -276,7 +276,7 @@ async fn what_was_in_a_deleted_instance_waits_for_it() {
             "errorDeletedFromMissing"
         );
     }
-    assert_eq!(host.restore_deleted(&instance.id).await.unwrap(), "a");
+    assert_eq!(host.restore_deleted(&instance.id).await.unwrap().name, "a");
     host.restore_deleted(&world.id).await.unwrap();
     assert_eq!(both.worlds("a").await, ["Home"]);
     host.delete_for_good(&shot[0].id).await.unwrap();

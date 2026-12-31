@@ -65,6 +65,7 @@ pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use places::OtherLaunchers;
 pub use quadrant_core::error::{ErrorCode, user_facing};
+pub use recently_deleted::PutBack;
 
 use config_store::ConfigStore;
 use content::InstalledContent;

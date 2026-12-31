@@ -7,6 +7,7 @@ use quadrant_core::recently_deleted::{DAYS_KEPT, DeletedItem, DeletedKind};
 use crate::{
     Ctx,
     content::format_size,
+    i18n,
     output::{Report, confirm, date, table},
 };
 
@@ -37,8 +38,12 @@ pub async fn run(command: DeletedCommand, ctx: &Ctx) -> Result<Report> {
         }
         DeletedCommand::Restore { id } => {
             let item = find(ctx, &id).await?;
-            let name = host.restore_deleted(&item.id).await?;
-            Report::new(&name, |name| {
+            let back = host.restore_deleted(&item.id).await?;
+            for (game, error) in back.without {
+                let why = i18n::describe(error);
+                ctx.out.warn(format!("It isn't back in {game}. {why}"));
+            }
+            Report::new(&back.name, |name| {
                 format!("Put back {}, now {name}.", describe(&item))
             })
         }

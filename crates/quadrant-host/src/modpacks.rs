@@ -488,7 +488,7 @@ mod tests {
         apply.await.unwrap();
         host.launcher().erase("c").await.unwrap();
 
-        let name = host.restore_deleted(&deleted.id).await.unwrap();
+        let name = host.restore_deleted(&deleted.id).await.unwrap().name;
         assert_eq!(name, "pack (2)");
         assert_eq!(applied("a"), Some(name.clone()));
         assert_eq!(applied("b").as_deref(), Some("pack"));

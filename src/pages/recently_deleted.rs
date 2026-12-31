@@ -48,6 +48,10 @@ pub struct Restored {
     failed: Vec<String>,
     /// Why the first of them failed.
     why: SharedString,
+    /// The games that can't have a modpack again now.
+    without: Vec<String>,
+    /// Why the first of them can't.
+    why_without: SharedString,
 }
 
 impl Restored {
@@ -57,8 +61,23 @@ impl Restored {
             [name] => Some(t_with("restored", &[("name", name)])),
             names => Some(t_count("restoredCount", names.len(), &[])),
         };
+        let back = match &self.without[..] {
+            [] => back,
+            games => {
+                let values = [
+                    ("names", &games.join(", ")[..]),
+                    ("error", &self.why_without),
+                ];
+                let without = t_with("restoredWithout", &values);
+                back.map(|back| format!("{back}. {without}").into())
+            }
+        };
         if self.failed.is_empty() {
-            return (SnackbarKind::Success, back.unwrap_or_default());
+            let kind = match self.without.is_empty() {
+                true => SnackbarKind::Success,
+                false => SnackbarKind::Warning,
+            };
+            return (kind, back.unwrap_or_default());
         }
         let names = self.failed.join(", ");
         let failed = t_with("notRestored", &[("names", &names), ("error", &self.why)]);
@@ -85,7 +104,15 @@ impl ops::Op for Op {
                     match host.restore_deleted(&item.id).await {
                         // An instance comes back under its id.
                         Ok(_) if is_instance => done.names.push(item.name),
-                        Ok(name) => done.names.push(name),
+                        Ok(back) => {
+                            done.names.push(back.name);
+                            for (game, error) in back.without {
+                                if done.without.is_empty() {
+                                    done.why_without = describe(error);
+                                }
+                                done.without.push(game);
+                            }
+                        }
                         Err(error) => {
                             log::warn!("Couldn't restore {}: {error:#}", item.name);
                             if done.failed.is_empty() {
@@ -345,6 +372,7 @@ mod tests {
                 names: owned(names),
                 failed: owned(failed),
                 why: "No.".into(),
+                ..Restored::default()
             };
             restored.told().1.to_string()
         };
@@ -354,5 +382,15 @@ mod tests {
             "a is back. Couldn't bring back b. No."
         );
         assert_eq!(told(&[], &["b", "c"]), "Couldn't bring back b, c. No.");
+
+        let (kind, text) = Restored {
+            names: vec!["Pack".into()],
+            without: vec!["Survival".into()],
+            why_without: "It runs.".into(),
+            ..Restored::default()
+        }
+        .told();
+        assert_eq!(kind, SnackbarKind::Warning);
+        assert_eq!(text, "Pack is back. It isn't back in Survival. It runs.");
     }
 }

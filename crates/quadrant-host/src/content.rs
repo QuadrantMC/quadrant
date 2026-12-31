@@ -22,7 +22,7 @@ use quadrant_core::{
     models::{InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
-    recently_deleted::{DeletedFrom, DeletedItem},
+    recently_deleted::{DeletedFiles, DeletedFrom},
     rules::Rules,
 };
 
@@ -363,13 +363,14 @@ impl QuadrantHost {
     }
 
     /// Moves installed packs of one content location to what was recently
-    /// deleted. One that is gone already is left out.
+    /// deleted. One that is gone already is left out, and one that can't go is
+    /// among the failed.
     pub async fn delete_content(
         &self,
         location: &str,
         mod_type: ModType,
         file_names: Vec<String>,
-    ) -> Result<Vec<DeletedItem>> {
+    ) -> Result<DeletedFiles> {
         let kind = content_kind(mod_type)?;
         let content = &self.inner.content;
         let folder = content.folder(location, mod_type)?;
@@ -764,8 +765,9 @@ mod tests {
         write_packs(&game_dir, &["Bliss.zip"]);
         let delete = async |location, mod_type, name: &str| {
             let names = vec![name.to_string()];
-            let deleted = host.delete_content(location, mod_type, names).await;
-            deleted.map_err(|error| error.to_string())
+            let done = host.delete_content(location, mod_type, names).await;
+            done.map(|done| done.deleted)
+                .map_err(|error| error.to_string())
         };
 
         for (location, mod_type, name, expected) in [
@@ -791,7 +793,10 @@ mod tests {
         let deleted = host.recently_deleted().await.unwrap();
         assert_eq!(deleted, [bliss, faithful].concat());
         for item in &deleted {
-            assert_eq!(host.restore_deleted(&item.id).await.unwrap(), item.name);
+            assert_eq!(
+                host.restore_deleted(&item.id).await.unwrap().name,
+                item.name
+            );
         }
         assert_eq!(listed(&host, "minecraft"), ["Faithful.zip", "Keep.zip"]);
         assert_eq!(listed(&host, "prism:alpha"), ["Bliss.zip"]);

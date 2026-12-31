@@ -317,7 +317,7 @@ mod tests {
         for location in ["minecraft", "prism:alpha"] {
             let names = vec!["Bliss.zip".to_string()];
             let deleted = host.delete_content(location, ModType::ShaderPack, names);
-            packs.extend(deleted.await.unwrap());
+            packs.extend(deleted.await.unwrap().deleted);
         }
         let modpack = host.move_modpack_to_deleted(PACK).unwrap();
 

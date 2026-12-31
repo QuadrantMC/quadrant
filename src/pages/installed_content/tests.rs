@@ -198,6 +198,35 @@ fn packs_of_a_game_go_although_those_of_another_stay(cx: &mut TestAppContext) {
     assert!(!test.here().join("resourcepacks/Here.zip").exists());
 }
 
+/// What went can be taken back, although not all of them did.
+#[cfg(unix)]
+#[gpui::test]
+fn packs_that_went_come_back_although_another_stayed(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let files = ["resourcepacks/Goes.zip", "resourcepacks/Stays/pack.mcmeta"];
+    let mut test = Test::open(&files, &[], cx);
+    let packs = test.here().join("resourcepacks");
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(packs.join("Stays"), mode).unwrap();
+    };
+    allow(0o555);
+    let both = SectionFiles::of("minecraft", ModType::ResourcePack, &["Goes.zip", "Stays"]);
+    test.cx
+        .update(|_, cx| InFlight::start(Op::Delete(vec![both]), cx));
+    test.wait("what is said", |test| test.said().is_some());
+    allow(0o755);
+    let said = test.said().unwrap();
+    assert!(
+        said.starts_with("Deleted Goes.zip. Couldn't delete Stays."),
+        "{said}"
+    );
+    assert!(!packs.join("Goes.zip").exists());
+    test.cx
+        .update(|window, cx| snackbar::press("undo", window, cx));
+    test.wait("the pack", |_| packs.join("Goes.zip").exists());
+}
+
 #[gpui::test]
 fn without_packs_the_page_says_how_to_get_some(cx: &mut TestAppContext) {
     let mut test = Test::open(&[], &[], cx);

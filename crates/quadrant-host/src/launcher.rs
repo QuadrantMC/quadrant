@@ -324,15 +324,19 @@ impl Launcher {
 
     /// Applies a modpack that is back to the instances that had it when it was
     /// `deleted`, unless they are gone, run right now or have other mods since.
+    /// Returns the names of those that can't have it now and why, but not of the
+    /// one it is always played with, which gets it before the next game.
     pub(crate) async fn give_back_modpack(
         &self,
         name: &str,
         places: &ModpackPlaces,
         deleted: DateTime<Utc>,
-    ) {
+    ) -> Vec<(String, anyhow::Error)> {
+        let mut without = Vec::new();
         for id in &places.instances {
             if let Err(error) = self.give_back_to(id, name, deleted).await {
                 log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
+                without.push((id, error));
             }
         }
         if let Some(id) = &places.bound {
@@ -342,6 +346,13 @@ impl Launcher {
             }
         }
         self.give_back_place(name, places.place.clone());
+        let bound = self.bound_to(name);
+        without.retain(|(id, _)| bound.as_ref() != Some(id));
+        let named = without.into_iter().filter_map(|(id, error)| {
+            let instance = self.inner.instances.get(id).ok()?;
+            Some((instance.name, error))
+        });
+        named.collect()
     }
 
     async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {

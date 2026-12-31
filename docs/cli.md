@@ -73,7 +73,7 @@ quadrantmc modpack folder [--open]
 
 #### Modpacks as files
 
-`import` also takes a file: a `.mrpack`, a CurseForge `.zip` or what `export` wrote. It always makes a new modpack, under the name the file has, with a number if that is taken, or under `--name`. `install` does the same with a modpack from Modrinth or CurseForge, found with `mod search --type modpack`; without `--file-id` it takes the newest release. Either leaves all of the modpack or, when it fails or is stopped with Ctrl+C, nothing. Mods that the modpack leaves to the player come turned off unless `--with-optional` is given. When a modpack downloads from websites other than Modrinth and CurseForge, both name them and ask first.
+`import` also takes a file: a `.mrpack`, a CurseForge `.zip` or what `export` wrote. It always makes a new modpack, under the name the file has, with a number if that is taken, or under `--name`. `install` does the same with a modpack from Modrinth or CurseForge, found with `mod search --type modpack`; without `--file-id` it takes the newest release. Either leaves all of the modpack or, when it fails or is stopped with Ctrl+C, nothing. Mods that the modpack leaves to the player come turned off unless `--with-optional` is given. When a modpack downloads from websites other than Modrinth and CurseForge, or brings files that come from no website, both say so and ask first; `--yes` answers that.
 
 Settings, resource packs and shaders of an imported modpack belong in a game's folder. Whoever has the [launcher](#instances) gets an instance for it that has them, with the modpack's version and loader; `--memory` sets how much memory it gets, otherwise what the modpack asks for, and never more than three quarters of what the computer has. For anybody else they are left out, and the command says how many there were.
 
@@ -158,7 +158,7 @@ quadrantmc deleted restore ID
 quadrantmc deleted delete ID [--yes]
 ```
 
-Modpacks, installed packs and, with the [launcher](#instances), instances, worlds, screenshots and data packs can be put back for 30 days after they were deleted, or for less when the drive is nearly full. `restore` takes the id from `list`, or the beginning of it. When something else has the name by then, what comes back gets a number. A modpack goes back to the Minecraft folder and the instances that had it, unless they have another one now; Prism Launcher's instances need it applied again. What was in an instance that was deleted too comes back after the instance. The app deletes for good what is too old when it starts; `delete` does it at once.
+Modpacks, installed packs and, with the [launcher](#instances), instances, worlds, screenshots and data packs can be put back for 30 days after they were deleted, or for less when the drive is nearly full. `restore` takes the id from `list`, or the beginning of it. When something else has the name by then, what comes back gets a number. A modpack goes back to the Minecraft folder and the instances that had it, unless they have another one now; Prism Launcher's instances need it applied again. An instance that runs meanwhile doesn't get it, which `restore` says. What was in an instance that was deleted too comes back after the instance. The app deletes for good what is too old when it starts; `delete` does it at once.
 
 ### Instances
 
