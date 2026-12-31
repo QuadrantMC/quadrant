@@ -55,11 +55,7 @@ fn details(modpack: &LocalModpack, elsewhere: Option<&Elsewhere>) -> impl IntoEl
     let prism = elsewhere.and_then(|elsewhere| elsewhere.prism.clone());
     about(
         &modpack.name,
-        facts(
-            modpack.mod_loader,
-            &modpack.version,
-            Some(modpack.mods.len()),
-        ),
+        facts(modpack.mod_loader, &modpack.version, Some(&modpack.mods)),
         badges,
         sync_dates(modpack, in_sync).into_iter().chain(prism),
     )

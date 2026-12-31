@@ -9,6 +9,7 @@ use std::{
     fs::File,
     io::{BufReader, Cursor, Read, Seek, Write as _},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use anyhow::{Context as _, anyhow};
@@ -55,9 +56,43 @@ impl Archive {
     /// Fails with [`ErrorCode::ArchiveUnreadable`] for a file that is no zip
     /// archive.
     pub fn open(path: &Path) -> Result<Self> {
+        Ok(Self::open_seen(path)?.0)
+    }
+
+    /// [`Self::open`] for a file that is opened again after somebody was asked
+    /// about it.
+    pub fn open_seen(path: &Path) -> Result<(Self, SeenFile)> {
         let file = File::open(path)?;
-        let length = file.metadata()?.len();
-        Self::new(BufReader::new(file), length)
+        let about = file.metadata()?;
+        let seen = SeenFile {
+            path: path.to_path_buf(),
+            length: about.len(),
+            modified: about.modified().ok(),
+        };
+        Ok((Self::new(BufReader::new(file), seen.length)?, seen))
+    }
+}
+
+/// An archive as it was when it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeenFile {
+    path: PathBuf,
+    length: u64,
+    modified: Option<SystemTime>,
+}
+
+impl SeenFile {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Fails with [`ErrorCode::LocalFileChanged`] if it isn't what it was.
+    pub fn open(&self) -> Result<Archive> {
+        let (archive, now) = Archive::open_seen(&self.path)?;
+        if now != *self {
+            return Err(ErrorCode::LocalFileChanged.into());
+        }
+        Ok(archive)
     }
 }
 

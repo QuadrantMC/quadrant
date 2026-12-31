@@ -14,7 +14,7 @@ use quadrant_core::{
         FileChoice, ProjectRef,
         plan::{Clash, InstallPlan, Undo, Wish},
     },
-    models::{InstalledMod, LocalModpack, ModSource, ModType},
+    models::{ContentKind, InstalledMod, LocalModpack, ModSource, ModType},
     providers::Project,
 };
 use quadrant_host::QuadrantHost;
@@ -36,8 +36,8 @@ pub struct InstallRequest {
     pub source: ModSource,
     pub mod_type: ModType,
     pub file: FileChoice,
-    /// The modpack a mod goes into. A pack follows it to wherever it is
-    /// applied, or without one goes to the Minecraft folder.
+    /// The modpack it goes into. A resource pack or shader without one goes
+    /// to the Minecraft folder.
     pub modpack: Option<String>,
     /// A content location a pack goes to instead, from the "Install to"
     /// picker. Never set for a mod.
@@ -100,7 +100,7 @@ impl InstallRequest {
     }
 }
 
-/// A change to one mod.
+/// A change to one mod, resource pack or shader.
 #[derive(Clone, Debug)]
 pub enum ModOp {
     Install(InstallRequest),
@@ -109,6 +109,7 @@ pub enum ModOp {
         modpack: String,
         id: String,
         source: ModSource,
+        mod_type: ModType,
         download_url: String,
     },
 }
@@ -120,11 +121,11 @@ impl ModOp {
         }
     }
 
-    /// The modpack whose mod it changes. A resource or shader pack goes into
-    /// game folders, whichever modpack it was picked for.
+    /// The modpack it changes. A resource pack or shader sent to a content
+    /// location changes none.
     pub fn modpack(&self) -> Option<&str> {
         match self {
-            Self::Install(request) if is_pack(request.mod_type) => None,
+            Self::Install(request) if request.content_location.is_some() => None,
             Self::Install(request) => request.modpack.as_deref(),
             Self::Register { modpack, .. } => Some(modpack),
         }
@@ -140,6 +141,21 @@ impl ModOp {
     /// one.
     pub fn downloads(&self, id: &str, modpack: Option<&str>) -> bool {
         matches!(self, Self::Install(_)) && self.changes(id, modpack)
+    }
+
+    /// The key of what to say once it is done.
+    fn done(&self) -> &'static str {
+        match self {
+            Self::Install(request) => match ContentKind::of(request.mod_type) {
+                None => "downloadSuccess",
+                Some(ContentKind::ResourcePack) => "resourcePackInstalled",
+                Some(ContentKind::ShaderPack) => "shaderInstalled",
+            },
+            Self::Register { mod_type, .. } => match ContentKind::of(*mod_type) {
+                None => "modIdentified",
+                Some(_) => "fileIdentified",
+            },
+        }
     }
 
     fn place(&self) -> Place {
@@ -168,7 +184,7 @@ impl Op for ModOp {
         match self {
             Self::Install(request) => {
                 if let Some(modpack) = &request.modpack
-                    && request.mod_type == ModType::Mod
+                    && request.content_location.is_none()
                 {
                     let wishes = request.wishes()?;
                     return host.install_with_needed(modpack, &wishes).await.map(Some);
@@ -190,10 +206,14 @@ impl Op for ModOp {
                 modpack,
                 id,
                 source,
+                mod_type,
                 download_url,
             } => {
-                host.register_mod(InstalledMod::minimal(id, source, download_url), modpack)
-                    .await?;
+                let entry = InstalledMod {
+                    mod_type: mod_type.into(),
+                    ..InstalledMod::minimal(id, source, download_url)
+                };
+                host.register_mod(entry, modpack).await?;
             }
         }
         Ok(None)
@@ -206,28 +226,29 @@ impl Op for ModOp {
         }
         let (kind, text) = match result {
             Ok(brought) => {
-                let done = match self {
-                    Self::Install(_) => "downloadSuccess",
-                    Self::Register { .. } => "modIdentified",
-                };
+                let done = t(self.done());
                 match brought {
-                    Some(plan) => installed(plan, t(done)),
-                    None => (SnackbarKind::Success, t(done)),
+                    Some(plan) => installed(plan, done),
+                    None => (SnackbarKind::Success, done),
                 }
             }
             Err(error) => (SnackbarKind::Error, error.clone()),
         };
         let quick = match (self, result) {
             (Self::Install(request), Ok(Some(plan))) if request.is_quick => {
-                request.modpack.as_ref().zip(Some(plan))
+                let see = match is_pack(request.mod_type) {
+                    true => "seeModpack",
+                    false => "seeMods",
+                };
+                request.modpack.as_ref().map(|modpack| (modpack, plan, see))
             }
             _ => None,
         };
-        let Some((modpack, plan)) = quick else {
+        let Some((modpack, plan, see)) = quick else {
             return snackbar::show(cx, kind, text);
         };
         let name = modpack.clone();
-        let mut actions = vec![Action::new("seeMods", move |window, cx| {
+        let mut actions = vec![Action::new(see, move |window, cx| {
             app::go_to_modpack(name.clone(), window, cx)
         })];
         if let Some(install) = plan.undo() {
@@ -536,6 +557,7 @@ mod tests {
             modpack: modpack.into(),
             id: id.into(),
             source: ModSource::Online,
+            mod_type: ModType::Mod,
             download_url: String::new(),
         };
         let running = install("sodium", "Alpha");
@@ -547,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shader_is_downloaded_once_at_a_time_whatever_for() {
+    fn a_shader_goes_into_two_modpacks_side_by_side() {
         let shader = |modpack: Option<&str>, location: Option<&str>| {
             ModOp::Install(InstallRequest {
                 id: "bliss".into(),
@@ -562,9 +584,11 @@ mod tests {
             })
         };
         let running = shader(Some("Alpha"), None);
-        assert!(shader(Some("Beta"), None).waits_for(&running));
-        assert!(shader(None, Some("prism:survival")).waits_for(&running));
-        assert!(running.downloads("bliss", Some("Beta")));
+        assert!(shader(Some("Alpha"), None).waits_for(&running));
+        assert!(!shader(Some("Beta"), None).waits_for(&running));
+        assert!(!running.downloads("bliss", Some("Beta")));
+        let to_game = shader(Some("Alpha"), Some("prism:survival"));
+        assert!(!to_game.waits_for(&running));
     }
 
     #[gpui::test]

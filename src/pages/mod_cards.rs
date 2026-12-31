@@ -18,7 +18,7 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
-use quadrant_core::models::ModSource;
+use quadrant_core::models::{ContentKind, ModSource};
 
 use crate::{
     assets::MdIcon,
@@ -99,6 +99,8 @@ impl Query {
 pub struct ModCards {
     /// Each as its provider knows it, once that answered.
     cards: Vec<ModCard>,
+    /// Without resource packs and shaders.
+    only_mods: bool,
     /// The cards or the catalog changed since [`Self::learn`]. The next frame
     /// catches up, so a view that isn't shown costs nothing.
     stale: Cell<bool>,
@@ -114,10 +116,13 @@ pub struct ModCards {
 }
 
 impl ModCards {
-    pub fn new<V: PackView>(window: &mut Window, cx: &mut Context<V>) -> Self {
+    /// Shows `cards` and asks about their mods.
+    pub fn new<V: PackView>(cards: Vec<ModCard>, window: &mut Window, cx: &mut Context<V>) -> Self {
+        let is_pack = |card: &ModCard| ContentKind::of(card.project.mod_type).is_some();
+        let only_mods = !cards.iter().any(is_pack);
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(t("searchModsInModpack"))
+                .placeholder(search_label(only_mods))
                 .clean_on_escape()
         });
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -127,10 +132,10 @@ impl ModCards {
         })
         .detach();
         // The placeholder follows a language change.
-        cx.observe_global_in::<Prefs>(window, |view, window, cx| {
+        cx.observe_global_in::<Prefs>(window, move |view, window, cx| {
             let search = view.mod_cards().search.clone();
             search.update(cx, |search, cx| {
-                search.set_placeholder(t("searchModsInModpack"), window, cx);
+                search.set_placeholder(search_label(only_mods), window, cx);
             });
         })
         .detach();
@@ -142,9 +147,13 @@ impl ModCards {
             cx.notify();
         })
         .detach();
+        catalog.update(cx, |catalog, cx| {
+            catalog.want(cards.iter().map(|card| &*card.project), cx);
+        });
         Self {
-            cards: Vec::new(),
-            stale: Cell::new(false),
+            cards,
+            only_mods,
+            stale: Cell::new(true),
             tally: Tally::default(),
             search,
             found: Vec::new(),
@@ -152,14 +161,6 @@ impl ModCards {
             heights: RowHeights::default(),
             entrance,
         }
-    }
-
-    /// Puts `cards` in place of the ones there are and asks about their mods.
-    pub fn show(&mut self, cards: Vec<ModCard>, cx: &mut App) {
-        self.cards = cards;
-        self.stale.set(true);
-        let mods = self.cards.iter().map(|card| &*card.project);
-        ModCatalog::global(cx).update(cx, |catalog, cx| catalog.want(mods, cx));
     }
 
     /// How far the providers got with the cards.
@@ -312,7 +313,7 @@ impl ModCards {
         };
         let input = Input::new(&self.search)
             .appearance(false)
-            .aria_label(t("searchModsInModpack"))
+            .aria_label(search_label(self.only_mods))
             .prefix(
                 Icon::new(MdIcon::Search)
                     .size_4()
@@ -367,6 +368,10 @@ impl ModCards {
     /// Says that the search finds nothing, with a button to clear it.
     pub fn no_match(&self, cx: &App) -> AnyElement {
         let query = self.query(cx);
+        let nothing = match self.only_mods {
+            true => "noMatchingMods",
+            false => "noMatchingFiles",
+        };
         v_flex()
             .debug_selector(|| "no-matching-mods".into())
             .ml_2()
@@ -389,7 +394,7 @@ impl ModCards {
                     .mt_4()
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .text_color(theme::palette().text_soft)
-                    .child(t_with("noMatchingMods", &[("query", query.text.trim())])),
+                    .child(t_with(nothing, &[("query", query.text.trim())])),
             )
             .child(
                 widgets::pill_button(
@@ -416,6 +421,13 @@ impl ModCards {
             });
         }
     }
+}
+
+fn search_label(only_mods: bool) -> SharedString {
+    t(match only_mods {
+        true => "searchModsInModpack",
+        false => "findInModpack",
+    })
 }
 
 #[cfg(test)]

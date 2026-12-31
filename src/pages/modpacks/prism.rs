@@ -18,6 +18,7 @@ use gpui_component::{Icon, h_flex, popover::Popover};
 #[cfg(feature = "launcher")]
 use quadrant_core::launcher::destinations::Destination;
 use quadrant_core::{
+    content::prism_location_id,
     models::LocalModpack,
     prism::{PrismInstance, PrismSyncPlan},
 };
@@ -32,6 +33,7 @@ use crate::{
     i18n::{t, t_with},
     loadable::Loadable,
     ops::{self, Ended, InFlight, Op as _},
+    pages::content_words,
     snackbar::{self, SnackbarKind},
     theme::{self, Colors},
     widgets::{self, Button, Glow},
@@ -96,6 +98,9 @@ impl ops::Op for Op {
     }
 
     fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
+        if let (Op::Apply { modpack, instance }, Ok(())) = (self, result) {
+            content_words::tell_absent(modpack, prism_location_id(instance), cx);
+        }
         let (kind, text) = match (result, self) {
             (Ok(()), Op::Apply { .. }) => (SnackbarKind::Success, t("prismApplySuccess")),
             (Ok(()), Op::Detach { .. }) => (SnackbarKind::Success, t("prismDetachSuccess")),
@@ -154,7 +159,8 @@ pub fn switch_hint(
 /// per Apply page. They are listed again after each change.
 pub struct PrismMenus {
     instances: Loadable<Vec<PrismInstance>>,
-    /// By modpack name, asked for when its menu first opens. Applying
+    /// By modpack name, asked for when its menu first opens or its button
+    /// applies it to one. Applying
     /// changes the instances, so they are forgotten whenever those reload.
     plans: HashMap<String, Loadable<Vec<PrismSyncPlan>>>,
     /// The entry whose menu is open.
@@ -282,6 +288,14 @@ impl PrismMenus {
         match self.plans.get(modpack) {
             Some(Loadable::Ready(plans)) => plans,
             Some(Loadable::Idle | Loadable::Loading | Loadable::Failed(_)) | None => &[],
+        }
+    }
+
+    /// Finds out what applying `modpack` changes, unless that has been tried.
+    #[cfg(feature = "launcher")]
+    pub(super) fn plan(&mut self, modpack: &str, cx: &mut Context<Self>) {
+        if !self.plans.contains_key(modpack) {
+            self.load_plans(modpack.to_string(), cx);
         }
     }
 

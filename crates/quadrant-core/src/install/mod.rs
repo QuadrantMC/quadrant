@@ -7,8 +7,8 @@ use crate::{
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    game_dir::{ContentKind, GameDir},
-    models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
+    game_dir::GameDir,
+    models::{ContentKind, InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
     modpacks::enrich::enrich_installed_mod,
     pack_dir::PackDir,
     ports::{EventSink, SettingsStore},
@@ -56,20 +56,26 @@ pub enum FileChoice {
 /// Where a file goes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InstallTarget {
-    /// A mod: its jar goes into the pack and its entry into the manifest.
-    Pack(PackDir),
-    /// A resource or shader pack, copied into each game folder.
+    /// Its file goes into the pack and its entry into the manifest.
+    Pack {
+        pack: PackDir,
+        /// A mod, a resource pack or a shader.
+        mod_type: ModType,
+    },
+    /// A resource pack or shader, copied into each game folder.
     GameDirs {
         kind: ContentKind,
         dirs: Vec<GameDir>,
+        /// Whose modpacks can be applied to them.
+        mc_folder: PathBuf,
     },
 }
 
 impl InstallTarget {
-    /// The modpack whose mods it adds to.
+    /// The modpack it adds to.
     pub fn modpack(&self) -> Option<&str> {
         match self {
-            Self::Pack(pack) => Some(pack.name()),
+            Self::Pack { pack, .. } => Some(pack.name()),
             Self::GameDirs { .. } => None,
         }
     }
@@ -91,9 +97,12 @@ pub async fn install(
 ) -> Result<()> {
     log::info!("Installing {project:?} into {target:?}");
     let (mod_type, pack) = match &target {
-        InstallTarget::Pack(pack) => {
+        InstallTarget::Pack { mod_type, .. } if !mod_type.is_in_modpacks() => {
+            return Err(ErrorCode::UnsupportedDownload.into());
+        }
+        InstallTarget::Pack { pack, mod_type } => {
             pack.manifest_or_empty()?;
-            (ModType::Mod, Some(pack))
+            (*mod_type, Some(pack))
         }
         InstallTarget::GameDirs { dirs, .. } if dirs.is_empty() => {
             return Err(ErrorCode::InvalidRequest.into());
@@ -106,14 +115,19 @@ pub async fn install(
         modpack: target.modpack().map(str::to_string),
         events,
     };
-    let download = Download::start(&chosen, &progress).await?;
+    let download = Download::start(&chosen, mod_type, &progress).await?;
     match target {
-        InstallTarget::Pack(pack) => download.put_in_pack(pack, &progress).await?,
-        InstallTarget::GameDirs { kind, dirs } => {
+        InstallTarget::Pack { pack, .. } => download.put_in_pack(pack, &progress).await?,
+        InstallTarget::GameDirs {
+            kind,
+            dirs,
+            mc_folder,
+        } => {
             progress.report(ModStage::Install, Progress::new(0.5));
             let put = move || {
                 dirs.iter().try_for_each(|dir| {
-                    put_in_game_dir(dir, kind, &download.file, &download.file_name)
+                    let put = put_in_game_dir(dir, kind, &download.file, &download.file_name)?;
+                    dir.leave_to_player(&mc_folder, &[put])
                 })
             };
             tokio::task::spawn_blocking(put).await??;
@@ -153,7 +167,11 @@ struct Download {
 }
 
 impl Download {
-    async fn start(chosen: &Chosen, progress: &ProgressOf<'_, impl EventSink>) -> Result<Self> {
+    async fn start(
+        chosen: &Chosen,
+        mod_type: ModType,
+        progress: &ProgressOf<'_, impl EventSink>,
+    ) -> Result<Self> {
         let (ProjectRef { provider, id }, file) = (&chosen.project, &chosen.file);
         if file.is_barred() {
             return Err(ErrorCode::ThirdPartyDownloadDisabled.into());
@@ -161,7 +179,10 @@ impl Download {
         log::info!("The file is {} of {id} at {provider:?}", file.file_name);
         let source = ModSource::from(*provider);
         let file_name = safe_download_file_name(&file.download_url, &source)?;
-        let entry = InstalledMod::minimal(id.clone(), source, file.download_url.clone());
+        let entry = InstalledMod {
+            mod_type: mod_type.into(),
+            ..InstalledMod::minimal(id.clone(), source, file.download_url.clone())
+        };
         let report = |done| progress.report(ModStage::Download, done);
         Ok(Self {
             file: get_file(file.clone(), report).await?,
@@ -223,7 +244,10 @@ mod tests {
         fs::sha512_hex,
         models::InstalledModpack,
         modpacks::items::{PackItem, RulesChange, set_rules},
-        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
+        test_support::{
+            CollectingEvents, MemorySettings, ProviderServer, game_with_packs, set_cache_dir,
+            without_its_modpack,
+        },
     };
     use serde_json::{Value, json};
     use std::path::Path;
@@ -268,7 +292,7 @@ mod tests {
         install(
             &mod_on_modrinth("sodium"),
             FileChoice::Resolved(file_at(server.url("/sodium.jar"), b"mod bytes")),
-            InstallTarget::Pack(PackDir::open(dir.path(), "bare").unwrap()),
+            into_pack(dir.path(), "bare"),
             &MemorySettings::default(),
             &CollectingEvents::default(),
         )
@@ -292,6 +316,13 @@ mod tests {
         assert!(try_install_into_alpha(dir.path(), entry).is_err());
 
         assert_eq!(std::fs::read_to_string(elsewhere).unwrap(), "keep");
+    }
+
+    fn into_pack(mc_folder: &Path, modpack: &str) -> InstallTarget {
+        InstallTarget::Pack {
+            pack: PackDir::open(mc_folder, modpack).unwrap(),
+            mod_type: ModType::Mod,
+        }
     }
 
     fn seed_modpack(mc_folder: &Path, name: &str, mods: Vec<InstalledMod>) {
@@ -410,6 +441,50 @@ mod tests {
             std::fs::read_to_string(dir.path().join("modpacks/alpha/sodium-new.jar")).unwrap(),
             "new bytes"
         );
+    }
+
+    #[test]
+    fn a_resource_pack_and_a_shader_go_into_their_folders_and_take_no_mods_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |mod_type: ModType, id: &str, file: &str| InstalledMod {
+            mod_type: mod_type.into(),
+            ..mod_entry(id, ModSource::Modrinth, id, file)
+        };
+        let mod_ = of(ModType::Mod, "glow", "glow.zip");
+        let old = of(ModType::ResourcePack, "look", "look-1.zip");
+        seed_modpack(dir.path(), "alpha", vec![mod_.clone(), old]);
+        let folder = dir.path().join("modpacks/alpha");
+        // Where an older version put them, one of them off.
+        std::fs::write(folder.join("glow.zip"), "a mod").unwrap();
+        std::fs::write(folder.join("look-1.zip.disabled"), "old").unwrap();
+        // Files of the user's own.
+        std::fs::create_dir(folder.join("shaderpacks")).unwrap();
+        std::fs::write(folder.join("shaderpacks/glow.txt"), "settings").unwrap();
+
+        install_into_alpha(dir.path(), of(ModType::ResourcePack, "look", "look-2.zip"));
+        let saved = install_into_alpha(
+            dir.path(),
+            // Another project with the slug of the mod, from the other site.
+            InstalledMod {
+                source: ModSource::CurseForge,
+                id: "12".into(),
+                ..of(ModType::ShaderPack, "glow", "glow.zip")
+            },
+        );
+
+        assert_eq!(saved.mods.len(), 3);
+        assert_eq!(saved.mods[0], mod_);
+        let read = |file: &str| std::fs::read_to_string(folder.join(file)).ok();
+        for (file, text) in [
+            ("glow.zip", Some("a mod")),
+            ("look-1.zip.disabled", None),
+            ("resourcepacks/look-2.zip.disabled", Some("new bytes")),
+            ("resourcepacks/look-2.zip", None),
+            ("shaderpacks/glow.zip", Some("new bytes")),
+            ("shaderpacks/glow.txt", Some("settings")),
+        ] {
+            assert_eq!(read(file).as_deref(), text, "{file}");
+        }
     }
 
     /// Their slugs tell nothing when one was recorded without its details.
@@ -618,7 +693,7 @@ mod tests {
         if !crate::models::modpack_path(mc_folder, "alpha").exists() {
             seed_modpack(mc_folder, "alpha", Vec::new());
         }
-        InstallTarget::Pack(PackDir::open(mc_folder, "alpha").unwrap())
+        into_pack(mc_folder, "alpha")
     }
 
     /// A Modrinth version of Sodium whose file is `name`, with these bytes.
@@ -821,6 +896,7 @@ mod tests {
             InstallTarget::GameDirs {
                 kind: ContentKind::ResourcePack,
                 dirs: roots.iter().map(|root| GameDir::minecraft(root)).collect(),
+                mc_folder: roots[0].clone(),
             },
             &MemorySettings::default(),
             &CollectingEvents::default(),
@@ -836,6 +912,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pack_installed_over_a_modpacks_stays_after_it() {
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/Look.zip");
+            then.status(200).body("look");
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let files = [("Look.zip", "look"), ("Own.zip", "own")];
+        let game = game_with_packs(dir.path(), &files);
+        install(
+            &mod_on_modrinth("look"),
+            FileChoice::Resolved(file_at(server.url("/Look.zip"), b"look")),
+            InstallTarget::GameDirs {
+                kind: ContentKind::ResourcePack,
+                dirs: vec![game],
+                mc_folder: dir.path().to_path_buf(),
+            },
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(without_its_modpack(dir.path()), ["Look.zip"]);
+    }
+
+    #[tokio::test]
     async fn a_target_nothing_can_go_to_is_refused_before_the_download() {
         let server = ProviderServer::start().await;
         let any = server.mock(|_, then| {
@@ -844,11 +947,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("modpacks/gone");
         std::fs::create_dir_all(&gone).unwrap();
-        let without_folder = InstallTarget::Pack(PackDir::open(dir.path(), "gone").unwrap());
+        let without_folder = into_pack(dir.path(), "gone");
         std::fs::remove_dir(gone).unwrap();
         let nowhere = InstallTarget::GameDirs {
             kind: ContentKind::ShaderPack,
             dirs: Vec::new(),
+            mc_folder: dir.path().to_path_buf(),
         };
         for (target, expected) in [
             (without_folder, "errorModpackMissing"),

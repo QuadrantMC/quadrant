@@ -122,7 +122,7 @@ async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
                 (ModType::ShaderPack, "Bliss_v2.1.2.zip"),
             ] {
                 let gone = host.delete_content("minecraft", kind, vec![file.into()]);
-                deleted.extend(gone.await?);
+                deleted.extend(gone.await?.deleted);
             }
             Ok(deleted)
         })
@@ -292,6 +292,7 @@ fn file(name: &str, size: u64) -> ContentFile {
         modified: 1_789_829_160_000,
         is_directory: false,
         is_on: !name.starts_with("Faithful"),
+        is_of_modpack: false,
     }
 }
 
@@ -339,7 +340,10 @@ fn games() -> Vec<ContentLocation> {
             [
                 vec![
                     fresh(),
-                    file("Faithful 32x - 1.21.zip", 14_200_000),
+                    ContentFile {
+                        is_of_modpack: true,
+                        ..file("Faithful 32x - 1.21.zip", 14_200_000)
+                    },
                     file(
                         "my-own-tweaks-with-a-very-long-name-that-goes-on-and-on-until-it-no-longer-fits-in-its-row.zip",
                         88_000,

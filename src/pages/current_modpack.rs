@@ -196,7 +196,7 @@ mod tests {
         ops::{InFlight, Op as _},
         snackbar, test_app,
     };
-    use quadrant_core::models::{LocalModpack, ModLoader, ModSource};
+    use quadrant_core::models::{LocalModpack, ModLoader, ModSource, ModType};
     use quadrant_host::{QuadrantHost, QuadrantHostOptions};
     use std::{cell::Cell, rc::Rc};
 
@@ -221,6 +221,7 @@ mod tests {
                 modpack: "Alpha".into(),
                 id: "fixture-unknown".into(),
                 source: ModSource::Online,
+                mod_type: ModType::Mod,
                 download_url: "https://example.com/files/unknown.jar".into(),
             };
             assert!(InFlight::start(register, cx));
@@ -340,6 +341,7 @@ mod tests {
                     modpack: "Alpha".into(),
                     id: "fixture-unknown".into(),
                     source: ModSource::Online,
+                    mod_type: ModType::Mod,
                     download_url: "https://example.com/files/unknown.jar".into(),
                 }
                 .perform(host.clone()),

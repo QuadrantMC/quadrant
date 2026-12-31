@@ -15,7 +15,7 @@ use crate::{
     assets::MdIcon,
     i18n::{t, t_count},
     ops,
-    pages::{Target, add_files, modpacks::menu::entry},
+    pages::{Target, add_files, modpacks::menu::entry, search::logic::ContentType},
     theme::{self, Colors, Tone},
     widgets::{self, Button, Round},
 };
@@ -54,7 +54,7 @@ impl ModsTab {
         };
         let input = Input::new(&self.search)
             .appearance(false)
-            .aria_label(t("findMod"))
+            .aria_label(self.search_name())
             .prefix(Icon::new(MdIcon::Search).size_4().text_color(p.text_muted))
             .when(!is_empty, |this| {
                 this.suffix(
@@ -114,14 +114,19 @@ impl ModsTab {
             .accessibility_label(t("addModsFrom"))
             .tooltip(t("addModsFrom"))
             .with_menu(move |menu, _, _| {
-                let (search, disk) = (name.clone(), name.clone());
+                let disk = name.clone();
+                let search = [
+                    ("add-search", "addModsSearch", ContentType::Mods),
+                    ("add-packs", "addPacksSearch", ContentType::ResourcePacks),
+                    ("add-shaders", "addShadersSearch", ContentType::Shaders),
+                ];
+                let menu = search.into_iter().fold(menu, |menu, (id, label, content)| {
+                    let name = name.clone();
+                    menu.item(entry(id, label, MdIcon::Search, move |window, cx| {
+                        app::add_to(name.clone(), content, window, cx);
+                    }))
+                });
                 menu.item(entry(
-                    "add-search",
-                    "addModsSearch",
-                    MdIcon::Search,
-                    move |window, cx| app::add_mods(search.clone(), window, cx),
-                ))
-                .item(entry(
                     "add-disk",
                     "addModsFromDisk",
                     MdIcon::Computer,
@@ -137,7 +142,9 @@ impl ModsTab {
             .icon(Icon::new(MdIcon::Add).size_5())
             .pr_3()
             .rounded_r(px(0.))
-            .on_click(move |_, window, cx| app::add_mods(name.clone(), window, cx));
+            .on_click(move |_, window, cx| {
+                app::add_to(name.clone(), ContentType::Mods, window, cx)
+            });
         h_flex().flex_none().gap(px(1.)).child(add).child(more)
     }
 

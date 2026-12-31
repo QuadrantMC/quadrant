@@ -10,10 +10,10 @@ use super::{
 use crate::{
     Result,
     download::safe_download_file_name,
-    jar::has_jar_extension,
-    models::{InstalledMod, ModSource, ModType, UniversalModFile},
+    models::{FileInPack, InstalledMod, ModSource, ModType, UniversalModFile},
     modpacks::enrich::described,
     on_off,
+    pack_dir::files::is_of_a_pack,
     providers::{NamedFile, Provider, Published, curseforge_files, on_modrinth},
 };
 
@@ -24,7 +24,7 @@ pub(crate) struct Contents {
     pub missing: Vec<(Missing, MissingFile)>,
 }
 
-/// A mod for the pack's manifest.
+/// A mod, resource pack or shader for the pack's manifest.
 #[derive(Debug, Clone)]
 pub(crate) struct PackMod {
     pub entry: InstalledMod,
@@ -34,7 +34,7 @@ pub(crate) struct PackMod {
     pub is_optional: bool,
 }
 
-/// A file that is no mod for the manifest, such as a resource pack.
+/// A file that is nothing for the manifest, such as a data pack.
 #[derive(Debug, Clone)]
 pub(crate) struct OtherFile {
     /// Where it goes in the game's folder. What is in `mods` there goes into
@@ -101,7 +101,7 @@ async fn of_modrinth_pack(files: &[ModrinthFile], ask_modrinth: bool) -> Result<
             contents.missing.push((missing.clone(), missing.unnamed()));
             continue;
         };
-        let Some((jar, is_on)) = mod_name(&file.path) else {
+        let Some((listed, is_on)) = listed_file(&file.path) else {
             contents.others.push(OtherFile {
                 path: file.path.clone(),
                 source,
@@ -118,12 +118,13 @@ async fn of_modrinth_pack(files: &[ModrinthFile], ask_modrinth: bool) -> Result<
         };
         let mut entry = InstalledMod::minimal(project, source, url);
         entry.sha512 = Some(file.sha512.clone());
+        entry.mod_type = listed.mod_type().into();
         if entry.source == ModSource::Online {
-            entry.name = jar
+            let name = &listed.name;
+            entry.name = name
                 .rsplit_once('.')
-                .map_or(jar, |(name, _)| name)
+                .map_or(&**name, |(name, _)| name)
                 .to_string();
-            entry.mod_type = ModType::Mod.into();
         }
         contents.mods.push(PackMod {
             entry,
@@ -138,14 +139,17 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The jar that `path` is right in the `mods` folder, and whether it is turned
-/// on there.
-fn mod_name(path: &str) -> Option<(&str, bool)> {
+/// What `path` in a game's folder is in the modpack: a jar right in `mods`, or a
+/// resource pack or shader. Also whether it is turned on there.
+fn listed_file(path: &str) -> Option<(FileInPack, bool)> {
     let (folder, name) = path.split_once('/')?;
-    let (jar, is_on) = on_off::read_name(name);
-    let is_jar =
-        folder.eq_ignore_ascii_case("mods") && !jar.contains('/') && has_jar_extension(jar);
-    is_jar.then_some((jar, is_on))
+    let (path, is_on) = on_off::read_name(path);
+    let file = if folder.eq_ignore_ascii_case("mods") {
+        FileInPack::new(ModType::Mod, on_off::read_name(name).0)?
+    } else {
+        FileInPack::read(path)?
+    };
+    is_of_a_pack(file.mod_type(), &file.name).then_some((file, is_on))
 }
 
 async fn of_curseforge_pack(files: &[CurseForgeFile], ask_modrinth: bool) -> Result<Contents> {
@@ -187,7 +191,7 @@ async fn of_curseforge_pack(files: &[CurseForgeFile], ask_modrinth: bool) -> Res
             contents.missing.push((missing, shown));
             continue;
         };
-        if let Some(folder) = folder_of(mod_type).filter(|folder| *folder != "mods") {
+        if let Some(folder) = folder_of(mod_type).filter(|_| !mod_type.is_in_modpacks()) {
             contents.others.push(OtherFile {
                 path: format!("{folder}/{}", file.file_name),
                 source,
@@ -198,6 +202,7 @@ async fn of_curseforge_pack(files: &[CurseForgeFile], ask_modrinth: bool) -> Res
         let is_from_curseforge = source == ModSource::CurseForge;
         let mut entry = InstalledMod::minimal(project, source, file.download_url);
         entry.sha512 = file.sha512;
+        entry.mod_type = mod_type.into();
         if let Some(project) = named.project.filter(|_| is_from_curseforge) {
             entry = described(entry, project);
         }

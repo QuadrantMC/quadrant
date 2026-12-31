@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use quadrant_core::{
-    models::{InstalledMod, LocalModpack, ModSource, ModType},
+    models::{ContentKind, InstalledMod, LocalModpack, ModSource, ModType},
     providers::{Project, ReleaseType},
     search::SearchResult,
 };
@@ -24,7 +24,7 @@ use crate::{
     i18n::{compact_count, t},
     installs::Running,
     motion::{self, CardId, Entrance},
-    pages::mod_grid::CardSlot,
+    pages::{content_words::kind_name, mod_grid::CardSlot},
     prefs::Prefs,
     remote_images,
     theme::{self, Colors, Tone},
@@ -79,6 +79,14 @@ impl ModCard {
         self.records().map(|record| record.download_count).sum()
     }
 
+    /// What it is, where a page lists it among mods.
+    fn kind(&self) -> Option<ContentKind> {
+        match self.offer {
+            Offer::Nothing => ContentKind::of(self.project.mod_type),
+            Offer::Install => None,
+        }
+    }
+
     /// A mod as its manifest entry records it, which the card shows until its
     /// provider answers.
     pub fn installed(installed: &InstalledMod, offer: Offer) -> Self {
@@ -89,6 +97,7 @@ impl ModCard {
 /// What a page offers to do with a mod on it, beside opening its page.
 #[derive(Clone, Debug)]
 pub enum Offer {
+    /// On the page of a modpack.
     Nothing,
     /// To install it, unless its author bars other apps from that.
     Install,
@@ -192,6 +201,7 @@ pub fn card_key(card: &ModCard, status: CardStatus) -> u64 {
     for record in card.records() {
         source_label(&record.source).hash(&mut hasher);
     }
+    card.kind().hash(&mut hasher);
     card_actions(card, status.installed, status.finished).hash(&mut hasher);
     (status.installed, status.running).hash(&mut hasher);
     hasher.finish()
@@ -276,6 +286,7 @@ fn mod_card<P: 'static>(
     // Where a button says so, a chip needn't.
     let says_installed = status.installed && actions.primary != Some(Primary::Installed);
     let downloads = card.download_count();
+    let kind = card.kind();
     let open = press(CardPress::Open);
     let key = slot.as_ref().map(|_| card_key(card, status));
     let sized = |part: u64, element| match (&slot, key) {
@@ -351,6 +362,10 @@ fn mod_card<P: 'static>(
                                 .pb_1()
                                 .gap_1p5()
                                 .items_center()
+                                .children(kind.map(|kind| {
+                                    widgets::badge(kind_name(kind), None, p.control, p.text_soft)
+                                        .debug_selector(|| format!("mod-kind-{}", item.id))
+                                }))
                                 .children(
                                     sources
                                         .into_iter()

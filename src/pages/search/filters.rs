@@ -75,8 +75,8 @@ pub struct FiltersPanel {
 /// What a page asks Search for.
 enum Wanted {
     Kind(ContentType),
-    /// Mods that go into the modpack of this name.
-    ModsFor(String),
+    /// Content that goes into the modpack of this name.
+    Into(String, ContentType),
     /// See [`FiltersPanel::aim_at`].
     #[cfg(feature = "launcher")]
     AnyModFor(String),
@@ -205,26 +205,32 @@ impl FiltersPanel {
         self.load_categories(cx);
         cx.emit(FiltersChanged);
         match wanted {
-            Some(Wanted::ModsFor(modpack)) => self.pick_mods_for(modpack, window, cx),
+            Some(Wanted::Into(modpack, content)) => self.search_into(modpack, content, window, cx),
             #[cfg(feature = "launcher")]
             Some(Wanted::AnyModFor(modpack)) => self.aim_at(modpack, window, cx),
             Some(Wanted::Kind(_)) | None => {}
         }
     }
 
-    /// Has mods searched for that go into `modpack`.
-    pub fn pick_mods_for(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Has `content` searched for that goes into `modpack`.
+    pub fn search_into(
+        &mut self,
+        modpack: String,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.booted() {
-            self.wanted = Some(Wanted::ModsFor(modpack));
+            self.wanted = Some(Wanted::Into(modpack, content));
             return;
         }
-        if self.filters.content != ContentType::Mods {
-            self.select_content(ContentType::Mods, window, cx);
+        if self.filters.content != content {
+            self.select_content(content, window, cx);
         }
         self.pick_target(Some(modpack), window, cx);
     }
 
-    /// [`Self::pick_mods_for`] without the other filters, which could hide the
+    /// [`Self::search_into`] for mods without the other filters, which could hide the
     /// one mod that is wanted.
     #[cfg(feature = "launcher")]
     pub fn aim_at(&mut self, modpack: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,7 +239,7 @@ impl FiltersPanel {
             return;
         }
         self.change(window, cx, Filters::clear_all);
-        self.pick_mods_for(modpack, window, cx);
+        self.search_into(modpack, ContentType::Mods, window, cx);
     }
 
     /// Fills the target picker with the modpacks as they are now.
@@ -426,6 +432,9 @@ impl FiltersPanel {
         self.target_picker.update(cx, |picker, cx| {
             picker.set_selected_value(&target, window, cx)
         });
+        self.install_to.update(cx, |picker, cx| {
+            picker.offer_modpack(target.is_some(), window, cx);
+        });
         self.offer_versions(window, cx);
     }
 
@@ -546,7 +555,7 @@ pub mod tests {
         let (panel, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
             let mut panel = FiltersPanel::new(window, cx);
             // The saved filters aren't read yet.
-            panel.pick_mods_for("Alpha".into(), window, cx);
+            panel.search_into("Alpha".into(), ContentType::Mods, window, cx);
             panel
         });
         let target = |cx: &gpui::VisualTestContext| {
@@ -557,7 +566,7 @@ pub mod tests {
 
         panel.update_in(&mut cx, |panel, window, cx| {
             panel.select_content(ContentType::Shaders, window, cx);
-            panel.pick_mods_for("Beta".into(), window, cx);
+            panel.search_into("Beta".into(), ContentType::Mods, window, cx);
         });
         assert_eq!(target(&cx).as_deref(), Some("Beta"));
         panel.read_with(&cx, |panel, _| {
@@ -705,6 +714,30 @@ pub mod tests {
         test_app::wait_for(&mut cx, "the instance to go", |cx| !offered(cx));
     }
 
+    #[gpui::test]
+    fn a_picked_location_is_said_to_win_over_the_modpack(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
+        wait_until_booted(&panel, &mut cx);
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.filters.content = ContentType::ResourcePacks;
+            panel.filters.target = Some("Alpha".into());
+            for (location, says) in [
+                (
+                    None,
+                    "What you install goes into this modpack, for its version.",
+                ),
+                (
+                    Some("prism:survival"),
+                    "What you install goes where “Install to” says.",
+                ),
+            ] {
+                pick_location(panel, location, window, cx);
+                assert_eq!(panel.target_hint(cx), says);
+            }
+        });
+    }
+
     pub fn wait_until_booted(panel: &Entity<FiltersPanel>, cx: &mut gpui::VisualTestContext) {
         test_app::wait_for(cx, "the filters", |cx| {
             panel.read_with(cx, |panel, _| panel.booted())
@@ -733,9 +766,9 @@ pub mod tests {
             mod_loader: None,
             sections: Vec::new(),
         });
-        let (automatic, location) = (Some("Automatic".into()), location.map(str::to_string));
+        let location = location.map(str::to_string);
         panel.install_to.update(cx, |picker, cx| {
-            picker.set_locations(locations.into(), automatic, location, window, cx)
+            picker.set_locations(locations.into(), location, window, cx)
         });
     }
 }

@@ -24,7 +24,11 @@ use quadrant_host::QuadrantHost;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
-use super::{defaults::LauncherDefaults, dialogs::lost_worlds, options::preview_cards};
+use super::{
+    defaults::LauncherDefaults,
+    dialogs::{delete, lost_worlds},
+    options::preview_cards,
+};
 use crate::{
     app::QuadrantApp,
     backend::Backend,
@@ -596,6 +600,31 @@ fn deleting_names_the_worlds_that_go_too(cx: &mut TestAppContext) {
     app.click("confirm");
     app.wait("it to go", |app| app.shown(&id).is_none());
     assert!(!saves.exists());
+}
+
+#[gpui::test]
+fn worlds_that_cant_be_looked_for_are_no_reason_to_keep_an_instance(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.make("Survival", InstanceOptions::default());
+    let game = app.host().launcher().game_folder(&id).unwrap();
+    std::fs::write(game.join("saves"), "no folder").unwrap();
+    app.click("more-0");
+    app.click("menu-delete");
+    app.wait_shown("lost-worlds");
+    app.click("confirm");
+    app.wait("it to go", |app| app.shown(&id).is_none());
+}
+
+/// Its page or its menu can be older than what plays with it.
+#[gpui::test]
+fn deleting_an_instance_names_the_modpacks_that_lose_it(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let id = app.shares(InstanceOptions::default());
+    let info = app.host().launcher().get(&id).unwrap();
+    app.cx.update(|window, cx| delete(&info, None, window, cx));
+    app.wait_shown("lost-for-others");
+    app.click("confirm");
+    app.wait("it to go", |app| app.shown(&id).is_none());
 }
 
 #[test]

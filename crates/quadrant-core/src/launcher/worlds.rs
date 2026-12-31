@@ -14,7 +14,10 @@ pub mod fit;
 pub(crate) mod level;
 mod session;
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -31,6 +34,8 @@ use level::Level;
 
 const SAVES: &str = "saves";
 const LEVEL: &str = "level.dat";
+/// What Minecraft makes a [`LEVEL`] of that is gone.
+const OLD_LEVEL: &str = "level.dat_old";
 const ICON: &str = "icon.png";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +91,31 @@ pub fn worlds(game_folder: &Path) -> Vec<String> {
         .collect();
     worlds.sort_by_key(|world| world.to_lowercase());
     worlds
+}
+
+/// What to call everything in `game_folder` that somebody may miss as a world,
+/// before it is deleted with the game. Unlike [`worlds`], this has those that
+/// Quadrant can do nothing else with, and fails if it can't look.
+pub fn lost_with(game_folder: &Path) -> std::io::Result<Vec<String>> {
+    let saves = match std::fs::read_dir(game_folder.join(SAVES)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        saves => saves?,
+    };
+    let mut worlds = Vec::new();
+    for entry in saves {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let has = |file| match entry.path().join(file).symlink_metadata() {
+            Ok(_) => true,
+            // A folder that can't be looked into can be a world.
+            Err(error) => !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+        };
+        if !is_partial(&name) && (has(LEVEL) || has(OLD_LEVEL)) {
+            worlds.push(name);
+        }
+    }
+    worlds.sort_by_key(|world| world.to_lowercase());
+    Ok(worlds)
 }
 
 /// The worlds of `game_folder`, those played last first. This reads much, for
@@ -239,6 +269,37 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(last_picture(game.path()).as_ref(), Some(&icons[0]));
+    }
+
+    #[test]
+    fn whatever_can_be_a_world_is_named_before_it_is_lost() {
+        let game = tempfile::tempdir().unwrap();
+        assert!(lost_with(game.path()).unwrap().is_empty());
+        let saves = game.path().join(SAVES);
+        for (folder, file) in [
+            ("b world", LEVEL),
+            ("Alpha", OLD_LEVEL),
+            ("other", "notes.txt"),
+            (".quadrant-1.part", LEVEL),
+        ] {
+            std::fs::create_dir_all(saves.join(folder)).unwrap();
+            std::fs::write(saves.join(folder).join(file), "").unwrap();
+        }
+        std::fs::write(saves.join("a file"), "").unwrap();
+        assert_eq!(lost_with(game.path()).unwrap(), ["Alpha", "b world"]);
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            let odd = saves.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+            std::fs::create_dir(&odd).unwrap();
+            std::fs::write(odd.join(LEVEL), "").unwrap();
+            assert_eq!(lost_with(game.path()).unwrap()[2], "caf\u{fffd}");
+        }
+
+        std::fs::remove_dir_all(&saves).unwrap();
+        std::fs::write(&saves, "no folder").unwrap();
+        assert!(lost_with(game.path()).is_err());
     }
 
     #[test]

@@ -41,7 +41,11 @@ impl ModInstallView {
                 t_with("alreadyInstalledIn", &[("modpack", &modpack)])
             } else {
                 t_with(
-                    "alreadyInstalledOtherProvider",
+                    if is_mod {
+                        "alreadyInstalledOtherProvider"
+                    } else {
+                        "alreadyHasPackFrom"
+                    },
                     &[
                         ("modpack", &modpack),
                         ("source", &source_label(&installed_from)),
@@ -90,12 +94,12 @@ impl ModInstallView {
                 .when(is_mod, |this| {
                     this.child(field("chooseModpack", picker(Select::new(&self.modpack))))
                 })
-                .children(
-                    self.install_to
-                        .read(cx)
-                        .select()
-                        .map(|select| field("installedContentInstallTo", picker(select))),
-                ),
+                .when(self.has_places(cx), |this| {
+                    this.child(field(
+                        "installedContentInstallTo",
+                        picker(Select::new(&self.install_to)),
+                    ))
+                }),
         };
         let install_tone = if can_install {
             Tone::Positive
@@ -124,7 +128,8 @@ impl ModInstallView {
                     match self.needed.downloads() {
                         0 | 1 if reinstall => t("reinstall"),
                         0 | 1 => t("download"),
-                        mods => t_count("downloadMods", mods, &[]),
+                        mods if is_mod => t_count("downloadMods", mods, &[]),
+                        files => t_count("downloadFiles", files, &[]),
                     },
                     MdIcon::Download,
                     cx,

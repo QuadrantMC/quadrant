@@ -8,7 +8,12 @@ use std::{
 
 use crate::{
     Result,
-    fs::tree::{Item, Links, Tree},
+    fs::{
+        folders::is_partial,
+        tree::{Item, Links, Tree},
+    },
+    game_dir::placed,
+    models::ContentKind,
     pack_dir::SYNC_INFO,
 };
 
@@ -43,7 +48,9 @@ impl ExportPart {
             _ => None,
         });
         let (top, inner) = (names.next()?, names.next());
-        if is_about_the_past(Path::new(&*top)) || is_of_a_crash(&top) {
+        // What is a modpack's here says nothing of another folder.
+        let is_only_here = top == placed::FILE;
+        if is_about_the_past(Path::new(&*top)) || is_of_a_crash(&top) || is_only_here {
             return None;
         }
         // A world has its own names for things.
@@ -54,6 +61,15 @@ impl ExportPart {
             // A link to this user's cloud, and what an interrupted write or
             // install left.
             ("mods", Some(name)) if name == SYNC_INFO || is_unfinished(&name) => return None,
+            // An applied modpack's are in the game's own folders too.
+            ("mods", Some(name)) if ContentKind::ALL.iter().any(|kind| kind.folder() == name) => {
+                return None;
+            }
+            ("resourcepacks" | "shaderpacks", Some(name))
+                if is_partial(&name) || is_unfinished(&name) =>
+            {
+                return None;
+            }
             ("mods", _) => Self::Mods,
             ("saves", Some(world)) => Self::World(world.into_owned()),
             ("config" | "defaultconfigs", _) => Self::Config,

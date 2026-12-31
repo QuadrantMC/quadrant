@@ -1,5 +1,5 @@
-//! The mods of a modpack, a row each: turning them on and off, updating,
-//! deleting, and what else there is to do with one.
+//! The mods, resource packs and shaders of a modpack, a row each: turning them on
+//! and off, updating, deleting, and what else there is to do with one.
 //!
 //! The view shows its modpack as [`LocalPacks`] has it. A press on a switch
 //! first asks the host what the mods need of each other, and meanwhile the row
@@ -32,6 +32,7 @@ use quadrant_core::{
         needs::PackNeeds,
     },
 };
+use quadrant_host::AbsentIn;
 
 use crate::{
     backend::Backend,
@@ -43,7 +44,9 @@ use crate::{
     mod_catalog::ModCatalog,
     motion::{Coming, PART},
     ops::{Ended, InFlight},
-    pages::{is_installing, mod_grid::HintedList, mod_uploads::UnknownModUploads, pack_ui},
+    pages::{
+        content_words, is_installing, mod_grid::HintedList, mod_uploads::UnknownModUploads, pack_ui,
+    },
     prefs::Prefs,
     session::Session,
     snackbar::{self, SnackbarKind},
@@ -134,6 +137,13 @@ pub struct ModsTab {
     reading_missing: Reload,
     /// The head of the page that the tab is on.
     top: Option<AnyView>,
+    /// The games that use files of the player's own instead of the modpack's
+    /// resource packs and shaders.
+    absent: Vec<AbsentIn>,
+    reading_absent: Reload,
+    /// The instance that has the modpack, and whether it is at rest.
+    #[cfg(feature = "launcher")]
+    player: Option<(String, bool)>,
     /// What can be done with the modpack's copy in Quadrant Sync.
     sync_panel: Option<AnyView>,
     search: Entity<InputState>,
@@ -162,11 +172,7 @@ pub struct ModsTab {
 impl ModsTab {
     /// The mods of the modpack `name`, for as long as it has that name.
     pub fn new(name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("findMod"))
-                .clean_on_escape()
-        });
+        let search = cx.new(|cx| InputState::new(window, cx).clean_on_escape());
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -174,14 +180,14 @@ impl ModsTab {
         })
         .detach();
         cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            this.search.update(cx, |search, cx| {
-                search.set_placeholder(t("findMod"), window, cx);
-            });
+            this.name_search(window, cx);
         })
         .detach();
         let packs = LocalPacks::global(cx);
-        cx.observe(&packs, |this, _, cx| this.take_pack(cx))
-            .detach();
+        cx.observe_in(&packs, window, |this, _, window, cx| {
+            this.take_pack(window, cx);
+        })
+        .detach();
         let catalog = ModCatalog::global(cx);
         cx.observe(&catalog, |this, _, cx| {
             this.stale = true;
@@ -205,7 +211,11 @@ impl ModsTab {
         #[cfg(feature = "launcher")]
         let instances = crate::instances::Instances::global(cx);
         #[cfg(feature = "launcher")]
-        cx.observe(&instances, |_, _, cx| cx.notify()).detach();
+        cx.observe(&instances, |this, _, cx| {
+            this.follow_player(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&HostEvents::global(cx), |this, _, event, cx| {
             let HostEvent::ModProgress(progress) = event else {
                 return;
@@ -232,6 +242,10 @@ impl ModsTab {
             missing: 0,
             reading_missing: Reload::default(),
             top: None,
+            absent: Vec::new(),
+            reading_absent: Reload::default(),
+            #[cfg(feature = "launcher")]
+            player: None,
             sync_panel: None,
             search,
             selection: None,
@@ -252,7 +266,8 @@ impl ModsTab {
             coming,
             name,
         };
-        tab.take_pack(cx);
+        tab.name_search(window, cx);
+        tab.take_pack(window, cx);
         tab.read_update_settings(cx);
         tab
     }
@@ -262,7 +277,7 @@ impl ModsTab {
     }
 
     /// Takes the modpack as it is now.
-    fn take_pack(&mut self, cx: &mut Context<Self>) {
+    fn take_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let packs = LocalPacks::global(cx);
         let pack = packs.read(cx).named(&self.name).cloned();
         let same = match (&pack, &self.pack) {
@@ -274,7 +289,11 @@ impl ModsTab {
             return;
         }
         self.switching.0.retain(|turn| !turn.is_done);
+        let had_packs = self.has_packs();
         self.pack = pack;
+        if self.has_packs() != had_packs {
+            self.name_search(window, cx);
+        }
         self.stale = true;
         if let Some(pack) = &self.pack {
             if let Some(selection) = &mut self.selection {
@@ -296,7 +315,92 @@ impl ModsTab {
         }
         self.read_needs(cx);
         self.count_missing(cx);
+        #[cfg(feature = "launcher")]
+        self.follow_player(cx);
+        self.read_absent(cx);
         cx.notify();
+    }
+
+    /// Whether it has resource packs or shaders, so that it isn't only about
+    /// mods.
+    fn has_packs(&self) -> bool {
+        self.pack.as_deref().is_some_and(content_words::holds_packs)
+    }
+
+    /// Whether all of `items` are mods.
+    fn only_mods(&self, items: &[PackItem]) -> bool {
+        let mut rows = items.iter().filter_map(|item| self.row(item));
+        rows.all(|row| row.kind.is_none())
+    }
+
+    fn search_name(&self) -> SharedString {
+        t(if self.has_packs() {
+            "findInModpack"
+        } else {
+            "findMod"
+        })
+    }
+
+    fn name_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.search_name();
+        self.search.update(cx, |search, cx| {
+            search.set_placeholder(name, window, cx);
+        });
+    }
+
+    fn while_playing(&self) -> &'static str {
+        if self.has_packs() {
+            "filesWhilePlaying"
+        } else {
+            "modsWhilePlaying"
+        }
+    }
+
+    /// Reads what its games don't have again once another game has the modpack, or
+    /// its game has ended.
+    #[cfg(feature = "launcher")]
+    fn follow_player(&mut self, cx: &mut Context<Self>) {
+        let instances = self.instances.read(cx);
+        let player = instances.played_with(&self.name).map(|info| {
+            let is_idle = info.state == quadrant_host::launcher::InstanceState::Idle;
+            (info.instance.id().to_string(), is_idle)
+        });
+        if player != self.player {
+            self.player = player;
+            self.read_absent(cx);
+        }
+    }
+
+    fn read_absent(&mut self, cx: &mut Context<Self>) {
+        if !self.has_packs() {
+            self.absent.clear();
+            return;
+        }
+        if !self.reading_absent.ask() {
+            return;
+        }
+        let name = self.name.clone();
+        let task =
+            Backend::global(cx).run(cx, |host| async move { host.absent_content(&name).await });
+        self.reading_absent.start(cx.spawn(async move |this, cx| {
+            let absent = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match absent {
+                    Ok(absent) => {
+                        if this.absent != absent {
+                            this.absent = absent;
+                            cx.notify();
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("Couldn't compare a modpack with its games: {error:#}")
+                    }
+                }
+                if this.reading_absent.landed() {
+                    this.read_absent(cx);
+                }
+            });
+        }));
     }
 
     /// Reads what the jars say, for their versions.
@@ -516,7 +620,7 @@ impl ModsTab {
     fn refuses(&self, cx: &mut App) -> bool {
         let played = self.is_played(cx);
         if played {
-            snackbar::show(cx, SnackbarKind::Warning, t("modsWhilePlaying"));
+            snackbar::show(cx, SnackbarKind::Warning, t(self.while_playing()));
         }
         played
     }
@@ -527,6 +631,7 @@ impl ModsTab {
         }
         let op = PackOp {
             modpack: self.name.clone(),
+            only_mods: self.only_mods(&items),
             items,
             change,
         };

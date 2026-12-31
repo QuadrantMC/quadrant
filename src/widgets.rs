@@ -37,8 +37,8 @@ pub use heading::heading;
 #[cfg(feature = "launcher")]
 pub use log_text::LogText;
 pub use notice::{
-    Inside, Joins, failed_state, note, note_of_names, note_with, strip, strip_above, strip_below,
-    try_again,
+    Inside, Joins, failed_state, hint, note, note_of_names, note_with, strip, strip_above,
+    strip_below, try_again,
 };
 pub use panel::{fold_arrow, panel};
 pub use picker::{Choice, Picker};

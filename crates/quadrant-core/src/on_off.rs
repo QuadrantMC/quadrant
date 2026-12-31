@@ -11,7 +11,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{download::download_file_name, models::InstalledMod};
+use crate::{
+    download::download_file_name,
+    models::{FileInPack, InstalledMod},
+};
 
 /// What a file that is turned off has after its name.
 pub const OFF_SUFFIX: &str = ".disabled";
@@ -48,9 +51,20 @@ pub fn find_file(folder: &Path, file_name: &str) -> Option<DiskFile> {
     is_there(&path).then_some(DiskFile { path, is_on: false })
 }
 
-/// The file that `entry` installed into the modpack's `folder`, on or off.
+/// The file `entry` installs into a modpack. `None` if its link names none.
+pub fn file_of(entry: &InstalledMod) -> Option<FileInPack> {
+    FileInPack::new(
+        entry.content_type(),
+        &download_file_name(&entry.download_url)?,
+    )
+}
+
+/// The file that `entry` installed into the modpack's `folder`, on or off: where
+/// it belongs, or at the top, where older versions put everything.
 pub fn entry_file(folder: &Path, entry: &InstalledMod) -> Option<DiskFile> {
-    find_file(folder, &download_file_name(&entry.download_url)?)
+    let file = file_of(entry)?;
+    find_file(&file.folder_in(folder), &file.name)
+        .or_else(|| find_file(folder, &file.name).filter(|_| file.kind.is_some()))
 }
 
 /// Turns the file of this name in `folder` on or off, and returns whether it
@@ -105,7 +119,7 @@ fn is_there(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ModSource;
+    use crate::models::{ModSource, ModType};
     use std::fs;
 
     fn names(folder: &Path) -> Vec<String> {
@@ -143,6 +157,33 @@ mod tests {
             switch_file(folder, "gone.jar", true).unwrap_err().kind(),
             ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn a_packs_resource_pack_is_in_its_folder_or_where_older_versions_put_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let link = |file: &str| format!("https://example.invalid/{file}");
+        let of = |mod_type: ModType, file| InstalledMod {
+            mod_type: mod_type.into(),
+            ..InstalledMod::minimal("a".into(), ModSource::Online, link(file))
+        };
+        let look = of(ModType::ResourcePack, "Look.zip");
+        assert_eq!(entry_file(folder, &look), None);
+
+        fs::write(folder.join("Look.zip.disabled"), "old").unwrap();
+        let there = entry_file(folder, &look).unwrap();
+        assert_eq!(there.path, folder.join("Look.zip.disabled"));
+        assert!(!there.is_on);
+
+        fs::create_dir(folder.join("resourcepacks")).unwrap();
+        fs::write(folder.join("resourcepacks/Look.zip"), "new").unwrap();
+        let there = entry_file(folder, &look).unwrap();
+        assert_eq!(there.path, folder.join("resourcepacks/Look.zip"));
+
+        // A mod is nowhere else.
+        fs::write(folder.join("resourcepacks/mod.jar"), "no mod").unwrap();
+        assert_eq!(entry_file(folder, &of(ModType::Mod, "mod.jar")), None);
     }
 
     #[test]

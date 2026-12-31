@@ -108,11 +108,19 @@ impl SearchPage {
             .update(cx, |pages, cx| pages.drop_closing(cx));
     }
 
-    /// Shows what there is for the modpack `target`, with no install page open.
-    pub fn search_mods_for(&mut self, target: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows what `content` there is for the modpack `target`, with no install
+    /// page open.
+    pub fn search_into(
+        &mut self,
+        target: String,
+        content: ContentType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_install_pages(cx);
-        self.filters
-            .update(cx, |filters, cx| filters.pick_mods_for(target, window, cx));
+        self.filters.update(cx, |filters, cx| {
+            filters.search_into(target, content, window, cx)
+        });
     }
 
     /// Opens the install page of `card`'s mod, for the picked modpack and
@@ -406,7 +414,7 @@ mod tests {
                 let from = OpenedFrom::Card(Default::default());
                 page.open_details(ModCard::new(mod_, Offer::Install), from, window, cx);
             }
-            page.search_mods_for("Alpha".into(), window, cx);
+            page.search_into("Alpha".into(), ContentType::Mods, window, cx);
         });
         assert_eq!(page.read_with(&cx, |page, cx| page.title(cx)), None);
     }

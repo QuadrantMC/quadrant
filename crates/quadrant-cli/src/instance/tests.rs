@@ -216,7 +216,14 @@ async fn what_never_ran_has_no_log_and_stops_at_once() {
     let world = folder.join("saves/Home");
     std::fs::create_dir_all(&world).unwrap();
     std::fs::write(world.join("level.dat"), "").unwrap();
-    assert!(show::losses(&folder).contains("(Home)"));
+    let old = folder.join("saves/Old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("level.dat_old"), "").unwrap();
+    assert!(show::losses(&folder).contains("(Home, Old)"));
+
+    std::fs::remove_dir_all(folder.join("saves")).unwrap();
+    std::fs::write(folder.join("saves"), "").unwrap();
+    assert!(show::losses(&folder).contains("can't look for them"));
 }
 
 #[tokio::test]

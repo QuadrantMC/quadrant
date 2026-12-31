@@ -4,9 +4,19 @@
 /// Quadrant reads are in its one section, so the first match wins and the value
 /// is everything after the `=`.
 pub(crate) fn ini_value(contents: &str, key: &str) -> Option<String> {
+    written(contents, key).map(unescape)
+}
+
+/// The value as it stands in the file, without the quotes around it. Somebody
+/// who writes a Windows path by hand rarely knows to escape it.
+pub(super) fn literal_value(contents: &str, key: &str) -> Option<String> {
+    written(contents, key).map(|value| value.trim_matches('"').to_string())
+}
+
+fn written<'a>(contents: &'a str, key: &str) -> Option<&'a str> {
     contents.lines().find_map(|line| {
         let (name, value) = line.split_once('=')?;
-        (name.trim() == key).then(|| unescape(value.trim()))
+        (name.trim() == key).then(|| value.trim())
     })
 }
 

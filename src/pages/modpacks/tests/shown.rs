@@ -158,6 +158,37 @@ fn the_main_button_goes_where_the_modpack_went_last(cx: &mut TestAppContext) {
     wait_shown(&mut cx, "play-pack-0");
 }
 
+#[gpui::test]
+fn the_main_button_says_where_the_modpack_goes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, mut cx) = open(dir.path(), cx);
+    for shown in ["applied-0", "apply-0"] {
+        go("where-0", "place-prism-survival", &mut cx);
+        wait_shown(&mut cx, shown);
+    }
+    let older = r#"{"uid":"net.minecraft","version":"1.20.1"}"#;
+    crate::test_app::write_instance(&dir.path().join("prism"), "survival", older);
+    let (page, mut cx) = again(dir.path(), &mut cx);
+    wait_shown(&mut cx, "apply-0");
+    let prism = page.read_with(&cx, |page, cx| page.list.read(cx).cards.prism.clone());
+    // The button asks for them when it is drawn.
+    wait_for(&mut cx, "its plans", |cx| {
+        prism.read_with(cx, |menus, _| !menus.plans_for("Pack").is_empty())
+    });
+    let mut goes_to = |place: Place| {
+        let text = |_: &mut Window, cx: &mut App| main_button::goes_to("Pack", &place, &prism, cx);
+        cx.update(text).to_string()
+    };
+    let minecraft = goes_to(Place::Minecraft);
+    assert_eq!(minecraft, "Apply to Minecraft Launcher");
+    let prism = goes_to(Place::Prism("survival".into()));
+    assert!(
+        prism.starts_with("Apply to Prism Launcher (survival)"),
+        "{prism}"
+    );
+    assert!(prism.contains("Will be switched to 1.21.1"), "{prism}");
+}
+
 /// Of two instances that have it, another suits the new version better.
 #[gpui::test]
 fn a_modpack_keeps_its_worlds_when_its_version_changes(cx: &mut TestAppContext) {
@@ -223,6 +254,8 @@ fn the_arrow_keys_go_through_the_places(cx: &mut TestAppContext) {
     // They come once the instances are read, and Prism's.
     wait_shown(&mut cx, "play-recorded");
     wait_shown(&mut cx, "place-prism-survival");
+    // The first one, which comes with the instances.
+    wait_shown(&mut cx, "play-recorded");
     // The third one is the last, and then the first comes again.
     press_keys("down down down down down", &mut cx);
     press_keys("enter", &mut cx);

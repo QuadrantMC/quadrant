@@ -17,7 +17,7 @@ use quadrant_core::{
     settings::PROXY,
 };
 
-use super::{hint, setting};
+use super::setting;
 use crate::{
     backend::Backend,
     i18n::{describe, t},
@@ -236,7 +236,7 @@ impl Render for Network {
             .child(self.kind.field())
             .children(own)
             .children(problem)
-            .child(hint(t("proxyHint")));
+            .child(widgets::hint(t("proxyHint")));
         div()
             .debug_selector(|| "network".into())
             .when(self.saved.is_none(), |this| this.opacity(0.5))

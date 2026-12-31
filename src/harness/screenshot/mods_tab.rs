@@ -10,14 +10,14 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use gpui::{Context, Entity, Pixels, Size, Window, point, px, rems, size};
+use gpui::{Context, Entity, Window, point, rems};
 use quadrant_core::{
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, PrereleaseChoice},
     modpacks::items::{PackItem, RulesChange},
 };
 use quadrant_host::QuadrantHost;
 
-use super::{Camera, NETWORK_SETTLE, Stage, WINDOW, settings::apply};
+use super::{Camera, NETWORK_SETTLE, SMALLEST, Stage, WINDOW, settings::apply};
 use crate::{
     backend::Backend,
     color_theme,
@@ -27,8 +27,6 @@ use crate::{
     prefs::Prefs,
     route::Route,
 };
-
-const SMALLEST: Size<Pixels> = size(px(800.), px(600.));
 
 const PACK: &str = "Cozy Fabric";
 const EMPTY: &str = "Nothing yet";
@@ -123,7 +121,7 @@ fn listed(id: &str) -> PackItem {
 
 /// Opens the page of the modpack `name`, runs `shoot` on its mods and goes back
 /// to the list.
-async fn in_page(
+pub(super) async fn in_page(
     stage: &Stage,
     name: &'static str,
     shoot: impl AsyncFnOnce(Entity<ModsTab>) -> Result<()>,
@@ -137,7 +135,7 @@ async fn in_page(
 }
 
 /// A jar of the Fabric mod `id`.
-fn jar(id: &str, name: &str, version: &str, needs: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn jar(id: &str, name: &str, version: &str, needs: &[&str]) -> Result<Vec<u8>> {
     let depends: serde_json::Map<_, _> = needs
         .iter()
         .map(|id| (id.to_string(), "*".into()))
@@ -345,7 +343,7 @@ async fn while_playing(stage: &Stage, camera: &Camera) -> Result<()> {
 }
 
 /// The looks besides the default one.
-fn looks(base: &Prefs) -> Vec<(&'static str, Prefs)> {
+pub(super) fn looks(base: &Prefs) -> Vec<(&'static str, Prefs)> {
     let locale = |locale| Prefs {
         locale,
         ..base.clone()
@@ -378,11 +376,17 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     stage.wheel(-450.)?;
     camera.take(stage, &picture("scrolled")).await?;
     stage.wheel(1_000_000.)?;
-    // The ⋯ of the first row.
+    // The ⋯ of the first row, which what is above it pushes down when that
+    // takes another line.
+    let down = match suffix {
+        "" => 23.9,
+        "-uk" => 28.5,
+        _ => 25.3,
+    };
     let menu = stage.update(|window, _| {
         let rem = window.rem_size();
         let width = window.viewport_size().width;
-        point(width - rems(4.9) * rem, rems(23.2) * rem)
+        point(width - rems(4.9) * rem, rems(down) * rem)
     })?;
     stage.press(menu, 1)?;
     stage.draw()?;

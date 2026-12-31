@@ -20,7 +20,7 @@ use crate::{
         entry_tabs::name,
         modpacks::{Tab, in_page},
     },
-    sign_in,
+    sign_in, widgets,
 };
 
 pub struct CreateForm {
@@ -83,7 +83,7 @@ impl Render for CreateForm {
                             .child(ui::text_field("instance-name", "name", &self.name))
                             .child(self.game.clone())
                             .child(
-                                ui::hint(t("newMinecraftLoaderHint"))
+                                widgets::hint(t("newMinecraftLoaderHint"))
                                     .debug_selector(|| "loader-hint".into()),
                             ),
                     ),

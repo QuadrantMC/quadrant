@@ -24,6 +24,7 @@ use crate::{
     i18n::{t, t_with},
     ops::InFlight,
     pages::{
+        content_words,
         mod_cards::{ModCards, PackView},
         mod_ui::{ModCard, Offer},
         pack_ui::{Back, Badge, about, back_button, cloud_date, facts, header_bar, header_notes},
@@ -68,8 +69,7 @@ impl SharedPack {
     ) -> Self {
         InFlight::<Op>::follow(cx);
         cx.observe(&installer, |_, _, cx| cx.notify()).detach();
-        let mut mods = ModCards::new(window, cx);
-        mods.show(cards(&modpack), cx);
+        let mods = ModCards::new(cards(&modpack), window, cx);
         Self {
             review: Review::of(&modpack.mods, &HashSet::new()),
             _trusting: trust_own_uploads(&modpack, cx),
@@ -113,11 +113,10 @@ impl PackView for SharedPack {
             Origin::Cloud(link) => (Some(link), None),
             Origin::Share(code) => (None, Some(code.as_str())),
         };
-        let mods = modpack.mods.len();
         let badges = link.map(|_| [Badge::Cloud, Badge::Synced].map(Badge::element));
         let about = about(
             &modpack.name,
-            facts(modpack.mod_loader, &modpack.version, Some(mods)),
+            facts(modpack.mod_loader, &modpack.version, Some(&modpack.mods)),
             badges.into_iter().flatten(),
             link.map(|link| cloud_date(link.synced_at)),
         );
@@ -163,7 +162,11 @@ impl PackView for SharedPack {
         )
         .debug_selector(|| "shared-header".into())
         .when(tally.pending > 0, |this| {
-            this.child(loading_status(tally.found, tally.asked))
+            let text = match content_words::has_packs(&modpack.mods) {
+                true => "loadingFiles",
+                false => "loadingMods",
+            };
+            this.child(loading_status(text, tally.found, tally.asked))
         })
         .children(header_notes(review::warnings(
             "shared-review",
@@ -172,7 +175,7 @@ impl PackView for SharedPack {
         let below = v_flex()
             .w_full()
             .children(self.sync_panel.clone())
-            .when(mods > 0, |this| {
+            .when(!modpack.mods.is_empty(), |this| {
                 this.child(self.cards.search_bar(self.cards.counts(), cx))
             });
         v_flex()
@@ -215,18 +218,20 @@ fn trust_own_uploads(modpack: &InstalledModpack, cx: &mut Context<SharedPack>) -
     })
 }
 
-/// The pack's mods as cards that only open in the web.
+/// The pack's mods as cards that only open in the web, then its resource packs
+/// and its shaders.
 fn cards(modpack: &InstalledModpack) -> Vec<ModCard> {
-    modpack
-        .mods
-        .iter()
+    let mut entries: Vec<_> = modpack.mods.iter().collect();
+    entries.sort_by_key(|entry| content_words::place_of(content_words::kind_of(entry)));
+    entries
+        .into_iter()
         .map(|installed| ModCard::installed(installed, Offer::Nothing))
         .collect()
 }
 
 /// "Loading mods… 3 / 12" under the header while providers are still being
 /// asked.
-fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
+fn loading_status(text: &str, loaded: usize, total: usize) -> impl IntoElement {
     h_flex()
         .debug_selector(|| "loading-mods".into())
         .mt_4()
@@ -236,7 +241,7 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
         .text_color(theme::palette().text_soft)
         .child(widgets::spinner())
         .child(t_with(
-            "loadingMods",
+            text,
             &[
                 ("loaded", &loaded.to_string()),
                 ("total", &total.to_string()),
@@ -247,7 +252,7 @@ fn loading_status(loaded: usize, total: usize) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quadrant_core::models::{InstalledMod, ModLoader, ModSource};
+    use quadrant_core::models::{InstalledMod, ModLoader, ModSource, ModType};
 
     fn pack(name: &str, mods: Vec<InstalledMod>) -> InstalledModpack {
         InstalledModpack {
@@ -269,6 +274,41 @@ mod tests {
         assert_eq!(cards.len(), 2);
         let nothing = |card: &ModCard| matches!(card.offer, Offer::Nothing);
         assert!(cards.iter().all(nothing));
+    }
+
+    #[gpui::test]
+    fn a_shared_packs_resource_packs_and_shaders_say_what_they_are(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |id: &str, mod_type: ModType| InstalledMod {
+            mod_type: mod_type.into(),
+            ..InstalledMod::minimal(
+                id.into(),
+                ModSource::Online,
+                format!("https://example.com/{id}"),
+            )
+        };
+        let mods = vec![
+            entry("glow", ModType::ShaderPack),
+            entry("look", ModType::ResourcePack),
+            entry("sodium", ModType::Mod),
+        ];
+        let ids: Vec<_> = cards(&pack("Alpha", mods.clone()))
+            .iter()
+            .map(|card| card.project.id.clone())
+            .collect();
+        assert_eq!(ids, ["sodium", "look", "glow"]);
+        let (_, mut cx) = crate::test_app::open(dir.path(), cx, |window, cx| {
+            let origin = Origin::Share("1234567".into());
+            let installer = cx.new(Installer::new);
+            SharedPack::new(pack("Alpha", mods), origin, None, installer, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(1000.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mod-kind-look").is_some());
+        assert!(cx.debug_bounds("mod-kind-glow").is_some());
+        assert!(cx.debug_bounds("mod-kind-sodium").is_none());
     }
 
     #[cfg(target_os = "linux")]

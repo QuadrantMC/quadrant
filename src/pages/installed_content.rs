@@ -29,7 +29,9 @@ use crate::{
     widgets,
 };
 use known::{Known, can_update};
-use model::{Row, SectionFiles, SectionRef, Selection, Shown, all_files, count_files, rows};
+use model::{
+    Row, SectionFiles, SectionRef, Selection, Shown, all_files, count_files, files_in, rows,
+};
 use op::Op;
 
 mod bar;
@@ -233,15 +235,32 @@ impl InstalledContentPage {
         found
     }
 
-    /// What the websites said about `files`, without those that nobody knows.
+    /// Those of `files` that the modpack didn't bring, which are the ones that
+    /// can be deleted and updated here.
+    fn without_modpacks(&self, files: &[SectionFiles]) -> Vec<SectionFiles> {
+        let mut own = files.to_vec();
+        for group in &mut own {
+            let listed = files_in(self.listed(), &group.section);
+            let of_modpack: Vec<_> = listed.filter(|file| file.is_of_modpack).collect();
+            group
+                .file_names
+                .retain(|name| !of_modpack.iter().any(|file| file.file_name == *name));
+        }
+        own.retain(|group| !group.file_names.is_empty());
+        own
+    }
+
+    /// What the websites said about `files`, without those that nobody knows and
+    /// those of the modpack.
     fn known_of(&self, files: &[SectionFiles]) -> Vec<(SectionRef, LooseFile)> {
-        let files = files.iter().flat_map(|group| {
-            let names = group.file_names.iter();
-            names.map(|name| (group.section.clone(), name))
+        let files = self.without_modpacks(files);
+        let files = files.into_iter().flat_map(|group| {
+            let names = group.file_names.into_iter();
+            names.map(move |name| (group.section.clone(), name))
         });
         files
             .filter_map(|(section, name)| {
-                let file = self.known.of(&section, name)?;
+                let file = self.known.of(&section, &name)?;
                 file.project.as_ref()?;
                 Some((section, file.clone()))
             })
@@ -281,7 +300,12 @@ impl InstalledContentPage {
         InFlight::start(Op::Check(all_files(self.listed())), cx);
     }
 
-    fn ask_delete(&mut self, files: Vec<SectionFiles>, window: &mut Window, cx: &mut App) {
+    fn ask_delete(&mut self, chosen: Vec<SectionFiles>, window: &mut Window, cx: &mut App) {
+        let files = self.without_modpacks(&chosen);
+        let text = match files == chosen {
+            true => "packDeleteText",
+            false => "packsOfModpackStay",
+        };
         let title = match &files[..] {
             [only] if only.file_names.len() == 1 => {
                 let name = self.name_of(&only.section, &only.file_names[0]);
@@ -290,7 +314,7 @@ impl InstalledContentPage {
             _ => t_count("packsDeleteTitle", count_files(&files), &[]),
         };
         Ask::destructive(title, t("delete")).open(
-            dialog::text(t("packDeleteText")),
+            dialog::text(t(text)),
             move |_, cx| {
                 InFlight::start(Op::Delete(files), cx);
             },

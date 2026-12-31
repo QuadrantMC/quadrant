@@ -258,7 +258,7 @@ impl ModInstallView {
         first.is_some()
     }
 
-    /// The mods it names, while it goes into no modpack that could have them or
+    /// What it names, while it goes into no modpack that could have them or
     /// lack them.
     pub(super) fn render_deps(
         &self,

@@ -1,5 +1,5 @@
-//! The jars of a modpack that nobody listed: finding out which mods they are,
-//! and the way to upload them.
+//! The files of a modpack that nobody listed: finding out what they are, and the
+//! way to upload the jars among them.
 
 use futures::{StreamExt as _, stream};
 use gpui::{
@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex};
 use quadrant_core::{
-    models::{LocalModpack, ModSource},
+    models::{LocalModpack, ModSource, ModType},
     modpacks::items::PackItem,
 };
 use quadrant_host::QuadrantHost;
@@ -27,12 +27,13 @@ use crate::{
     widgets,
 };
 
-/// A mod that a jar is, as one site has it.
+/// What a file is, as one site has it.
 #[derive(Clone, Debug)]
 pub(super) struct Proposal {
     pub file_name: String,
     pub name: SharedString,
     pub source: ModSource,
+    pub mod_type: ModType,
     pub id: String,
     pub download_url: String,
 }
@@ -76,6 +77,7 @@ async fn identify(host: QuadrantHost, modpack: String) -> anyhow::Result<Vec<Pro
             Some(Proposal {
                 file_name: found.file_name,
                 name: project.ok()?.name.into(),
+                mod_type: entry.content_type(),
                 source: entry.source,
                 id: entry.id,
                 download_url: entry.download_url,
@@ -138,7 +140,11 @@ impl ModsTab {
                     .mr_auto()
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .text_color(theme::palette().text_soft)
-                    .child(t("unknownMods")),
+                    .child(t(if self.has_packs() {
+                        "unknownFiles"
+                    } else {
+                        "unknownMods"
+                    })),
             )
             .when(changeable, |this| this.child(identify).children(upload))
     }
@@ -164,11 +170,15 @@ impl ModsTab {
                 let selector = id.clone();
                 let button = widgets::small_pill_button(id, Tone::Primary, site, None, cx)
                     .debug_selector(move || selector.to_string())
-                    .tooltip(t("identifyFrom"));
+                    .tooltip(t(match row.kind {
+                        None => "identifyFrom",
+                        Some(_) => "identifyFileFrom",
+                    }));
                 let op = ModOp::Register {
                     modpack: self.name.clone(),
                     id: proposal.id,
                     source: proposal.source,
+                    mod_type: proposal.mod_type,
                     download_url: proposal.download_url,
                 };
                 ops::op_button(button, op, ops::start, cx)

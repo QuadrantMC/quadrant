@@ -12,7 +12,7 @@ use crate::{
     i18n::t,
     instances::Group,
     pages::instances::ui,
-    while_playing,
+    while_playing, widgets,
     widgets::{Choice, Picker},
 };
 
@@ -59,7 +59,7 @@ impl OptionsForm {
 
     pub(super) fn render_while_playing(&self, cx: &mut Context<Self>) -> Div {
         let quits = self.own.while_playing == Some(WhilePlaying::Quit);
-        let hint = quits.then(|| ui::hint(t("whilePlayingQuitHint")));
+        let hint = quits.then(|| widgets::hint(t("whilePlayingQuitHint")));
         let picker = self.while_playing.field();
         let opens = self.own.open_log == Some(true);
         let label = t("openLogOnStart");

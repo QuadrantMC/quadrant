@@ -9,19 +9,19 @@ use crate::{
         folders::{numbered, remove_any},
         hash_file,
     },
-    game_dir::{ContentKind, GameDir},
+    game_dir::GameDir,
+    game_dir::chosen::follow_rename,
     install::copy_into_place,
     loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
-    models::ModSource,
+    models::{ContentKind, ModSource},
     on_off::{find_file, off_name, read_name},
     ports::{EventSink, SettingsStore},
     rules::Rules,
 };
 
-use super::game_settings::follow_rename;
-
 /// Finds out which projects the packs belong to and which have a newer file for
-/// this Minecraft version, or for any without one.
+/// this Minecraft version, or for any without one. A modpack's is updated with
+/// the modpack, so none is offered for it here.
 pub async fn check_content_updates(
     game_dir: &GameDir,
     kind: ContentKind,
@@ -33,7 +33,15 @@ pub async fn check_content_updates(
         mod_type: kind.mod_type(),
         minecraft,
     };
-    loose::look_up(&game_dir.content_folder(kind), file_names, wanted, settings).await
+    let folder = game_dir.content_folder(kind);
+    let mut found = loose::look_up(&folder, file_names, wanted, settings).await?;
+    let of_modpack = game_dir.content_of_modpack(kind);
+    for file in &mut found.files {
+        if of_modpack(&file.file_name) {
+            file.update = None;
+        }
+    }
+    Ok(found)
 }
 
 /// Puts the update that [`check_content_updates`] found in the place of the
@@ -46,6 +54,9 @@ pub async fn update_content_file(
     settings: &impl SettingsStore,
     events: &impl EventSink,
 ) -> Result<String> {
+    if game_dir.content_of_modpack(kind)(&file.file_name) {
+        return Err(ErrorCode::ContentOfModpack.into());
+    }
     let (new_name, download) = file.download_update(settings, events).await?;
     let folder = game_dir.content_folder(kind);
     let root = game_dir.root().to_path_buf();
@@ -116,8 +127,11 @@ mod tests {
     use super::*;
     use crate::{
         loose::tests::{modrinth_with, version},
+        pack_dir::PackDir,
         providers::Provider,
-        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
+        test_support::{
+            CollectingEvents, MemorySettings, ProviderServer, seed_pack_named, set_cache_dir,
+        },
     };
     use httpmock::Method::GET;
     use serde_json::json;
@@ -163,7 +177,7 @@ mod tests {
                 update: None,
                 ..found.clone()
             };
-            assert_eq!(&not_offered.changed_to(chosen), found);
+            assert_eq!(&not_offered.clone().changed_to(chosen), found);
             let name = update_content_file(&dir, kind, found, &settings, &events);
             assert_eq!(name.await.unwrap(), "New pack (2).zip");
             assert!(!packs.join(before).exists());
@@ -180,6 +194,19 @@ mod tests {
             let error = crate::error::user_facing(again.await.unwrap_err());
             assert_eq!(error.to_string(), "errorContentMissing");
             assert_eq!(std::fs::read(packs.join("Old.zip")).unwrap(), b"edited");
+
+            // A modpack's is updated with the modpack.
+            let game = tempfile::tempdir().unwrap();
+            let files = [("resourcepacks/Old.zip", "old")];
+            seed_pack_named(game.path(), "pack", Vec::new(), &files);
+            let dir = GameDir::minecraft(game.path());
+            let pack = PackDir::at(game.path(), "pack");
+            dir.link(&pack.lock().unwrap(), &pack).unwrap();
+            let names = vec!["Old.zip".to_string()];
+            let here = check_content_updates(&dir, kind, names, Some("1.21.1"), &settings);
+            assert_eq!(here.await.unwrap().files, [not_offered]);
+            let refused = update_content_file(&dir, kind, found, &settings, &events).await;
+            assert_eq!(refused.unwrap_err().to_string(), "errorContentOfModpack");
         }
     }
 

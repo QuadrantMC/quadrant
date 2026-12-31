@@ -70,6 +70,9 @@ impl App {
                     is_read && !matches!(tab.runs, Loadable::Loading)
                 })
         });
+        // What arrives while the runs are picked from would move the choice.
+        app.wait("every answer", |app| test_app::has_answers(&mut app.cx));
+        test_app::at_rest(&mut app.cx);
         app
     }
 

@@ -7,7 +7,7 @@ use quadrant_core::{
     error::ErrorCode,
     install::modpack::Replaced,
     links::{parse_share_code, share_link},
-    models::{InstalledMod, LocalModpack, ModLoader, ModSource, PrereleaseChoice},
+    models::{InstalledMod, LocalModpack, ModLoader, ModSource, ModType, PrereleaseChoice},
     modpacks::{listing_order, review::review_incoming_mods},
     pack_dir::clean_name,
     providers::{Project, get_versions},
@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
+    content::note_absent,
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
@@ -38,10 +39,10 @@ pub enum ModpackCommand {
         #[arg(long)]
         include_free: bool,
     },
-    /// Show a modpack and its mods.
+    /// Show a modpack with its mods, resource packs and shaders.
     Show {
         name: String,
-        /// List the mods as the modpack file records them, without asking the
+        /// List them as the modpack file records them, without asking the
         /// providers for details.
         #[arg(long)]
         no_details: bool,
@@ -79,7 +80,7 @@ pub enum ModpackCommand {
     Clear,
     /// Export a modpack as a file, for Quadrant or for other launchers.
     Export(ExportArgs),
-    /// List mods with a newer file for the modpack's version and loader.
+    /// List what has a newer file for the modpack's version and loader.
     Updates {
         name: String,
         /// Install every available update.
@@ -102,8 +103,7 @@ pub enum ModpackCommand {
     /// Share a modpack through Quadrant Share and print its link.
     Share {
         name: String,
-        /// Include the mods that are turned off. Whoever installs it has them
-        /// turned on.
+        /// Include what is turned off. Whoever installs it has it turned on.
         #[arg(long)]
         with_off: bool,
     },
@@ -155,7 +155,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                             modpack.name.clone(),
                             modpack.version.clone(),
                             modpack.mod_loader.to_string(),
-                            mod_count(modpack.mods.len()),
+                            contents(&modpack.mods),
                             modpack_flags(modpack),
                         ]
                     })
@@ -167,11 +167,8 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             let modpack = find_modpack(host, &name).await?;
             if no_details {
                 return Report::new(&modpack, |modpack| {
-                    let entries = modpack.mods.iter();
-                    let rows: Vec<_> = entries
-                        .map(|entry| mod_row(modpack, &entry.into()))
-                        .collect();
-                    describe_modpack(modpack, &rows)
+                    let mods: Vec<_> = modpack.mods.iter().map(Project::from).collect();
+                    describe_modpack(modpack, &mods)
                 });
             }
             let lookups = join_all(modpack.mods.iter().map(project_of)).await;
@@ -180,12 +177,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             mods.sort_by_key(|mod_| std::cmp::Reverse(mod_.download_count));
             let shown = ModpackWithMods { modpack, mods };
             Report::new(&shown, |shown| {
-                let rows = shown
-                    .mods
-                    .iter()
-                    .map(|mod_| mod_row(&shown.modpack, mod_))
-                    .collect::<Vec<_>>();
-                describe_modpack(&shown.modpack, &rows)
+                describe_modpack(&shown.modpack, &shown.mods)
             })
         }
         ModpackCommand::Create {
@@ -220,7 +212,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModpackCommand::Delete { name, yes } => {
             find_modpack(host, &name).await?;
-            confirm(&format!("Delete the modpack {name} and its mods?"), yes)?;
+            confirm(&format!("Delete the modpack {name} and its files?"), yes)?;
             let deleted = host.move_modpack_to_deleted(&name)?;
             Report::new(&deleted, |deleted| {
                 format!("Deleted {name}. {}", way_back(deleted))
@@ -229,9 +221,11 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         ModpackCommand::Apply { name } => {
             require_others(host)?;
             if find_modpack(host, &name).await?.is_applied {
+                note_absent(ctx, &name).await;
                 return Ok(Report::message(format!("{name} is already applied.")));
             }
             explain_apply(ctx, host.frontend_apply_modpack(name.clone()))?;
+            note_absent(ctx, &name).await;
             Ok(Report::message(format!("Applied {name}.")))
         }
         ModpackCommand::Clear => {
@@ -473,6 +467,7 @@ pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> R
     confirm_replace(&ctx.host, &installed, yes)?;
     let _progress = ctx.out.track_progress(&ctx.host);
     ctx.host.install_modpack(modpack).await?;
+    note_absent(ctx, &installed).await;
     Ok(Report::message(format!("Installed {installed}.")))
 }
 
@@ -532,7 +527,7 @@ fn unverifiable_files_warning(mods: &[InstalledMod]) -> Option<String> {
     }
     if !review.online.is_empty() {
         paragraphs.push(format!(
-            "These mods download from links, not from Modrinth or CurseForge:\n{}",
+            "These files download from links, not from Modrinth or CurseForge:\n{}",
             list(
                 review
                     .online
@@ -570,14 +565,14 @@ fn unverifiable_files_warning(mods: &[InstalledMod]) -> Option<String> {
 pub fn confirm_replace(host: &QuadrantHost, name: &str, yes: bool) -> Result<()> {
     if host.replaced_by_install(name, None)? != Replaced::Nothing {
         confirm(
-            &format!("Replace the local modpack {name}? Its mods the new copy lacks are deleted."),
+            &format!("Replace the local modpack {name}? What the new copy lacks of it is deleted."),
             yes,
         )?;
     }
     Ok(())
 }
 
-fn describe_modpack<const N: usize>(modpack: &LocalModpack, rows: &[[String; N]]) -> String {
+fn describe_modpack(modpack: &LocalModpack, projects: &[Project]) -> String {
     let flags = modpack_flags(modpack);
     let mut text = format!(
         "{}  {}  {}{}{flags}\n{}",
@@ -587,41 +582,71 @@ fn describe_modpack<const N: usize>(modpack: &LocalModpack, rows: &[[String; N]]
         if flags.is_empty() { "" } else { "  " },
         mods_and_off(modpack)
     );
-    if !rows.is_empty() {
-        text.push_str("\n\n");
-        text.push_str(&table(rows));
+    for (mod_type, heading) in [
+        (ModType::Mod, ""),
+        (ModType::ResourcePack, "Resource packs\n"),
+        (ModType::ShaderPack, "Shaders\n"),
+    ] {
+        let rows: Vec<_> = projects
+            .iter()
+            .filter_map(|project| {
+                let mut mods = modpack.mods.iter();
+                let is_it = |entry: &&InstalledMod| {
+                    entry.id == project.id && entry.source == project.source
+                };
+                let entry = mods.find(is_it)?;
+                (entry.content_type() == mod_type).then(|| mod_row(modpack, entry, project))
+            })
+            .collect();
+        if !rows.is_empty() {
+            text.push_str(&format!("\n\n{heading}{}", table(&rows)));
+        }
     }
     text
 }
 
 fn mods_and_off(modpack: &LocalModpack) -> String {
-    let mods = mod_count(modpack.mods.len());
+    let mods = contents(&modpack.mods);
     match modpack.mods_off().count() {
         0 => mods,
         off => format!("{mods}, {off} off"),
     }
 }
 
-pub fn mod_count(count: usize) -> String {
-    if count == 1 {
-        "1 mod".to_string()
-    } else {
-        format!("{count} mods")
+/// How much a modpack has of each type.
+fn contents(mods: &[InstalledMod]) -> String {
+    let counts = [
+        (ModType::Mod, "mod"),
+        (ModType::ResourcePack, "resource pack"),
+        (ModType::ShaderPack, "shader"),
+    ];
+    let counts: Vec<_> = counts
+        .into_iter()
+        .filter_map(|(mod_type, name)| {
+            let of_type = mods.iter().filter(|entry| entry.content_type() == mod_type);
+            match of_type.count() {
+                0 => None,
+                1 => Some(format!("1 {name}")),
+                count => Some(format!("{count} {name}s")),
+            }
+        })
+        .collect();
+    if counts.is_empty() {
+        return "0 mods".to_string();
     }
+    counts.join(", ")
 }
 
 /// A mod of the pack, with the file it was installed from, which says more
 /// than the provider's version label (a date on CurseForge, an opaque id on
 /// Modrinth), and how it is here.
-fn mod_row(modpack: &LocalModpack, project: &Project) -> [String; 5] {
-    let mut mods = modpack.mods.iter();
-    let entry = mods.find(|entry| entry.id == project.id && entry.source == project.source);
+fn mod_row(modpack: &LocalModpack, entry: &InstalledMod, project: &Project) -> [String; 5] {
     [
         project.name.clone(),
         project.id.clone(),
         args::source_name(&project.source).to_string(),
-        entry.map_or_else(String::new, |entry| file_name(&entry.download_url)),
-        entry.map_or_else(String::new, |entry| mod_state(modpack, entry)),
+        file_name(&entry.download_url),
+        mod_state(modpack, entry),
     ]
 }
 
@@ -714,6 +739,59 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn resource_packs_and_shaders_are_listed_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let host = &ctx.host;
+        host.create_modpack("Pack".to_string(), "1.21.1".to_string(), ModLoader::Fabric)
+            .await
+            .unwrap();
+        for (name, mod_type) in [
+            ("Look.zip", ModType::ResourcePack),
+            ("one.jar", ModType::Mod),
+            ("Glow.zip", ModType::ShaderPack),
+        ] {
+            let entry = InstalledMod {
+                mod_type: mod_type.into(),
+                ..InstalledMod::minimal(
+                    name.to_string(),
+                    ModSource::Online,
+                    format!("https://files.example.com/{name}"),
+                )
+            };
+            host.register_mod(entry, "Pack".to_string()).await.unwrap();
+        }
+        let folder = host.get_modpacks_folder().unwrap().join("Pack");
+        std::fs::create_dir_all(folder.join("resourcepacks")).unwrap();
+        std::fs::write(folder.join("resourcepacks/Look.zip"), "modpack").unwrap();
+        let own = dir.path().join("mc/resourcepacks");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("Look.zip"), "own").unwrap();
+
+        let apply = ModpackCommand::Apply {
+            name: "Pack".to_string(),
+        };
+        run(apply, &ctx).await.unwrap();
+        let absent = host.absent_content("Pack").await.unwrap();
+        assert_eq!(
+            absent[0].content.kept_out[0].to_string(),
+            "resourcepacks/Look.zip"
+        );
+        let show = ModpackCommand::Show {
+            name: "Pack".to_string(),
+            no_details: true,
+        };
+        let shown = run(show, &ctx).await.unwrap();
+        assert_eq!(
+            shown.rendered(false).unwrap().unwrap(),
+            "Pack  1.21.1  Fabric  applied\n1 mod, 1 resource pack, 1 shader\n\n\
+             one.jar  one.jar  online  one.jar\n\n\
+             Resource packs\nLook.zip  Look.zip  online  Look.zip\n\n\
+             Shaders\nGlow.zip  Glow.zip  online  Glow.zip"
+        );
+    }
+
     #[test]
     fn installs_name_the_files_quadrant_cant_verify() {
         let verified = InstalledMod {
@@ -747,7 +825,7 @@ mod tests {
         };
         assert_eq!(
             unverifiable_files_warning(&[verified, old, link]).unwrap(),
-            "Quadrant can't verify these files. The pack was shared from an older version of Quadrant.\n  Lithium\n\nThese mods download from links, not from Modrinth or CurseForge:\n  link (files.example.com)"
+            "Quadrant can't verify these files. The pack was shared from an older version of Quadrant.\n  Lithium\n\nThese files download from links, not from Modrinth or CurseForge:\n  link (files.example.com)"
         );
     }
 

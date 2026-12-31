@@ -164,6 +164,7 @@ impl InstalledContentPage {
             button.debug_selector(move || id.into())
         };
         let has_updates = !self.updates_of(files).is_empty();
+        let keeps_all = self.without_modpacks(files).is_empty();
         let chosen = |this: &Self| match &this.selection {
             Some(selection) => selection.groups().to_vec(),
             None => Vec::new(),
@@ -198,7 +199,7 @@ impl InstalledContentPage {
             MdIcon::Delete,
             cx,
         )
-        .map(widgets::disabled_when(none || held))
+        .map(widgets::disabled_when(keeps_all || held))
         .on_click(cx.listener(move |this, _, window, cx| {
             let files = chosen(this);
             this.ask_delete(files, window, cx);

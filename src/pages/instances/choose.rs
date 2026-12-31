@@ -8,7 +8,6 @@ use gpui::{
 use gpui_component::v_flex;
 use quadrant_core::error::ErrorCode;
 
-use super::ui;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
@@ -20,7 +19,7 @@ use crate::{
     ops::{InFlight, Op as _},
     pages::modpacks::in_words,
     snackbar::{self, SnackbarKind},
-    widgets::{Choice, Picker},
+    widgets::{self, Choice, Picker},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,10 +39,12 @@ struct Chooser {
 }
 
 /// The modpacks other than `but` that are played with the instance `id`.
-fn players(id: &str, but: &str, instances: &Instances) -> Vec<String> {
+pub(super) fn players(id: &str, but: Option<&str>, instances: &Instances) -> Vec<String> {
     let entries = instances.entries().iter();
     let players = entries.filter_map(|entry| match entry {
-        Entry::Pack(entry) if entry.plays.as_deref() == Some(id) && entry.pack != but => {
+        Entry::Pack(entry)
+            if entry.plays.as_deref() == Some(id) && Some(entry.pack.as_str()) != but =>
+        {
             Some(entry.pack.clone())
         }
         _ => None,
@@ -62,7 +63,7 @@ impl Chooser {
         let others = instances.all().iter().map(|info| info.instance.clone());
         let others = others.filter(|instance| entry.plays.as_deref() != Some(instance.id()));
         let others = others.map(|instance| {
-            let players = in_words(&players(instance.id(), &entry.pack, instances));
+            let players = in_words(&players(instance.id(), Some(&entry.pack), instances));
             let name = players.unwrap_or_else(|| instance.name.clone());
             let title = format!("{name} ({})", mismatch::facts(&instance));
             Choice::new(title, Worlds::Of(instance.id().to_string()))
@@ -110,7 +111,7 @@ impl Chooser {
             },
             Worlds::New => with_old(t("newWorldsHint")),
             Worlds::Of(id) => {
-                let players = in_words(&players(id, pack, instances));
+                let players = in_words(&players(id, Some(pack), instances));
                 with_old(match players {
                     Some(names) => t_with("takesWorldsHint", &[("name", pack), ("names", &names)]),
                     None => t_with("takesOwnWorldsHint", &[("name", pack)]),
@@ -124,15 +125,7 @@ impl Chooser {
         let started = match &self.chosen {
             Worlds::Own if self.entry.shared_with.is_empty() => true,
             Worlds::Own => InFlight::start(Op::Unshare(pack), cx),
-            Worlds::New => {
-                let new = Op::PlaceModpack {
-                    pack,
-                    to: None,
-                    take_game: false,
-                    bind: Some(true),
-                };
-                InFlight::start(new, cx)
-            }
+            Worlds::New => InFlight::start(Op::NewWorlds(pack), cx),
             Worlds::Of(id) => share(pack, id.clone(), cx),
         };
         if !started {
@@ -146,7 +139,7 @@ impl Chooser {
 fn share(pack: String, id: String, cx: &mut App) -> bool {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
-    let players = players(&id, &pack, instances);
+    let players = players(&id, Some(&pack), instances);
     let info = instances.get(&id);
     let keep = info.and_then(|info| {
         let mut players = players.iter();
@@ -182,7 +175,7 @@ impl Render for Chooser {
         v_flex()
             .gap_2()
             .child(picker.debug_selector(|| "choose-worlds".into()))
-            .child(ui::hint(hint).debug_selector(|| "worlds-hint".into()))
+            .child(widgets::hint(hint).debug_selector(|| "worlds-hint".into()))
     }
 }
 

@@ -20,6 +20,10 @@ impl Instances {
     /// Keeps the binding of the modpack `from` after it got the name `to`, or
     /// forgets it after the modpack was deleted.
     pub fn follow_binding(&self, from: &str, to: Option<&str>) -> Result<()> {
+        // The lock would make the folder, also for who never had an instance.
+        if !self.root()?.is_dir() {
+            return Ok(());
+        }
         let lock = self.lock()?;
         self.rebind(&lock, from, |_, was_bound| to.filter(|_| was_bound))
     }
@@ -87,5 +91,14 @@ mod tests {
         instances.follow_binding("Renamed", None).unwrap();
         instances.bind("Other", None).unwrap();
         assert!(bound("a").is_empty() && bound("b").is_empty());
+    }
+
+    #[test]
+    fn a_modpack_without_instances_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let instances = Instances::new(dir.path());
+        instances.follow_binding("Pack", Some("Renamed")).unwrap();
+        instances.follow_binding("Renamed", None).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

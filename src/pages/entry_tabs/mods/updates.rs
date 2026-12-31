@@ -1,4 +1,4 @@
-//! The updates of a modpack's mods: what a check found, which of them are
+//! The updates of what a modpack lists: what a check found, which of them are
 //! ticked, and what changed in each.
 
 use std::collections::HashMap;
@@ -404,7 +404,12 @@ impl ModsTab {
                 let error = error.unwrap_or_default();
                 let amount = errors.len().to_string();
                 let values = [("amount", amount.as_str()), ("error", &error)];
-                let note = widgets::note_of_names(t_with("modUpdatesUnchecked", &values));
+                let key = if self.has_packs() {
+                    "fileUpdatesUnchecked"
+                } else {
+                    "modUpdatesUnchecked"
+                };
+                let note = widgets::note_of_names(t_with(key, &values));
                 widgets::note_with(note, Some(self.check_again(cx)))
             }
             Part::UpToDate => {
@@ -412,7 +417,11 @@ impl ModsTab {
                     .debug_selector(|| "up-to-date".into())
                     .child(widgets::empty_state(
                         MdIcon::Check,
-                        t("allModsUpToDate"),
+                        t(if self.has_packs() {
+                            "allFilesUpToDate"
+                        } else {
+                            "allModsUpToDate"
+                        }),
                         SharedString::default(),
                     ))
             }
@@ -505,7 +514,11 @@ impl ModsTab {
         let (from, to) = text::versions(&old, &release.listed.file_name);
         let mut line = format!("{from} → {to}");
         if row.state.prereleases == PrereleaseChoice::Always {
-            line = format!("{line} · {}", t("prereleasesOnHere"));
+            let on_here = match row.kind {
+                None => t("prereleasesOnHere"),
+                Some(_) => t("prereleasesOnFile"),
+            };
+            line = format!("{line} · {on_here}");
         }
         let mut badges: Vec<_> = mod_ui::release_badge(release.listed.release_type)
             .into_iter()
@@ -677,6 +690,7 @@ impl ModsTab {
             let op = PackOp {
                 modpack: self.name.clone(),
                 items: vec![row.item.clone()],
+                only_mods: row.kind.is_none(),
                 change: Change::Rules(RulesChange {
                     locked: Some(false),
                     ..RulesChange::default()
@@ -714,7 +728,12 @@ impl ModsTab {
             match locked.count() {
                 0 => self.name.clone().into(),
                 locked => {
-                    let locked = t_count("modsLocked", locked, &[]);
+                    let key = if self.has_packs() {
+                        "filesLocked"
+                    } else {
+                        "modsLocked"
+                    };
+                    let locked = t_count(key, locked, &[]);
                     format!("{} · {locked}", self.name).into()
                 }
             }
