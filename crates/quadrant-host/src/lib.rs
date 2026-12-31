@@ -288,6 +288,7 @@ impl QuadrantHost {
     }
 
     /// Whether the launcher is shown, which it never is in a build without it.
+    /// [`Launcher::access`] also says whether it waits for a Quadrant ID.
     pub fn shows_launcher(&self) -> bool {
         #[cfg(feature = "launcher")]
         return self.launcher().is_shown();
@@ -296,16 +297,25 @@ impl QuadrantHost {
     }
 
     /// [`Self::shows_launcher`] for a process that is only here for a moment: asks
-    /// the server first, unless it lately said that the account has it.
+    /// the server first, unless it lately said that the account has it or, signed
+    /// out, that everybody has.
     #[cfg(feature = "launcher")]
     pub async fn is_launcher_shown(&self) -> bool {
         let launcher = self.launcher();
         if !(launcher.is_shown() && launcher.answer_is_fresh())
-            && let Err(error) = self.get_account_info().await
+            && let Err(error) = self.inner.session.ask_for_features().await
         {
-            log::warn!("Couldn't ask which features the account has: {error:#}");
+            log::warn!("Couldn't ask which features there are: {error:#}");
         }
         launcher.is_shown()
+    }
+
+    /// Keeps [`Launcher::access`] right while nobody is signed in, for as long
+    /// as the future is polled: what everybody has can be changed at any time.
+    /// [`Self::start_background_workers`] does it for whoever is signed in.
+    #[cfg(feature = "launcher")]
+    pub async fn follow_features_of_all(&self) {
+        self.inner.session.follow_features_of_all().await;
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEvent> {

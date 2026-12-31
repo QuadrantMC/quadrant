@@ -143,19 +143,20 @@ To try it from a build, put both files under a scratch folder's `krunner/dbusplu
 
 ## Rollouts
 
-A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups, and the account that the API answers with names it in `features`. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
+A release can contain a feature that only some accounts see. The first is `launcher`: the Instances page, Play, the Minecraft accounts, their settings and `quadrantmc`'s `minecraft`, `instance`, `world`, `server`, `screenshot` and `datapack`. Who has it is set on Quadrant ID's admin page, through groups and for a share of everybody, and the account that the API answers with names it in `features`. What everybody has, `GET /api/v3/features` says without a sign-in. Names that a build doesn't know are ignored. This decides what Quadrant shows and is no security barrier: anybody can build Quadrant with it shown.
 
-`crates/quadrant-host/src/launcher/gate.rs` decides whether the launcher is shown, for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
+`crates/quadrant-host/src/launcher/gate.rs` decides what there is of the launcher (`LauncherAccess`: `Hidden`, `NeedsQuadrantId` or `Shown`), for the app (`src/launcher.rs`), `quadrantmc` and the host itself:
 
-- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes, while somebody is signed in.
-- Signed out, or before a server said anything, it is hidden.
+- It is shown to an account that has it, and while a game or an install of an instance is under way, whichever Quadrant process started it. So taking it back hides it at once, except from somebody who plays: then it goes when the game ends. When another process is done, the app notices within seconds, also while signed out. Whether one has started something it looks every 5 minutes.
+- Signed out, it is hidden until everybody has it. Then it is there but needs a Quadrant ID: the host refuses to play, install and make instances, a demo too (`ErrorCode::QuadrantIdNeeded`), and the app asks people to sign in where Play would be. What people already have stays theirs: worlds, folders, logs, export, delete and stopping a game work. Once somebody signs in, only what their account has counts, and giving it to fewer than everybody hides it from the signed-out again.
+- Before a server said anything, it is hidden.
 - Hidden, Quadrant looks and acts as a build without the feature. It contacts none of the launcher's servers and doesn't ask for `minecraft:access` when signing in. Instances stay on the disk, and are back when it is shown again. A modpack that is renamed or deleted still takes them along.
 
-The last answer is in `config.json` (`accountFeatures`) with the sign-in it was for, and is never synced. A start begins with it, also without a network, and signing out or another sign-in forgets it.
+The last answer is in `config.json` with the sign-in it was for, and is never synced: `accountFeatures` for the account, `featuresOfAll` for everybody. A start begins with it, also without a network. Signing out or another sign-in forgets the account's.
 
-A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
+A change arrives without a restart, within an hour while Quadrant runs. The app asks for the account when it starts, after each sign-in, whenever the Account page is opened and each time the access token is renewed, which is every 45 minutes with the tokens of today. The host asks by itself when the last answer is 55 minutes old, and looks at that every 5 minutes. Signed out, the host asks what everybody has when the app starts, when somebody signs out, and as often as for an account. To see a change at once, open the Account page. `quadrantmc` asks before a command of the launcher if the last answer is that old or said no.
 
-A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher.
+A debug build shows a feature whatever the server says with its name in `QUADRANT_FEATURES`, which takes several separated by commas: `QUADRANT_FEATURES=launcher cargo run -- --data-dir ...`. A release build ignores it. Tests set `QuadrantHostOptions::features` instead. `scripts/screenshots-linux.sh` takes the pictures of what a release shows at first, and with `QUADRANT_FEATURES=launcher` those with the launcher. What the signed-out see once everybody has it is the scene `sign-in` among them, and `test_app::open_to_everybody` in a test.
 
 ### Before the launcher is opened to anybody
 
@@ -166,7 +167,7 @@ With it shown, the app asks Quadrant ID for the scope `minecraft:access`, and th
 3. Deploy the website, whose admin pages offer the scope and the rollouts only from then on.
 4. As an administrator, add `minecraft:access` to the allowed scopes of the Quadrant client. An account that gets the launcher before this step stays signed in, but the sign-in that connecting Minecraft needs is refused.
 
-Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
+Whoever was signed in when they got it has a token without the scope, and so has everyone after their first sign-in, since Quadrant only learns from it that they have the launcher, unless everybody has it. Everything else works for them, and the card of the Minecraft accounts asks them to sign in once more (`MinecraftError::SignInAgain`).
 
 ## Minecraft accounts
 

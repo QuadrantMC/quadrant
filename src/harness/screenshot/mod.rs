@@ -27,6 +27,8 @@ mod mods;
 mod motion;
 mod samples;
 mod settings;
+#[cfg(feature = "launcher")]
+mod sign_in;
 mod store;
 mod title_bar;
 
@@ -88,6 +90,10 @@ enum Scene {
     /// The lines of a log, searched and selected.
     #[cfg(feature = "launcher")]
     Log,
+    /// What asks the signed-out for a Quadrant ID, once everybody has the
+    /// launcher.
+    #[cfg(feature = "launcher")]
+    SignIn,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -128,6 +134,8 @@ impl Scene {
         Scene::Instances,
         #[cfg(feature = "launcher")]
         Scene::Log,
+        #[cfg(feature = "launcher")]
+        Scene::SignIn,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -160,6 +168,8 @@ impl Scene {
             Scene::Instances => "instances",
             #[cfg(feature = "launcher")]
             Scene::Log => "log",
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => "sign-in",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -174,7 +184,7 @@ impl Scene {
 
     fn needs_launcher(self) -> bool {
         #[cfg(feature = "launcher")]
-        return matches!(self, Scene::Instances | Scene::Log);
+        return matches!(self, Scene::Instances | Scene::Log | Scene::SignIn);
         #[cfg(not(feature = "launcher"))]
         false
     }
@@ -219,6 +229,8 @@ impl Scene {
             Scene::Instances => instances::page(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::Log => log_text::log(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::SignIn => sign_in::to_play(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,

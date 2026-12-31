@@ -10,6 +10,8 @@ use quadrant_core::{
     ports::{EventSink as _, SettingsStore as _},
     settings,
 };
+#[cfg(feature = "launcher")]
+use tokio::sync::Notify;
 use tokio::{sync::Mutex, task::JoinHandle, time::interval};
 use uuid::Uuid;
 
@@ -20,7 +22,10 @@ use crate::{
     notifications::Notifications,
 };
 #[cfg(feature = "launcher")]
-use crate::{launcher::Launcher, minecraft::Minecraft};
+use crate::{
+    launcher::{Launcher, gate::FeaturesOf},
+    minecraft::Minecraft,
+};
 
 const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// How often the background work checks whether the access token is there and
@@ -29,10 +34,14 @@ const SETTINGS_SYNC_INTERVAL: Duration = Duration::from_secs(120);
 /// can fire.
 const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
-/// How often it is looked whether the last answer about the account's features
-/// is too old.
+/// How often it is looked whether the last answer about the features is too
+/// old.
 #[cfg(feature = "launcher")]
 const FEATURES_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// How long signing out waits to hear which features everybody has.
+#[cfg(feature = "launcher")]
+const FEATURES_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whoever is signed in on this computer.
 pub(crate) struct Session {
@@ -44,6 +53,9 @@ pub(crate) struct Session {
     minecraft: Arc<Minecraft>,
     #[cfg(feature = "launcher")]
     launcher: Launcher,
+    /// Told that nobody is signed in, for [`Self::follow_features_of_all`].
+    #[cfg(feature = "launcher")]
+    signed_out: Notify,
     /// The background work while it runs. Signing in or out replaces it, so
     /// nothing of one account reaches the next.
     work: Mutex<Option<JoinHandle<()>>>,
@@ -67,6 +79,8 @@ impl Session {
             minecraft,
             #[cfg(feature = "launcher")]
             launcher,
+            #[cfg(feature = "launcher")]
+            signed_out: Notify::new(),
             work: Mutex::default(),
         }
     }
@@ -85,19 +99,27 @@ impl Session {
         end(&mut work).await;
         self.notifications.clear();
         #[cfg(feature = "launcher")]
-        self.forget_once_signed_out();
+        if self.forget_once_signed_out() {
+            self.signed_out.notify_one();
+        }
     }
 
-    /// While someone is signed in, a key here may be the one of another
-    /// process's sign-in.
     #[cfg(feature = "launcher")]
-    fn forget_once_signed_out(&self) {
-        if !matches!(self.account.is_signed_in(), Ok(false)) {
-            return;
+    fn is_signed_out(&self) -> bool {
+        matches!(self.account.is_signed_in(), Ok(false))
+    }
+
+    /// Returns whether nobody is signed in. While someone is, a key here may be
+    /// the one of another process's sign-in.
+    #[cfg(feature = "launcher")]
+    fn forget_once_signed_out(&self) -> bool {
+        if !self.is_signed_out() {
+            return false;
         }
         if let Err(error) = self.minecraft.forget().and(self.forget_features()) {
             log::warn!("Couldn't forget the last account: {error:#}");
         }
+        true
     }
 
     #[cfg(feature = "launcher")]
@@ -120,8 +142,9 @@ impl Session {
             let is_signed_in = || self.account.is_signed_in().unwrap_or(false);
             let kept = match &answer {
                 Ok(info) => login.and_then(|login| {
+                    let (of, features) = (FeaturesOf::Account, &info.features);
                     self.launcher
-                        .keep_answer(login, asked, &info.features, is_signed_in)
+                        .keep_answer(of, login, asked, features, is_signed_in)
                 }),
                 Err(error) => {
                     if is_signed_out(error) {
@@ -136,6 +159,59 @@ impl Session {
             self.launcher.decide();
         }
         answer
+    }
+
+    /// Asks the server which features everybody has, and keeps them unless
+    /// somebody has signed in meanwhile.
+    #[cfg(feature = "launcher")]
+    async fn features_of_all(&self) -> Result<()> {
+        let login = self.config.get(&LAST_LOGIN)?;
+        let asked = chrono::Utc::now().timestamp_millis();
+        let features = self.account.get_features_of_all().await?;
+        self.keep_features_of_all(login, asked, &features)
+    }
+
+    #[cfg(feature = "launcher")]
+    fn keep_features_of_all(
+        &self,
+        login: Option<String>,
+        asked: i64,
+        features: &[String],
+    ) -> Result<()> {
+        let of = FeaturesOf::All;
+        let still = || self.is_signed_out();
+        let kept = self.launcher.keep_answer(of, login, asked, features, still);
+        self.launcher.decide();
+        kept
+    }
+
+    /// Asks the server what whoever is here has: the account, or everybody while
+    /// nobody is signed in.
+    #[cfg(feature = "launcher")]
+    pub(crate) async fn ask_for_features(&self) -> Result<()> {
+        match self.account_info().await {
+            Err(error) if is_signed_out(&error) => self.features_of_all().await,
+            answer => answer.map(drop),
+        }
+    }
+
+    /// Follows which features everybody has while nobody is signed in, until it
+    /// is dropped. It asks whenever [`Self::stop_work`] found nobody and when
+    /// the last answer is old.
+    #[cfg(feature = "launcher")]
+    pub(crate) async fn follow_features_of_all(&self) {
+        loop {
+            let told = tokio::time::timeout(FEATURES_CHECK_INTERVAL, self.signed_out.notified());
+            let is_told = told.await.is_ok();
+            // Another process can have asked, or have started something.
+            self.launcher.decide();
+            if (is_told || !self.launcher.answer_is_fresh())
+                && self.is_signed_out()
+                && let Err(error) = self.features_of_all().await
+            {
+                log::warn!("Couldn't ask which features everybody has: {error:#}");
+            }
+        }
     }
 
     /// Follows which features the account has. The app also asks for the
@@ -163,11 +239,28 @@ impl Session {
         let mut work = self.work.lock().await;
         let was_working = end(&mut work).await;
         self.notifications.forget();
+        #[cfg(not(feature = "launcher"))]
         let signed_out = self.account.sign_out().await;
         #[cfg(feature = "launcher")]
-        let signed_out = signed_out
-            .and(self.minecraft.forget())
-            .and(self.forget_features());
+        let signed_out = {
+            // Known by the time that the account's own features go, so that a
+            // launcher which everybody has isn't gone for a moment.
+            let asked = chrono::Utc::now().timestamp_millis();
+            let of_all = self.account.get_features_of_all();
+            let of_all = tokio::time::timeout(FEATURES_TIMEOUT, of_all);
+            let (signed_out, of_all) = tokio::join!(self.account.sign_out(), of_all);
+            if let Ok(Ok(features)) = of_all
+                && let Err(error) = self
+                    .config
+                    .get(&LAST_LOGIN)
+                    .and_then(|login| self.keep_features_of_all(login, asked, &features))
+            {
+                log::warn!("Couldn't keep which features everybody has: {error:#}");
+            }
+            signed_out
+                .and(self.minecraft.forget())
+                .and(self.forget_features())
+        };
         if was_working {
             *work = Some(self.spawn_work());
         }

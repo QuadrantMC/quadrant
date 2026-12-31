@@ -10,6 +10,7 @@ use quadrant_core::{
     account::minecraft::{MinecraftError, Protection, skins::Skins},
     error::user_facing,
     events::{GameEnd, HostEvent, PlayingAs},
+    give_up::GiveUp,
     launcher::{files::Check, sources::Sources},
     models::{EnvVar, InstalledMod, JavaChoice, ModType, QuickPlay},
 };
@@ -17,7 +18,7 @@ use serde_json::json;
 use sha1::{Digest as _, Sha1};
 use tokio::sync::broadcast;
 
-use super::*;
+use super::{gate::FeaturesOf, *};
 use crate::{
     QuadrantHost,
     launcher::slot::Slot,
@@ -811,7 +812,9 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     let hidden = release(&games);
     assert!(!hidden.is_shown());
     let granted = ["launcher".to_string()];
-    hidden.keep_answer(None, 0, &granted, || true).unwrap();
+    hidden
+        .keep_answer(FeaturesOf::Account, None, 0, &granted, || true)
+        .unwrap();
     games.launcher = release(&games);
     assert!(games.launcher.is_shown());
     games.demo().await.unwrap();
@@ -825,7 +828,7 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     assert!(next.is_shown());
 
     next.stop("a", Stop::Politely).await.unwrap();
-    let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+    let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(LauncherAccess::Hidden);
     next_event(&mut games.events, hidden).await;
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown() && !next.is_shown());
@@ -836,6 +839,52 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     games.launcher.stop("a", Stop::ByForce).await.unwrap();
     next_event(&mut games.events, hidden).await;
     assert!(!games.launcher.is_shown());
+}
+
+/// Everybody has it, and nobody is signed in.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_quadrant_id_nothing_starts_or_is_made() {
+    let mut games = Games::new();
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    let all = ["launcher".to_string()];
+    release(&games)
+        .keep_answer(FeaturesOf::All, None, 0, &all, || true)
+        .unwrap();
+    let launcher = release(&games);
+    assert_eq!(launcher.access(), LauncherAccess::NeedsQuadrantId);
+
+    let needs_one = |refused: anyhow::Error| {
+        assert_eq!(user_facing(refused).to_string(), "errorQuadrantIdNeeded");
+    };
+    for options in [demo(), PlayOptions::default()] {
+        needs_one(launcher.play("a", options).await.unwrap_err().into());
+    }
+    let installed = launcher.install("a", Check::Full).await;
+    needs_one(installed.unwrap_err().into());
+    needs_one(launcher.create(games.instance("quick")).unwrap_err());
+    needs_one(launcher.duplicate("a", "b".into()).await.unwrap_err());
+    let nowhere = PathBuf::from("nowhere");
+    let give_up = GiveUp::default();
+    let refused = launcher.import_prism(vec!["a".into()], give_up.clone());
+    needs_one(refused.await.unwrap_err());
+    let refused = launcher.import_prism_archive(nowhere.clone(), give_up.clone());
+    needs_one(refused.await.unwrap_err());
+    let refused = launcher.import_prism_folder(nowhere, give_up);
+    needs_one(refused.await.unwrap_err());
+
+    // What is there can still be seen, stopped, changed and deleted.
+    assert_eq!(launcher.list().unwrap().instances.len(), 1);
+    assert!(!launcher.log("a").unwrap().is_empty());
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    assert_eq!(launcher.access(), LauncherAccess::NeedsQuadrantId);
+    assert!(launcher.worlds("a").unwrap().is_empty());
+    launcher
+        .edit("a", |instance| instance.name = "Isles".into())
+        .unwrap();
+    launcher.delete("a").await.unwrap();
 }
 
 /// From the button on, before there is a game or a download to see.
@@ -907,7 +956,7 @@ async fn signed_out_it_goes_when_the_other_process_is_done() {
         app.stop_background_workers().await.unwrap();
         assert!(app.shows_launcher());
         drop(install);
-        let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(false);
+        let hidden = |event: &HostEvent| *event == HostEvent::LauncherShown(LauncherAccess::Hidden);
         next_event(&mut events, hidden).await;
         assert!(!app.shows_launcher());
     };
