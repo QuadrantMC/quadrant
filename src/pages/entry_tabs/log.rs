@@ -71,6 +71,8 @@ pub struct LogTab {
     stale: bool,
     /// The name of the run on show.
     shown: Option<String>,
+    /// The run to open once they are read, instead of the first.
+    wanted: Option<String>,
     /// How many lines it has, once they are in `text`.
     lines: Loadable<usize>,
     reading: Task<()>,
@@ -128,6 +130,7 @@ impl LogTab {
             picker,
             stale: false,
             shown: None,
+            wanted: None,
             lines: Loadable::Loading,
             reading: Task::ready(()),
             meanwhile: None,
@@ -143,11 +146,29 @@ impl LogTab {
         this
     }
 
-    /// The tab as all there is in a window.
-    pub fn for_window(self) -> Self {
+    /// The tab as all there is in a window, with the run `name` open if there
+    /// is one. Its lines have the keyboard.
+    pub fn for_window(
+        id: String,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let this = Self::new(id, window, cx);
+        this.text
+            .clone()
+            .update(cx, |text, cx| text.focus(window, cx));
         Self {
             is_window: true,
-            ..self
+            wanted: name,
+            ..this
+        }
+    }
+
+    /// Shows the run `name`, unless it is on show.
+    pub fn open_run(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.shown.as_deref() != Some(name) {
+            self.show(name.to_string(), cx);
         }
     }
 
@@ -219,7 +240,9 @@ impl LogTab {
         if self.shown.as_deref() == Some(LAST_RUN) && self.is_running(cx) {
             return;
         }
-        match runs.first().map(|run| run.name.clone()) {
+        let wanted = self.wanted.take();
+        let wanted = wanted.and_then(|name| runs.iter().find(|run| run.name == name));
+        match wanted.or(runs.first()).map(|run| run.name.clone()) {
             Some(first) => self.show(first, cx),
             None => self.shown = None,
         }
@@ -438,13 +461,16 @@ impl LogTab {
     }
 
     fn render_open_window(&self, cx: &App) -> Button {
-        let id = self.id.clone();
+        let (id, run) = (self.id.clone(), self.shown.clone());
         let (icon, label) = (MdIcon::OpenInNew, t("logInWindow"));
         widgets::round_button("log-window", Tone::Control, icon, Round::Window, cx)
             .debug_selector(|| "log-window".into())
             .accessibility_label(label.clone())
             .tooltip(label)
-            .on_click(move |_, _, cx| log_window::open(id.clone(), cx))
+            .on_click(move |_, _, cx| match run.clone() {
+                Some(run) => log_window::open_run(id.clone(), run, cx),
+                None => log_window::open(id.clone(), cx),
+            })
     }
 
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

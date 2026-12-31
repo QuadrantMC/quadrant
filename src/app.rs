@@ -148,23 +148,35 @@ pub fn search_for(content: ContentType, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Opens a tab of the page of the entry that the instance is in.
+/// Opens a tab of the page of the entry that the instance is in, wherever the
+/// user is.
 #[cfg(feature = "launcher")]
 pub fn show_instance(id: String, tab: EntryTab, cx: &mut App) {
     in_every_window(cx, move |app, window, cx| {
-        app.navigate(Route::Modpacks, window, cx);
-        if let Page::Modpacks(page) = app.page(Route::Modpacks, window, cx) {
-            page.update(cx, |page, cx| {
-                page.open_instance(id.clone(), tab, window, cx)
-            });
-        }
+        app.open_instance(id.clone(), tab, window, cx)
     });
 }
 
-/// Opens the modpack's page, once the modpacks are read again.
+/// [`show_instance`] for a press in `window`, which the user looks at.
+#[cfg(feature = "launcher")]
+pub fn go_to_instance(id: String, tab: EntryTab, window: &mut Window, cx: &mut App) {
+    in_app(window, cx, move |app, window, cx| {
+        app.open_instance(id, tab, window, cx)
+    });
+}
+
+/// Opens the modpack's page, once the modpacks are read again, wherever the
+/// user is.
 pub fn show_modpack(name: String, cx: &mut App) {
     in_every_window(cx, move |app, window, cx| {
         app.follow(vec![Link::LocalModpack(name.clone())], window, cx);
+    });
+}
+
+/// [`show_modpack`] for a press in `window`, which the user looks at.
+pub fn go_to_modpack(name: String, window: &mut Window, cx: &mut App) {
+    in_app(window, cx, move |app, window, cx| {
+        app.follow(vec![Link::LocalModpack(name)], window, cx);
     });
 }
 
@@ -373,6 +385,20 @@ impl QuadrantApp {
         let left = self.history.current();
         if self.history.navigate(route) {
             self.entered(left, window, cx);
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    fn open_instance(
+        &mut self,
+        id: String,
+        tab: EntryTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Route::Modpacks, window, cx);
+        if let Page::Modpacks(page) = self.page(Route::Modpacks, window, cx) {
+            page.update(cx, |page, cx| page.open_instance(id, tab, window, cx));
         }
     }
 

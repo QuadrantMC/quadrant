@@ -104,7 +104,7 @@ impl CrashNote {
         let (name, tone, label, press): (_, _, _, Press) = match &self.place {
             Place::List => {
                 let id = self.id.instance.clone();
-                let open: Press = Rc::new(move |_, cx| open_log(&id, cx));
+                let open: Press = Rc::new(move |window, cx| open_log(&id, window, cx));
                 ("open-the-log", Tone::Primary, t("openTheLog"), open)
             }
             Place::Log { open_report } => (

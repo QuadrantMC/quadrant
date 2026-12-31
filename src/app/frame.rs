@@ -93,6 +93,12 @@ impl Frame {
         }
     }
 
+    /// Whether the OS draws a title bar with the window's title above the view.
+    #[cfg(feature = "launcher")]
+    pub fn has_os_title_bar(&self, window: &Window) -> bool {
+        !self.is_under_controls() && !self.draws_window_buttons(window)
+    }
+
     /// Makes `row` the title bar. A press on it moves the window.
     pub fn title_bar(&self, row: Div) -> Stateful<Div> {
         let pressed = || self.pressed.clone();

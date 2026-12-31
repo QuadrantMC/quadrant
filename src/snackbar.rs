@@ -441,6 +441,19 @@ pub fn offer(
     put_up(cx, snack, actions);
 }
 
+/// Only lists `snack` in the notifications panel, for what the user sees anyway.
+#[cfg(feature = "launcher")]
+pub fn remember(cx: &mut App, snack: Snack) {
+    record(cx, snack.kind, snack.message);
+}
+
+fn record(cx: &mut App, kind: SnackbarKind, message: Message) {
+    view(cx).update(cx, |snackbar, cx| {
+        snackbar.history.record(kind, message);
+        cx.notify();
+    });
+}
+
 /// Puts `snack` up in place of the current snackbar until its timeout.
 pub fn present(cx: &mut App, snack: Snack) {
     put_up(cx, snack, Vec::new());
@@ -454,13 +467,10 @@ pub fn put_up(cx: &mut App, snack: Snack, actions: Vec<Action>) {
         timeout,
         remember,
     } = snack;
-    let main = view(cx);
     if remember {
-        main.update(cx, |snackbar, cx| {
-            snackbar.history.record(kind, message.clone());
-            cx.notify();
-        });
+        record(cx, kind, message.clone());
     }
+    let main = view(cx);
     let beside = cx.global::<GlobalSnackbar>().beside.clone();
     let snackbar = match message {
         // It is told of again and again, and one window is to follow it.

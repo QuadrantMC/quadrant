@@ -59,6 +59,15 @@ pub fn bind_keys(cx: &mut App) {
 
 /// Shows the log of the instance `id` in its own window, in front of the others.
 pub fn open(id: String, cx: &mut App) {
+    bring(id, None, cx);
+}
+
+/// [`open`] with this run of the instance on show.
+pub fn open_run(id: String, run: String, cx: &mut App) {
+    bring(id, Some(run), cx);
+}
+
+fn bring(id: String, run: Option<String>, cx: &mut App) {
     if !launcher::is_shown(cx) || !cx.default_global::<LogWindows>().opening.insert(id.clone()) {
         return;
     }
@@ -66,15 +75,34 @@ pub fn open(id: String, cx: &mut App) {
     cx.defer(move |cx| {
         let window = cx.global::<LogWindows>().open.get(&id).copied();
         let is_back = window.is_some_and(|window| {
-            let raised = window.update(cx, |_, window, cx| tray::raise(window, cx));
+            let raised = window.update(cx, |root, window, cx| {
+                if let (Some(run), Ok(view)) = (&run, root.view().clone().downcast::<LogWindow>()) {
+                    let tab = view.read(cx).tab.clone();
+                    tab.update(cx, |tab, cx| tab.open_run(run, cx));
+                }
+                tray::raise(window, cx);
+            });
             raised.is_ok()
         });
         if is_back {
             cx.global_mut::<LogWindows>().opening.remove(&id);
         } else {
-            open_new(id, cx);
+            open_new(id, run, cx);
         }
     });
+}
+
+/// Whether the instance's log has a window, or is about to.
+pub fn is_open(id: &str, cx: &App) -> bool {
+    let windows = cx.try_global::<LogWindows>();
+    windows.is_some_and(|windows| windows.open.contains_key(id) || windows.opening.contains(id))
+}
+
+/// Whether the user works in the window of the instance's log now.
+pub fn is_used(id: &str, cx: &App) -> bool {
+    let windows = cx.try_global::<LogWindows>();
+    let window = windows.and_then(|windows| windows.open.get(id));
+    window.is_some_and(|window| cx.active_window() == Some((*window).into()))
 }
 
 /// Whether one is open or about to be.
@@ -84,12 +112,28 @@ pub fn is_any(cx: &App) -> bool {
     windows.is_some_and(|windows| !windows.open.is_empty() || !windows.opening.is_empty())
 }
 
-fn open_new(id: String, cx: &mut App) {
+/// How large a window is at first and at the least: more with a larger UI, so
+/// that there is room for lines, but no more than the screen has.
+fn sizes(cx: &App) -> (Size<Pixels>, Size<Pixels>) {
+    let scale = (Prefs::global(cx).ui_scale as f32 / 100.).max(1.);
+    let least = MIN_SIZE.map(|side| side * scale);
+    let screen = cx.primary_display().map(|screen| screen.bounds().size);
+    let least = screen.map_or(least, |screen| least.min(&screen).max(&MIN_SIZE));
+    (SIZE.max(&least), least)
+}
+
+fn open_new(id: String, run: Option<String>, cx: &mut App) {
     let title = title(&id, cx);
-    let mut options = frame::window_options(title, SIZE, MIN_SIZE, cx);
+    let (size, least) = sizes(cx);
+    let mut options = frame::window_options(title, size, least, cx);
     let windows = cx.global::<LogWindows>();
     let (place, others) = (windows.places.get(&id).copied(), windows.open.len());
     match place.filter(|place| is_on_a_screen(place, cx)) {
+        // The UI may be larger now than when it was closed.
+        Some(WindowBounds::Windowed(mut bounds)) => {
+            bounds.size = bounds.size.max(&least);
+            options.window_bounds = Some(WindowBounds::Windowed(bounds));
+        }
         Some(place) => options.window_bounds = Some(place),
         None => {
             if let Some(WindowBounds::Windowed(bounds)) = &mut options.window_bounds {
@@ -101,7 +145,7 @@ fn open_new(id: String, cx: &mut App) {
     let opened = cx.open_window(options, {
         let id = id.clone();
         move |window, cx| {
-            let view = cx.new(|cx| LogWindow::new(id, window, cx));
+            let view = cx.new(|cx| LogWindow::new(id, run, window, cx));
             frame::root(view, window, cx)
         }
     });
@@ -158,7 +202,7 @@ pub struct LogWindow {
 }
 
 impl LogWindow {
-    fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(id: String, run: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let instances = Instances::global(cx);
         cx.observe_in(&instances, window, |this, _, window, cx| {
             this.follow(window, cx)
@@ -180,7 +224,7 @@ impl LogWindow {
             cx.global_mut::<LogWindows>().open.remove(&this.id);
         })
         .detach();
-        let tab = cx.new(|cx| LogTab::new(id.clone(), window, cx).for_window());
+        let tab = cx.new(|cx| LogTab::for_window(id.clone(), run, window, cx));
         Self {
             title: title(&id, cx),
             frame: Frame::new(cx),
@@ -229,7 +273,12 @@ impl LogWindow {
         window.remove_window();
     }
 
-    fn render_title_bar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    /// The OS writes the title itself where it draws the title bar, and this
+    /// one has nothing else to say.
+    fn render_title_bar(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+        if self.frame.has_os_title_bar(window) {
+            return None;
+        }
         let title = widgets::heading(self.title.clone())
             .debug_selector(|| "log-window-title".into())
             .text_lg()
@@ -248,12 +297,14 @@ impl LogWindow {
             window,
             cx,
         );
-        self.frame
+        let bar = self
+            .frame
             .title_bar(h_flex())
             // Beside macOS's buttons, which no rail makes room for here.
             .when(self.frame.is_under_controls(), |bar| bar.pl(px(84.)))
             .child(pill)
-            .child(buttons)
+            .child(buttons);
+        Some(bar)
     }
 }
 
@@ -263,7 +314,7 @@ impl Render for LogWindow {
             .id("log-window")
             .size_full()
             .text_color(theme::palette().text)
-            .child(self.render_title_bar(window, cx))
+            .children(self.render_title_bar(window, cx))
             .child(div().flex_1().min_h_0().p_4().child(self.tab.clone()))
             .child(self.snackbar.clone())
             .child(frame::zoom_wheel())

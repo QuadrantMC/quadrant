@@ -89,6 +89,11 @@ impl LogText {
         }
     }
 
+    /// Has the keys scroll the log and select in it.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
     /// Shows this log instead of the one before, from its end.
     pub fn show(&mut self, lines: Vec<LogLine>, cx: &mut Context<Self>) {
         self.lines.replace(lines);
