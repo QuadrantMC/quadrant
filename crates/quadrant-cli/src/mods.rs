@@ -20,9 +20,9 @@ use serde::Serialize;
 use crate::{
     Ctx, args,
     changelog::{self, ChangelogArgs},
-    content::check_location,
+    content::{check_location, note_kept_out},
     i18n,
-    modpack::{find_modpack, mod_count},
+    modpack::find_modpack,
     output::{Report, table},
     pack_mods::{self, PackModCommand},
     updates::release_mark,
@@ -137,8 +137,8 @@ pub struct InstallArgs {
     /// curseforge (cf) or modrinth (mr)
     #[arg(long, value_parser = args::source)]
     pub source: ModSource,
-    /// Modpack to install a mod into [default: the last used, the applied or
-    /// the first modpack]. Packs only go into a modpack when named.
+    /// Modpack to install into [default: the last used, the applied or the first
+    /// modpack]. Resource packs and shaders only go into one that is named.
     #[arg(long)]
     pub modpack: Option<String>,
     /// Minecraft version [default: the modpack's, or the last used]
@@ -151,8 +151,8 @@ pub struct InstallArgs {
     /// Modrinth version id
     #[arg(long)]
     pub file_id: Option<String>,
-    /// Where a resource or shader pack goes, as `content list` names it
-    /// [default: the Minecraft folder and Prism instances linked to the modpack]
+    /// Where a resource pack or shader goes instead, as `content list` names it
+    /// [default: the --modpack, or else the Minecraft folder]
     #[arg(long)]
     pub location: Option<String>,
     /// Also install the mods it needs that the modpack doesn't have.
@@ -464,8 +464,9 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
     if is_mod && modpack.is_none() {
         bail!("mods are installed into a modpack; create one or pass --modpack");
     }
-    if request.dry_run && !is_mod {
-        bail!("--dry-run is about mods; a pack brings nothing along");
+    let modpack = modpack.filter(|_| is_mod || request.location.is_none());
+    if request.dry_run && modpack.is_none() {
+        bail!("--dry-run says what comes along into a modpack; pass --modpack");
     }
 
     remember_choices(ctx, &request, &modpacks)?;
@@ -497,7 +498,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         },
     };
     let plan = match &modpack {
-        Some(modpack) if is_mod && (request.with_deps || request.dry_run) => {
+        Some(modpack) if (request.with_deps || request.dry_run) => {
             let wishes = [Wish { project, file }];
             if request.dry_run {
                 let plan = host.plan_install(modpack, &wishes).await?;
@@ -514,6 +515,9 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
             None
         }
     };
+    if let Some(modpack) = &modpack {
+        note_kept_out(ctx, modpack).await;
+    }
     let failure = plan.as_ref().and_then(|plan| explain_installed(ctx, plan));
     let names = |plan: &InstallPlan| {
         plan.came_along()
@@ -617,8 +621,7 @@ pub fn explain_installed(ctx: &Ctx, plan: &InstallPlan) -> Option<anyhow::Error>
     }
     if !plan.failed.is_empty() {
         let names: Vec<_> = plan.failed.iter().map(|it| it.name.as_str()).collect();
-        let count = mod_count(names.len());
-        return Some(anyhow!("couldn't update {count}: {}", names.join(", ")));
+        return Some(anyhow!("couldn't update {}", names.join(", ")));
     }
     let missing: Vec<_> = plan.missing.iter().map(|it| it.name.as_str()).collect();
     (!missing.is_empty()).then(|| {

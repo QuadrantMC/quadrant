@@ -6,9 +6,12 @@ use quadrant_core::{
     models::ModType,
 };
 
+use quadrant_host::KeptOut;
+
 use crate::{
     Ctx, args,
     deleted::ways_back,
+    i18n,
     loose::{self, RuleArgs},
     output::{Report, confirm, table},
 };
@@ -227,6 +230,27 @@ async fn switch(ctx: &Ctx, packs: PacksRef, on: bool) -> Result<Report> {
     )))
 }
 
+/// Says which files of the modpack its games don't have, once it was changed or
+/// applied.
+pub async fn note_kept_out(ctx: &Ctx, modpack: &str) {
+    match ctx.host.content_kept_out(modpack).await {
+        Ok(kept_out) => {
+            for KeptOut { location, files } in kept_out {
+                let files: Vec<_> = files.iter().map(ToString::to_string).collect();
+                ctx.out.note(format!(
+                    "{} already has other files called {}. They stay, and those of {modpack} aren't used there.",
+                    title(&location),
+                    files.join(", ")
+                ));
+            }
+        }
+        Err(error) => ctx.out.warn(format!(
+            "Couldn't check what the games of {modpack} have: {}",
+            i18n::describe(error)
+        )),
+    }
+}
+
 /// The host's own error for a malformed id speaks of a download.
 pub fn check_location(id: &str) -> Result<()> {
     parse_location_id(id)
@@ -257,14 +281,17 @@ fn file_names(locations: &[ContentLocation], id: &str, mod_type: ModType) -> Res
         .collect())
 }
 
-fn describe_location(location: &ContentLocation, with_files: bool) -> String {
-    let title = match location.kind {
+fn title(location: &ContentLocation) -> String {
+    match location.kind {
         ContentLocationKind::Minecraft => "Minecraft".to_string(),
         ContentLocationKind::Prism => format!("Prism: {}", location.name),
         #[cfg(feature = "launcher")]
         ContentLocationKind::Instance => format!("Instance: {}", location.name),
-    };
-    let mut text = format!("{title} [{}]\n{}", location.id, location.path);
+    }
+}
+
+fn describe_location(location: &ContentLocation, with_files: bool) -> String {
+    let mut text = format!("{} [{}]\n{}", title(location), location.id, location.path);
     if !with_files {
         return text;
     }
@@ -283,8 +310,12 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
                 } else {
                     format_size(file.size)
                 };
-                let state = if file.is_on { "" } else { "off" };
-                [format!("    {}", file.file_name), size, state.to_string()]
+                let state = [
+                    (!file.is_on).then_some("off"),
+                    file.is_of_modpack.then_some("of the modpack"),
+                ];
+                let state: Vec<_> = state.into_iter().flatten().collect();
+                [format!("    {}", file.file_name), size, state.join(", ")]
             })
             .collect();
         if !rows.is_empty() {
