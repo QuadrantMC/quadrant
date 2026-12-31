@@ -199,7 +199,7 @@
   "errorInvalidModpackName": "Bu isim modpack için kullanılamaz. Eğik çizgi içermeyen basit bir isim deneyin.",
   "errorModAlreadyRegistered": "Bu mod o modpack'te zaten var.",
   "errorModMissing": "O mod artık modpack'te değil.",
-  "errorModFileMissing": "Bu modun dosyası mod paketinin klasöründe yok. Modu yeniden kurun.",
+  "errorModFileMissing": "Bu modun dosyası modpack'in klasöründe yok. Modu yeniden yükleyin.",
   "errorModFileTwice": "Bu modun dosyası klasörde iki kez var: biri açık, biri kapalı. Önce birini silin.",
   "errorFileAccess": "Quadrant o dosyaya erişemiyor. Klasörün izinlerini kontrol edip tekrar deneyin.",
   "errorFileInUse": "O dosyayı başka bir program kullanıyor. Minecraft'ı kapatıp tekrar deneyin.",

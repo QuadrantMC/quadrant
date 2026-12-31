@@ -107,7 +107,7 @@ impl Provider {
         let is_mod = target.mod_type == ModType::Mod;
         let mut query = FileQuery {
             minecraft: Some(target.minecraft.clone()),
-            loader: Some(target.loader).filter(|_| is_mod),
+            loader: is_mod.then_some(target.loader),
             offset: 0,
         };
         let mut found = Vec::new();
