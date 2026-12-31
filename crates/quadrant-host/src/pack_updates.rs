@@ -15,14 +15,14 @@ use quadrant_core::{
         quadrant_sync::SyncedModpack,
     },
     events::{HostEvent, ModpackSyncWarning},
-    install::modpack::update_synced_modpack,
+    install::modpack::{CloudInstall, update_synced_modpack},
     models::{InstalledMod, LocalModpack, ModSource, Notification},
     modpacks::{get_modpacks, review::review_incoming_mods},
     ports::{EventSink as _, SettingsStore as _},
     settings,
 };
 
-use crate::{config_store::ConfigStore, events::Events, keyring::Account};
+use crate::{config_store::ConfigStore, events::Events, keyring::Account, pack_pushes::PackPushes};
 
 /// How long after an update failed it is tried again. Each failure doubles it.
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -40,6 +40,7 @@ pub(crate) struct PackUpdates {
     account: Arc<Account>,
     config: ConfigStore,
     events: Events,
+    pushes: Arc<PackPushes>,
     /// The versions of the notifications carried out, since the history can
     /// bring one again.
     done: Mutex<HashSet<(String, String)>>,
@@ -48,11 +49,17 @@ pub(crate) struct PackUpdates {
 }
 
 impl PackUpdates {
-    pub(crate) fn new(account: Arc<Account>, config: ConfigStore, events: Events) -> Self {
+    pub(crate) fn new(
+        account: Arc<Account>,
+        config: ConfigStore,
+        events: Events,
+        pushes: Arc<PackPushes>,
+    ) -> Self {
         Self {
             account,
             config,
             events,
+            pushes,
             done: Mutex::default(),
             failed: Mutex::default(),
         }
@@ -234,7 +241,10 @@ impl PackUpdates {
             &self.events,
         )
         .await?;
-        if !updated {
+        if updated == CloudInstall::Mended {
+            self.pushes.push_change(&local.name).await;
+        }
+        if updated == CloudInstall::HeldBack {
             log::warn!(
                 "Held back a synced update of \"{}\": it was changed here and that isn't synced",
                 local.name
@@ -280,11 +290,11 @@ mod tests {
     }
 
     fn updates(folders: &Folders) -> PackUpdates {
-        PackUpdates::new(
-            Arc::new(folders.account()),
-            folders.config.clone(),
-            Events::new(),
-        )
+        let account = Arc::new(folders.account());
+        let (config, events) = (folders.config.clone(), Events::new());
+        let connection = "connection".to_string();
+        let pushes = PackPushes::new(account.clone(), config.clone(), events.clone(), connection);
+        PackUpdates::new(account, config, events, Arc::new(pushes))
     }
 
     fn pushed_elsewhere(mods: &[InstalledMod]) -> SyncedModpack {
@@ -464,6 +474,42 @@ mod tests {
             (SYNCED_AT + 100) * 1000
         );
         assert!(updates.pending(&[update]).is_empty());
+    }
+
+    /// The mod is here from both providers, so neither download fetches it.
+    #[tokio::test]
+    async fn a_cloud_copy_that_lists_a_mod_twice_is_mended_here_and_there() {
+        for asked in [false, true] {
+            let fixture = Fixture::new();
+            let pushes = fixture.accept_pushes();
+            let folders = &fixture.folders;
+            let modrinth = named_mod("mouse");
+            let curseforge = InstalledMod::minimal(
+                "60089".to_string(),
+                ModSource::CurseForge,
+                "https://edge.forgecdn.net/files/1/2/mouse.jar".to_string(),
+            );
+            folders.write_pack(&[modrinth.clone(), curseforge.clone()]);
+            folders.link(Some(CLOUD_PACK));
+            fs::write(folders.pack_file("mouse.jar"), b"jar").unwrap();
+            let synced = pushed_elsewhere(&[curseforge, modrinth]);
+
+            if asked {
+                let modpack = synced.to_installed(PACK).unwrap();
+                let link = synced.link();
+                let installed = fixture.host.install_synced_modpack(modpack, &link);
+                installed.await.unwrap();
+            } else {
+                let update = update_notification("update", &synced);
+                updates(folders).carry_out(&update).await;
+            }
+
+            let pack = folders.pack(PACK).await;
+            let ids: Vec<_> = pack.mods.iter().map(|installed| &installed.id).collect();
+            assert_eq!(ids, ["mouse"], "Modrinth is preferred");
+            assert_eq!(pushes.last_mods(), ["mouse"]);
+            assert_eq!(pushes.count(), 1);
+        }
     }
 
     async fn assert_unchanged(folders: &Folders) {

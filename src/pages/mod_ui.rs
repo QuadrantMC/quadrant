@@ -359,7 +359,7 @@ fn mod_card<P: 'static>(
                         .gap(px(1.))
                         .child(
                             h_flex()
-                                .gap_2()
+                                .gap_1p5()
                                 .child(
                                     div()
                                         .min_w_0()
@@ -378,6 +378,7 @@ fn mod_card<P: 'static>(
                                             .text_xs()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme::palette().text_muted)
+                                            .child(div().mr_1().child("·"))
                                             .child(Icon::new(MdIcon::Download).size_3p5())
                                             .child(compact_count(downloads)),
                                     )

@@ -134,7 +134,7 @@ struct QuadrantHostInner {
     config_store: ConfigStore,
     prism: PrismLauncher,
     content: InstalledContent,
-    pushes: PackPushes,
+    pushes: Arc<PackPushes>,
     notifications: Arc<Notifications>,
     account: Arc<Account>,
     events: Events,
@@ -178,13 +178,24 @@ impl QuadrantHost {
         // Names this process to the API, which doesn't notify it of its own pushes.
         let connection_id = Uuid::now_v7().to_string();
         let prism = PrismLauncher::new(config_store.clone());
+        let pushes = Arc::new(PackPushes::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+            connection_id.clone(),
+        ));
         let notifications = Arc::new(Notifications::new(
             account.clone(),
             config_store.clone(),
             events.clone(),
-            PackUpdates::new(account.clone(), config_store.clone(), events.clone()),
+            PackUpdates::new(
+                account.clone(),
+                config_store.clone(),
+                events.clone(),
+                pushes.clone(),
+            ),
             options.user_agent.clone(),
-            connection_id.clone(),
+            connection_id,
         ));
 
         #[cfg(feature = "launcher")]
@@ -213,12 +224,7 @@ impl QuadrantHost {
                     launcher.clone(),
                 ),
                 prism,
-                pushes: PackPushes::new(
-                    account.clone(),
-                    config_store.clone(),
-                    events.clone(),
-                    connection_id,
-                ),
+                pushes,
                 session: Arc::new(Session::new(
                     account.clone(),
                     config_store.clone(),

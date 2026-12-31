@@ -13,8 +13,9 @@ use crate::{
     pack_dir::{PackDir, validate_modpack_name, validate_new_modpack_name},
     ports::{EventSink, SettingsStore},
     providers::Provider,
+    twins::enabled_providers,
 };
-use anyhow::{Context as _, anyhow};
+use anyhow::Context as _;
 use chrono::Utc;
 use futures::StreamExt;
 use std::{
@@ -23,8 +24,10 @@ use std::{
 };
 
 mod folders;
+mod same_file;
 
 use folders::{FileSwap, NewPackFolder, StagingDir};
+use same_file::keep_one_per_file;
 
 /// What installing a pack replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +90,21 @@ fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
     }
 }
 
+/// What became of a pack installed from its cloud copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudInstall {
+    /// It was changed here, and nobody asked for the update.
+    HeldBack,
+    /// It is what the cloud copy is.
+    Same,
+    /// The cloud copy lists a file twice, and the pack here only once. A push
+    /// mends the cloud copy too.
+    Mended,
+}
+
 /// Downloads the files declared by a modpack manifest into its local folder.
+/// A mod it lists from both providers under one file name is installed from the
+/// one the settings prefer.
 ///
 /// Whatever pack had the name is replaced, so its Quadrant Sync link goes too:
 /// the next sync would push the new contents over the cloud copy of the old
@@ -116,25 +133,24 @@ pub async fn install_synced_modpack(
     link: &CloudLink,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<()> {
+) -> Result<CloudInstall> {
     let source = Some(CloudSource { link, asked: true });
-    let installed = install(mc_folder, mod_config, source, settings, event_sink);
-    installed.await.map(drop)
+    install(mc_folder, mod_config, source, settings, event_sink).await
 }
 
-/// [`install_synced_modpack`] for a pack nobody asked to update. Returns
-/// whether it was: one changed here since it was last synced stays as it is,
-/// also when the change is made during the download.
+/// [`install_synced_modpack`] for a pack nobody asked to update. One changed
+/// here since it was last synced stays as it is, also when the change is made
+/// during the download.
 pub async fn update_synced_modpack(
     mc_folder: &Path,
     mod_config: InstalledModpack,
     link: &CloudLink,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<bool> {
+) -> Result<CloudInstall> {
     let pack = PackDir::open(mc_folder, &mod_config.name)?;
     if has_unsynced_changes(&pack, &mod_config)? {
-        return Ok(false);
+        return Ok(CloudInstall::HeldBack);
     }
     let source = Some(CloudSource { link, asked: false });
     install(mc_folder, mod_config, source, settings, event_sink).await
@@ -153,21 +169,21 @@ struct CloudSource<'a> {
     asked: bool,
 }
 
-/// Returns whether the pack was installed. See [`update_synced_modpack`].
 async fn install(
     mc_folder: &Path,
     mod_config: InstalledModpack,
     source: Option<CloudSource<'_>>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<bool> {
+) -> Result<CloudInstall> {
     let mut announced = AnnouncedInstall {
         modpack: mod_config.name.clone(),
         event_sink,
         finished: false,
     };
-    announced.finished = install_files(mc_folder, mod_config, source, settings, event_sink).await?;
-    Ok(announced.finished)
+    let installed = install_files(mc_folder, mod_config, source, settings, event_sink).await?;
+    announced.finished = installed != CloudInstall::HeldBack;
+    Ok(installed)
 }
 
 /// Says that no more progress comes of an install that doesn't finish, also
@@ -194,7 +210,7 @@ async fn install_files(
     source: Option<CloudSource<'_>>,
     settings: &impl SettingsStore,
     event_sink: &impl EventSink,
-) -> Result<bool> {
+) -> Result<CloudInstall> {
     validate_install_modpack_name(mc_folder, &mod_config.name)?;
     log::info!(
         "Installing modpack \"{}\" ({} mod(s))",
@@ -202,18 +218,14 @@ async fn install_files(
         mod_config.mods.len()
     );
 
-    let expected_file_names = mod_config
-        .mods
-        .iter()
-        .map(|mod_| safe_download_file_name(&mod_.download_url, &mod_.source))
-        .collect::<Result<Vec<_>>>()?;
-    // Case-insensitive file systems would download both into one file.
-    let mut unique_file_names = HashSet::new();
-    for name in &expected_file_names {
-        if !unique_file_names.insert(name.to_lowercase()) {
-            return Err(anyhow!("Duplicate download file name: {name}"));
-        }
-    }
+    let listed = mod_config.mods.len();
+    let preferred = enabled_providers(&settings.entries()?).first().copied();
+    let expected_file_names = keep_one_per_file(&mut mod_config.mods, preferred)?;
+    let installed = if mod_config.mods.len() < listed {
+        CloudInstall::Mended
+    } else {
+        CloudInstall::Same
+    };
 
     let pack = PackDir::at(mc_folder, &mod_config.name);
     let modpack_folder = pack.path();
@@ -245,7 +257,7 @@ async fn install_files(
             |manifest: &Option<InstalledModpack>| manifest.as_ref().map(InstalledModpack::contents);
         let changed_meanwhile = contents(&current_mod_config) != contents(&old_mod_config);
         if changed_meanwhile || has_unsynced_changes(&pack, &mod_config)? {
-            return Ok(false);
+            return Ok(CloudInstall::HeldBack);
         }
     }
     // Only files the manifest tracks now go, and the plan is made before
@@ -303,7 +315,7 @@ async fn install_files(
         pack.set_sync_info(&lock, &info)
             .context(ErrorCode::CloudLinkNotSaved)?;
     }
-    Ok(true)
+    Ok(installed)
 }
 
 /// How many files a pack install downloads at once. More only gets Quadrant
@@ -1418,7 +1430,7 @@ mod tests {
             let updated =
                 update_synced_modpack(&mc_folder, update, &link, &settings, &events).await;
 
-            assert!(!updated.unwrap());
+            assert_eq!(updated.unwrap(), CloudInstall::HeldBack);
             let pack = get_modpack(&mc_folder, "pack").await.unwrap().unwrap();
             assert_eq!(pack.mods[0].id, "mine");
             assert_eq!(pack.last_synced, 1_700_000_000_000);
@@ -1451,8 +1463,12 @@ mod tests {
             let updated = update_synced_modpack(&mc_folder, update, &link, &settings, &events);
             updated.await.unwrap()
         };
-        assert!(!update("1.21.3").await);
-        assert!(update("1.21.2").await);
-        assert!(update("1.21.3").await, "nothing here is unsynced by now");
+        assert_eq!(update("1.21.3").await, CloudInstall::HeldBack);
+        assert_eq!(update("1.21.2").await, CloudInstall::Same);
+        assert_eq!(
+            update("1.21.3").await,
+            CloudInstall::Same,
+            "nothing here is unsynced by now"
+        );
     }
 }

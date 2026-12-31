@@ -298,6 +298,7 @@ fn modpacks_with_new_members(news: &[Notification]) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pack_pushes::PackPushes;
     use crate::testing::{
         ApiBase, CLOUD_PACK, Fixture, Folders, PACK, SYNCED_AT, lists_the_cloud_pack_again,
         notification, update_notification,
@@ -312,11 +313,13 @@ mod tests {
         let account = Arc::new(folders.account());
         let config = folders.config.clone();
         let events = Events::new();
+        let connection = "connection".to_string();
+        let pushes = PackPushes::new(account.clone(), config.clone(), events.clone(), connection);
         Notifications::new(
             account.clone(),
             config.clone(),
             events.clone(),
-            PackUpdates::new(account, config, events),
+            PackUpdates::new(account, config, events, Arc::new(pushes)),
             "Quadrant tests".to_string(),
             "connection".to_string(),
         )

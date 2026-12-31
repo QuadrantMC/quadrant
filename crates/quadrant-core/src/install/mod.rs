@@ -170,7 +170,9 @@ pub async fn install(
 }
 
 /// Puts a mod's file into a pack instead of the files the mod had there, and
-/// records it with the SHA-512 of the bytes written.
+/// records it with the SHA-512 of the bytes written. Another entry that names
+/// the same file goes too: its file is gone, and a pack that lists one twice
+/// can't be installed.
 fn put_in_pack(
     pack: &PackDir,
     file: &Path,
@@ -183,9 +185,14 @@ fn put_in_pack(
         // Compare resolved paths: on a case-insensitive filesystem `Sodium.jar`
         // and `sodium.jar` are the jar that was just written.
         let target = std::fs::canonicalize(target)?;
+        let is_target = |existing: &InstalledMod| {
+            download_file_name(&existing.download_url)
+                .and_then(|name| std::fs::canonicalize(pack.path().join(name)).ok())
+                .is_some_and(|file| file == target)
+        };
         let (replaced, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.mods)
             .into_iter()
-            .partition(|existing| existing.is_same_mod(&installed));
+            .partition(|existing| existing.is_same_mod(&installed) || is_target(existing));
         // Old jars go before the manifest is committed: if one is locked (the
         // game is running), its entry survives and a retry still finds the jar.
         for old_name in replaced
@@ -406,6 +413,25 @@ mod tests {
             std::fs::read_to_string(dir.path().join("modpacks/alpha/sodium-new.jar")).unwrap(),
             "new bytes"
         );
+    }
+
+    /// Their slugs tell nothing when one was recorded without its details.
+    #[test]
+    fn a_file_the_other_provider_put_there_is_listed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = mod_entry("60089", ModSource::CurseForge, "", "mouse.jar");
+        let kept = mod_entry("sodium", ModSource::Modrinth, "sodium", "sodium.jar");
+        seed_modpack(dir.path(), "alpha", vec![old, kept]);
+        installed_jar(dir.path(), "alpha", "mouse.jar");
+
+        let updated = install_into_alpha(
+            dir.path(),
+            mod_entry("aC3cM3Vq", ModSource::Modrinth, "mouse-tweaks", "mouse.jar"),
+        );
+
+        let ids: Vec<_> = updated.mods.iter().map(|mod_| &mod_.id).collect();
+        assert_eq!(ids, ["sodium", "aC3cM3Vq"]);
+        assert!(dir.path().join("modpacks/alpha/mouse.jar").is_file());
     }
 
     #[test]
