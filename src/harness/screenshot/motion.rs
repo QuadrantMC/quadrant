@@ -228,7 +228,7 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
 /// page growing out of its card, turned back midway, opened again before it is
 /// gone and closing; the filters folding away and turned back; the results
 /// coming in as Search is shown again, scrolled down; and those of another
-/// search, whose icons are still to load. Last, see [`see_through`].
+/// search, whose icons are still to load.
 pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let press = |stage: &Stage| stage.press(SECOND_RESULT, 2);
@@ -278,16 +278,16 @@ pub async fn cards(stage: &Stage, camera: &Camera) -> Result<()> {
             )
             .await?;
     }
-    see_through(stage, camera, &base).await?;
     stage.update(|_, cx| base.apply(cx))
 }
 
 /// Slowed down, where nothing opaque is between two pages, because the desktop
 /// shows through the window: a mod's page growing out of its result, that of its
 /// dependency out of its card there, and both on their way back.
-async fn see_through(stage: &Stage, camera: &Camera, base: &Prefs) -> Result<()> {
+pub async fn see_through(stage: &Stage, camera: &Camera) -> Result<()> {
+    let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     search_for(stage, ContentType::Mods, "mod menu").await?;
-    slowed_down(stage, "quadrant", base)?;
+    slowed_down(stage, "quadrant", &base)?;
     stage.update(|_, cx| {
         let look = theme::look();
         let background = Background {
@@ -308,24 +308,19 @@ async fn see_through(stage: &Stage, camera: &Camera, base: &Prefs) -> Result<()>
     };
     let back = |stage: &Stage| stage.search(|page, _, cx| page.back(cx)).map(drop);
     let whole = [300, 700, 1100, 1500, 2500];
-    camera
-        .timeline(stage, "cards/glass-grow", press, &whole)
-        .await?;
+    camera.timeline(stage, "glass/grow", press, &whole).await?;
     stage.timer(NETWORK_SETTLE).await;
-    camera.take(stage, "cards/glass-rest.png").await?;
+    camera.take(stage, "glass/rest.png").await?;
     camera
-        .timeline(stage, "cards/glass-over", dependency, &whole)
-        .await?;
-    stage.timer(NETWORK_SETTLE).await;
-    camera
-        .timeline(stage, "cards/glass-over-back", back, &whole)
+        .timeline(stage, "glass/over", dependency, &whole)
         .await?;
     stage.timer(NETWORK_SETTLE).await;
     camera
-        .timeline(stage, "cards/glass-back", back, &whole)
+        .timeline(stage, "glass/over-back", back, &whole)
         .await?;
     stage.timer(NETWORK_SETTLE).await;
-    Ok(())
+    camera.timeline(stage, "glass/back", back, &whole).await?;
+    stage.update(|_, cx| base.apply(cx))
 }
 
 /// Frames from the page transitions: a page entering as it opens, part way
