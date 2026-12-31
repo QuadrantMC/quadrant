@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context as _, anyhow};
 
-use super::{Java, major_of};
+use super::{Java, leftovers::forget_leftovers, major_of};
 use crate::{
     Result,
     error::ErrorCode,
@@ -54,6 +54,7 @@ async fn ask(program: &Path) -> Result<Java> {
         return Err(anyhow!("the path isn't complete"));
     }
     let mut command = tokio::process::Command::new(program);
+    forget_leftovers(command.as_std_mut());
     command
         .args(["-XshowSettings:properties", "-version"])
         .stdin(Stdio::null())

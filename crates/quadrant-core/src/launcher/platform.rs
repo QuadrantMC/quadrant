@@ -131,6 +131,21 @@ pub fn total_memory() -> Option<u64> {
     })
 }
 
+/// The room on the drive that `path` is on, or `None` where the system doesn't
+/// say.
+pub fn free_space(path: &std::path::Path) -> Option<u64> {
+    let path = path.canonicalize().ok()?;
+    // Windows puts `\\?\` before a real path, and not before a drive.
+    let text = path.to_string_lossy();
+    let path = std::path::Path::new(text.strip_prefix(r"\\?\").unwrap_or(&text));
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .iter()
+        .filter(|disk| path.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(sysinfo::Disk::available_space)
+}
+
 /// The most memory in MB that an instance gets while nobody chose, for a
 /// version that doesn't bring its own idea: a quarter of the computer's, but
 /// enough to start and no more than most modpacks can use.

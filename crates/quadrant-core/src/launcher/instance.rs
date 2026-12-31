@@ -4,11 +4,14 @@
 
 mod bindings;
 mod folders;
+mod journal;
+mod moving;
+mod place;
 
 use std::{
+    collections::BTreeSet,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use anyhow::Context as _;
@@ -16,16 +19,19 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::options::InstanceOptions;
+use super::{java::WrongJava, options::InstanceOptions};
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{is_portable_file_name, lock_file, write_file_atomically},
+    fs::is_portable_file_name,
     game_dir::GameDir,
     models::ModLoader,
     pack_dir::{PackDir, lock_packs},
 };
 use folders::{Leftover, copy_folder};
+pub use moving::{MovePlan, Moved, OnCopied, Usage};
+pub use place::Chosen;
+use place::{InstancesLock, free_id};
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -75,6 +81,10 @@ pub struct Instance {
     bound_modpacks: Vec<String>,
     #[serde(default)]
     pub options: InstanceOptions,
+    /// The Java that the user wants although it isn't the right one. Another
+    /// one, or another Minecraft version, is asked about again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_java: Option<WrongJava>,
     pub created: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_played: Option<DateTime<Utc>>,
@@ -127,16 +137,10 @@ pub struct NewInstance {
 }
 
 /// All instances of a data folder.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Instances {
-    folder: PathBuf,
-}
-
-/// Held for every change, so that none starts from a state another one has
-/// since replaced. The app and the CLI both make some.
-struct InstancesLock {
-    _file: std::fs::File,
-    _guard: MutexGuard<'static, ()>,
+    default: PathBuf,
+    chosen: Option<Chosen>,
 }
 
 /// The instances of a folder.
@@ -149,29 +153,13 @@ pub struct InstanceList {
 }
 
 impl Instances {
-    pub fn new(data_dir: &Path) -> Self {
-        Self {
-            folder: data_dir.join("instances"),
-        }
-    }
-
-    fn lock(&self) -> Result<InstancesLock> {
-        static CHANGES: Mutex<()> = Mutex::new(());
-        let guard = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
-        std::fs::create_dir_all(&self.folder)?;
-        Ok(InstancesLock {
-            _file: lock_file(&self.folder.join(".instances.lock"))?,
-            _guard: guard,
-        })
-    }
-
     /// The folder of an instance that exists.
     pub fn folder(&self, id: &str) -> Result<PathBuf> {
         let missing = || anyhow::Error::from(ErrorCode::InstanceMissing);
         if !is_portable_file_name(id) || id.starts_with('.') {
             return Err(missing());
         }
-        let folder = self.folder.join(id);
+        let folder = self.root()?.join(id);
         if !folder.join(FILE).is_file() {
             return Err(missing());
         }
@@ -190,6 +178,10 @@ impl Instances {
 
     /// The instances that the modpack `pack` of `mc_folder` is applied to.
     pub fn running_pack(&self, mc_folder: &Path, pack: &str) -> Result<Vec<String>> {
+        if let Err(error) = self.root() {
+            log::warn!("No instance has {pack:?}: {error:#}");
+            return Ok(Vec::new());
+        }
         let mut ids = self.ids()?;
         ids.retain(|id| {
             let applied = self
@@ -220,7 +212,11 @@ impl Instances {
     }
 
     fn ids(&self) -> Result<Vec<String>> {
-        let entries = match std::fs::read_dir(&self.folder) {
+        let root = self.root()?;
+        if journal::is_moving(&root) {
+            drop(self.lock()?);
+        }
+        let entries = match std::fs::read_dir(self.root()?) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
@@ -243,36 +239,37 @@ impl Instances {
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
         let instance = Instance {
             format: FORMAT,
-            id: self.free_id(&new.name)?,
+            id: free_id(&lock.root, &new.name)?,
             name: new.name.trim().to_string(),
             minecraft_version: new.minecraft_version,
             loader: new.loader,
             bound_modpacks: Vec::new(),
             options: new.options,
+            accepted_java: None,
             created: Utc::now(),
             last_played: None,
             seconds_played: 0,
             others: Map::new(),
         };
         instance.check()?;
-        let folder = self.folder.join(&instance.id);
+        let folder = lock.root.join(&instance.id);
         std::fs::create_dir_all(GameDir::instance(&folder).root())?;
-        self.write(&instance)?;
+        lock.write(&instance)?;
         log::info!("Created the instance {:?}", instance.id);
         Ok(instance)
     }
 
     /// Makes `change` in the instance as it is on the disk now.
     pub fn edit(&self, id: &str, change: impl FnOnce(&mut Instance)) -> Result<Instance> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
         let mut instance = self.get(id)?;
         change(&mut instance);
         instance.name = instance.name.trim().to_string();
         instance.check()?;
-        self.write(&instance)?;
+        lock.write(&instance)?;
         Ok(instance)
     }
 
@@ -291,7 +288,7 @@ impl Instances {
 
         // Copied under a name that is no instance yet, and without the lock,
         // so that others can change theirs meanwhile.
-        let partial = self.hidden_folder(&self.lock()?)?;
+        let partial = self.lock()?.hidden_folder()?;
         copy_folder(&from, &partial.folder, &|path| {
             let game = path.strip_prefix("minecraft").ok();
             path == Path::new(FILE)
@@ -300,10 +297,10 @@ impl Instances {
                     path == Path::new("logs") || path == Path::new("crash-reports")
                 })
         })?;
-        let _lock = self.lock()?;
-        copy.id = self.free_id(name)?;
+        let lock = self.lock()?;
+        copy.id = free_id(&lock.root, name)?;
         std::fs::write(partial.folder.join(FILE), serde_json::to_vec_pretty(&copy)?)?;
-        std::fs::rename(&partial.folder, self.folder.join(&copy.id))?;
+        std::fs::rename(&partial.folder, lock.root.join(&copy.id))?;
         Ok(copy)
     }
 
@@ -314,7 +311,7 @@ impl Instances {
         let folder = self.folder(id)?;
         // Renamed first: it either is gone at once, or is still whole because
         // something uses it.
-        let hidden = self.hidden_folder(&lock)?;
+        let hidden = lock.hidden_folder()?;
         std::fs::rename(folder, &hidden.folder)?;
         log::info!("Deleting the instance {id:?}");
         Ok(())
@@ -323,26 +320,34 @@ impl Instances {
     /// Deletes what a copy or a deletion that was cut short has left, which is
     /// also what another program had open. This can take a while.
     pub fn delete_leftovers(&self) -> Result<()> {
-        if !self.folder.is_dir() {
+        if !self.root()?.is_dir() {
             return Ok(());
         }
         let lock = self.lock()?;
-        let entries = std::fs::read_dir(&self.folder)?.flatten();
+        // One whose lock is taken is in use.
+        let leftovers = self.leftovers(&lock.root)?.into_iter();
+        let leftovers: Vec<_> = leftovers.flatten().collect();
+        // Nobody has to wait for the rest.
+        drop(lock);
+        drop(leftovers);
+        Ok(())
+    }
+
+    /// What was cut short in `root`, whose lock is held, and errors for what
+    /// somebody still works on.
+    fn leftovers(&self, root: &Path) -> Result<Vec<std::io::Result<Leftover>>> {
+        let entries = std::fs::read_dir(root)?.flatten();
         let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
-        let leftovers: Vec<_> = names
+        let names: BTreeSet<_> = names
             .filter_map(|name| {
                 let name = name.strip_prefix('.')?;
                 let name = name.strip_suffix(".lock").unwrap_or(name);
                 uuid::Uuid::try_parse(name).ok()?;
                 Some(name.to_string())
             })
-            // One whose lock is taken is in use.
-            .filter_map(|name| Leftover::take(&self.folder, &name).ok())
             .collect();
-        // Nobody has to wait for the rest.
-        drop(lock);
-        drop(leftovers);
-        Ok(())
+        let names = names.iter();
+        Ok(names.map(|name| Leftover::take(root, name)).collect())
     }
 
     /// Makes the instance run the modpack `pack` of `mc_folder`. Its own mods
@@ -361,48 +366,6 @@ impl Instances {
         std::fs::create_dir_all(game_dir.root())?;
         game_dir.restore_mods(&lock)?;
         Ok(())
-    }
-
-    fn write(&self, instance: &Instance) -> Result<()> {
-        let path = self.folder.join(&instance.id).join(FILE);
-        Ok(write_file_atomically(
-            path,
-            serde_json::to_vec_pretty(instance)?,
-        )?)
-    }
-
-    /// A folder's name made from `name` that no instance has. Only of letters
-    /// that every system, and Java 8 on Windows, can have in a path.
-    fn free_id(&self, name: &str) -> Result<String> {
-        let mut id = String::new();
-        for character in name.chars() {
-            if character.is_ascii_alphanumeric() || matches!(character, '.' | '_') {
-                id.push(character);
-            } else if !id.ends_with('-') {
-                id.push('-');
-            }
-        }
-        id.truncate(40);
-        let mut id = id.trim_matches(['-', '.']).to_string();
-        if !is_portable_file_name(&id) {
-            id = "instance".to_string();
-        }
-        // Any folder counts, and some systems take `A` and `a` for the same.
-        let taken: Vec<_> = std::fs::read_dir(&self.folder)?
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
-            .collect();
-        let numbered = (2..).map(|number| format!("{id}-{number}"));
-        let free = std::iter::once(id.clone())
-            .chain(numbered)
-            .find(|id| !taken.contains(&id.to_lowercase()));
-        free.context("there are no numbers left")
-    }
-
-    /// A name for a folder that is no instance, or no longer.
-    fn hidden_folder(&self, _lock: &InstancesLock) -> Result<Leftover> {
-        let name = uuid::Uuid::new_v4().simple().to_string();
-        Ok(Leftover::take(&self.folder, &name)?)
     }
 }
 
@@ -515,7 +478,7 @@ mod tests {
         instances.delete_leftovers().unwrap();
         instances.create(new("a")).unwrap();
         let folder = dir.path().join("instances");
-        let in_use = instances.hidden_folder(&instances.lock().unwrap()).unwrap();
+        let in_use = instances.lock().unwrap().hidden_folder().unwrap();
         let left = folder.join(".0123456789abcdef0123456789abcdef");
         for hidden in [&in_use.folder, &left] {
             std::fs::create_dir_all(hidden.join("minecraft/saves")).unwrap();
