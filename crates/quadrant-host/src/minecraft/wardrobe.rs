@@ -54,7 +54,7 @@ impl Minecraft {
     /// Asks Minecraft what the player wears. A skin that isn't in the library
     /// yet is added to it.
     pub async fn wardrobe(&self, id: ConnectionId) -> Result<Wardrobe> {
-        let session = self.session(id).await?;
+        let (id, session) = self.session_at(id).await?;
         let sign_in = self.kept.sign_in();
         let look = self.mirror(&session).look().await;
         self.open_wardrobe(self.heed(sign_in, id, look)?).await
@@ -119,7 +119,7 @@ impl Minecraft {
         id: ConnectionId,
         change: impl AsyncFnOnce(&Mirror<'_>, Look) -> Result<Look>,
     ) -> Result<Wardrobe> {
-        let session = self.session(id).await?;
+        let (id, session) = self.session_at(id).await?;
         let sign_in = self.kept.sign_in();
         let player = session.profile.uuid;
         let _changing = self.skins.start_changing()?;

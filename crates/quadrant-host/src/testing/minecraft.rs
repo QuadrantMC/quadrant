@@ -468,8 +468,8 @@ impl Cloud {
         };
         if let Some(older) = self.rows.iter().position(is_same) {
             let newer = self.rows.iter().position(|row| row.id == id).unwrap();
-            self.rows.swap(older, newer);
-            self.rows.remove(newer);
+            self.rows[older] = self.rows[newer].clone();
+            self.rows.remove(older.max(newer));
         }
         self.change(id, |row| row.profile = Some(profile));
         if self.profile_unheard {

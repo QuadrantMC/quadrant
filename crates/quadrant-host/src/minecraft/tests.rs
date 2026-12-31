@@ -179,7 +179,7 @@ async fn an_account_without_minecraft_doesnt_stay_connected() {
     let refused = |outcome: &Result<Connection, ConnectError>| {
         matches!(
             outcome,
-            Err(ConnectError::Minecraft(MinecraftError::NoMinecraft))
+            Err(ConnectError::Unfit(MinecraftError::NoMinecraft))
         )
     };
     assert!(refused(&connect(minecraft, None).await));
@@ -246,7 +246,7 @@ async fn a_known_account_isnt_replaced_by_one_that_nobody_could_look_at() {
     assert!(
         matches!(
             refused,
-            Err(ConnectError::Minecraft(MinecraftError::NoXboxAccount))
+            Err(ConnectError::Unfit(MinecraftError::NoXboxAccount))
         ),
         "{refused:?}"
     );

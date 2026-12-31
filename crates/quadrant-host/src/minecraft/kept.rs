@@ -131,6 +131,9 @@ struct State {
     sessions: HashMap<ConnectionId, Held>,
     /// The revision of the envelope that a stored key was last seen to open.
     key_fits: HashMap<ConnectionId, i64>,
+    /// Whose the API last said that each connection is. Those that are gone
+    /// stay, for [`Kept::named`].
+    named: HashMap<ConnectionId, Uuid>,
 }
 
 impl Kept {
@@ -180,6 +183,10 @@ impl Kept {
         }
         for connection in connections {
             let id = connection.id;
+            match connection.uuid {
+                Some(uuid) => state.named.insert(id, uuid),
+                None => state.named.remove(&id),
+            };
             let is_other = state.sessions.get(&id).is_some_and(|held| {
                 let player = held.session.profile.uuid;
                 held.connected_at != connection.connected_at
@@ -206,6 +213,7 @@ impl Kept {
         state.changes += 1;
         state.sessions.clear();
         state.key_fits.clear();
+        state.named.clear();
         let mut forgotten = Ok(());
         for id in self.known() {
             let deleted =
@@ -300,6 +308,16 @@ impl Kept {
     pub(super) fn player(&self, id: ConnectionId) -> Option<Uuid> {
         let _state = self.state();
         Some(self.stored_player(id)?.uuid)
+    }
+
+    /// Whose the API said that a connection is, or was while it was there.
+    pub(super) fn named(&self, id: ConnectionId) -> Option<Uuid> {
+        self.state().named.get(&id).copied()
+    }
+
+    /// Takes in that the API knows whose a connection is now.
+    pub(super) fn name(&self, id: ConnectionId, player: Uuid) {
+        self.state().named.insert(id, player);
     }
 
     /// The default connection, as far as this computer heard.
@@ -462,6 +480,7 @@ impl Kept {
             state.changes += 1;
             state.sessions.clear();
             state.key_fits.clear();
+            state.named.clear();
         }
         state
     }

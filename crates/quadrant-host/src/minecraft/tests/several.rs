@@ -135,8 +135,9 @@ async fn connecting_an_account_twice_leaves_one_and_nothing_of_the_older() {
     };
     assert!(is_kept(again.id) && is_kept(jeb));
     assert!(!is_kept(notch));
-    let gone = minecraft.session(notch).await;
-    assert!(matches!(gone, Err(MinecraftError::NotConnected)));
+    // Its id is as good as the new one.
+    let session = minecraft.session(notch).await.unwrap();
+    assert_eq!(session.profile.name, "Notch");
 }
 
 #[tokio::test]

@@ -370,10 +370,10 @@ impl MinecraftSection {
             Err(ConnectError::Minecraft(MinecraftError::TooManyAccounts)) if again.is_some() => {
                 Some(Problem::new(t("errorMinecraftNoRoomToConnectAgain"), None))
             }
-            Err(ConnectError::Minecraft(MinecraftError::NoMinecraft)) if is_named => {
+            Err(ConnectError::Unfit(MinecraftError::NoMinecraft)) if is_named => {
                 Some(Problem::new(t("errorMinecraftNoMinecraftThere"), None))
             }
-            Err(ConnectError::Minecraft(error)) => {
+            Err(ConnectError::Unfit(error) | ConnectError::Minecraft(error)) => {
                 let remedy = op::lasting(&error).map(|(_, remedy)| remedy);
                 Some(Problem::new(op::words(error), remedy))
             }
