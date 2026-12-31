@@ -219,6 +219,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         }
         ModpackCommand::Apply { name } => {
             if find_modpack(host, &name).await?.is_applied {
+                note_absent(ctx, &name).await;
                 return Ok(Report::message(format!("{name} is already applied.")));
             }
             explain_apply(ctx, host.frontend_apply_modpack(name.clone()))?;

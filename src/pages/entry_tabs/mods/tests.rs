@@ -262,7 +262,7 @@ fn what_a_game_doesnt_have_of_its_modpack_is_said(cx: &mut TestAppContext) {
         said,
         "Minecraft folder: your own Look.zip is used there, not the modpack's. \
          Minecraft folder: Glow.zip couldn't be put there. \
-         Close the game if it's running, then apply the modpack again."
+         Close the game if it's running. Quadrant tries again whenever you open the modpack."
     );
     assert_eq!(std::fs::read(own.join("Look.zip")).unwrap(), b"own");
 }

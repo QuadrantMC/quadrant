@@ -248,7 +248,7 @@ pub async fn note_absent(ctx: &Ctx, modpack: &str) {
                 }
                 if !content.missing.is_empty() {
                     ctx.out.warn(format!(
-                        "{title} didn't get {} of {modpack}. If the game is running, close it. Then apply the modpack again.",
+                        "{title} didn't get {} of {modpack}. If the game is running, close it. Applying the modpack again tries once more.",
                         names(&content.missing)
                     ));
                 }

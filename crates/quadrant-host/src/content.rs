@@ -410,12 +410,20 @@ impl QuadrantHost {
     }
 
     /// Which files of the modpack its games don't have: the player has another one
-    /// of that name there, or it couldn't be put there. Nobody was told of it then,
-    /// so whoever shows the modpack asks.
+    /// of that name there, or it can't be put there, which is tried once more.
+    /// Nobody was told of it then, so whoever shows the modpack asks.
     pub async fn absent_content(&self, modpack: &str) -> Result<Vec<AbsentIn>> {
-        let content = self.inner.content.clone();
-        let modpack = modpack.to_string();
-        tokio::task::spawn_blocking(move || content.absent(&modpack)).await?
+        let ask = async || {
+            let content = self.inner.content.clone();
+            let modpack = modpack.to_string();
+            tokio::task::spawn_blocking(move || content.absent(&modpack)).await?
+        };
+        let absent = ask().await?;
+        if absent.iter().all(|it| it.content.missing.is_empty()) {
+            return Ok(absent);
+        }
+        self.inner.content.refresh(modpack).await;
+        ask().await
     }
 
     /// Copies installed packs from one content location into another, returning
@@ -877,6 +885,24 @@ mod tests {
         host.delete_content("minecraft", KIND, names).await.unwrap();
         assert_eq!(fs::read_to_string(&both).unwrap(), "Both.zip");
         assert!(host.absent_content(PACK).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_couldnt_be_put_there_comes_when_the_modpack_is_looked_at() {
+        let folders = Folders::new();
+        let host = folders.host();
+        folders.write_resource_packs(&["Look.zip"]);
+        // No folder can be made there.
+        let folder = folders.mc_folder.join("resourcepacks");
+        fs::write(&folder, "").unwrap();
+        host.frontend_apply_modpack(PACK.to_string()).unwrap();
+        let absent = host.absent_content(PACK).await.unwrap();
+        let missing = &absent[0].content.missing;
+        assert_eq!(missing[0].to_string(), "resourcepacks/Look.zip");
+
+        fs::remove_file(&folder).unwrap();
+        assert_eq!(host.absent_content(PACK).await.unwrap(), []);
+        assert!(folder.join("Look.zip").exists());
     }
 
     /// As it is when another program had the file open.
