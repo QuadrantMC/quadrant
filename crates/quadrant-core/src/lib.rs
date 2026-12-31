@@ -48,6 +48,7 @@
 //! - [`pack_file`]: modpacks as one file, from Modrinth, CurseForge or Quadrant
 //! - [`missing_files`]: what an imported modpack needs and only the player can get
 //! - [`install`]: installing a mod, a resource or shader pack, or a whole modpack
+//! - [`local_files`]: adding files from this computer to a modpack or a game
 //! - [`unknown_mods`]: the jars in a modpack that its manifest doesn't name
 //! - [`account`]: account, sync, share, mod uploads, and settings-sync logic
 //! - `launcher`: with the feature of that name, instances and what they need to start
@@ -136,6 +137,7 @@ mod jar;
 #[cfg(feature = "launcher")]
 pub mod launcher;
 pub mod links;
+pub mod local_files;
 pub mod missing_files;
 pub mod models;
 pub mod modpacks;
