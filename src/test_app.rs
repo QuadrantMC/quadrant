@@ -9,15 +9,17 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, TestAppContext,
-    VisualTestContext, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Pixels, Point, Render,
+    TestAppContext, VisualTestContext, Window,
 };
 use gpui_component::Root;
 use httpmock::{Method::GET, MockServer};
+use quadrant_core::models::LocalModpack;
 use quadrant_host::{QuadrantHost, QuadrantHostOptions, test_support};
 
 use crate::{
     backend::Backend,
+    local_packs::LocalPacks,
     startup::{Services, host_options},
 };
 
@@ -293,17 +295,58 @@ pub fn wait_for(
     panic!("timed out waiting for {what}");
 }
 
-/// Clicks `part` once it is there and at rest.
+/// Whether the app has all that it asked the host for, and nothing is done to
+/// what it shows. Until then a part can be about what is gone, or be off.
+pub fn has_answers(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| Backend::global(cx).has_answered())
+}
+
+/// Shows `packs` in place of the modpacks on this computer from now on.
+#[track_caller]
+pub fn show_local(packs: Vec<LocalModpack>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
+    });
+    wait_for(cx, "what is shown with them", has_answers);
+}
+
+/// Clicks `part` once it is there, at rest and about what the host knows.
 #[track_caller]
 pub fn click(cx: &mut VisualTestContext, part: &'static str) {
+    click_once(has_answers, cx, part);
+}
+
+/// [`click`] while something still runs.
+#[cfg(feature = "launcher")]
+#[track_caller]
+pub fn click_meanwhile(cx: &mut VisualTestContext, part: &'static str) {
+    click_once(|_| true, cx, part);
+}
+
+#[track_caller]
+fn click_once(
+    is_ready: fn(&mut VisualTestContext) -> bool,
+    cx: &mut VisualTestContext,
+    part: &'static str,
+) {
     let mut bounds = None;
     wait_for(cx, part, |cx| {
         cx.executor().advance_clock(crate::motion::longest());
         cx.update(|window, cx| window.simulate_next_frame(cx));
         let before = std::mem::replace(&mut bounds, cx.debug_bounds(part));
-        before.is_some() && before == bounds
+        before.is_some() && before == bounds && is_ready(cx)
     });
-    let position = bounds.expect(part).center();
+    press_at(bounds.expect(part).center(), cx);
+}
+
+/// Presses `part` where it is now, once it is about what the host knows.
+#[track_caller]
+pub fn press(cx: &mut VisualTestContext, part: &'static str) {
+    wait_for(cx, "the host", has_answers);
+    press_at(cx.debug_bounds(part).expect(part).center(), cx);
+}
+
+pub fn press_at(position: Point<Pixels>, cx: &mut VisualTestContext) {
     let down = gpui::MouseDownEvent {
         position,
         button: gpui::MouseButton::Left,
@@ -329,14 +372,19 @@ pub fn click(cx: &mut VisualTestContext, part: &'static str) {
 /// is at rest.
 #[track_caller]
 pub fn at_rest(cx: &mut VisualTestContext) {
-    for _ in 0..1000 {
-        cx.run_until_parked();
-        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
-            return;
-        }
-        cx.executor().advance_clock(Duration::from_millis(16));
-    }
-    panic!("something moves without end");
+    wait_for(cx, "all to rest", |cx| {
+        let rests = (0..1000).any(|_| {
+            cx.run_until_parked();
+            let rests = cx.update(|window, cx| window.simulate_next_frame(cx)) == 0;
+            if !rests {
+                cx.executor().advance_clock(Duration::from_millis(16));
+            }
+            rests
+        });
+        // What the app waits for with a spinner takes real time.
+        assert!(rests || !has_answers(cx), "something moves without end");
+        rests
+    });
 }
 
 /// Checks that `name`, which this frame draws for the first time, is on its way
@@ -421,7 +469,7 @@ pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
 
 mod tests {
     use super::*;
-    use crate::{local_packs::LocalPacks, pages::ModpacksPage};
+    use crate::pages::ModpacksPage;
 
     /// What the first still reads as the second starts is not the second's.
     #[gpui::test]

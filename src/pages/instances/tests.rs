@@ -117,10 +117,11 @@ struct App<V = ModpacksPage> {
 impl App {
     fn open(cx: &mut TestAppContext) -> Self {
         let mut app = App::with(cx, ModpacksPage::new);
-        app.wait("the list", |app| {
+        app.wait("the list", |app| test_app::has_answers(&mut app.cx));
+        assert!(
             app.cx
                 .update(|_, cx| Instances::global(cx).read(cx).is_ready())
-        });
+        );
         app
     }
 
@@ -186,7 +187,9 @@ impl<V: Render> App<V> {
         let id = self.host().launcher().create(new).unwrap();
         let id = id.id().to_string();
         self.cx.update(|_, cx| Instances::changed(cx));
-        self.wait("the instance", |app| app.shown(&id).is_some());
+        self.wait("the instance", |app| {
+            app.shown(&id).is_some() && test_app::has_answers(&mut app.cx)
+        });
         id
     }
 
@@ -322,6 +325,7 @@ impl<V: Render> App<V> {
         });
         self.wait("the modpack", |app| {
             packs.read_with(&app.cx, |packs, _| packs.named(name).is_some())
+                && test_app::has_answers(&mut app.cx)
         });
     }
 }

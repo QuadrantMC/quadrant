@@ -222,11 +222,12 @@ fn the_lines_of_a_game_come_as_it_prints_them(cx: &mut TestAppContext) {
     assert!(app.shows("no-log"));
     app.report(started());
     let host = app.cx.update(|_, cx| Backend::global(cx).host());
+    // The host writes down what it tells, and the log may be read at any time.
     leave_game(&host, ID, "a\nb", None);
     app.prints("a\nb");
     app.wait("the first lines", |app| app.log() == "a\nb");
+    leave_game(&host, ID, "a\nb\nc", None);
     app.prints("c");
-    // The log may still be read once more, now that it is listed.
     app.wait("the next line", |app| app.log() == "a\nb\nc");
     assert!(!app.shows("no-log"));
 

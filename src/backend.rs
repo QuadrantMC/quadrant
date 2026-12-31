@@ -23,6 +23,9 @@ pub struct Backend {
     runtime: Runtime,
     /// Closes once the last change of the settings was made.
     changed: Cell<oneshot::Receiver<()>>,
+    /// Held by each answer that is still awaited.
+    #[cfg(test)]
+    awaited: Arc<()>,
 }
 
 impl Global for Backend {}
@@ -33,6 +36,8 @@ impl Backend {
             host,
             runtime,
             changed: Cell::new(oneshot::channel().1),
+            #[cfg(test)]
+            awaited: Arc::default(),
         }
     }
 
@@ -46,11 +51,40 @@ impl Backend {
         self.host.clone()
     }
 
+    /// Whether the app has every answer it asked for with [`Self::run`].
+    #[cfg(test)]
+    pub fn has_answered(&self) -> bool {
+        Arc::strong_count(&self.awaited) == 1
+    }
+
     /// Runs `f` on the tokio runtime and hands its result back as a gpui task.
     ///
-    /// This is the only place gpui code meets tokio. Dropping the returned task
+    /// This is the only way from gpui code to tokio. Dropping the returned task
     /// stops waiting for the result but does not cancel the host call.
     pub fn run<T, Fut>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(QuadrantHost) -> Fut,
+    ) -> Task<anyhow::Result<T>>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let answer = self.start(cx, f);
+        #[cfg(test)]
+        let answer = cx.background_executor().spawn({
+            let awaited = self.awaited.clone();
+            async move {
+                let _awaited = awaited;
+                answer.await
+            }
+        });
+        answer
+    }
+
+    /// [`Self::run`] for what the user is asked for in the browser meanwhile, and
+    /// for what nobody waits for.
+    pub fn start<T, Fut>(
         &self,
         cx: &App,
         f: impl FnOnce(QuadrantHost) -> Fut,
@@ -98,7 +132,7 @@ impl Backend {
     where
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        Self::log_failure(cx, what, self.run(cx, f));
+        Self::log_failure(cx, what, self.start(cx, f));
     }
 
     fn log_failure(cx: &App, what: &'static str, task: Task<anyhow::Result<()>>) {

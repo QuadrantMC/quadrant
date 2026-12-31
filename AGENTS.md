@@ -104,7 +104,7 @@ When you change something, run the tests and add coverage for new logic — don'
 
 ## Screenshots and frame times
 
-- A check that doesn't need a real window is a `#[gpui::test]` on `test_app`, since CI doesn't run the harnesses. How to add a picture is in `harness/screenshot`.
+- A check that doesn't need a real window is a `#[gpui::test]` on `test_app`, since CI doesn't run the harnesses. The host answers in any order and as late as it likes, so such a test never goes by what is already there: `test_app::click` and `press` wait until the app has all it asked for, `wait_for(cx, .., has_answers)` does before anything else, and `show_local` keeps the modpacks it makes up from the next real read. `Backend::start` is for what these must not wait for. How to add a picture is in `harness/screenshot`.
 - On Linux take pictures with `scripts/screenshots-linux.sh`; a bare `--screenshot` fails there.
 - The target is a frame every refresh, at least 120 a second. `scripts\perf.ps1` is the ruler, and its scenarios, durations and dropped-frame rule are frozen. Read `harness/perf.rs` before you measure or judge a change by it.
 - Don't use `-Placement visible` without asking the user first: it takes over their screen.
