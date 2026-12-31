@@ -15,6 +15,7 @@ use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
 use super::{model::tests::known_as, *};
+use crate::pages::{content_words, mod_install::tests::from_host};
 use crate::test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance};
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
@@ -217,6 +218,54 @@ fn chosen_packs_are_deleted_and_can_be_put_back(cx: &mut TestAppContext) {
     test.click("select");
     assert!(back(&mut test), "back leaves choosing first");
     assert!(!back(&mut test));
+}
+
+#[gpui::test]
+fn what_a_modpack_brought_is_updated_and_deleted_there(cx: &mut TestAppContext) {
+    let here = ["resourcepacks/Both.zip", "resourcepacks/Mine.zip"];
+    let mut test = Test::open(&here, &[], cx);
+    let modpack = test.here().join("modpacks/Alpha");
+    std::fs::create_dir_all(modpack.join("resourcepacks")).unwrap();
+    let manifest = json!({
+        "name": "Alpha",
+        "version": "1.21.1",
+        "modLoader": "Fabric",
+        "modConfigVersion": "2",
+        "mods": [],
+    });
+    std::fs::write(modpack.join("modConfigV2.json"), manifest.to_string()).unwrap();
+    for name in ["Both.zip", "Look.zip"] {
+        std::fs::write(modpack.join("resourcepacks").join(name), "the modpack's").unwrap();
+    }
+    from_host(&mut test.cx, |host| async move {
+        host.frontend_apply_modpack("Alpha".into())
+    });
+    test.cx
+        .update(|_, cx| content_words::tell_kept_out("Alpha", "minecraft".into(), cx));
+    test.wait("the note", |test| {
+        let own =
+            "Minecraft folder has its own Both.zip. That one is used there, not the modpack's.";
+        test.said().as_deref() == Some(own)
+    });
+    test.page
+        .update(&mut test.cx, |page, cx| page.revalidate(cx));
+    test.wait("the modpack's to be listed", |test| {
+        test.shows("file-Look.zip") && test.shows("of-modpack")
+    });
+
+    test.click("menu-Look.zip");
+    assert!(test.shows("turn-off") && !test.shows("delete"));
+    test.cx.simulate_keystrokes("escape");
+    test.click("select");
+    test.click("file-Look.zip");
+    test.click("delete-chosen");
+    assert!(!test.asks(), "the modpack keeps it");
+    test.click("file-Mine.zip");
+    test.click("delete-chosen");
+    test.click("confirm");
+    test.wait("the other to go", |test| !test.shows("file-Mine.zip"));
+    let packs = test.here().join("resourcepacks");
+    assert!(packs.join("Look.zip").exists() && packs.join("Both.zip").exists());
 }
 
 #[gpui::test]

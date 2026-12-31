@@ -272,7 +272,7 @@ impl InstalledContentPage {
             ops.read(cx)
                 .any(|op| wanted(op) && op.is_about(section, &file.file_name))
         };
-        let update = known.filter(|known| known.update.is_some());
+        let update = known.filter(|known| known.update.is_some() && !file.is_of_modpack);
         if let Some(known) = update {
             if !can_update(known) {
                 let url = known.project.as_ref()?.url.clone();
@@ -345,6 +345,9 @@ impl InstalledContentPage {
                 this.pack_entries(&section, &file, held, cx.entity())
             });
             let menu = entries.into_iter().fold(menu, PopupMenu::item);
+            if file.is_of_modpack {
+                return menu;
+            }
             let (page, files) = (page.clone(), SectionFiles::one(&section, &file.file_name));
             let delete = move |window: &mut Window, cx: &mut App| {
                 let files = vec![files.clone()];
@@ -377,6 +380,7 @@ impl InstalledContentPage {
         let known = known.and_then(|known| Some((known, known.project.as_ref()?)));
         // Otherwise the button beside it does this.
         let has_update = known.is_some_and(|(known, _)| known.update.is_some());
+        let has_update = has_update && !file.is_of_modpack;
         if has_update && self.listed().len() > 1 {
             let files = files.clone();
             let copy = move |window: &mut Window, cx: &mut App| {
@@ -396,13 +400,15 @@ impl InstalledContentPage {
             let change = move |window: &mut Window, cx: &mut App| {
                 versions::open(of.clone(), installed.clone(), minecraft.clone(), window, cx);
             };
-            add(
-                "change-version",
-                "packChangeVersion",
-                MdIcon::Update,
-                held,
-                Box::new(change),
-            );
+            if !file.is_of_modpack {
+                add(
+                    "change-version",
+                    "packChangeVersion",
+                    MdIcon::Update,
+                    held,
+                    Box::new(change),
+                );
+            }
             let offered = known.update.as_ref().map(|update| &update.file_id);
             if let Some(file_id) = offered.or(known.file_id.as_ref()) {
                 let (project, file_id) = (project.clone(), file_id.clone());
@@ -424,7 +430,7 @@ impl InstalledContentPage {
             on: !file.is_on,
         };
         add(name, label, MdIcon::PowerSettingsNew, held, start(switch));
-        if let Some((known, _)) = known {
+        if let Some((known, _)) = known.filter(|_| !file.is_of_modpack) {
             let rule = |change| {
                 let files = vec![(section.clone(), known.clone())];
                 start(Op::Rule { files, change })
@@ -475,8 +481,8 @@ impl InstalledContentPage {
     }
 }
 
-/// What sets the pack apart: its kind, and that it is off, gets no updates, or
-/// has one that isn't finished.
+/// What sets the pack apart: its kind, and that it is the modpack's, is off, gets
+/// no updates, or has one that isn't finished.
 fn badges(
     mod_type: ModType,
     file: &ContentFile,
@@ -492,6 +498,9 @@ fn badges(
     let update = known.and_then(|known| known.update.as_ref());
     [
         Some(plain(kind, None)),
+        file.is_of_modpack.then(|| {
+            plain("packOfModpack", Some(MdIcon::Extension)).debug_selector(|| "of-modpack".into())
+        }),
         (!file.is_on).then(|| plain("packOff", None)),
         is_locked.then(|| plain("packLocked", Some(MdIcon::Lock))),
         update.and_then(|update| release_badge(update.release_type)),
