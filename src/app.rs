@@ -12,8 +12,6 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowOptions, actions,
     canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
-#[cfg(feature = "launcher")]
-use gpui_component::WindowExt as _;
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
 use quadrant_host::QuadrantHost;
@@ -248,8 +246,6 @@ impl QuadrantApp {
     fn follow_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !crate::launcher::is_shown(cx) {
             let left = self.history.current();
-            // One of the launcher's may be open.
-            window.close_all_dialogs(cx);
             self.history.replace(Route::Instances, Route::Modpacks);
             if self.history.current() != left {
                 self.entered(left, window, cx);

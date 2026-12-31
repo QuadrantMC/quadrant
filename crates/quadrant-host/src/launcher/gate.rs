@@ -20,8 +20,8 @@ use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN}
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
 const FEATURE: &str = "launcher";
 
-/// After this many milliseconds the server is asked again, the next time that it is
-/// looked at. While Quadrant runs, that is soon enough for once an hour.
+/// After this many milliseconds the server is asked again, the next time that
+/// it is looked at. While Quadrant runs, that is soon enough for once an hour.
 const FRESH: i64 = 55 * 60 * 1000;
 
 /// What the server last said the account has, so that a start begins with it.

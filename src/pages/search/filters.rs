@@ -111,6 +111,9 @@ impl FiltersPanel {
             });
         })
         .detach();
+        // Its instances are among the locations.
+        #[cfg(feature = "launcher")]
+        crate::launcher::observe_in(window, cx, Self::revalidate_locations);
         let mut panel = Self {
             filters: Filters::default(),
             open: true,
@@ -232,6 +235,10 @@ impl FiltersPanel {
     /// page is shown again.
     pub fn revalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         MinecraftVersions::refresh(cx);
+        self.revalidate_locations(window, cx);
+    }
+
+    fn revalidate_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mod_type = self.filters.content.mod_type();
         self.install_to
             .update(cx, |picker, cx| picker.revalidate(mod_type, window, cx));
@@ -578,8 +585,10 @@ pub mod tests {
     #[gpui::test]
     fn the_instances_to_install_to_come_and_go_with_the_launcher(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let (panel, mut cx) = test_app::open(dir.path(), cx, FiltersPanel::new);
-        test_app::make_survival(&mut cx);
+        let (panel, mut cx) = test_app::open(dir.path(), cx, |window, cx| {
+            test_app::make_survival(&Backend::global(cx).host());
+            FiltersPanel::new(window, cx)
+        });
         wait_until_booted(&panel, &mut cx);
         panel.update_in(&mut cx, |panel, window, cx| {
             panel.select_content(ContentType::ResourcePacks, window, cx)

@@ -2,9 +2,9 @@
 //! account and their settings (feature `launcher`). The host decides that; the
 //! views ask here, and [`observe`] a change.
 
-use gpui::{App, Global};
 #[cfg(feature = "launcher")]
-use gpui::{Context, Window};
+use gpui::Context;
+use gpui::{App, Global, Subscription, Window};
 
 use crate::backend::Backend;
 
@@ -22,6 +22,20 @@ pub fn follow_host(cx: &mut App) {
 
 pub fn is_shown(cx: &App) -> bool {
     cx.try_global::<Shown>().is_some_and(|shown| shown.0)
+}
+
+/// Runs `hidden` when it isn't shown anymore, as long as the subscription is
+/// kept.
+pub fn on_hidden(
+    window: &mut Window,
+    cx: &mut App,
+    hidden: impl Fn(&mut Window, &mut App) + 'static,
+) -> Subscription {
+    window.observe_global::<Shown>(cx, move |window, cx| {
+        if !is_shown(cx) {
+            hidden(window, cx);
+        }
+    })
 }
 
 #[cfg(feature = "launcher")]

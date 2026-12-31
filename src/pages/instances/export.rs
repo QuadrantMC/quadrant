@@ -281,7 +281,7 @@ pub(super) fn open_with(form: Entity<ExportForm>, window: &mut Window, cx: &mut 
     let title = t_with("exportInstanceTitle", &[("name", &form.read(cx).name)]);
     let (shown, looked) = (form.clone(), form.clone());
     let opening = Cell::new(true);
-    Ask::new(title, t("export")).open_form(
+    Ask::new(title, t("export")).of_launcher().open_form(
         move |window, cx| {
             if opening.take() {
                 let focus = shown.read(cx).focus.clone();

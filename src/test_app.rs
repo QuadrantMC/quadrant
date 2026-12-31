@@ -86,10 +86,9 @@ pub fn sign_in(
 /// Makes the instance "Survival" and leaves out Prism Launcher's, which this
 /// computer may have.
 #[cfg(feature = "launcher")]
-pub fn make_survival(cx: &mut VisualTestContext) {
+pub fn make_survival(host: &QuadrantHost) {
     use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
 
-    let host = cx.update(|_, cx| crate::backend::Backend::global(cx).host());
     host.set_config_value("prismLauncher", false.into())
         .unwrap();
     let survival = NewInstance {

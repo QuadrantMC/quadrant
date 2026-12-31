@@ -243,7 +243,9 @@ pub fn connect(
             let _ = section.update(cx, |section, cx| section.connect(lock, cx));
         }
     };
-    Ask::new(t(title), t("minecraftOpenBrowser")).open_form(body, ready, confirm, window, cx);
+    Ask::new(t(title), t("minecraftOpenBrowser"))
+        .of_launcher()
+        .open_form(body, ready, confirm, window, cx);
 }
 
 /// Asks for the password, and runs `then` once it was right.
@@ -252,7 +254,7 @@ pub fn unlock(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock"));
+    let ask = Ask::new(t("minecraftUnlockTitle"), t("minecraftUnlock")).of_launcher();
     let op = |current, _: &App| Some(Op::Unlock(current));
     with_password(ask, "minecraftUnlockText", None, op, then, window, cx);
 }
@@ -261,7 +263,8 @@ pub fn remove_password(window: &mut Window, cx: &mut App) {
     let ask = Ask::new(
         t("minecraftRemovePassword"),
         t("minecraftRemovePasswordConfirm"),
-    );
+    )
+    .of_launcher();
     let op = |current, _: &App| Some(Op::RemovePassword(current));
     let text = "minecraftRemovePasswordText";
     with_password(ask, text, None, op, |_, _| {}, window, cx);
@@ -271,7 +274,8 @@ pub fn change_password(window: &mut Window, cx: &mut App) {
     let ask = Ask::new(
         t("minecraftChangePassword"),
         t("minecraftChangePasswordConfirm"),
-    );
+    )
+    .of_launcher();
     let new = NewPassword::new(window, cx);
     let chosen = new.clone();
     let op = move |current, cx: &App| {
@@ -388,12 +392,14 @@ fn ready_if(complete: bool, cx: &App) -> Ready {
 }
 
 pub fn disconnect(op: Op, window: &mut Window, cx: &mut App) {
-    Ask::destructive(t("minecraftDisconnectTitle"), t("minecraftDisconnect")).open(
-        dialog::text(t("minecraftDisconnectText")),
-        move |_, cx| {
-            InFlight::start(op, cx);
-        },
-        window,
-        cx,
-    );
+    Ask::destructive(t("minecraftDisconnectTitle"), t("minecraftDisconnect"))
+        .of_launcher()
+        .open(
+            dialog::text(t("minecraftDisconnectText")),
+            move |_, cx| {
+                InFlight::start(op, cx);
+            },
+            window,
+            cx,
+        );
 }

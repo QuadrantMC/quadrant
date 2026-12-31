@@ -201,13 +201,9 @@ fn open_with(form: Entity<CreateForm>, window: &mut Window, cx: &mut App) {
         });
         InFlight::start_then(op, done, cx);
     };
-    Ask::new(t("createInstanceTitle"), t("createInstanceConfirm")).open_form(
-        move |_, _| shown.clone(),
-        ready,
-        create,
-        window,
-        cx,
-    );
+    Ask::new(t("createInstanceTitle"), t("createInstanceConfirm"))
+        .of_launcher()
+        .open_form(move |_, _| shown.clone(), ready, create, window, cx);
 }
 
 /// Opens the instance's own part of the page.
