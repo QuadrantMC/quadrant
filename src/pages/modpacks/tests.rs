@@ -267,7 +267,7 @@ fn a_row_and_its_menu_open_the_mods_of_the_modpack(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-fn a_double_click_opens_the_mods_and_nothing_in_them(cx: &mut gpui::TestAppContext) {
+fn a_double_click_presses_nothing_in_the_mods_it_opens(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (page, mut cx) = open_list(None, dir.path(), cx);
     show_local(
@@ -294,11 +294,9 @@ fn a_double_click_opens_the_mods_and_nothing_in_them(cx: &mut gpui::TestAppConte
     let card = cx.debug_bounds("applied-pack").unwrap();
     let on_card = card.origin + gpui::point(gpui::px(30.), gpui::px(30.));
     click(on_card, 1, &mut cx);
-    assert_eq!(title(&cx), None, "one press doesn't open the large card");
-    click(on_card, 2, &mut cx);
-    assert_eq!(title(&cx), Some("Pack".into()));
+    assert_eq!(title(&cx), Some("Pack".into()), "the large card is one too");
 
-    // A row opens at the first press, and the second is at what came there.
+    // The second press is at what came there.
     page.update(&mut cx, |page, cx| page.back(cx));
     crate::test_app::at_rest(&mut cx);
     let row = cx.debug_bounds("pack-1").unwrap().center();

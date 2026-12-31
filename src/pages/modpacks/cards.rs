@@ -240,9 +240,11 @@ impl Cards {
                     .children(stop)
                     .child(self.local_menu(at, modpack, cloud, cx)),
             );
-        let name = if is_shown { "on-top" } else { "applied-pack" };
-        let modpack = modpack.clone();
-        outlined(name, card, cx, move || OpenMods::Local(modpack.clone()))
+        let open = modpack.clone();
+        let card = opens(card.id("large-card"), &modpack.name, cx, move || {
+            OpenMods::Local(open.clone())
+        });
+        outlined(if is_shown { "on-top" } else { "applied-pack" }, card)
     }
 
     fn parts(&self, at: At, modpack: &Arc<LocalModpack>, cx: &mut Context<ModpackList>) -> Parts {
@@ -520,21 +522,10 @@ pub(super) fn large_buttons() -> Div {
 }
 
 /// The large `card` with the line around it, which doesn't cover the edges that
-/// a theme gives the card. A double click on it opens what the pack's row would.
-pub(super) fn outlined(
-    name: &'static str,
-    card: Div,
-    cx: &mut Context<ModpackList>,
-    open: impl Fn() -> OpenMods + 'static,
-) -> AnyElement {
+/// a theme gives the card.
+pub(super) fn outlined(name: &'static str, card: impl IntoElement) -> AnyElement {
     div()
-        .id(name)
         .debug_selector(move || name.into())
-        .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
-            if event.click_count() == 2 {
-                cx.emit(open());
-            }
-        }))
         .grid()
         .rounded(theme::radius_card())
         .border(OUTLINE)
@@ -619,7 +610,8 @@ pub(super) fn row(id: SharedString, about: Div, buttons: Div) -> Stateful<Div> {
         )
 }
 
-/// Has a press on `row`, or Enter on it, open the Details of the pack `name`.
+/// Has a press on `row`, or on the large card, or Enter on it, open the Details
+/// of the pack `name`.
 pub(super) fn opens(
     row: Stateful<Div>,
     name: &str,
@@ -642,7 +634,7 @@ pub(super) fn opens(
         }))
 }
 
-/// A row's buttons. A press between them isn't one on the row.
+/// The buttons of a row or a card. A press between them isn't one on it.
 pub(super) fn buttons() -> Div {
     h_flex()
         .flex_wrap()

@@ -160,7 +160,8 @@ impl Cards {
                         .children(parts.settings)
                         .child(menu),
                 );
-            return outlined("on-top", card, cx, open);
+            let card = opens(card.id("large-card"), name, cx, open);
+            return outlined("on-top", card);
         }
         let about = about(name, None, parts.facts).children(parts.lines.into_iter().map(muted));
         let row = row(
