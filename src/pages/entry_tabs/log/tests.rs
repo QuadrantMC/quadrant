@@ -226,7 +226,8 @@ fn the_lines_of_a_game_come_as_it_prints_them(cx: &mut TestAppContext) {
     app.prints("a\nb");
     app.wait("the first lines", |app| app.log() == "a\nb");
     app.prints("c");
-    assert_eq!(app.log(), "a\nb\nc");
+    // The log may still be read once more, now that it is listed.
+    app.wait("the next line", |app| app.log() == "a\nb\nc");
     assert!(!app.shows("no-log"));
 
     // Another instance's lines stay out.
@@ -422,7 +423,7 @@ fn a_recording_is_deleted_after_a_question(cx: &mut TestAppContext) {
     app.wait("the row to go", |app| !app.shows("delete-recording-0"));
 }
 
-/// Everything of the bar is in the window, in every language.
+/// Everything of the bar is in one row in the window, in every language.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_bar_fits_every_window() {
@@ -431,6 +432,8 @@ fn the_bar_fits_every_window() {
         let mut app = App::open(&mut cx, |host| {
             leave_game(host, ID, LOG, Some(REPORT));
         });
+        // The page has an edge on both sides.
+        let width = width - px(76.);
         app.cx.simulate_resize(size(width, px(460.)));
         app.wait("the note", |app| app.shows("open-report"));
         test_app::at_rest(&mut app.cx);
@@ -445,6 +448,9 @@ fn the_bar_fits_every_window() {
             let bounds = app.cx.debug_bounds(part).expect(part);
             assert!(bounds.right() <= width, "{part} in {locale:?} at {width}");
         }
+        let mut middle = |part| app.cx.debug_bounds(part).expect(part).center().y;
+        let apart = (middle("log-menu") - middle("search-log")).abs();
+        assert!(apart < px(4.), "two rows in {locale:?} at {width}");
         let lines = app.cx.debug_bounds("log-lines").expect("the log");
         assert!(
             lines.size.height >= px(100.),

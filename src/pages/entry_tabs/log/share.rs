@@ -124,7 +124,7 @@ impl ShareForm {
         let p = theme::palette();
         // The rest of the dialog has to fit the window as well.
         let rem = window.rem_size();
-        let free = window.viewport_size().height - rems(31.) * rem;
+        let free = window.viewport_size().height - rems(27.) * rem;
         let height = free.max(rems(6.) * rem).min(rems(15.) * rem);
         let about = match &self.preview {
             Loadable::Ready(preview) => {
@@ -198,7 +198,10 @@ impl Render for ShareForm {
         v_flex()
             .gap_4()
             .child(t("shareLogText"))
-            .child(muted(t("shareLogPrivacy")))
+            // What is sent says it better, and needs the room.
+            .when(!self.is_open, |form| {
+                form.child(muted(t("shareLogPrivacy")))
+            })
             .children(report)
             .children(problem)
             .child(div().flex().child(see))

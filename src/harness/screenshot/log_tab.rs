@@ -404,9 +404,9 @@ async fn states(
     on_tab(|tab, _, cx| tab.preview_run(LAST_RUN, cx))?;
     stage.timer(Duration::from_secs(1)).await;
 
-    // The picker is the first thing on the tab.
+    // The picker is before the search, which has the focus.
     stage.draw()?;
-    press_keys(stage, "tab enter")?;
+    press_keys(stage, "shift-tab enter")?;
     camera.take(stage, &picture("runs")).await?;
     press_keys(stage, "escape")?;
 

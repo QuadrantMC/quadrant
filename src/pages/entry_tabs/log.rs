@@ -436,7 +436,7 @@ impl LogTab {
                 div()
                     .debug_selector(|| "search-log".into())
                     .flex_1()
-                    .min_w(rems(8.))
+                    .min_w(rems(6.))
                     .child(search),
             )
             .child(errors)
