@@ -239,6 +239,7 @@ To do its job, the app connects directly to services we do not operate. Each one
     - Ornithe: `meta.ornithemc.net`, `maven.ornithemc.net`
     - Babric: `meta.babric.glass-launcher.net`, `maven.glass-launcher.net`
   - **Mesa for Windows** (`github.com/pal1000/mesa-dist-win`): only if you turn on Zink on Windows.
+- **mclo.gs** (`api.mclo.gs`): only when you share a log of a game and confirm it. The app sends the log, with the crash report if you want that, the versions of Minecraft and the mod loader, and Quadrant's version. Before that it takes out, on your computer, your sign-in, your player name and ID, your computer's user name in folder names, IP addresses, the addresses of servers, and e-mail addresses. You can read exactly what will be sent first. Chat messages, other players' names and the names of your worlds and mods can be in a log and are not taken out. Anyone with the link can read it. The site deletes a log 90 days after it was last read, and you can delete it sooner from the app.
 - **Minecraft itself**, once it runs, connects to Mojang's services and to the servers you play on, as it does from any launcher. Mods can connect to more.
 - **blog.mrquantumoff.dev:** the in-app news feed.
 
@@ -252,10 +253,11 @@ The app also creates and changes files in your Minecraft folder, which is how it
 
 While you are signed in, the app also keeps which features are turned on for your account. Signing out deletes that.
 
-If you use the app's Instances page, it keeps the following on your computer too. None of it is uploaded.
+If you use the app's Instances page, it keeps the following on your computer too. None of it is uploaded, except for a log that you share yourself (section 9).
 
 - Your instances, each with its game folder and options, in the data folder. Your worlds are in there, and deleting an instance deletes them. Next to them are the game's files, mod loaders and Java, which all instances share.
 - What the game printed the last two times you played an instance, up to 8 MB each, as files in the instance's folder. The app takes the access token of your Minecraft session out first. The game writes your player name there, and possibly chat messages and server addresses. The files go when they are replaced or you delete the instance. The game keeps logs and crash reports of its own in its folder. If Java itself crashes, the app takes the access token out of Java's report before showing it to you.
+- For each log you shared on mclo.gs: its link, the name of the instance, when you shared it, and the code that can delete it from the site. They go when you delete the log from the site in the app.
 - Your Minecraft name and ID (UUID), in your operating system's secure credential store, so that you can play when you are offline. They are deleted when your sign-in to Quadrant ID ends or you disconnect the Minecraft account. While a game runs, the name is also in a file in the instance's folder.
 
 ## 11. Websites
