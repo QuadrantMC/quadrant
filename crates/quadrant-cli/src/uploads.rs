@@ -70,10 +70,11 @@ pub async fn run(command: UploadsCommand, ctx: &Ctx) -> Result<Report> {
                     .files
                     .iter()
                     .map(|file| {
+                        let off = if file.is_off { "off, " } else { "" };
                         [
                             file.file_name.clone(),
                             format_size(file.size),
-                            upload_status(file),
+                            format!("{off}{}", upload_status(file)),
                         ]
                     })
                     .collect();
@@ -223,6 +224,7 @@ mod tests {
     fn file(blocker: Option<UploadBlocker>) -> UnknownModFile {
         UnknownModFile {
             file_name: "mine.jar".to_string(),
+            is_off: false,
             size: 10,
             sha512: "ab".to_string(),
             blocker,
