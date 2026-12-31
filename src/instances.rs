@@ -266,9 +266,9 @@ impl Instances {
         let pack = pack.to_string();
         *self.placed.entry(pack.clone()).or_default() += 1;
         cx.notify();
-        let task = Backend::global(cx).run(cx, {
+        let task = Backend::global(cx).change_settings(cx, {
             let pack = pack.clone();
-            |host| async move { host.change_settings(|values| change(values, &pack)) }
+            move |values| change(values, &pack)
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {

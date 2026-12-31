@@ -1,4 +1,4 @@
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{cell::Cell, future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::ensure;
 use gpui::{
@@ -8,25 +8,32 @@ use gpui::{
 use quadrant_core::events::HostEvent;
 #[cfg(feature = "launcher")]
 use quadrant_core::events::LauncherAccess;
+use quadrant_core::settings::Values;
 use quadrant_host::QuadrantHost;
 
 use crate::remote_images::is_trusted;
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::broadcast,
+    sync::{broadcast, oneshot},
 };
 
 /// The Quadrant host and the tokio runtime it runs on, shared by every view.
 pub struct Backend {
     host: QuadrantHost,
     runtime: Runtime,
+    /// Closes once the last change of the settings was made.
+    changed: Cell<oneshot::Receiver<()>>,
 }
 
 impl Global for Backend {}
 
 impl Backend {
     pub fn new(host: QuadrantHost, runtime: Runtime) -> Self {
-        Self { host, runtime }
+        Self {
+            host,
+            runtime,
+            changed: Cell::new(oneshot::channel().1),
+        }
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -56,7 +63,34 @@ impl Backend {
         cx.background_executor().spawn(async move { job.await? })
     }
 
-    /// Runs a save or a background job nobody waits for. A failure (a
+    /// Changes the settings after every change that was asked for here before,
+    /// since the runtime would make them in any order.
+    pub fn change_settings(
+        &self,
+        cx: &App,
+        change: impl FnOnce(&mut Values) + Send + 'static,
+    ) -> Task<anyhow::Result<()>> {
+        let (done, changed) = oneshot::channel();
+        let before = self.changed.replace(changed);
+        self.run(cx, |host| async move {
+            let _done: oneshot::Sender<()> = done;
+            let _ = before.await;
+            host.change_settings(change)
+        })
+    }
+
+    /// [`Self::change_settings`] for a change nobody waits for. See
+    /// [`Self::run_logged`].
+    pub fn save(
+        &self,
+        cx: &App,
+        what: &'static str,
+        change: impl FnOnce(&mut Values) + Send + 'static,
+    ) {
+        Self::log_failure(cx, what, self.change_settings(cx, change));
+    }
+
+    /// Runs a background job nobody waits for. A failure (a
     /// `config.json` the Tauri app holds locked, a read-only folder) is
     /// logged as `Couldn't {what}` instead of being lost with the dropped
     /// task.
@@ -64,7 +98,10 @@ impl Backend {
     where
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        let task = self.run(cx, f);
+        Self::log_failure(cx, what, self.run(cx, f));
+    }
+
+    fn log_failure(cx: &App, what: &'static str, task: Task<anyhow::Result<()>>) {
         cx.spawn(async move |_| {
             if let Err(error) = task.await {
                 log::warn!("Couldn't {what}: {error:#}");
