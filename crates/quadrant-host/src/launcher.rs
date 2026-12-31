@@ -249,16 +249,24 @@ impl Launcher {
         let instance = self.inner.instances.get(instance.id())?;
         let game_dir = self.inner.instances.game_dir(instance.id())?;
         let modpack = game_dir.applied_pack(&mc_folder);
-        let game = modpack
+        let made_for = modpack
             .as_ref()
-            .and_then(|modpack| PackGame::of(&mc_folder, modpack).ok());
+            .and_then(|modpack| self.other_game(&instance, modpack));
         Ok(InstanceInfo {
-            made_for: game.filter(|game| !game.runs_in(&instance)),
+            made_for,
             stray_mods: game_dir.stray_mods(&mc_folder),
             modpack,
             instance,
             state,
         })
+    }
+
+    /// What the modpack is made for, if the instance has another Minecraft
+    /// version or loader.
+    pub fn other_game(&self, instance: &Instance, modpack: &str) -> Option<PackGame> {
+        let mc_folder = self.inner.config.minecraft_folder().ok()?;
+        let game = PackGame::of(&mc_folder, modpack).ok()?;
+        (!game.runs_in(instance)).then_some(game)
     }
 
     pub fn create(&self, new: NewInstance) -> Result<Instance> {
