@@ -325,6 +325,108 @@ fn a_copy_isnt_taken_for_worlds_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(folders(&app), ["Backup", "Beta", "Survival"]);
 }
 
+impl App {
+    /// Has "Beta" be one that no instance can be made for: with `manifest`, if
+    /// that isn't its own with a loader that Quadrant doesn't offer.
+    fn beta_cant_have_new_worlds(&mut self, manifest: Option<&str>) {
+        let file = self.dir.path().join("mc/modpacks/Beta/modConfigV2.json");
+        let own = std::fs::read_to_string(&file).unwrap();
+        let old_loader = own.replace("Fabric", "Rift");
+        std::fs::write(&file, manifest.unwrap_or(&old_loader)).unwrap();
+        self.cx.update(|_, cx| LocalPacks::changed(cx));
+        self.wait("the modpack", |app| {
+            app.cx.update(|_, cx| {
+                let packs = LocalPacks::global(cx);
+                let beta = packs.read(cx).named("Beta");
+                beta.is_some_and(|pack| pack.mod_loader != ModLoader::Fabric)
+            })
+        });
+        let made = self.host().launcher().new_for_modpack("Beta");
+        assert!(made.is_err());
+    }
+}
+
+/// It isn't asked for new ones, but for these to go.
+#[gpui::test]
+fn worlds_are_deleted_for_a_modpack_that_cant_have_new_ones(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    app.beta_cant_have_new_worlds(None);
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.click("confirm");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Backup"], "{:?}", app.told());
+}
+
+#[gpui::test]
+fn worlds_are_deleted_for_a_modpack_that_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    app.beta_cant_have_new_worlds(Some("{"));
+    app.click("more-0");
+    app.click("menu-delete-worlds");
+    app.click("confirm");
+    app.wait_idle();
+    assert_eq!(folders(&app), ["Backup"], "{:?}", app.told());
+}
+
+#[gpui::test]
+fn a_modpack_that_cant_have_new_worlds_can_leave_shared_ones(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares(InstanceOptions::default());
+    app.beta_cant_have_new_worlds(None);
+    app.change_worlds("more-1", 0);
+    app.wait_idle();
+    assert!(app.bound("Beta").is_empty(), "{:?}", app.told());
+    assert_eq!(app.bound("Alpha"), ["Survival"]);
+    assert_eq!(app.played_with("Beta"), None);
+
+    // It can still take those of another.
+    app.change_worlds("more-1", 1);
+    app.wait_idle();
+    assert_eq!(app.bound("Beta"), ["Survival"]);
+}
+
+/// The end of it gives the modpacks other worlds, over what was chosen since.
+#[gpui::test]
+fn no_worlds_are_chosen_while_the_present_ones_are_deleted(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.shares_what_has_a_copy();
+    app.has_pack("Gamma");
+    let deletes = |deletes: bool, app: &mut App| {
+        app.cx.update(|_, cx| {
+            let op = deletes.then(|| Op::Delete {
+                id: "Survival".into(),
+                packs: vec!["Alpha".into(), "Beta".into()],
+            });
+            InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview(op, cx));
+        })
+    };
+    // Beta to the copy, and Gamma to what is about to go.
+    for (more, down) in [("more-2", 1), ("more-3", 2)] {
+        app.cx
+            .update(|_, cx| snackbar::show(cx, SnackbarKind::Neutral, "-"));
+        app.click(more);
+        app.click("menu-worlds");
+        deletes(true, &mut app);
+        app.pick("choose-worlds", down);
+        app.click("confirm");
+        app.cx.run_until_parked();
+        let busy = describe(ErrorCode::Busy.into());
+        assert_eq!(app.told(), Some(busy), "{more}");
+        deletes(false, &mut app);
+        app.wait("the dialog to close", |app| !app.dialog_open());
+    }
+    assert_eq!(app.bound("Beta"), ["Survival"]);
+    assert!(app.bound("Gamma").is_empty());
+
+    deletes(true, &mut app);
+    app.click("more-2");
+    app.click("menu-worlds");
+    assert!(app.shows("menu-worlds"), "it can't be pressed");
+}
+
 #[gpui::test]
 fn a_modpack_keeps_its_worlds_when_a_game_changes(cx: &mut TestAppContext) {
     let mut app = App::open(cx);

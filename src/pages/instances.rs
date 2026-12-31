@@ -22,7 +22,7 @@ mod tests;
 pub mod ui;
 mod whose;
 
-pub use choose::open as choose_worlds;
+pub use choose::{is_changing as is_changing_worlds, open as choose_worlds};
 pub use create::open as create;
 #[cfg(feature = "screenshot")]
 pub use dialogs::delete;

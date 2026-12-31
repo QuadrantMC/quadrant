@@ -39,7 +39,7 @@ use crate::{
         modpacks::Tab,
     },
     route::Route,
-    snackbar,
+    snackbar::{self, SnackbarKind},
     test_app::{self, stand_in},
 };
 

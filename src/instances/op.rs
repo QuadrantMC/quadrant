@@ -78,6 +78,9 @@ pub enum Op {
         /// would no longer be once the instance is bound to others only.
         keep: Option<String>,
     },
+    /// Has the modpack no longer played with an instance that others are played
+    /// with too. It gets a new one, or none if none can be made for it.
+    Unshare(String),
     /// Ends the game or the install.
     Stop(String),
     /// Installs all it needs, and replaces files that something has changed.
@@ -108,7 +111,7 @@ pub enum Op {
         id: String,
         /// The modpacks that are played with it. None of them goes on with
         /// another instance that has its mods, such as a copy: it gets a new one
-        /// if there is any.
+        /// if there is any, unless none can be made for it.
         packs: Vec<String>,
     },
     /// Writes these parts of it to an archive that Prism Launcher imports.
@@ -148,7 +151,23 @@ impl Op {
             | Self::Profile { id, .. } => Some(id),
             Self::PlaceModpack { to, .. } => to.as_deref(),
             Self::PlayApart { plays, .. } => plays.as_deref(),
-            Self::Bind { .. } | Self::Create(_) | Self::Defaults(..) | Self::ProfilerAt(..) => None,
+            Self::Bind { .. }
+            | Self::Unshare(_)
+            | Self::Create(_)
+            | Self::Defaults(..)
+            | Self::ProfilerAt(..) => None,
+        }
+    }
+
+    /// The modpacks that can be played with another instance after it.
+    fn packs(&self) -> Vec<&String> {
+        match self {
+            Self::PlaceModpack { pack, .. }
+            | Self::PlayApart { pack, .. }
+            | Self::Unshare(pack) => vec![pack],
+            Self::Bind { pack, keep, .. } => keep.iter().chain([pack]).collect(),
+            Self::Delete { packs, .. } => packs.iter().collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -210,10 +229,19 @@ impl ops::Op for Op {
             }
             // There is one snackbar and one taskbar entry for how far it is.
             (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
-            (
-                Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
-                Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
-            ) if pack == other => true,
+            (Self::Bind { to, .. }, Self::Delete { id, .. })
+            | (Self::Delete { id, .. }, Self::Bind { to, .. })
+                if to == id =>
+            {
+                true
+            }
+            _ if self
+                .packs()
+                .iter()
+                .any(|pack| running.packs().contains(pack)) =>
+            {
+                true
+            }
             _ => self.instance().is_some() && self.instance() == running.instance(),
         }
     }
@@ -244,6 +272,10 @@ impl ops::Op for Op {
                     launcher.bind_modpack(&keep, Some(&to))?;
                 }
                 launcher.bind_modpack(&pack, Some(&to))?;
+            }
+            Self::Unshare(pack) => {
+                let new = new_if_possible(launcher, &pack);
+                launcher.bind_modpack(&pack, new.as_deref())?;
             }
             Self::Play { id, how } => {
                 match launcher.play(&id, how).await {
@@ -392,17 +424,31 @@ impl ops::Op for Op {
     }
 }
 
+/// A new instance for a modpack that gives up the one it has. The user wants
+/// that also where none can be made, such as for a modpack that can't be read or
+/// whose loader Quadrant doesn't offer.
+fn new_if_possible(launcher: &Launcher, pack: &str) -> Option<String> {
+    match launcher.new_for_modpack(pack) {
+        Ok(new) => Some(new.id().to_string()),
+        Err(error) => {
+            log::warn!("Couldn't make a new instance for \"{pack}\": {error:#}");
+            None
+        }
+    }
+}
+
 /// Deletes the instance `id`, and has those of `packs` that another one has the
 /// mods of played with new ones.
 async fn delete(launcher: &Launcher, id: &str, packs: Vec<String>) -> anyhow::Result<DeletedItem> {
-    // Made first, so that nothing is deleted if one can't be.
+    // Made first, so that none of them is played with another meanwhile.
     let mut made = Vec::new();
     let deleted = async {
         let all = launcher.list()?.instances;
         for pack in packs {
             let mut others = all.iter().filter(|info| info.instance.id() != id);
-            if others.any(|info| info.modpack.as_ref() == Some(&pack)) {
-                let new = launcher.new_for_modpack(&pack)?.id().to_string();
+            if others.any(|info| info.modpack.as_ref() == Some(&pack))
+                && let Some(new) = new_if_possible(launcher, &pack)
+            {
                 made.push((pack, new));
             }
         }

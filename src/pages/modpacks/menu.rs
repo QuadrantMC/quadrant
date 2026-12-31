@@ -49,7 +49,7 @@ use crate::{
     },
     pages::{
         add_files,
-        instances::{self, choose_worlds},
+        instances::{self, choose_worlds, is_changing_worlds},
     },
 };
 
@@ -454,7 +454,7 @@ fn worlds_entries(
         entry("menu-worlds", "chooseWorlds", MdIcon::ViewList, {
             move |window, cx| choose_worlds(name.clone(), window, cx)
         })
-        .disabled(is_playing(&modpack.name, cx))
+        .disabled(is_playing(&modpack.name, cx) || is_changing_worlds(&modpack.name, cx))
     });
     let shortcut = instances::menu::shortcut_entry(Target::of_modpack(name, cx));
     menu.when(info.is_some(), |menu| {
