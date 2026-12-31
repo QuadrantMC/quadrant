@@ -37,11 +37,20 @@ pub enum Ready {
 
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    Destructive,
+    /// Only closes.
+    #[cfg(feature = "launcher")]
+    Reading,
+}
+
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
     confirm: SharedString,
-    destructive: bool,
+    kind: Kind,
     of_launcher: bool,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
@@ -54,7 +63,7 @@ impl Ask {
         Self {
             title: title.into(),
             confirm: confirm.into(),
-            destructive: false,
+            kind: Kind::Plain,
             of_launcher: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
@@ -64,8 +73,18 @@ impl Ask {
     /// shares the row with Cancel.
     pub fn destructive(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
         Self {
-            destructive: true,
+            kind: Kind::Destructive,
             ..Self::new(title, confirm)
+        }
+    }
+
+    /// Over something to look at, which asks nothing: with only a button that
+    /// closes it.
+    #[cfg(feature = "launcher")]
+    pub fn reading(title: impl Into<SharedString>) -> Self {
+        Self {
+            kind: Kind::Reading,
+            ..Self::new(title, t("missingDone"))
         }
     }
 
@@ -150,10 +169,11 @@ impl Ask {
         let opened = window.open_dialog(cx, move |dialog, window, cx| {
             // Lives as long as the dialog.
             let _ = &end;
-            let tone = if self.destructive {
-                Tone::Alert
-            } else {
-                Tone::Positive
+            let tone = match self.kind {
+                Kind::Plain => Tone::Positive,
+                Kind::Destructive => Tone::Alert,
+                #[cfg(feature = "launcher")]
+                Kind::Reading => Tone::Control,
             };
             let ready = ready(cx);
             let (entered, pressed) = (confirm.clone(), confirm.clone());
@@ -194,16 +214,17 @@ impl Ask {
                         on_cancel(window, cx);
                     }
                 })
-                .footer(if self.destructive {
-                    footer
+                .footer(match self.kind {
+                    Kind::Destructive => footer
                         .w_full()
                         .child(confirm_button.flex_1())
-                        .child(cancel_button.flex_1())
-                } else {
-                    footer
+                        .child(cancel_button.flex_1()),
+                    Kind::Plain => footer
                         .justify_start()
                         .child(confirm_button)
-                        .child(cancel_button)
+                        .child(cancel_button),
+                    #[cfg(feature = "launcher")]
+                    Kind::Reading => footer.justify_start().child(confirm_button),
                 })
         });
         id.set(Some(opened));
