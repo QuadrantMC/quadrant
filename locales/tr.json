@@ -257,7 +257,7 @@
   "installedContentSelected_other": "{{count}} paket seçildi",
   "installedContentSelectAll": "Tümünü seç",
   "packsSearch": "Paket ve gölgelendiricilerinizde arayın",
-  "packsCheck": "Güncellemeleri denetle",
+  "packsCheck": "Güncelleme ara",
   "packsUpdateCount": "{{count}} güncelle",
   "packsNoUpdates": "Güncelleme bulunamadı",
   "packsPartlyChecked": "Tüm siteler yanıt vermedi, bu yüzden daha fazla güncelleme olabilir.",

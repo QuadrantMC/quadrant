@@ -10,7 +10,7 @@ use quadrant_core::models::{ModType, PrereleaseChoice};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
-use super::{model::Tab, *};
+use super::*;
 use crate::test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance};
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
@@ -81,15 +81,18 @@ impl Test {
         self.cx.update(|window, cx| window.has_active_dialog(cx))
     }
 
-    fn said(&mut self) -> Option<SharedString> {
+    fn said(&mut self) -> Option<gpui::SharedString> {
         self.cx.update(|_, cx| snackbar::text(cx))
     }
 
+    /// Types `text` in place of what was searched for.
     fn search(&mut self, text: &'static str) {
         self.cx.update(|window, cx| {
-            let search = self.page.read(cx).search.clone();
-            search.update(cx, |search, cx| search.set_value(text, window, cx));
+            self.page
+                .update(cx, |page, cx| page.focus_search(window, cx));
         });
+        self.cx.simulate_keystrokes("secondary-a backspace");
+        self.cx.simulate_input(text);
         self.cx.run_until_parked();
     }
 
@@ -144,10 +147,11 @@ fn the_kinds_and_the_search_decide_what_is_listed(cx: &mut TestAppContext) {
     test.search("nothing like it");
     assert!(test.shows("no-match"));
     test.cx.update(|window, cx| {
-        let page = test.page.read(cx);
-        page.focus_search(window, cx);
-        let search = test.page.read(cx).search.read(cx).focus_handle(cx);
-        assert!(search.is_focused(window));
+        test.page.update(cx, |page, cx| {
+            page.focus_search(window, cx);
+            let search = page.search.read(cx).focus_handle(cx);
+            assert!(search.is_focused(window));
+        });
     });
 }
 
@@ -283,78 +287,67 @@ fn files_are_added_to_the_games_that_are_picked(cx: &mut TestAppContext) {
     });
 }
 
-/// Has the stand-in know `project`, whose file "old" has the contents
-/// `Old.zip` of a test that puts `salt` before them, and the `version` files.
-struct Site {
-    old: String,
-    versions: Vec<serde_json::Value>,
-}
-
-impl Site {
-    fn new(project: &str, old: &str) -> Self {
-        let server = stand_in();
-        let release = |id: &str, day: u32, kind: &str, contents: &str| {
-            let path = format!("/files/{project}/{id}.zip");
-            server.mock(|when, then| {
-                when.method(GET).path(&path);
-                then.status(200).body(contents);
-            });
-            let hash = hex(&Sha1::digest(contents));
-            json!({
-                "id": format!("{project}-{id}"), "project_id": project, "name": format!("Pack {id}"),
-                "version_number": id, "version_type": kind, "changelog": format!("New in {id}"),
-                "game_versions": ["1.21.1"], "loaders": ["minecraft"],
-                "date_published": format!("2026-01-{day:02}T00:00:00Z"),
-                "files": [{
-                    "hashes": { "sha1": hash, "sha512": quadrant_core::fs::sha512_hex(contents.as_bytes()) },
-                    "url": server.url(&path), "filename": format!("Pack-{id}.zip"),
-                    "primary": true, "size": contents.len()
-                }]
-            })
-        };
-        let versions = vec![
-            release("3", 9, "beta", "three"),
-            release("2", 5, "release", "two"),
-            release("1", 1, "release", old),
-        ];
-        for version in &versions {
-            let sha1 = version["files"][0]["hashes"]["sha1"].as_str().unwrap();
-            let id = version["id"].as_str().unwrap();
-            server.mock(|when, then| {
-                when.method(POST)
-                    .path("/v2/version_files")
-                    .body_includes(sha1);
-                then.status(200).json_body(json!({ sha1: version }));
-            });
-            server.mock(|when, then| {
-                when.method(GET).path(format!("/v2/version/{id}"));
-                then.status(200).json_body(version.clone());
-            });
-        }
-        let about = json!({
-            "id": project, "status": "approved", "project_type": "resourcepack",
-            "slug": "pack", "title": "Fancy pack", "icon_url": null
+/// Has the stand-in know `project` with a file "1" that contains `old`, a newer
+/// one and a beta after that.
+fn has_versions(project: &str, old: &str) {
+    let server = stand_in();
+    let release = |id: &str, day: u32, kind: &str, contents: &str| {
+        let path = format!("/files/{project}/Pack-{id}.zip");
+        server.mock(|when, then| {
+            when.method(GET).path(&path);
+            then.status(200).body(contents);
+        });
+        let hash = hex(&Sha1::digest(contents));
+        json!({
+            "id": format!("{project}-{id}"), "project_id": project, "name": format!("Pack {id}"),
+            "version_number": id, "version_type": kind, "changelog": format!("New in {id}"),
+            "game_versions": ["1.21.1"], "loaders": ["minecraft"],
+            "date_published": format!("2026-01-{day:02}T00:00:00Z"),
+            "files": [{
+                "hashes": { "sha1": hash, "sha512": quadrant_core::fs::sha512_hex(contents.as_bytes()) },
+                "url": server.url(&path), "filename": format!("Pack-{id}.zip"),
+                "primary": true, "size": contents.len()
+            }]
+        })
+    };
+    let versions = vec![
+        release("3", 9, "beta", "three"),
+        release("2", 5, "release", "two"),
+        release("1", 1, "release", old),
+    ];
+    for version in &versions {
+        let sha1 = version["files"][0]["hashes"]["sha1"].as_str().unwrap();
+        let id = version["id"].as_str().unwrap();
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/v2/version_files")
+                .body_includes(sha1);
+            then.status(200).json_body(json!({ sha1: version }));
         });
         server.mock(|when, then| {
-            when.method(GET)
-                .path("/v2/projects")
-                .query_param_includes("ids", project);
-            then.status(200).json_body(json!([about]));
+            when.method(GET).path(format!("/v2/version/{id}"));
+            then.status(200).json_body(version.clone());
         });
-        server.mock(|when, then| {
-            when.method(GET).path(format!("/v2/project/{project}"));
-            then.status(200).json_body(about.clone());
-        });
-        server.mock(|when, then| {
-            when.method(GET)
-                .path(format!("/v2/project/{project}/version"));
-            then.status(200).json_body(json!(versions));
-        });
-        Self {
-            old: old.to_string(),
-            versions,
-        }
     }
+    let about = json!({
+        "id": project, "status": "approved", "project_type": "resourcepack",
+        "slug": "pack", "title": "Fancy pack", "icon_url": null
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/v2/projects")
+            .query_param_includes("ids", project);
+        then.status(200).json_body(json!([about]));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/v2/project/{project}"));
+        then.status(200).json_body(about.clone());
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/v2/project/{project}/version"));
+        then.status(200).json_body(json!(versions));
+    });
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -364,8 +357,7 @@ fn hex(bytes: &[u8]) -> String {
 #[gpui::test]
 fn a_pack_is_checked_updated_and_changed_to_another_version(cx: &mut TestAppContext) {
     let old = "resourcepacks/checked.zip";
-    let site = Site::new("PackChecked", old);
-    assert_eq!((site.old.as_str(), site.versions.len()), (old, 3));
+    has_versions("PackChecked", old);
     let mut test = Test::open(&[old, "resourcepacks/own.zip"], &[], cx);
     assert!(
         test.known("checked.zip").is_none(),
@@ -449,7 +441,7 @@ fn everything_fits() {
         let mut test = Test::open(&here, &["shaderpacks/B.zip"], &mut cx);
         test.cx.simulate_resize(size(width, px(568.)));
         at_rest(&mut test.cx);
-        let mut check = |test: &mut Test, parts: &[&'static str]| {
+        let check = |test: &mut Test, parts: &[&'static str]| {
             for part in parts {
                 let bounds = test.cx.debug_bounds(part).expect(part);
                 assert!(

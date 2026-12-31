@@ -263,7 +263,7 @@
   "installedContentSelected_other": "Вибрано {{count}} набору",
   "installedContentSelectAll": "Вибрати все",
   "packsSearch": "Шукати серед ваших наборів і шейдерів",
-  "packsCheck": "Перевірити оновлення",
+  "packsCheck": "Знайти оновлення",
   "packsUpdateCount": "Оновити {{count}}",
   "packsNoUpdates": "Оновлень немає",
   "packsPartlyChecked": "Відповіли не всі сайти, тож оновлень може бути більше.",

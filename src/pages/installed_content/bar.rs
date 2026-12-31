@@ -74,7 +74,7 @@ impl InstalledContentPage {
                 this.selection = Some(Selection::default());
                 cx.notify();
             }));
-        bar.child(div().flex_1().flex_basis(rems(11.)).min_w_0().child(search))
+        bar.child(div().flex_1().flex_basis(rems(8.)).min_w_0().child(search))
             .child(update)
             .child(select)
             .child(self.render_add(cx))
