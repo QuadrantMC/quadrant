@@ -161,7 +161,7 @@ impl Performance {
             "play-and-record",
             Tone::Control,
             t("playAndRecord"),
-            Some(MdIcon::PlayArrow),
+            Some(MdIcon::FiberManualRecord),
             cx,
         )
         .debug_selector(|| "play-and-record".into())

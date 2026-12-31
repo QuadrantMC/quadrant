@@ -1107,7 +1107,7 @@
   "profilers": "Find out what is slow",
   "performanceHint": "Record a start, or look into the running game",
   "profilersHint": "These programs can be opened on a running game.",
-  "flightRecorderHint": "Comes with Java. JDK Mission Control opens the file, and it helps a mod's author. Your user name and folders can be in it.",
+  "flightRecorderHint": "Comes with Java. You can open the file in JDK Mission Control or give it to a mod's author. Your user name and folders can be in it.",
   "playAndRecord": "Play and record",
   "lastRecording": "Last recording",
   "visualvmWhere": "Choose the program.",

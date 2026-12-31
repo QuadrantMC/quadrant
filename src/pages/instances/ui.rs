@@ -145,7 +145,7 @@ pub fn problem(text: impl Into<SharedString>) -> Div {
 }
 
 /// `control` under its bold label.
-pub fn field(label: SharedString, control: impl IntoElement) -> Div {
+pub fn field(label: impl IntoElement, control: impl IntoElement) -> Div {
     v_flex()
         .min_w_0()
         .gap_2()
@@ -203,6 +203,7 @@ pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: 
         .gap_4()
         .p_5()
         .rounded(theme::radius_card())
+        .map(theme::card)
         .cursor_pointer();
     widgets::glow(card, Colors::new(p.surface, p.control, p.text))
         .child(label)

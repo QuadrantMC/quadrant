@@ -165,21 +165,24 @@ impl OptionsForm {
         let whole = |total: u64| amount((total + 512) / 1024 * 1024);
         let total = total.filter(|total| *total >= 1024).map(whole);
         let total = total.map(|total| ui::hint(t_with("memoryTotal", &[("amount", &total)])));
+        // The button comes and goes in the settings, where it has its room.
+        let max_head = h_flex()
+            .when(self.subject == Subject::Settings, |head| head.min_h_8())
+            .justify_between()
+            .gap_4()
+            .child(max_label.clone())
+            .children(reset);
+        let max = v_flex()
+            .child(ui::field(
+                max_head,
+                slider("memory-max", &max_label, &self.memory.max),
+            ))
+            .when(is_much, |this| this.child(widgets::note(t("memoryMuch"))));
+        let min = slider("memory-min", &min_label, &self.memory.min);
         v_flex()
             .gap_4()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(ui::row(max_label.clone(), None, h_flex().children(reset)))
-                    .child(slider("memory-max", &max_label, &self.memory.max))
-                    .when(is_much, |this| this.child(widgets::note(t("memoryMuch")))),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(ui::row(min_label.clone(), None, h_flex()))
-                    .child(slider("memory-min", &min_label, &self.memory.min)),
-            )
+            .child(max)
+            .child(ui::field(min_label.clone(), min))
             .children(total)
     }
 }

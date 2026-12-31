@@ -1107,7 +1107,7 @@
   "profilers": "Neyin yavaş olduğunu bulun",
   "performanceHint": "Bir başlatmayı kaydedin ya da çalışan oyunun içine bakın",
   "profilersHint": "Bu programlar çalışan bir oyunda açılabilir.",
-  "flightRecorderHint": "Java ile gelir. Dosyayı JDK Mission Control açar, mod yapımcısına da yardımcı olur. İçinde kullanıcı adınız ve klasörleriniz olabilir.",
+  "flightRecorderHint": "Java ile gelir. Dosyayı JDK Mission Control'de açabilir ya da bir mod yapımcısına verebilirsiniz. İçinde kullanıcı adınız ve klasörleriniz olabilir.",
   "playAndRecord": "Oyna ve kaydet",
   "lastRecording": "Son kayıt",
   "visualvmWhere": "Programı seçin.",

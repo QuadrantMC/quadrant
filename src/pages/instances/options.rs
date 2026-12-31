@@ -5,7 +5,7 @@
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window,
+    Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     h_flex,
@@ -244,6 +244,8 @@ impl OptionsForm {
             let summary = ui::hint(self.summary(group));
             Some(summary.debug_selector(move || format!("summary-{name}")))
         };
+        // The line belongs to the heading.
+        let card = card.when(!has_own, |card| card.gap_0());
         card.children(body).into_any_element()
     }
 
