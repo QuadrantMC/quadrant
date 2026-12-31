@@ -1,6 +1,8 @@
 //! The sections of the Settings page, the index of them at its side, and the
 //! search through what they have.
 
+use std::cell::Cell;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
@@ -101,7 +103,8 @@ pub struct Index {
     scroll: ScrollHandle,
     /// The section gone to last, and how far the page was scrolled then. The
     /// last ones can't reach the top, where the page would tell which it is at.
-    gone_to: Option<(Section, Pixels)>,
+    /// It counts until the page is scrolled or searched.
+    gone_to: Cell<Option<(Section, Pixels)>>,
 }
 
 impl Index {
@@ -111,6 +114,7 @@ impl Index {
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.index.scroll_to(px(0.));
+                this.index.gone_to.take();
                 cx.notify();
             }
         })
@@ -125,7 +129,7 @@ impl Index {
         Self {
             search,
             scroll: ScrollHandle::new(),
-            gone_to: None,
+            gone_to: Cell::default(),
         }
     }
 
@@ -144,24 +148,24 @@ impl Index {
 
     /// Has `section`, which is drawn in this `place`, at the top, or as close
     /// to it as the page can be scrolled.
-    fn go_to(&mut self, section: Section, place: usize) {
+    fn go_to(&self, section: Section, place: usize) {
         let Some(bounds) = self.scroll.bounds_for_item(place) else {
             return;
         };
         let to = self.scroll.bounds().top() - bounds.top();
         let to = to.clamp(-self.scroll.max_offset().y, px(0.));
         self.scroll_to(to);
-        self.gone_to = Some((section, to));
+        self.gone_to.set(Some((section, to)));
     }
 
     /// Which of the `shown` sections the page is at.
     pub fn current(&self, shown: &[Section], window: &Window) -> Option<Section> {
         let at = self.scroll.offset().y;
-        if let Some((section, there)) = self.gone_to
-            && (at - there).abs() < px(1.)
-            && shown.contains(&section)
-        {
-            return Some(section);
+        if let Some((section, there)) = self.gone_to.get() {
+            if (at - there).abs() < px(1.) && shown.contains(&section) {
+                return Some(section);
+            }
+            self.gone_to.take();
         }
         let end = self.scroll.max_offset().y;
         if end > px(0.) && at <= px(1.) - end {
@@ -181,7 +185,7 @@ impl Index {
     pub fn render(
         &self,
         sections: Vec<(Section, Vec<Row>)>,
-        about: Div,
+        about: Row,
         window: &mut Window,
         cx: &mut Context<SettingsPage>,
     ) -> Div {
@@ -198,7 +202,8 @@ impl Index {
         let shown: Vec<_> = found.iter().map(|(section, _)| *section).collect();
         let is_wide = mod_grid::at_least(window.viewport_size().width, WIDE);
         let current = self.current(&shown, window);
-        let nothing = shown.is_empty().then(|| {
+        let about = about.is_found(&query).then_some(about.element);
+        let nothing = (shown.is_empty() && about.is_none()).then(|| {
             widgets::empty_state(MdIcon::Search, t("settingsNotFound"), "".into())
                 .debug_selector(|| "settings-not-found".into())
         });
@@ -229,8 +234,7 @@ impl Index {
             .pl(rems(if is_wide { 0.5 } else { 1.75 }))
             .children(found.into_iter().map(|(section, rows)| card(section, rows)))
             .children(nothing)
-            // Nobody looks for it there.
-            .when(query.is_empty(), |this| this.child(about.max_w(rems(ROWS))));
+            .children(about.map(|about| div().max_w(rems(ROWS)).child(about)));
         div()
             .size_full()
             .flex()

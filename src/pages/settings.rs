@@ -59,8 +59,7 @@ const CONTACT_EMAIL: &str = "help@usequadrant.dev";
 /// The runtime the version line names, and its version.
 const RUNTIME: (&str, &str) = ("GPUI", "0.3.0");
 
-/// Every on/off setting, in the order the page lists them, and what the page
-/// calls it.
+/// Every on/off setting and what the page calls it.
 macro_rules! toggles {
     ($($toggle:ident { setting: $setting:ident, label: $label:expr },)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -620,7 +619,14 @@ impl SettingsPage {
                 if let Some(channel) = update_channel(window, cx) {
                     rows.push(row(t("updateChannel"), None, setting_rows::wide(channel)));
                 }
-                let words = [t("proxy"), t("proxyHint")];
+                let words = [
+                    "proxy",
+                    "proxyHint",
+                    "proxyAddress",
+                    "proxyUser",
+                    "proxyPassword",
+                ];
+                let words = words.map(t);
                 rows.push(Row::new(words, self.network.clone()));
                 rows.push(toggle(Toggle::ExperimentalFeatures, cx));
                 rows.push(toggle(Toggle::DevMode, cx));
@@ -764,7 +770,7 @@ impl SettingsPage {
             .on_click(|_, _, cx| cx.open_url(PUBLIC_USAGE_URL));
         vec![
             self.render_toggle(Toggle::CollectData, settings, cx),
-            row(t("ownUsage"), None, own),
+            row(t("ownUsage"), None, own).also([t("delete")]),
             row(t("publicUsage"), None, public),
         ]
     }
@@ -777,8 +783,14 @@ impl SettingsPage {
     ) -> Div {
         let sections =
             Section::ALL.map(|section| (section, self.rows(section, settings, window, cx)));
+        let about = [
+            t("termsOfService"),
+            t("privacyPolicy"),
+            CONTACT_EMAIL.into(),
+        ];
+        let about = Row::new(about, render_about());
         self.index
-            .render(sections.into(), render_about(), window, cx)
+            .render(sections.into(), about, window, cx)
             .debug_selector(|| "settings".into())
     }
 
@@ -1118,6 +1130,51 @@ mod tests {
         assert!(shows("settings-not-found", &mut cx) && !shows("network", &mut cx));
         type_in_search("", &page, &mut cx);
         assert!(shows("about", &mut cx) && shows("clipIcons", &mut cx));
+        type_in_search("privacy", &page, &mut cx);
+        assert!(shows("about", &mut cx) && !shows("clipIcons", &mut cx));
+    }
+
+    /// Its fields are folded in, so the search is how they are found.
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn the_search_finds_what_is_folded_in(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let open = crate::test_app::open_showing;
+        let (page, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        for text in ["java arguments", "wrapper", "before the game"] {
+            type_in_search(text, &page, &mut cx);
+            assert!(cx.debug_bounds("launcher-defaults").is_some(), "{text}");
+            assert!(cx.debug_bounds("java-choice").is_none(), "{text}");
+        }
+    }
+
+    #[cfg(feature = "launcher")]
+    #[gpui::test]
+    fn the_only_launcher_leaves_prism_launcher_out(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let open = crate::test_app::open_showing;
+        let (_, mut cx) = open(&["launcher"], dir.path(), cx, SettingsPage::new);
+        crate::test_app::at_rest(&mut cx);
+        assert!(cx.debug_bounds("prismLauncher").is_some());
+        crate::test_app::click(&mut cx, "launcherOnly");
+        crate::test_app::wait_for(&mut cx, "Prism Launcher to go", |cx| {
+            cx.debug_bounds("prismLauncher").is_none()
+        });
+        assert!(cx.debug_bounds("launcherOnly").is_some());
+    }
+
+    #[gpui::test]
+    fn a_search_forgets_the_section_gone_to(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (page, mut cx) = open(dir.path(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(1082.), gpui::px(500.)));
+        type_in_search("proxy", &page, &mut cx);
+        crate::test_app::click(&mut cx, "go-system");
+        type_in_search("", &page, &mut cx);
+        let at = page.update_in(&mut cx, |page, window, _| {
+            page.index.current(&Section::ALL, window)
+        });
+        assert_eq!(at, Some(Section::Appearance));
     }
 
     #[gpui::test]

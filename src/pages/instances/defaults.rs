@@ -121,7 +121,10 @@ fn words(group: Group) -> Vec<SharedString> {
         Group::Java => &["settingsJavaVersion", "settingsJavaProvider"],
         Group::Graphics => &["graphicsCard", "zinkHint"],
         Group::WhilePlaying => &["openLogOnStart"],
-        Group::Window => &["windowShape"],
+        Group::Window => &["windowShape", "windowSides"],
+        Group::Memory => &["memoryAtStartAutomatic"],
+        Group::Arguments => &["jvmArguments", "gameArguments"],
+        Group::Commands => &["preLaunchCommand", "wrapperCommand", "postExitCommand"],
         _ => &[],
     };
     let zink = (group == Group::Graphics).then(|| "Zink".into());

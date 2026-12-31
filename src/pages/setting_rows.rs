@@ -36,6 +36,15 @@ impl Row {
         }
     }
 
+    /// Found by `words` too, which its name doesn't have.
+    pub fn also(mut self, words: impl IntoIterator<Item = SharedString>) -> Self {
+        for word in words {
+            self.words.push(' ');
+            self.words.push_str(&word.to_lowercase());
+        }
+        self
+    }
+
     pub fn is_found(&self, query: &Query) -> bool {
         query.is_in(&self.words)
     }
@@ -48,10 +57,6 @@ impl Query {
     pub fn new(text: &str) -> Self {
         let words = text.to_lowercase();
         Self(words.split_whitespace().map(ToString::to_string).collect())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 
     /// Whether the lowercase `text` has all of it.
@@ -204,6 +209,7 @@ pub fn folder(
 }
 
 /// A row that folds more of itself out below, or back in.
+#[cfg(feature = "launcher")]
 pub fn fold(id: &'static str, title: SharedString, hint: SharedString, is_open: bool) -> Glow {
     let p = theme::palette();
     let row = h_flex()
