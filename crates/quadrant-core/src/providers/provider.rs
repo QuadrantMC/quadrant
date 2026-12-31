@@ -1,16 +1,17 @@
 //! The sites mods are looked up on and downloaded from.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    FilePage, FileQuery, Project, SearchCategory, SearchQuery, SortBy, curseforge, modrinth,
-    slug_key,
+    FilePage, FileQuery, Project, Release, SearchCategory, SearchQuery, SortBy, curseforge,
+    modrinth, slug_key,
 };
 use crate::{
     Result,
     error::ErrorCode,
-    models::{ModLoader, ModSource, ModType, UniversalModFile},
+    models::{ModLoader, ModSource, ModType},
 };
 
 /// A site to ask. A request it refuses is an error and never an empty answer,
@@ -160,10 +161,65 @@ impl Provider {
 
     /// A page of the project's files, the newest first.
     pub async fn files(self, id: &str, query: FileQuery) -> Result<FilePage> {
+        let page = self.releases(id, query).await?;
+        Ok(FilePage {
+            files: page.files.into_iter().map(|file| file.listed).collect(),
+            next: page.next,
+        })
+    }
+
+    /// [`Self::files`] with what installing them takes.
+    pub async fn releases(self, id: &str, query: FileQuery) -> Result<FilePage<Release>> {
         match self {
-            Self::CurseForge => curseforge::files(id, query).await,
-            Self::Modrinth => modrinth::files(id, query).await,
+            Self::CurseForge => curseforge::releases(id, query).await,
+            Self::Modrinth => modrinth::releases(id, query).await,
         }
+    }
+
+    /// The project's file with this id, which Modrinth calls a version. A file
+    /// of another project is not found.
+    pub async fn release(self, id: &str, file_id: &str) -> Result<Release> {
+        match self {
+            Self::CurseForge => curseforge::release(id, file_id).await,
+            Self::Modrinth => modrinth::release(id, file_id).await,
+        }
+    }
+
+    /// The id [`Self::release`] finds the file at this address by, if the
+    /// address says it.
+    pub fn file_id_in(self, download_url: &str) -> Option<String> {
+        let url = download_url.parse().ok()?;
+        match self {
+            Self::CurseForge => curseforge::file_id_in(&url),
+            Self::Modrinth => modrinth::file_id_in(&url),
+        }
+    }
+
+    /// When the project's file with this hash was published. CurseForge finds
+    /// no file by one.
+    pub(super) async fn published_with_hash(
+        self,
+        id: &str,
+        sha512: &str,
+    ) -> Result<Option<DateTime<Utc>>> {
+        match self {
+            Self::CurseForge => Ok(None),
+            Self::Modrinth => modrinth::published_with_hash(id, sha512).await,
+        }
+    }
+
+    /// Those of the projects that are there and that Quadrant can install, in
+    /// the order of `ids`.
+    pub async fn projects(self, ids: &[String]) -> Result<Vec<Project>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut found = match self {
+            Self::CurseForge => curseforge::projects_with(ids).await?,
+            Self::Modrinth => modrinth::projects(ids).await?,
+        };
+        found.sort_by_key(|project| ids.iter().position(|id| *id == project.id));
+        Ok(found)
     }
 
     /// The user names of the project's authors.
@@ -171,44 +227,6 @@ impl Provider {
         match self {
             Self::CurseForge => curseforge::owners(id).await,
             Self::Modrinth => modrinth::owners(id).await,
-        }
-    }
-
-    /// The projects this one names as dependencies, each once. CurseForge's
-    /// are the required ones; Modrinth doesn't tell those from optional ones.
-    pub async fn dependencies(self, id: &str) -> Result<Vec<Project>> {
-        match self {
-            Self::CurseForge => curseforge::dependencies(id).await,
-            Self::Modrinth => modrinth::dependencies(id).await,
-        }
-    }
-
-    /// The project's newest file for this version and, for a mod, this loader.
-    /// `None` when the provider doesn't know the loader. A file whose author
-    /// bars other apps from downloading it has no URL.
-    pub async fn latest_file(
-        self,
-        id: &str,
-        minecraft_version: String,
-        mod_loader: ModLoader,
-        mod_type: ModType,
-    ) -> Result<Option<UniversalModFile>> {
-        match self {
-            Self::CurseForge => {
-                curseforge::latest_file(id, minecraft_version, mod_loader, mod_type).await
-            }
-            Self::Modrinth => {
-                modrinth::latest_file(id, minecraft_version, mod_loader, mod_type).await
-            }
-        }
-    }
-
-    /// The project's file with this id, which Modrinth calls a version. A file
-    /// of another project is not found.
-    pub(crate) async fn file(self, id: &str, file_id: &str) -> Result<UniversalModFile> {
-        match self {
-            Self::CurseForge => curseforge::file(id, file_id).await,
-            Self::Modrinth => modrinth::file(id, file_id).await,
         }
     }
 

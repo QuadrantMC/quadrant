@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::{Value, json};
 
-use super::{InstalledMod, ModLoader};
+use super::{InstalledMod, ModLoader, ModSource};
 use crate::fs::sha512_hex;
 
 static QUADRANT_VERSION: OnceLock<String> = OnceLock::new();
@@ -90,9 +90,85 @@ pub struct LocalModpack {
     /// sync it until the file parses again.
     #[serde(default)]
     pub manifest_error: Option<String>,
+    /// What this computer has of its mods beside the manifest, for those that
+    /// aren't just on and updated like all others. [`Self::state_of`] reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mod_states: Vec<ModState>,
+}
+
+/// Whether prereleases of a mod are offered, where that isn't as the setting
+/// `modPrereleases` says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrereleaseChoice {
+    #[default]
+    AsInSettings,
+    Always,
+    Never,
+}
+
+impl PrereleaseChoice {
+    /// Whether they are offered while the setting is `setting`.
+    pub fn allows(self, setting: bool) -> bool {
+        match self {
+            Self::AsInSettings => setting,
+            Self::Always => true,
+            Self::Never => false,
+        }
+    }
+}
+
+/// How a modpack's mod is on this computer, which nobody else is told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModState {
+    pub source: ModSource,
+    pub id: String,
+    /// Whether its file is there and the game doesn't load it.
+    pub is_off: bool,
+    /// Whether no update of it is offered.
+    pub locked: bool,
+    pub prereleases: PrereleaseChoice,
+}
+
+impl ModState {
+    /// That of a mod which is on and updated like all others.
+    pub fn usual(entry: &InstalledMod) -> Self {
+        Self {
+            source: entry.source.clone(),
+            id: entry.id.clone(),
+            is_off: false,
+            locked: false,
+            prereleases: PrereleaseChoice::default(),
+        }
+    }
 }
 
 impl LocalModpack {
+    /// How the pack's `entry` is on this computer.
+    pub fn state_of(&self, entry: &InstalledMod) -> ModState {
+        let mut states = self.mod_states.iter();
+        states
+            .find(|state| state.id == entry.id && state.source == entry.source)
+            .cloned()
+            .unwrap_or_else(|| ModState::usual(entry))
+    }
+
+    /// The mods that are turned off.
+    pub fn mods_off(&self) -> impl Iterator<Item = &InstalledMod> {
+        self.mods.iter().filter(|entry| self.state_of(entry).is_off)
+    }
+
+    /// Leaves out the mods that are turned off, for a copy meant for others.
+    pub fn leave_out_off(&mut self) {
+        let mut states = std::mem::take(&mut self.mod_states);
+        states.retain(|state| state.is_off);
+        self.mods.retain(|entry| {
+            let is_its = |state: &ModState| state.id == entry.id && state.source == entry.source;
+            !states.iter().any(is_its)
+        });
+    }
+
     /// See [`contents_digest`].
     pub(crate) fn contents(&self) -> String {
         contents_digest(&self.version, self.mod_loader, &self.mods)
@@ -227,7 +303,6 @@ pub fn modpack_path(mc_folder: &Path, modpack_name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ModSource;
 
     #[test]
     fn installed_modpack_serde_pins_field_names_and_defaults() {
@@ -327,6 +402,7 @@ mod tests {
             last_synced: 99,
             modpack_id: Some("pack-1".to_string()),
             manifest_error: None,
+            mod_states: Vec::new(),
         };
         let installed = InstalledModpack::from(local);
         assert_eq!(installed.mod_config_version, "2");

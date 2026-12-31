@@ -15,8 +15,8 @@ pub use launcher::{
     QuickPlay, Step, Transfer,
 };
 pub use modpacks::{
-    InstalledModpack, LocalModpack, NO_VERSION, SyncInfo, modpack_path, quadrant_version,
-    set_quadrant_version, stated_version,
+    InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, modpack_path,
+    quadrant_version, set_quadrant_version, stated_version,
 };
 pub(crate) use modpacks::{UnreadableManifest, pack_matches};
 pub use mods::{InstalledMod, ModLoader, ModSource, ModType, RecordedType, UniversalModFile};
