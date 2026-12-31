@@ -185,6 +185,24 @@ fn a_pack_that_is_dropped_shows_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn packs_of_a_game_go_although_those_of_another_stay(cx: &mut TestAppContext) {
+    let mut test = Test::open(&["resourcepacks/Here.zip"], &[], cx);
+    let packs = |location: &str, name| SectionFiles::of(location, ModType::ResourcePack, &[name]);
+    let op = Op::Delete(vec![
+        packs("prism:gone", "There.zip"),
+        packs("minecraft", "Here.zip"),
+    ]);
+    test.cx.update(|_, cx| InFlight::start(op, cx));
+    test.wait("what is said", |test| test.said().is_some());
+    let said = test.said().unwrap();
+    assert!(
+        said.starts_with("Deleted Here.zip. Couldn't delete There.zip."),
+        "{said}"
+    );
+    assert!(!test.here().join("resourcepacks/Here.zip").exists());
+}
+
+#[gpui::test]
 fn without_packs_the_page_says_how_to_get_some(cx: &mut TestAppContext) {
     let mut test = Test::open(&[], &[], cx);
     assert!(test.shows("no-packs"));
