@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Styled as _, Window, div, list,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Rems, Render, Styled as _, Window, div, list,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, h_flex,
@@ -55,6 +55,10 @@ enum New {
     /// The packs in the location of this id, which was unfolded.
     Game(String),
 }
+
+/// The page of a window narrower than this leaves words out, so that names have
+/// room.
+const ROOMY: Rems = rems(52.);
 
 /// About one pack's row, for the scrollbar until rows are measured.
 const ROW_HINT: Pixels = px(76.);
@@ -339,7 +343,7 @@ impl InstalledContentPage {
     }
 
     /// The item at `ix` as a slice of the panel around all of them.
-    fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, ix: usize, is_roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(ix).copied() else {
             return div().into_any_element();
         };
@@ -355,7 +359,10 @@ impl InstalledContentPage {
                 let section = &game.sections[section];
                 let file = &section.files[file];
                 let of = SectionRef::new(game, section);
-                div().px_5().pt_2().child(self.render_pack(of, file, cx))
+                div()
+                    .px_5()
+                    .pt_2()
+                    .child(self.render_pack(of, file, is_roomy, cx))
             }
         };
         let content = self.coming.place(content, |new| match new {
@@ -387,7 +394,7 @@ impl InstalledContentPage {
             Loadable::Failed(error) => {
                 let retry = widgets::pill_button(
                     "retry",
-                    Tone::Neutral,
+                    Tone::Control,
                     t("tryAgain"),
                     Some(MdIcon::Refresh),
                     cx,
@@ -437,12 +444,13 @@ impl Render for InstalledContentPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare();
         self.coming.frame(window, cx);
+        let is_roomy = window.viewport_size().width >= ROOMY.to_pixels(window.rem_size());
         let content = if self.rows.is_empty() {
             div().child(self.render_status(cx))
         } else {
             let rows = list(
                 self.list.state.clone(),
-                cx.processor(|this, ix, _, cx| this.render_row(ix, cx)),
+                cx.processor(move |this, ix, _, cx| this.render_row(ix, is_roomy, cx)),
             );
             div()
                 .relative()
@@ -456,7 +464,7 @@ impl Render for InstalledContentPage {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.closes_a_menu = GlobalState::is_in_deferred_context(cx);
             }))
-            .child(self.render_bar(cx))
+            .child(self.render_bar(is_roomy, cx))
             .child(self.render_tabs(cx))
             .child(content.flex_1().min_h_0())
     }

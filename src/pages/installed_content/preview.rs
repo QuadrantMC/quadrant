@@ -34,7 +34,10 @@ impl InstalledContentPage {
         cx: &mut Context<Self>,
     ) {
         self.locations = match games {
-            Ok(games) => Loadable::Ready(games),
+            Ok(games) => {
+                self.known.keep_listed(&games);
+                Loadable::Ready(games)
+            }
             Err(error) => Loadable::Failed(error),
         };
         self.relist(cx);

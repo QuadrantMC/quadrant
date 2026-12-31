@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_component::WindowExt as _;
 use httpmock::Method::{GET, POST};
-use quadrant_core::models::{ModType, PrereleaseChoice};
+use quadrant_core::{
+    loose::LooseUpdate,
+    models::{ModType, PrereleaseChoice},
+    providers::ReleaseType,
+};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
-use super::*;
+use super::{model::tests::known_as, *};
 use crate::test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance};
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
@@ -428,54 +432,75 @@ fn a_press_that_closes_a_menu_ticks_nothing(cx: &mut TestAppContext) {
     assert!(test.shows("check"));
 }
 
-/// Whatever stands beside something else keeps inside the page, in every
-/// language and in the smallest window.
+/// The buttons stand in one line without covering each other or the names, in
+/// every language and in the smallest window.
 #[cfg(target_os = "linux")]
 #[test]
 fn everything_fits() {
+    const LONG: &str = "name-A pack with a name that is much longer than its row has room for, whatever the window is.zip";
+    let long = LONG.replace("name-", "resourcepacks/");
     test_app::at_every_size(|locale, width| {
         let mut cx = test_app::with_real_text();
-        let here = [
-            "resourcepacks/A pack with a name that is much longer than its row has room for, whatever the window.zip",
-        ];
-        let mut test = Test::open(&here, &["shaderpacks/B.zip"], &mut cx);
+        let here = [&long[..], "resourcepacks/B.zip"];
+        let mut test = Test::open(&here, &["shaderpacks/C.zip"], &mut cx);
         test.cx.simulate_resize(size(width, px(568.)));
         at_rest(&mut test.cx);
-        let check = |test: &mut Test, parts: &[&'static str]| {
+        let in_line = |test: &mut Test, parts: &[&'static str]| {
+            let mut left = px(0.);
+            let mut middle = None;
             for part in parts {
                 let bounds = test.cx.debug_bounds(part).expect(part);
-                assert!(
-                    bounds.left() >= px(0.) && bounds.right() <= width,
-                    "{part} at {width} in {locale:?}: {bounds:?}"
-                );
+                let what = format!("{part} at {width} in {locale:?}: {bounds:?}");
+                assert!(bounds.left() >= left && bounds.right() <= width, "{what}");
+                let expected = *middle.get_or_insert(bounds.center().y);
+                assert!((bounds.center().y - expected).abs() < px(3.), "{what}");
+                left = bounds.right();
             }
         };
-        check(
-            &mut test,
-            &[
-                "check",
-                "select",
-                "add",
-                "packs-menu",
-                "copy-B.zip",
-                "menu-B.zip",
-            ],
-        );
-        let lines = |test: &mut Test| {
-            let top = |test: &mut Test, part| test.cx.debug_bounds(part).unwrap().top();
-            (top(test, "check"), top(test, "packs-menu"))
+        let names_fit = |test: &mut Test, button| {
+            let end = test.cx.debug_bounds(button).unwrap().left();
+            for name in ["name-B.zip", LONG] {
+                let name = test.cx.debug_bounds(name).unwrap();
+                assert!(name.right() < end, "{name:?} at {width} in {locale:?}");
+            }
         };
-        let (first, last) = lines(&mut test);
-        assert_eq!(
-            first, last,
-            "the buttons are on one line in {locale:?} at {width}"
-        );
-        test.click("select");
+        in_line(&mut test, &["check", "select", "add", "packs-menu"]);
+        in_line(&mut test, &["copy-B.zip", "menu-B.zip"]);
+        names_fit(&mut test, "copy-B.zip");
+        let packs = SectionFiles::of("minecraft", ModType::ResourcePack, &[]).section;
+        let update = LooseUpdate {
+            file_id: "2".into(),
+            name: "2".into(),
+            version: "2".into(),
+            file_name: "B2.zip".into(),
+            release_type: ReleaseType::Beta,
+            published: Default::default(),
+            size: 1,
+            distributable: true,
+        };
+        let known = LooseFile {
+            update: Some(update),
+            ..known_as("B.zip", "B")
+        };
+        test.page.update(&mut test.cx, |page, cx| {
+            page.known.learn(&packs, vec![known], false);
+            page.relist(cx);
+        });
         at_rest(&mut test.cx);
-        check(
-            &mut test,
-            &["copy-chosen", "delete-chosen", "chosen-menu", "done"],
-        );
+        in_line(&mut test, &["update-all", "select", "add", "packs-menu"]);
+        in_line(&mut test, &["update-B.zip", "menu-B.zip"]);
+        names_fit(&mut test, "update-B.zip");
+        test.click("select");
+        test.click("file-B.zip");
+        at_rest(&mut test.cx);
+        let buttons = [
+            "update-chosen",
+            "copy-chosen",
+            "delete-chosen",
+            "chosen-menu",
+            "done",
+        ];
+        in_line(&mut test, &[&["chosen-count"], &buttons[..]].concat());
         test.cx.quit();
     });
 }

@@ -32,10 +32,14 @@ use crate::{
 };
 
 impl InstalledContentPage {
-    pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_bar(
+        &self,
+        is_roomy: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let bar = h_flex().flex_wrap().mx_8().mt_4().gap_2();
         match &self.selection {
-            Some(selection) => self.render_selection(bar, selection, cx),
+            Some(selection) => self.render_selection(bar, selection, is_roomy, cx),
             None => self.render_toolbar(bar, cx),
         }
     }
@@ -147,6 +151,7 @@ impl InstalledContentPage {
         &self,
         bar: gpui::Div,
         selection: &Selection,
+        is_roomy: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let files = selection.groups();
@@ -155,7 +160,11 @@ impl InstalledContentPage {
             .any(|group| Self::is_held(&group.section.location, cx));
         let none = selection.is_empty();
         let button = |id: &'static str, tone, label, icon, cx: &App| {
-            widgets::wide_button(id, tone, t(label), icon, cx).debug_selector(move || id.into())
+            let button = match is_roomy {
+                true => widgets::wide_button(id, tone, t(label), icon, cx),
+                false => widgets::small_pill_button(id, tone, t(label), None, cx),
+            };
+            button.debug_selector(move || id.into())
         };
         let has_updates = !self.updates_of(files).is_empty();
         let chosen = |this: &Self| match &this.selection {
@@ -217,7 +226,10 @@ impl InstalledContentPage {
                 .min_w_0()
                 .whitespace_nowrap()
                 .font_weight(FontWeight::EXTRA_BOLD)
-                .child(t_count("installedContentSelected", selection.count(), &[])),
+                .child(div().debug_selector(|| "chosen-count".into()).child(t_with(
+                    "packsChosen",
+                    &[("count", &selection.count().to_string())],
+                ))),
         )
         .children(update)
         .children(copy)

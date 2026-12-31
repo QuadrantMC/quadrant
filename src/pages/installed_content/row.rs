@@ -36,7 +36,7 @@ use crate::{
     prefs::Prefs,
     theme::{self, Colors, Tone},
     web,
-    widgets::{self, Button},
+    widgets::{self, Button, Round},
 };
 
 /// What an entry of a menu does.
@@ -145,6 +145,7 @@ impl InstalledContentPage {
         &self,
         section: SectionRef,
         file: &ContentFile,
+        is_roomy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme::palette();
@@ -162,6 +163,7 @@ impl InstalledContentPage {
             .gap_2()
             .child(
                 div()
+                    .debug_selector(|| format!("name-{}", file.file_name))
                     .min_w_0()
                     .truncate()
                     .text_lg()
@@ -203,7 +205,7 @@ impl InstalledContentPage {
         match is_chosen {
             Some(is_chosen) => self.choosable(row, about, is_chosen, name, section, file, cx),
             None => {
-                let main = self.main_button(&section, file, known, cx);
+                let main = self.main_button(&section, file, known, is_roomy, cx);
                 let menu = self.pack_menu(&section, file, &name, cx);
                 row.child(about)
                     .children(main)
@@ -258,6 +260,7 @@ impl InstalledContentPage {
         section: &SectionRef,
         file: &ContentFile,
         known: Option<&LooseFile>,
+        is_roomy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Button> {
         let id = |what: &str| {
@@ -301,14 +304,20 @@ impl InstalledContentPage {
         }
         let is_running = runs(|op| matches!(op, Op::Copy(_)), cx);
         let files = SectionFiles::one(section, &file.file_name);
-        let label = t("packCopyTo");
-        let button =
-            widgets::wide_button(id("copy"), Tone::Neutral, label, MdIcon::ContentCopy, cx)
-                .debug_selector(|| format!("copy-{}", file.file_name))
-                .loading(is_running)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.copy(vec![files.clone()], window, cx);
-                }));
+        let (label, icon) = (t("packCopyTo"), MdIcon::ContentCopy);
+        let button = if is_roomy {
+            widgets::wide_button(id("copy"), Tone::Neutral, label, icon, cx)
+        } else {
+            widgets::round_button(id("copy"), Tone::Neutral, icon, Round::Toolbar, cx)
+                .tooltip(label.clone())
+                .accessibility_label(label)
+        };
+        let button = button
+            .debug_selector(|| format!("copy-{}", file.file_name))
+            .loading(is_running)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.copy(vec![files.clone()], window, cx);
+            }));
         Some(button)
     }
 
@@ -374,7 +383,9 @@ impl InstalledContentPage {
         let files = vec![SectionFiles::one(section, &file.file_name)];
         let known = self.known.of(section, &file.file_name);
         let known = known.and_then(|known| Some((known, known.project.as_ref()?)));
-        if self.listed().len() > 1 {
+        // Otherwise the button beside it does this.
+        let has_update = known.is_some_and(|(known, _)| known.update.is_some());
+        if has_update && self.listed().len() > 1 {
             let files = files.clone();
             let copy = move |window: &mut Window, cx: &mut App| {
                 page.update(cx, |this, cx| this.copy(files.clone(), window, cx));

@@ -303,6 +303,8 @@ impl Render for Versions {
             .gap_2()
             .pr_3()
             .children(self.render_list(cx));
+        // The tick lines up with the title.
+        let every = every.map(|every| div().mx(rems(-0.5)).child(every));
         v_flex().gap_3().children(every).child(
             div()
                 .relative()

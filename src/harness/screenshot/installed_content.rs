@@ -20,9 +20,9 @@ use crate::{
 };
 
 /// The menu button of the first pack, in a window of the usual size.
-const FIRST_MENU: Point<Pixels> = point(px(1075.), px(262.));
+const FIRST_MENU: Point<Pixels> = point(px(1047.), px(302.));
 /// The Add button.
-const ADD: Point<Pixels> = point(px(1000.), px(82.));
+const ADD: Point<Pixels> = point(px(1000.), px(128.));
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::InstalledContent)?;
@@ -77,7 +77,8 @@ pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     show(stage, many())?;
     camera.take(stage, "installed-content-many.png").await?;
     stage.wheel(-1_000_000.)?;
-    camera.take(stage, "installed-content-many-end.png").await?;
+    stage.settle_frames().await?;
+    camera.take_now(stage, "installed-content-many-end.png")?;
     stage.installed_content(|page, _, cx| page.preview_games(Ok(Vec::new()), cx))?;
     camera.take(stage, "installed-content-none.png").await?;
     let error = SharedString::from("Permission denied (os error 13)");
