@@ -160,7 +160,6 @@ pub fn filter_switch(id: impl Into<ElementId>, on: bool) -> impl IntoElement {
     })
 }
 
-/// A round pager button for the first and last page.
 /// One of a few tabs, which is `picked`. It looks as [`option_chip`] does, and
 /// the keyboard reaches it.
 #[cfg(feature = "launcher")]
@@ -174,6 +173,7 @@ pub fn option_tab(
     option(button, label, None)
 }
 
+/// A round pager button for the first and last page.
 pub fn page_icon_button(id: &'static str, icon: MdIcon, cx: &App) -> Button {
     option(
         widgets::filled(id, option_colors(false), cx),
