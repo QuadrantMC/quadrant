@@ -16,7 +16,7 @@ use crate::{
     prism,
     recently_deleted::{DeletedItem, DeletedKind, Deletion, ModpackPlaces, RecentlyDeleted},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Creates a new modpack folder and manifest.
 pub fn create_modpack(
@@ -129,48 +129,63 @@ pub fn delete_modpack(
     let pack = PackDir::open(mc_folder, name)?;
     log::info!("Deleting modpack \"{name}\"");
     let lock = pack.lock()?;
-    let minecraft = unlink_everywhere(&lock, &pack, prism_instances)?;
-    RecentlyDeleted::of(mc_folder).put(Deletion {
+    // Asked before it moves, which leaves every link to it dangling.
+    let runs_it = RunningGames::of(&pack, prism_instances);
+    let deleted = RecentlyDeleted::of(mc_folder).put(Deletion {
         kind: DeletedKind::Modpack,
         path: &pack.path(),
         name,
         from: None,
         inside: None,
         places: Some(ModpackPlaces {
-            minecraft,
+            minecraft: runs_it.minecraft,
             ..places
         }),
-    })
+    })?;
+    // Only now: a modpack that something else has open stays, and stays applied.
+    if let Err(error) = runs_it.unlink(&lock, mc_folder) {
+        log::warn!("The Minecraft folder keeps a link to \"{name}\": {error:#}");
+    }
+    Ok(deleted)
 }
 
 /// [`delete_modpack`] for good, for one that Quadrant made for itself.
 pub fn erase_modpack(mc_folder: &Path, prism_instances: Option<&Path>, name: &str) -> Result<()> {
     let pack = PackDir::open(mc_folder, name)?;
     let lock = pack.lock()?;
-    unlink_everywhere(&lock, &pack, prism_instances)?;
+    RunningGames::of(&pack, prism_instances).unlink(&lock, mc_folder)?;
     Ok(std::fs::remove_dir_all(pack.path())?)
 }
 
-/// Returns whether the Minecraft folder ran the pack.
-fn unlink_everywhere(
-    lock: &PacksLock,
-    pack: &PackDir,
-    prism_instances: Option<&Path>,
-) -> Result<bool> {
-    for instance_dir in prism::instances_running(prism_instances, pack) {
-        if let Err(error) = prism::detach(lock, &instance_dir) {
-            log::warn!(
-                "Failed to unlink Prism instance \"{}\": {error}",
-                instance_dir.display()
-            );
+/// The games that a modpack is applied to.
+struct RunningGames {
+    minecraft: bool,
+    /// Folders of Prism's.
+    instances: Vec<PathBuf>,
+}
+
+impl RunningGames {
+    fn of(pack: &PackDir, prism_instances: Option<&Path>) -> Self {
+        Self {
+            minecraft: GameDir::minecraft(pack.mc_folder()).runs(pack),
+            instances: prism::instances_running(prism_instances, pack),
         }
     }
-    let minecraft = GameDir::minecraft(pack.mc_folder());
-    let is_applied = minecraft.runs(pack);
-    if is_applied {
-        minecraft.unlink(lock)?;
+
+    fn unlink(&self, lock: &PacksLock, mc_folder: &Path) -> Result<()> {
+        for instance_dir in &self.instances {
+            if let Err(error) = prism::detach(lock, instance_dir) {
+                log::warn!(
+                    "Failed to unlink Prism instance \"{}\": {error}",
+                    instance_dir.display()
+                );
+            }
+        }
+        if self.minecraft {
+            GameDir::minecraft(mc_folder).unlink(lock)?;
+        }
+        Ok(())
     }
-    Ok(is_applied)
 }
 
 /// Puts a deleted modpack back and returns its name, which may have got a
@@ -920,6 +935,19 @@ mod tests {
         erase_modpack(&mc_folder, None, "alpha").unwrap();
         assert!(RecentlyDeleted::of(&mc_folder).list().is_empty());
         assert!(!mc_folder.join("mods").is_symlink());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_modpack_that_cannot_be_deleted_stays_applied() {
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        // Nothing can be kept there.
+        std::fs::write(mc_folder.join(".quadrant-deleted"), "").unwrap();
+        delete_modpack(&mc_folder, None, "alpha", ModpackPlaces::default()).unwrap_err();
+        let pack = PackDir::open(&mc_folder, "alpha").unwrap();
+        assert!(GameDir::minecraft(&mc_folder).runs(&pack));
     }
 
     #[cfg(not(target_os = "windows"))]
