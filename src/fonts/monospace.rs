@@ -28,6 +28,7 @@ const USUAL: &[&str] = &[
 ];
 
 /// Changes with what logs are written in.
+#[derive(Clone, Default)]
 pub struct LogFont {
     /// The system's, once it is known.
     system: Option<SharedString>,
@@ -41,18 +42,7 @@ impl Global for LogFont {}
 
 impl LogFont {
     fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {
-        let mut log = cx.try_global::<Self>().map_or(
-            Self {
-                system: None,
-                chosen: None,
-                font: None,
-            },
-            |log| Self {
-                system: log.system.clone(),
-                chosen: log.chosen.clone(),
-                font: None,
-            },
-        );
+        let mut log = cx.try_global::<Self>().cloned().unwrap_or_default();
         change(&mut log);
         let is_here =
             |family: &&String| first_installed(std::slice::from_ref(*family), cx).is_some();
@@ -229,7 +219,7 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{IntoElement as _, div};
+    use gpui::div;
 
     use super::*;
 
@@ -280,7 +270,6 @@ mod tests {
             }
             choose(None, cx);
             assert_eq!(family(cx), "Inter");
-            let _ = div().into_any_element();
         });
     }
 }

@@ -825,25 +825,10 @@ mod tests {
         // For Unicode on Windows, one run of characters, whose glyphs follow
         // each other too: glyph 1 is the space.
         let table = [0, 1, 3, 1, 0, 12];
-        let runs = [
-            4,
-            32,
-            0,
-            4,
-            4,
-            1,
-            0,
-            0x7e,
-            0xffff,
-            0,
-            0x20,
-            0xffff,
-            1u16.wrapping_sub(0x20),
-            1,
-            0,
-            0,
-        ];
-        let letters: Vec<u8> = words(&[&table[..], &runs].concat());
+        let head = [4, 32, 0, 4, 4, 1, 0];
+        let (end, start) = ([0x7e, 0xffff, 0], [0x20, 0xffff]);
+        let (delta, offset) = ([1u16.wrapping_sub(0x20), 1], [0, 0]);
+        let letters: Vec<u8> = words(&[&table[..], &head, &end, &start, &delta, &offset].concat());
         let font = bundled("QuadrantNotoSans-Regular.ttf").unwrap();
         renamed(
             &with_table(&font, b"cmap", letters).unwrap(),
