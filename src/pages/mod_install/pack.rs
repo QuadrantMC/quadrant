@@ -8,16 +8,11 @@ use gpui::{
     IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{
-    Icon, h_flex,
-    input::{Input, InputState},
-    v_flex,
-};
+use gpui_component::{Icon, h_flex, input::InputState, v_flex};
 use quadrant_core::{
     events::{HostEvent, ModStage},
     install::ProjectRef,
     models::ModSource,
-    pack_dir::clean_name,
     providers::{FileQuery, Project, ProjectFile, ReleaseType, newest_release},
 };
 
@@ -35,7 +30,10 @@ use crate::{
     loadable::Loadable,
     local_packs::LocalPacks,
     ops::{Ended, InFlight, opener},
-    pages::mod_ui::{self, source_label, type_key},
+    pages::{
+        mod_ui::{self, source_label, type_key},
+        pack_ui::{field, find_free_name, memory_picker, name_field},
+    },
     prefs::Prefs,
     theme::{self, Tone},
     widgets::{self, Choice, Picker},
@@ -108,7 +106,7 @@ impl PackInstallView {
             transition,
         };
         this.load_versions(window, cx);
-        this.find_name(window, cx);
+        find_free_name(&this.name, this.item.name.clone(), window, cx);
         this
     }
 
@@ -242,27 +240,6 @@ impl PackInstallView {
             && loader.is_none_or(|loader| file.loaders.contains(&loader))
     }
 
-    /// Changes the name to one that no modpack has, unless the user already
-    /// changed it.
-    fn find_name(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.item.name.clone();
-        let task = Backend::global(cx).run(cx, {
-            let wanted = wanted.clone();
-            move |host| async move { host.free_pack_name(&wanted) }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(free) = task.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.name.update(cx, |name, cx| {
-                    if name.value() == wanted.as_str() {
-                        name.set_value(free, window, cx);
-                    }
-                });
-            });
-        })
-        .detach();
-    }
-
     fn picked(&self, cx: &App) -> Option<&ProjectFile> {
         let Loadable::Ready(Versions { files, picker }) = &self.versions else {
             return None;
@@ -273,14 +250,8 @@ impl PackInstallView {
 
     /// The name as typed, or why it can't be one.
     fn typed_name(&self, cx: &App) -> Result<String, SharedString> {
-        let name =
-            clean_name(&self.name.read(cx).value()).ok_or_else(|| t("modpackNameRequired"))?;
-        let folder = name.to_lowercase();
-        let mut packs = self.packs.read(cx).listed();
-        if packs.any(|pack| pack.name.to_lowercase() == folder) {
-            return Err(t("errorModpackExists"));
-        }
-        Ok(name)
+        let typed = self.name.read(cx).value();
+        self.packs.read(cx).name_for_new(&typed)
     }
 
     fn op(&self, window: &Window, cx: &App) -> Option<PackOp> {
@@ -374,14 +345,7 @@ impl PackInstallView {
             }
             Loadable::Ready(versions) => versions.picker.field().max_w_full(),
         };
-        let label = t("name");
-        let name = theme::field(
-            Input::new(&self.name)
-                .aria_label(label.clone())
-                .appearance(false)
-                .h_10()
-                .rounded(theme::radius_pill()),
-        );
+        let name = name_field(&self.name);
         let wrong_name = self.typed_name(cx).err().filter(|_| running.is_none());
         let barred = !self.item.distributable
             || self
@@ -437,7 +401,7 @@ impl PackInstallView {
             .flex_col()
             .gap_4()
             .child(field(t("packVersion"), version))
-            .child(field(label, name).children(wrong_name.map(widgets::warning_note)))
+            .child(name.children(wrong_name.map(widgets::warning_note)))
             .children(self.memory.as_ref().map(|memory| {
                 let hint = hint(t("packMemoryHint"));
                 field(t("packMemory"), memory.field().max_w_full()).child(hint)
@@ -467,20 +431,6 @@ impl PackInstallView {
     }
 }
 
-/// `control` under its label.
-fn field(label: SharedString, control: impl IntoElement) -> Div {
-    v_flex()
-        .min_w_0()
-        .child(
-            div()
-                .pb_1p5()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(label),
-        )
-        .child(control)
-}
-
 /// "1.3 · Forge · 1.16.5"
 fn version_label(file: &ProjectFile) -> String {
     let loaders = file.loaders.iter().map(ToString::to_string);
@@ -489,19 +439,6 @@ fn version_label(file: &ProjectFile) -> String {
         .chain(file.minecraft_versions.first().cloned())
         .collect::<Vec<_>>()
         .join(" · ")
-}
-
-/// How much memory the instance gets, while the launcher makes one.
-fn memory_picker(window: &mut Window, cx: &mut App) -> Option<Picker<Option<u64>>> {
-    const GIGABYTES: [u64; 9] = [2, 3, 4, 5, 6, 8, 10, 12, 16];
-    crate::launcher::is_shown(cx).then(|| {
-        let amounts = GIGABYTES
-            .into_iter()
-            .map(|amount| Choice::new(format!("{amount} GB"), Some(amount * 1024)));
-        let asked = Choice::translated("packMemoryAsked", None);
-        let choices = std::iter::once(asked).chain(amounts).collect();
-        Picker::new(choices, &None, |_, _| {}, window, cx)
-    })
 }
 
 impl Render for PackInstallView {
