@@ -14,7 +14,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _,
+    px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
@@ -848,11 +849,31 @@ impl ModpackList {
                     .flex_basis(rems(10.))
                     .min_w_0()
                     .debug_selector(|| "search".into())
-                    .child(pill(Input::new(&self.search).appearance(false)).px_4()),
+                    .child(self.search_field(cx)),
             )
             .child(order_menu::button(cx))
             .child(create_button("create", cx))
             .child(more)
+    }
+
+    fn search_field(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let clear = (!self.search.read(cx).value().is_empty()).then(|| {
+            widgets::clear_search("clear-list-search")
+                .debug_selector(|| "clear-list-search".into())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.search.update(cx, |search, cx| {
+                        search.set_value("", window, cx);
+                        search.focus(window, cx);
+                    });
+                    this.relist(cx);
+                }))
+        });
+        pill(Input::new(&self.search).appearance(false))
+            .pl_4()
+            .map(|this| match clear {
+                Some(clear) => this.pr_2().suffix(clear),
+                None => this.pr_4(),
+            })
     }
 
     /// The list's one item while it loads, failed or found nothing.

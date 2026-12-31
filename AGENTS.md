@@ -40,11 +40,11 @@ Business logic belongs here, not in the app. Layered:
 | Install real versions | `cargo test -p quadrant-core --features launcher --test launcher_install -- --ignored --nocapture --test-threads 1` (from the real servers, 1.5 GB into the user's cache folder); then `--test launcher_loaders` with the same arguments for the mod loaders |
 | Start real games | `scripts/start-games-linux.sh <output folder> fabric:26.4.1 forge:1.20.1 …`: demos of what those tests installed, in a session of their own without network, sound or graphics card, with a log and a picture of each |
 | Play as a user would | `scripts/launcher-smoke-linux.sh <minecraft> <loader> [zink]`: the CLI creates, installs, plays (as a demo) and stops an instance in the same kind of session. `DETACH=1` lets the game outlive the CLI |
-| Fixture folders | `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
+| Fixture folders | `scripts/sandbox.sh <new folder>`, on Windows `scripts\sandbox.ps1` (writes `%TEMP%\quadrant-gpui-sandbox`) |
 | Visual check | `cargo run --features screenshot -- --data-dir <sandbox>\data --mc-folder <sandbox>\mc --screenshot <dir>` |
 | Visual check on Linux | `scripts/screenshots-linux.sh <dir>` (its own folders, compositor and session; about nine minutes) |
 | Published pictures (`Screenshots/`) | `scripts/store-screenshots.sh` on Linux. It needs `bwrap`, `kwin_wayland`, `spectacle` and a real `ETERNAL_API_TOKEN`. Copy the pictures to the website's `public/screenshots` too |
-| Frame times | `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` (release build with `perf`, off-screen window; see DEVELOP.md) |
+| Frame times | `scripts/perf.sh [-s <scenario>] [-n <runs>] [-b large\|small]` on Linux, `scripts\perf.ps1 [-Scenario <name>] [-Runs <n>] [-Sandbox large\|small]` on Windows (release build with `perf`, window out of sight; see DEVELOP.md) |
 | Refresh icons | `node scripts/extract-icons.mjs <folder with react-icons>` (its header says how) |
 | Package | `bash scripts/package.sh` builds this system's release packages into `dist/` (DEVELOP.md, "Packaging") |
 | Update end to end | `scripts\update-e2e.ps1` (installs for this user, then uninstalls; DEVELOP.md, "Updates") |
@@ -107,7 +107,7 @@ When you change something, run the tests and add coverage for new logic — don'
 
 - A check that doesn't need a real window is a `#[gpui::test]` on `test_app`, since CI doesn't run the harnesses. The host answers in any order and as late as it likes, so such a test never goes by what is already there: `test_app::click` and `press` wait until the app has all it asked for, `wait_for(cx, .., has_answers)` does before anything else, and `show_local` keeps the modpacks it makes up from the next real read. `Backend::start` is for what these must not wait for. How to add a picture is in `harness/screenshot`.
 - On Linux take pictures with `scripts/screenshots-linux.sh`; a bare `--screenshot` fails there.
-- The target is a frame every refresh, at least 120 a second. `scripts\perf.ps1` is the ruler, and its scenarios, durations and dropped-frame rule are frozen. Read `harness/perf.rs` before you measure or judge a change by it.
+- The target is a frame every refresh, at least 120 a second. `scripts/perf.sh`, on Windows `scripts\perf.ps1`, is the ruler, and its scenarios, durations and dropped-frame rule are frozen. Read `harness/perf.rs` before you measure or judge a change by it.
 - Don't use `-Placement visible` without asking the user first: it takes over their screen.
 - No view may be `cached()`: the harness would miss its frames.
 

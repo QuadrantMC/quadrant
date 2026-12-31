@@ -21,6 +21,7 @@ use gpui_component::{
     Disableable, Icon, Selectable,
     button::{self, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
     h_flex,
+    tooltip::Tooltip,
 };
 
 #[cfg(feature = "launcher")]
@@ -28,6 +29,7 @@ use gpui::accesskit::Role;
 
 use crate::{
     assets::MdIcon,
+    i18n::t,
     motion::{Heat, lively_while, lowered},
     theme::{self, Colors, Tone, mix},
 };
@@ -438,6 +440,27 @@ pub fn cancel_button(id: impl Into<ElementId>, label: impl Into<SharedString>, c
 pub fn search_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     let icon = Icon::new(MdIcon::Search).size(rems(1.125));
     pill(id, Tone::Search, icon_first(icon, label).text_sm(), cx).px_5()
+}
+
+/// The cross at the end of a search field that empties it, for as long as
+/// something is in it.
+pub fn clear_search(id: &'static str) -> Glow {
+    let p = theme::palette();
+    let colors = Colors {
+        hover_label: p.text_bright,
+        ..Colors::new(p.control_hover.alpha(0.), p.control_hover, p.text_muted)
+    };
+    let cross = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size_7()
+        .rounded(theme::radius_pill())
+        .cursor_pointer()
+        .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
+        .child(Icon::new(MdIcon::Close).size_4());
+    glow(cross, colors)
 }
 
 /// How large a [`round_button`] is.

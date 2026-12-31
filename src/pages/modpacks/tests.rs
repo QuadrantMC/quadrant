@@ -857,7 +857,23 @@ fn the_search_filters_the_cards_and_knows_a_share_code(cx: &mut gpui::TestAppCon
         cx.simulate_input(typed);
         cx.run_until_parked();
         assert_eq!(shown(&mut cx), found, "{typed:?}");
+        assert_eq!(
+            cx.debug_bounds("clear-list-search").is_some(),
+            !typed.is_empty()
+        );
     }
+
+    // Emptied with one press, and ready for the next.
+    cx.simulate_input("https://usequadrant.dev/modpack/1234567");
+    cx.run_until_parked();
+    assert!(shown(&mut cx).contains(&"share-banner"));
+    let clear = cx.debug_bounds("clear-list-search").unwrap().center();
+    cx.simulate_click(clear, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(shown(&mut cx), ["pack-0", "pack-1"]);
+    cx.simulate_input("forge");
+    cx.run_until_parked();
+    assert_eq!(shown(&mut cx), ["pack-1"]);
 }
 
 #[gpui::test]

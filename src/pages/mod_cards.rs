@@ -15,7 +15,6 @@ use gpui_component::{
     Icon, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
-    tooltip::Tooltip,
     v_flex,
 };
 use quadrant_core::models::{ContentKind, ModSource};
@@ -30,7 +29,7 @@ use crate::{
         mod_ui::{CardPress, CardStatus, ModCard, OnCardPress, card_key, opening_card},
     },
     prefs::Prefs,
-    theme::{self, Colors, Tone},
+    theme::{self, Tone},
     widgets,
 };
 
@@ -306,11 +305,6 @@ impl ModCards {
     /// the search finds.
     pub fn search_bar(&self, counts: Option<(usize, usize)>, cx: &App) -> impl IntoElement + use<> {
         let query = self.query(cx);
-        let p = theme::palette();
-        let clear = Colors {
-            hover_label: p.text_bright,
-            ..Colors::new(p.control_hover.alpha(0.), p.control_hover, p.text_muted)
-        };
         let input = Input::new(&self.search)
             .appearance(false)
             .aria_label(search_label(self.only_mods))
@@ -320,20 +314,7 @@ impl ModCards {
                     .text_color(theme::palette().text_muted),
             )
             .when(!query.text.is_empty(), |this| {
-                this.suffix(
-                    div()
-                        .id("clear-mod-search-icon")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_7()
-                        .rounded(theme::radius_pill())
-                        .cursor_pointer()
-                        .map(|this| widgets::glow(this, clear))
-                        .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
-                        .child(Icon::new(MdIcon::Close).size_4())
-                        .on_click(self.clear()),
-                )
+                this.suffix(widgets::clear_search("clear-mod-search-icon").on_click(self.clear()))
             })
             .h_10()
             .pl_3p5()
