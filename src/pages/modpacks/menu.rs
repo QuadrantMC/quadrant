@@ -46,7 +46,7 @@ use crate::{
         entries::{Doing, Entry, doing},
     },
     pages::{
-        instances::{self, choose_worlds},
+        instances::{self, choose_worlds, is_changing_worlds},
         pack_ui::muted,
     },
 };
@@ -404,7 +404,7 @@ fn worlds_entries(
         entry("menu-worlds", "chooseWorlds", MdIcon::ViewList, {
             move |window, cx| choose_worlds(name.clone(), window, cx)
         })
-        .disabled(is_playing(&modpack.name, cx))
+        .disabled(is_playing(&modpack.name, cx) || is_changing_worlds(&modpack.name, cx))
     });
     let has_any = info.is_some() || share.is_some();
     menu.when(info.is_some(), |menu| {

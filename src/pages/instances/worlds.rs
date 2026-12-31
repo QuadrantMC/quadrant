@@ -122,13 +122,7 @@ impl Worlds {
                 doubt.unwrap_or_else(|| t("worldsAtFirstPlay"))
             }
         };
-        let changes = Op::PlaceModpack {
-            pack: pack.to_string(),
-            to: None,
-            take_game: false,
-            bind: Some(true),
-        };
-        let busy = InFlight::<Op>::global(cx).read(cx).waits(&changes);
+        let busy = choose::is_changing(pack, cx);
         let can_change = can_change_worlds(pack, cx);
         let pack = pack.to_string();
         let change = widgets::pill_button("change-worlds", Tone::Control, t("change"), None, cx)

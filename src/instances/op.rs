@@ -129,6 +129,16 @@ impl Op {
         }
     }
 
+    /// The modpacks that can be played with another instance after it.
+    fn packs(&self) -> Vec<&String> {
+        match self {
+            Self::PlaceModpack { pack, .. } => vec![pack],
+            Self::Bind { pack, keep, .. } => keep.iter().chain([pack]).collect(),
+            Self::Delete { packs, .. } => packs.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether `self` leaves nothing of `earlier`, a change that hasn't started.
     pub(super) fn replaces(&self, earlier: &Self) -> bool {
         match (self, earlier) {
@@ -177,10 +187,19 @@ impl ops::Op for Op {
             | (_, Self::Edit { .. } | Self::Defaults(..)) => self.replaces(running),
             // There is one snackbar and one taskbar entry for how far it is.
             (Self::Create(_), Self::Create(_)) | (Self::Export { .. }, Self::Export { .. }) => true,
-            (
-                Self::PlaceModpack { pack, .. } | Self::Bind { pack, .. },
-                Self::PlaceModpack { pack: other, .. } | Self::Bind { pack: other, .. },
-            ) if pack == other => true,
+            (Self::Bind { to, .. }, Self::Delete { id, .. })
+            | (Self::Delete { id, .. }, Self::Bind { to, .. })
+                if to == id =>
+            {
+                true
+            }
+            _ if self
+                .packs()
+                .iter()
+                .any(|pack| running.packs().contains(pack)) =>
+            {
+                true
+            }
             _ => self.instance().is_some() && self.instance() == running.instance(),
         }
     }

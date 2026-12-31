@@ -6,17 +6,18 @@ use gpui::{
     Render, SharedString, Styled as _, Window,
 };
 use gpui_component::v_flex;
+use quadrant_core::error::ErrorCode;
 
 use super::ui;
 use crate::{
     dialog::Ask,
     i18n::{t, t_with},
     instances::{
-        Instances, Op,
+        self, Instances, Op,
         entries::{Entry, PackEntry},
         mismatch,
     },
-    ops::InFlight,
+    ops::{InFlight, Op as _},
     pages::modpacks::in_words,
     snackbar::{self, SnackbarKind},
     widgets::{Choice, Picker},
@@ -120,8 +121,8 @@ impl Chooser {
 
     fn confirm(&self, cx: &mut App) {
         let pack = self.entry.pack.clone();
-        match &self.chosen {
-            Worlds::Own if self.entry.shared_with.is_empty() => {}
+        let started = match &self.chosen {
+            Worlds::Own if self.entry.shared_with.is_empty() => true,
             // Bound to none, it would be played with another that has its mods.
             Worlds::Own | Worlds::New => {
                 let new = Op::PlaceModpack {
@@ -130,16 +131,19 @@ impl Chooser {
                     take_game: false,
                     bind: Some(true),
                 };
-                InFlight::start(new, cx);
+                InFlight::start(new, cx)
             }
             Worlds::Of(id) => share(pack, id.clone(), cx),
+        };
+        if !started {
+            instances::fail(ErrorCode::Busy.into(), cx);
         }
     }
 }
 
 /// Has the modpack `pack` played with the instance `id`, as those are that are
-/// played with it already.
-fn share(pack: String, id: String, cx: &mut App) {
+/// played with it already. Answers whether that could start.
+fn share(pack: String, id: String, cx: &mut App) -> bool {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let players = players(&id, &pack, instances);
@@ -161,7 +165,19 @@ fn share(pack: String, id: String, cx: &mut App) {
             snackbar::show(cx, SnackbarKind::Saved, text);
         }
     };
-    InFlight::start_then(bind, then, cx);
+    InFlight::start_then(bind, then, cx)
+}
+
+/// Whether something that runs gives the modpack `pack` other worlds, so that
+/// none can be chosen now.
+pub fn is_changing(pack: &str, cx: &App) -> bool {
+    let change = Op::PlaceModpack {
+        pack: pack.to_string(),
+        to: None,
+        take_game: false,
+        bind: Some(true),
+    };
+    InFlight::<Op>::is_any(cx, |running| change.waits_for(running))
 }
 
 impl Render for Chooser {

@@ -23,7 +23,7 @@ mod tests;
 mod ui;
 mod worlds;
 
-pub use choose::open as choose_worlds;
+pub use choose::{is_changing as is_changing_worlds, open as choose_worlds};
 pub use create::open as create;
 pub use game_page::GamePage;
 pub use log_view::LogView;
