@@ -65,6 +65,10 @@ impl Minecraft {
     pub async fn wear(&self, id: ConnectionId, outfit: Outfit) -> Result<Wardrobe> {
         self.change_look(id, async |mirror, mut look| {
             let player = look.profile.uuid;
+            let is_theirs = |id: &String| look.capes.iter().any(|cape| cape.id == *id);
+            if !outfit.cape.iter().flatten().all(is_theirs) {
+                return Err(anyhow::Error::from(ErrorCode::InvalidRequest).into());
+            }
             let worn = self.worn_skin(&look).await?;
             let chosen = match outfit.skin {
                 Some(file) => Some(self.library(move |skins| skins.get(&file)).await?),
@@ -83,10 +87,6 @@ impl Minecraft {
                 }
             }
             if let Some(cape) = outfit.cape {
-                let is_theirs = |id: &String| look.capes.iter().any(|cape| cape.id == *id);
-                if !cape.as_ref().is_none_or(is_theirs) {
-                    return Err(anyhow::Error::from(ErrorCode::InvalidRequest).into());
-                }
                 if look.cape().map(|worn| &worn.id) != cape.as_ref() {
                     look = mirror.wear_cape(cape.as_deref()).await?;
                 }

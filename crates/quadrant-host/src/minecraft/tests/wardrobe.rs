@@ -188,8 +188,11 @@ async fn nobody_wears_what_isnt_there() {
     };
     let missing = wear(Some("../skins/Notch.png"), None).await;
     assert_eq!(missing, Some(ErrorCode::SkinMissing));
-    let not_theirs = wear(None, Some("cape of somebody else")).await;
-    assert_eq!(not_theirs, Some(ErrorCode::InvalidRequest));
+    let mine = setup.add(2);
+    for skin in [None, Some(mine.file.as_str())] {
+        let not_theirs = wear(skin, Some("cape of somebody else")).await;
+        assert_eq!(not_theirs, Some(ErrorCode::InvalidRequest));
+    }
     assert!(setup.changes().is_empty());
 }
 
