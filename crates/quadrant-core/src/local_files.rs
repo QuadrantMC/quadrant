@@ -28,7 +28,7 @@ use already::{in_games, in_pack};
 pub struct AddTarget {
     pub pack: Option<PackDir>,
     /// The folders of the games that resource packs and shaders go into, if not
-    /// into the modpack.
+    /// into the modpack. Without either these can't be added.
     pub games: Vec<GameDir>,
     /// The one whose modpacks the games can have.
     pub mc_folder: PathBuf,

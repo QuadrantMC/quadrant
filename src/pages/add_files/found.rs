@@ -17,7 +17,7 @@ use gpui_component::{
 use quadrant_core::{events::HostEvent, give_up::GiveUp, identify::FileKind};
 
 use super::{
-    look::{Becomes, Item, Looked, Place},
+    look::{Becomes, Item, Looked, Place, is_without_game},
     op::{Add, Chosen, NewPack},
 };
 use crate::{
@@ -501,9 +501,14 @@ impl Render for Found {
             .any(|item| matches!(item.becomes, Becomes::DataPack));
         let world = self.worlds.as_ref().filter(|_| needs_world);
         let every = self.render_every(cx);
+        let without_game = self.chosen().any(
+            |item| matches!(&item.becomes, Becomes::Modpack(pack) if is_without_game(pack, cx)),
+        );
         // The fields stay in a small window too.
         let fields = usize::from(world.is_some()) + usize::from(self.targets.is_some());
-        let around = 3.5 * fields as f32 + 3. * f32::from(u8::from(every.is_some()));
+        let around = 3.5 * fields as f32
+            + 3. * f32::from(u8::from(every.is_some()))
+            + 4. * f32::from(u8::from(without_game));
         let room = dialog::room(window) - rems(around).to_pixels(rem);
         let room = room.clamp(rems(5.).to_pixels(rem), rems(26.).to_pixels(rem));
         let files = v_flex()
@@ -520,6 +525,10 @@ impl Render for Found {
                     .debug_selector(|| "files-to".into())
             }))
             .child(files)
+            .when(without_game, |this| {
+                let hint = widgets::hint(t("packWithoutGame"));
+                this.child(hint.debug_selector(|| "without-game".into()))
+            })
             .children(world.map(|worlds| {
                 line(t("filesInWorld"), worlds.field().max_w_full())
                     .debug_selector(|| "files-world".into())

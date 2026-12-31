@@ -323,6 +323,28 @@ fn a_modpack_becomes_one_of_its_own_and_is_opened(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn several_modpacks_are_only_ticked_if_websites_have_their_files(cx: &mut TestAppContext) {
+    let mut app = App::open(&[], cx);
+    let own = write_mrpack(&app);
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "All listed",
+        "files": [], "dependencies": { "minecraft": "1.20.1" },
+    });
+    let listed = app.file(
+        "listed.mrpack",
+        &[("modrinth.index.json", &index.to_string())],
+    );
+    app.drop(&[own, listed]);
+    app.wait_shown("file-1");
+    // What it brings for a game has none to go into.
+    assert!(app.shows("without-game"));
+    click(&mut app.cx, "confirm");
+    app.wait_told("Modpack All listed imported");
+    let packs = app.dir.path().join("mc/modpacks");
+    assert!(packs.join("All listed").is_dir() && !packs.join("Big pack").exists());
+}
+
+#[gpui::test]
 fn a_modpack_that_fails_leaves_the_dialog_to_try_again(cx: &mut TestAppContext) {
     let mut app = App::open(&[], cx);
     let pack = write_mrpack(&app);

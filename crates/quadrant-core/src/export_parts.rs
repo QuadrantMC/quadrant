@@ -8,7 +8,10 @@ use std::{
 
 use crate::{
     Result,
-    fs::tree::{Item, Links, Tree},
+    fs::{
+        folders::is_partial,
+        tree::{Item, Links, Tree},
+    },
     game_dir::placed,
     models::ContentKind,
     pack_dir::SYNC_INFO,
@@ -60,6 +63,11 @@ impl ExportPart {
             ("mods", Some(name)) if name == SYNC_INFO || is_unfinished(&name) => return None,
             // An applied modpack's are in the game's own folders too.
             ("mods", Some(name)) if ContentKind::ALL.iter().any(|kind| kind.folder() == name) => {
+                return None;
+            }
+            ("resourcepacks" | "shaderpacks", Some(name))
+                if is_partial(&name) || is_unfinished(&name) =>
+            {
                 return None;
             }
             ("mods", _) => Self::Mods,

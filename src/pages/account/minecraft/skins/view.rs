@@ -3,8 +3,8 @@
 
 use gpui::{
     Anchor, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role,
-    div, prelude::FluentBuilder as _, rems,
+    Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Role, div, prelude::FluentBuilder as _, rems,
 };
 use gpui_component::{
     Icon, h_flex, menu::DropdownMenu as _, scroll::ScrollableElement as _, v_flex,
@@ -46,6 +46,17 @@ fn heading(label: &str) -> Div {
 fn figure(picture: &super::Picture, width: f32) -> impl IntoElement {
     let height = width * (FIGURE.1 / FIGURE.0) as f32;
     picture.element().w(rems(width)).h(rems(height))
+}
+
+/// A round sign in an upper corner of a tile.
+fn mark(icon: MdIcon, fill: Rgba, color: Rgba) -> Div {
+    div()
+        .absolute()
+        .top_2()
+        .rounded_full()
+        .bg(fill)
+        .p_0p5()
+        .child(Icon::new(icon).size_3().text_color(color))
 }
 
 impl SkinsPage {
@@ -108,20 +119,19 @@ impl SkinsPage {
     fn render_shown(&self, figures: &Figures, cx: &mut Context<Self>) -> Div {
         let skin = figures.skin.clone();
         let is_busy = is_busy(&skin)(cx);
-        let is_worn = self.worn_file() == Some(&skin.file);
         let arms = |id: &'static str, label, model| {
             let is_model = skin.model == model;
-            let file = skin.file.clone();
+            let seen = skin.as_seen();
             option_chip(id, t(label), None, is_model, is_busy)
                 .debug_selector(move || id.into())
                 .when(!is_model && !is_busy, |this| {
                     this.on_click(cx.listener(move |_, _, _, cx| {
-                        let file = file.clone();
+                        let skin = seen.clone();
                         let change = SkinChange {
                             model: Some(model),
                             ..SkinChange::default()
                         };
-                        InFlight::start(Op::Change { file, change }, cx);
+                        InFlight::start(Op::Change { skin, change }, cx);
                     }))
                 })
         };
@@ -134,9 +144,10 @@ impl SkinsPage {
         let more = menu_button("skin-more", Tone::Control, Some(skin.name()), is_busy, cx)
             .debug_selector(|| "skin-more".into())
             .dropdown_menu_with_anchor(Anchor::TopRight, {
-                let skin = skin.clone();
+                let (skin, page) = (skin.clone(), cx.entity());
                 move |menu, _, _| {
                     let (renamed, deleted) = (skin.clone(), skin.clone());
+                    let page = page.clone();
                     menu.item(entry(
                         "skin-menu-rename",
                         "rename",
@@ -147,7 +158,7 @@ impl SkinsPage {
                     .item(danger_entry(
                         "skin-menu-delete",
                         "delete",
-                        move |window, cx| delete(&deleted, is_worn, window, cx),
+                        move |window, cx| delete(&deleted, page.clone(), window, cx),
                     ))
                 }
             });
@@ -202,16 +213,9 @@ impl SkinsPage {
                     .child(muted(t("minecraftLocked")))
                     .child(opener(unlock, unlocks, ask, cx))
             }
-            Worn::Failed(why) => place.child(muted(why.clone())).child(
-                widgets::small_pill_button(
-                    "skins-try-again",
-                    Tone::Primary,
-                    t("tryAgain"),
-                    None,
-                    cx,
-                )
-                .debug_selector(|| "skins-try-again".into())
-                .on_click(cx.listener(|page, _, _, cx| page.ask(cx))),
+            Worn::Failed(why) => place.child(widgets::note(why.clone())).child(
+                widgets::try_again("skins-try-again", cx)
+                    .on_click(cx.listener(|page, _, _, cx| page.ask(cx))),
             ),
             Worn::Known(wardrobe) => {
                 let label = match self.change() {
@@ -254,17 +258,23 @@ impl SkinsPage {
 
     fn render_tile(&self, index: usize, kept: &Kept, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme::palette();
-        let file = kept.skin.file.clone();
-        let is_worn = self.worn_file() == Some(&file);
+        let seen = kept.skin.as_seen();
+        let is_worn = self.is_worn(&kept.skin);
         let is_shown = self
             .figures
             .as_ref()
-            .is_some_and(|figures| figures.skin.file == file);
+            .is_some_and(|figures| figures.skin.file == seen.file);
         let named = [("name", kept.skin.name())];
-        let label = if is_worn {
+        let label: SharedString = if is_worn {
             t_with("skinWornNamed", &named)
         } else {
             kept.skin.name().to_string().into()
+        };
+        let is_synced = self.is_synced(&kept.skin);
+        let label = if is_synced {
+            t_with("skinSyncedNamed", &[("name", &label)])
+        } else {
+            label
         };
         let outline = match (is_worn, is_shown) {
             (true, _) => p.positive,
@@ -287,7 +297,7 @@ impl SkinsPage {
             .rounded(theme::radius_card())
             .border_2()
             .border_color(outline)
-            .on_click(cx.listener(move |page, _, _, cx| page.pick(file.clone(), cx)));
+            .on_click(cx.listener(move |page, _, _, cx| page.pick(seen.clone(), cx)));
         let colors = Colors::new(p.card, p.card_hover, p.text);
         widgets::glow(tile, colors)
             .child(figure(&kept.figure, SMALL_WIDTH))
@@ -300,17 +310,13 @@ impl SkinsPage {
                     .font_weight(FontWeight::BOLD)
                     .child(kept.skin.name().to_string()),
             )
+            .when(is_synced, |this| {
+                let mark = mark(MdIcon::Cloud, p.synced_badge_fill, p.synced_badge_text);
+                let selector = format!("skin-synced-{index}");
+                this.child(mark.left_2().debug_selector(move || selector))
+            })
             .when(is_worn, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_2()
-                        .right_2()
-                        .rounded_full()
-                        .bg(p.positive)
-                        .p_0p5()
-                        .child(Icon::new(MdIcon::Check).size_3().text_color(p.on_positive)),
-                )
+                this.child(mark(MdIcon::Check, p.positive, p.on_positive).right_2())
             })
     }
 
@@ -332,7 +338,16 @@ impl SkinsPage {
         v_flex()
             .w_full()
             .gap_3()
-            .child(heading("skins"))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_2()
+                    .child(heading("skins"))
+                    .children(self.render_count().map(|count| count.px_1())),
+            )
+            .children(self.render_sync_failed(cx))
             .child(body)
     }
 
@@ -378,6 +393,8 @@ impl Render for SkinsPage {
             .figures
             .as_ref()
             .map(|figures| self.render_shown(figures, cx));
+        let syncing = self.figures.as_ref();
+        let syncing = syncing.and_then(|figures| self.render_syncing(&figures.skin, cx));
         let header = self.render_header(cx).into_any_element();
         let look = widgets::panel()
             .debug_selector(|| "skins-look".into())
@@ -388,7 +405,8 @@ impl Render for SkinsPage {
             .flex_col()
             .gap_4()
             .children(shown)
-            .child(self.render_change(cx));
+            .child(self.render_change(cx))
+            .children(syncing);
         let choice = widgets::panel()
             .debug_selector(|| "skins-choice".into())
             .flex_1()

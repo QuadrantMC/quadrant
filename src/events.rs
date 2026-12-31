@@ -147,7 +147,7 @@ fn show(event: &HostEvent, cx: &mut App) {
         #[cfg(feature = "launcher")]
         HostEvent::PrismImport(event) => taskbar::progress(cx, Job::Import, event.progress()),
         #[cfg(feature = "launcher")]
-        HostEvent::LauncherShown(_) => launcher::follow_host(cx),
+        HostEvent::LauncherShown(_) | HostEvent::LauncherOnly(_) => launcher::follow_host(cx),
     }
 }
 

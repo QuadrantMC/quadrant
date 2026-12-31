@@ -1,8 +1,9 @@
 //! Skins and capes.
 
 use quadrant_core::account::minecraft::{
+    cloud_skins::SkinId,
     skin_image::{SkinImage, SkinModel},
-    skins::Skin,
+    skins::{Skin, SkinRef},
 };
 
 use super::*;
@@ -41,7 +42,7 @@ impl Setup {
 
 fn wearing(skin: &Skin) -> Outfit {
     Outfit {
-        skin: Some(skin.file.clone()),
+        skin: Some(skin.as_seen()),
         cape: None,
     }
 }
@@ -86,7 +87,7 @@ async fn an_outfit_changes_only_what_is_different() {
     );
     assert_eq!(setup.looks().skin.unwrap().1, "CLASSIC");
     // The library knows it with its cape from now on.
-    let kept = minecraft.skins().get(&mine.file).unwrap();
+    let kept = minecraft.skins().get(&mine.as_seen()).unwrap();
     assert_eq!(kept.cape.as_deref(), Some("vanilla"));
 
     minecraft.wear(setup.id(), outfit).await.unwrap();
@@ -134,6 +135,10 @@ async fn a_worn_skin_that_was_edited_can_be_put_on() {
     let wardrobe = minecraft.wardrobe(setup.id()).await.unwrap();
     assert_ne!(wardrobe.skin.unwrap().file, worn.file);
     minecraft.wear(setup.id(), wearing(&worn)).await.unwrap();
+    assert!(setup.changes().is_empty(), "what was seen is worn already");
+    let mut listed = minecraft.skins().list().unwrap().into_iter();
+    let edited = listed.find(|skin| skin.file == worn.file).unwrap();
+    minecraft.wear(setup.id(), wearing(&edited)).await.unwrap();
     assert_eq!(setup.changes(), [UPLOAD]);
     let theirs = SkinImage::read(&skin(1)).unwrap();
     let kept = minecraft.skins().list().unwrap();
@@ -197,17 +202,21 @@ async fn one_change_is_made_at_a_time() {
 async fn nobody_wears_what_isnt_there() {
     let setup = dressed(Some(1)).await;
     let minecraft = setup.minecraft();
-    let wear = async |skin: Option<&str>, cape: Option<&str>| {
+    let wear = async |skin: Option<SkinRef>, cape: Option<&str>| {
         let outfit = Outfit {
-            skin: skin.map(str::to_string),
+            skin,
             cape: cape.map(|cape| Some(cape.to_string())),
         };
         code(&minecraft.wear(setup.id(), outfit).await.unwrap_err())
     };
-    let missing = wear(Some("../skins/Notch.png"), None).await;
+    let elsewhere = SkinRef {
+        file: "../skins/Notch.png".to_string(),
+        id: SkinId::of(&SkinImage::read(&skin(9)).unwrap()),
+    };
+    let missing = wear(Some(elsewhere), None).await;
     assert_eq!(missing, Some(ErrorCode::SkinMissing));
     let mine = setup.add(2);
-    for skin in [None, Some(mine.file.as_str())] {
+    for skin in [None, Some(mine.as_seen())] {
         let not_theirs = wear(skin, Some("cape of somebody else")).await;
         assert_eq!(not_theirs, Some(ErrorCode::InvalidRequest));
     }

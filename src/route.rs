@@ -23,6 +23,13 @@ impl Route {
         Route::Settings,
     ];
 
+    /// The pages there are. Only another launcher has a current modpack.
+    pub fn offered(cx: &App) -> impl Iterator<Item = Route> {
+        let is_only = launcher::is_only(cx);
+        let all = Self::ALL.iter().copied();
+        all.filter(move |route| !is_only || *route != Route::CurrentModpack)
+    }
+
     /// The page's name, as the `lastPageName` setting keeps it. It is also
     /// the key of the page's title, but for that of the first page while the
     /// launcher is shown.
@@ -102,6 +109,22 @@ impl History {
         self.entries.push(route);
         self.cursor += 1;
         true
+    }
+
+    /// Has `instead` wherever `gone` was, which is no page any more.
+    #[cfg(feature = "launcher")]
+    pub fn replace(&mut self, gone: Route, instead: Route) {
+        let entries = std::mem::take(&mut self.entries);
+        let cursor = self.cursor;
+        for (place, route) in entries.into_iter().enumerate() {
+            let route = if route == gone { instead } else { route };
+            if self.entries.last() != Some(&route) {
+                self.entries.push(route);
+            }
+            if place == cursor {
+                self.cursor = self.entries.len() - 1;
+            }
+        }
     }
 
     pub fn back(&mut self) -> Option<Route> {

@@ -217,10 +217,8 @@ fn open_with<V: Render>(
         host.set_config_value("colorTheme", theme.into()).unwrap();
     }
     let services = Services::new(host).unwrap();
-    cx.update(|cx| {
-        services.install(cx);
-        LocalPacks::host_changed(cx);
-    });
+    leave_the_last(cx);
+    cx.update(|cx| services.install(cx));
     let mut view = None;
     let window = cx.add_window(|window, cx| {
         let built = cx.new(|cx| build(window, cx));
@@ -229,6 +227,22 @@ fn open_with<V: Render>(
     });
     let cx = VisualTestContext::from_window(window.into(), cx);
     (view.unwrap(), cx)
+}
+
+/// Ends the app this test opened before, whose stores could give the next one
+/// answers of its own folders.
+fn leave_the_last(cx: &mut TestAppContext) {
+    let windows = cx.windows();
+    if windows.is_empty() {
+        return;
+    }
+    for window in windows {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    cx.update(|cx| {
+        cx.clear_globals();
+        gpui::SystemWindowTabController::init(cx);
+    });
 }
 
 /// A test app whose text is as wide as the real app draws it, for tests of
@@ -465,8 +479,9 @@ pub fn frame(cx: &mut VisualTestContext, after: Duration) -> bool {
 /// Presses `keys` as a keyboard does, which lets each go too.
 #[cfg(feature = "launcher")]
 pub fn press_keys(keys: &'static str, cx: &mut VisualTestContext) {
+    let os = cx.read(|cx| cx.platform_info().os);
     for key in keys.split(' ') {
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        let keystroke = gpui::Keystroke::parse_with_os(key, os).unwrap();
         cx.simulate_event(gpui::KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,

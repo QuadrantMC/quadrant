@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use clap::Subcommand;
-use quadrant_core::settings;
+use quadrant_host::QuadrantHost;
 
 use crate::{
     Ctx,
@@ -23,14 +23,31 @@ pub enum PrismCommand {
 const DISABLED: &str =
     "Prism Launcher support is off; turn it on with `quadrantmc settings set prismLauncher true`.";
 
+const LAUNCHER_ONLY: &str = "You only play in Quadrant; bring Minecraft Launcher and Prism \
+     Launcher back with `quadrantmc settings set launcherOnly false`.";
+
+/// Says how to get another launcher back while there is none.
+pub fn require_others(host: &QuadrantHost) -> Result<()> {
+    if host.other_launchers()?.is_none() {
+        bail!(LAUNCHER_ONLY);
+    }
+    Ok(())
+}
+
 pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
     let host = &ctx.host;
     // The host reports a disabled feature as a refused request, which reads
     // like a sign-in problem, so say what is actually off.
-    if !host.setting(&settings::PRISM_LAUNCHER)? {
+    let others = host.other_launchers()?;
+    if !others.prism {
+        let why = if others.is_none() {
+            LAUNCHER_ONLY
+        } else {
+            DISABLED
+        };
         match command {
-            PrismCommand::List | PrismCommand::Plan { .. } => ctx.out.note(DISABLED),
-            PrismCommand::Apply { .. } | PrismCommand::Detach { .. } => bail!(DISABLED),
+            PrismCommand::List | PrismCommand::Plan { .. } => ctx.out.note(why),
+            PrismCommand::Apply { .. } | PrismCommand::Detach { .. } => bail!(why),
         }
     }
     match command {
@@ -87,5 +104,59 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
             host.detach_prism_instance(instance.clone())?;
             Ok(Report::message(format!("Detached {instance}.")))
         }
+    }
+}
+
+#[cfg(all(test, feature = "launcher"))]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::modpack::{self, ModpackCommand};
+
+    async fn refusal(command: impl Future<Output = Result<Report>>) -> String {
+        match command.await {
+            Ok(_) => panic!("that needs another launcher"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn without_another_launcher_a_modpack_goes_nowhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("mc/modpacks/Pack");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({
+            "modConfigVersion": "2", "name": "Pack", "version": "1.21.1",
+            "modLoader": "Fabric", "mods": [],
+        });
+        std::fs::write(folder.join("modConfigV2.json"), manifest.to_string()).unwrap();
+        let apply = || ModpackCommand::Apply {
+            name: "Pack".into(),
+        };
+        let link = || PrismCommand::Apply {
+            modpack: "Pack".into(),
+            instance: "survival".into(),
+        };
+
+        let ctx = Ctx::in_dir(dir.path());
+        ctx.host
+            .set_config_value("launcherOnly", true.into())
+            .unwrap();
+        for refusal in [
+            refusal(modpack::run(apply(), &ctx)).await,
+            refusal(modpack::run(ModpackCommand::Clear, &ctx)).await,
+            refusal(run(link(), &ctx)).await,
+        ] {
+            assert!(refusal.contains("launcherOnly false"), "{refusal}");
+        }
+        let listed = run(PrismCommand::List, &ctx).await.unwrap();
+        assert_eq!(listed.rendered(false).unwrap().unwrap_or_default(), "");
+        assert!(!dir.path().join("mc/mods").exists());
+
+        // Hidden, the launcher is no way out of the others.
+        let ctx = Ctx::showing(&[], dir.path());
+        modpack::run(apply(), &ctx).await.unwrap();
+        assert!(dir.path().join("mc/mods").exists());
     }
 }

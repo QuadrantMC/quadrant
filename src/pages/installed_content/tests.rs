@@ -6,18 +6,14 @@ use std::path::{Path, PathBuf};
 use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_component::WindowExt as _;
 use httpmock::Method::{GET, POST};
-use quadrant_core::{
-    loose::LooseUpdate,
-    models::{ModType, PrereleaseChoice},
-    providers::ReleaseType,
-};
+use quadrant_core::models::{ModType, PrereleaseChoice};
 use serde_json::json;
 use sha1::{Digest as _, Sha1};
 
-use super::{model::tests::known_as, *};
+use super::*;
 use crate::{
     pages::{content_words, mod_install::tests::from_host, target::Target},
-    test_app::{self, at_rest, click, comes_in, stand_in, wait_for, write_instance},
+    test_app::{self, click, comes_in, stand_in, wait_for, write_instance},
 };
 
 const GAME: &str = r#"{"uid":"net.minecraft","version":"1.21.1"}"#;
@@ -205,6 +201,35 @@ fn packs_of_a_game_go_although_those_of_another_stay(cx: &mut TestAppContext) {
     assert!(!test.here().join("resourcepacks/Here.zip").exists());
 }
 
+/// What went can be taken back, although not all of them did.
+#[cfg(unix)]
+#[gpui::test]
+fn packs_that_went_come_back_although_another_stayed(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let files = ["resourcepacks/Goes.zip", "resourcepacks/Stays/pack.mcmeta"];
+    let mut test = Test::open(&files, &[], cx);
+    let packs = test.here().join("resourcepacks");
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(packs.join("Stays"), mode).unwrap();
+    };
+    allow(0o555);
+    let both = SectionFiles::of("minecraft", ModType::ResourcePack, &["Goes.zip", "Stays"]);
+    test.cx
+        .update(|_, cx| InFlight::start(Op::Delete(vec![both]), cx));
+    test.wait("what is said", |test| test.said().is_some());
+    allow(0o755);
+    let said = test.said().unwrap();
+    assert!(
+        said.starts_with("Deleted Goes.zip. Couldn't delete Stays."),
+        "{said}"
+    );
+    assert!(!packs.join("Goes.zip").exists());
+    test.cx
+        .update(|window, cx| snackbar::press("undo", window, cx));
+    test.wait("the pack", |_| packs.join("Goes.zip").exists());
+}
+
 #[gpui::test]
 fn without_packs_the_page_says_how_to_get_some(cx: &mut TestAppContext) {
     let mut test = Test::open(&[], &[], cx);
@@ -383,6 +408,12 @@ fn files_are_added_to_the_games_that_are_picked(cx: &mut TestAppContext) {
     test.wait("what is said of the other", |test| {
         test.said().is_some_and(|text| text.contains("notes.txt"))
     });
+
+    let nowhere = vec![test.dir.path().join("New.zip")];
+    test.cx
+        .update(|window, cx| places::add(nowhere, &[], window, cx));
+    assert!(!test.asks(), "there is no game to pick");
+    assert_eq!(test.said(), Some(crate::i18n::t("errorNoGameYet")));
 }
 
 /// Has the stand-in know `project` with a file "1" that contains `old`, a newer
@@ -531,6 +562,10 @@ fn a_press_that_closes_a_menu_ticks_nothing(cx: &mut TestAppContext) {
 #[cfg(target_os = "linux")]
 #[test]
 fn everything_fits() {
+    use super::model::tests::known_as;
+    use quadrant_core::{loose::LooseUpdate, providers::ReleaseType};
+    use test_app::at_rest;
+
     const LONG: &str = "name-A pack with a name that is much longer than its row has room for, whatever the window is.zip";
     let long = LONG.replace("name-", "resourcepacks/");
     test_app::at_every_size(|locale, width| {

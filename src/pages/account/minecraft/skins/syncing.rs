@@ -1,0 +1,123 @@
+//! Keeping skins with the Quadrant ID, as the page shows it: which ones and how
+//! many it keeps, and the button for the skin that is looked at. The page syncs
+//! each time it is shown, and the library is there without waiting for that.
+
+use gpui::{App, Context, Div, InteractiveElement as _, ParentElement as _, Styled as _};
+use gpui_component::h_flex;
+use quadrant_core::account::minecraft::skins::Skin;
+
+use super::{
+    SkinsPage,
+    op::{self, NotSynced, Op, Synced},
+};
+use crate::{
+    i18n::{t, t_count, t_with},
+    ops::{self, op_button},
+    pages::muted,
+    theme::Tone,
+    widgets,
+};
+
+/// What the last sync found out.
+pub(super) enum Cloud {
+    /// None has reached the server yet.
+    Unknown,
+    /// The server is from before synced skins, so nothing about them shows.
+    Unavailable,
+    /// How many skins the account keeps, and how many it may.
+    Keeps { count: usize, limit: usize },
+}
+
+impl SkinsPage {
+    /// Reads the library again and syncs it, as the page is shown again.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.list(cx);
+        op::sync(cx);
+    }
+
+    pub(super) fn synced(
+        &mut self,
+        op: &Op,
+        synced: &Result<Synced, NotSynced>,
+        cx: &mut Context<Self>,
+    ) {
+        match synced {
+            Ok(synced) => {
+                let &Synced { count, limit, .. } = synced;
+                self.cloud = Cloud::Keeps { count, limit };
+                self.sync_failed = synced.failed.clone();
+                if let Some(skin) = op.skin() {
+                    let is_synced = matches!(op, Op::StartSyncing(_));
+                    self.note(&skin.id, |skin| skin.is_synced = is_synced);
+                }
+            }
+            Err(NotSynced::Unavailable) => {
+                self.cloud = Cloud::Unavailable;
+                self.sync_failed = None;
+            }
+            // Whoever syncs nothing has no use for hearing that it failed.
+            Err(NotSynced::NotMissed(_)) => self.sync_failed = None,
+            // Others were synced elsewhere, and this gets them.
+            Err(NotSynced::LimitReached(limit)) => {
+                let (count, limit) = (*limit, *limit);
+                self.cloud = Cloud::Keeps { count, limit };
+                op::sync(cx);
+            }
+            Err(NotSynced::Failed(why)) if matches!(op, Op::Sync) => {
+                self.sync_failed = Some(why.clone());
+            }
+            // It was told as it ended.
+            Err(NotSynced::Failed(_)) => {}
+        }
+    }
+
+    pub(super) fn is_synced(&self, skin: &Skin) -> bool {
+        skin.is_synced && !matches!(self.cloud, Cloud::Unavailable)
+    }
+
+    /// "2 of 5 synced".
+    pub(super) fn render_count(&self) -> Option<Div> {
+        let Cloud::Keeps { count, limit } = self.cloud else {
+            return None;
+        };
+        let (count, limit) = (count.to_string(), limit.to_string());
+        let count = t_with("skinsSynced", &[("count", &count), ("limit", &limit)]);
+        Some(muted(count).debug_selector(|| "skins-synced".into()))
+    }
+
+    /// Why the last sync wasn't finished, until one is.
+    pub(super) fn render_sync_failed(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let why = self.sync_failed.as_ref()?;
+        let again = widgets::try_again("skins-sync-again", cx);
+        let again = op_button(again, Op::Sync, ops::start, cx);
+        let why = widgets::note(t_with("skinsSyncFailed", &[("error", why)]));
+        Some(widgets::note_with(why, Some(again)).px_1())
+    }
+
+    /// What can be done about `skin`, once it is known whether anything can.
+    pub(super) fn render_syncing(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<Div> {
+        let Cloud::Keeps { count, limit } = self.cloud else {
+            return None;
+        };
+        let seen = skin.as_seen();
+        let button = |id: &'static str, label, hint, cx: &App| {
+            widgets::small_pill_button(id, Tone::Control, t(label), None, cx)
+                .debug_selector(move || id.into())
+                .tooltip(t(hint))
+        };
+        let place = h_flex().w_full().justify_center();
+        Some(if skin.is_synced {
+            let (label, hint) = ("skinStopSyncing", "skinStopSyncingHint");
+            let stop = button("skin-stop-syncing", label, hint, cx);
+            place.child(op_button(stop, Op::StopSyncing(seen), ops::start, cx))
+        } else if count >= limit {
+            muted(t_count("errorSkinLimitReached", limit, &[]))
+                .debug_selector(|| "skin-sync-full".into())
+                .w_full()
+                .text_center()
+        } else {
+            let start = button("skin-sync", "skinSync", "skinSyncHint", cx);
+            place.child(op_button(start, Op::StartSyncing(seen), ops::start, cx))
+        })
+    }
+}

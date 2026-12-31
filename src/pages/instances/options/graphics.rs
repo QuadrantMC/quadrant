@@ -146,14 +146,15 @@ impl OptionsForm {
             let picker = self.graphics.card.field();
             ui::row(
                 t("graphicsCard"),
-                self.card_meant(chosen.unwrap_or_default()).map(ui::hint),
+                self.card_meant(chosen.unwrap_or_default())
+                    .map(widgets::hint),
                 ui::wide(picker.debug_selector(|| "graphics-card".into())),
             )
         });
         v_flex()
             .gap_3()
             .children(card)
-            .child(ui::row(zink, Some(ui::hint(about.join(" "))), switch))
+            .child(ui::row(zink, Some(widgets::hint(about.join(" "))), switch))
             .children(problem)
     }
 

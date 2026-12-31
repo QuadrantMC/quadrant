@@ -64,6 +64,9 @@ impl LocalPacks {
                 #[cfg(test)]
                 made_up: false,
             };
+            // None is applied while there is no other launcher.
+            #[cfg(feature = "launcher")]
+            crate::launcher::observe(cx, Self::refresh);
             packs.start_read(cx);
             packs
         });
@@ -74,15 +77,6 @@ impl LocalPacks {
     /// Something the app did may have changed the modpacks.
     pub fn changed(cx: &mut App) {
         Self::global(cx).update(cx, |packs, cx| packs.refresh(cx));
-    }
-
-    /// Reads the folder of the host that a test has put in place of its last one.
-    /// What was still being read of that one would stay otherwise.
-    #[cfg(test)]
-    pub fn host_changed(cx: &mut App) {
-        if cx.has_global::<GlobalPacks>() {
-            Self::changed(cx);
-        }
     }
 
     /// Watches the folders until the last page drops what this returns. The

@@ -2,10 +2,14 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, SharedString};
-use quadrant_core::account::minecraft::{
-    ConnectionId, MinecraftError,
-    skins::{SkinChange, Skins},
+use gpui::{App, Global, SharedString};
+use quadrant_core::{
+    account::minecraft::{
+        ConnectionId, MinecraftError,
+        cloud_skins::SkinId,
+        skins::{SkinChange, SkinRef, SkinSyncError, Skins, SyncedSkins},
+    },
+    error::is_unreachable,
 };
 use quadrant_host::{
     QuadrantHost,
@@ -14,37 +18,103 @@ use quadrant_host::{
 
 use super::super::known_words;
 use crate::{
-    i18n::{describe, t, t_with},
-    ops,
+    i18n::{describe, t, t_count, t_with},
+    ops::{self, InFlight},
     snackbar::{self, SnackbarKind},
 };
 
+/// Each is about the skin that the user saw, whatever a sync called it since.
 #[derive(Clone)]
 pub enum Op {
     /// Keeps these pictures as skins.
     Add(Vec<PathBuf>),
     Change {
-        file: String,
+        skin: SkinRef,
         change: SkinChange,
     },
-    Delete(String),
+    Delete(SkinRef),
     Wear(ConnectionId, Outfit),
     /// Back to the skin that the game gives the player.
     TakeOff(ConnectionId),
+    /// Brings the library in line with the skins that the account keeps.
+    Sync,
+    /// Has the account keep the skin too, or no longer.
+    StartSyncing(SkinRef),
+    StopSyncing(SkinRef),
 }
 
 /// What came of an op.
 pub enum Did {
-    /// A skin of the library has this name now, or is gone.
-    Library(Option<String>),
+    Library {
+        /// The skin as it is now, unless it is gone.
+        skin: Option<SkinRef>,
+        /// Whether the account keeps it, so that it changes there too.
+        is_synced: bool,
+    },
     Added {
         /// The last of them.
-        file: Option<String>,
+        skin: Option<SkinRef>,
         /// The names of the pictures that couldn't be, and why the last one.
         refused: Option<(String, SharedString)>,
     },
     /// What the player wears now.
     Wears(Box<Wardrobe>),
+    Synced(Result<Synced, NotSynced>),
+}
+
+/// How many skins the account keeps after a sync, and how many it may.
+pub struct Synced {
+    pub count: usize,
+    pub limit: usize,
+    /// Why part of it is left to the next sync.
+    pub failed: Option<SharedString>,
+}
+
+pub enum NotSynced {
+    /// The server is from before synced skins.
+    Unavailable,
+    LimitReached(usize),
+    /// The server can't be reached, and no skin of this computer is synced.
+    NotMissed(SharedString),
+    Failed(SharedString),
+}
+
+impl NotSynced {
+    fn words(&self) -> SharedString {
+        match self {
+            Self::Unavailable => t("errorSkinSyncUnavailable"),
+            Self::LimitReached(limit) => t_count("errorSkinLimitReached", *limit, &[]),
+            Self::NotMissed(why) | Self::Failed(why) => why.clone(),
+        }
+    }
+}
+
+impl From<Result<SyncedSkins, SkinSyncError>> for Did {
+    fn from(synced: Result<SyncedSkins, SkinSyncError>) -> Self {
+        Self::Synced(match synced {
+            Ok(synced) => Ok(Synced {
+                count: synced.count,
+                limit: synced.limit,
+                failed: synced.failed.map(describe),
+            }),
+            Err(SkinSyncError::Unavailable) => Err(NotSynced::Unavailable),
+            Err(SkinSyncError::LimitReached(limit)) => Err(NotSynced::LimitReached(limit)),
+            Err(SkinSyncError::Failed(error)) => Err(NotSynced::Failed(describe(error))),
+        })
+    }
+}
+
+/// There while a sync was asked for that has to wait for the one that runs.
+struct SyncAgain;
+
+impl Global for SyncAgain {}
+
+/// Syncs the library. If that runs already, it is done once more afterwards,
+/// since it may have read the library before what this is asked for.
+pub fn sync(cx: &mut App) {
+    if !InFlight::start(Op::Sync, cx) {
+        cx.set_global(SyncAgain);
+    }
 }
 
 /// A failure that isn't about the Minecraft account goes the way of every
@@ -52,18 +122,33 @@ pub enum Did {
 pub type Outcome = Result<Did, MinecraftError>;
 
 impl Op {
-    /// The file of the skin of the library that it is about, if it is one.
-    pub fn skin(&self) -> Option<&str> {
+    /// The skin of the library that it is about, if it is one.
+    pub fn skin(&self) -> Option<&SkinRef> {
         match self {
-            Self::Change { file, .. } | Self::Delete(file) => Some(file),
-            Self::Wear(_, outfit) => outfit.skin.as_deref(),
-            Self::Add(_) | Self::TakeOff(_) => None,
+            Self::Change { skin, .. }
+            | Self::Delete(skin)
+            | Self::StartSyncing(skin)
+            | Self::StopSyncing(skin) => Some(skin),
+            Self::Wear(_, outfit) => outfit.skin.as_ref(),
+            Self::Add(_) | Self::TakeOff(_) | Self::Sync => None,
         }
+    }
+
+    /// Whether it is about `skin`, in whichever file that is.
+    pub fn is_about(&self, skin: &SkinId) -> bool {
+        self.skin().is_some_and(|seen| seen.id == *skin)
     }
 
     /// Whether it changes what a player wears.
     pub fn changes_look(&self) -> bool {
         matches!(self, Self::Wear(..) | Self::TakeOff(_))
+    }
+
+    fn asks_the_account(&self) -> bool {
+        matches!(
+            self,
+            Self::Sync | Self::StartSyncing(_) | Self::StopSyncing(_)
+        )
     }
 }
 
@@ -74,9 +159,12 @@ impl ops::Op for Op {
     /// except for the skin that is being put on.
     fn waits_for(&self, running: &Self) -> bool {
         match (self, running) {
-            (Self::Add(_), Self::Add(_)) => true,
+            (Self::Add(_), Self::Add(_)) | (Self::Sync, Self::Sync) => true,
             _ if self.changes_look() && running.changes_look() => true,
-            _ => self.skin().is_some() && self.skin() == running.skin(),
+            // A sync leaves the picture as it is, by which each finds the skin.
+            _ if self.changes_look() && running.asks_the_account() => false,
+            _ if self.asks_the_account() && running.changes_look() => false,
+            _ => self.skin().is_some_and(|skin| running.is_about(&skin.id)),
         }
     }
 
@@ -88,14 +176,40 @@ impl ops::Op for Op {
             Self::Add(pictures) => {
                 return in_library(minecraft, move |skins| Ok(add(skins, &pictures))).await;
             }
-            Self::Change { file, change } => {
-                let change =
-                    move |skins: &Skins| Ok(Did::Library(Some(skins.change(&file, change)?.file)));
+            Self::Change { skin, change } => {
+                let change = move |skins: &Skins| {
+                    let skin = skins.change(&skin, change)?;
+                    Ok(Did::Library {
+                        skin: Some(skin.as_seen()),
+                        is_synced: skin.is_synced,
+                    })
+                };
                 return in_library(minecraft, change).await;
             }
-            Self::Delete(file) => {
-                let delete = move |skins: &Skins| skins.delete(&file).map(|()| Did::Library(None));
+            Self::Delete(skin) => {
+                let delete = move |skins: &Skins| {
+                    let is_synced = skins.delete(&skin)?.is_synced;
+                    let skin = None;
+                    Ok(Did::Library { skin, is_synced })
+                };
                 return in_library(minecraft, delete).await;
+            }
+            Self::Sync => {
+                let synced = match minecraft.sync_skins().await {
+                    Err(SkinSyncError::Failed(error))
+                        if is_unreachable(&error) && !minecraft.skins().has_synced() =>
+                    {
+                        Did::Synced(Err(NotSynced::NotMissed(describe(error))))
+                    }
+                    synced => synced.into(),
+                };
+                return Ok(Ok(synced));
+            }
+            Self::StartSyncing(skin) => {
+                return Ok(Ok(minecraft.start_syncing_skin(&skin).await.into()));
+            }
+            Self::StopSyncing(skin) => {
+                return Ok(Ok(minecraft.stop_syncing_skin(&skin.id).await.into()));
             }
         };
         match worn {
@@ -105,10 +219,27 @@ impl ops::Op for Op {
     }
 
     fn ended(&self, result: &Result<Outcome, SharedString>, cx: &mut App) {
+        let changed_synced = matches!(
+            result,
+            Ok(Ok(Did::Library {
+                is_synced: true,
+                ..
+            }))
+        );
+        let again = matches!(self, Self::Sync) && cx.has_global::<SyncAgain>();
+        if again {
+            cx.remove_global::<SyncAgain>();
+        }
+        if changed_synced || again {
+            sync(cx);
+        }
         let failure = match result {
             Ok(Ok(Did::Added { refused, .. })) => refused.as_ref().map(|(names, error)| {
                 t_with("skinsNotAdded", &[("names", names), ("error", error)])
             }),
+            // The page says it, since the user didn't ask for this.
+            Ok(Ok(Did::Synced(_))) if matches!(self, Self::Sync) => None,
+            Ok(Ok(Did::Synced(Err(why)))) => Some(why.words()),
             Ok(Ok(_)) => None,
             Ok(Err(error)) => Some(known_words(error)),
             Err(error) => Some(error.clone()),
@@ -120,17 +251,17 @@ impl ops::Op for Op {
             }
             (None, Self::Delete(_)) => snackbar::show(cx, SnackbarKind::Deleted, ""),
             // The page shows these.
-            (None, Self::Add(_) | Self::Change { .. }) => {}
+            (None, _) => {}
         }
     }
 }
 
 /// Keeps those of `pictures` that are skins.
 fn add(skins: &Skins, pictures: &[PathBuf]) -> Did {
-    let (mut file, mut names, mut reason) = (None, Vec::new(), None);
+    let (mut last, mut names, mut reason) = (None, Vec::new(), None);
     for picture in pictures {
         match skins.import(picture, None, None) {
-            Ok(skin) => file = Some(skin.file),
+            Ok(skin) => last = Some(skin.as_seen()),
             Err(error) => {
                 let name = picture.file_name().unwrap_or(picture.as_os_str());
                 names.push(name.to_string_lossy().into_owned());
@@ -139,7 +270,7 @@ fn add(skins: &Skins, pictures: &[PathBuf]) -> Did {
         }
     }
     Did::Added {
-        file,
+        skin: last,
         refused: reason.map(|reason| (names.join(", "), reason)),
     }
 }

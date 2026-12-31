@@ -353,6 +353,8 @@ settings! {
             ProxyChoice::Own(own) => own.is_usable(),
             ProxyChoice::System | ProxyChoice::None => true,
         });
+    /// Whether modpacks are only played in Quadrant: see quadrant-host's `places`.
+    LAUNCHER_ONLY: bool = Setting::new("launcherOnly", || false).left_unset();
     /// What the list of modpacks is ordered by, which `entries::order` reads.
     ENTRY_ORDER: Option<String> = Setting::new("entryOrder", || None);
     /// The groups in that list and what is in them, for `entries::groups`. This
@@ -597,6 +599,7 @@ mod tests {
             "proxy",
             "locale",
             "packPlaces",
+            "launcherOnly",
         ] {
             assert!(!synced(key), "{key}");
         }

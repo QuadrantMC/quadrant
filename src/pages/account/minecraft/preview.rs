@@ -5,6 +5,7 @@ use chrono::Utc;
 use gpui::{Context, Task, Window};
 use quadrant_core::account::minecraft::{
     Connection, ConnectionId, MinecraftError, Protection,
+    cloud_skins::SkinId,
     looks::{Cape, Look, Texture, WornSkin},
     skin_image::{self, SkinImage, SkinModel},
     skins::Skin,
@@ -130,7 +131,8 @@ impl MinecraftSection {
     }
 }
 
-/// Whose skins are shown, and the made-up skins, of which the first is worn.
+/// Whose skins are shown, and the made-up skins, of which the first is worn and
+/// all but the last are synced.
 pub fn player() -> (ConnectionId, String) {
     (id(0), PLAYERS[0].into())
 }
@@ -217,10 +219,13 @@ fn sample(index: usize) -> Skin {
         pixels: pixels.collect(),
     };
     let png = picture.to_png().expect("a small picture");
+    let image = SkinImage::read(&png).expect("it has a skin's size");
     Skin {
         file: format!("{name}.png"),
+        id: SkinId::of(&image),
         model,
         cape: None,
-        image: SkinImage::read(&png).expect("it has a skin's size"),
+        is_synced: index < 3,
+        image,
     }
 }

@@ -355,7 +355,7 @@ impl OptionsForm {
             about_vendor.push(t("javaOldForgeHint"));
         }
         let about_vendor = about_vendor.join(" ");
-        let about_vendor = (!about_vendor.is_empty()).then(|| ui::hint(about_vendor));
+        let about_vendor = (!about_vendor.is_empty()).then(|| widgets::hint(about_vendor));
         let is_listed = matches!(self.java.javas, Loadable::Ready(_));
         let version = self.java.version.field();
         let version = ui::wide(version.debug_selector(|| "java-choice".into()));
@@ -366,7 +366,11 @@ impl OptionsForm {
                 this.debug_selector(|| "java-listed".into())
             })
             .gap_3()
-            .child(ui::row(t("javaVersion"), Some(ui::hint(about)), version))
+            .child(ui::row(
+                t("javaVersion"),
+                Some(widgets::hint(about)),
+                version,
+            ))
             .when(shown != Version::Own, |this| {
                 this.child(ui::row(t("javaProvider"), about_vendor, provider))
             })
@@ -400,7 +404,7 @@ impl OptionsForm {
             Loadable::Idle | Loadable::Loading => None,
             Loadable::Ready(java) => {
                 let java = described(java);
-                Some(ui::hint(t_with("javaWorks", &[("java", &java)])))
+                Some(widgets::hint(t_with("javaWorks", &[("java", &java)])))
             }
             Loadable::Failed(error) => Some(ui::problem(error.clone())),
         };

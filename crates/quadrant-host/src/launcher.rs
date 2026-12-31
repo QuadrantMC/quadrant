@@ -75,7 +75,7 @@ use serde::Serialize;
 use tokio::sync::Semaphore;
 
 use crate::{
-    config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
+    PutBack, config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
 };
 
 pub use from_prism::{Imported, PrismChoice};
@@ -176,6 +176,9 @@ struct Inner {
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
     access: Mutex<LauncherAccess>,
+    /// What [`Launcher::decide_only`] last decided. It changes while `access` is
+    /// held.
+    is_only: AtomicBool,
     /// Whether it is about to decide again.
     decides_again: AtomicBool,
 }
@@ -208,6 +211,7 @@ impl Launcher {
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
                 access: Mutex::default(),
+                is_only: AtomicBool::default(),
                 decides_again: AtomicBool::default(),
             }),
         };
@@ -323,15 +327,19 @@ impl Launcher {
 
     /// Applies a modpack that is back to the instances that had it when it was
     /// `deleted`, unless they are gone, run right now or have other mods since.
+    /// Notes in `back` which of them can't have it now, if the user sees them.
     pub(crate) async fn give_back_modpack(
         &self,
-        name: &str,
+        back: &mut PutBack,
         places: &ModpackPlaces,
         deleted: DateTime<Utc>,
     ) {
+        let name = &back.name;
+        let mut without = Vec::new();
         for id in &places.instances {
             if let Err(error) = self.give_back_to(id, name, deleted).await {
                 log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
+                without.push((id, error));
             }
         }
         if let Some(id) = &places.bound {
@@ -341,6 +349,20 @@ impl Launcher {
             }
         }
         self.give_back_place(name, places.place.clone());
+        if !self.is_shown() {
+            return;
+        }
+        let bound = self.bound_to(name);
+        for (id, error) in without {
+            let Ok(instance) = self.inner.instances.get(id) else {
+                continue;
+            };
+            if bound.as_ref() == Some(id) {
+                back.waits = Some(instance.name);
+            } else {
+                back.without.push((instance.name, error));
+            }
+        }
     }
 
     async fn give_back_to(&self, id: &str, modpack: &str, deleted: DateTime<Utc>) -> Result<()> {

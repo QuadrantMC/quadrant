@@ -712,7 +712,7 @@ async fn a_modpack_finds_its_instance_and_keeps_it() {
     assert_eq!(launcher.for_modpack(PACK).unwrap().id(), instance.id());
 
     let game_folder = launcher.game_folder(instance.id()).unwrap();
-    let dirs = folders.content().games_for(PACK).unwrap();
+    let dirs = folders.content().games_of(Some(PACK), None).unwrap();
     let dirs: Vec<_> = dirs.iter().map(|dir| dir.root().to_path_buf()).collect();
     assert_eq!(dirs, std::slice::from_ref(&game_folder));
     let locations = host.get_installed_content(true).unwrap();

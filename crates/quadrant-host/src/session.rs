@@ -243,6 +243,7 @@ impl Session {
         let signed_out = self.account.sign_out().await;
         #[cfg(feature = "launcher")]
         let signed_out = {
+            self.minecraft.send_deleted_skins().await;
             // Known by the time that the account's own features go, so that a
             // launcher which everybody has isn't gone for a moment.
             let asked = chrono::Utc::now().timestamp_millis();

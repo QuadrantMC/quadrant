@@ -1,6 +1,7 @@
 //! The Minecraft accounts connected to the signed-in Quadrant ID: connecting
 //! them through the browser, their optional passwords, Minecraft sessions, and
-//! the players' skins and capes.
+//! the players' skins and capes. The skins that the user wants on every computer
+//! are synced through the Quadrant ID.
 //!
 //! Core's [`account::minecraft`](quadrant_core::account::minecraft) says what
 //! the API keeps. This module keeps three things of each on this computer:
@@ -24,6 +25,7 @@
 mod connect;
 mod kept;
 mod player;
+mod synced;
 #[cfg(test)]
 mod tests;
 mod wardrobe;
@@ -83,6 +85,9 @@ pub struct Minecraft {
     user_agent: String,
     kept: Kept,
     skins: Skins,
+    config: ConfigStore,
+    /// Held by a sync of the skins.
+    syncing: tokio::sync::Mutex<()>,
     /// Held by whatever renews or changes a connection. So callers that need
     /// a session at once wait for the same one.
     work: tokio::sync::Mutex<()>,
@@ -102,8 +107,10 @@ impl Minecraft {
         Self {
             account,
             user_agent,
-            kept: Kept::new(secrets, config),
+            kept: Kept::new(secrets, config.clone()),
             skins,
+            config,
+            syncing: tokio::sync::Mutex::default(),
             work: tokio::sync::Mutex::default(),
         }
     }

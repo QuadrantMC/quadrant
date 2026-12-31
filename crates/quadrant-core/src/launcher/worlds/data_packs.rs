@@ -16,7 +16,7 @@ use crate::{
     on_off::{find_file, read_name},
     ports::{EventSink, SettingsStore},
     providers::{FileTarget, Provider},
-    recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
+    recently_deleted::{DeletedFiles, DeletedFrom, DeletedKind},
     rules::Rules,
     settings,
 };
@@ -183,8 +183,8 @@ impl DataPacks {
     }
 
     /// Moves packs to what was recently deleted. One that is gone already is left
-    /// out.
-    pub fn delete(&self, file_names: &[String], from: &DeletedFrom) -> Result<Vec<DeletedItem>> {
+    /// out, and one that can't go is among the failed.
+    pub fn delete(&self, file_names: &[String], from: &DeletedFrom) -> Result<DeletedFiles> {
         let _session = SessionLock::take(&self.world)?;
         let listed = self.list();
         let mut paths = Vec::new();
@@ -194,10 +194,7 @@ impl DataPacks {
                 paths.extend(find_file(&self.folder, name).map(|file| file.path));
             }
         }
-        paths
-            .iter()
-            .map(|path| from.put_file(DeletedKind::DataPack, path))
-            .collect()
+        Ok(from.put_files(DeletedKind::DataPack, &paths))
     }
 }
 
@@ -308,7 +305,7 @@ mod tests {
             assert_eq!(code(packs.add_file(&file, &from)), "errorNotADataPack");
         }
         let gone = packs.delete(&named(&["b.zip", "../level.dat", "x"]), &from);
-        assert_eq!(gone.unwrap().len(), 1);
+        assert_eq!(gone.unwrap().whole().unwrap().len(), 1);
         assert_eq!(states(&packs).len(), 1);
         assert!(DataPacks::of(game.path(), "None").is_err());
     }

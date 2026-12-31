@@ -373,11 +373,17 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     let picture = |name: &str| format!("mods-tab/{name}{suffix}.png");
 
     camera.take(stage, &picture("list")).await?;
-    // The ⋯ of the first row.
+    // The ⋯ of the first row, which what is above it pushes down when that
+    // takes another line.
+    let down = match suffix {
+        "" => 23.9,
+        "-uk" => 28.5,
+        _ => 25.3,
+    };
     let menu = stage.update(|window, _| {
         let rem = window.rem_size();
         let width = window.viewport_size().width;
-        point(width - rems(4.9) * rem, rems(17.6) * rem)
+        point(width - rems(4.9) * rem, rems(down) * rem)
     })?;
     stage.press(menu, 1)?;
     stage.draw()?;

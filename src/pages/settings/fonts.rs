@@ -7,13 +7,13 @@ use gpui::{
 };
 use gpui_component::v_flex;
 
-use super::{hint, setting};
+use super::setting;
 use crate::{
     color_theme::Themes,
     fonts,
     i18n::{t, t_with},
     prefs::Prefs,
-    widgets::{Choice, Picker},
+    widgets::{self, Choice, Picker},
 };
 
 type Family = Option<String>;
@@ -137,7 +137,7 @@ impl Render for Fonts {
             v_flex()
                 .gap_2()
                 .child(picker.field().debug_selector(move || name.into()))
-                .children(self.lacking(chosen, cx).map(hint))
+                .children(self.lacking(chosen, cx).map(widgets::hint))
         };
         let font = field("font", &self.font, &prefs.font);
         v_flex().child(setting(t("font"), font)).map(|this| {

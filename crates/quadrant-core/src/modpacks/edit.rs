@@ -188,34 +188,61 @@ impl RunningGames {
     }
 }
 
-/// Puts a deleted modpack back and returns its name, which may have got a
-/// number, with the places the caller applies it to again. The Minecraft
-/// folder runs it again unless it has other mods by now. Says when it was
-/// deleted, too.
-pub fn restore_modpack(
-    mc_folder: &Path,
-    id: &str,
-) -> Result<(String, ModpackPlaces, DateTime<Utc>)> {
+/// A modpack that is back.
+#[derive(Debug)]
+pub struct RestoredModpack {
+    /// It may have got a number.
+    pub name: String,
+    /// Where the caller applies it to again.
+    pub places: ModpackPlaces,
+    pub deleted: DateTime<Utc>,
+    /// Why the Minecraft folder, which had it, doesn't run it now.
+    pub not_applied: Option<anyhow::Error>,
+}
+
+/// Puts a deleted modpack back. The Minecraft folder runs it again unless it has
+/// other mods by now.
+pub fn restore_modpack(mc_folder: &Path, id: &str) -> Result<RestoredModpack> {
     let lock = lock_packs(mc_folder)?;
     let restored = RecentlyDeleted::of(mc_folder).restore(id)?;
     let name = restored.path.file_name().unwrap_or_default();
+    // It is back from here on, whatever else fails.
     let pack = PackDir::at(mc_folder, &name.to_string_lossy());
-    let cloud_copy = |pack: &PackDir| pack.sync_info().and_then(|info| info.modpack_id);
-    if let Some(id) = cloud_copy(&pack) {
-        let is_linked = |other: &PackDir| {
-            other.name() != pack.name() && cloud_copy(other).as_ref() == Some(&id)
-        };
-        // It was downloaded again meanwhile, and two can't sync with one.
-        if PackDir::all(mc_folder)?.iter().any(is_linked) {
-            pack.forget_sync_info(&lock)?;
-        }
+    if let Err(error) = keep_one_cloud_copy(mc_folder, &lock, &pack) {
+        log::warn!(
+            "Couldn't unlink {:?} from the cloud: {error:#}",
+            pack.name()
+        );
     }
     let places = restored.places.unwrap_or_default();
     let minecraft = GameDir::minecraft(mc_folder);
-    if places.minecraft && !minecraft.has_mods() {
-        minecraft.link(&lock, &pack)?;
+    let not_applied = (places.minecraft && !minecraft.has_mods())
+        .then(|| minecraft.link(&lock, &pack))
+        .and_then(Result::err);
+    if let Some(error) = &not_applied {
+        log::warn!("Couldn't apply {:?} again: {error:#}", pack.name());
     }
-    Ok((pack.name().to_string(), places, restored.deleted))
+    Ok(RestoredModpack {
+        name: pack.name().to_string(),
+        places,
+        deleted: restored.deleted,
+        not_applied,
+    })
+}
+
+/// Unlinks a modpack from the cloud if it was downloaded again meanwhile: two
+/// can't sync with one.
+fn keep_one_cloud_copy(mc_folder: &Path, lock: &PacksLock, pack: &PackDir) -> Result<()> {
+    let cloud_copy = |pack: &PackDir| pack.sync_info().and_then(|info| info.modpack_id);
+    let Some(id) = cloud_copy(pack) else {
+        return Ok(());
+    };
+    let is_linked =
+        |other: &PackDir| other.name() != pack.name() && cloud_copy(other).as_ref() == Some(&id);
+    if PackDir::all(mc_folder)?.iter().any(is_linked) {
+        pack.forget_sync_info(lock)?;
+    }
+    Ok(())
 }
 
 /// Registers a mod entry inside the target modpack manifest.
@@ -920,9 +947,10 @@ mod tests {
 
         let deleted = delete();
         assert!(PackDir::all(&mc_folder).unwrap().is_empty());
-        let (name, back, _) = restore_modpack(&mc_folder, &deleted.id).unwrap();
-        assert_eq!(name, "alpha");
-        assert_eq!(back.instances, places.instances);
+        let back = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        assert_eq!(back.name, "alpha");
+        assert_eq!(back.places.instances, places.instances);
+        assert!(back.not_applied.is_none());
         assert!(runs("alpha"));
         assert!(cloud_copy("alpha").is_some());
 
@@ -930,8 +958,8 @@ mod tests {
         create_modpack(&mc_folder, "alpha", "1.21", ModLoader::Fabric).unwrap();
         set_modpack_sync_date(&mc_folder, 43, "alpha", Some("cloud")).unwrap();
         apply_modpack(&mc_folder, "alpha").unwrap();
-        let (name, ..) = restore_modpack(&mc_folder, &deleted.id).unwrap();
-        assert_eq!(name, "alpha (2)");
+        let back = restore_modpack(&mc_folder, &deleted.id).unwrap();
+        assert_eq!(back.name, "alpha (2)");
         assert!(runs("alpha"), "another one took its place");
         assert!(cloud_copy("alpha (2)").is_none());
         assert!(cloud_copy("alpha").is_some());
@@ -939,6 +967,28 @@ mod tests {
         erase_modpack(&mc_folder, None, "alpha").unwrap();
         assert!(RecentlyDeleted::of(&mc_folder).list().is_empty());
         assert!(!mc_folder.join("mods").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_modpack_is_back_even_if_the_minecraft_folder_cannot_have_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_dir, mc_folder) = setup_mc_folder();
+        create_modpack(&mc_folder, "alpha", "1.20.1", ModLoader::Fabric).unwrap();
+        apply_modpack(&mc_folder, "alpha").unwrap();
+        let deleted = delete_modpack(&mc_folder, None, "alpha", Default::default()).unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&mc_folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o500);
+        let back = restore_modpack(&mc_folder, &deleted.id);
+        allow(0o700);
+
+        let back = back.unwrap();
+        assert_eq!(back.name, "alpha");
+        assert!(back.not_applied.is_some());
+        assert!(PackDir::open(&mc_folder, "alpha").is_ok());
     }
 
     #[cfg(not(target_os = "windows"))]

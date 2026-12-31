@@ -32,6 +32,7 @@ use crate::{
     color_theme::{self, ThemeId, Themes},
     events::{HostEvents, SettingsChanged},
     i18n::{Locale, describe, t, t_with},
+    launcher,
     loadable::Loadable,
     local_packs::LocalPacks,
     motion::{PART, arriving},
@@ -92,6 +93,7 @@ toggles! {
     StreamerMode { setting: STREAMER_MODE, label: t("streamerMode") },
     ShowUnupgradeableMods { setting: SHOW_UNUPGRADEABLE_MODS, label: t("showUnupgradeableMods") },
     ModPrereleases { setting: MOD_PRERELEASES, label: t("modPrereleases") },
+    LauncherOnly { setting: LAUNCHER_ONLY, label: t("launcherOnly") },
     PrismLauncher { setting: PRISM_LAUNCHER, label: t("prismLauncher") },
     ExperimentalFeatures { setting: EXPERIMENTAL_FEATURES, label: t("experimentalFeatures") },
     DevMode { setting: DEV_MODE, label: t("devMode") },
@@ -275,6 +277,14 @@ impl SettingsPage {
             },
         )
         .detach();
+        #[cfg(feature = "launcher")]
+        launcher::observe(cx, |this: &mut Self, cx| {
+            // Another process may have changed `launcherOnly`.
+            this.reload(false, cx);
+            // Whether there are any to import may depend on that.
+            this.prism_import
+                .update(cx, |import, cx| import.refresh(cx));
+        });
         let ops = InFlight::follow(cx);
         cx.subscribe(&ops, |this: &mut Self, _, ended: &Ended<Op>, cx| {
             let key = ended.op.key();
@@ -580,6 +590,16 @@ impl SettingsPage {
         setting(t("uiScale"), buttons)
     }
 
+    /// Whether the page has `toggle`. The one for the only launcher is there
+    /// while it has an effect, and Prism Launcher's while that is a launcher.
+    fn offers(toggle: Toggle, cx: &App) -> bool {
+        match toggle {
+            Toggle::LauncherOnly => launcher::can_play(cx),
+            Toggle::PrismLauncher => !launcher::is_only(cx),
+            _ => true,
+        }
+    }
+
     /// `toggle`'s switch, then whatever else belongs to it.
     fn render_toggle(
         &self,
@@ -589,6 +609,7 @@ impl SettingsPage {
     ) -> impl IntoIterator<Item = AnyElement> + use<> {
         let on = settings.get(toggle);
         let switch = widgets::setting_switch(toggle.setting().key, on)
+            .debug_selector(move || toggle.setting().key.into())
             .on_click(cx.listener(move |this, _, _, cx| this.run(Op::Set(toggle, !on), cx)));
         let more = match toggle {
             Toggle::CollectData => Some(self.render_usage(cx).into_any_element()),
@@ -598,9 +619,16 @@ impl SettingsPage {
                     let field = v_flex()
                         .gap_2()
                         .child(self.preferred_provider.field())
-                        .child(hint(t("preferredProviderHint")));
+                        .child(widgets::hint(t("preferredProviderHint")));
                     setting(t("preferredProvider"), field).into_any_element()
                 })
+            }
+            Toggle::LauncherOnly => {
+                let import = launcher::is_only(cx).then(|| self.prism_import(true, cx));
+                let parts = v_flex()
+                    .child(widgets::hint(t("launcherOnlyHint")))
+                    .children(import.flatten());
+                Some(parts.into_any_element())
             }
             Toggle::PrismLauncher => {
                 let folder = on.then(|| self.render_prism_folder(settings, cx).into_any_element());
@@ -722,7 +750,11 @@ impl SettingsPage {
             .children(
                 Toggle::ALL
                     .into_iter()
-                    .flat_map(|toggle| self.render_toggle(toggle, settings, cx)),
+                    .flat_map(|toggle| match Self::offers(toggle, cx) {
+                        true => Some(self.render_toggle(toggle, settings, cx)),
+                        false => None,
+                    })
+                    .flatten(),
             )
             .child(self.network.clone())
             .children(self.launcher_defaults(cx))
@@ -760,7 +792,7 @@ impl SettingsPage {
     /// How Quadrant's own instances start, while the launcher is shown.
     fn launcher_defaults(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
-        return crate::launcher::is_shown(cx).then(|| {
+        return launcher::is_shown(cx).then(|| {
             v_flex()
                 .child(self.folder.clone())
                 .child(self.launcher.clone())
@@ -778,9 +810,9 @@ impl SettingsPage {
     /// when Prism Launcher is turned `on` no longer.
     fn prism_import(&self, on: bool, cx: &mut App) -> Option<AnyElement> {
         #[cfg(feature = "launcher")]
-        return if !crate::launcher::is_shown(cx) {
+        return if !launcher::is_shown(cx) {
             None
-        } else if on && crate::launcher::can_play(cx) {
+        } else if on && launcher::can_play(cx) {
             Some(self.prism_import.clone().into_any_element())
         } else {
             self.prism_import
@@ -876,16 +908,6 @@ fn setting(label: SharedString, field: Div) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(label)
         .child(field.my_4())
-}
-
-/// What there is to know about a setting, under it.
-fn hint(text: impl Into<SharedString>) -> Div {
-    div()
-        .max_w(rems(40.))
-        .text_sm()
-        .font_weight(FontWeight::NORMAL)
-        .text_color(theme::palette().text_muted)
-        .child(text.into())
 }
 
 /// A setting's `switch` with its bold label.

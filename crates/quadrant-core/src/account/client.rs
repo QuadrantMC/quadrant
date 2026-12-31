@@ -75,6 +75,14 @@ impl<S: SecretStore> AccountClient<S> {
         Ok(self.secrets.get_secret(ACCESS_TOKEN)?.is_some())
     }
 
+    /// This client for whoever is signed in now, and for nobody else once
+    /// another account is. It can't renew the token, so its requests fail with
+    /// [`ErrorCode::SignedOut`] when that is over.
+    pub fn pinned(&self) -> Result<AccountClient<Pinned>> {
+        let token = Pinned(self.access_token()?);
+        Ok(AccountClient::new(token, self.app.clone()))
+    }
+
     /// For the notification socket, which this client doesn't open. Fails with
     /// [`ErrorCode::SignedOut`] when nobody is signed in.
     pub fn access_token(&self) -> Result<String> {
@@ -295,6 +303,23 @@ impl<S: SecretStore> AccountClient<S> {
         let deleted = [ACCESS_TOKEN, REFRESH_TOKEN, TOKEN_REFRESH_AT]
             .map(|key| self.secrets.delete_secret(key));
         deleted.into_iter().collect()
+    }
+}
+
+/// The one access token of [`AccountClient::pinned`].
+pub struct Pinned(String);
+
+impl SecretStore for Pinned {
+    fn get_secret(&self, key: &str) -> Result<Option<String>> {
+        Ok((key == ACCESS_TOKEN).then(|| self.0.clone()))
+    }
+
+    fn set_secret(&self, _key: &str, _value: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn delete_secret(&self, _key: &str) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -555,6 +580,36 @@ mod tests {
 
         assert!(is_signed_out(&error));
         any_request.assert_calls(0);
+    }
+
+    #[tokio::test]
+    async fn a_pinned_client_stays_with_its_account() {
+        let server = Api::start();
+        let first = server.mock(|when, then| {
+            when.method(GET)
+                .path("/some/path")
+                .header("authorization", "Bearer access");
+            then.status(200).json_body(json!([1]));
+        });
+        let refused = server.mock(|when, then| {
+            when.method(GET).path("/other/path");
+            then.status(401);
+        });
+        let refresh = server.mock(|when, then| {
+            when.method(POST).path("/oauth2/token");
+            then.status(200).json_body(tokens("new-access", None));
+        });
+        let secrets = MemorySecrets::signed_in();
+        let pinned = client(&secrets).pinned().unwrap();
+        secrets.sign_in("second-access", "second-refresh");
+
+        let ask = async |path| pinned.send(Method::GET, path, |request| request).await;
+        ask("some/path").await.unwrap();
+        first.assert();
+        assert!(is_signed_out(&ask("other/path").await.unwrap_err()));
+        refused.assert();
+        refresh.assert_calls(0);
+        assert_eq!(secrets.get("accountToken").unwrap(), "second-access");
     }
 
     #[tokio::test]

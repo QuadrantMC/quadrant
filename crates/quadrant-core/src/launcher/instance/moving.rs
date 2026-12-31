@@ -204,12 +204,24 @@ impl Instances {
     }
 }
 
+/// What is in `folder`. Games go on writing meanwhile, so what is gone by the
+/// time it is looked at doesn't count.
 fn size(folder: &Path) -> Result<u64> {
     let mut bytes = 0;
-    walk(folder, &mut |entry, _| {
-        bytes += content(entry);
-        Ok(())
-    })?;
+    let mut left = match std::fs::read_dir(folder) {
+        Ok(entries) => vec![entries],
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    while let Some(entries) = left.pop() {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                left.extend(std::fs::read_dir(entry.path()));
+            } else {
+                bytes += content(&entry.path());
+            }
+        }
+    }
     Ok(bytes)
 }
 

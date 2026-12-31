@@ -23,6 +23,7 @@ use crate::{
     events::{HostEvents, SettingsChanged},
     i18n::t,
     instances::{self, Change, Group, Instances, Op},
+    widgets,
     widgets::Picker,
 };
 
@@ -233,7 +234,7 @@ impl OptionsForm {
             let switch = ui::switch(format!("follow-{name}"), label, !has_own).on_click(
                 cx.listener(move |this, _, window, cx| this.set_own(group, !has_own, window, cx)),
             );
-            let follow = h_flex().gap_3().child(ui::hint(same)).child(switch);
+            let follow = h_flex().gap_3().child(widgets::hint(same)).child(switch);
             ui::section_with(title, follow)
         };
         let body = if has_own {
@@ -249,7 +250,7 @@ impl OptionsForm {
                 Group::WhilePlaying => Some(self.render_while_playing(cx)),
             }
         } else {
-            let summary = ui::hint(self.summary(group));
+            let summary = widgets::hint(self.summary(group));
             Some(summary.debug_selector(move || format!("summary-{name}")))
         };
         // The line belongs to the heading.

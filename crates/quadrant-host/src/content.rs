@@ -22,7 +22,7 @@ use quadrant_core::{
     models::{ContentKind, InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
-    recently_deleted::{DeletedFrom, DeletedItem},
+    recently_deleted::{DeletedFiles, DeletedFrom},
     rules::Rules,
 };
 
@@ -32,7 +32,12 @@ use {
     quadrant_core::content::instance_location_id,
 };
 
-use crate::{QuadrantHost, config_store::ConfigStore, prism::PrismLauncher};
+use crate::{
+    QuadrantHost,
+    config_store::ConfigStore,
+    places::Places,
+    prism::{PrismLauncher, instances_dir_for_maintenance},
+};
 
 /// A game that doesn't have all of the modpack that is applied to it.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,12 +58,13 @@ struct Held {
 /// its installed files or without reading them.
 type DescribeLocation = fn(&str, ContentLocationKind, &str, &GameDir) -> ContentLocation;
 
-/// The game directories Quadrant installs into: the Minecraft folder, each
-/// Prism instance while the `prismLauncher` setting is on, and Quadrant's own
+/// The game directories Quadrant installs into: the Minecraft folder and each
+/// Prism instance while [`Places`] has their launcher, and Quadrant's own
 /// instances while the launcher is shown.
 #[derive(Clone)]
 pub(crate) struct InstalledContent {
     config: ConfigStore,
+    places: Places,
     prism: PrismLauncher,
     #[cfg(feature = "launcher")]
     launcher: Launcher,
@@ -67,11 +73,13 @@ pub(crate) struct InstalledContent {
 impl InstalledContent {
     pub(crate) fn new(
         config: ConfigStore,
+        places: Places,
         prism: PrismLauncher,
         #[cfg(feature = "launcher")] launcher: Launcher,
     ) -> Self {
         Self {
             config,
+            places,
             prism,
             #[cfg(feature = "launcher")]
             launcher,
@@ -84,20 +92,10 @@ impl InstalledContent {
         } else {
             content_location_header
         };
-        let applied = self.applied_to_minecraft().unwrap_or_else(|error| {
-            log::warn!("Can't tell what the Minecraft folder is for: {error:#}");
-            None
-        });
-        let mut locations = vec![ContentLocation {
-            minecraft_version: applied.as_ref().and_then(|pack| made_for(&pack.version)),
-            mod_loader: applied.and_then(|pack| known_loader(pack.mod_loader)),
-            ..describe(
-                MINECRAFT_LOCATION_ID,
-                ContentLocationKind::Minecraft,
-                "",
-                &GameDir::minecraft(&self.config.minecraft_folder()?),
-            )
-        }];
+        let mut locations = Vec::new();
+        if self.places.others()?.minecraft {
+            locations.push(self.minecraft_location(describe)?);
+        }
         #[cfg(feature = "launcher")]
         match self.instance_locations(describe) {
             Ok(instances) => locations.extend(instances),
@@ -110,6 +108,29 @@ impl InstalledContent {
             Err(error) => log::warn!("Ignoring Prism instances while listing content: {error}"),
         }
         Ok(locations)
+    }
+
+    fn minecraft_location(&self, describe: DescribeLocation) -> Result<ContentLocation> {
+        let applied = self.applied_to_minecraft().unwrap_or_else(|error| {
+            log::warn!("Can't tell what the Minecraft folder is for: {error:#}");
+            None
+        });
+        Ok(ContentLocation {
+            minecraft_version: applied.as_ref().and_then(|pack| made_for(&pack.version)),
+            mod_loader: applied.and_then(|pack| known_loader(pack.mod_loader)),
+            ..describe(
+                MINECRAFT_LOCATION_ID,
+                ContentLocationKind::Minecraft,
+                "",
+                &self.minecraft_dir()?,
+            )
+        })
+    }
+
+    /// The Minecraft folder as a game to install into.
+    fn minecraft_dir(&self) -> Result<GameDir> {
+        self.places.require_others()?;
+        Ok(GameDir::minecraft(&self.config.minecraft_folder()?))
     }
 
     #[cfg(feature = "launcher")]
@@ -135,14 +156,18 @@ impl InstalledContent {
             .collect()
     }
 
-    /// The folders of Quadrant's own instances that a modpack is applied to.
+    /// Quadrant's own instances that the modpack is applied to, or always played
+    /// with.
     #[cfg(feature = "launcher")]
-    fn instances_running(&self, modpack: &str) -> Result<Vec<GameDir>> {
+    fn instances_playing(&self, modpack: &str) -> Result<Vec<GameDir>> {
         let Some(instances) = self.launcher.shown_instances() else {
             return Ok(Vec::new());
         };
-        let running = instances.running_pack(&self.config.minecraft_folder()?, modpack)?;
-        running.iter().map(|id| instances.game_dir(id)).collect()
+        let mut playing = instances.running_pack(&self.config.minecraft_folder()?, modpack)?;
+        // Another modpack that shares it may have been played since.
+        let bound = self.launcher.bound_to(modpack);
+        playing.extend(bound.filter(|id| !playing.contains(id)));
+        playing.iter().map(|id| instances.game_dir(id)).collect()
     }
 
     fn prism_locations(&self, describe: DescribeLocation) -> Result<Vec<ContentLocation>> {
@@ -169,7 +194,7 @@ impl InstalledContent {
     /// The game directory a content location id points at.
     pub(crate) fn game_dir(&self, location_id: &str) -> Result<GameDir> {
         match parse_location_id(location_id).ok_or(ErrorCode::InvalidRequest)? {
-            LocationRef::Minecraft => Ok(GameDir::minecraft(&self.config.minecraft_folder()?)),
+            LocationRef::Minecraft => self.minecraft_dir(),
             LocationRef::Prism(instance_id) => self.prism.game_dir(instance_id),
             #[cfg(feature = "launcher")]
             LocationRef::Instance(instance_id) => self
@@ -252,9 +277,38 @@ impl InstalledContent {
         }
     }
 
+    /// The game at `content_location`, or else every one the modpack is applied
+    /// to or always played with, which is the Minecraft folder if none is.
+    /// Without Minecraft Launcher there can be none.
+    pub(crate) fn games_of(
+        &self,
+        modpack: Option<&str>,
+        content_location: Option<&str>,
+    ) -> Result<Vec<GameDir>> {
+        if let Some(location_id) = content_location {
+            return Ok(vec![self.game_dir(location_id)?]);
+        }
+        let mc_folder = self.config.minecraft_folder()?;
+        let mut dirs = Vec::new();
+        if let Some(modpack) = modpack {
+            let instances_dir = self.prism.instances_dir()?;
+            dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
+            #[cfg(feature = "launcher")]
+            dirs.extend(self.instances_playing(modpack)?);
+        }
+        let minecraft = GameDir::minecraft(&mc_folder);
+        if dirs.is_empty() {
+            dirs.push(minecraft.clone());
+        }
+        if !self.places.others()?.minecraft {
+            dirs.retain(|dir| *dir != minecraft);
+        }
+        Ok(dirs)
+    }
+
     /// Where an install of `mod_type` goes: into the modpack or, a resource pack
     /// or shader, to the content location that the caller names. Without either
-    /// one of those goes into the Minecraft folder.
+    /// one of those goes into the Minecraft folder, and fails if there is none.
     pub(crate) fn install_target(
         &self,
         mod_type: ModType,
@@ -274,8 +328,10 @@ impl InstalledContent {
                 mod_type,
             }),
             (Some(kind), location, _) => {
-                let location = location.unwrap_or(MINECRAFT_LOCATION_ID);
-                let dirs = vec![self.game_dir(location)?];
+                let dirs = self.games_of(None, location)?;
+                if dirs.is_empty() {
+                    return Err(ErrorCode::NoGameYet.into());
+                }
                 Ok(InstallTarget::GameDirs {
                     kind,
                     dirs,
@@ -343,20 +399,6 @@ impl InstalledContent {
         }
         Ok(all)
     }
-
-    /// The game folders that the modpack is applied to, or the Minecraft folder
-    /// if it is to none.
-    pub(crate) fn games_for(&self, modpack: &str) -> Result<Vec<GameDir>> {
-        let mc_folder = self.config.minecraft_folder()?;
-        let instances_dir = self.prism.instances_dir()?;
-        let mut dirs = prism::game_dirs_of(&mc_folder, instances_dir.as_deref(), modpack);
-        #[cfg(feature = "launcher")]
-        dirs.extend(self.instances_running(modpack)?);
-        if dirs.is_empty() {
-            dirs.push(GameDir::minecraft(&mc_folder));
-        }
-        Ok(dirs)
-    }
 }
 
 /// Has the games of the other launchers hold what is applied to them by now,
@@ -364,10 +406,9 @@ impl InstalledContent {
 /// it whenever they start.
 pub(crate) fn settle_games(config: &ConfigStore) {
     let settled = config.minecraft_folder().and_then(|mc_folder| {
-        let prism = PrismLauncher::new(config.clone());
         prism::settle_content(
             &mc_folder,
-            prism.instances_dir_for_maintenance()?.as_deref(),
+            instances_dir_for_maintenance(config)?.as_deref(),
         )
     });
     if let Err(error) = settled {
@@ -427,7 +468,8 @@ impl QuadrantHost {
     }
 
     /// Copies installed packs from one content location into another, returning
-    /// how many were copied.
+    /// how many were copied. An unzipped one that is replaced there goes to what
+    /// was recently deleted.
     pub async fn copy_content(
         &self,
         from_location: &str,
@@ -435,27 +477,29 @@ impl QuadrantHost {
         mod_type: ModType,
         file_names: Vec<String>,
     ) -> Result<usize> {
+        let kind = content_kind(mod_type)?;
         let content = &self.inner.content;
         let from = content.folder(from_location, mod_type)?;
-        let kind = content_kind(mod_type)?;
         let to = content.game_dir(to_location)?;
+        let deleted = content.deleted_from(to_location)?;
         let mc_folder = content.config.minecraft_folder()?;
         let held = content.hold(to_location).await?;
         let copied = tokio::task::spawn_blocking(move || {
             let _held = held;
-            copy_content_to_game(&from, &to, kind, &file_names, &mc_folder)
+            copy_content_to_game(&from, &to, kind, &file_names, &deleted, &mc_folder)
         });
         copied.await?
     }
 
     /// Moves installed packs of one content location to what was recently
-    /// deleted. One that is gone already is left out.
+    /// deleted. One that is gone already is left out, and one that can't go is
+    /// among the failed.
     pub async fn delete_content(
         &self,
         location: &str,
         mod_type: ModType,
         file_names: Vec<String>,
-    ) -> Result<Vec<DeletedItem>> {
+    ) -> Result<DeletedFiles> {
         let kind = content_kind(mod_type)?;
         let content = &self.inner.content;
         let game_dir = content.game_dir(location)?;
@@ -789,7 +833,7 @@ mod tests {
         let instances = prism.instances().unwrap();
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].applied_modpack.as_deref(), Some("pack"));
-        let games = || content.games_for("pack").unwrap();
+        let games = || content.games_of(Some("pack"), None).unwrap();
         assert_eq!(games(), [GameDir::prism(&instance)]);
 
         folders.use_prism(false);
@@ -995,8 +1039,9 @@ mod tests {
         write_packs(&game_dir, &["Bliss.zip"]);
         let delete = async |location, mod_type, name: &str| {
             let names = vec![name.to_string()];
-            let deleted = host.delete_content(location, mod_type, names).await;
-            deleted.map_err(|error| error.to_string())
+            let done = host.delete_content(location, mod_type, names).await;
+            done.map(|done| done.deleted)
+                .map_err(|error| error.to_string())
         };
 
         for (location, mod_type, name, expected) in [
@@ -1022,7 +1067,10 @@ mod tests {
         let deleted = host.recently_deleted().await.unwrap();
         assert_eq!(deleted, [bliss, faithful].concat());
         for item in &deleted {
-            assert_eq!(host.restore_deleted(&item.id).await.unwrap(), item.name);
+            assert_eq!(
+                host.restore_deleted(&item.id).await.unwrap().name,
+                item.name
+            );
         }
         assert_eq!(listed(&host, "minecraft"), ["Faithful.zip", "Keep.zip"]);
         assert_eq!(listed(&host, "prism:alpha"), ["Bliss.zip"]);

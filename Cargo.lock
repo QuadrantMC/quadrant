@@ -6204,7 +6204,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant"
-version = "27.1.1-preview.6"
+version = "27.1.1-preview.7"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6246,7 +6246,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-cli"
-version = "27.1.1-preview.6"
+version = "27.1.1-preview.7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6271,7 +6271,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-core"
-version = "27.1.1-preview.6"
+version = "27.1.1-preview.7"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6291,6 +6291,7 @@ dependencies = [
  "log",
  "moka",
  "once_cell",
+ "png",
  "regex",
  "reqwest 0.13.5",
  "reqwest-middleware",
@@ -6319,7 +6320,7 @@ dependencies = [
 
 [[package]]
 name = "quadrant-host"
-version = "27.1.1-preview.6"
+version = "27.1.1-preview.7"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",

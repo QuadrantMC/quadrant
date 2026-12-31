@@ -133,6 +133,10 @@ pub enum HostEvent {
     /// How much of the launcher there is from now on.
     #[cfg(feature = "launcher")]
     LauncherShown(LauncherAccess),
+    /// Whether the user only plays in Quadrant from now on, so that there is no
+    /// other launcher.
+    #[cfg(feature = "launcher")]
+    LauncherOnly(bool),
 }
 
 /// How much of the launcher this user has.

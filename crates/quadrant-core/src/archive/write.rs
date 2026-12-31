@@ -5,14 +5,14 @@ use std::{
 };
 
 use anyhow::anyhow;
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, System, ZipWriter, write::SimpleFileOptions};
 
 use crate::Result;
 use crate::give_up::GiveUp;
 
 /// An archive that is written beside its destination and takes that name once
-/// it is whole. The same files in the same order make the same bytes: it has no
-/// dates and nothing of this computer in it.
+/// it is whole. The same files in the same order make the same bytes on every
+/// system: it has no dates and nothing of this computer in it.
 pub(crate) struct ArchiveWriter {
     zip: Option<ZipWriter<File>>,
     partial: PathBuf,
@@ -49,6 +49,7 @@ impl ArchiveWriter {
         let options = SimpleFileOptions::default()
             .compression_method(method)
             .last_modified_time(zip::DateTime::default())
+            .system(System::Unix)
             .unix_permissions(0o644)
             .large_file(true);
         let zip = self.zip.as_mut().expect("it is not finished");

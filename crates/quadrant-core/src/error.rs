@@ -63,6 +63,11 @@ error_codes! {
     /// Everybody has the launcher, but only a Quadrant ID can play and make
     /// instances, and nobody is signed in.
     QuadrantIdNeeded => "errorQuadrantIdNeeded",
+    /// The user only plays in Quadrant, so there is no other launcher to do it
+    /// in.
+    LauncherOnly => "errorLauncherOnly",
+    /// The user only plays in Quadrant, and none of its games can take this.
+    NoGameYet => "errorNoGameYet",
     Busy => "errorBusy",
     PrismInstanceMissing => "errorPrismInstanceMissing",
     PrismInstanceUnreadable => "errorPrismInstanceUnreadable",
@@ -106,6 +111,10 @@ error_codes! {
     /// The file is no picture that Minecraft takes as a skin.
     NotASkin => "errorNotASkin",
     SkinMissing => "errorSkinMissing",
+    /// The account keeps as many skins as it may.
+    SkinLimitReached => "errorSkinLimitReached",
+    /// The API is from before synced skins.
+    SkinSyncUnavailable => "errorSkinSyncUnavailable",
     DeletedMissing => "errorDeletedMissing",
     DeletedFromMissing => "errorDeletedFromMissing",
     WorldMissing => "errorWorldMissing",

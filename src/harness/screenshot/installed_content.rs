@@ -122,7 +122,7 @@ async fn deleted(stage: &Stage, camera: &Camera) -> Result<()> {
                 (ModType::ShaderPack, "Bliss_v2.1.2.zip"),
             ] {
                 let gone = host.delete_content("minecraft", kind, vec![file.into()]);
-                deleted.extend(gone.await?);
+                deleted.extend(gone.await?.deleted);
             }
             Ok(deleted)
         })

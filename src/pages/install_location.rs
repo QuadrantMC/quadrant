@@ -70,6 +70,16 @@ pub fn places<'a>(
     modpacks.chain(locations).collect()
 }
 
+/// Whether the user has to see `places`. An only game is where it goes by itself,
+/// and into an only modpack goes what was meant for it.
+pub fn is_choice(places: &[Choice<Place>]) -> bool {
+    match places {
+        [] => false,
+        [only] => matches!(only.value, Place::Modpack(_)),
+        _ => true,
+    }
+}
+
 /// The one of `places` that the install page starts on: where the opener said,
 /// else the first location, since a modpack only gets what was meant for it.
 pub fn initial_place(
@@ -300,6 +310,9 @@ mod tests {
                 "Survival (Prism Launcher)"
             ]
         );
+        // Quadrant alone plays, and has no game yet.
+        assert!(is_choice(&places) && is_choice(&places[..1]) && !is_choice(&places[1..2]));
+        assert_eq!(initial_place(&places[..1], None, None), None);
         let start = |target, location| initial_place(&places, target, location).unwrap();
         let into_alpha = Place::Modpack("Alpha".into());
         let to = |id: &str| Place::Location(id.into());

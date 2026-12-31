@@ -13,7 +13,7 @@ use crate::{
     i18n::t,
     instances::Group,
     pages::instances::ui,
-    widgets::{Choice, Picker},
+    widgets::{self, Choice, Picker},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -229,14 +229,14 @@ impl OptionsForm {
                     worlds.push(chosen.clone());
                 }
                 if worlds.is_empty() {
-                    return Some(ui::hint(t("noWorldsYet")));
+                    return Some(widgets::hint(t("noWorldsYet")));
                 }
                 let choices = worlds
                     .into_iter()
                     .map(|world| Choice::new(world.clone(), world))
                     .collect();
                 self.window.world.offer(choices, &chosen, window, cx);
-                let hint = ui::hint(t("quickPlayWorldHint"));
+                let hint = widgets::hint(t("quickPlayWorldHint"));
                 let picker = ui::wide(self.window.world.field());
                 Some(ui::row(t("quickPlayWorldName"), Some(hint), picker))
             }
@@ -245,7 +245,7 @@ impl OptionsForm {
                 let is_wrong = !is_address(address.trim());
                 let label = t("quickPlayAddress");
                 let field = ui::text("server", label.clone(), &self.window.server);
-                let hint = ui::hint(t("quickPlayServerHint"));
+                let hint = widgets::hint(t("quickPlayServerHint"));
                 let wrong = is_wrong.then(|| ui::problem(t("quickPlayAddressWrong")));
                 let row = ui::row(label, Some(hint), ui::wide(field));
                 Some(v_flex().gap_2().child(row).children(wrong))

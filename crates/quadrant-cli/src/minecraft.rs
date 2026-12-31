@@ -35,7 +35,8 @@ pub enum MinecraftCommand {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Keep skins on this computer, and change what your players wear.
+    /// Keep skins on this computer or on all of them, and change what your
+    /// players wear.
     #[command(subcommand)]
     Skin(skin::SkinCommand),
 }

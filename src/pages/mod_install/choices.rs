@@ -227,9 +227,9 @@ impl ModInstallView {
         install_location::places(modpacks, &self.locations)
     }
 
-    /// Whether there is more than one place a resource pack or shader can go to.
+    /// Whether the user has to say where a resource pack or shader goes.
     pub(super) fn has_places(&self, cx: &App) -> bool {
-        self.places(cx).len() > 1
+        install_location::is_choice(&self.places(cx))
     }
 
     /// Offers the places a resource pack or shader can go to.

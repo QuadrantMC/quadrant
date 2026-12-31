@@ -4,14 +4,15 @@ use std::{collections::HashSet, path::PathBuf};
 
 use quadrant_core::{
     Result,
-    error::user_facing,
+    error::{ErrorCode, user_facing},
     events::{HostEvent, ImportProgress},
     launcher::instance::{Instance, PrismGame},
     ports::EventSink as _,
+    prism::resolve_instance_dir,
 };
 
 use super::{GiveUp, Launcher};
-use crate::prism::PrismLauncher;
+use crate::{places::Places, prism::PrismLauncher};
 
 /// An instance of Prism Launcher that can be copied.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,14 +40,17 @@ impl Imported {
 }
 
 impl Launcher {
-    fn prism(&self) -> PrismLauncher {
-        PrismLauncher::new(self.inner.config.clone())
+    fn prisms_folder(&self) -> Result<Option<PathBuf>> {
+        let config = &self.inner.config;
+        let places = Places::new(config.clone(), self.clone());
+        PrismLauncher::new(config.clone(), places).instances_dir_for_import()
     }
 
-    /// Prism Launcher's instances, by their names. None while the settings
-    /// don't let Quadrant use Prism Launcher.
+    /// Prism Launcher's instances, by their names. None while the user
+    /// doesn't let Quadrant use Prism Launcher. Somebody who only plays in
+    /// Quadrant can still copy them.
     pub fn prism_instances(&self) -> Result<Vec<PrismChoice>> {
-        let Some(folder) = self.prism().instances_dir()? else {
+        let Some(folder) = self.prisms_folder()? else {
             return Ok(Vec::new());
         };
         let made = self.inner.instances.list()?.instances;
@@ -60,7 +64,9 @@ impl Launcher {
     }
 
     fn prism_game(&self, id: &str) -> Result<PrismGame> {
-        let folder = self.prism().instance_dir(id)?;
+        let folder = self.prisms_folder()?;
+        let folder = folder.ok_or(ErrorCode::PrismInstanceMissing)?;
+        let folder = resolve_instance_dir(&folder, id)?;
         PrismGame::read(&folder, &self.inner.config.minecraft_folder()?)
     }
 

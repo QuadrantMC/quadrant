@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use quadrant_core::events::LauncherAccess;
 use quadrant_core::{
     Result,
-    content::MINECRAFT_LOCATION_ID,
     entries::{EntryKey, Kept},
     game_dir::GameDir,
     give_up::GiveUp,
@@ -16,7 +15,7 @@ use quadrant_core::{
         modpack::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack},
     },
     local_files::{self, AddTarget, AddedFile, FoundFile},
-    missing_files,
+    missing_files::{self, LookedInto},
     pack_dir::PackDir,
     pack_export::{self, ExportFormat, ExportOptions, ExportPlan},
     pack_file::{PackFile, missing::MissingFile},
@@ -134,7 +133,7 @@ impl QuadrantHost {
         file: PathBuf,
     ) -> Result<String> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.inner.content.games_for(&modpack)?;
+        let games = self.inner.content.games_of(Some(&modpack), None)?;
         let name = modpack.clone();
         let take = move || missing_files::take(&mc_folder, &name, &wanted, &file, &games);
         let taken = tokio::task::spawn_blocking(take).await?;
@@ -142,21 +141,20 @@ impl QuadrantHost {
         taken
     }
 
-    /// Takes what `folder` has of `wanted`, and returns the keys of these. See
-    /// [`missing_files::look_into`].
+    /// Takes what `folder` has of `wanted`. See [`missing_files::look_into`].
     pub async fn look_for_missing_files(
         &self,
         modpack: String,
         wanted: Vec<MissingFile>,
         folder: PathBuf,
-    ) -> Result<Vec<String>> {
+    ) -> Result<LookedInto> {
         let mc_folder = self.get_minecraft_folder()?;
-        let games = self.inner.content.games_for(&modpack)?;
+        let games = self.inner.content.games_of(Some(&modpack), None)?;
         let name = modpack.clone();
         let look = move || missing_files::look_into(&mc_folder, &name, &wanted, &folder, &games);
-        let taken = tokio::task::spawn_blocking(look).await?;
+        let looked = tokio::task::spawn_blocking(look).await?;
         self.inner.content.refresh(&modpack).await;
-        taken
+        looked
     }
 
     /// Stops asking for the files with these keys.
@@ -211,11 +209,7 @@ impl QuadrantHost {
         let pack = modpack.map(|modpack| PackDir::open(&mc_folder, modpack));
         let games = match (modpack, location) {
             (Some(_), None) => Vec::new(),
-            _ => vec![
-                self.inner
-                    .content
-                    .game_dir(location.unwrap_or(MINECRAFT_LOCATION_ID))?,
-            ],
+            _ => self.inner.content.games_of(None, location)?,
         };
         Ok(AddTarget {
             pack: pack.transpose()?,
@@ -235,7 +229,7 @@ impl QuadrantHost {
         if let Some((game, loader)) = self.launcher().game_to_export(modpack)? {
             return pack_export::plan(&pack, format, Some(&game), loader).await;
         }
-        let games = self.inner.content.games_for(modpack)?;
+        let games = self.inner.content.games_of(Some(modpack), None)?;
         // The Minecraft folder is named for a modpack that no game has, too.
         let has_it = |game: &&GameDir| game.applied_pack(&mc_folder).as_deref() == Some(modpack);
         pack_export::plan(&pack, format, games.iter().find(has_it), None).await

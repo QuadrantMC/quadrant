@@ -103,16 +103,22 @@ impl Fit {
     }
 }
 
-/// The modpacks that answer `query`.
-pub fn match_packs(packs: Vec<PackSummary>, query: &str, language: Language) -> Vec<RemoteMatch> {
+/// The modpacks that answer `query`. Only if it `applies` modpacks do they
+/// offer that.
+pub fn match_packs(
+    packs: Vec<PackSummary>,
+    query: &str,
+    applies: bool,
+    language: Language,
+) -> Vec<RemoteMatch> {
     packs
         .into_iter()
         .filter_map(|pack| Some((Fit::of(&pack, query)?, pack)))
-        .map(|(fit, pack)| match_pack(pack, fit, language))
+        .map(|(fit, pack)| match_pack(pack, fit, applies, language))
         .collect()
 }
 
-fn match_pack(pack: PackSummary, fit: Fit, language: Language) -> RemoteMatch {
+fn match_pack(pack: PackSummary, fit: Fit, applies: bool, language: Language) -> RemoteMatch {
     let loader = (pack.mod_loader != ModLoader::Unknown).then(|| pack.mod_loader.to_string());
     let subtext: Vec<String> = [
         stated_version(&pack.version).map(str::to_string),
@@ -123,7 +129,10 @@ fn match_pack(pack: PackSummary, fit: Fit, language: Language) -> RemoteMatch {
     .into_iter()
     .flatten()
     .collect();
-    let actions = if pack.is_applied { vec![] } else { vec![APPLY] };
+    let actions = match applies && !pack.is_applied {
+        true => vec![APPLY],
+        false => vec![],
+    };
     // Equally good matches come with the applied modpack first.
     let relevance = fit.relevance() + if pack.is_applied { 0.05 } else { 0. };
     (
@@ -232,13 +241,16 @@ mod tests {
     #[test]
     fn only_a_modpack_that_isnt_applied_offers_to_be() {
         let packs = vec![pack("Pack A&B", false), pack("Pack C", true)];
-        let shown = match_packs(packs, "pack", Language::ENGLISH);
+        let shown = match_packs(packs.clone(), "pack", true, Language::ENGLISH);
         assert_eq!(shown[0].0, "quadrantnext://modpack?name=Pack+A%26B");
         assert_eq!(text(&shown[0], "subtext"), "1.21.1 · Fabric");
         assert_eq!(actions(&shown[0]), [APPLY]);
         assert_eq!(text(&shown[1], "subtext"), "1.21.1 · Fabric · Applied");
         assert!(actions(&shown[1]).is_empty());
         assert!(shown[1].4 > shown[0].4);
+
+        let nowhere = match_packs(packs, "pack", false, Language::ENGLISH);
+        assert!(nowhere.iter().all(|shown| actions(shown).is_empty()));
     }
 
     #[test]
@@ -248,7 +260,7 @@ mod tests {
             mod_loader: ModLoader::Unknown,
             ..pack("Bare", false)
         };
-        let shown = match_packs(vec![bare], "bare", Language::ENGLISH);
+        let shown = match_packs(vec![bare], "bare", true, Language::ENGLISH);
         assert_eq!(text(&shown[0], "subtext"), "");
     }
 
@@ -271,8 +283,10 @@ mod tests {
         assert_eq!(shown[0].0, "quadrantnext://modrinth?modId=sodium");
         assert_eq!(shown[0].1, "SODIUM");
         assert_eq!(text(&shown[0], "subtext"), "Modrinth · Fast rendering");
-        assert_eq!(shown[1].0, "quadrantnext://curseforge?modId=394468");
-        assert_eq!(text(&shown[1], "subtext"), "CurseForge · Also fast");
+        if cfg!(feature = "curseforge") {
+            assert_eq!(shown[1].0, "quadrantnext://curseforge?modId=394468");
+            assert_eq!(text(&shown[1], "subtext"), "CurseForge · Also fast");
+        }
         assert!(actions(&shown[0]).is_empty());
         assert!(shown.windows(2).all(|pair| pair[0].4 > pair[1].4));
     }

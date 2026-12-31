@@ -9,7 +9,7 @@ use quadrant_host::AbsentIn;
 
 use crate::{
     Ctx, args,
-    deleted::ways_back,
+    deleted::report_deleted,
     i18n,
     loose::{self, RuleArgs},
     output::{Report, confirm, table},
@@ -194,10 +194,8 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
                 &format!("Delete {} from {location}?", files.join(", ")),
                 yes,
             )?;
-            let deleted = host.delete_content(&location, mod_type, files).await?;
-            Report::new(&deleted.len(), |deleted| {
-                format!("Deleted {}. {}", packs(*deleted), ways_back())
-            })
+            let done = host.delete_content(&location, mod_type, files).await?;
+            report_deleted(done, ["pack", "packs"], <[_]>::len, ctx)
         }
         ContentCommand::Folder {
             location,

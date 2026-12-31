@@ -185,10 +185,12 @@ fn an_install_makes_the_modpack_and_closes_the_page(cx: &mut TestAppContext) {
 
 /// Nobody could tell otherwise why its settings are missing.
 #[gpui::test]
-fn an_install_without_a_game_says_what_it_left_out(cx: &mut TestAppContext) {
+fn an_install_without_a_game_says_what_it_leaves_out(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, mut cx) = open(dir.path(), &[], None, cx);
     let cx = &mut cx;
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("without-game").is_some());
     let file = dir.path().join("big.mrpack");
     let index = r#"{
         "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Big Pack",

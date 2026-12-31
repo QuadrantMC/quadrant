@@ -137,7 +137,7 @@ The setting `proxy` has no password: that is in the keyring, together with the p
 
 ## KRunner
 
-On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typing part of a modpack's name lists the modpack. `modpack` or `quadrant` and then a name, Minecraft version or loader searches the modpacks as the app does, and `mod` and then a name searches the providers enabled in Settings. Only that last form sends anything typed to Modrinth or CurseForge. Enter opens the match in the app, and a modpack that isn't applied has a button that applies it.
+On KDE Plasma, KRunner and the application launcher find what Quadrant has. Typing part of a modpack's name lists the modpack. `modpack` or `quadrant` and then a name, Minecraft version or loader searches the modpacks as the app does, and `mod` and then a name searches the providers enabled in Settings. Only that last form sends anything typed to Modrinth or CurseForge. Enter opens the match in the app, and a modpack that isn't applied has a button that applies it, unless the user only plays in Quadrant.
 
 `quadrantmc krunner` answers over D-Bus (`crates/quadrant-cli/src/krunner.rs`). The deb, the rpm and the AUR package install the two files in `packaging/linux/krunner`: the plugin file KRunner reads, and the D-Bus service file that starts the command on the first search. It quits after a minute without one. The words after `krunner` in the service file are the command that starts the app, which the AUR package changes as it does the desktop file's `Exec`. An AppImage installs no files, and the Flatpak leaves these out, so neither has it.
 
@@ -210,6 +210,19 @@ A session at Minecraft proves that the player owns the game. Quadrant keeps the 
 - One look is changed at a time, over all of the user's Quadrants. A change isn't sent again by itself, whatever it failed with. After Minecraft's answer 429 none is sent for that player for five minutes, also after a restart.
 - Pictures come only from `textures.minecraft.net`, without following redirects.
 
+The user can have some of the skins kept with their Quadrant ID, which brings them to every computer and to the website. Core's `account::minecraft::cloud_skins` asks the API, `skins::cloud` decides what a sync has to do, and `skins::sync` does it. quadrant-host's `minecraft::synced` runs one at a time, for the account that is signed in.
+
+- A synced skin is a picture, known by the SHA-512 of its pixels. So a file that was renamed by hand is still the same skin, and one with another picture is another skin.
+- Nothing is uploaded by itself, because the library also collects what players wore. What the account has comes to every computer by itself.
+- `skins.json` remembers under `cloud` what the account said at the last sync and what the skin was called here then. What differs from that was changed since. A name or a model that was changed in both places is the account's.
+- A sync never deletes a picture from a computer. A skin that the account no longer has is an ordinary one from then on. One that is deleted in Quadrant is noted under `removed` until the account doesn't have it either, while a file that is only gone from the folder comes back.
+- Signing out forgets all of this and keeps the skins. What is still noted under `removed` is deleted from the account right before that, for which it waits five seconds at most. If that fails, the account keeps the skin.
+- An API from before synced skins answers 404 without `x-quadrant-error-code`. Then nothing about syncing shows (`SkinSyncError::Unavailable`).
+- The page syncs each time it is shown and after every change to a synced skin, also when it was left meanwhile. The library is there without waiting for that. A change that comes while a sync runs has it done once more afterwards, since that one may have read the library already.
+- A cloud on a skin marks it as synced, also before the server answers. How many are synced and the button for the skin that is looked at (`skins/syncing.rs`) come with the first answer. At the limit there is a sentence in the button's place. "Stop syncing" doesn't ask first, since no picture is lost.
+- A sync that nobody pressed a button for says above the skins why it failed, with "Try again", and shows no snackbar. Where the server just can't be reached, it says that only to somebody who syncs a skin on this computer. A failed "Sync this skin" or "Stop syncing" is told in one.
+- A sync can rename a skin while the user looks at it, and give the old name to another one. So everything that is done to a skin names its picture beside its file (`SkinRef`), and is done to the file that has the picture by then. The page finds the picked skin and the worn one in the same way, and what the question before deleting says follows a sync that ends under it.
+
 ## Launch at login
 
 Settings' "Launch at login" registers the app through the `auto-launch` crate, the way the Tauri app did: a `Run` value under HKCU on Windows, a LaunchAgent on macOS, an XDG autostart desktop file on Linux, each starting it with `--autostart`, which opens it in the tray. The switch shows what the OS has, not a setting, and turning it off on Windows also removes Task Manager's `StartupApproved` note. A `--data-dir` run registers as `Quadrant-<key>` with its own folders, so a sandbox never replaces the real entry; `cargo test autostart -- --ignored` registers and removes a test entry.
@@ -273,9 +286,20 @@ The app shows them in two tabs of a game's page, each a view of its own in `src/
 
 GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` copies pictures there with the crate `arboard`. It uses the Wayland protocol for clipboard managers where the desktop offers it, and X11 otherwise.
 
+### Playing only in Quadrant
+
+"Only play in Quadrant" on the Settings page (`launcherOnly` in `config.json`, never synced) leaves Minecraft Launcher and Prism Launcher out. `crates/quadrant-host/src/places.rs` says which of the two there are, and everything that offers, reads or changes something of theirs asks it: applying, resource packs and shaders, where an install goes, Recently deleted, `quadrantmc` and KRunner. The app follows `HostEvent::LauncherOnly` and asks `launcher::is_only`.
+
+- It counts only while Quadrant can start games, and the switch is only shown then. Whoever loses the launcher or signs out has the other launchers again, and the setting waits until the launcher is back.
+- Nothing is changed in the other launchers. A modpack that is applied there stays applied, but Quadrant doesn't say so, and where each modpack went last (`packPlaces`) is kept for when the switch is off again. Renaming or deleting a modpack still takes its links there along.
+- The modpacks stay in the Minecraft folder. Only its own resource packs and shaders are left out.
+- A resource pack or shader for a modpack that no game of Quadrant's plays yet has nowhere to go, and Quadrant says so (`ErrorCode::NoGameYet`).
+- "Import from Prism Launcher" is under the switch then, and reads Prism Launcher's folder once the user opens it.
+- There is no page "Current modpack".
+
 ### Copies of Prism Launcher's instances
 
-Under the Prism Launcher folder on the Settings page, "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
+Under the Prism Launcher folder on the Settings page (or under "Only play in Quadrant" while that is on), "Import from Prism Launcher" lists its instances with the size of each and copies the ticked ones (`src/pages/instances/prism_import.rs`, `launcher::instance::PrismGame` in quadrant-core). Prism Launcher's own stay as they are. An import tells how far it is, goes on without the page and can be cancelled: the instance being copied is then removed, and those already copied stay.
 
 - A copy has the game folder, the Minecraft version and the loader in exactly the version it had, the play time, and of the options only the memory and the window's size. It never gets arguments, variables, commands or the path of a Java: an instance runs those as they are, and somebody else may have made the one in Prism.
 - `logs` and `crash-reports` aren't copied and don't count for the size.
