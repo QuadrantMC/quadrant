@@ -807,7 +807,13 @@ mod tests {
             modpack_path(&mc_folder, "renamed")
         );
 
-        delete_modpack(&mc_folder, Some(&instances_dir), "renamed").unwrap();
+        delete_modpack(
+            &mc_folder,
+            Some(&instances_dir),
+            "renamed",
+            Default::default(),
+        )
+        .unwrap();
         assert!(mods.is_dir() && !mods.is_symlink());
     }
 
@@ -816,8 +822,9 @@ mod tests {
     fn an_instance_that_cannot_be_changed_stops_neither_a_rename_nor_a_delete() {
         use std::os::unix::fs::PermissionsExt;
 
-        let delete_pack =
-            |mc_folder: &Path, dir: &Path| delete_modpack(mc_folder, Some(dir), "pack");
+        let delete_pack = |mc_folder: &Path, dir: &Path| {
+            delete_modpack(mc_folder, Some(dir), "pack", Default::default()).map(|_| ())
+        };
         for change in [rename_pack, delete_pack] {
             let (_dir, mc_folder, instances_dir, instance) = setup_applied_pack();
             let set_mode = |mode| {

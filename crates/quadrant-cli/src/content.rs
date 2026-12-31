@@ -1,12 +1,15 @@
 use anyhow::{Error, Result, anyhow, bail};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind, parse_location_id},
+    loose::LooseFile,
     models::ModType,
 };
 
 use crate::{
     Ctx, args,
+    deleted::ways_back,
+    loose::{self, RuleArgs},
     output::{Report, confirm, table},
 };
 
@@ -34,7 +37,37 @@ pub enum ContentCommand {
         #[arg(long, conflicts_with = "files")]
         all: bool,
     },
-    /// Delete packs from a location.
+    /// Turn packs on.
+    On {
+        #[command(flatten)]
+        packs: PacksRef,
+    },
+    /// Turn packs off without deleting them.
+    Off {
+        #[command(flatten)]
+        packs: PacksRef,
+    },
+    /// Show what the packs of a location are and which have an update.
+    Updates {
+        #[command(flatten)]
+        place: Place,
+    },
+    /// Update packs of a location. One that is chosen in the game stays so.
+    Update {
+        #[command(flatten)]
+        place: Place,
+        /// Only these [default: all of them]
+        files: Vec<String>,
+    },
+    /// Decide which updates a pack gets.
+    Rules {
+        #[command(flatten)]
+        place: Place,
+        file: String,
+        #[command(flatten)]
+        rules: RuleArgs,
+    },
+    /// Delete packs from a location. They can be put back for 30 days.
     Delete {
         #[arg(long)]
         location: String,
@@ -58,6 +91,25 @@ pub enum ContentCommand {
         #[arg(long)]
         open: bool,
     },
+}
+
+/// One type of packs in one location.
+#[derive(Debug, Args)]
+pub struct Place {
+    /// Location id, as `quadrantmc content list` shows it.
+    #[arg(long)]
+    location: String,
+    /// resourcepack or shaderpack
+    #[arg(long = "type", value_parser = args::pack_type)]
+    mod_type: ModType,
+}
+
+#[derive(Debug, Args)]
+pub struct PacksRef {
+    #[command(flatten)]
+    place: Place,
+    #[arg(required = true)]
+    files: Vec<String>,
 }
 
 pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
@@ -91,9 +143,42 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
             if to_copy.is_empty() {
                 return Ok(Report::message("Nothing to copy."));
             }
-            let copied = host.copy_content(&from, &to, mod_type, to_copy)?;
+            let copied = host.copy_content(&from, &to, mod_type, to_copy).await?;
             Report::new(&copied, |copied| {
                 format!("Copied {} to {to}.", packs(*copied))
+            })
+        }
+        ContentCommand::On { packs } => switch(ctx, packs, true).await,
+        ContentCommand::Off { packs } => switch(ctx, packs, false).await,
+        ContentCommand::Updates { place } => {
+            let Place { location, mod_type } = place;
+            let locations = host.get_installed_content(true)?;
+            let files = file_names(&locations, &location, mod_type)?;
+            let found = host.check_content(&location, mod_type, files).await?;
+            loose::report(&found, ctx)
+        }
+        ContentCommand::Update { place, mut files } => {
+            let Place { location, mod_type } = place;
+            if files.is_empty() {
+                let locations = host.get_installed_content(true)?;
+                files = file_names(&locations, &location, mod_type)?;
+            }
+            check_location(&location)?;
+            let found = host.check_content(&location, mod_type, files).await?;
+            let _progress = ctx.out.track_progress(host);
+            let update =
+                async |file: &LooseFile| host.update_content(&location, mod_type, file).await;
+            loose::update(&found, ctx, update).await
+        }
+        ContentCommand::Rules { place, file, rules } => {
+            let Place { location, mod_type } = place;
+            check_location(&location)?;
+            let found = host.check_content(&location, mod_type, vec![file]).await?;
+            let file = loose::only(found)?;
+            let (project, rules) = rules.decide(&file)?;
+            host.set_content_rules(&location, mod_type, project, rules)?;
+            Report::new(&rules, |rules| {
+                loose::describe_rules(&file.file_name, *rules)
             })
         }
         ContentCommand::Delete {
@@ -104,11 +189,13 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
         } => {
             check_location(&location)?;
             confirm(
-                &format!("Permanently delete {} from {location}?", files.join(", ")),
+                &format!("Delete {} from {location}?", files.join(", ")),
                 yes,
             )?;
-            let deleted = host.delete_content(&location, mod_type, files)?;
-            Report::new(&deleted, |deleted| format!("Deleted {}.", packs(*deleted)))
+            let deleted = host.delete_content(&location, mod_type, files).await?;
+            Report::new(&deleted.len(), |deleted| {
+                format!("Deleted {}. {}", packs(*deleted), ways_back())
+            })
         }
         ContentCommand::Folder {
             location,
@@ -124,6 +211,20 @@ pub async fn run(command: ContentCommand, ctx: &Ctx) -> Result<Report> {
             Report::new(&folder, |folder| folder.display().to_string())
         }
     }
+}
+
+async fn switch(ctx: &Ctx, packs: PacksRef, on: bool) -> Result<Report> {
+    let Place { location, mod_type } = packs.place;
+    check_location(&location)?;
+    let files = packs.files;
+    ctx.host
+        .switch_content(&location, mod_type, &files, on)
+        .await?;
+    let state = if on { "on" } else { "off" };
+    Ok(Report::message(format!(
+        "Turned {} {state}.",
+        files.join(", ")
+    )))
 }
 
 /// The host's own error for a malformed id speaks of a download.
@@ -173,7 +274,7 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
             _ => "Resource packs",
         };
         text.push_str(&format!("\n  {heading} ({})", section.files.len()));
-        let rows: Vec<[String; 2]> = section
+        let rows: Vec<[String; 3]> = section
             .files
             .iter()
             .map(|file| {
@@ -182,7 +283,8 @@ fn describe_location(location: &ContentLocation, with_files: bool) -> String {
                 } else {
                     format_size(file.size)
                 };
-                [format!("    {}", file.file_name), size]
+                let state = if file.is_on { "" } else { "off" };
+                [format!("    {}", file.file_name), size, state.to_string()]
             })
             .collect();
         if !rows.is_empty() {
@@ -252,6 +354,49 @@ mod tests {
             };
             assert!(error.to_string().contains("no content location"), "{error}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_pack_is_turned_off_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::in_dir(dir.path());
+        let folder = dir.path().join("mc/resourcepacks");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Faithful.zip"), "pack").unwrap();
+        let place = || Place {
+            location: "minecraft".to_string(),
+            mod_type: ModType::ResourcePack,
+        };
+        let files = || vec!["Faithful.zip".to_string()];
+        let text = async |command| {
+            let report = run(command, &ctx).await?;
+            Ok::<_, Error>(report.rendered(false)?.unwrap_or_default())
+        };
+        let list = async || {
+            text(ContentCommand::List { no_files: false })
+                .await
+                .unwrap()
+        };
+        assert!(!list().await.contains("  off"));
+        let packs = PacksRef {
+            place: place(),
+            files: files(),
+        };
+        text(ContentCommand::Off { packs }).await.unwrap();
+        assert!(list().await.contains("  off"), "{}", list().await);
+        // No site is on, so nobody knows it.
+        let updates = text(ContentCommand::Updates { place: place() }).await;
+        assert!(updates.unwrap().contains("unknown"));
+
+        let delete = ContentCommand::Delete {
+            location: "minecraft".to_string(),
+            mod_type: ModType::ResourcePack,
+            files: files(),
+            yes: true,
+        };
+        let deleted = text(delete).await.unwrap();
+        assert!(deleted.contains("deleted list"), "{deleted}");
+        assert!(!list().await.contains("Faithful"));
     }
 
     #[test]

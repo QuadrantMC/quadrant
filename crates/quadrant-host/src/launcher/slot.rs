@@ -58,7 +58,7 @@ impl Job {
 }
 
 /// The right to do something with an instance, which ends when it is dropped.
-pub(super) struct Slot {
+pub(crate) struct Slot {
     launcher: Launcher,
     pub(super) id: String,
     pub(super) job: Arc<Job>,
@@ -96,7 +96,7 @@ const TRIES: usize = 10;
 
 impl Launcher {
     /// Fails with `InstanceRunning` while anything else has the instance.
-    pub(super) async fn claim(&self, id: &str) -> Result<Slot> {
+    pub(crate) async fn claim(&self, id: &str) -> Result<Slot> {
         let folder = self.inner.instances.run_folder(id)?;
         let job = Arc::new(Job {
             state: Mutex::default(),

@@ -3,6 +3,7 @@
 //! host keeps what it knows of the last start.
 
 mod bindings;
+mod deleted;
 mod folders;
 
 use std::{
@@ -20,12 +21,12 @@ use super::options::InstanceOptions;
 use crate::{
     Result,
     error::ErrorCode,
-    fs::{is_portable_file_name, lock_file, write_file_atomically},
+    fs::{folders::copy_folder, is_portable_file_name, lock_file, write_file_atomically},
     game_dir::GameDir,
     models::ModLoader,
     pack_dir::{PackDir, lock_packs},
 };
-use folders::{Leftover, copy_folder};
+use folders::Leftover;
 
 const FILE: &str = "instance.json";
 const RUN: &str = "run";
@@ -307,19 +308,6 @@ impl Instances {
         Ok(copy)
     }
 
-    /// Deletes an instance with its worlds and its own mods. A modpack that is
-    /// applied to it stays.
-    pub fn delete(&self, id: &str) -> Result<()> {
-        let lock = self.lock()?;
-        let folder = self.folder(id)?;
-        // Renamed first: it either is gone at once, or is still whole because
-        // something uses it.
-        let hidden = self.hidden_folder(&lock)?;
-        std::fs::rename(folder, &hidden.folder)?;
-        log::info!("Deleting the instance {id:?}");
-        Ok(())
-    }
-
     /// Deletes what a copy or a deletion that was cut short has left, which is
     /// also what another program had open. This can take a while.
     pub fn delete_leftovers(&self) -> Result<()> {
@@ -390,7 +378,9 @@ impl Instances {
         // Any folder counts, and some systems take `A` and `a` for the same.
         let taken: Vec<_> = std::fs::read_dir(&self.folder)?
             .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .chain(self.recently_deleted().instance_names())
+            .map(|name| name.to_lowercase())
             .collect();
         let numbered = (2..).map(|number| format!("{id}-{number}"));
         let free = std::iter::once(id.clone())
@@ -566,8 +556,22 @@ mod tests {
         );
         assert!(!copied.join("logs").exists());
         assert!(!instances.run_folder(copy.id()).unwrap().exists());
-        instances.delete(copy.id()).unwrap();
+        instances.bind("alpha", Some(copy.id())).unwrap();
+        let deleted = instances.delete(copy.id()).unwrap();
+        assert_eq!(deleted.name, "Copy");
         assert!(pack.join("mod.jar").is_file());
+        assert_eq!(code(instances.get(copy.id())), "errorInstanceMissing");
+        instances.delete_leftovers().unwrap();
+        // What was deleted keeps its id, and what is bound now stays so.
+        assert_eq!(instances.create(new("Copy")).unwrap().id(), "Copy-2");
+        instances.bind("alpha", Some("Copy-2")).unwrap();
+        assert_eq!(instances.restore(&deleted.id).unwrap(), "Copy");
+        assert_eq!(applied("Copy").as_deref(), Some("alpha"));
+        assert!(copied.join("saves/World/level.dat").is_file());
+        assert!(instances.get("Copy").unwrap().bound_modpacks().is_empty());
+        instances.erase("Copy").unwrap();
+        instances.erase("Copy-2").unwrap();
+        assert!(instances.recently_deleted().list().is_empty());
 
         instances.detach_modpack(&id, &mc_folder).unwrap();
         assert_eq!(applied(&id), None);
@@ -575,6 +579,6 @@ mod tests {
         let left = std::fs::read_dir(dir.path().join("instances"))
             .unwrap()
             .count();
-        assert_eq!(left, 2, "the instance and the lock");
+        assert_eq!(left, 3, "the instance, the lock and what was deleted");
     }
 }

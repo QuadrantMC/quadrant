@@ -17,14 +17,15 @@ use quadrant_core::{
     modpacks::{
         FREE_MODPACK, PackSummary, apply_modpack,
         edit::{
-            PackChange, backfill_mod_hashes, create_modpack, delete_modpack, set_modpack_sync_date,
-            update_modpack,
+            PackChange, backfill_mod_hashes, create_modpack, delete_modpack, erase_modpack,
+            set_modpack_sync_date, update_modpack,
         },
         export::export_modpack_to,
         get_modpack, get_modpacks, summarize_modpacks,
     },
     ports::EventSink as _,
     providers::get_versions,
+    recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use tokio::time::timeout;
 
@@ -86,19 +87,50 @@ impl QuadrantHost {
         Ok(())
     }
 
+    /// [`Self::move_modpack_to_deleted`] for whoever offers no way back.
     pub async fn delete_modpack(&self, name: String) -> Result<()> {
+        self.move_modpack_to_deleted(&name).map(drop)
+    }
+
+    /// Moves a modpack to what was recently deleted, from where
+    /// [`Self::restore_deleted`] brings it back. Its cloud copy stays.
+    pub fn move_modpack_to_deleted(&self, name: &str) -> Result<DeletedItem> {
         #[cfg(feature = "launcher")]
-        let instances = self.inner.launcher.running_pack(&name);
-        delete_modpack(
+        let places = ModpackPlaces {
+            instances: self.inner.launcher.running_pack(name),
+            bound: self.inner.launcher.bound_to(name),
+            ..ModpackPlaces::default()
+        };
+        #[cfg(not(feature = "launcher"))]
+        let places = ModpackPlaces::default();
+        let deleted = delete_modpack(
             &self.get_minecraft_folder()?,
             self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
-            &name,
+            name,
+            places.clone(),
         )?;
         #[cfg(feature = "launcher")]
-        {
-            self.inner.launcher.follow_modpack(&instances, None);
-            self.inner.launcher.follow_binding(&name, None);
-        }
+        self.forget_modpack(name, &places.instances);
+        Ok(deleted)
+    }
+
+    #[cfg(feature = "launcher")]
+    fn forget_modpack(&self, name: &str, instances: &[String]) {
+        self.inner.launcher.follow_modpack(instances, None);
+        self.inner.launcher.follow_binding(name, None);
+    }
+
+    /// Deletes the modpack that stands for none, which nobody wants back.
+    fn erase_free_modpack(&self) -> Result<()> {
+        #[cfg(feature = "launcher")]
+        let instances = self.inner.launcher.running_pack(FREE_MODPACK);
+        erase_modpack(
+            &self.get_minecraft_folder()?,
+            self.inner.prism.instances_dir_for_maintenance()?.as_deref(),
+            FREE_MODPACK,
+        )?;
+        #[cfg(feature = "launcher")]
+        self.forget_modpack(FREE_MODPACK, &instances);
         Ok(())
     }
 
@@ -163,7 +195,7 @@ impl QuadrantHost {
         let version = newest.map_or_else(|| NO_VERSION.to_string(), |newest| newest.version);
         // Made anew every time, so one that got mods or is for an old version
         // still clears the mods folder. There is none the first time.
-        let _ = self.delete_modpack(FREE_MODPACK.to_string()).await;
+        let _ = self.erase_free_modpack();
         self.create_modpack(FREE_MODPACK.to_string(), version, ModLoader::Unknown)
             .await?;
         self.frontend_apply_modpack(FREE_MODPACK.to_string())
@@ -329,6 +361,60 @@ mod tests {
                 .exists()
         );
         assert!(!modpack_path(&folders.mc_folder, "pack").exists());
+    }
+
+    #[cfg(all(feature = "launcher", not(target_os = "windows")))]
+    #[tokio::test]
+    async fn a_deleted_modpack_comes_back_to_the_instances_that_had_it() {
+        use quadrant_core::launcher::{instance::NewInstance, options::InstanceOptions};
+
+        let folders = Folders::new();
+        let host = folders.host();
+        folders.write_pack(&[]);
+        for name in ["a", "b", "c"] {
+            let new = NewInstance {
+                name: name.to_string(),
+                minecraft_version: "1.21.1".to_string(),
+                loader: None,
+                options: InstanceOptions::default(),
+            };
+            host.launcher().create(new).unwrap();
+        }
+        let applied = |id: &str| host.launcher().get(id).unwrap().modpack;
+        for id in ["a", "b", "c"] {
+            let mods = host.launcher().game_folder(id).unwrap().join("mods");
+            std::fs::create_dir_all(&mods).unwrap();
+            std::fs::write(mods.join("own.jar"), "jar").unwrap();
+            let apply = host.launcher().apply_modpack(id, "pack", false);
+            apply.await.unwrap();
+        }
+        host.launcher().bind_modpack("pack", Some("a")).unwrap();
+
+        let deleted = host.move_modpack_to_deleted("pack").unwrap();
+        assert_eq!(applied("a"), None);
+        host.create_modpack(
+            "pack".to_string(),
+            "1.21.1".to_string(),
+            quadrant_core::models::ModLoader::Fabric,
+        )
+        .await
+        .unwrap();
+        let apply = host.launcher().apply_modpack("b", "pack", false);
+        apply.await.unwrap();
+        host.launcher().delete("c").await.unwrap();
+
+        let name = host.restore_deleted(&deleted.id).await.unwrap();
+        assert_eq!(name, "pack (2)");
+        assert_eq!(applied("a"), Some(name.clone()));
+        assert_eq!(applied("b").as_deref(), Some("pack"));
+        assert_eq!(host.launcher().for_modpack(&name).unwrap().id(), "a");
+        host.launcher().detach_modpack("a").await.unwrap();
+        let own = host
+            .launcher()
+            .game_folder("a")
+            .unwrap()
+            .join("mods/own.jar");
+        assert!(own.is_file());
     }
 
     /// Before Quadrant knew Prism, the way to use both was to choose an

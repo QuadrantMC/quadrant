@@ -220,7 +220,7 @@ fn put_in_game_dir(dir: &GameDir, kind: ContentKind, file: &Path, file_name: &st
 }
 
 /// Copies `file` over `target` in one step and returns its SHA-512.
-fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
+pub(crate) fn copy_into_place(file: &Path, target: &Path) -> Result<String> {
     // Writing through a link would replace whatever file it points at.
     if target.is_symlink() {
         return Err(anyhow::Error::from(ErrorCode::FileAccess));

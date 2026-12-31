@@ -18,7 +18,7 @@ use super::{
 
 mod listing;
 
-pub(super) use listing::files;
+pub(super) use listing::{data_pack_files, files};
 
 pub(super) const API: Api = Api {
     base: "https://api.modrinth.com",
@@ -414,6 +414,7 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> 
                 )
             },
             file_name: jar.file_name.clone(),
+            published: Some(identifier.date_published),
         });
     }
 

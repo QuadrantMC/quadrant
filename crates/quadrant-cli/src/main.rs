@@ -3,6 +3,7 @@ mod args;
 mod config;
 mod content;
 mod deeplink;
+mod deleted;
 mod i18n;
 #[cfg(feature = "launcher")]
 mod instance;
@@ -10,6 +11,7 @@ mod instance;
 mod krunner;
 #[cfg(feature = "launcher")]
 mod launcher;
+mod loose;
 #[cfg(feature = "launcher")]
 mod minecraft;
 mod misc;
@@ -92,6 +94,9 @@ enum Command {
     /// Link modpacks to Prism Launcher instances.
     #[command(subcommand)]
     Prism(prism::PrismCommand),
+    /// List what was deleted lately, and put it back.
+    #[command(subcommand)]
+    Deleted(deleted::DeletedCommand),
     /// Sign in to Quadrant ID and show the account.
     #[command(subcommand)]
     Account(account::AccountCommand),
@@ -264,6 +269,7 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Mod(command) => mods::run(command, ctx).await,
         Command::Content(command) => content::run(command, ctx).await,
         Command::Prism(command) => prism::run(command, ctx).await,
+        Command::Deleted(command) => deleted::run(command, ctx).await,
         Command::Account(command) => account::run(command, ctx).await,
         #[cfg(feature = "launcher")]
         Command::Minecraft(command) => {
@@ -324,7 +330,10 @@ mod tests {
     #[test]
     fn a_build_without_the_launcher_has_no_command_for_it() {
         let command = Cli::command();
-        for name in ["minecraft", "instance"] {
+        for name in [
+            "minecraft",
+            "instance",
+        ] {
             let is_there = command.find_subcommand(name).is_some();
             assert_eq!(is_there, cfg!(feature = "launcher"), "{name}");
         }

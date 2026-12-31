@@ -1,6 +1,7 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
 use anyhow::anyhow;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -197,6 +198,9 @@ pub struct IdentifiedMod {
     pub installed_mod: InstalledMod,
     /// File name of the local mod file.
     pub file_name: String,
+    /// When the provider got the file.
+    #[serde(skip)]
+    pub published: Option<DateTime<Utc>>,
 }
 
 /// Checks a provider project or file id before it goes into a request path.

@@ -20,6 +20,7 @@ mod notifications;
 mod pack_pushes;
 mod pack_updates;
 mod prism;
+mod recently_deleted;
 mod session;
 pub mod sign_in;
 #[cfg(feature = "single-instance")]
@@ -359,9 +360,13 @@ impl QuadrantHost {
         Ok(self.get_minecraft_folder()?.join("modpacks"))
     }
 
-    /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days).
+    /// Prunes the shared mod cache by the `cacheKeepAlive` setting (days), and
+    /// deletes for good what was deleted long ago.
     /// Hosts run it once in the background at launch; lookups never prune.
     pub async fn prune_mod_cache(&self) -> Result<()> {
+        if let Err(error) = self.empty_recently_deleted().await {
+            log::warn!("Couldn't empty what was recently deleted: {error:#}");
+        }
         quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
@@ -410,31 +415,6 @@ impl QuadrantHost {
     /// path, so a frontend never names a folder for itself.
     pub fn content_folder(&self, location_id: &str, mod_type: ModType) -> Result<PathBuf> {
         self.inner.content.folder(location_id, mod_type)
-    }
-
-    /// Copies installed packs from one content location into another, returning
-    /// how many were copied.
-    pub fn copy_content(
-        &self,
-        from_location: &str,
-        to_location: &str,
-        mod_type: ModType,
-        file_names: Vec<String>,
-    ) -> Result<usize> {
-        self.inner
-            .content
-            .copy(from_location, to_location, mod_type, &file_names)
-    }
-
-    /// Permanently removes installed packs from one content location,
-    /// returning how many were removed.
-    pub fn delete_content(
-        &self,
-        location: &str,
-        mod_type: ModType,
-        file_names: Vec<String>,
-    ) -> Result<usize> {
-        self.inner.content.delete(location, mod_type, &file_names)
     }
 
     /// Signs out: asks the server to end the session, then deletes the local

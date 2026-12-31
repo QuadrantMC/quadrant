@@ -1,4 +1,4 @@
-//! Copying and deleting the folders of instances, which can have many GB.
+//! Deleting the folders of instances, which can have many GB.
 
 use std::{
     io::ErrorKind,
@@ -47,33 +47,4 @@ impl Drop for Leftover {
             }
         }
     }
-}
-
-/// Copies `from` to `to` except for the paths in it that `skip` names. A link
-/// is copied as one, so a modpack or a shared folder isn't doubled.
-pub(super) fn copy_folder(
-    from: &Path,
-    to: &Path,
-    skip: &dyn Fn(&Path) -> bool,
-) -> crate::Result<()> {
-    let mut folders = vec![PathBuf::new()];
-    while let Some(folder) = folders.pop() {
-        std::fs::create_dir_all(to.join(&folder))?;
-        for entry in std::fs::read_dir(from.join(&folder))? {
-            let entry = entry?;
-            let path = folder.join(entry.file_name());
-            if skip(&path) {
-                continue;
-            }
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
-                crate::game_dir::copy_link(&entry.path(), &to.join(&path))?;
-            } else if kind.is_dir() {
-                folders.push(path);
-            } else if kind.is_file() {
-                std::fs::copy(entry.path(), to.join(&path))?;
-            }
-        }
-    }
-    Ok(())
 }

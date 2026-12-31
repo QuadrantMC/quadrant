@@ -166,6 +166,24 @@ impl Provider {
         }
     }
 
+    /// The project's newest files that are data packs.
+    pub(crate) async fn data_pack_files(
+        self,
+        id: &str,
+        minecraft: Option<String>,
+    ) -> Result<FilePage> {
+        match self {
+            Self::CurseForge => {
+                let query = FileQuery {
+                    minecraft,
+                    ..FileQuery::default()
+                };
+                curseforge::files(id, query).await
+            }
+            Self::Modrinth => modrinth::data_pack_files(id, minecraft).await,
+        }
+    }
+
     /// The user names of the project's authors.
     pub async fn owners(self, id: &str) -> Result<Vec<String>> {
         match self {

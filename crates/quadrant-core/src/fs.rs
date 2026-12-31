@@ -1,5 +1,7 @@
 //! Files on disk whatever is in them: locking and writing them, their hashes,
-//! and the names they can have.
+//! and the names they can have. Whole folders are in [`folders`].
+
+pub(crate) mod folders;
 
 use std::{
     io::{Read, Write},

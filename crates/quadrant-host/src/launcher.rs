@@ -50,6 +50,7 @@ use quadrant_core::{
     models::{InstallProgress, LogLine, ModLoader, stated_version},
     pack_dir::PackDir,
     ports::EventSink as _,
+    recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use serde::Serialize;
 
@@ -60,6 +61,7 @@ pub use slot::Stop;
 
 use output::Output;
 use slot::Job;
+pub(crate) use slot::Slot;
 
 /// What an instance does at the moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -240,9 +242,16 @@ impl Launcher {
         copy.await?
     }
 
-    /// Deletes the instance with its worlds, and nothing of a modpack that is
-    /// applied to it.
+    /// [`Self::move_to_deleted`] for whoever offers no way back.
     pub async fn delete(&self, id: &str) -> Result<()> {
+        self.move_to_deleted(id).await.map(drop)
+    }
+
+    /// Moves the instance with its worlds to what was recently deleted, and
+    /// nothing of a modpack that is applied to it.
+    /// [`QuadrantHost::restore_deleted`](crate::QuadrantHost::restore_deleted)
+    /// brings it back.
+    pub async fn move_to_deleted(&self, id: &str) -> Result<DeletedItem> {
         let mut slot = self.claim(id).await?;
         // Windows doesn't move a folder with an open file in it.
         slot.unlock_file();
@@ -254,6 +263,53 @@ impl Launcher {
             instances.delete(&id)
         });
         deleted.await?
+    }
+
+    pub(crate) fn restore(&self, deleted: &str) -> Result<String> {
+        self.inner.instances.restore(deleted)
+    }
+
+    /// Keeps the game of an instance from starting while something is put back
+    /// into it.
+    pub(crate) async fn claim_if_there(&self, id: &str) -> Result<Slot> {
+        if self.inner.instances.get(id).is_err() {
+            return Err(ErrorCode::DeletedFromMissing.into());
+        }
+        self.claim(id).await
+    }
+
+    /// Applies a modpack that is back to the instances that had it, unless they
+    /// are gone or run something else by now.
+    pub(crate) fn give_back_modpack(&self, name: &str, places: &ModpackPlaces) {
+        for id in &places.instances {
+            let given = self.inner.config.minecraft_folder().and_then(|mc_folder| {
+                let game_dir = self.inner.instances.game_dir(id)?;
+                let runs_another = game_dir.applied_pack(&mc_folder).is_some()
+                    || game_dir
+                        .stray_mods(&mc_folder)
+                        .is_some_and(|it| it.is_there);
+                if runs_another || self.inner.instances.get(id).is_err() {
+                    return Ok(());
+                }
+                self.inner.instances.apply_modpack(id, &mc_folder, name)
+            });
+            if let Err(error) = given {
+                log::warn!("The instance {id:?} didn't get {name:?} back: {error:#}");
+            }
+        }
+        if let Some(id) = &places.bound {
+            let is_free = self.bound_to(name).is_none();
+            if is_free && let Err(error) = self.inner.instances.bind(name, Some(id)) {
+                log::warn!("The modpack {name:?} didn't get its instance back: {error:#}");
+            }
+        }
+    }
+
+    /// The instance that a modpack is always played with.
+    pub(crate) fn bound_to(&self, modpack: &str) -> Option<String> {
+        let instances = self.inner.instances.list().ok()?.instances;
+        let mut bound = instances.iter().filter(|it| it.is_bound_to(modpack));
+        Some(bound.next()?.id().to_string())
     }
 
     /// The folder the game runs in.
@@ -319,7 +375,7 @@ impl Launcher {
         let applied = instances.apply_modpack(instance.id(), &mc_folder, modpack);
         if let Err(error) = applied {
             // Without the modpack it is not what anybody asked for.
-            instances.delete(instance.id())?;
+            instances.erase(instance.id())?;
             return Err(error);
         }
         Ok(instance)

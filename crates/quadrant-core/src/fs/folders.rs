@@ -1,0 +1,286 @@
+//! Folders with everything in them: copying, moving and measuring them, and a
+//! free name for one more.
+
+use std::{
+    io::{Error, ErrorKind, Result},
+    path::{Path, PathBuf},
+};
+
+#[cfg(target_os = "windows")]
+pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn create_link(target: &Path, link: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// Makes `to` a link to where the link `from` leads.
+pub(crate) fn copy_link(from: &Path, to: &Path) -> Result<()> {
+    let target = from.read_link()?;
+    #[cfg(target_os = "windows")]
+    if !from.is_dir() {
+        return std::os::windows::fs::symlink_file(target, to);
+    }
+    create_link(&target, to)
+}
+
+/// Copies `from` to `to` except for the paths in it that `skip` names. A link
+/// is copied as one, so a modpack or a shared folder isn't doubled.
+pub(crate) fn copy_folder(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        std::fs::create_dir_all(to.join(&folder))?;
+        for entry in std::fs::read_dir(from.join(&folder))? {
+            let entry = entry?;
+            let path = folder.join(entry.file_name());
+            if skip(&path) {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                copy_link(&entry.path(), &to.join(&path))?;
+            } else if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                std::fs::copy(entry.path(), to.join(&path))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Moves a file, a folder or a link to `to`, where nothing is. On the same drive
+/// that takes a moment whatever its size. To another one it is copied first, so
+/// that it is whole in one of the two places whenever this is cut short.
+pub(crate) fn move_path(from: &Path, to: &Path) -> Result<()> {
+    match std::fs::rename(from, to) {
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => move_across(from, to),
+        moved => moved,
+    }
+}
+
+fn move_across(from: &Path, to: &Path) -> Result<()> {
+    let partial = partial_beside(to)?;
+    let copied = copy_any(from, &partial).and_then(|()| std::fs::rename(&partial, to));
+    if copied.is_err() {
+        let _ = remove_any(&partial);
+        return copied;
+    }
+    remove_any(from)
+}
+
+fn copy_any(from: &Path, to: &Path) -> Result<()> {
+    let kind = from.symlink_metadata()?.file_type();
+    if kind.is_symlink() {
+        copy_link(from, to)
+    } else if kind.is_dir() {
+        copy_folder(from, to, &|_| false)
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Deletes a file, a folder or a link, and nothing that a link leads to.
+pub(crate) fn remove_any(path: &Path) -> Result<()> {
+    let kind = path.symlink_metadata()?.file_type();
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::FileTypeExt as _;
+        if kind.is_symlink_dir() {
+            return std::fs::remove_dir(path);
+        }
+    }
+    if kind.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
+const PARTIAL: (&str, &str) = (".quadrant-", ".part");
+
+/// A new name beside `path` for something that isn't whole yet.
+pub(crate) fn partial_beside(path: &Path) -> Result<PathBuf> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "path has no parent"))?;
+    let (before, after) = PARTIAL;
+    let id = uuid::Uuid::new_v4().simple();
+    Ok(folder.join(format!("{before}{id}{after}")))
+}
+
+/// Whether [`partial_beside`] made this name.
+pub(crate) fn is_partial(name: &str) -> bool {
+    let (before, after) = PARTIAL;
+    name.starts_with(before) && name.ends_with(after)
+}
+
+/// Deletes what [`partial_beside`] named in `folder` and was cut short. Only for
+/// whoever keeps everybody else from working there.
+pub(crate) fn remove_partial(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if is_partial(&entry.file_name().to_string_lossy())
+            && let Err(error) = remove_any(&entry.path())
+        {
+            log::warn!("Couldn't delete {}: {error}", entry.path().display());
+        }
+    }
+}
+
+/// How many bytes the files of `path` have, without what links lead to. What
+/// can't be read counts as nothing.
+pub(crate) fn size_of(path: &Path) -> u64 {
+    let Ok(metadata) = path.symlink_metadata() else {
+        return 0;
+    };
+    if !metadata.is_dir() {
+        return if metadata.is_file() {
+            metadata.len()
+        } else {
+            0
+        };
+    }
+    let mut size = 0;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(kind) if kind.is_file() => {
+                    size += entry.metadata().map_or(0, |metadata| metadata.len());
+                }
+                _ => {}
+            }
+        }
+    }
+    size
+}
+
+/// How many bytes can still be written to the drive that `folder` is on.
+#[cfg(unix)]
+pub(crate) fn free_space(folder: &Path) -> Result<u64> {
+    let drive = rustix::fs::statvfs(folder)?;
+    Ok(drive.f_bavail.saturating_mul(drive.f_frsize))
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn free_space(folder: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let name: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: `name` ends with a zero, and the two amounts not wanted may be null.
+    let asked = unsafe {
+        GetDiskFreeSpaceExW(
+            name.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if asked == 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(free)
+}
+
+/// `name` in `folder`, or with the lowest number that makes it a name nothing
+/// there has. `numbered` puts the number into it.
+pub(crate) fn free_path(
+    folder: &Path,
+    name: &str,
+    numbered: impl Fn(&str, u32) -> String,
+) -> PathBuf {
+    std::iter::once(name.to_string())
+        .chain((2..).map(|number| numbered(name, number)))
+        .map(|name| folder.join(name))
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("the numbers don't end")
+}
+
+/// `World (2)`, and `Pack (2).zip` for a file.
+pub(crate) fn numbered(name: &str, number: u32) -> String {
+    const ENDINGS: [&str; 4] = [".zip.disabled", ".zip", ".png", ".disabled"];
+    let lowercase = name.to_ascii_lowercase();
+    let ending = ENDINGS
+        .iter()
+        .find(|ending| lowercase.ends_with(*ending) && lowercase.len() > ending.len());
+    let (stem, ending) = name.split_at(name.len() - ending.map_or(0, |ending| ending.len()));
+    format!("{stem} ({number}){ending}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_name_gets_a_number_before_its_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, then) in [
+            ("World", "World (2)"),
+            ("Pack.zip", "Pack (2).zip"),
+            ("Pack.ZIP.disabled", "Pack (2).ZIP.disabled"),
+            ("v1.2", "v1.2 (2)"),
+            (".zip", ".zip (2)"),
+        ] {
+            let free = |name: &str| free_path(dir.path(), name, numbered);
+            assert_eq!(free(name), dir.path().join(name));
+            std::fs::write(dir.path().join(name), "").unwrap();
+            assert_eq!(free(name), dir.path().join(then));
+            std::fs::create_dir(dir.path().join(then)).unwrap();
+            assert!(free(name).to_string_lossy().contains("(3)"));
+        }
+    }
+
+    #[test]
+    fn moving_to_another_drive_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("world");
+        std::fs::create_dir_all(from.join("region")).unwrap();
+        std::fs::write(from.join("region/r.0.0.mca"), "chunks").unwrap();
+        assert_eq!(size_of(&from), 6);
+        let to = dir.path().join("there");
+        move_across(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(
+            std::fs::read(to.join("region/r.0.0.mca")).unwrap(),
+            b"chunks"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // Nowhere to put it: it stays, and nothing half done is left.
+        let file = to.join("level.dat");
+        std::fs::write(&file, "level").unwrap();
+        let nowhere = file.join("there");
+        assert!(move_across(&to, &nowhere).is_err());
+        assert!(to.join("region/r.0.0.mca").is_file());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_removed_copied_and_measured_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("mine.txt"), "mine").unwrap();
+        let link = dir.path().join("link");
+        create_link(&elsewhere, &link).unwrap();
+        assert_eq!(size_of(&link), 0);
+        let copy = dir.path().join("copy");
+        copy_any(&link, &copy).unwrap();
+        assert_eq!(copy.read_link().unwrap(), elsewhere);
+        remove_any(&link).unwrap();
+        assert!(!link.is_symlink() && elsewhere.join("mine.txt").is_file());
+    }
+
+    #[test]
+    fn a_drive_says_what_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_space(dir.path()).unwrap() > 0);
+        assert!(free_space(&dir.path().join("missing")).is_err());
+    }
+}

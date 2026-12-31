@@ -4,6 +4,7 @@
 use crate::{
     Result,
     error::ErrorCode,
+    fs::folders::create_link,
     models::ModType,
     pack_dir::{PackDir, PacksLock},
 };
@@ -142,6 +143,13 @@ impl GameDir {
         self.mods().is_symlink()
     }
 
+    /// Whether there are mods, or a pack that has none on purpose. A link to a
+    /// pack that is gone is nothing, and so is the empty folder a loader makes.
+    pub(crate) fn has_mods(&self) -> bool {
+        let mods = std::fs::read_dir(self.mods());
+        mods.is_ok_and(|mut mods| self.is_linked() || mods.next().is_some())
+    }
+
     /// Makes `mods` a link to the pack. A real folder there is set aside, and
     /// put back when linking fails.
     pub(crate) fn link(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
@@ -203,27 +211,6 @@ impl GameDir {
     fn mods(&self) -> PathBuf {
         self.root.join("mods")
     }
-}
-
-#[cfg(target_os = "windows")]
-fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn create_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-/// Makes `to` a link to where the link `from` leads.
-#[cfg(feature = "launcher")]
-pub(crate) fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
-    let target = from.read_link()?;
-    #[cfg(target_os = "windows")]
-    if !from.is_dir() {
-        return std::os::windows::fs::symlink_file(target, to);
-    }
-    create_link(&target, to)
 }
 
 /// Removes a link and leaves what it points at. Windows keeps links to folders

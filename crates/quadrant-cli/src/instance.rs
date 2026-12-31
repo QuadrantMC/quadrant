@@ -25,6 +25,7 @@ use serde_json::json;
 
 use crate::{
     Ctx, args,
+    deleted::way_back,
     output::{Report, confirm, table},
 };
 use choices::{Choices, LoaderChoice};
@@ -41,7 +42,7 @@ pub enum InstanceCommand {
     Set(Box<SetArgs>),
     /// Copy an instance with its worlds and mods.
     Duplicate { instance: String, name: String },
-    /// Delete an instance with its worlds.
+    /// Delete an instance with its worlds. It can be put back for 30 days.
     Delete {
         instance: String,
         /// Don't ask for confirmation.
@@ -169,8 +170,10 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
                 show::losses(&folder)
             );
             confirm(&question, yes)?;
-            launcher.delete(&id).await?;
-            Ok(Report::message(format!("Deleted {id}.")))
+            let deleted = launcher.move_to_deleted(&id).await?;
+            Report::new(&deleted, |deleted| {
+                format!("Deleted {id}. {}", way_back(deleted))
+            })
         }
         InstanceCommand::Versions { all } => versions(launcher, all).await,
         InstanceCommand::Loaders { minecraft, loader } => {
@@ -224,7 +227,7 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
 }
 
 /// The id of the instance that `named` is the id or the name of.
-fn find(launcher: &Launcher, named: &str) -> Result<String> {
+pub fn find(launcher: &Launcher, named: &str) -> Result<String> {
     if launcher.get(named).is_ok() {
         return Ok(named.to_string());
     }

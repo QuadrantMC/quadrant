@@ -49,16 +49,34 @@ impl ListedVersion {
 }
 
 pub(in super::super) async fn files(id: &str, query: FileQuery) -> Result<FilePage> {
+    let loader = query.loader.and_then(|loader| loader.modrinth_slug());
+    list(id, query.minecraft, loader, query.offset).await
+}
+
+/// The versions of a project that are data packs. A mod can have some too.
+pub(in super::super) async fn data_pack_files(
+    id: &str,
+    minecraft: Option<String>,
+) -> Result<FilePage> {
+    list(id, minecraft, Some("datapack"), 0).await
+}
+
+async fn list(
+    id: &str,
+    minecraft: Option<String>,
+    loader: Option<&str>,
+    offset: u32,
+) -> Result<FilePage> {
     let id = check_provider_id(id, false)?;
     let mut params = vec![
         ("include_changelog", "false".to_string()),
         ("limit", FILES_PER_PAGE.to_string()),
-        ("offset", query.offset.to_string()),
+        ("offset", offset.to_string()),
     ];
-    if let Some(version) = query.minecraft {
+    if let Some(version) = minecraft {
         params.push(("game_versions", serde_json::to_string(&[version])?));
     }
-    if let Some(loader) = query.loader.and_then(|loader| loader.modrinth_slug()) {
+    if let Some(loader) = loader {
         params.push(("loaders", serde_json::to_string(&[loader])?));
     }
     let versions: List<ListedVersion> = API
@@ -70,7 +88,7 @@ pub(in super::super) async fn files(id: &str, query: FileQuery) -> Result<FilePa
         .filter_map(ListedVersion::into_file)
         .collect();
     files.sort_by_key(|file| std::cmp::Reverse(file.published));
-    Ok(FilePage::new(files, query.offset, listed))
+    Ok(FilePage::new(files, offset, listed))
 }
 
 #[cfg(test)]

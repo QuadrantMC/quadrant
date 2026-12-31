@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
+    deleted::way_back,
     output::{Report, confirm, date, table},
 };
 
@@ -214,8 +215,10 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
         ModpackCommand::Delete { name, yes } => {
             find_modpack(host, &name).await?;
             confirm(&format!("Delete the modpack {name} and its mods?"), yes)?;
-            host.delete_modpack(name.clone()).await?;
-            Ok(Report::message(format!("Deleted {name}.")))
+            let deleted = host.move_modpack_to_deleted(&name)?;
+            Report::new(&deleted, |deleted| {
+                format!("Deleted {name}. {}", way_back(deleted))
+            })
         }
         ModpackCommand::Apply { name } => {
             if find_modpack(host, &name).await?.is_applied {
