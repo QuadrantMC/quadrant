@@ -43,7 +43,7 @@ pub struct Item {
 }
 
 pub enum Becomes {
-    /// A mod of the modpack, or a resource pack or shader of the game.
+    /// A mod, resource pack or shader of the modpack, or a pack of the game.
     Part,
     World,
     DataPack,

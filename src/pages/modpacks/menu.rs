@@ -34,7 +34,7 @@ use crate::{
     launcher,
     local_packs::LocalPacks,
     ops::InFlight,
-    pages::{dialog_choice, pack_ui::changeable},
+    pages::{content_words, dialog_choice, pack_ui::changeable},
     snackbar::{self, SnackbarKind},
     theme::{self, Tone},
     widgets::{self, Button},
@@ -357,7 +357,14 @@ fn is_playing(name: &str, cx: &mut App) -> bool {
 /// worlds.
 pub(super) fn delete(name: String, window: &mut Window, cx: &mut App) {
     let title = t_with("confirmDeleteModpack", &[("name", &name)]);
-    let text = t("confirmDeleteModpackText");
+    let packs = LocalPacks::global(cx);
+    let pack = packs.read(cx).named(&name);
+    let text = t(
+        match pack.is_some_and(|pack| content_words::has_packs(&pack.mods)) {
+            true => "confirmDeleteModpackFilesText",
+            false => "confirmDeleteModpackText",
+        },
+    );
     #[cfg(feature = "launcher")]
     let text = match worlds_stay(&name, cx) {
         Some(stay) => format!("{text}\n\n{stay}").into(),

@@ -112,8 +112,8 @@ impl Target {
         }
     }
 
-    /// Whose folder gets resource packs and shaders. `None` for every game that
-    /// plays the modpack.
+    /// Whose folder gets resource packs and shaders. `None` where the modpack
+    /// does.
     pub fn location(&self) -> Option<String> {
         match self {
             Self::Modpack { .. } => None,

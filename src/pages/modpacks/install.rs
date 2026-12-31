@@ -23,7 +23,9 @@ use crate::{
     dialog::{self, Ask},
     events::HostEvents,
     i18n::{describe, t, t_with},
+    local_packs::LocalPacks,
     ops::{Ended, InFlight},
+    pages::content_words,
     snackbar::{self, SnackbarKind},
     theme::Tone,
     widgets::{self, Button},
@@ -172,8 +174,14 @@ impl Installer {
                     return start_reviewed(op, &name, review, window, cx);
                 }
                 let title = t_with("replaceModpackQuestion", &[("name", &name)]);
+                let packs = LocalPacks::global(cx);
+                let replaced = packs.read(cx).named(&name);
+                let text = match replaced.is_some_and(|it| content_words::has_packs(&it.mods)) {
+                    true => "replaceModpackFilesText",
+                    false => "replaceModpackText",
+                };
                 Ask::destructive(title, t("replace")).open(
-                    dialog::text(t_with("replaceModpackText", &[("name", &name)])),
+                    dialog::text(t_with(text, &[("name", &name)])),
                     move |window, cx| start_reviewed(op, &name, review, window, cx),
                     window,
                     cx,
