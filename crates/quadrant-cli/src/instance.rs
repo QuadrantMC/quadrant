@@ -233,10 +233,16 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
 
 /// The id of the instance that `named` is the id or the name of.
 fn find(launcher: &Launcher, named: &str) -> Result<String> {
-    if launcher.get(named).is_ok() {
+    let list = launcher.list()?;
+    // Not by whether its folder is there: Windows and macOS find that in any
+    // case, and an id is compared exactly everywhere else.
+    if list
+        .instances
+        .iter()
+        .any(|info| info.instance.id() == named)
+    {
         return Ok(named.to_string());
     }
-    let list = launcher.list()?;
     let mut ids = list
         .instances
         .iter()
