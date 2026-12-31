@@ -35,12 +35,14 @@ pub enum Ready {
     Working,
 }
 
+/// What the confirm button says now.
+type Confirm = Box<dyn Fn(&App) -> SharedString>;
 type OnCancel = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// A dialog to open: what it asks and what its confirm button says.
 pub struct Ask {
     title: SharedString,
-    confirm: SharedString,
+    confirm: Confirm,
     destructive: bool,
     of_launcher: bool,
     /// Taken by the first answer: until the next frame a second press still
@@ -51,9 +53,10 @@ pub struct Ask {
 impl Ask {
     /// With a green confirm button at the start of its row.
     pub fn new(title: impl Into<SharedString>, confirm: impl Into<SharedString>) -> Self {
+        let confirm = confirm.into();
         Self {
             title: title.into(),
-            confirm: confirm.into(),
+            confirm: Box::new(move |_| confirm.clone()),
             destructive: false,
             of_launcher: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
@@ -66,6 +69,14 @@ impl Ask {
         Self {
             destructive: true,
             ..Self::new(title, confirm)
+        }
+    }
+
+    /// With a confirm button that says how much it would do.
+    pub fn confirm_with(self, confirm: impl Fn(&App) -> SharedString + 'static) -> Self {
+        Self {
+            confirm: Box::new(confirm),
+            ..self
         }
     }
 
@@ -113,7 +124,7 @@ impl Ask {
 
     /// Opens a dialog that can only be confirmed while it is `ready`, and
     /// that then stays open until `on_confirm`, or what it starts, closes the
-    /// one it is given.
+    /// one it is given. While that works, a press outside doesn't cancel it.
     pub fn open_form<B: IntoElement>(
         self,
         body: impl Fn(&mut Window, &mut App) -> B + 'static,
@@ -159,7 +170,7 @@ impl Ask {
             let (entered, pressed) = (confirm.clone(), confirm.clone());
             let (dismissed, cancelled) = (on_cancel.clone(), on_cancel.clone());
             let confirm_button =
-                widgets::pill_button("confirm", tone, self.confirm.clone(), None, cx)
+                widgets::pill_button("confirm", tone, (self.confirm)(cx), None, cx)
                     .debug_selector(|| "confirm".into())
                     .loading(ready == Ready::Working)
                     .map(widgets::disabled_when(ready != Ready::Yes))
@@ -178,6 +189,7 @@ impl Ask {
                 .border_0()
                 .p_8()
                 .w(width(window))
+                .overlay_closable(ready != Ready::Working)
                 .title(
                     widgets::heading(self.title.clone())
                         .text_xl()
@@ -405,6 +417,11 @@ mod tests {
             assert_eq!(answers.borrow().len(), confirmed, "{ready:?}");
             assert!(is_open(&mut cx), "{ready:?}");
         }
+        let size = cx.update(|window, _| window.viewport_size());
+        let outside = gpui::point(size.width - px(10.), size.height - px(10.));
+        cx.simulate_click(outside, Modifiers::default());
+        cx.run_until_parked();
+        assert!(is_open(&mut cx), "a stray press ended what it does");
         press("escape", &mut cx);
         assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
         assert!(!is_open(&mut cx));
