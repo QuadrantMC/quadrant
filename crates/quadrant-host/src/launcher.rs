@@ -64,7 +64,7 @@ use quadrant_core::{
         options::InstanceOptions,
         shared::Shared,
     },
-    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, modpack_path, stated_version},
+    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, stated_version},
     pack_dir::PackDir,
     ports::{EventSink as _, SettingsStore as _},
     recently_deleted::{DeletedItem, ModpackPlaces},
@@ -395,7 +395,8 @@ impl Launcher {
         }
         let mc_folder = self.inner.config.minecraft_folder()?;
         let running = instances.running_pack(&mc_folder, modpack)?;
-        let is_there = |name: &String| modpack_path(&mc_folder, name).is_dir();
+        let packs = PackDir::all(&mc_folder)?;
+        let is_there = |name: &String| packs.iter().any(|pack| pack.name() == name);
         let running = running.iter().filter_map(|id| self.get(id).ok());
         let running = running.filter(|info| !info.instance.bound_modpacks().iter().any(is_there));
         if let Some(info) = running.max_by_key(InstanceInfo::suits_its_modpack) {

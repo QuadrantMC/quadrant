@@ -745,6 +745,22 @@ async fn a_modpack_doesnt_take_the_worlds_of_another() {
     assert_ne!(launcher.for_modpack(PACK).unwrap().id(), id);
 }
 
+/// A file manager changed the case of its name, which only counts on Linux.
+#[tokio::test]
+async fn a_modpack_isnt_taken_for_another_by_its_old_case() {
+    let folders = Folders::new();
+    folders.write_pack(&[] as &[InstalledMod]);
+    let host = folders.host();
+    let launcher = host.launcher();
+    let id = launcher.for_modpack(PACK).unwrap().id().to_string();
+    launcher.bind_modpack(PACK, Some(&id)).unwrap();
+    let path = |name| quadrant_core::models::modpack_path(&folders.mc_folder, name);
+    fs::rename(path(PACK), path("between")).unwrap();
+    fs::rename(path("between"), path("Pack")).unwrap();
+    launcher.apply_modpack(&id, "Pack", false).await.unwrap();
+    assert_eq!(launcher.for_modpack("Pack").unwrap().id(), id);
+}
+
 #[tokio::test]
 async fn a_modpack_gets_no_second_worlds_while_its_own_cant_be_read() {
     let folders = Folders::new();

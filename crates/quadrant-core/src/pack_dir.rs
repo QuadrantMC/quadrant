@@ -151,6 +151,12 @@ impl PackDir {
         Ok(packs)
     }
 
+    /// Whether the folder of a pack is called exactly this. Where case doesn't
+    /// count, a pack is also found by names that it doesn't have.
+    pub fn is_listed(mc_folder: &Path, name: &str) -> std::io::Result<bool> {
+        Ok(Self::all(mc_folder)?.iter().any(|pack| pack.name == name))
+    }
+
     pub(crate) fn mc_folder(&self) -> &Path {
         &self.mc_folder
     }

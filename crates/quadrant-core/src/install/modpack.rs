@@ -86,10 +86,7 @@ fn is_copy_of(pack: &PackDir, cloud_id: &str) -> bool {
 /// refused.
 fn validate_install_modpack_name(mc_folder: &Path, name: &str) -> Result<()> {
     validate_modpack_name(name)?;
-    let exists = PackDir::all(mc_folder)?
-        .iter()
-        .any(|pack| pack.name() == name);
-    if exists {
+    if PackDir::is_listed(mc_folder, name)? {
         Ok(())
     } else {
         validate_new_modpack_name(name)
