@@ -295,6 +295,7 @@ async fn a_game_goes_straight_into_what_it_is_told_once() {
         let options = PlayOptions {
             demo: true,
             straight_into,
+            ..PlayOptions::default()
         };
         code(games.launcher.play("a", options).await)
     };

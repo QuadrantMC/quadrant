@@ -1,6 +1,6 @@
 //! Which instance a modpack is always played with.
 
-use super::{Instance, Instances, InstancesLock};
+use super::{Instance, Instances, place::InstancesLock};
 use crate::Result;
 
 impl Instances {
@@ -28,7 +28,7 @@ impl Instances {
     /// it and for whether it was bound.
     fn rebind<'a>(
         &self,
-        _lock: &InstancesLock,
+        lock: &InstancesLock,
         pack: &str,
         now: impl Fn(&Instance, bool) -> Option<&'a str>,
     ) -> Result<()> {
@@ -43,7 +43,7 @@ impl Instances {
                 instance.bound_modpacks.sort();
             }
             if instance.bound_modpacks != before {
-                self.write(&instance)?;
+                lock.write(&instance)?;
             }
         }
         Ok(())

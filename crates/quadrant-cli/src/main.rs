@@ -24,6 +24,7 @@ mod notifications;
 mod output;
 mod pack_mods;
 mod prism;
+mod proxy;
 #[cfg(feature = "launcher")]
 mod screenshot;
 #[cfg(feature = "launcher")]
@@ -147,6 +148,9 @@ enum Command {
     /// Read and change Quadrant settings.
     #[command(subcommand)]
     Settings(settings::SettingsCommand),
+    /// Choose the proxy that Quadrant's connections go through.
+    #[command(subcommand)]
+    Proxy(proxy::ProxyCommand),
     /// Act on a mod, modpack or sign-in link like the desktop app does.
     Open(deeplink::OpenArgs),
     /// List the Minecraft release versions mods can target.
@@ -332,6 +336,7 @@ async fn dispatch(command: Command, ctx: &Ctx) -> Result<Report> {
         Command::Sync(command) => sync::run(command, ctx).await,
         Command::Uploads(command) => uploads::run(command, ctx).await,
         Command::Settings(command) => settings::run(command, ctx).await,
+        Command::Proxy(command) => proxy::run(command, ctx),
         Command::Open(link) => deeplink::open(link, ctx).await,
         Command::Versions => misc::versions().await,
         Command::News => misc::news().await,

@@ -10,20 +10,22 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chrono::Utc;
+use chrono::{Local, Utc};
 use quadrant_core::{
     account::minecraft::MinecraftError,
     error::ErrorCode,
     events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
     launcher::{
-        command::{self, GameCommand, Start},
+        command::{self, GameCommand, Named, Start},
         files::Check,
         graphics::{self, Graphics},
+        graphics_cards,
         install::install_java,
         instance::Instance,
-        java,
+        java::{self, WrongJava},
         loaders::{self, InstalledGame},
         options::StartOptions,
+        recording::Recording,
         servers,
         worlds::world_path,
     },
@@ -41,6 +43,7 @@ use super::{
     record::Record,
     run::Running,
     slot::Slot,
+    wrong_java,
 };
 use crate::minecraft::Player;
 
@@ -53,9 +56,14 @@ pub struct PlayOptions {
     /// the instance says. Opening a world works since Minecraft 1.20. An older
     /// one starts at its title screen.
     pub straight_into: Option<QuickPlay>,
+    /// Starts it with a Java that can't run its version, too.
+    pub any_java: bool,
+    /// Has Java record what the game does. See [`Launcher::recordings`].
+    pub record: bool,
 }
 
-/// Why no game started. Each program has its own words for the first three.
+/// Why no game started. Each program has its own words for all but
+/// the last.
 #[derive(Debug)]
 pub enum PlayError {
     /// There is no Minecraft session. With `PasswordRequired`,
@@ -66,6 +74,11 @@ pub enum PlayError {
     Cancelled,
     /// The command before the game failed, with this exit code if it has one.
     PreLaunch(Option<i32>),
+    /// The user chose a Java that can't run the version. Nothing was
+    /// downloaded. [`JavaChoice::Automatic`](quadrant_core::models::JavaChoice)
+    /// solves it, and with [`PlayOptions::any_java`] or after
+    /// [`Launcher::accept_java`] the game starts all the same.
+    WrongJava(WrongJava),
     Failed(anyhow::Error),
 }
 
@@ -81,6 +94,14 @@ impl fmt::Display for PlayError {
                 )
             }
             Self::PreLaunch(None) => f.write_str("the command before the game was ended"),
+            Self::WrongJava(WrongJava {
+                minecraft_version,
+                needed,
+                chosen,
+            }) => write!(
+                f,
+                "Minecraft {minecraft_version} needs Java {needed} and can't run with Java {chosen}"
+            ),
             Self::Failed(error) => write!(f, "{error:#}"),
         }
     }
@@ -168,7 +189,7 @@ impl Launcher {
         Ok(())
     }
 
-    async fn start(&self, slot: &Slot, options: &PlayOptions) -> Result<Running> {
+    async fn start(&self, slot: &Slot, play: &PlayOptions) -> Result<Running> {
         let id = &slot.id;
         let instances = &self.inner.instances;
         let instance = instances.get(id)?;
@@ -182,22 +203,28 @@ impl Launcher {
             return Err(PlayError::Failed(ErrorCode::InstanceModpackMissing.into()));
         }
         let game_folder = self.game_folder(id)?;
-        match &options.straight_into {
+        match &play.straight_into {
             Some(QuickPlay::World { folder }) => drop(world_path(&game_folder, folder)?),
             Some(QuickPlay::Server { address }) => servers::check_address(address)?,
             None => {}
         }
-        let (is_demo, straight_into) = (options.demo, options.straight_into.clone());
         let mut options = instance.options.resolve(&self.inner.config.entries()?)?;
-        options.quick_play = straight_into.or(options.quick_play);
-        let mut player = match is_demo {
+        options.quick_play = play.straight_into.clone().or(options.quick_play);
+        let mut player = match play.demo {
             true => None,
             false => Some(self.player().await?),
         };
 
-        let prepared = self
+        if !play.any_java
+            && let Some(wrong) = self.wrong_java(&instance, &options.java).await?
+        {
+            return Err(PlayError::WrongJava(wrong));
+        }
+
+        let mut prepared = self
             .prepare(slot, &instance, &options, Check::Quick)
             .await?;
+        graphics_cards::choose(options.graphics_card, &mut prepared.graphics.env).await;
         // A download can outlast a session.
         if let Some(Player::Online(session)) = &player
             && !session.is_fresh()
@@ -206,6 +233,12 @@ impl Launcher {
         }
         let Prepared { game, graphics, .. } = &prepared;
         game.game.assets.place(&game_folder).await?;
+        let run_folder = instances.run_folder(id)?;
+        let recording = play.record.then(|| {
+            let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+            Recording::prepare(&graphics.java, &run_folder, &name)
+        });
+        let recording = recording.transpose()?;
         let command = GameCommand::new(&Start {
             shared: &self.inner.shared,
             game: &game.game,
@@ -217,19 +250,31 @@ impl Launcher {
                 Some(Player::Offline(profile)) => command::Player::Offline(profile),
                 None => command::Player::Demo,
             },
+            instance: Named {
+                name: &instance.name,
+                id,
+                folder: &instances.folder(id)?,
+            },
             game_folder: &game_folder,
+            recording: recording.as_ref(),
         })?;
 
-        let run_folder = instances.run_folder(id)?;
         let output = Arc::new(Output::create(&run_folder)?);
         lock(&self.inner.outputs).insert(id.clone(), output.clone());
         let (lines, following) = Lines::follow(self.clone(), id.clone(), output);
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
-        let java = &graphics.java.program;
-        let hooks = Hooks::new(&instance, &instances.folder(id)?, &game_folder, java);
-        let ended = hooks.run(&options.pre_launch, &options, &lines).await?;
+        let leftovers = java::leftovers();
+        if !leftovers.is_empty() {
+            let text = format!(
+                "The game doesn't get what this computer has set for Java: {}",
+                leftovers.join(", ")
+            );
+            lines.note(LogLevel::Info, text).await;
+        }
+        let hooks = Hooks::new(&command, &options.env);
+        let ended = hooks.run(&options.pre_launch, Vec::new(), &lines).await?;
         if ended != Some(0) {
             return Err(PlayError::PreLaunch(ended));
         }
@@ -276,6 +321,7 @@ impl Launcher {
             command: Arc::new(command),
             options,
             hooks,
+            recording,
             lines,
             following,
         })
@@ -401,12 +447,12 @@ fn warnings(info: &InstanceInfo, options: &StartOptions, prepared: &Prepared) ->
             loader.version
         ));
     }
-    if !version.java.accepts(graphics.java.major) {
-        warnings.push(format!(
-            "Minecraft {} is made for Java {} and may not work with Java {}",
-            version.minecraft, version.java.major, graphics.java.major
-        ));
-    }
+    warnings.extend(wrong_java::warning(
+        &version.minecraft,
+        &version.java,
+        &options.java,
+        graphics.java.major,
+    ));
     if options.graphics == GraphicsChoice::Zink
         && let Some(problem) = graphics::zink_problem(&game.game.platform)
     {
@@ -427,6 +473,7 @@ fn spawn(command: &GameCommand) -> quadrant_core::Result<Child> {
     let mut process = Command::new(&command.program);
     on_its_own(&mut process);
     outlives_its_reader(&mut process);
+    java::forget_leftovers(process.as_std_mut());
     process
         .args(&command.arguments)
         .envs(

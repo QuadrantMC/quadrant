@@ -46,7 +46,10 @@ pub fn clamp_ui_scale(scale: Option<f64>) -> u32 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
+    /// The one strings are shown in.
     pub locale: Locale,
+    /// The one that was chosen. `None` follows the system.
+    pub chosen_locale: Option<Locale>,
     /// Percent, within [`MIN_UI_SCALE`]..=[`MAX_UI_SCALE`].
     pub ui_scale: u32,
     /// Round mod icons; rounded squares when off.
@@ -73,8 +76,10 @@ impl Prefs {
     }
 
     fn among(values: &Values) -> Self {
+        let chosen = settings::LOCALE.read(values);
         Self {
-            locale: Locale::parse(settings::LOCALE.read(values).as_deref()),
+            locale: Locale::parse(chosen.as_deref()),
+            chosen_locale: chosen.map(|code| Locale::parse(Some(&code))),
             ui_scale: clamp_ui_scale(settings::UI_SCALE.read(values).as_f64()),
             clip_icons: settings::CLIP_ICONS.read(values),
             native_decorations: settings::NATIVE_DECORATIONS.read(values),
@@ -145,13 +150,19 @@ impl Prefs {
         run_exchange(cx);
     }
 
-    pub fn set_locale(locale: Locale, cx: &mut App) {
+    /// Shows `chosen`, or the system's language again.
+    pub fn set_locale(chosen: Option<Locale>, cx: &mut App) {
         Self {
-            locale,
+            locale: chosen.unwrap_or_else(|| Locale::parse(None)),
+            chosen_locale: chosen,
             ..Self::global(cx).clone()
         }
         .apply(cx);
-        save(cx, &settings::LOCALE, Some(locale.code().to_string()));
+        save(
+            cx,
+            &settings::LOCALE,
+            chosen.map(|locale| locale.code().to_string()),
+        );
     }
 
     /// Clamps, applies and saves the UI scale.
@@ -311,6 +322,7 @@ mod tests {
             Prefs::read(&host),
             Prefs {
                 locale: Locale::Ukrainian,
+                chosen_locale: Some(Locale::Ukrainian),
                 ui_scale: 130,
                 clip_icons: false,
                 native_decorations: true,

@@ -3,8 +3,8 @@
 //! start writes, the cloud copy and every read follow from the declaration.
 
 #[cfg(feature = "launcher")]
-use crate::models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice};
-use crate::{config::get_mc_folder, providers::Provider};
+use crate::models::{EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, WhilePlaying};
+use crate::{config::get_mc_folder, providers::Provider, proxy::ProxyChoice};
 use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Number, Value, json};
@@ -253,7 +253,8 @@ settings! {
     LAST_PAGE_NAME: Option<String> = Setting::new("lastPageName", || None)
         .synced_as_followed()
         .accepting(is_short);
-    /// The language's code, or `None` for English.
+    /// The language's code, or `None` for the system's, as
+    /// [`language`](crate::language) finds it.
     LOCALE: Option<String> = Setting::new("locale", || None);
     /// Whether the system draws the title bar. Left unset at first, because the
     /// Tauri app takes that for yes on macOS.
@@ -352,6 +353,33 @@ settings! {
     #[cfg(feature = "launcher")]
     LAUNCHER_GRAPHICS: GraphicsChoice =
         Setting::new("launcherGraphics", GraphicsChoice::default).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_GRAPHICS_CARD: GraphicsCard =
+        Setting::new("launcherGraphicsCard", GraphicsCard::default).left_unset();
+    #[cfg(feature = "launcher")]
+    LAUNCHER_WHILE_PLAYING: WhilePlaying =
+        Setting::new("launcherWhilePlaying", WhilePlaying::default).left_unset();
+    /// Whether the log shows as soon as a game starts.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_OPEN_LOG: bool = Setting::new("launcherOpenLog", || false).left_unset();
+    /// The program of VisualVM on this computer.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_VISUALVM: Option<String> = Setting::new("launcherVisualvm", || None);
+    /// The folder of JProfiler on this computer.
+    #[cfg(feature = "launcher")]
+    LAUNCHER_JPROFILER: Option<String> = Setting::new("launcherJprofiler", || None);
+    /// The folder that instances are in. Unset, it is the one in the data
+    /// folder. quadrant-host's `move_instances` changes it with what is in it.
+    #[cfg(feature = "launcher")]
+    INSTANCES_FOLDER: Option<String> = Setting::new("instancesFolder", || None);
+    /// How this computer reaches the network. quadrant-host's `set_proxy`
+    /// changes it, since the password is in the keyring.
+    PROXY: ProxyChoice = Setting::new("proxy", ProxyChoice::default)
+        .left_unset()
+        .accepting(|choice| match choice {
+            ProxyChoice::Own(own) => own.is_usable(),
+            ProxyChoice::System | ProxyChoice::None => true,
+        });
     SEARCH_FILTERS: SavedFilters =
         Setting::new("searchFilters", SavedFilters::default).left_unset();
 }
@@ -582,6 +610,8 @@ mod tests {
             "searchFilters",
             "oauthState",
             "streamerMode",
+            "proxy",
+            "locale",
         ] {
             assert!(!synced(key), "{key}");
         }

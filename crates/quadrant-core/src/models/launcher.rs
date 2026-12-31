@@ -76,6 +76,29 @@ pub enum GraphicsChoice {
     Zink,
 }
 
+/// Which graphics card draws the game, on a computer with several.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphicsCard {
+    /// The one the system picks.
+    #[default]
+    Automatic,
+    Fast,
+}
+
+/// What Quadrant does while a game runs that it started.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WhilePlaying {
+    #[default]
+    Stay,
+    /// Hides into the tray until the game ends.
+    Tray,
+    /// Closes. The game goes on, but its log isn't kept, nobody notices a crash
+    /// and the command after it doesn't run.
+    Quit,
+}
+
 /// The game's window when it opens.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -213,4 +236,11 @@ macro_rules! into_value {
     )*};
 }
 
-into_value!(JavaChoice, GraphicsChoice, GameWindow, EnvVar);
+into_value!(
+    JavaChoice,
+    GraphicsChoice,
+    GraphicsCard,
+    WhilePlaying,
+    GameWindow,
+    EnvVar
+);

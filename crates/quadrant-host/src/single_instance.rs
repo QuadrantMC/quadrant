@@ -1,7 +1,7 @@
 //! One running app per data folder, across Quadrant and Quadrant-Native: a
-//! second launch of either hands its links to the running one over a local
-//! socket (a named pipe on Windows) and exits, and the running one brings its
-//! window back and opens them.
+//! second launch of either hands its links, or the instance it is to play, to
+//! the running one over a local socket (a named pipe on Windows) and exits, and
+//! the running one brings its window back and does it.
 //!
 //! The socket's name comes from the user's home and the data folder, so a
 //! sandbox's data folder runs beside the real app, and another sandbox,
@@ -28,6 +28,25 @@ use anyhow::{Context as _, Result, bail};
 use interprocess::local_socket::{
     GenericNamespaced, Listener, ListenerOptions, Name, Stream, ToNsName as _, prelude::*,
 };
+use serde::{Deserialize, Serialize};
+
+/// What a launch asks of the running app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Message {
+    /// Opens these, or only brings the window back. This is all that
+    /// Quadrant-Native knows.
+    Links(Vec<String>),
+    /// Plays the instance with this id. Only a launch on this computer can ask
+    /// for it, so that no website's link ever starts a game.
+    Play { play: String },
+}
+
+impl Default for Message {
+    fn default() -> Self {
+        Self::Links(Vec::new())
+    }
+}
 
 const RETRY: Duration = Duration::from_millis(50);
 /// How long a handoff waits for its predecessor to let go.
@@ -38,7 +57,7 @@ pub enum Claim {
     /// No other instance runs for this data folder; this one listens for
     /// later launches.
     Primary(Primary),
-    /// The running instance has the links; this one should exit.
+    /// The running instance has the message; this one should exit.
     Forwarded,
 }
 
@@ -73,14 +92,14 @@ fn key_for(home: Option<&Path>, data_dir: &Path) -> String {
     format!("{hash:016x}")
 }
 
-/// Hands `urls` to the instance running for the data folder at `data_dir`,
+/// Hands `message` to the instance running for the data folder at `data_dir`,
 /// or becomes it. A `handoff` launch was started by the running instance,
 /// which is quitting: it waits to take the socket over instead.
-pub fn claim(data_dir: &Path, urls: &[String], handoff: bool) -> Result<Claim> {
-    claim_key(&key(data_dir), urls, handoff)
+pub fn claim(data_dir: &Path, message: &Message, handoff: bool) -> Result<Claim> {
+    claim_key(&key(data_dir), message, handoff)
 }
 
-fn claim_key(key: &str, urls: &[String], handoff: bool) -> Result<Claim> {
+fn claim_key(key: &str, message: &Message, handoff: bool) -> Result<Claim> {
     let name = format!("quadrant-{key}.sock");
     let attempts = if handoff {
         (HANDOFF_WAIT.as_millis() / RETRY.as_millis()) as usize
@@ -92,7 +111,7 @@ fn claim_key(key: &str, urls: &[String], handoff: bool) -> Result<Claim> {
     for _ in 0..attempts {
         let ns_name = name.as_str().to_ns_name::<GenericNamespaced>()?;
         if !handoff {
-            match forward(ns_name.clone(), urls) {
+            match forward(ns_name.clone(), message) {
                 Ok(()) => return Ok(Claim::Forwarded),
                 Err(error) if no_listener(&error) => {}
                 // Busy or mid-start: ask again.
@@ -132,12 +151,12 @@ fn no_listener(error: &std::io::Error) -> bool {
     )
 }
 
-/// Sends one launch: its links as a JSON array on a line, answered by an
-/// empty line once the running instance has them.
-fn forward(name: Name<'_>, urls: &[String]) -> std::io::Result<()> {
+/// Sends one launch: its message as JSON on a line, answered by an empty line
+/// once the running instance has it.
+fn forward(name: Name<'_>, message: &Message) -> std::io::Result<()> {
     let mut stream = BufReader::new(Stream::connect(name)?);
     allow_foreground();
-    let mut message = serde_json::to_string(urls)?;
+    let mut message = serde_json::to_string(message)?;
     message.push('\n');
     stream.get_mut().write_all(message.as_bytes())?;
     let mut answer = String::new();
@@ -170,8 +189,8 @@ struct ServingInner {
 }
 
 impl Primary {
-    /// Hands each later launch's links to `deliver`, on a thread of its own.
-    pub fn serve(self, deliver: impl Fn(Vec<String>) + Send + 'static) -> Serving {
+    /// Hands each later launch's message to `deliver`, on a thread of its own.
+    pub fn serve(self, deliver: impl Fn(Message) + Send + 'static) -> Serving {
         let (closed_tx, closed_rx) = mpsc::channel();
         let serving = Serving(Arc::new(ServingInner {
             name: self.name,
@@ -188,7 +207,7 @@ impl Primary {
                         break;
                     }
                     match connection.and_then(receive) {
-                        Ok(urls) => deliver(urls),
+                        Ok(message) => deliver(message),
                         Err(error) => log::warn!("A later launch couldn't hand over: {error}"),
                     }
                 }
@@ -233,13 +252,13 @@ impl Serving {
     }
 }
 
-fn receive(stream: Stream) -> std::io::Result<Vec<String>> {
+fn receive(stream: Stream) -> std::io::Result<Message> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     stream.read_line(&mut line)?;
-    let urls = serde_json::from_str(&line)?;
+    let message = serde_json::from_str(&line)?;
     stream.get_mut().write_all(b"\n")?;
-    Ok(urls)
+    Ok(message)
 }
 
 #[cfg(test)]
@@ -262,29 +281,44 @@ mod tests {
         assert_eq!(real.len(), 16);
     }
 
+    /// Quadrant-Native sends and reads a plain list.
+    #[test]
+    fn links_stay_a_list_and_a_game_is_no_link() {
+        let read = |text: &str| serde_json::from_str::<Message>(text).unwrap();
+        assert_eq!(read(r#"["a://b"]"#), Message::Links(vec!["a://b".into()]));
+        let play = Message::Play {
+            play: "isles".to_string(),
+        };
+        let sent = serde_json::to_string(&play).unwrap();
+        assert_eq!((sent.as_str(), read(&sent)), (r#"{"play":"isles"}"#, play));
+        assert_eq!(serde_json::to_string(&Message::default()).unwrap(), "[]");
+    }
+
     #[test]
     fn a_second_launch_hands_its_links_to_the_first() {
         let key = format!("test-{}", std::process::id());
-        let Claim::Primary(primary) = claim_key(&key, &[], false).unwrap() else {
+        let Claim::Primary(primary) = claim_key(&key, &Message::default(), false).unwrap() else {
             panic!("nothing else listens under a fresh key");
         };
         let (sent, received) = mpsc::channel();
         let _serving = primary.serve(move |urls| sent.send(urls).unwrap());
-        let urls = vec!["modrinth://mod/sodium".to_string()];
+        let urls = Message::Links(vec!["modrinth://mod/sodium".to_string()]);
         assert!(matches!(
             claim_key(&key, &urls, false).unwrap(),
             Claim::Forwarded
         ));
         assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), urls);
         assert!(matches!(
-            claim_key(&key, &[], false).unwrap(),
+            claim_key(&key, &Message::default(), false).unwrap(),
             Claim::Forwarded
         ));
         assert_eq!(
             received.recv_timeout(Duration::from_secs(5)).unwrap(),
-            Vec::<String>::new()
+            Message::default()
         );
-        let Claim::Primary(_) = claim_key(&format!("{key}-other"), &[], false).unwrap() else {
+        let Claim::Primary(_) =
+            claim_key(&format!("{key}-other"), &Message::default(), false).unwrap()
+        else {
             panic!("another key is another instance");
         };
     }
@@ -295,7 +329,7 @@ mod tests {
     #[test]
     fn a_handoff_takes_over_once_the_predecessor_releases() {
         let key = format!("test-handoff-{}", std::process::id());
-        let Claim::Primary(primary) = claim_key(&key, &[], false).unwrap() else {
+        let Claim::Primary(primary) = claim_key(&key, &Message::default(), false).unwrap() else {
             panic!("nothing else listens under a fresh key");
         };
         let (sent, old_received) = mpsc::channel();
@@ -303,7 +337,7 @@ mod tests {
 
         let successor = {
             let key = key.clone();
-            thread::spawn(move || claim_key(&key, &["x://y".into()], true))
+            thread::spawn(move || claim_key(&key, &Message::Links(vec!["x://y".into()]), true))
         };
         thread::sleep(Duration::from_millis(300));
         old.release();
@@ -317,7 +351,7 @@ mod tests {
 
         let (sent, new_received) = mpsc::channel();
         let _new = new.serve(move |urls| sent.send(urls).unwrap());
-        let urls = vec!["modrinth://mod/iris".to_string()];
+        let urls = Message::Links(vec!["modrinth://mod/iris".to_string()]);
         assert!(matches!(
             claim_key(&key, &urls, false).unwrap(),
             Claim::Forwarded
@@ -331,14 +365,14 @@ mod tests {
     #[test]
     fn a_released_primary_lets_a_plain_launch_take_over() {
         let key = format!("test-release-{}", std::process::id());
-        let Claim::Primary(primary) = claim_key(&key, &[], false).unwrap() else {
+        let Claim::Primary(primary) = claim_key(&key, &Message::default(), false).unwrap() else {
             panic!("nothing else listens under a fresh key");
         };
         let serving = primary.serve(|_| {});
         serving.release();
         serving.release();
         assert!(matches!(
-            claim_key(&key, &[], false).unwrap(),
+            claim_key(&key, &Message::default(), false).unwrap(),
             Claim::Primary(_)
         ));
     }

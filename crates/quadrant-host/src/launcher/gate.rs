@@ -1,7 +1,10 @@
 //! Whether the launcher is shown. The app, the command line and the host all
 //! ask here.
 
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::Utc;
 use quadrant_core::{
@@ -9,7 +12,7 @@ use quadrant_core::{
     events::HostEvent,
     launcher::instance::{Instance, InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
-    settings::{Setting, Values},
+    settings::{INSTANCES_FOLDER, Setting, Values},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,7 +68,9 @@ impl QuadrantHostOptions {
     pub fn shows_launcher(&self) -> bool {
         let config = self.data_dir.join(&self.config_store_name);
         let values = ConfigStore::read_values_from_disk(&config).unwrap_or_default();
-        let instances = Instances::new(&self.data_dir);
+        let folder = INSTANCES_FOLDER.read(&values).map(PathBuf::from);
+        let chosen = Arc::new(move || Ok(folder.clone()));
+        let instances = Instances::in_chosen(&self.data_dir, chosen);
         is_due(names_it(&self.features), &values, &instances)
     }
 }

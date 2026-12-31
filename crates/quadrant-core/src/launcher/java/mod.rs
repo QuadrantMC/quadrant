@@ -9,7 +9,9 @@
 mod adoptium;
 mod archive;
 mod check;
+mod fit;
 mod installed;
+mod leftovers;
 mod mojang;
 mod zulu;
 
@@ -33,7 +35,9 @@ use crate::{
 use adoptium::Publisher;
 
 pub use check::{check, program_at};
+pub use fit::{WrongJava, misfit};
 pub use installed::find_installed;
+pub use leftovers::{forget_leftovers, leftovers};
 
 /// A Java that can start the game.
 #[derive(Debug, Clone, PartialEq, Eq)]

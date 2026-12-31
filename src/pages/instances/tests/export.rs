@@ -124,7 +124,7 @@ fn an_export_that_cannot_start_any_more_says_so(cx: &mut TestAppContext) {
     app.click("confirm");
     let play = Op::Play {
         id: "Survival".into(),
-        demo: false,
+        how: Default::default(),
     };
     app.cx.update(|_, cx| {
         InFlight::<Op>::global(cx).update(cx, |ops, cx| ops.preview([play], cx));

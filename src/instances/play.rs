@@ -1,5 +1,7 @@
 //! What every Play button does and shows.
 
+mod wrong_java;
+
 use gpui::{
     AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -11,7 +13,7 @@ use quadrant_core::{
     events::{PlayingAs, RunningGame},
     models::{InstallProgress, Step},
 };
-use quadrant_host::launcher::{InstanceInfo, InstanceState, PackGame};
+use quadrant_host::launcher::{InstanceInfo, InstanceState, PackGame, PlayOptions};
 
 use super::{Instances, Op, Outcome, mismatch};
 use crate::{
@@ -30,28 +32,46 @@ use crate::{
     widgets::{self, Button},
 };
 
-/// Starts the game of the instance `id`. Without a player to start it for, asks the user for the
-/// password, or whether to connect an account or play the demo.
+/// [`start`] for a game or its demo, as it is.
 pub fn play(id: String, demo: bool, window: &mut Window, cx: &mut App) {
+    let how = PlayOptions {
+        demo,
+        ..Default::default()
+    };
+    start(id, how, window, cx);
+}
+
+/// Starts the game of the instance `id`. Without a player to start it for, asks the user for the
+/// password, or whether to connect an account or play the demo. With a Java that can't run it, asks
+/// whether to take the right one.
+pub fn start(id: String, how: PlayOptions, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     let op = Op::Play {
         id: id.clone(),
-        demo,
+        how: how.clone(),
     };
     let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
-        if let Ok(Outcome::NoPlayer(error)) = result {
-            let _ = handle.update(cx, |_, window, cx| no_player(error, id, window, cx));
-        }
+        let _ = handle.update(cx, |_, window, cx| match result {
+            Ok(Outcome::NoPlayer(error)) => no_player(error, id, how, window, cx),
+            Ok(Outcome::WrongJava(wrong)) => wrong_java::ask(wrong.clone(), id, how, window, cx),
+            _ => {}
+        });
     };
     InFlight::start_then(op, then, cx);
 }
 
 /// Says why there is nobody to play as, and what can be done about it.
-pub fn no_player(error: &MinecraftError, id: String, window: &mut Window, cx: &mut App) {
+pub fn no_player(
+    error: &MinecraftError,
+    id: String,
+    how: PlayOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let said = minecraft::known_words(error);
     let text = match error {
         MinecraftError::PasswordRequired => {
-            let again = move |window: &mut Window, cx: &mut App| play(id, false, window, cx);
+            let again = move |window: &mut Window, cx: &mut App| start(id, how, window, cx);
             return minecraft::unlock(again, window, cx);
         }
         MinecraftError::Failed(error) if is_signed_out(error) => t("playSignInText"),
@@ -67,11 +87,15 @@ pub fn no_player(error: &MinecraftError, id: String, window: &mut Window, cx: &m
     };
     let body = move |_: &mut Window, cx: &mut App| {
         let id = id.clone();
+        let how = PlayOptions {
+            demo: true,
+            ..how.clone()
+        };
         let demo = widgets::pill_button("play-demo", Tone::Control, t("playDemo"), None, cx)
             .debug_selector(|| "play-demo".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                play(id.clone(), true, window, cx);
+                start(id.clone(), how.clone(), window, cx);
             });
         v_flex()
             .gap_4()
@@ -162,13 +186,13 @@ pub fn button(name: &str, id: String, cx: &mut App) -> Button {
     let op = match state {
         InstanceState::Idle => Op::Play {
             id: id.clone(),
-            demo: false,
+            how: PlayOptions::default(),
         },
         _ => Op::Stop(id.clone()),
     };
     let busy = InFlight::<Op>::global(cx).read(cx).waits(&op);
     face(name, &state, busy, cx).on_click(move |_, window, cx| match &op {
-        Op::Play { id, demo } => play(id.clone(), *demo, window, cx),
+        Op::Play { id, how } => start(id.clone(), how.clone(), window, cx),
         op => {
             InFlight::start(op.clone(), cx);
         }

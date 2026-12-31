@@ -10,7 +10,10 @@ use quadrant_core::{
         loaders,
         options::InstanceOptions,
     },
-    models::{EnvVar, GameWindow, GraphicsChoice, JavaChoice, JavaVendor, ModLoader, QuickPlay},
+    models::{
+        EnvVar, GameWindow, GraphicsCard, GraphicsChoice, JavaChoice, JavaVendor, ModLoader,
+        QuickPlay,
+    },
 };
 
 const LOADER_HELP: &str = "none, fabric, forge, neoforge, quilt, legacy-fabric, ornithe or babric";
@@ -91,6 +94,7 @@ pub enum Named {
     Window,
     QuickPlay,
     Graphics,
+    GraphicsCard,
 }
 
 #[derive(Debug, Args, Default)]
@@ -136,6 +140,9 @@ pub struct Choices {
     /// default, or zink for OpenGL on Vulkan
     #[arg(long, value_parser = graphics)]
     graphics: Option<GraphicsChoice>,
+    /// default, or fast for the fast one of a computer that has two
+    #[arg(long, value_parser = graphics_card)]
+    graphics_card: Option<GraphicsCard>,
     /// Follow the settings again for these options.
     #[arg(long, value_name = "OPTION", value_delimiter = ',')]
     unset: Vec<Named>,
@@ -162,6 +169,14 @@ fn graphics(raw: &str) -> Result<GraphicsChoice, String> {
         "default" => Ok(GraphicsChoice::Default),
         "zink" => Ok(GraphicsChoice::Zink),
         _ => Err("expected default or zink".to_string()),
+    }
+}
+
+fn graphics_card(raw: &str) -> Result<GraphicsCard, String> {
+    match raw {
+        "default" => Ok(GraphicsCard::Automatic),
+        "fast" => Ok(GraphicsCard::Fast),
+        _ => Err("expected default or fast".to_string()),
     }
 }
 
@@ -207,6 +222,7 @@ impl Choices {
                 Named::Window => options.window = None,
                 Named::QuickPlay => options.quick_play = None,
                 Named::Graphics => options.graphics = None,
+                Named::GraphicsCard => options.graphics_card = None,
             }
         }
         if let Some(raw) = &self.java {
@@ -252,6 +268,7 @@ impl Choices {
         choose(&mut options.window, &self.window);
         choose(&mut options.quick_play, &quick_play);
         choose(&mut options.graphics, &self.graphics);
+        choose(&mut options.graphics_card, &self.graphics_card);
         options.check()
     }
 }

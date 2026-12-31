@@ -21,19 +21,23 @@ mod data_packs;
 mod from_prism;
 mod gate;
 mod hooks;
+mod moving;
 mod others;
 mod output;
+mod performance;
 mod play;
 mod process;
 mod record;
 mod run;
 mod screenshots;
 mod servers;
+mod shortcut;
 mod slot;
 #[cfg(all(test, unix))]
 mod tests;
 mod to_prism;
 mod worlds;
+mod wrong_java;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -49,14 +53,15 @@ use quadrant_core::{
     events::{InstanceChange, InstanceEvent, RunningGame},
     game_dir::StrayMods,
     launcher::{
+        graphics_cards,
         instance::{Instance, InstanceLoader, Instances, LoaderVersion, NewInstance},
         loaders,
         options::InstanceOptions,
         shared::Shared,
     },
-    models::{InstallProgress, LogLine, ModLoader, stated_version},
+    models::{InstallProgress, LogLine, ModLoader, WhilePlaying, stated_version},
     pack_dir::PackDir,
-    ports::EventSink as _,
+    ports::{EventSink as _, SettingsStore as _},
     recently_deleted::{DeletedItem, ModpackPlaces},
 };
 use serde::Serialize;
@@ -66,7 +71,10 @@ use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
 pub use copying::GiveUp;
 pub use from_prism::{Imported, PrismChoice};
+pub(crate) use moving::instances;
+pub use performance::Profiler;
 pub use play::{PlayError, PlayOptions};
+pub use shortcut::{AppStart, PLAY, Place};
 pub use slot::Stop;
 pub use to_prism::Exported;
 
@@ -110,6 +118,13 @@ impl InstanceInfo {
     pub fn suits_its_modpack(&self) -> impl Ord + use<> {
         (self.made_for.is_none(), self.instance.last_played)
     }
+}
+
+/// What the user wants of the app while a game runs that it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppMeanwhile {
+    pub app: WhilePlaying,
+    pub open_log: bool,
 }
 
 /// Every instance.
@@ -421,6 +436,21 @@ impl Launcher {
         if let Err(error) = self.inner.instances.follow_binding(modpack, to) {
             log::warn!("The modpack {modpack:?} lost its instance: {error:#}");
         }
+    }
+
+    /// What the app does once the instance's game runs.
+    pub fn while_playing(&self, id: &str) -> Result<AppMeanwhile> {
+        let options = self.inner.instances.get(id)?.options;
+        let options = options.or(&InstanceOptions::defaults(&self.inner.config.entries()?));
+        Ok(AppMeanwhile {
+            app: options.while_playing.unwrap_or_default(),
+            open_log: options.open_log.unwrap_or_default(),
+        })
+    }
+
+    /// The computer's graphics cards. There is a choice when there are several.
+    pub async fn graphics_cards(&self) -> Vec<graphics_cards::Card> {
+        graphics_cards::list().await
     }
 
     /// The newest report of a crash there is, however old.

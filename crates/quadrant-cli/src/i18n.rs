@@ -24,12 +24,12 @@ pub struct Language(&'static Strings);
 impl Language {
     pub const ENGLISH: Self = Self(&ENGLISH);
 
-    /// The language a `locale` setting names, or English.
+    /// The language to use while `locale` is the setting.
     #[cfg(target_os = "linux")]
     pub fn of(locale: Option<&str>) -> Self {
-        match locale.and_then(|code| code.split(['-', '_']).next()) {
-            Some("uk") => Self(&UKRAINIAN),
-            Some("tr") => Self(&TURKISH),
+        match quadrant_core::language::for_setting(locale) {
+            "uk" => Self(&UKRAINIAN),
+            "tr" => Self(&TURKISH),
             _ => Self::ENGLISH,
         }
     }
@@ -78,7 +78,6 @@ mod tests {
             (Some("uk"), "Встановлено"),
             (Some("tr-TR"), "Uygulandı"),
             (Some("xx"), "Applied"),
-            (None, "Applied"),
         ] {
             assert_eq!(Language::of(locale).text("applied"), applied, "{locale:?}");
         }

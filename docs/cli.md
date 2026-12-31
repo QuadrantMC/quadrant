@@ -158,15 +158,19 @@ quadrantmc instance versions [--all]
 quadrantmc instance loaders MINECRAFT [--loader LOADER]
 quadrantmc instance java [--check PATH]
 quadrantmc instance install ID [--repair]
-quadrantmc instance play ID [--modpack NAME] [--world WORLD | --server ADDRESS] [--demo] [--detach] [--password-stdin]
-quadrantmc instance play --modpack NAME [--new] [--world WORLD | --server ADDRESS] [--demo] [--detach] [--password-stdin]
+quadrantmc instance play ID [--modpack NAME] [--world WORLD | --server ADDRESS] [--demo] [--any-java] [--record] [--detach] [--password-stdin]
+quadrantmc instance play --modpack NAME [--new] [--world WORLD | --server ADDRESS] [--demo] [--any-java] [--record] [--detach] [--password-stdin]
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
 quadrantmc instance logs ID [-n LINES | --folder]
+quadrantmc instance recordings ID
+quadrantmc instance profile ID visualvm|jprofiler
+quadrantmc instance shortcut ID [--menu]
+quadrantmc instance folder [PATH | --reset] [--yes]
 ```
 
-The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS` and `--graphics default|zink`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
+The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VENDOR-MAJOR|PATH`, `--min-memory MB`, `--max-memory MB`, `--jvm-args ARGS`, `--game-args ARGS`, `--env NAME=VALUE`, `--wrapper COMMAND`, `--pre-launch COMMAND`, `--post-exit COMMAND`, `--window default|fullscreen|WIDTHxHEIGHT`, `--world FOLDER`, `--server ADDRESS`, `--graphics default|zink` and `--graphics-card default|fast`. A vendor is `temurin`, `zulu`, `semeru` or `mojang`, as in `zulu-21`; without one it is `temurin`. What an instance doesn't say comes from the settings, and `--unset` goes back to that. The first `--env` of an instance starts from the variables in the settings, since the game gets those of one place only. `--world` and `--server` are unset with `quick-play`.
 
 `show` also says when the instance's modpack is made for another Minecraft version or loader (`modpackMadeFor` in JSON), and when its mods come from a folder that isn't its modpack's or no longer exists (`strayMods`). `--no-modpack` gives it its own mods back. `play` refuses to start an instance with a loader whose modpack was deleted, because worlds lose the blocks of mods that are missing.
 
@@ -175,6 +179,12 @@ The options of `create` and `set` say how the game starts: `--java auto|MAJOR|VE
 `play --modpack` gives the instance the modpack first, which takes the place of the one it had. Without an instance it plays with the one the modpack is bound to, else with the last one that had it, else with a new one; `--new` always makes a new one. `bind` has a modpack always played with one instance, and several modpacks can share it. The instance gets the modpack when that is played.
 
 `play` downloads what is missing, starts the game and prints its log on stderr until it ends. It fails when the game crashed. Ctrl+C asks the game to save and end, and a second one ends it at once. With `--detach` the command returns once the game runs, and the game goes on without it. What the game prints from then on, its exit code and the post-exit command are lost. The game's own files in `logs` stay. `stop` ends a game that the app or another command started too.
+
+The arguments and commands can have `$NAME` or `${NAME}` in them for `INST_NAME`, `INST_ID`, `INST_DIR`, `INST_MC_DIR`, `INST_JAVA`, `INST_JAVA_ARGS` and the instance's own variables. The value stays one argument, whatever is in it. The game and the commands also have them as environment variables, and the command after the game has `INST_EXIT_CODE` and, in seconds, `INST_PLAYED`.
+
+`play` refuses, before it downloads anything, a Java that was chosen and can't run the Minecraft version. `--any-java` starts it all the same. `--record` has Java's Flight Recorder write down what the game does with its time and memory; `recordings` lists the files, which JDK Mission Control opens. `profile` opens VisualVM or JProfiler on the game that runs, once `launcherVisualvm` or `launcherJprofiler` in the settings says where it is.
+
+`shortcut` puts a shortcut on the desktop, or with `--menu` among the system's programs, which has the app play the instance. `folder` says where the instances are and moves all of them. On another drive it copies and compares them first and keeps the old ones in `instances-old-1`; Ctrl+C before that is done leaves everything as it was. While one of them runs it refuses.
 
 Playing needs the Minecraft account that is connected in the app. If its sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`. When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--demo` needs no account. Minecraft has it since 1.6.
 
@@ -273,6 +283,17 @@ quadrantmc settings push | pull
 ```
 
 `set` stores JSON literals (`true`, `100`, `{"a":1}`) as JSON and anything else as text. Keys that hold text, like `lastUsedVersion` or `mcFolder`, stay text even when the value looks like a number. A value the setting can't have, such as a `uiScale` of 10, is refused. Changing a setting that settings sync covers updates `lastSettingsUpdated`, as in the app, so the next sync takes the local copy as the newest. Turning `collectUserData` on or off sends or withdraws telemetry right away, as the settings page does, so a build without `QUADRANT_API_KEY` refuses to change it. `mcFolder` and `prismLauncherFolder`, whether set with `set` or `mc-folder`, must name an existing folder and are stored as absolute paths.
+
+### Proxy
+
+```sh
+quadrantmc proxy show
+quadrantmc proxy system
+quadrantmc proxy none
+quadrantmc proxy set ADDRESS [--user NAME [--password-stdin]]
+```
+
+Everything Quadrant downloads or asks for goes through the proxy: `system`, which is the default, uses the one of the system's settings on Windows and macOS and the variables `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` everywhere. `set` takes an address such as `socks5://proxy.example:1080`, with `http`, `https` or `socks5` as the protocol. The password goes into the system's keyring and is only ever used for the proxy and the name it was given with; setting the same ones again without `--password-stdin` keeps it. If the proxy can't be reached, nothing goes past it. What is on this computer is always reached directly. A Quadrant that already runs takes the change up when it starts again. Minecraft itself doesn't use this proxy.
 
 ### Links and everything else
 

@@ -16,6 +16,7 @@ mod loopback;
 pub mod minecraft;
 mod modpacks;
 mod mods;
+mod network;
 mod notifications;
 mod pack_mods;
 mod pack_pushes;
@@ -46,6 +47,7 @@ use quadrant_core::{
     models::ModType,
     ports::SettingsStore as _,
     prism::{PrismInstance, PrismSyncPlan},
+    proxy::ProxyChoice,
     settings::{self, Setting, SettingValue, Values},
     telemetry::{AppInfo, get_telemetry_info, remove_telemetry, send_telemetry},
 };
@@ -67,11 +69,7 @@ use pack_updates::PackUpdates;
 use prism::PrismLauncher;
 use session::Session;
 #[cfg(feature = "launcher")]
-use {
-    launcher::Launcher,
-    minecraft::Minecraft,
-    quadrant_core::launcher::{instance::Instances, shared::Shared},
-};
+use {launcher::Launcher, minecraft::Minecraft, quadrant_core::launcher::shared::Shared};
 
 static LOGGER_INIT: Once = Once::new();
 
@@ -159,6 +157,8 @@ impl QuadrantHost {
         let config_store = ConfigStore::open(options.data_dir.join(&options.config_store_name))?;
         config_store.initialize()?;
 
+        network::apply(&config_store, &options.keyring_service_name);
+
         quadrant_core::models::set_quadrant_version(options.app_version.clone());
 
         if let Some(mc_folder) = &options.mc_folder {
@@ -210,7 +210,7 @@ impl QuadrantHost {
         ));
         #[cfg(feature = "launcher")]
         let launcher = Launcher::new(
-            Instances::new(&options.data_dir),
+            launcher::instances(&options.data_dir, config_store.clone()),
             Shared::new(&options.data_dir),
             config_store.clone(),
             events.clone(),
@@ -352,6 +352,15 @@ impl QuadrantHost {
         self.change_settings(|values| {
             values.remove(key);
         })
+    }
+
+    /// Has every connection from now on take `choice`, at once and at each
+    /// start. Without a `password` the one that is kept stays, as long as it is
+    /// for the same proxy and name. Other processes follow at their next start.
+    /// Waits for the system's keyring.
+    pub fn set_proxy(&self, choice: ProxyChoice, password: Option<&str>) -> Result<()> {
+        let keyring = &self.inner.options.keyring_service_name;
+        network::set_proxy(&self.inner.config_store, keyring, choice, password)
     }
 
     pub fn get_minecraft_folder(&self) -> Result<PathBuf> {

@@ -13,6 +13,8 @@ use crate::{
     models::GameWindow,
 };
 
+mod variables;
+
 const TOKEN: &str = "eyJ-secret";
 
 /// The end of 26.4.1's file, and of 1.21.1's.
@@ -72,6 +74,7 @@ struct Given {
     os: Os,
     libraries: usize,
     options: StartOptions,
+    recording: Option<Recording>,
 }
 
 impl Given {
@@ -85,6 +88,7 @@ impl Given {
             os: Os::Linux,
             libraries: 1,
             options,
+            recording: None,
         }
     }
 
@@ -134,7 +138,13 @@ impl Given {
             }],
             options: &self.options,
             player,
+            instance: Named {
+                name: "My game",
+                id: "a",
+                folder: Path::new("/my games"),
+            },
             game_folder: Path::new("/my games/a"),
+            recording: self.recording.as_ref(),
         })
     }
 
@@ -379,7 +389,8 @@ fn what_the_user_typed_comes_last_and_wins() {
         .position(|argument| argument == MODERN_MAIN);
     assert_eq!(command.arguments[main.unwrap() - 1], "-Da=b c");
     assert_eq!(command.arguments.last().unwrap(), "--mine");
-    assert_eq!(command.env, given.options.env);
+    assert!(command.env.ends_with(&given.options.env));
+    assert!(!command.env.iter().any(|variable| variable.name == "ZINK"));
     assert_eq!(command.folder, Path::new("/my games/a"));
 }
 
@@ -393,14 +404,15 @@ fn a_long_classpath_moves_to_the_environment_on_windows() {
             .arguments
             .contains(&"/data/libraries/0.jar;/data/game.jar".to_string())
     );
-    assert_eq!(short.env.len(), 1);
+    assert_ne!(short.env[0].name, "CLASSPATH");
     given.libraries = 2000;
     let long = given.start(Player::Demo).unwrap();
     assert!(length(&long.arguments) < MAX_WINDOWS && !long.arguments.contains(&"-cp".to_string()));
     assert_eq!(long.env[0].name, "CLASSPATH");
     assert!(long.env[0].value.ends_with("1999.jar;/data/game.jar"));
     given.os = Os::Linux;
-    assert_eq!(given.start(Player::Demo).unwrap().env.len(), 1);
+    let elsewhere = given.start(Player::Demo).unwrap();
+    assert_ne!(elsewhere.env[0].name, "CLASSPATH");
 }
 
 #[test]

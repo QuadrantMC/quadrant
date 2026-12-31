@@ -2,12 +2,14 @@
 
 mod choices;
 mod export;
+mod folder;
+mod performance;
 mod play;
 mod show;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use quadrant_core::{
     launcher::{
@@ -20,8 +22,9 @@ use quadrant_core::{
         platform::Platform,
     },
     models::ModLoader,
+    settings,
 };
-use quadrant_host::launcher::{Launcher, Stop};
+use quadrant_host::launcher::{AppStart, Launcher, Place, Profiler, Stop};
 use serde_json::json;
 
 use crate::{
@@ -80,6 +83,24 @@ pub enum InstanceCommand {
     },
     /// Play an instance. Prints the game's log until it ends.
     Play(play::PlayArgs),
+    /// Print where the instances are, or move them all to another folder.
+    Folder(folder::FolderArgs),
+    /// List the recordings that `play --record` made of an instance.
+    Recordings { instance: String },
+    /// Open VisualVM or JProfiler on an instance's running game. The settings
+    /// `launcherVisualvm` and `launcherJprofiler` say where they are.
+    Profile {
+        instance: String,
+        #[arg(value_parser = performance::profiler)]
+        with: Profiler,
+    },
+    /// Make a shortcut that plays an instance in the app.
+    Shortcut {
+        instance: String,
+        /// Among the system's programs instead of on the desktop.
+        #[arg(long)]
+        menu: bool,
+    },
     /// Always play a modpack with this instance. It gets the modpack when that
     /// is played.
     Bind { modpack: String, instance: String },
@@ -192,6 +213,19 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message(format!("{id} is ready to play.")))
         }
         InstanceCommand::Play(args) => play::run(args, ctx).await,
+        InstanceCommand::Folder(args) => folder::run(args, ctx).await,
+        InstanceCommand::Recordings { instance } => {
+            performance::recordings(launcher, &find(launcher, &instance)?)
+        }
+        InstanceCommand::Profile { instance, with } => {
+            performance::profile(launcher, &find(launcher, &instance)?, with).await
+        }
+        InstanceCommand::Shortcut { instance, menu } => {
+            let place = if menu { Place::Menu } else { Place::Desktop };
+            let app = app_start(ctx)?;
+            let path = launcher.make_shortcut(&find(launcher, &instance)?, place, app)?;
+            Report::new(&path, |path| format!("The shortcut is {}.", path.display()))
+        }
         InstanceCommand::Bind { modpack, instance } => {
             let id = find(launcher, &instance)?;
             launcher.bind_modpack(&modpack, Some(&id))?;
@@ -228,6 +262,20 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             })
         }
     }
+}
+
+/// The app beside this command, or where one noted itself at its last start.
+fn app_start(ctx: &Ctx) -> Result<AppStart> {
+    let app = format!("quadrant_next{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe()?.with_file_name(app);
+    let known = ctx.host.setting(&settings::APP_PATHS)?;
+    let noted = known.get("quadrant").and_then(|path| path.as_str());
+    let program = [Some(beside), noted.map(PathBuf::from)]
+        .into_iter()
+        .flatten()
+        .find(|program| program.is_file())
+        .ok_or_else(|| anyhow!("the Quadrant app wasn't found; start it once first"))?;
+    AppStart::new(program, &ctx.host)
 }
 
 /// The id of the instance that `named` is the id or the name of.

@@ -15,6 +15,8 @@
 //! - [`config`]: where Minecraft's folder is by default
 //! - [`error`]: stable error codes a host translates for the user
 //! - [`fs`]: locking, writing, hashing and naming files
+//! - [`language`]: the language Quadrant speaks
+//! - [`proxy`]: the proxy that requests go out through
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
 //! - [`cache`]: the downloads kept for the next install of the same file
 //!
@@ -129,6 +131,7 @@ pub mod http;
 pub mod install;
 pub mod install_defaults;
 mod jar;
+pub mod language;
 #[cfg(feature = "launcher")]
 pub mod launcher;
 pub mod links;
@@ -140,6 +143,7 @@ pub mod pack_dir;
 pub mod ports;
 pub mod prism;
 pub mod providers;
+pub mod proxy;
 pub mod recently_deleted;
 pub mod rss;
 pub mod search;

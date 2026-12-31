@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::{Root, h_flex, v_flex};
 use quadrant_core::{links::Link, settings};
-use quadrant_host::QuadrantHost;
+use quadrant_host::{QuadrantHost, single_instance::Message};
 
 use crate::{
     assets::MdIcon,
@@ -112,16 +112,52 @@ pub fn go_to(route: Route, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Opens each batch of links `inbox` brings, from this launch, a later one
-/// or the platform, after bringing the main window back. `window` is the
+/// Opens the instance's page.
+#[cfg(feature = "launcher")]
+pub fn show_instance(id: String, cx: &mut App) {
+    cx.defer(move |cx| {
+        for window in cx.windows() {
+            let Some(window) = window.downcast::<Root>() else {
+                continue;
+            };
+            let _ = window.update(cx, |root, window, cx| {
+                let Ok(app) = root.view().clone().downcast::<QuadrantApp>() else {
+                    return;
+                };
+                app.update(cx, |app, cx| {
+                    app.navigate(Route::Instances, window, cx);
+                    if let Page::Instances(page) = app.page(Route::Instances, window, cx) {
+                        page.update(cx, |page, cx| page.open(id.clone(), window, cx));
+                    }
+                });
+            });
+        }
+    });
+}
+
+/// Does what each message `inbox` brings asks for, from this launch, a later
+/// one or the platform, after bringing the main window back. `window` is the
 /// window `main` opened.
-pub fn open_links(
-    mut inbox: UnboundedReceiver<Vec<String>>,
+pub fn follow_messages(
+    mut inbox: UnboundedReceiver<Message>,
     window: Option<WindowHandle<Root>>,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(urls) = inbox.next().await {
+        while let Some(message) = inbox.next().await {
+            let urls = match message {
+                Message::Links(urls) => urls,
+                Message::Play { play } => {
+                    log::info!("Playing {play:?} for a shortcut");
+                    if let Some(window) = tray::reveal(window, cx).await {
+                        cx.update(|cx| {
+                            let _ = window
+                                .update(cx, |_, window, cx| play_for_shortcut(play, window, cx));
+                        });
+                    }
+                    continue;
+                }
+            };
             let shown: Vec<_> = urls.iter().map(|url| deep_link::redacted(url)).collect();
             log::info!("Opening {shown:?}");
             let Some(window) = tray::reveal(window, cx).await else {
@@ -138,6 +174,16 @@ pub fn open_links(
         }
     })
     .detach();
+}
+
+/// While the launcher isn't shown, a shortcut only opens the app.
+fn play_for_shortcut(id: String, window: &mut Window, cx: &mut App) {
+    #[cfg(feature = "launcher")]
+    if crate::launcher::is_shown(cx) {
+        crate::instances::play::play(id, false, window, cx);
+    }
+    #[cfg(not(feature = "launcher"))]
+    let _ = (id, window, cx);
 }
 
 actions!(quadrant, [ZoomIn, ZoomOut, ResetZoom, FocusSearch]);

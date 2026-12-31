@@ -8,13 +8,14 @@ use std::{
 
 use quadrant_core::{
     events::{GameEnd, InstanceChange},
-    launcher::{command::GameCommand, options::StartOptions},
+    launcher::{command::GameCommand, options::StartOptions, recording::Recording},
     models::LogLevel,
 };
 use tokio::{process::Child, sync::watch, task::JoinHandle};
 
 use super::{
-    Launcher, Stop, hooks::Hooks, output::Lines, process::Process, record::Record, slot::Slot,
+    Launcher, Stop, hooks::Hooks, output::Lines, performance, process::Process, record::Record,
+    slot::Slot,
 };
 
 /// How long a game may take to end after it was asked to.
@@ -31,6 +32,7 @@ pub(super) struct Running {
     pub(super) command: Arc<GameCommand>,
     pub(super) options: StartOptions,
     pub(super) hooks: Hooks,
+    pub(super) recording: Option<Recording>,
     pub(super) lines: Lines,
     pub(super) following: JoinHandle<()>,
 }
@@ -44,6 +46,7 @@ impl Launcher {
             command,
             options,
             hooks,
+            recording,
             lines,
             mut following,
         } = running;
@@ -54,7 +57,6 @@ impl Launcher {
         if let Some(pipe) = child.stderr.take() {
             tokio::spawn(lines.clone().read(pipe, Some(command.clone())));
         }
-        drop(command);
 
         let mut stops = slot.job.stops();
         // The end may have been asked for before this listened.
@@ -77,9 +79,20 @@ impl Launcher {
             crash_report(&folder, since)
         });
 
+        if let Some(recording) = recording {
+            performance::finish(recording, command, &lines).await;
+        }
+
         if !options.post_exit.is_empty() {
+            let ended = vec![
+                (
+                    "INST_EXIT_CODE",
+                    exit_code.map_or(String::new(), |code| code.to_string()),
+                ),
+                ("INST_PLAYED", seconds.to_string()),
+            ];
             let after = async {
-                match hooks.run(&options.post_exit, &options, &lines).await {
+                match hooks.run(&options.post_exit, ended, &lines).await {
                     Ok(Some(0)) => {}
                     Ok(code) => {
                         let text = format!("The command after the game ended with {code:?}");

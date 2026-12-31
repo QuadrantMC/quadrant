@@ -207,7 +207,7 @@ impl Instances {
         instance.last_played = game.last_played;
         instance.seconds_played = game.seconds_played;
 
-        let partial = self.hidden_folder(&self.lock()?)?;
+        let partial = self.lock()?.hidden_folder()?;
         let to = GameDir::instance(&partial.folder);
         std::fs::create_dir_all(to.root())?;
         game.with_tree(|tree| tree.map_or(Ok(()), |tree| tree.copy(to.root(), copied)))?;

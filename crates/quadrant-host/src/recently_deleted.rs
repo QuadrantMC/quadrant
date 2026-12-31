@@ -112,7 +112,10 @@ impl QuadrantHost {
         )];
         #[cfg(feature = "launcher")]
         if let Some(instances) = self.inner.launcher.shown_instances() {
-            roots.push(root(instances.recently_deleted(), true));
+            match instances.recently_deleted() {
+                Ok(deleted) => roots.push(root(deleted, true)),
+                Err(error) => log::warn!("Ignoring what was deleted from instances: {error:#}"),
+            }
         }
         match self.inner.prism.instances_dir() {
             Ok(dir) => roots.extend(dir.map(|dir| root(RecentlyDeleted::of(&dir), false))),

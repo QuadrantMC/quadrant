@@ -8,23 +8,23 @@ use crate::{
 
 impl Instances {
     /// What is deleted in any instance, and the instances themselves.
-    pub fn recently_deleted(&self) -> RecentlyDeleted {
-        RecentlyDeleted::of(&self.folder)
+    pub fn recently_deleted(&self) -> Result<RecentlyDeleted> {
+        Ok(RecentlyDeleted::of(&self.root()?))
     }
 
     /// For what is deleted from the instance `id`.
     pub fn deleted_from(&self, id: &str) -> Result<DeletedFrom> {
         let name = self.get(id)?.name;
-        Ok(DeletedFrom::instance(&self.folder, id, &name))
+        Ok(DeletedFrom::instance(&self.root()?, id, &name))
     }
 
     /// Moves an instance to what was recently deleted, with its worlds and its
     /// own mods. A modpack that is applied to it stays.
     pub fn delete(&self, id: &str) -> Result<DeletedItem> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
         let folder = self.folder(id)?;
         let name = self.get(id).map(|instance| instance.name);
-        self.recently_deleted().put(Deletion {
+        RecentlyDeleted::of(&lock.root).put(Deletion {
             kind: DeletedKind::Instance,
             path: &folder,
             name: name.as_deref().unwrap_or(id),
@@ -37,9 +37,9 @@ impl Instances {
     /// Puts a deleted instance back and returns its id. Modpacks that are always
     /// played with another one by now stay with that.
     pub fn restore(&self, deleted: &str) -> Result<String> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
         let others = self.list()?.instances;
-        let restored = self.recently_deleted().restore(deleted)?;
+        let restored = RecentlyDeleted::of(&lock.root).restore(deleted)?;
         let id = restored.path.file_name().unwrap_or_default();
         let id = id.to_string_lossy().into_owned();
         // One that can't be read was already so before.
@@ -49,7 +49,7 @@ impl Instances {
                 .bound_modpacks
                 .retain(|pack| !others.iter().any(|other| other.is_bound_to(pack)));
             if instance.bound_modpacks.len() != bound {
-                self.write(&instance)?;
+                lock.write(&instance)?;
             }
         }
         Ok(id)
@@ -61,7 +61,7 @@ impl Instances {
         let folder = self.folder(id)?;
         // Renamed first: it either is gone at once, or is still whole because
         // something uses it.
-        let hidden = self.hidden_folder(&lock)?;
+        let hidden = lock.hidden_folder()?;
         std::fs::rename(folder, &hidden.folder)?;
         log::info!("Deleting the instance {id:?}");
         Ok(())

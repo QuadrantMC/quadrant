@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn only_a_modpack_that_isnt_applied_offers_to_be() {
         let packs = vec![pack("Pack A&B", false), pack("Pack C", true)];
-        let shown = match_packs(packs, "pack", Language::of(None));
+        let shown = match_packs(packs, "pack", Language::ENGLISH);
         assert_eq!(shown[0].0, "quadrantnext://modpack?name=Pack+A%26B");
         assert_eq!(text(&shown[0], "subtext"), "1.21.1 · Fabric");
         assert_eq!(actions(&shown[0]), [APPLY]);
@@ -248,7 +248,7 @@ mod tests {
             mod_loader: ModLoader::Unknown,
             ..pack("Bare", false)
         };
-        let shown = match_packs(vec![bare], "bare", Language::of(None));
+        let shown = match_packs(vec![bare], "bare", Language::ENGLISH);
         assert_eq!(text(&shown[0], "subtext"), "");
     }
 

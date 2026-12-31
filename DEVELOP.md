@@ -117,11 +117,21 @@ Only the window's own background turns see-through; panels, cards and text keep 
 
 Closing the window keeps Quadrant running in the tray, Quadrant ID's background work included; a left click on the icon brings the window back, and its menu has Show/Hide and Quit. The window comes back as it was, searches and half-filled forms included. On Linux the icon is a StatusNotifierItem (KDE, and GNOME with the AppIndicator extension), and since Wayland can't hide a window, `src/platform/hideable.rs` destroys the system's window and opens another behind the same GPUI window. Where no tray is available, closing quits. Screenshot, perf and `QUADRANT_NATIVE_BACKGROUND` runs never add the icon.
 
+While a game runs that this Quadrant started, quitting asks first, since the log, the notice of a crash and the command after the game are lost with it (`src/while_playing.rs`). The user can also have Quadrant wait in the tray or quit by itself once a game runs. It doesn't quit while another game or a download goes on, and never in the Flatpak: each of its starts has process numbers of its own, so the next Quadrant couldn't find the game.
+
 ## Single instance and links
 
 One app runs per data folder, and this app and a Tauri app still installed count as one: both claim the same socket through quadrant-host's `single_instance`. A second launch of either hands its links to the running one over a local socket (a named pipe on Windows) and exits; the running one comes back from the tray, unminimized, centred (Windows only: gpui can't move a window on macOS, and Wayland leaves it to the compositor) and in front, then opens them. The socket's name hashes the home folder and the data folder, so a `--data-dir` sandbox runs beside the real app. Screenshot and perf runs don't take part. An app that starts its successor (an update) lets go of the socket first, and the successor, marked by `QUADRANT_LAUNCH=handoff`, waits to take it over rather than handing its links back.
 
 The links it opens (`crates/quadrant-core/src/links.rs`, with its tests): `modrinth://mod/<slug>` (also `resourcepack` and `shader`, and a wrapped `modrinth://https://modrinth.com/...`), `curseforge://install?addonId=<id>[&fileId=<id>]` and `quadrantnext://modrinth|curseforge?modId=<id>[&fileId=<id>]` open the mod's install page on Search, installing that file when there is a `fileId`; `quadrantnext://modpack?code=<code>` and `https://usequadrant.dev/modpack/<code>` open the Quadrant Share import on Apply; `quadrantnext://modpack?name=<name>` shows the mods of the modpack of that name on this computer; `quadrantnext://login` finishes a Quadrant ID sign-in whose state matches. They arrive as arguments at launch, from a second launch, and on macOS through the system's open events. The packages register the three schemes: the NSIS setup under `HKCU\Software\Classes`, the .app's `CFBundleURLTypes`, and the desktop file's `x-scheme-handler` MIME types. To try one without registering anything, pass it to a sandboxed run: `cargo run -- modrinth://mod/sodium --data-dir ... --mc-folder ...`.
+
+A shortcut to a game starts the app with `--play <instance>`. That is no link, so no website can use it, and it is refused together with links. A running app gets it as a message of its own kind. While the launcher is hidden it only opens the app.
+
+## Proxy
+
+quadrant-core's `proxy` decides for the whole process how each connection goes out, and `http::client_builder` is the only place a client is made, the image client and the updater's included; the notifications' socket asks `proxy::route` too. `system`, the default, takes the proxy of the system's settings on Windows and macOS and the usual variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) everywhere; GNOME's and KDE's own settings aren't read. A change counts for new connections, and one that is open serves to its end. Addresses of this computer are always reached directly, which the browser sign-in needs. If the proxy can't be reached, nothing goes past it.
+
+The setting `proxy` has no password: that is in the keyring, together with the proxy and the name it is for, and no other proxy gets it. Neither is ever synced. Minecraft doesn't use the proxy, since Java and the game's own network code each have ideas of their own about it.
 
 ## KRunner
 
@@ -202,6 +212,18 @@ Everything there can be downloaded again. "Repair" in an instance's menu (`quadr
 The app shows them on the Instances page, the first in the rail (`src/pages/instances.rs`), and a modpack's card has a Play button, which starts the instance the modpack is bound to. For a modpack without one, a dialog asks for an existing or a new instance (`src/pages/instances/choose.rs`). Each group of options, such as Java or the window, follows the settings until the instance gets its own; the settings themselves are under "How Minecraft starts" on the Settings page. Without a usable Minecraft account, Play leads to the Account page or offers the demo, and an account locked with a password asks for it first. Deleting an instance names the worlds that are lost with it.
 
 An instance has a modpack as every game folder does: its `mods` is a link to the modpack's folder. If the modpack moves to another Minecraft version or loader, the instance keeps its own, since worlds don't survive every change, and its page and the modpack's Play button offer to follow. An instance can be bound to several modpacks (`boundModpacks` in its file), and a modpack to one instance; Play gives the instance the modpack if it has another one. If the modpack is deleted, an instance with a loader doesn't start until it gets another one or its own mods.
+
+The folder `instances` can be moved, on the Settings page or with `quadrantmc instance folder`. `instancesFolder` in the settings then says where it is, and every process looks there again before it does something with an instance. Moving takes every instance's `run/lock`, so it is refused while anything goes on. On the same drive the instances are renamed, and `.moving.json` lists what was done, so that the next Quadrant can undo a move that was cut short. To another drive they are copied to `.partial` and compared, then the setting changes, and only then the old folder becomes `instances-old-1`, which the user deletes. If the drive isn't there, Quadrant says so and doesn't start a new folder.
+
+### Starting
+
+A command, a wrapper and the arguments can use `$INST_NAME` and the like (`launcher/command/variables.rs`). They are filled in after the line was split into arguments, so a name with spaces or quotes stays one argument, and a shell in `sh -c` gets the text as it was typed and reads the variable itself. The access token isn't among them.
+
+`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` and other variables that something else has set for Java don't reach the game or the installers of loaders (`launcher/java/leftovers.rs`); the log names those there were. The instance's own variables do.
+
+On a computer with two graphics cards, the fast one can be chosen. On Linux, switcheroo-control says over D-Bus which cards there are and with which variables a program gets one. Without it, Quadrant reads the cards from `/sys/class/drm` and uses `DRI_PRIME`, or NVIDIA's variables while its driver is loaded. Windows keeps such a choice per program in the registry. It would count for every program that runs with the same Java and stay behind after a crash, so it isn't offered there, nor on macOS, which switches by itself.
+
+A start can be recorded with Java's Flight Recorder. The events that hold the command line, the environment and the system's properties are off, and the access token is blanked in the finished file. If that fails, the log warns not to pass the file on.
 
 `PlayOptions::straight_into` is a world or a server for one start only. The option of the instance stays as it is. Versions with Quick Play (1.20) get its arguments, older ones `--server` and `--port`, and a world can't be opened by itself before 1.20.
 
@@ -314,6 +336,14 @@ The icons in `packaging/icons` are Quadrant's. `build.rs` embeds `icon.ico` and 
 The Tauri app's updater installs these packages with a plain `dpkg -i` or `rpm -U`, which installs no new dependencies. So the deb and the rpm require only what the Tauri app's already did, and carry `libxkbcommon`, `libxkbcommon-x11` and `libxcb-xkb` in `/usr/lib/quadrant`, which `build.rs` puts on the binary's RPATH. Three scripts check the takeover against the Tauri app's real release: `scripts/takeover-linux.sh` (deb, rpm and AppImage, in Docker), `scripts/takeover-windows.ps1` (needs a machine that never had Quadrant) and `scripts/takeover-macos.sh`. `.github/workflows/takeover.yml` runs all three, and the Windows self-update test, on pull requests that touch packaging.
 
 The NSIS uninstaller removes the app, its Start menu entry and its uninstall entry. Like Tauri's, it keeps `HKCU\Software\MrQuantumOFF (Demir Yerli)\Quadrant`, the install folder it offers next time, which the Tauri app's setup wrote too. The setup also puts the install folder on the user's PATH for `quadrantmc`, as the Tauri app's did, and the uninstaller takes it off.
+
+The Flatpak's permissions, for Flathub's review (`packaging/flatpak`): the game is a child of Quadrant and runs in its sandbox.
+
+- `--socket=x11`: many versions of Minecraft only open their window on X11. `fallback-x11` gives none in a Wayland session, so those games wouldn't start.
+- `--socket=pulseaudio`: the game's sound.
+- `--device=input`: controllers, which mods read from `/dev/input`.
+- `--system-talk-name=net.hadess.SwitcherooControl`: which graphics cards there are, and how a program gets the fast one.
+- `--filesystem=home`: the user's Minecraft folder and Prism Launcher's instances.
 
 ## Releasing
 

@@ -322,6 +322,7 @@ impl<'a> Bench<'a> {
         let arguments: Vec<_> = arguments.collect::<Result<_>>()?;
         log::info!("Running {} {arguments:?}", processor.jar);
         let mut command = tokio::process::Command::new(&java.program);
+        java::forget_leftovers(command.as_std_mut());
         command
             .arg("-cp")
             .arg(std::env::join_paths(&jars)?)

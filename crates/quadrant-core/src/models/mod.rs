@@ -11,8 +11,8 @@ mod mods;
 pub use account::{CloudLink, Notification, QuadrantShareSubmissionResponse};
 #[cfg(feature = "launcher")]
 pub use launcher::{
-    EnvVar, GameWindow, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor, LogLevel, LogLine,
-    QuickPlay, Step, Transfer,
+    EnvVar, GameWindow, GraphicsCard, GraphicsChoice, InstallProgress, JavaChoice, JavaVendor,
+    LogLevel, LogLine, QuickPlay, Step, Transfer, WhilePlaying,
 };
 pub use modpacks::{
     InstalledModpack, LocalModpack, ModState, NO_VERSION, PrereleaseChoice, SyncInfo, modpack_path,

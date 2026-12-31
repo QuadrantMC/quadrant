@@ -16,6 +16,7 @@ launcher = [
     "dep:sysinfo",
     "dep:tar",
     "dep:unicode-normalization",
+    "dep:zbus",
     "dep:zeroize",
 ]
 # The seams this crate's own tests use, for another crate's tests to enable in
@@ -38,6 +39,7 @@ getrandom = { workspace = true }
 hex = { workspace = true }
 http-cache-reqwest = { workspace = true }
 image = { workspace = true, optional = true }
+hyper-util = { workspace = true }
 log = { workspace = true }
 moka = { workspace = true }
 once_cell = { workspace = true }
@@ -50,6 +52,7 @@ serde_json = { workspace = true }
 sevenz-rust2 = { workspace = true, optional = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
+sys-locale = { workspace = true }
 sysinfo = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 tokio = { workspace = true }
@@ -68,6 +71,10 @@ rustix = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 # The same, and with the launcher the addresses of game servers.
 windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Asks for the graphics cards.
+zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
 httpmock = { workspace = true }

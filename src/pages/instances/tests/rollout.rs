@@ -61,6 +61,13 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     let token = "rollout";
     let mut app = release(cx);
     serve(token, GET, "/account/minecraft", 200, on(json!(null)));
+    let prism = app.dir.path().join("prism").to_string_lossy().into_owned();
+    for (setting, value) in [
+        ("prismLauncherFolder", prism.into()),
+        ("prismLauncher", true.into()),
+    ] {
+        app.host().set_config_value(setting, value).unwrap();
+    }
     go(&mut app, Route::Account);
 
     let mut account = sign_in(&mut app, token, &["launcher"]);
@@ -70,7 +77,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     app.wait_shown("play-pack-0");
     go(&mut app, Route::Settings);
     app.wait_shown("launcher-defaults");
-    assert!(app.shows("prism-import"));
+    app.wait_shown("prism-import");
     go(&mut app, Route::Account);
     go(&mut app, Route::Instances);
     app.click("play-Survival");
@@ -82,7 +89,7 @@ fn the_launcher_comes_and_goes_as_the_server_says(cx: &mut TestAppContext) {
     assert_eq!(route(&app), Route::Modpacks);
     assert!(!app.dialog_open() && !app.shows("play-pack-0"));
     go(&mut app, Route::Settings);
-    assert!(!app.shows("launcher-defaults"));
+    assert!(!app.shows("launcher-defaults") && !app.shows("prism-import"));
     go(&mut app, Route::Account);
     assert!(!app.shows("minecraft-section"));
 

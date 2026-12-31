@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Tall enough to show all of Settings.
-const FULL_HEIGHT: f32 = 2300.;
+const FULL_HEIGHT: f32 = 3400.;
 
 pub async fn page(stage: &Stage, camera: &Camera) -> Result<()> {
     stage.show(Route::Settings)?;
@@ -32,6 +32,7 @@ pub async fn prefs(stage: &Stage, camera: &Camera) -> Result<()> {
     let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
     let in_locale = |locale| Prefs {
         locale,
+        chosen_locale: Some(locale),
         ..base.clone()
     };
     let at_scale = |ui_scale| Prefs {

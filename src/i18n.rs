@@ -1,5 +1,5 @@
 //! The app's strings (`locales/`, in i18next's JSON format) and how one is
-//! picked: the chosen language first, then English, then the key itself.
+//! picked: the language in use first, then English, then the key itself.
 
 use std::sync::{
     LazyLock,
@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use gpui::SharedString;
+use quadrant_core::language;
 use serde_json::{Map, Value};
 
 type Strings = LazyLock<Map<String, Value>>;
@@ -49,12 +50,10 @@ impl Locale {
         }
     }
 
-    /// The language a `locale` setting names. A regional code (`tr-TR`) falls
-    /// back to its language and an unknown one to English, which is also what
-    /// an unset setting means.
+    /// The language to show while `code` is the `locale` setting, which is the
+    /// system's while that is unset.
     pub fn parse(code: Option<&str>) -> Self {
-        let code = code.unwrap_or_default();
-        let language = code.split(['-', '_']).next().unwrap_or_default();
+        let language = language::for_setting(code);
         Self::ALL
             .into_iter()
             .find(|locale| locale.code() == language)
