@@ -236,15 +236,19 @@ impl Op for ModOp {
         };
         let quick = match (self, result) {
             (Self::Install(request), Ok(Some(plan))) if request.is_quick => {
-                request.modpack.as_ref().zip(Some(plan))
+                let see = match is_pack(request.mod_type) {
+                    true => "seeModpack",
+                    false => "seeMods",
+                };
+                request.modpack.as_ref().map(|modpack| (modpack, plan, see))
             }
             _ => None,
         };
-        let Some((modpack, plan)) = quick else {
+        let Some((modpack, plan, see)) = quick else {
             return snackbar::show(cx, kind, text);
         };
         let name = modpack.clone();
-        let mut actions = vec![Action::new("seeMods", move |window, cx| {
+        let mut actions = vec![Action::new(see, move |window, cx| {
             app::go_to_modpack(name.clone(), window, cx)
         })];
         if let Some(install) = plan.undo() {

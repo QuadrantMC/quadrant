@@ -924,6 +924,7 @@
   "newerInSync": "У Sync є новіша копія",
   "getNewerCopy": "Отримати",
   "seeMods": "Переглянути моди",
+  "seeModpack": "Переглянути модпак",
   "changeWhereItRuns": "Змінити, де він працює",
   "chooseWhere": "Вибрати, куди встановити",
   "chooseWhereFor": "Вибрати, куди встановити {{name}}",
