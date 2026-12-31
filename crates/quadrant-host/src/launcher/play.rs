@@ -218,8 +218,9 @@ impl Launcher {
         }
 
         log::info!("Starting {id:?}: {command:?}");
-        let child = spawn(&command)?;
+        // Before it runs, or a report it writes at once would be an older game's.
         let started = Instant::now();
+        let child = spawn(&command)?;
         let game = RunningGame {
             started: Utc::now(),
             player: match &player {

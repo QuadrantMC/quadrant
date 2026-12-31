@@ -57,6 +57,8 @@ impl Launcher {
         drop(command);
 
         let mut stops = slot.job.stops();
+        // The end may have been asked for before this listened.
+        stops.mark_changed();
         let exit_code = wait(&mut child, record.process, &mut stops).await;
         let seconds = started.elapsed().as_secs();
         log::info!("{id:?} ended after {seconds} s with {exit_code:?}");
