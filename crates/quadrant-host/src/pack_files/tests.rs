@@ -1,6 +1,8 @@
 use std::{fs, io::Write as _, path::Path};
 
-use quadrant_core::{entries::icons::Icons, identify::FileKind, models::ModLoader};
+use quadrant_core::{
+    entries::icons::Icons, error::ErrorCode, identify::FileKind, models::ModLoader, settings,
+};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::*;
@@ -44,6 +46,56 @@ async fn import(host: &QuadrantHost, folder: &Path) -> MadePack {
         icon: Some("https://cdn.modrinth.com/big.png".into()),
     };
     host.import_modpack(import, Some(1024)).await.unwrap()
+}
+
+/// A modpack that was imported before the launcher was there has no game until it
+/// is played.
+#[cfg(feature = "launcher")]
+#[tokio::test]
+async fn a_missing_pack_without_a_game_keeps_no_mod_out() {
+    let folders = Folders::new();
+    folders.write_pack(&[]);
+    let host = folders.host();
+    let missing = |path: &str, sha1: &str| {
+        serde_json::json!({
+            "from": "elsewhere", "path": path, "size": 1, "isOptional": false, "sha1": sha1,
+        })
+    };
+    let missing = serde_json::json!([
+        missing(
+            "resourcepacks/a.zip",
+            "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"
+        ),
+        missing("mods/b.jar", "e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98"),
+    ]);
+    fs::write(
+        folders.pack_file(".quadrantMissing.json"),
+        missing.to_string(),
+    )
+    .unwrap();
+    let downloads = folders.path().join("downloads");
+    fs::create_dir(&downloads).unwrap();
+    fs::write(downloads.join("a.zip"), "a").unwrap();
+    fs::write(downloads.join("b.jar"), "b").unwrap();
+    let wanted = host.missing_files(PACK).await.unwrap();
+    let code = |error| ErrorCode::classify(&error);
+    let look = || host.look_for_missing_files(PACK.into(), wanted.clone(), downloads.clone());
+
+    folders.set(&settings::LAUNCHER_ONLY, true);
+    let take = host.take_missing_file(PACK.into(), wanted.clone(), downloads.join("a.zip"));
+    assert_eq!(code(take.await.unwrap_err()), Some(ErrorCode::NoGameYet));
+    let looked = look().await.unwrap();
+    assert_eq!(looked.taken, ["mods/b.jar"]);
+    assert_eq!(looked.refused.and_then(code), Some(ErrorCode::NoGameYet));
+    assert!(folders.pack_file("b.jar").exists());
+    assert_eq!(host.count_missing_files(PACK).unwrap(), 1);
+
+    let instance = host.launcher().for_modpack(PACK).unwrap();
+    let looked = look().await.unwrap();
+    assert!(looked.refused.is_none());
+    let game = host.launcher().game_folder(instance.id()).unwrap();
+    assert!(game.join("resourcepacks/a.zip").exists());
+    assert_eq!(host.count_missing_files(PACK).unwrap(), 0);
 }
 
 #[tokio::test]

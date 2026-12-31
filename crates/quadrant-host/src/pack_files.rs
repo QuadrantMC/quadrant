@@ -14,7 +14,7 @@ use quadrant_core::{
         modpack::{ImportedPack, PackImport, fetch_pack, free_pack_name, import_modpack},
     },
     local_files::{self, AddTarget, AddedFile, FoundFile},
-    missing_files,
+    missing_files::{self, LookedInto},
     pack_dir::PackDir,
     pack_export::{self, ExportFormat, ExportOptions, ExportPlan},
     pack_file::{PackFile, missing::MissingFile},
@@ -137,14 +137,13 @@ impl QuadrantHost {
         tokio::task::spawn_blocking(take).await?
     }
 
-    /// Takes what `folder` has of `wanted`, and returns the keys of these. See
-    /// [`missing_files::look_into`].
+    /// Takes what `folder` has of `wanted`. See [`missing_files::look_into`].
     pub async fn look_for_missing_files(
         &self,
         modpack: String,
         wanted: Vec<MissingFile>,
         folder: PathBuf,
-    ) -> Result<Vec<String>> {
+    ) -> Result<LookedInto> {
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_of(Some(&modpack), None)?;
         let look = move || missing_files::look_into(&mc_folder, &modpack, &wanted, &folder, &games);

@@ -276,7 +276,7 @@ GPUI puts only text on the clipboard of Linux, so `src/platform/clipboard.rs` co
 - It counts only while Quadrant can start games, and the switch is only shown then. Whoever loses the launcher or signs out has the other launchers again, and the setting waits until the launcher is back.
 - Nothing is changed in the other launchers. A modpack that is applied there stays applied, but Quadrant doesn't say so, and where each modpack went last (`packPlaces`) is kept for when the switch is off again. Renaming or deleting a modpack still takes its links there along.
 - The modpacks stay in the Minecraft folder. Only its own resource packs and shaders are left out.
-- A resource pack for a modpack that was never played has no game to go to, and Quadrant says so (`ErrorCode::NoGameYet`).
+- A resource pack or shader for a modpack that no game of Quadrant's plays yet has nowhere to go, and Quadrant says so (`ErrorCode::NoGameYet`).
 - "Import from Prism Launcher" is under the switch then, and reads Prism Launcher's folder once the user opens it.
 - There is no page "Current modpack".
 
