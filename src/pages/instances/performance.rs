@@ -22,7 +22,7 @@ use crate::{
     instances::{self, Instances, Op, play},
     loadable::Reload,
     ops::{self, Ended, InFlight},
-    pages::{dialog_choice, installed_content::format_size},
+    pages::{dialog_choice, installed_content::format_size, setting_rows},
     theme::Tone,
     while_playing, widgets,
 };
@@ -201,6 +201,10 @@ impl Performance {
     }
 
     fn render_program(&self, profiler: Profiler, cx: &mut Context<Self>) -> Div {
+        let style = match self.recorder {
+            Some(_) => ui::Style::Cards,
+            None => ui::Style::Settings,
+        };
         let name = profiler.name();
         let program = self.programs[profiler as usize].as_ref();
         let place = match program {
@@ -230,7 +234,7 @@ impl Performance {
         let buttons = h_flex().flex_none().gap_2().children(forget).child(choose);
         v_flex()
             .gap_2()
-            .child(ui::row(name.into(), Some(widgets::hint(place)), buttons))
+            .child(style.row(name.into(), Some(style.hint(place)), buttons))
             .children(missing)
     }
 
@@ -253,12 +257,24 @@ impl Render for Performance {
         if self.recorder.is_none() && while_playing::is_flatpak() {
             return div();
         }
-        let hint = t(match self.recorder {
-            Some(_) => "performanceHint",
-            None => "profilersHint",
-        });
-        let fold = ui::fold("performance", t("profilers"), hint, self.is_open)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
+        if self.recorder.is_none() {
+            let (title, hint) = (t("profilers"), t("profilersHint"));
+            let fold = setting_rows::fold("performance", title, hint, self.is_open)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
+            let programs = self.is_open.then(|| {
+                let programs = Profiler::ALL.map(|profiler| self.render_program(profiler, cx));
+                let rows = programs.map(Div::into_any_element);
+                setting_rows::below().child(setting_rows::stack(rows))
+            });
+            return v_flex().child(fold).children(programs);
+        }
+        let fold = ui::fold(
+            "performance",
+            t("profilers"),
+            t("performanceHint"),
+            self.is_open,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
         let body = self.is_open.then(|| self.render_body(cx));
         v_flex().gap_4().child(fold).children(body)
     }

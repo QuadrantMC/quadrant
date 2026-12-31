@@ -11,18 +11,19 @@ use gpui::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
     Render, SharedString, Styled as _, Task, Window, div,
 };
-use gpui_component::{WindowExt as _, h_flex, v_flex};
+use gpui_component::{WindowExt as _, v_flex};
 use quadrant_core::{
     launcher::instance::{MovePlan, Moved, Usage},
     models::Transfer,
 };
 
 use crate::{
+    assets::MdIcon,
     backend::Backend,
     dialog::{Ask, Ready},
     i18n::{describe, t, t_count, t_with},
     instances::Instances,
-    pages::{dialog_choice, installed_content::format_size, instances::ui},
+    pages::{dialog_choice, installed_content::format_size, setting_rows},
     snackbar::{self, SnackbarKind},
     theme::Tone,
     widgets,
@@ -256,16 +257,14 @@ impl Folder {
         });
         let is_choosing = matches!(self.doing, Doing::Choosing);
         let change =
-            widgets::pill_button("change-games-folder", Tone::Control, t("browse"), None, cx)
-                .debug_selector(|| "change-games-folder".into())
+            setting_rows::icon_button("change-games-folder", MdIcon::Folder, t("browse"), cx)
                 .loading(is_choosing)
                 .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let reset = (!place.is_default && !is_choosing).then(|| {
-            widgets::pill_button(
+            setting_rows::button(
                 "reset-games-folder",
                 Tone::Control,
                 t("resetPrismLauncherFolder"),
-                None,
                 cx,
             )
             .debug_selector(|| "reset-games-folder".into())
@@ -273,14 +272,12 @@ impl Folder {
         });
         let old = self.old.as_ref();
         let old = old.map(|old| t_with("oldGames", &[("folder", &old.to_string_lossy())]));
-        let about = v_flex()
-            .child(widgets::hint(folder))
-            .children(usage.map(widgets::hint));
-        let buttons = h_flex().flex_none().gap_2().children(reset).child(change);
+        let buttons = reset.into_iter().chain([change]);
+        let folder = setting_rows::folder("games-folder-path", folder.into(), buttons);
+        let usage = usage.map(setting_rows::hint);
         v_flex()
-            .gap_2()
-            .child(ui::row(t("gamesFolder"), Some(about), buttons))
-            .children(old.map(widgets::hint))
+            .child(setting_rows::row(t("gamesFolder"), usage, folder))
+            .children(old.map(|old| setting_rows::hint(old).pb_2()))
     }
 
     fn render_move(&self, percent: i32, is_stopping: bool, cx: &mut Context<Self>) -> Div {
@@ -289,7 +286,9 @@ impl Folder {
             .loading(is_stopping)
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)));
         v_flex()
-            .gap_4()
+            .gap_3()
+            .py_3()
+            .text_sm()
             .child(t("movingGames"))
             .child(widgets::progress_bar("moving-games", percent))
             .child(div().flex().child(stop))
@@ -316,12 +315,9 @@ impl Render for Folder {
                 self.render_move(*percent, follows.is_none(), cx)
             }
             (_, Some(place)) => self.render_place(place, cx),
-            (_, None) => ui::row(t("gamesFolder"), Some(widgets::hint(" ")), div()),
+            (_, None) => setting_rows::row(t("gamesFolder"), None, div()),
         };
-        ui::card()
-            .mt_4()
-            .debug_selector(|| "games-folder".into())
-            .child(body)
+        div().debug_selector(|| "games-folder".into()).child(body)
     }
 }
 

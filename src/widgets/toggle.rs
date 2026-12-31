@@ -22,12 +22,27 @@ use super::{Glow, glow};
 /// An on/off switch: an `h-8 w-16` slate-700 track that turns emerald-800 when
 /// on, with a `size-8` slate-300 thumb that slides across.
 pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    switch(id, on, [4., 2.], 0.)
+}
+
+/// A [`setting_switch`] for a row of the settings, its thumb inside the track.
+pub fn small_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    switch(id, on, [2.25, 1.25], 0.125)
+}
+
+/// A switch this wide and tall in rems, with its thumb `inset` from the edges.
+fn switch(
+    id: impl Into<ElementId>,
+    on: bool,
+    [width, height]: [f32; 2],
+    inset: f32,
+) -> Stateful<Div> {
     let p = theme::palette();
     div()
         .id(id)
         .flex_shrink_0()
-        .h_8()
-        .w_16()
+        .h(rems(height))
+        .w(rems(width))
         .cursor_pointer()
         .child(motion::lively("track", move |heat, _, _| {
             let track = div().size_full().rounded(theme::radius_pill());
@@ -36,13 +51,13 @@ pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
                 let on = on.clamp(0., 1.);
                 let rest = mix(p.control, p.switch_on, on);
                 let hover = mix(p.control_hover, p.switch_on_hover, on);
-                track.bg(mix(rest, hover, heat.hover)).child(
+                track.bg(mix(rest, hover, heat.hover)).p(rems(inset)).child(
                     div()
-                        .size_8()
+                        .size(rems(height - 2. * inset))
                         .rounded(theme::radius_pill())
                         .bg(p.text_soft)
                         .debug_selector(|| "thumb".into())
-                        .ml(rems(2. * on)),
+                        .ml(rems((width - height) * on)),
                 )
             })
         }))

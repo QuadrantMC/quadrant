@@ -166,6 +166,16 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
                 .rounded(theme::radius_pill()),
         )
     }
+
+    /// [`Self::field`] as low as a row of the settings.
+    pub fn small_field(&self) -> Div {
+        div().w_full().child(
+            theme::field(Select::new(&self.state).appearance(false))
+                .h_8()
+                .text_sm()
+                .rounded(theme::radius_pill()),
+        )
+    }
 }
 
 #[cfg(test)]

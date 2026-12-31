@@ -1,8 +1,8 @@
 //! The game's window, and where the game goes by itself.
 
 use gpui::{
-    App, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Styled as _,
-    Subscription, Window, prelude::FluentBuilder as _,
+    App, Context, Div, Entity, ParentElement as _, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, input::InputState, v_flex};
 use quadrant_core::models::{GameWindow, QuickPlay};
@@ -12,7 +12,7 @@ use crate::{
     backend::Backend,
     i18n::t,
     instances::Group,
-    pages::instances::ui,
+    pages::{instances::ui, setting_rows},
     widgets::{self, Choice, Picker},
 };
 
@@ -155,6 +155,7 @@ impl OptionsForm {
     }
 
     pub(super) fn render_window(&self, cx: &Context<Self>) -> Div {
+        let style = self.style();
         let kind = self.window.kind.selected(cx);
         let sizes = (kind == Some(&Kind::Size)).then(|| {
             let sides = [
@@ -167,16 +168,24 @@ impl OptionsForm {
             let sides = h_flex().gap_2().child(width).child("×").child(height);
             v_flex()
                 .gap_2()
-                .child(ui::row(t("windowSides"), None, ui::wide(sides)))
+                .child(match style {
+                    ui::Style::Cards => ui::row(t("windowSides"), None, ui::wide(sides)),
+                    ui::Style::Settings => {
+                        setting_rows::row(t("windowSides"), None, setting_rows::wide(sides))
+                    }
+                })
                 .when(is_wrong, |this| {
                     this.child(ui::problem(t("windowSizeWrong")))
                 })
         });
-        let picker = self.window.kind.field();
-        let picker = ui::wide(picker.debug_selector(|| "window-kind".into()));
+        let picker = style.picker("window-kind", &self.window.kind);
+        let label = match style {
+            ui::Style::Cards => "windowShape",
+            ui::Style::Settings => "optionsWindow",
+        };
         v_flex()
             .gap_3()
-            .child(ui::row(t("windowShape"), None, picker))
+            .child(style.row(t(label), None, picker))
             .children(sizes)
     }
 

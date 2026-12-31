@@ -43,4 +43,4 @@ pub use notice::{
 pub use panel::{fold_arrow, panel};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};
-pub use toggle::{checkbox, radio, radio_row, setting_switch, tick, tick_row};
+pub use toggle::{checkbox, radio, radio_row, setting_switch, small_switch, tick, tick_row};
