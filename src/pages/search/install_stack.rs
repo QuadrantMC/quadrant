@@ -199,6 +199,7 @@ mod tests {
             keeps_source: true,
             target: None,
             location: None,
+            wanted: Default::default(),
             from: OpenedFrom::Card(Default::default()),
         };
         stack.update_in(&mut cx, |stack, window, cx| {
@@ -236,6 +237,7 @@ mod tests {
                 keeps_source: true,
                 target: None,
                 location: None,
+                wanted: Default::default(),
                 from: OpenedFrom::Link { file_id: None },
             };
             stack.open(open("Sodium"), window, cx);
@@ -264,6 +266,7 @@ mod tests {
                 keeps_source: true,
                 target: None,
                 location: None,
+                wanted: Default::default(),
                 from: OpenedFrom::Link { file_id: None },
             };
             stack.open(what, window, cx);

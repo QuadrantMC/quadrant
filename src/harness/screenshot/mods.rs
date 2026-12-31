@@ -6,12 +6,15 @@ use anyhow::{Context as _, Result};
 use gpui::{px, size};
 use quadrant_core::models::{InstalledMod, ModSource};
 
-use super::{Camera, NETWORK_SETTLE, Stage, samples::ALPHA_PACK};
+use super::{
+    Camera, NETWORK_SETTLE, Stage,
+    samples::{ALPHA_PACK, missing_files},
+};
 use crate::{
     backend::Backend,
     harness::stage::BETA_PACK,
     local_packs::LocalPacks,
-    pages::{OpenedFrom, search::logic::ContentType},
+    pages::{OpenedFrom, mod_install::missing, search::logic::ContentType},
     route::Route,
 };
 
@@ -119,6 +122,19 @@ pub async fn pages(stage: &Stage, camera: &Camera) -> Result<()> {
     camera.take(stage, "mods/update-all.png").await?;
     stage.close_dialogs().await?;
     toggle_updates(stage)
+}
+
+/// Search for modpacks, the page of one, and the dialog for what an imported
+/// modpack misses.
+pub async fn packs(stage: &Stage, camera: &Camera) -> Result<()> {
+    search_for(stage, ContentType::Modpacks, "fabulously optimized").await?;
+    camera.take(stage, "packs/search.png").await?;
+    open_first_result(stage)?;
+    stage.timer(NETWORK_SETTLE).await;
+    camera.take(stage, "packs/install.png").await?;
+    stage.update(|window, cx| missing::open(ALPHA_PACK.into(), missing_files(), window, cx))?;
+    camera.take(stage, "packs/missing.png").await?;
+    stage.close_dialogs().await
 }
 
 /// Search with an installed result, an install page, a modpack's Details and

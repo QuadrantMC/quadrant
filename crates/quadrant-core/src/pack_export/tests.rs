@@ -202,6 +202,9 @@ async fn a_mrpack_links_what_it_may_and_says_what_it_can_not() {
         ..options
     };
     assert_eq!(export(&plan, &options, &to).0, ["modrinth.index.json"]);
+    let kept_back = plan.files.iter().filter(|file| options.keeps_back(file));
+    let kept_back: Vec<_> = kept_back.map(|file| file.file_name.as_str()).collect();
+    assert_eq!(kept_back, ["map.jar"]);
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ mod details;
 mod files;
 mod form;
 mod last_used;
-mod missing;
+pub mod missing;
 mod pack;
 mod pack_op;
 mod source;
@@ -27,7 +27,7 @@ use gpui_component::{
 use quadrant_core::{
     install::FileChoice,
     models::{LocalModpack, ModLoader, ModType},
-    providers::Project,
+    providers::{FileQuery, Project},
 };
 
 use self::{choices::Choices, details::Details, files::Files, transition::Transition};
@@ -65,6 +65,9 @@ pub struct OpenInstall {
     pub target: Option<String>,
     /// The content location the opener picked for a pack.
     pub location: Option<String>,
+    /// The Minecraft version and loader the opener looked for. A modpack's page
+    /// picks a version that is made for them.
+    pub wanted: FileQuery,
     pub from: OpenedFrom,
 }
 
@@ -439,6 +442,7 @@ pub mod tests {
             keeps_source: true,
             target: None,
             location: None,
+            wanted: FileQuery::default(),
             from: OpenedFrom::Link { file_id: None },
         }
     }

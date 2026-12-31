@@ -10,7 +10,7 @@ use quadrant_core::{
     install::{ProjectRef, modpack::PackImport},
     local_files::{Already, FoundFile, Misfit},
     models::{ModSource, ModType},
-    pack_export::{ExportFormat, ExportOptions, ExportPlan, PlannedFile, Way},
+    pack_export::{ExportFormat, ExportOptions, ExportPlan, Way},
     pack_file::{PackFile, missing::MissingFile},
     providers::{FileQuery, newest_release},
 };
@@ -172,7 +172,7 @@ pub async fn install(ctx: &Ctx, request: InstallPackArgs) -> Result<Report> {
         Some(id) => id,
         None => {
             let page = provider.files(&project.id, FileQuery::default()).await?;
-            newest_release(&page.files)
+            newest_release(page.files.iter())
                 .ok_or_else(|| anyhow!("{} has no files", project.name))?
                 .id
                 .clone()
@@ -380,13 +380,7 @@ pub async fn export(ctx: &Ctx, request: ExportArgs) -> Result<Report> {
                 with_off: options.with_off,
                 with_blocked: options.with_blocked,
             };
-            let is_kept_back = |file: &&PlannedFile| {
-                file.way == Way::Blocked
-                    && !options.with_blocked
-                    && (file.is_on || options.with_off)
-                    && (file.is_mod || options.with_content)
-            };
-            let kept_back = plan.files.iter().filter(is_kept_back);
+            let kept_back = plan.files.iter().filter(|file| options.keeps_back(file));
             left_out.extend(kept_back.map(|file| file.file_name.clone()));
             let work = host.write_export(plan, options, destination.clone());
             until_interrupted(work).await?;

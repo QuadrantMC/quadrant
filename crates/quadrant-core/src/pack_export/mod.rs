@@ -138,10 +138,18 @@ pub struct ExportOptions {
 }
 
 impl ExportOptions {
-    fn takes(&self, file: &PlannedFile) -> bool {
-        (file.is_on || self.with_off)
-            && (file.is_mod || self.with_content)
-            && (file.way != Way::Blocked || self.with_blocked)
+    /// Whether the file goes in.
+    pub fn takes(&self, file: &PlannedFile) -> bool {
+        self.wants(file) && (file.way != Way::Blocked || self.with_blocked)
+    }
+
+    /// Whether the file is only left out because it is [`Way::Blocked`].
+    pub fn keeps_back(&self, file: &PlannedFile) -> bool {
+        self.wants(file) && !self.takes(file)
+    }
+
+    fn wants(&self, file: &PlannedFile) -> bool {
+        (file.is_on || self.with_off) && (file.is_mod || self.with_content)
     }
 }
 

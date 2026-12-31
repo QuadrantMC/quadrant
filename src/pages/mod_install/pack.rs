@@ -50,6 +50,8 @@ pub struct PackInstallView {
     ops: Entity<InFlight<PackOp>>,
     /// The version a link named.
     linked: Option<String>,
+    /// What the search was for.
+    wanted: FileQuery,
     versions: Loadable<Versions>,
     name: Entity<InputState>,
     /// In MB. Only an instance has it.
@@ -97,6 +99,7 @@ impl PackInstallView {
                 OpenedFrom::Link { file_id } => file_id,
                 OpenedFrom::Card(_) => None,
             },
+            wanted: what.wanted,
             versions: Loadable::Loading,
             name,
             memory: memory_picker(window, cx),
@@ -203,7 +206,7 @@ impl PackInstallView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Versions {
-        let newest = newest_release(&files).map(|file| &file.id);
+        let newest = newest_release(files.iter()).map(|file| &file.id);
         let choices = files.iter().map(|file| {
             let choice = Choice::new(version_label(file), file.id.clone());
             match file.release_type {
@@ -217,13 +220,26 @@ impl PackInstallView {
             let mut ids = files.iter().map(|file| &file.id);
             ids.find(|id| *id == linked)
         });
-        let picked = linked.or(newest).cloned().unwrap_or_default();
+        let suiting = newest_release(files.iter().filter(|file| self.is_wanted(file)));
+        let picked = linked.or(suiting.map(|file| &file.id)).or(newest);
+        let picked = picked.cloned().unwrap_or_default();
         let view = cx.entity().downgrade();
         let on_pick = move |_, cx: &mut App| {
             let _ = view.update(cx, |_, cx| cx.notify());
         };
         let picker = Picker::new(choices.collect(), &picked, on_pick, window, cx);
         Versions { files, picker }
+    }
+
+    /// Whether `file` is for the Minecraft version and loader the search was for.
+    fn is_wanted(&self, file: &ProjectFile) -> bool {
+        let FileQuery {
+            minecraft, loader, ..
+        } = &self.wanted;
+        minecraft
+            .as_ref()
+            .is_none_or(|version| file.minecraft_versions.contains(version))
+            && loader.is_none_or(|loader| file.loaders.contains(&loader))
     }
 
     /// Changes the name to one that no modpack has, unless the user already

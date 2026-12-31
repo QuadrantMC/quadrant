@@ -81,6 +81,24 @@ fn a_link_picks_its_version(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_version_the_search_was_for_is_picked(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx) = open(dir.path(), &[], None, cx);
+    let mut offer = |minecraft: &str| {
+        view.update_in(&mut cx, |view, window, cx| {
+            view.wanted.minecraft = Some(minecraft.to_string());
+            let mut older = version("1.2", ReleaseType::Release);
+            older.minecraft_versions = vec!["1.20.1".to_string()];
+            let versions = vec![version("1.3", ReleaseType::Release), older];
+            view.versions = Loadable::Ready(view.offer(versions, window, cx));
+        });
+        picked(&view, &mut cx)
+    };
+    assert_eq!(offer("1.20.1").as_deref(), Some("1.2"));
+    assert_eq!(offer("1.7.10").as_deref(), Some("1.3"), "none is for it");
+}
+
+#[gpui::test]
 fn a_name_that_is_taken_can_not_be_installed_under(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, mut cx) = open(dir.path(), &[], None, cx);

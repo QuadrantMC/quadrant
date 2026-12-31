@@ -51,7 +51,7 @@ pub struct MissingFile {
     pub is_optional: bool,
     /// The folder of the game it goes to.
     #[serde(skip)]
-    pub(crate) folder: Option<String>,
+    pub folder: Option<String>,
 }
 
 impl MissingFile {

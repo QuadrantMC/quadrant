@@ -38,10 +38,14 @@ pub struct ProjectFile {
 
 /// The newest of `files`, which come newest first, that isn't a beta or an
 /// alpha, or else the newest at all.
-pub fn newest_release(files: &[ProjectFile]) -> Option<&ProjectFile> {
-    let mut all = files.iter();
-    all.find(|file| file.release_type == ReleaseType::Release)
-        .or(files.first())
+pub fn newest_release<'a>(
+    files: impl Iterator<Item = &'a ProjectFile> + Clone,
+) -> Option<&'a ProjectFile> {
+    let mut releases = files.clone();
+    let mut files = files;
+    releases
+        .find(|file| file.release_type == ReleaseType::Release)
+        .or_else(|| files.next())
 }
 
 /// Which files to list.
@@ -113,8 +117,8 @@ mod tests {
         let newest = file("newest", ReleaseType::Release);
         let older = file("older", ReleaseType::Release);
         let files = [beta.clone(), newest, older];
-        assert_eq!(newest_release(&files).unwrap().id, "newest");
-        assert_eq!(newest_release(&[beta]).unwrap().id, "beta");
-        assert_eq!(newest_release(&[]), None);
+        assert_eq!(newest_release(files.iter()).unwrap().id, "newest");
+        assert_eq!(newest_release([beta].iter()).unwrap().id, "beta");
+        assert_eq!(newest_release([].iter()), None);
     }
 }
