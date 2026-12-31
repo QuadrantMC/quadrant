@@ -1015,6 +1015,7 @@
   "openProfilerHint": "Показує, чим зараз зайнята гра",
   "openingProfiler": "{{name}} відкривається…",
   "profilerPort": "У {{name}} підключіться до localhost, порт {{port}}",
+  "installUndone": "Встановлення скасовано",
   "playDemo": "Грати в демоверсію",
   "playDefaultAccount": "Завжди грати під основним обліковим записом",
   "playDemoHint": "Можна також зіграти в безплатну демоверсію. Minecraft обмежує її одним світом і коротким часом.",

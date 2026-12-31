@@ -734,6 +734,7 @@ fn update_request(card: &ModCard, file: &UniversalModFile, modpack: &str) -> Ins
         content_location: None,
         extras: Vec::new(),
         one_of_many: false,
+        is_quick: false,
     }
 }
 
@@ -1033,6 +1034,7 @@ mod tests {
             content_location: None,
             extras: Vec::new(),
             one_of_many: false,
+            is_quick: false,
         })
     }
 

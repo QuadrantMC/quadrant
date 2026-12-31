@@ -924,6 +924,7 @@
   "openProfilerHint": "Shows what the game is doing now",
   "openingProfiler": "Opening {{name}}…",
   "profilerPort": "In {{name}}, connect to localhost, port {{port}}",
+  "installUndone": "The install was undone",
   "playDemo": "Play the demo",
   "playDefaultAccount": "Always play with the default account",
   "playDemoHint": "You can also play the free demo. Minecraft limits it to one world and a short time.",

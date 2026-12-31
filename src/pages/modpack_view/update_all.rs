@@ -264,6 +264,7 @@ fn go_on(queue: &Rc<RefCell<Queue>>, cx: &mut App) {
         let name = update.name;
         let op = ModOp::Install(InstallRequest {
             one_of_many: true,
+            is_quick: false,
             ..update.request
         });
         // Said once with the rest, not for each.
@@ -325,6 +326,7 @@ mod tests {
                 content_location: None,
                 extras: Vec::new(),
                 one_of_many: false,
+                is_quick: false,
             },
         };
         (0..count).map(update).collect()
