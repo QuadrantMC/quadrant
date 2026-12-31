@@ -30,7 +30,7 @@ use serde_json::json;
 
 use crate::{
     Ctx, args,
-    content::note_kept_out,
+    content::note_absent,
     deleted::way_back,
     minecraft::find_player,
     output::{Report, confirm, table},
@@ -408,7 +408,7 @@ async fn set(args: SetArgs, ctx: &Ctx) -> Result<Report> {
     change(&mut changed)?;
     if let Some(modpack) = &args.modpack {
         launcher.apply_modpack(&id, modpack, args.take_game).await?;
-        note_kept_out(ctx, modpack).await;
+        note_absent(ctx, modpack).await;
     } else if args.no_modpack {
         launcher.detach_modpack(&id).await?;
     }

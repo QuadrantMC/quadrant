@@ -203,7 +203,7 @@ pub fn content_location(
         let mut files = list_content_files(folder, kind);
         let of_modpack = game_dir.content_of_modpack(kind);
         for file in &mut files {
-            file.is_of_modpack = of_modpack.contains(&file.file_name);
+            file.is_of_modpack = of_modpack(&file.file_name);
         }
         files
     })
@@ -275,6 +275,24 @@ pub fn copy_content_files(from_dir: &Path, to_dir: &Path, file_names: &[String])
     Ok(packs.len())
 }
 
+/// [`copy_content_files`] from the folder `from` to a game. What it has of them
+/// then is the player's, even what its modpack had put there.
+pub fn copy_content_to_game(
+    from: &Path,
+    to: &GameDir,
+    kind: ContentKind,
+    file_names: &[String],
+    mc_folder: &Path,
+) -> Result<usize> {
+    let folder = to.content_folder(kind);
+    let copied = copy_content_files(from, &folder, file_names)?;
+    let there = file_names
+        .iter()
+        .filter_map(|name| Some(find_file(&folder, read_name(name).0)?.path));
+    to.leave_to_player(mc_folder, &there.collect::<Vec<_>>())?;
+    Ok(copied)
+}
+
 /// Locates one pack to copy, refusing a name that is not a single path
 /// component or does not name something [`list_content_files`] would list.
 fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
@@ -306,7 +324,7 @@ pub fn delete_content_files(
 ) -> Result<Vec<DeletedItem>> {
     let dir = &game_dir.content_folder(kind);
     let of_modpack = game_dir.content_of_modpack(kind);
-    if file_names.iter().any(|name| of_modpack.contains(name)) {
+    if file_names.iter().any(|name| of_modpack(name)) {
         return Err(ErrorCode::ContentOfModpack.into());
     }
     let packs = file_names
@@ -413,6 +431,7 @@ pub(crate) fn copy_dir_into(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{game_with_packs, without_its_modpack};
 
     fn list(dir: &Path) -> Vec<ContentFile> {
         list_content_files(dir, ContentKind::ResourcePack)
@@ -608,6 +627,20 @@ mod tests {
         // The temp file the zip was streamed through is gone.
         assert_eq!(names(&list(&to_dir)), ["Faithful.zip", "Unzipped"]);
         assert_eq!(std::fs::read_dir(&to_dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_pack_copied_over_a_modpacks_stays_after_it() {
+        let dir = tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("Look.zip"), "look").unwrap();
+        let files = [("Look.zip", "look"), ("Own.zip", "own")];
+        let game = game_with_packs(dir.path(), &files);
+        let kind = ContentKind::ResourcePack;
+        let names = ["Look.zip".to_string()];
+        copy_content_to_game(&from, &game, kind, &names, dir.path()).unwrap();
+        assert_eq!(without_its_modpack(dir.path()), ["Look.zip"]);
     }
 
     #[test]

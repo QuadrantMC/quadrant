@@ -57,7 +57,8 @@ impl Launcher {
     fn follow_link(&self, id: &str, to: Option<&str>) -> Result<()> {
         let mc_folder = self.inner.config.minecraft_folder()?;
         match to {
-            Some(name) => self.inner.instances.apply_modpack(id, &mc_folder, name),
+            // Its game can be running. What is new of the modpack comes later.
+            Some(name) => self.inner.instances.follow_modpack(id, &mc_folder, name),
             None => self.inner.instances.detach_modpack(id, &mc_folder),
         }
     }

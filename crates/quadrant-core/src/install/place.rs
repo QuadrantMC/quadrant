@@ -13,10 +13,10 @@ use crate::{
 };
 
 /// Puts a file into the folder of its type in a pack, instead of the files its
-/// mod, resource pack or shader had there, and records it with the SHA-512 of the bytes written. Another entry that names
-/// the same file goes too: its file is gone, and a pack that lists one twice
-/// can't be installed. A mod that was off stays off. Returns where the file is,
-/// as the file system resolves it.
+/// mod, resource pack or shader had there, and records it with the SHA-512 of the
+/// bytes written. Another entry that names the same file goes too: its file is
+/// gone, and a pack that lists one twice can't be installed. A mod that was off
+/// stays off. Returns where the file is, as the file system resolves it.
 pub(crate) fn put_in_pack(
     pack: &PackDir,
     file: &Path,
@@ -86,11 +86,12 @@ pub(super) fn put_in_game_dir(
     kind: ContentKind,
     file: &Path,
     file_name: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let folder = dir.content_folder(kind);
     std::fs::create_dir_all(&folder)?;
-    copy_into_place(file, &folder.join(file_name))?;
-    Ok(())
+    let target = folder.join(file_name);
+    copy_into_place(file, &target)?;
+    Ok(target)
 }
 
 /// Copies `file` over `target` in one step and returns its SHA-512.

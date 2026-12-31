@@ -11,13 +11,13 @@ use serde::Deserialize;
 
 use super::{
     GameDir,
-    chosen::{INCOMPATIBLE, IRIS, OCULUS, RESOURCE_PACKS, Shaders, escape, read, split},
+    chosen::{INCOMPATIBLE, IRIS, OCULUS, RESOURCE_PACKS, Shaders, escape, read, split, write},
     placed::{Record, step},
 };
 use crate::{
     Result,
     archive::Archive,
-    fs::{remembered_sha512, write_file_atomically},
+    fs::remembered_sha512,
     models::{ContentKind, ModLoader},
     pack_dir::lock_packs,
 };
@@ -114,7 +114,7 @@ impl GameDir {
         let with_both = add_to_list(&with_packs, INCOMPATIBLE, &incompatible)?;
         if with_both != options {
             step();
-            write_file_atomically(path, with_both)?;
+            write(&path, with_both)?;
         }
         Ok(())
     }
@@ -147,7 +147,7 @@ impl GameDir {
                 std::fs::create_dir_all(folder)?;
             }
             step();
-            write_file_atomically(path, with_line(&raw, b"shaderPack", b'=', &escape(name)))?;
+            write(&path, with_line(&raw, b"shaderPack", b'=', &escape(name)))?;
         }
         Ok(())
     }

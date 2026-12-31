@@ -11,17 +11,15 @@ use quadrant_core::{
     Result,
     content::{
         ContentLocation, ContentLocationKind, LocationRef, MINECRAFT_LOCATION_ID,
-        check_content_updates, content_location, content_location_header, copy_content_files,
+        check_content_updates, content_location, content_location_header, copy_content_to_game,
         delete_content_files, parse_location_id, prism_location_id, set_content_rules,
         switch_content_files, update_content_file,
     },
     error::ErrorCode,
-    game_dir::GameDir,
+    game_dir::{AbsentContent, GameDir},
     install::InstallTarget,
     loose::{LooseFile, LooseFiles},
-    models::{
-        ContentKind, FileInPack, InstalledModpack, ModLoader, ModSource, ModType, stated_version,
-    },
+    models::{ContentKind, InstalledModpack, ModLoader, ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
     recently_deleted::{DeletedFrom, DeletedItem},
@@ -36,13 +34,12 @@ use {
 
 use crate::{QuadrantHost, config_store::ConfigStore, prism::PrismLauncher};
 
-/// What a game doesn't have of the modpack that is applied to it, since the
-/// player's own file of that name stays.
+/// A game that doesn't have all of the modpack that is applied to it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct KeptOut {
+pub struct AbsentIn {
     /// Without what is installed there.
     pub location: ContentLocation,
-    pub files: Vec<FileInPack>,
+    pub content: AbsentContent,
 }
 
 /// Ends with whatever was done to a game folder.
@@ -279,7 +276,11 @@ impl InstalledContent {
             (Some(kind), location, _) => {
                 let location = location.unwrap_or(MINECRAFT_LOCATION_ID);
                 let dirs = vec![self.game_dir(location)?];
-                Ok(InstallTarget::GameDirs { kind, dirs })
+                Ok(InstallTarget::GameDirs {
+                    kind,
+                    dirs,
+                    mc_folder,
+                })
             }
         }
     }
@@ -316,9 +317,9 @@ impl InstalledContent {
         }
     }
 
-    /// The games that the modpack is applied to which have another file with the
-    /// name of one of its resource packs or shaders.
-    fn kept_out(&self, modpack: &str) -> Result<Vec<KeptOut>> {
+    /// The games that the modpack is applied to which don't have all of its
+    /// resource packs and shaders.
+    fn absent(&self, modpack: &str) -> Result<Vec<AbsentIn>> {
         let mc_folder = self.config.minecraft_folder()?;
         let mut all = Vec::new();
         for location in self.locations(false)? {
@@ -326,9 +327,18 @@ impl InstalledContent {
             if game.applied_pack(&mc_folder).as_deref() != Some(modpack) {
                 continue;
             }
-            let files = game.content_kept_out(&mc_folder)?;
-            if !files.is_empty() {
-                all.push(KeptOut { location, files });
+            let content = game.absent_content(&mc_folder)?;
+            #[cfg(feature = "launcher")]
+            let content = match location.kind {
+                // It gets them whenever it starts.
+                ContentLocationKind::Instance => AbsentContent {
+                    missing: Vec::new(),
+                    ..content
+                },
+                _ => content,
+            };
+            if !content.is_empty() {
+                all.push(AbsentIn { location, content });
             }
         }
         Ok(all)
@@ -346,6 +356,22 @@ impl InstalledContent {
             dirs.push(GameDir::minecraft(&mc_folder));
         }
         Ok(dirs)
+    }
+}
+
+/// Has the games of the other launchers hold what is applied to them by now,
+/// after a modpack left one of the games or came to another. Quadrant's own get
+/// it whenever they start.
+pub(crate) fn settle_games(config: &ConfigStore) {
+    let settled = config.minecraft_folder().and_then(|mc_folder| {
+        let prism = PrismLauncher::new(config.clone());
+        prism::settle_content(
+            &mc_folder,
+            prism.instances_dir_for_maintenance()?.as_deref(),
+        )
+    });
+    if let Err(error) = settled {
+        log::warn!("Couldn't look at what the games have of their modpacks: {error:#}");
     }
 }
 
@@ -383,13 +409,13 @@ impl QuadrantHost {
         self.inner.pushes.push_change(modpack).await;
     }
 
-    /// Which files of the modpack its games don't have, since each has another
-    /// one of that name that is the player's own. Nobody was told while they were
-    /// put there, so whoever shows the modpack asks.
-    pub async fn content_kept_out(&self, modpack: &str) -> Result<Vec<KeptOut>> {
+    /// Which files of the modpack its games don't have: the player has another one
+    /// of that name there, or it couldn't be put there. Nobody was told of it then,
+    /// so whoever shows the modpack asks.
+    pub async fn absent_content(&self, modpack: &str) -> Result<Vec<AbsentIn>> {
         let content = self.inner.content.clone();
         let modpack = modpack.to_string();
-        tokio::task::spawn_blocking(move || content.kept_out(&modpack)).await?
+        tokio::task::spawn_blocking(move || content.absent(&modpack)).await?
     }
 
     /// Copies installed packs from one content location into another, returning
@@ -403,11 +429,13 @@ impl QuadrantHost {
     ) -> Result<usize> {
         let content = &self.inner.content;
         let from = content.folder(from_location, mod_type)?;
-        let to = content.folder(to_location, mod_type)?;
+        let kind = content_kind(mod_type)?;
+        let to = content.game_dir(to_location)?;
+        let mc_folder = content.config.minecraft_folder()?;
         let held = content.hold(to_location).await?;
         let copied = tokio::task::spawn_blocking(move || {
             let _held = held;
-            copy_content_files(&from, &to, &file_names)
+            copy_content_to_game(&from, &to, kind, &file_names, &mc_folder)
         });
         copied.await?
     }
@@ -424,10 +452,16 @@ impl QuadrantHost {
         let content = &self.inner.content;
         let game_dir = content.game_dir(location)?;
         let from = content.deleted_from(location)?;
+        let mc_folder = content.config.minecraft_folder()?;
         let held = content.hold(location).await?;
         let deleted = tokio::task::spawn_blocking(move || {
             let _held = held;
-            delete_content_files(&from, &game_dir, kind, &file_names)
+            let deleted = delete_content_files(&from, &game_dir, kind, &file_names)?;
+            // The modpack here can have had a file that one of these kept out.
+            if let Err(error) = game_dir.refresh_content(&mc_folder) {
+                log::warn!("The game doesn't have all of its modpack: {error:#}");
+            }
+            Ok(deleted)
         });
         deleted.await?
     }
@@ -650,10 +684,11 @@ mod tests {
         }
     }
 
-    fn into(kind: ContentKind, dir: GameDir) -> InstallTarget {
+    fn into(folders: &Folders, kind: ContentKind, dir: GameDir) -> InstallTarget {
         InstallTarget::GameDirs {
             kind,
             dirs: vec![dir],
+            mc_folder: folders.mc_folder.clone(),
         }
     }
 
@@ -669,17 +704,21 @@ mod tests {
 
         assert_eq!(
             resource_pack(Some("pack"), Some("prism:alpha")).unwrap(),
-            into(ContentKind::ResourcePack, GameDir::prism(&instance))
+            into(
+                &folders,
+                ContentKind::ResourcePack,
+                GameDir::prism(&instance)
+            )
         );
         assert_eq!(
             content
                 .install_target(ModType::ShaderPack, None, Some("minecraft"))
                 .unwrap(),
-            into(ContentKind::ShaderPack, minecraft.clone())
+            into(&folders, ContentKind::ShaderPack, minecraft.clone())
         );
         assert_eq!(
             resource_pack(None, None).unwrap(),
-            into(ContentKind::ResourcePack, minecraft.clone())
+            into(&folders, ContentKind::ResourcePack, minecraft.clone())
         );
 
         for (location_id, expected) in [
@@ -771,10 +810,12 @@ mod tests {
             listed(&host, "minecraft"),
             ["Both.zip", "Look.zip", "Mine.zip"]
         );
-        let kept_out = host.content_kept_out(PACK).await.unwrap();
-        assert_eq!(kept_out.len(), 1);
-        assert_eq!(kept_out[0].location.id, "prism:alpha");
-        assert_eq!(kept_out[0].files[0].to_string(), "resourcepacks/Both.zip");
+        let absent = host.absent_content(PACK).await.unwrap();
+        assert_eq!(absent.len(), 1);
+        assert_eq!(absent[0].location.id, "prism:alpha");
+        let AbsentContent { kept_out, missing } = &absent[0].content;
+        assert_eq!(kept_out[0].to_string(), "resourcepacks/Both.zip");
+        assert_eq!(missing, &[]);
 
         // It is a modpack's, and only that one gives it up.
         let delete = |name: &str| host.delete_content("minecraft", KIND, vec![name.to_string()]);
@@ -819,6 +860,42 @@ mod tests {
         assert_eq!(there(&instance), ["Both.zip", "Mine.zip"]);
         let both = fs::read_to_string(instance.join("resourcepacks/Both.zip"));
         assert_eq!(both.unwrap(), "the player's");
+    }
+
+    #[tokio::test]
+    async fn the_modpacks_file_comes_when_the_players_is_deleted() {
+        let folders = Folders::new();
+        let host = folders.host();
+        write_packs(&folders.mc_folder, &["Both.zip"]);
+        let both = folders.mc_folder.join("resourcepacks/Both.zip");
+        fs::write(&both, "the player's").unwrap();
+        folders.write_resource_packs(&["Both.zip"]);
+        host.frontend_apply_modpack(PACK.to_string()).unwrap();
+        assert_eq!(host.absent_content(PACK).await.unwrap().len(), 1);
+
+        let names = vec!["Both.zip".to_string()];
+        host.delete_content("minecraft", KIND, names).await.unwrap();
+        assert_eq!(fs::read_to_string(&both).unwrap(), "Both.zip");
+        assert!(host.absent_content(PACK).await.unwrap().is_empty());
+    }
+
+    /// As it is when another program had the file open.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn what_a_modpack_left_in_a_game_is_taken_back_later() {
+        let folders = Folders::new();
+        let host = folders.host();
+        let instance = folders.write_instance("alpha", "Alpha").join("minecraft");
+        folders.write_resource_packs(&["Look.zip"]);
+        host.apply_modpack_to_prism_instance(PACK.to_string(), "alpha".to_string())
+            .await
+            .unwrap();
+        let look = instance.join("resourcepacks/Look.zip");
+        assert!(look.exists());
+        fs::remove_file(instance.join("mods")).unwrap();
+        folders.use_prism(false);
+        settle_games(&folders.config);
+        assert!(!look.exists());
     }
 
     /// A place with these resource packs, which have their own names in them.

@@ -3,7 +3,8 @@ use std::{fs, io::Write as _};
 use super::*;
 use crate::{
     game_dir::placed::tests::{Game, entry, is_cut_short},
-    models::ModType,
+    models::{InstalledMod, ModSource, ModType},
+    test_support::seed_pack_named,
 };
 
 fn zip(path: &Path, file: &str, text: &str) {
@@ -306,5 +307,82 @@ fn switching_on_can_be_cut_short() {
             assert_eq!(steps, 3);
             break;
         }
+    }
+}
+
+/// A file is the same thing when it becomes known, is told apart by nobody for a
+/// while or is from the other provider.
+#[test]
+fn what_the_player_turned_off_stays_off_whoever_it_is_from() {
+    let game = Game::new();
+    let packs = [("Look.zip", FOR_NOW)];
+    seed(&game, &packs, &["Glow.zip"]);
+    let list = |source: Option<ModSource>| {
+        let listed = |mod_type, id: &str, file: &str| InstalledMod {
+            source: source.clone().unwrap_or(ModSource::Modrinth),
+            ..entry(mod_type, id, file)
+        };
+        let mods = vec![
+            listed(ModType::ResourcePack, "look", "Look.zip"),
+            listed(ModType::ShaderPack, "glow", "Glow.zip"),
+        ];
+        let mods = if source.is_some() { mods } else { Vec::new() };
+        seed_pack_named(game.root(), "pack", mods, &[]);
+    };
+    list(None);
+    game.apply("pack");
+    start(&game, &FABRIC).unwrap();
+    assert!(text(&game, IRIS).unwrap().contains("Glow.zip"));
+
+    let options = "version:5141\nresourcePacks:[\"vanilla\"]\n";
+    let shaders = "enableShaders=true\nshaderPack=\n";
+    game.write("options.txt", options);
+    game.write(IRIS, shaders);
+    let stays_off = || {
+        for _ in 0..2 {
+            start(&game, &FABRIC).unwrap();
+            assert_eq!(text(&game, "options.txt").unwrap(), options);
+            assert_eq!(text(&game, IRIS).unwrap(), shaders);
+        }
+    };
+    for source in [
+        Some(ModSource::Modrinth),
+        Some(ModSource::CurseForge),
+        None,
+        Some(ModSource::Modrinth),
+    ] {
+        list(source);
+        stays_off();
+    }
+    let manifest = game.root().join("modpacks/pack/modConfigV2.json");
+    let before = fs::read(&manifest).unwrap();
+    fs::write(&manifest, "{").unwrap();
+    stays_off();
+    fs::write(&manifest, before).unwrap();
+    stays_off();
+}
+
+/// Some keep one file of settings for several games.
+#[cfg(unix)]
+#[test]
+fn settings_behind_a_link_are_written_where_they_are() {
+    let game = Game::new();
+    seed(&game, &[("Look.zip", FOR_NOW)], &["Glow.zip"]);
+    let files = ["options.txt", IRIS];
+    fs::create_dir_all(game.root().join("config")).unwrap();
+    for (n, file) in files.iter().enumerate() {
+        let shared = game.root().join(format!("shared-{n}"));
+        fs::write(&shared, "other:1\n").unwrap();
+        std::os::unix::fs::symlink(&shared, game.root().join(file)).unwrap();
+    }
+    game.apply("pack");
+    start(&game, &FABRIC).unwrap();
+    seed(&game, &[("Look 2.zip", FOR_NOW)], &["Glow 2.zip"]);
+    start(&game, &FABRIC).unwrap();
+    for (n, file) in files.iter().enumerate() {
+        assert!(game.root().join(file).is_symlink(), "{file}");
+        let shared = text(&game, &format!("shared-{n}")).unwrap();
+        assert!(shared.starts_with("other:1\n"), "{shared}");
+        assert!(shared.contains(" 2.zip"), "{shared}");
     }
 }

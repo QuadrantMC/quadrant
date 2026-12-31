@@ -4,7 +4,7 @@ use quadrant_core::settings;
 
 use crate::{
     Ctx,
-    content::note_kept_out,
+    content::note_absent,
     output::{Report, table},
 };
 
@@ -80,7 +80,7 @@ pub async fn run(command: PrismCommand, ctx: &Ctx) -> Result<Report> {
         PrismCommand::Apply { modpack, instance } => {
             host.apply_modpack_to_prism_instance(modpack.clone(), instance.clone())
                 .await?;
-            note_kept_out(ctx, &modpack).await;
+            note_absent(ctx, &modpack).await;
             Ok(Report::message(format!("Linked {instance} to {modpack}.")))
         }
         PrismCommand::Detach { instance } => {

@@ -126,8 +126,8 @@ impl ModRow {
 pub enum Part {
     Frozen,
     Missing(usize),
-    /// What the game at this place of `kept_out` has of its own.
-    KeptOut(usize),
+    /// What the game at this place of `absent` doesn't have.
+    Absent(usize),
     Sync,
     /// Over the listed ones of a kind, with how many the search finds.
     Head(Option<ContentKind>, usize),
@@ -256,7 +256,7 @@ impl ModsTab {
         if self.missing > 0 {
             parts.push(Part::Missing(self.missing));
         }
-        parts.extend((0..self.kept_out.len()).map(Part::KeptOut));
+        parts.extend((0..self.absent.len()).map(Part::Absent));
         let found = self.found(cx);
         match (self.rows.is_empty(), found.is_empty()) {
             // The page says why there are none.
@@ -304,9 +304,9 @@ impl ModsTab {
             }
             Part::Frozen => widgets::note(t(self.while_playing())),
             Part::Missing(count) => self.render_missing(count, cx),
-            Part::KeptOut(place) => match self.kept_out.get(place) {
-                Some(kept) => widgets::note_of_names(content_words::kept_out(kept))
-                    .debug_selector(|| "kept-out".into()),
+            Part::Absent(place) => match self.absent.get(place) {
+                Some(absent) => widgets::note_of_names(content_words::absent(absent))
+                    .debug_selector(|| "absent-content".into()),
                 None => div(),
             },
             Part::Sync => return above(div().children(self.sync_panel.clone())),
@@ -598,7 +598,7 @@ fn above(content: impl IntoElement) -> AnyElement {
 fn panel_of(part: &Part) -> Option<usize> {
     match part {
         Part::Mod(_) | Part::Head(..) | Part::UnlistedHead | Part::NoMatch => Some(0),
-        Part::Frozen | Part::Missing(_) | Part::KeptOut(_) => Some(0),
+        Part::Frozen | Part::Missing(_) | Part::Absent(_) => Some(0),
         Part::Update(part) => part.panel(),
         Part::Sync | Part::Nothing => None,
     }
@@ -610,7 +610,7 @@ fn is_note(part: &Part) -> bool {
         part,
         Part::Frozen
             | Part::Missing(_)
-            | Part::KeptOut(_)
+            | Part::Absent(_)
             | Part::Update(super::updates::Part::Unchecked)
     )
 }

@@ -8,7 +8,8 @@ use crate::{
     error::ErrorCode,
     fs::{Hashes, sha512_hex},
     test_support::{
-        ProviderServer, hashed, online_mod, read_manifest, seed_pack, setup_mc_folder, zip_of,
+        ProviderServer, game_with_packs, hashed, online_mod, read_manifest, seed_pack,
+        setup_mc_folder, without_its_modpack, zip_of,
     },
 };
 
@@ -71,6 +72,7 @@ fn target(mc_folder: &Path) -> AddTarget {
     AddTarget {
         pack: Some(PackDir::open(mc_folder, "alpha").unwrap()),
         games: Vec::new(),
+        mc_folder: mc_folder.to_path_buf(),
     }
 }
 
@@ -279,6 +281,7 @@ async fn packs_go_into_every_game_zipped_or_not() {
     let target = AddTarget {
         pack: None,
         games: vec![GameDir::minecraft(&mc_folder), GameDir::minecraft(&other)],
+        mc_folder: mc_folder.clone(),
     };
     let paths = vec![zipped, folder];
     let found = look_at(paths.clone(), &target, &[]).await.unwrap();
@@ -292,6 +295,28 @@ async fn packs_go_into_every_game_zipped_or_not() {
     assert_eq!(found[0].already, Some(Already::Same));
     let added = results(add(found, &target));
     assert_eq!(added[1].file_name, "Shine-2");
+}
+
+#[tokio::test]
+async fn a_pack_added_over_a_modpacks_stays_after_it() {
+    let (dir, mc_folder) = setup_mc_folder();
+    let look = zip_of(&[("pack.mcmeta", b"{}"), ("assets/a.png", b"x")]);
+    let added = dir.path().join("Look.zip");
+    std::fs::write(&added, &look).unwrap();
+    let game = game_with_packs(&mc_folder, &[("Look.zip", ""), ("Own.zip", "own")]);
+    let of_pack = mc_folder.join("modpacks/of-game/resourcepacks/Look.zip");
+    std::fs::remove_file(&of_pack).unwrap();
+    std::fs::write(of_pack, &look).unwrap();
+    game.refresh_content(&mc_folder).unwrap();
+    let target = AddTarget {
+        pack: None,
+        games: vec![game],
+        mc_folder: mc_folder.clone(),
+    };
+    let found = look_at(vec![added], &target, &[]).await.unwrap();
+    assert_eq!(found[0].already, Some(Already::Same));
+    results(add(found, &target));
+    assert_eq!(without_its_modpack(&mc_folder), ["Look.zip"]);
 }
 
 #[tokio::test]

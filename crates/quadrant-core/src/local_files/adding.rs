@@ -13,7 +13,6 @@ use crate::{
         hash_file, is_portable_file_name, is_refused_in_names,
         tree::{Item, Links, Tree},
     },
-    game_dir::GameDir,
     give_up::GiveUp,
     identify::FileKind,
     install::put_in_pack,
@@ -40,7 +39,7 @@ fn add_one(file: &FoundFile, target: &AddTarget) -> Result<Added> {
     let mod_type = file.kind.mod_type();
     let mod_type = mod_type.ok_or(ErrorCode::UnsupportedDownload)?;
     if let Some(kind) = target.game_folder_for(mod_type) {
-        return add_to_games(file, kind, &target.games);
+        return add_to_games(file, kind, target);
     }
     let pack = target.pack.as_ref().ok_or(ErrorCode::ModpackRequired)?;
     if file.path.is_dir() {
@@ -166,19 +165,21 @@ impl FoundFile {
     }
 }
 
-fn add_to_games(file: &FoundFile, kind: ContentKind, games: &[GameDir]) -> Result<Added> {
-    if games.is_empty() {
+fn add_to_games(file: &FoundFile, kind: ContentKind, target: &AddTarget) -> Result<Added> {
+    if target.games.is_empty() {
         return Err(ErrorCode::InvalidRequest.into());
     }
     let name = file.own_name();
     let mut file_name = name.clone();
-    for game in games {
+    for game in &target.games {
         let folder = game.content_folder(kind);
         file_name = match &file.sha512 {
             Some(sha512) => put_copy(&file.path, &folder, &name, sha512)?,
             None if file.path.is_dir() => put_folder(&file.path, &folder)?,
             None => return Err(ErrorCode::FileAccess.into()),
         };
+        let there = find_file(&folder, &file_name).map(|there| there.path);
+        game.leave_to_player(&target.mc_folder, there.as_slice())?;
     }
     Ok(Added {
         file_name,

@@ -74,7 +74,9 @@ use quadrant_core::{
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
+use crate::{
+    config_store::ConfigStore, content::settle_games, events::Events, minecraft::Minecraft,
+};
 
 pub use from_prism::{Imported, PrismChoice};
 pub use logs::LAST_RUN;
@@ -398,6 +400,7 @@ impl Launcher {
         if let Some(game) = game {
             self.edit(id, |instance| game.give(instance))?;
         }
+        settle_games(&self.inner.config);
         Ok(())
     }
 
@@ -405,7 +408,9 @@ impl Launcher {
     pub async fn detach_modpack(&self, id: &str) -> Result<()> {
         let _slot = self.claim(id).await?;
         let mc_folder = self.inner.config.minecraft_folder()?;
-        self.inner.instances.detach_modpack(id, &mc_folder)
+        self.inner.instances.detach_modpack(id, &mc_folder)?;
+        settle_games(&self.inner.config);
+        Ok(())
     }
 
     /// The instance to play a modpack with: the one it is bound to, or the one

@@ -15,7 +15,7 @@ use quadrant_core::{
     account::minecraft::MinecraftError,
     error::ErrorCode,
     events::{InstanceChange, PlayingAs, RunningGame, RunningLoader},
-    game_dir::GameVersion,
+    game_dir::{AbsentContent, GameVersion},
     launcher::{
         command::{self, GameCommand, Named, Start},
         files::Check,
@@ -30,7 +30,7 @@ use quadrant_core::{
         servers,
         worlds::world_path,
     },
-    models::{FileInPack, GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
+    models::{GraphicsChoice, InstallProgress, LogLevel, QuickPlay},
     ports::SettingsStore as _,
 };
 use tokio::process::{Child, Command};
@@ -248,7 +248,7 @@ impl Launcher {
         }
         let Prepared { game, graphics, .. } = &prepared;
         game.game.assets.place(&game_folder).await?;
-        let kept_out = self.give_content(&instance, game).await?;
+        let absent = self.give_content(&instance, game).await?;
         let run_folder = instances.run_folder(id)?;
         let recording = play.record.then(|| {
             let name = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
@@ -281,8 +281,12 @@ impl Launcher {
         for warning in warnings(&info, &options, &prepared) {
             lines.note(LogLevel::Warning, warning).await;
         }
-        for file in kept_out {
+        for file in absent.kept_out {
             let text = format!("The game has another {file} than its modpack, and that one stays");
+            lines.note(LogLevel::Warning, text).await;
+        }
+        for file in absent.missing {
+            let text = format!("The game couldn't get {file} of its modpack");
             lines.note(LogLevel::Warning, text).await;
         }
         let leftovers = java::leftovers();
@@ -394,13 +398,13 @@ impl Launcher {
     }
 
     /// Gives the game the resource packs and shaders of its modpack, and switches
-    /// on the new ones. Returns those that a file of the player's keeps out. A
-    /// game that can't have them starts all the same.
+    /// on the new ones. Returns those it still doesn't have, and starts all the
+    /// same.
     async fn give_content(
         &self,
         instance: &Instance,
         game: &InstalledGame,
-    ) -> quadrant_core::Result<Vec<FileInPack>> {
+    ) -> quadrant_core::Result<AbsentContent> {
         let game_dir = self.game_dir(instance.id())?;
         let mc_folder = self.inner.config.minecraft_folder()?;
         let minecraft = instance.minecraft_version.clone();
@@ -418,11 +422,11 @@ impl Launcher {
             if let Err(error) = game_dir.choose_new_content(&mc_folder, version) {
                 log::warn!("What is new of the modpack isn't switched on: {error:#}");
             }
-            game_dir.content_kept_out(&mc_folder)
+            game_dir.absent_content(&mc_folder)
         });
         Ok(give.await?.unwrap_or_else(|error| {
             log::warn!("Can't tell what the game has of its modpack: {error:#}");
-            Vec::new()
+            AbsentContent::default()
         }))
     }
 

@@ -3,10 +3,9 @@ use clap::{Args, Subcommand};
 use quadrant_core::{
     content::{ContentLocation, ContentLocationKind, parse_location_id},
     loose::LooseFile,
-    models::ModType,
+    models::{FileInPack, ModType},
 };
-
-use quadrant_host::KeptOut;
+use quadrant_host::AbsentIn;
 
 use crate::{
     Ctx, args,
@@ -232,16 +231,27 @@ async fn switch(ctx: &Ctx, packs: PacksRef, on: bool) -> Result<Report> {
 
 /// Says which files of the modpack its games don't have, once it was changed or
 /// applied.
-pub async fn note_kept_out(ctx: &Ctx, modpack: &str) {
-    match ctx.host.content_kept_out(modpack).await {
-        Ok(kept_out) => {
-            for KeptOut { location, files } in kept_out {
-                let files: Vec<_> = files.iter().map(ToString::to_string).collect();
-                ctx.out.note(format!(
-                    "{} already has other files called {}. They stay, and those of {modpack} aren't used there.",
-                    title(&location),
-                    files.join(", ")
-                ));
+pub async fn note_absent(ctx: &Ctx, modpack: &str) {
+    match ctx.host.absent_content(modpack).await {
+        Ok(absent) => {
+            let names = |files: &[FileInPack]| {
+                let names: Vec<_> = files.iter().map(ToString::to_string).collect();
+                names.join(", ")
+            };
+            for AbsentIn { location, content } in absent {
+                let title = title(&location);
+                if !content.kept_out.is_empty() {
+                    ctx.out.note(format!(
+                        "{title} already has other files called {}. They stay, and those of {modpack} aren't used there.",
+                        names(&content.kept_out)
+                    ));
+                }
+                if !content.missing.is_empty() {
+                    ctx.out.warn(format!(
+                        "{title} didn't get {} of {modpack}. If the game is running, close it. Then apply the modpack again.",
+                        names(&content.missing)
+                    ));
+                }
             }
         }
         Err(error) => ctx.out.warn(format!(

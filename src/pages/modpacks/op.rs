@@ -194,7 +194,7 @@ impl ops::Op for Op {
             taskbar::clear(cx, Job::ModpackDownload);
         }
         if let (Op::Apply(name), Ok(_)) = (self, result) {
-            content_words::tell_kept_out(name, MINECRAFT_LOCATION_ID.into(), cx);
+            content_words::tell_absent(name, MINECRAFT_LOCATION_ID.into(), cx);
         }
         match (self, result) {
             // The Apply page asks what to do.

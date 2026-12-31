@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::{
     Ctx, args,
     changelog::{self, ChangelogArgs},
-    content::{check_location, note_kept_out},
+    content::{check_location, note_absent},
     i18n,
     modpack::find_modpack,
     output::{Report, table},
@@ -516,7 +516,7 @@ pub async fn install(ctx: &Ctx, request: InstallArgs) -> Result<Report> {
         }
     };
     if let Some(modpack) = &modpack {
-        note_kept_out(ctx, modpack).await;
+        note_absent(ctx, modpack).await;
     }
     let failure = plan.as_ref().and_then(|plan| explain_installed(ctx, plan));
     let names = |plan: &InstallPlan| {

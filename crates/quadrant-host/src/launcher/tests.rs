@@ -453,6 +453,14 @@ async fn a_modpacks_resource_packs_are_there_and_on_before_its_game_starts() {
     assert!(!is_there("New.zip"));
     let deleted = games.folders.host().delete_modpack(PACK.to_string()).await;
     assert_eq!(code(deleted), "errorInstanceRunning");
+    let host = games.folders.host();
+    for (from, to) in [(PACK, "renamed"), ("renamed", PACK)] {
+        let renamed = host.update_modpack(from.into(), Some(to.into()), None, None);
+        renamed.await.unwrap();
+        let runs = launcher.get("a").unwrap().modpack;
+        assert_eq!(runs.as_deref(), Some(to));
+        assert!(!is_there("New.zip"));
+    }
     launcher.stop("a", Stop::Politely).await.unwrap();
     games.end().await;
     content.refresh(PACK).await;

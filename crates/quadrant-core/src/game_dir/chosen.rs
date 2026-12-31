@@ -2,7 +2,7 @@
 //! chosen. A pack stays chosen when its file gets another name, and the new ones
 //! of a modpack are chosen once.
 
-use std::{io::ErrorKind, path::Path};
+use std::{collections::HashSet, io::ErrorKind, path::Path};
 
 use crate::{Result, fs::write_file_atomically, models::ContentKind};
 
@@ -119,9 +119,19 @@ fn edit(path: &Path, change: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Result<()> {
         }
     }
     if edited != raw {
-        write_file_atomically(path, edited)?;
+        write(path, edited)?;
     }
     Ok(())
+}
+
+/// Writes a game's settings. A link stays one, since games can share the file it
+/// leads to.
+pub(super) fn write(path: &Path, settings: Vec<u8>) -> Result<()> {
+    let path = match path.is_symlink() {
+        true => path.canonicalize()?,
+        false => path.to_path_buf(),
+    };
+    Ok(write_file_atomically(path, settings)?)
 }
 
 pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -163,6 +173,8 @@ fn rename_in_list(packs: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
             has_changed = true;
         }
     }
+    let mut seen = HashSet::new();
+    packs.retain(|pack| !has_changed || seen.insert(pack.clone()));
     has_changed
         .then(|| serde_json::to_vec(&packs).ok())
         .flatten()

@@ -20,6 +20,7 @@ pub(crate) mod placed;
 
 #[cfg(feature = "launcher")]
 pub use choose_new::GameVersion;
+pub use placed::AbsentContent;
 
 /// Name prefix of the folder a real `mods` directory is set aside under.
 const MODS_BACKUP_PREFIX: &str = "mods-backup-";
@@ -121,6 +122,12 @@ impl GameDir {
         self.mods().is_symlink()
     }
 
+    /// Whether a modpack is applied that is still there, whichever Minecraft
+    /// folder it is of.
+    fn has_a_pack(&self) -> bool {
+        self.is_linked() && self.mods().is_dir()
+    }
+
     /// Whether there are mods, or a pack that has none on purpose. A link to a
     /// pack that is gone is nothing, and so is the empty folder a loader makes.
     pub(crate) fn has_mods(&self) -> bool {
@@ -136,10 +143,21 @@ impl GameDir {
         self.has_mods() && changed.map_or(true, |changed| changed > SystemTime::from(when))
     }
 
-    /// Makes `mods` a link to the pack, and puts its resource packs and shaders
-    /// into the other folders. A real `mods` folder is set aside, and put back
-    /// when linking fails.
+    /// [`Self::link_mods`], and puts the pack's resource packs and shaders into the
+    /// other folders. Those that can't be put there don't keep the pack from being
+    /// applied, and [`Self::absent_content`] names them.
     pub(crate) fn link(&self, lock: &PacksLock, pack: &PackDir) -> Result<()> {
+        self.link_mods(lock, pack)?;
+        if let Err(error) = self.place_content(lock, Some(pack)) {
+            let folder = self.root.display();
+            log::warn!("{folder} doesn't have all of its modpack: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// Makes `mods` a link to the pack. A real folder there is set aside, and put
+    /// back when linking fails.
+    pub(crate) fn link_mods(&self, _lock: &PacksLock, pack: &PackDir) -> Result<()> {
         let target = pack.path();
         if !target.is_dir() {
             return Err(anyhow::Error::from(ErrorCode::ModpackMissing));
@@ -158,8 +176,7 @@ impl GameDir {
             std::fs::rename(&mods, &backup)?;
             set_aside = Some(backup);
         }
-        put_back_on_error(create_link(&target, &mods), set_aside.as_deref(), &mods)?;
-        self.place_content(lock, Some(pack))
+        put_back_on_error(create_link(&target, &mods), set_aside.as_deref(), &mods)
     }
 
     /// Removes the link to a pack, and what the pack has in the other folders. A

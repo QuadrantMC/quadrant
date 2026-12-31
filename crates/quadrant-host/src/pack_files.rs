@@ -220,6 +220,7 @@ impl QuadrantHost {
         Ok(AddTarget {
             pack: pack.transpose()?,
             games,
+            mc_folder,
         })
     }
 

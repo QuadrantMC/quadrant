@@ -31,7 +31,7 @@ use quadrant_core::{
 };
 use tokio::time::timeout;
 
-use crate::{QuadrantHost, config_store::ConfigStore, entries};
+use crate::{QuadrantHost, config_store::ConfigStore, content::settle_games, entries};
 
 impl QuadrantHost {
     pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
@@ -97,7 +97,7 @@ impl QuadrantHost {
             entries::give(config, &to, &replaced);
         }
         updated?;
-        self.inner.pushes.push_change(&modpack).await;
+        self.modpack_changed(&modpack).await;
         Ok(())
     }
 
@@ -132,6 +132,7 @@ impl QuadrantHost {
         let launcher = &self.inner.launcher;
         #[cfg(feature = "launcher")]
         launcher.follow_modpack(&places.instances, name, None);
+        settle_games(config);
         Ok(deleted)
     }
 
@@ -202,7 +203,9 @@ impl QuadrantHost {
     }
 
     pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
-        apply_modpack(&self.get_minecraft_folder()?, &name)
+        apply_modpack(&self.get_minecraft_folder()?, &name)?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// Applies an empty pack for the newest Minecraft version, so that no mods

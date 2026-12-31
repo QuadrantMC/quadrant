@@ -30,6 +30,8 @@ pub struct AddTarget {
     /// The folders of the games that resource packs and shaders go into, if not
     /// into the modpack.
     pub games: Vec<GameDir>,
+    /// The one whose modpacks the games can have.
+    pub mc_folder: PathBuf,
 }
 
 impl AddTarget {

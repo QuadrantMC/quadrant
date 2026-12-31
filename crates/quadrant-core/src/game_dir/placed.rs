@@ -10,15 +10,16 @@
 //! back. So whatever was interrupted, the next run knows all that is
 //! Quadrant's and ends where the first one would have.
 
+mod asked;
 mod record;
+mod wanted;
 
-use std::{
-    io::{Error, ErrorKind},
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, ffi::OsString, path::Path};
 
+pub use asked::AbsentContent;
 pub(crate) use record::FILE;
 pub(super) use record::{Origin, Placed, Record};
+use wanted::{Wanted, mods_of, wanted};
 
 use super::{
     GameDir,
@@ -30,148 +31,33 @@ use crate::{
         folders::{partial_beside, remove_partial},
         hash_file, remembered_sha512,
     },
-    models::{ContentKind, FileInPack, InstalledMod},
-    on_off::{entry_file, find_file, off_name},
-    pack_dir::{
-        PackDir, PacksLock,
-        files::{content_files, move_into_folders},
-    },
+    models::{ContentKind, FileInPack},
+    on_off::{DiskFile, find_file, off_name},
+    pack_dir::{PackDir, PacksLock, files::move_into_folders, lock_packs},
 };
 
-/// A file of the modpack that belongs into the game's folder.
-struct Wanted {
+/// A file that Quadrant put into the game's folder and that still is there.
+struct Ours<'a> {
+    placed: &'a Placed,
     file: FileInPack,
-    from: PathBuf,
-    sha512: String,
-    origin: Origin,
-}
-
-impl Wanted {
-    fn placed(&self) -> Placed {
-        Placed {
-            file: self.file.to_string(),
-            sha512: self.sha512.clone(),
-            origin: self.origin.clone(),
-        }
-    }
-}
-
-/// The resource packs and shaders that are on in the modpack, in its order.
-fn wanted(pack: &PackDir, mods: &[InstalledMod]) -> Result<Vec<Wanted>> {
-    let folder = pack.path();
-    let place_of = |path: &Path| {
-        mods.iter()
-            .position(|entry| entry_file(&folder, entry).is_some_and(|file| file.path == path))
-    };
-    let mut wanted = Vec::new();
-    for there in content_files(&folder, mods)? {
-        if !there.is_on || !there.path.is_file() {
-            continue;
-        }
-        let place = place_of(&there.path);
-        let origin = match place {
-            Some(place) => Origin::Project {
-                source: mods[place].source.clone(),
-                id: mods[place].id.clone(),
-            },
-            None => Origin::File {
-                file: there.file.to_string(),
-            },
-        };
-        let file = Wanted {
-            sha512: remembered_sha512(&there.path)?,
-            from: there.path,
-            file: there.file,
-            origin,
-        };
-        wanted.push((place.unwrap_or(mods.len()), file));
-    }
-    wanted.sort_by_cached_key(|(place, file)| (*place, file.file.key()));
-    Ok(wanted.into_iter().map(|(_, file)| file).collect())
-}
-
-fn mods_of(pack: &PackDir) -> Vec<InstalledMod> {
-    match pack.manifest() {
-        Ok(manifest) => manifest.map_or_else(Vec::new, |manifest| manifest.mods),
-        Err(error) => {
-            log::warn!(
-                "Can't tell what the files of {:?} are: {error:#}",
-                pack.name()
-            );
-            Vec::new()
-        }
-    }
+    there: DiskFile,
 }
 
 impl GameDir {
-    /// Whether [`Self::refresh_content`] could have something to do.
-    pub fn has_content_to_refresh(&self, mc_folder: &Path) -> bool {
-        let of_pack = |pack: String| {
-            let pack = PackDir::at(mc_folder, &pack);
-            content_files(&pack.path(), &mods_of(&pack)).is_ok_and(|files| !files.is_empty())
-        };
-        !Record::read(&self.root).placed.is_empty()
-            || self.applied_pack(mc_folder).is_some_and(of_pack)
-    }
-
     /// Has the game's folders hold the resource packs and shaders of the modpack
     /// that is applied here, and none of another one. What is right already is
     /// left alone. Only while no game that could be asked about runs here.
     pub fn refresh_content(&self, mc_folder: &Path) -> Result<()> {
-        // Whoever has neither needs no lock, which makes a folder.
         let Some(pack) = self.applied_pack(mc_folder) else {
-            if Record::read(&self.root).placed.is_empty() {
-                return Ok(());
+            // Whoever has none needs no lock, which makes a folder. One of another
+            // Minecraft folder stays as it is, as its mods do.
+            if self.has_leftovers() {
+                self.place_content(&lock_packs(mc_folder)?, None)?;
             }
-            let lock = crate::pack_dir::lock_packs(mc_folder)?;
-            return self.place_content(&lock, None);
+            return Ok(());
         };
         let pack = PackDir::at(mc_folder, &pack);
         self.place_content(&pack.lock()?, Some(&pack))
-    }
-
-    /// The files of the applied modpack that aren't in the game's folders since
-    /// the player has another file of that name there.
-    pub fn content_kept_out(&self, mc_folder: &Path) -> Result<Vec<FileInPack>> {
-        let Some(pack) = self.applied_pack(mc_folder) else {
-            return Ok(Vec::new());
-        };
-        let pack = PackDir::at(mc_folder, &pack);
-        let ours = self.placed_files();
-        let wanted = wanted(&pack, &mods_of(&pack))?.into_iter();
-        let kept_out = wanted.filter(|wanted| {
-            let there = find_file(&wanted.file.folder_in(&self.root), &wanted.file.name);
-            !ours.contains(&wanted.file)
-                && there.is_some_and(|there| {
-                    remembered_sha512(&there.path).map_or(true, |sha512| sha512 != wanted.sha512)
-                })
-        });
-        Ok(kept_out.map(|wanted| wanted.file).collect())
-    }
-
-    /// The names, without the folder and as they are while they are on, of the
-    /// files of this kind that are a modpack's.
-    pub fn content_of_modpack(&self, kind: ContentKind) -> Vec<String> {
-        let mut files = self.placed_files();
-        files.retain(|file| file.kind == Some(kind));
-        files.into_iter().map(|file| file.name).collect()
-    }
-
-    /// Whether the file at `path` is there for a modpack.
-    pub(crate) fn is_of_modpack(&self, path: &Path) -> bool {
-        let mut placed = Record::read(&self.root).placed.into_iter();
-        placed.any(|placed| {
-            let there = placed.find(&self.root, remembered_sha512);
-            there.is_some_and(|there| there.path == path)
-        })
-    }
-
-    fn placed_files(&self) -> Vec<FileInPack> {
-        let placed = Record::read(&self.root).placed.into_iter();
-        placed
-            .filter(|placed| placed.find(&self.root, remembered_sha512).is_some())
-            .filter_map(|placed| placed.file())
-            .collect()
     }
 
     /// [`Self::refresh_content`] for `pack`, or for no modpack. A file that can't
@@ -207,7 +93,11 @@ impl GameDir {
                 } else {
                     placed.find(root, |path| Ok(hash_file(path)?.sha512))
                 };
-                Some((placed, there?))
+                Some(Ours {
+                    placed,
+                    file: placed.file()?,
+                    there: there?,
+                })
             })
             .collect();
 
@@ -217,16 +107,21 @@ impl GameDir {
         };
         let mut missing = Vec::new();
         for file in &wanted {
-            let name = file.file.to_string();
-            let mine = ours.iter().find(|(placed, _)| placed.file == name);
             let is_there = find_file(&file.file.folder_in(root), &file.file.name).is_some();
+            let exactly = ours.iter().find(|mine| mine.file == file.file);
+            let mine = exactly.or_else(|| {
+                ours.iter()
+                    .find(|it| is_one_file(root, &it.file, &file.file))
+            });
             match mine {
                 None if is_there => log::warn!(
-                    "{name} isn't put into {}, which has another one of that name",
+                    "{} isn't put into {}, which has another one of that name",
+                    file.file,
                     root.display()
                 ),
-                Some((placed, _)) if placed.sha512 == file.sha512 => {
+                Some(mine) if mine.file == file.file && mine.placed.sha512 == file.sha512 => {
                     record.placed.push(file.placed());
+                    record.carry_choice(&mine.placed.origin, &file.origin);
                 }
                 _ => missing.push((file, mine)),
             }
@@ -235,7 +130,7 @@ impl GameDir {
         let intent = Record {
             placed: ours
                 .iter()
-                .map(|(placed, _)| (*placed).clone())
+                .map(|mine| mine.placed.clone())
                 .chain(missing.iter().map(|(file, _)| file.placed()))
                 .collect(),
             ..record.clone()
@@ -244,34 +139,47 @@ impl GameDir {
             intent.write(root)?;
         }
 
+        let is_wanted = |mine: &&Ours| {
+            let mut wanted = wanted.iter();
+            wanted.any(|it| is_one_file(root, &mine.file, &it.file))
+        };
+        // Asked before anything is put there, which changes who has which name.
+        let stale: Vec<_> = ours.iter().filter(|mine| !is_wanted(mine)).collect();
         let mut first_error = None;
-        let is_wanted =
-            |placed: &Placed| wanted.iter().any(|it| it.file.to_string() == placed.file);
         for (file, mine) in missing {
             let replaced = mine.or_else(|| {
-                let mut stale = ours.iter().filter(|(placed, _)| !is_wanted(placed));
-                stale.find(|(placed, _)| placed.origin == file.origin)
+                let mut stale = stale.iter().copied();
+                stale.find(|it| follows(file, it.placed))
             });
-            let is_off = replaced.is_some_and(|(_, there)| !there.is_on);
-            match put(file, root, is_off, mine.is_some()) {
-                Ok(()) => record.placed.push(file.placed()),
+            let is_off = replaced.is_some_and(|it| !it.there.is_on);
+            if let Some(mine) = mine.filter(|mine| mine.file != file.file)
+                && let Err(error) = self.follow(&mine.file, &file.file)
+            {
+                log::warn!("Couldn't tell whether {} is chosen: {error:#}", mine.file);
+            }
+            match put(file, root, is_off, mine.map(|mine| &*mine.there.path)) {
+                Ok(true) => {
+                    record.placed.push(file.placed());
+                    if let Some(mine) = mine.filter(|mine| follows(file, mine.placed)) {
+                        record.carry_choice(&mine.placed.origin, &file.origin);
+                    }
+                }
                 // The player's since it was looked at.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Ok(false) => {}
                 Err(error) => {
-                    record
-                        .placed
-                        .extend(mine.map(|(placed, _)| (*placed).clone()));
+                    log::warn!(
+                        "Couldn't put {} into {}: {error}",
+                        file.file,
+                        root.display()
+                    );
+                    record.placed.extend(mine.map(|mine| mine.placed.clone()));
                     first_error.get_or_insert(error);
                 }
             }
         }
-        let stale: Vec<_> = ours
-            .iter()
-            .filter(|(placed, _)| !is_wanted(placed))
-            .collect();
-        for (placed, _) in &stale {
-            if let Err(error) = self.settle_choice(placed, &wanted, &mut record) {
-                log::warn!("Couldn't tell whether {} is chosen: {error:#}", placed.file);
+        for mine in &stale {
+            if let Err(error) = self.settle_choice(mine, &wanted, &mut record) {
+                log::warn!("Couldn't tell whether {} is chosen: {error:#}", mine.file);
             }
         }
         let before_removal = Record {
@@ -281,11 +189,11 @@ impl GameDir {
         if before_removal.chosen_once != old.chosen_once {
             before_removal.write(root)?;
         }
-        for (placed, there) in stale {
+        for mine in stale {
             step();
-            if let Err(error) = std::fs::remove_file(&there.path) {
-                log::warn!("Couldn't take back {}: {error}", there.path.display());
-                record.placed.push((*placed).clone());
+            if let Err(error) = std::fs::remove_file(&mine.there.path) {
+                log::warn!("Couldn't take back {}: {error}", mine.there.path.display());
+                record.placed.push(mine.placed.clone());
             }
         }
         if record != before_removal {
@@ -294,30 +202,73 @@ impl GameDir {
         first_error.map_or(Ok(()), |error| Err(error.into()))
     }
 
-    /// Before `placed` is taken back: a newer version of it is chosen in its
+    /// Before `mine` is taken back: a newer version of it is chosen in its
     /// place, and what is chosen as it goes is chosen again when it comes back.
-    fn settle_choice(&self, placed: &Placed, wanted: &[Wanted], record: &mut Record) -> Result<()> {
-        let Some((kind, file)) = placed.file().and_then(|file| Some((file.kind?, file))) else {
-            return Ok(());
-        };
+    fn settle_choice(&self, mine: &Ours, wanted: &[Wanted], record: &mut Record) -> Result<()> {
+        let origin = &mine.placed.origin;
         let newer = wanted.iter().find(|wanted| {
-            wanted.origin == placed.origin && record.placed.contains(&wanted.placed())
+            follows(wanted, mine.placed) && record.placed.contains(&wanted.placed())
         });
         if let Some(newer) = newer {
             step();
-            return follow_rename(&self.root, kind, &file.name, &newer.file.name);
+            self.follow(&mine.file, &newer.file)?;
+            record.carry_choice(origin, &newer.origin);
+            return Ok(());
         }
-        if record.chosen_once.contains(&placed.origin) && is_chosen(&self.root, kind, &file.name)? {
-            record.chosen_once.retain(|once| *once != placed.origin);
+        let Some(kind) = mine.file.kind else {
+            return Ok(());
+        };
+        if record.chosen_once.contains(origin) && is_chosen(&self.root, kind, &mine.file.name)? {
+            record.chosen_once.retain(|once| once != origin);
         }
         Ok(())
     }
+
+    fn follow(&self, old: &FileInPack, new: &FileInPack) -> Result<()> {
+        match new.kind {
+            Some(kind) => follow_rename(&self.root, kind, &old.name, &new.name),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether the file of the modpack is what `placed` was, maybe a newer version.
+/// The same file is the same thing whoever is named as its origin: one nobody
+/// listed becomes known, or is from the other provider.
+fn follows(wanted: &Wanted, placed: &Placed) -> bool {
+    let kind = placed.file().and_then(|file| file.kind);
+    kind == wanted.file.kind && (placed.origin == wanted.origin || placed.sha512 == wanted.sha512)
+}
+
+/// Whether both names lead to one file below `root`, which they do on most
+/// systems when they only differ in case.
+fn is_one_file(root: &Path, one: &FileInPack, other: &FileInPack) -> bool {
+    if one == other {
+        return true;
+    }
+    if one.key() != other.key() {
+        return false;
+    }
+    let folder = one.folder_in(root);
+    let find = |file: &FileInPack| {
+        find_file(&folder, &file.name)?
+            .path
+            .file_name()
+            .map(Into::into)
+    };
+    let (Some(one), Some(other)): (Option<OsString>, Option<OsString>) = (find(one), find(other))
+    else {
+        return false;
+    };
+    let names = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+    let names: HashSet<_> = names.map(|entry| entry.file_name()).collect();
+    !(names.contains(&one) && names.contains(&other))
 }
 
 /// Puts the file into the game's folder: as another name of the modpack's, or as
-/// a copy where the drive can't do that. What is there stays unless it `replaces`
-/// that.
-fn put(file: &Wanted, root: &Path, is_off: bool, replaces: bool) -> std::io::Result<()> {
+/// a copy where the drive can't do that. What is there stays, and then the answer
+/// is `false`, unless it is what the file `replaces`.
+fn put(file: &Wanted, root: &Path, is_off: bool, replaces: Option<&Path>) -> std::io::Result<bool> {
     let folder = file.file.folder_in(root);
     std::fs::create_dir_all(&folder)?;
     let name = if is_off {
@@ -333,23 +284,28 @@ fn put(file: &Wanted, root: &Path, is_off: bool, replaces: bool) -> std::io::Res
         std::fs::copy(&file.from, &partial)?;
     }
     step();
-    let put = if replaces {
-        std::fs::rename(&partial, &to)
-    } else {
-        match std::fs::hard_link(&partial, &to) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
-                if to.symlink_metadata().is_ok() {
-                    Err(Error::from(ErrorKind::AlreadyExists))
-                } else {
-                    std::fs::rename(&partial, &to)
-                }
-            }
-            linked => linked,
-        }
+    let put = match replaces {
+        Some(old) if old == to => std::fs::rename(&partial, &to).map(|()| true),
+        // Only so does it get the new spelling of its name everywhere.
+        Some(old) => std::fs::remove_file(old).and_then(|()| {
+            step();
+            name_anew(&partial, &to)
+        }),
+        None => name_anew(&partial, &to),
     };
     step();
     let _ = std::fs::remove_file(&partial);
     put
+}
+
+/// Has the file at `from` be at `to` too, or only there. Whether it is: what is
+/// there already stays.
+fn name_anew(from: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => Ok(true),
+        Err(_) if to.symlink_metadata().is_ok() => Ok(false),
+        Err(_) => std::fs::rename(from, to).map(|()| true),
+    }
 }
 
 /// Where a test cuts the work short.

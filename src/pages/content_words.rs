@@ -2,13 +2,16 @@
 //! counted.
 
 use gpui::{App, SharedString};
-use quadrant_core::models::{ContentKind, InstalledMod};
-use quadrant_host::KeptOut;
+use quadrant_core::{
+    game_dir::AbsentContent,
+    models::{ContentKind, FileInPack, InstalledMod},
+};
+use quadrant_host::AbsentIn;
 
 use super::installed_content::location_title;
 use crate::{
     backend::Backend,
-    i18n::{t, t_count},
+    i18n::{describe, t, t_count, t_with},
     snackbar,
 };
 
@@ -64,33 +67,47 @@ pub fn counts(entries: &[InstalledMod]) -> String {
     counted.collect::<Vec<_>>().join(" · ")
 }
 
-/// Says that the player's own files are used in a game instead of the
-/// modpack's.
-pub fn kept_out(kept: &KeptOut) -> SharedString {
-    let names: Vec<_> = kept.files.iter().map(|file| file.name.as_str()).collect();
-    let values = [
-        ("game", &*location_title(&kept.location)),
-        ("names", &names.join(", ")),
-    ];
-    t_count("contentKeptOut", names.len(), &values)
+/// Says which files of the modpack aren't used in a game, since the player's own
+/// are or since they couldn't be put there.
+pub fn absent(absent: &AbsentIn) -> SharedString {
+    let game = location_title(&absent.location);
+    let names = |files: &[FileInPack]| {
+        let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
+        names.join(", ")
+    };
+    let AbsentContent { kept_out, missing } = &absent.content;
+    let mut said = Vec::new();
+    if !kept_out.is_empty() {
+        let values = [("game", &*game), ("names", &names(kept_out))];
+        said.push(t_count("contentKeptOut", kept_out.len(), &values));
+    }
+    if !missing.is_empty() {
+        let values = [("game", &*game), ("names", &names(missing))];
+        said.push(t_with("contentMissing", &values));
+    }
+    said.join(" ").into()
 }
 
 /// Says which files of the modpack that was just applied to the game at
 /// `location` aren't used there, if any.
-pub fn tell_kept_out(modpack: &str, location: String, cx: &mut App) {
+pub fn tell_absent(modpack: &str, location: String, cx: &mut App) {
     let modpack = modpack.to_string();
     let task = Backend::global(cx).run(
         cx,
-        |host| async move { host.content_kept_out(&modpack).await },
+        |host| async move { host.absent_content(&modpack).await },
     );
-    cx.spawn(async move |cx| match task.await {
-        Ok(kept) => {
-            if let Some(kept) = kept.iter().find(|it| it.location.id == location) {
-                let text = kept_out(kept);
-                cx.update(|cx| snackbar::present(cx, snackbar::warning(text)));
+    cx.spawn(async move |cx| {
+        let text = match task.await {
+            Ok(all) => match all.iter().find(|it| it.location.id == location) {
+                Some(it) => absent(it),
+                None => return,
+            },
+            Err(error) => {
+                log::warn!("Can't tell what the game has of its modpack: {error:#}");
+                describe(error)
             }
-        }
-        Err(error) => log::warn!("Can't tell what the game has of its modpack: {error:#}"),
+        };
+        cx.update(|cx| snackbar::present(cx, snackbar::warning(text)));
     })
     .detach();
 }

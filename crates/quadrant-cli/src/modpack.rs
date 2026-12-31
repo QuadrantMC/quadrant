@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
-    content::note_kept_out,
+    content::note_absent,
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
@@ -222,7 +222,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
                 return Ok(Report::message(format!("{name} is already applied.")));
             }
             explain_apply(ctx, host.frontend_apply_modpack(name.clone()))?;
-            note_kept_out(ctx, &name).await;
+            note_absent(ctx, &name).await;
             Ok(Report::message(format!("Applied {name}.")))
         }
         ModpackCommand::Clear => {
@@ -463,7 +463,7 @@ pub async fn import(ctx: &Ctx, code: &str, name: Option<String>, yes: bool) -> R
     confirm_replace(&ctx.host, &installed, yes)?;
     let _progress = ctx.out.track_progress(&ctx.host);
     ctx.host.install_modpack(modpack).await?;
-    note_kept_out(ctx, &installed).await;
+    note_absent(ctx, &installed).await;
     Ok(Report::message(format!("Installed {installed}.")))
 }
 
@@ -769,8 +769,11 @@ mod tests {
             name: "Pack".to_string(),
         };
         run(apply, &ctx).await.unwrap();
-        let kept_out = host.content_kept_out("Pack").await.unwrap();
-        assert_eq!(kept_out[0].files[0].to_string(), "resourcepacks/Look.zip");
+        let absent = host.absent_content("Pack").await.unwrap();
+        assert_eq!(
+            absent[0].content.kept_out[0].to_string(),
+            "resourcepacks/Look.zip"
+        );
         let show = ModpackCommand::Show {
             name: "Pack".to_string(),
             no_details: true,

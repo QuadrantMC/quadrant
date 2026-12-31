@@ -286,7 +286,7 @@ fn what_a_modpack_brought_is_updated_and_deleted_there(cx: &mut TestAppContext) 
         host.frontend_apply_modpack("Alpha".into())
     });
     test.cx
-        .update(|_, cx| content_words::tell_kept_out("Alpha", "minecraft".into(), cx));
+        .update(|_, cx| content_words::tell_absent("Alpha", "minecraft".into(), cx));
     test.wait("the note", |test| {
         let own = "Minecraft folder: your own Both.zip is used there, not the modpack's.";
         test.said().as_deref() == Some(own)

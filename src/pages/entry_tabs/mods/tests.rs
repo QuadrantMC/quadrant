@@ -249,13 +249,13 @@ fn a_file_of_the_players_own_is_said_to_win(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("Look.zip"), "own").unwrap();
     let (tab, mut cx) = open(dir.path(), cx);
-    assert!(!has(&mut cx, "kept-out"));
+    assert!(!has(&mut cx, "absent-content"));
     from_host(&mut cx, |host| async move {
         host.frontend_apply_modpack(PACK.into())
     });
     cx.update(|_, cx| LocalPacks::changed(cx));
-    wait_for(&mut cx, "the note", |cx| has(cx, "kept-out"));
-    let said = tab.read_with(&cx, |tab, _| content_words::kept_out(&tab.kept_out[0]));
+    wait_for(&mut cx, "the note", |cx| has(cx, "absent-content"));
+    let said = tab.read_with(&cx, |tab, _| content_words::absent(&tab.absent[0]));
     assert_eq!(
         said,
         "Minecraft folder: your own Look.zip is used there, not the modpack's."

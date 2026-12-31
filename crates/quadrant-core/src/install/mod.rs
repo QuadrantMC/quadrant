@@ -66,6 +66,8 @@ pub enum InstallTarget {
     GameDirs {
         kind: ContentKind,
         dirs: Vec<GameDir>,
+        /// Whose modpacks can be applied to them.
+        mc_folder: PathBuf,
     },
 }
 
@@ -116,11 +118,16 @@ pub async fn install(
     let download = Download::start(&chosen, mod_type, &progress).await?;
     match target {
         InstallTarget::Pack { pack, .. } => download.put_in_pack(pack, &progress).await?,
-        InstallTarget::GameDirs { kind, dirs } => {
+        InstallTarget::GameDirs {
+            kind,
+            dirs,
+            mc_folder,
+        } => {
             progress.report(ModStage::Install, Progress::new(0.5));
             let put = move || {
                 dirs.iter().try_for_each(|dir| {
-                    put_in_game_dir(dir, kind, &download.file, &download.file_name)
+                    let put = put_in_game_dir(dir, kind, &download.file, &download.file_name)?;
+                    dir.leave_to_player(&mc_folder, &[put])
                 })
             };
             tokio::task::spawn_blocking(put).await??;
@@ -237,7 +244,10 @@ mod tests {
         fs::sha512_hex,
         models::InstalledModpack,
         modpacks::items::{PackItem, RulesChange, set_rules},
-        test_support::{CollectingEvents, MemorySettings, ProviderServer, set_cache_dir},
+        test_support::{
+            CollectingEvents, MemorySettings, ProviderServer, game_with_packs, set_cache_dir,
+            without_its_modpack,
+        },
     };
     use serde_json::{Value, json};
     use std::path::Path;
@@ -886,6 +896,7 @@ mod tests {
             InstallTarget::GameDirs {
                 kind: ContentKind::ResourcePack,
                 dirs: roots.iter().map(|root| GameDir::minecraft(root)).collect(),
+                mc_folder: roots[0].clone(),
             },
             &MemorySettings::default(),
             &CollectingEvents::default(),
@@ -898,6 +909,33 @@ mod tests {
             let pack = std::fs::read(root.join("resourcepacks/Faithful.zip"));
             assert_eq!(pack.unwrap(), b"pack bytes");
         }
+    }
+
+    #[tokio::test]
+    async fn a_pack_installed_over_a_modpacks_stays_after_it() {
+        let _guard = set_cache_dir();
+        let server = ProviderServer::start().await;
+        server.mock(|when, then| {
+            when.path("/Look.zip");
+            then.status(200).body("look");
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let files = [("Look.zip", "look"), ("Own.zip", "own")];
+        let game = game_with_packs(dir.path(), &files);
+        install(
+            &mod_on_modrinth("look"),
+            FileChoice::Resolved(file_at(server.url("/Look.zip"), b"look")),
+            InstallTarget::GameDirs {
+                kind: ContentKind::ResourcePack,
+                dirs: vec![game],
+                mc_folder: dir.path().to_path_buf(),
+            },
+            &MemorySettings::default(),
+            &CollectingEvents::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(without_its_modpack(dir.path()), ["Look.zip"]);
     }
 
     #[tokio::test]
@@ -914,6 +952,7 @@ mod tests {
         let nowhere = InstallTarget::GameDirs {
             kind: ContentKind::ShaderPack,
             dirs: Vec::new(),
+            mc_folder: dir.path().to_path_buf(),
         };
         for (target, expected) in [
             (without_folder, "errorModpackMissing"),

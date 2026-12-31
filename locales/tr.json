@@ -828,6 +828,7 @@
   "packShaders_other": "{{count}} gölgelendirici",
   "contentKeptOut_one": "{{game}} içinde zaten size ait {{names}} var. Orada modpack'inki değil, o kullanılır.",
   "contentKeptOut_other": "{{game}} içinde zaten size ait dosyalar var: {{names}}. Orada modpack'inkiler değil, onlar kullanılır.",
+  "contentMissing": "{{game}}: {{names}} oraya konulamadı. Oyun açıksa kapatın, sonra modpack'i yeniden uygulayın.",
   "minecraftAccount": "Minecraft hesabı",
   "minecraftAccounts": "Minecraft hesapları",
   "minecraftIntro": "Microsoft'a bir kez giriş yapın; bu Quadrant ID ile oturum açılmış her bilgisayar Minecraft hesabınızı kullanabilsin. Birden fazla hesap bağlayabilirsiniz.",

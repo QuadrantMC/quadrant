@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx, args,
-    content::note_kept_out,
+    content::note_absent,
     i18n,
     modpack::{find_modpack, valid_name},
     output::{Report, confirm, table},
@@ -242,7 +242,7 @@ async fn import(
         until_interrupted(host.import_modpack(import, memory)).await?
     };
     let MadePack { pack, instance } = made;
-    note_kept_out(ctx, &pack.name).await;
+    note_absent(ctx, &pack.name).await;
     let imported = Imported {
         name: pack.name,
         instance,
@@ -330,7 +330,7 @@ pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
         missing.clear();
     }
     if !taken.is_empty() {
-        note_kept_out(ctx, &modpack).await;
+        note_absent(ctx, &modpack).await;
     }
     let still = Still { taken, missing };
     Report::new(&still, |still| {
@@ -510,7 +510,7 @@ pub async fn add_file(ctx: &Ctx, request: AddFileArgs) -> Result<Report> {
     let mut failed = 0;
     if !dry_run {
         failed += add(host, &modpack, found, &mut reports).await?;
-        note_kept_out(ctx, &modpack).await;
+        note_absent(ctx, &modpack).await;
     }
     let failure = (failed > 0).then(|| anyhow!("couldn't add {}", self::files(failed)));
     Ok(Report::new(&reports, |reports| {

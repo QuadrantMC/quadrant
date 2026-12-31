@@ -37,7 +37,7 @@ pub async fn check_content_updates(
     let mut found = loose::look_up(&folder, file_names, wanted, settings).await?;
     let of_modpack = game_dir.content_of_modpack(kind);
     for file in &mut found.files {
-        if of_modpack.contains(&file.file_name) {
+        if of_modpack(&file.file_name) {
             file.update = None;
         }
     }
@@ -54,7 +54,7 @@ pub async fn update_content_file(
     settings: &impl SettingsStore,
     events: &impl EventSink,
 ) -> Result<String> {
-    if game_dir.content_of_modpack(kind).contains(&file.file_name) {
+    if game_dir.content_of_modpack(kind)(&file.file_name) {
         return Err(ErrorCode::ContentOfModpack.into());
     }
     let (new_name, download) = file.download_update(settings, events).await?;

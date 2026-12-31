@@ -58,6 +58,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub use content::AbsentIn;
 pub use entries::PackCopy;
 pub use keyring::KeyringSecretStore;
 pub use pack_files::MadePack;
@@ -65,8 +66,7 @@ pub use pack_mods::{CheckedMod, UpdateOffer};
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;
-use content::InstalledContent;
-pub use content::KeptOut;
+use content::{InstalledContent, settle_games};
 use events::Events;
 use keyring::Account;
 use notifications::Notifications;
@@ -405,6 +405,7 @@ impl QuadrantHost {
         if let Err(error) = mc_folder.and_then(|it| delete_unfinished_modpacks(&it)) {
             log::warn!("Couldn't delete what is left of imports: {error:#}");
         }
+        settle_games(&self.inner.config_store);
         if let Err(error) = self.prune_pictures() {
             log::warn!("Couldn't look for pictures that nothing has: {error:#}");
         }
@@ -428,7 +429,9 @@ impl QuadrantHost {
         name: String,
         instance_id: String,
     ) -> Result<()> {
-        self.inner.prism.apply(&name, &instance_id).await
+        self.inner.prism.apply(&name, &instance_id).await?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// What applying the named modpack would change about each listed
@@ -439,7 +442,9 @@ impl QuadrantHost {
     }
 
     pub fn detach_prism_instance(&self, instance_id: String) -> Result<()> {
-        self.inner.prism.detach(&instance_id)
+        self.inner.prism.detach(&instance_id)?;
+        settle_games(&self.inner.config_store);
+        Ok(())
     }
 
     /// Every place installed resource packs and shader packs can live: the

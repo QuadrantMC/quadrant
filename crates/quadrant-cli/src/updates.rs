@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::{
     Ctx,
-    content::note_kept_out,
+    content::note_absent,
     i18n,
     modpack::{file_name, project_of},
     mods::explain_installed,
@@ -89,7 +89,7 @@ pub async fn updates(
         let _progress = ctx.out.track_progress(host);
         let plan = host.install_with_needed(&modpack.name, &newer).await?;
         failure = failure.or(explain_installed(ctx, &plan));
-        note_kept_out(ctx, &modpack.name).await;
+        note_absent(ctx, &modpack.name).await;
         left_out.extend(plan.failed.into_iter().map(|update| update.id));
     }
 

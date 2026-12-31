@@ -9,7 +9,7 @@ use crate::{
     Result,
     fs::write_file_atomically,
     models::{FileInPack, ModSource},
-    on_off::{DiskFile, find_file},
+    on_off::{DiskFile, find_file, off_name},
 };
 
 /// The record. It is about this folder alone, so no export has it and none that
@@ -54,18 +54,23 @@ impl Placed {
         FileInPack::read(&self.file).filter(|file| file.kind.is_some())
     }
 
-    /// The file, on or off, unless it is gone or has become the player's.
-    /// `sha512_of` hashes it.
+    /// The file, on or off, unless it is gone or has become the player's, who can
+    /// have one of the same name beside it. `sha512_of` hashes it.
     pub(in crate::game_dir) fn find(
         &self,
         root: &Path,
         sha512_of: impl Fn(&Path) -> std::io::Result<String>,
     ) -> Option<DiskFile> {
         let file = self.file()?;
-        let there = find_file(&file.folder_in(root), &file.name)?;
-        let is_a_file = there.path.symlink_metadata().is_ok_and(|it| it.is_file());
-        let is_ours = is_a_file && sha512_of(&there.path).is_ok_and(|it| it == self.sha512);
-        is_ours.then_some(there)
+        let folder = file.folder_in(root);
+        let is_ours = |there: &DiskFile| {
+            let is_a_file = there.path.symlink_metadata().is_ok_and(|it| it.is_file());
+            is_a_file && sha512_of(&there.path).is_ok_and(|it| it == self.sha512)
+        };
+        find_file(&folder, &file.name).filter(is_ours).or_else(|| {
+            let off = off_name(&file.name);
+            find_file(&folder, &off).filter(is_ours)
+        })
     }
 }
 
@@ -91,6 +96,14 @@ impl Record {
             );
             Self::default()
         })
+    }
+
+    /// What was chosen once as `from` isn't chosen again as `to`.
+    pub(in crate::game_dir) fn carry_choice(&mut self, from: &Origin, to: &Origin) {
+        if from != to && self.chosen_once.contains(from) {
+            self.chosen_once.retain(|once| once != from && once != to);
+            self.chosen_once.push(to.clone());
+        }
     }
 
     /// No record says the same as one with nothing in it.

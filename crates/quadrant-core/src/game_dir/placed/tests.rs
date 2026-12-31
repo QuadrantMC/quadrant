@@ -8,10 +8,13 @@ use tempfile::{TempDir, tempdir};
 
 use super::*;
 use crate::{
-    models::ModType,
+    models::{InstalledMod, ModType},
     pack_dir::lock_packs,
     test_support::{content, seed_pack_named},
 };
+
+/// When something is in the way.
+mod hindered;
 
 thread_local! {
     static STEPS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
@@ -79,6 +82,10 @@ impl Game {
     pub(in crate::game_dir) fn unapply(&self) {
         let lock = lock_packs(self.root()).unwrap();
         self.game_dir().unlink(&lock).unwrap();
+    }
+
+    fn absent(&self) -> AbsentContent {
+        self.game_dir().absent_content(self.root()).unwrap()
     }
 
     pub(in crate::game_dir) fn refresh(&self) {
@@ -165,15 +172,17 @@ fn a_modpacks_files_come_and_go_and_the_players_stay() {
         game.apply("first");
         game.refresh();
         game.has(&PLACED);
-        let kept_out = game.game_dir().content_kept_out(game.root()).unwrap();
+        let absent = game.absent();
         assert_eq!(
-            kept_out,
+            absent.kept_out,
             [FileInPack::read("resourcepacks/Both.zip").unwrap()]
         );
+        assert_eq!(absent.missing, []);
         let of_pack = game
             .game_dir()
             .content_of_modpack(ContentKind::ResourcePack);
-        assert_eq!(of_pack, ["Look.zip", "Own.zip"]);
+        let names = ["Both.zip", "Look.zip", "Mine.zip", "Own.zip"];
+        assert_eq!(names.map(of_pack), [false, true, false, true]);
         for _ in 0..2 {
             game.unapply();
             game.has(&OWN);
@@ -196,8 +205,7 @@ fn what_the_player_changed_is_not_taken_back() {
         game.refresh();
         assert!(glow("Glow.zip.disabled").exists() && !glow("Glow.zip").exists());
     }
-    let kept_out = game.game_dir().content_kept_out(game.root()).unwrap();
-    assert_eq!(kept_out.len(), 2);
+    assert_eq!(game.absent().kept_out.len(), 2);
     game.unapply();
     game.has(&[
         ("resourcepacks/Both.zip", "the player's"),
@@ -386,7 +394,7 @@ fn the_same_file_of_the_player_stays_after_the_modpack() {
     seed_first(&game);
     game.write("resourcepacks/Look.zip", "look 1");
     game.apply("first");
-    assert_eq!(game.game_dir().content_kept_out(game.root()).unwrap(), []);
+    assert!(game.absent().is_empty());
     game.unapply();
     game.has(&[("resourcepacks/Look.zip", "look 1")]);
 }

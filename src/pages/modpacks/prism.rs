@@ -99,7 +99,7 @@ impl ops::Op for Op {
 
     fn ended(&self, result: &Result<(), SharedString>, cx: &mut App) {
         if let (Op::Apply { modpack, instance }, Ok(())) = (self, result) {
-            content_words::tell_kept_out(modpack, prism_location_id(instance), cx);
+            content_words::tell_absent(modpack, prism_location_id(instance), cx);
         }
         let (kind, text) = match (result, self) {
             (Ok(()), Op::Apply { .. }) => (SnackbarKind::Success, t("prismApplySuccess")),

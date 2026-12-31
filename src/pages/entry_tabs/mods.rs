@@ -27,7 +27,7 @@ use quadrant_core::{
         needs::PackNeeds,
     },
 };
-use quadrant_host::KeptOut;
+use quadrant_host::AbsentIn;
 
 use crate::{
     backend::Backend,
@@ -131,8 +131,8 @@ pub struct ModsTab {
     reading_missing: Reload,
     /// The games that use files of the player's own instead of the modpack's
     /// resource packs and shaders.
-    kept_out: Vec<KeptOut>,
-    reading_kept_out: Reload,
+    absent: Vec<AbsentIn>,
+    reading_absent: Reload,
     /// The instance that has the modpack, and whether it is at rest.
     #[cfg(feature = "launcher")]
     player: Option<(String, bool)>,
@@ -229,8 +229,8 @@ impl ModsTab {
             reading_needs: Reload::default(),
             missing: 0,
             reading_missing: Reload::default(),
-            kept_out: Vec::new(),
-            reading_kept_out: Reload::default(),
+            absent: Vec::new(),
+            reading_absent: Reload::default(),
             #[cfg(feature = "launcher")]
             player: None,
             sync_panel: None,
@@ -302,7 +302,7 @@ impl ModsTab {
         self.count_missing(cx);
         #[cfg(feature = "launcher")]
         self.follow_player(cx);
-        self.read_kept_out(cx);
+        self.read_absent(cx);
         cx.notify();
     }
 
@@ -357,28 +357,28 @@ impl ModsTab {
         });
         if player != self.player {
             self.player = player;
-            self.read_kept_out(cx);
+            self.read_absent(cx);
         }
     }
 
-    fn read_kept_out(&mut self, cx: &mut Context<Self>) {
+    fn read_absent(&mut self, cx: &mut Context<Self>) {
         if !self.has_packs() {
-            self.kept_out.clear();
+            self.absent.clear();
             return;
         }
-        if !self.reading_kept_out.ask() {
+        if !self.reading_absent.ask() {
             return;
         }
         let name = self.name.clone();
         let task =
-            Backend::global(cx).run(cx, |host| async move { host.content_kept_out(&name).await });
-        self.reading_kept_out.start(cx.spawn(async move |this, cx| {
-            let kept_out = task.await;
+            Backend::global(cx).run(cx, |host| async move { host.absent_content(&name).await });
+        self.reading_absent.start(cx.spawn(async move |this, cx| {
+            let absent = task.await;
             let _ = this.update(cx, |this, cx| {
-                match kept_out {
-                    Ok(kept_out) => {
-                        if this.kept_out != kept_out {
-                            this.kept_out = kept_out;
+                match absent {
+                    Ok(absent) => {
+                        if this.absent != absent {
+                            this.absent = absent;
                             cx.notify();
                         }
                     }
@@ -386,8 +386,8 @@ impl ModsTab {
                         log::warn!("Couldn't compare a modpack with its games: {error:#}")
                     }
                 }
-                if this.reading_kept_out.landed() {
-                    this.read_kept_out(cx);
+                if this.reading_absent.landed() {
+                    this.read_absent(cx);
                 }
             });
         }));

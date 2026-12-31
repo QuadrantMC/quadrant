@@ -18,8 +18,10 @@ use crate::{
     Result,
     events::HostEvent,
     fs::sha512_hex,
+    game_dir::GameDir,
     http,
     models::{InstalledMod, InstalledModpack, ModLoader, ModSource, ModType, modpack_path},
+    pack_dir::{PackDir, lock_packs},
     ports::{EventSink, SettingsStore},
     providers::curseforge_fingerprint,
     settings::Values,
@@ -273,6 +275,32 @@ pub(crate) fn seed_pack_named(
         std::fs::write(file, contents).unwrap();
     }
     manifest
+}
+
+/// The Minecraft folder with the resource packs `files` of the modpack applied
+/// to it.
+pub(crate) fn game_with_packs(mc_folder: &Path, files: &[(&str, &str)]) -> GameDir {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, text)| (format!("resourcepacks/{name}"), *text))
+        .collect();
+    let files: Vec<_> = files.iter().map(|(name, text)| (&**name, *text)).collect();
+    seed_pack_named(mc_folder, "of-game", Vec::new(), &files);
+    let game = GameDir::minecraft(mc_folder);
+    let pack = PackDir::at(mc_folder, "of-game");
+    game.link(&pack.lock().unwrap(), &pack).unwrap();
+    game
+}
+
+/// The resource packs that stay in the Minecraft folder without its modpack.
+pub(crate) fn without_its_modpack(mc_folder: &Path) -> Vec<String> {
+    let game = GameDir::minecraft(mc_folder);
+    game.unlink(&lock_packs(mc_folder).unwrap()).unwrap();
+    let entries = std::fs::read_dir(mc_folder.join("resourcepacks")).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
 }
 
 pub(crate) fn read_manifest(mc_folder: &Path, name: &str) -> InstalledModpack {
