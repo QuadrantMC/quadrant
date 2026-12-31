@@ -15,13 +15,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{InstanceState, Launcher, lock, record::Record, slot::is_installing};
-use crate::keyring::LAST_LOGIN;
+use crate::{QuadrantHostOptions, config_store::ConfigStore, keyring::LAST_LOGIN};
 
 /// The feature's name, as the server and `QUADRANT_FEATURES` say it.
 pub(super) const FEATURE: &str = "launcher";
 
-/// After this many milliseconds the server is asked again, the next time that it is
-/// looked at. While Quadrant runs, that is soon enough for once an hour.
+/// After this many milliseconds the server is asked again, the next time that
+/// it is looked at. While Quadrant runs, that is soon enough for once an hour.
 const FRESH: i64 = 55 * 60 * 1000;
 
 /// What the server last said the account has, so that a start begins with it.
@@ -48,6 +48,29 @@ fn kept(values: &Values) -> Option<Answer> {
     answer.filter(|answer| answer.login == LAST_LOGIN.read(values))
 }
 
+/// Whether the launcher is shown, as far as the data folder says.
+fn is_due(always_shown: bool, values: &Values, instances: &Instances) -> bool {
+    let is_granted = || kept(values).is_some_and(|answer| names_it(&answer.features));
+    always_shown || is_granted() || is_busy(instances)
+}
+
+pub(super) fn names_it(features: &[String]) -> bool {
+    features.iter().any(|name| name == FEATURE)
+}
+
+impl QuadrantHostOptions {
+    /// Whether [`Launcher::is_shown`] begins with yes on a host with these.
+    /// Makes none, asks nobody and changes nothing. What can't be read counts
+    /// as a no.
+    pub fn shows_launcher(&self) -> bool {
+        let config = self.data_dir.join(&self.config_store_name);
+        let values = ConfigStore::read_values_from_disk(&config).unwrap_or_default();
+        let instances = Instances::new(&self.data_dir);
+        is_due(names_it(&self.features), &values, &instances)
+    }
+}
+
+/// Whether a game or an install of an instance is under way in any process.
 fn is_busy(instances: &Instances) -> bool {
     // An install ends once its game's record is there, so that comes second.
     let is_busy = |folder: &Path| is_installing(folder) || has_a_game(folder);
@@ -96,24 +119,20 @@ impl Launcher {
     /// Finds out whether it is shown now, and tells if that changed.
     pub(crate) fn decide(&self) {
         let mut shown = lock(&self.inner.shown);
-        let now = self.inner.always_shown || self.is_granted() || self.is_busy();
+        let values = self.inner.config.entries().unwrap_or_default();
+        let now =
+            is_due(self.inner.always_shown, &values, &self.inner.instances) || self.has_a_job();
         if std::mem::replace(&mut *shown, now) != now {
             self.inner.events.publish(HostEvent::LauncherShown(now));
         }
     }
 
-    fn is_granted(&self) -> bool {
-        let answer = self.answer();
-        answer.is_some_and(|answer| answer.features.iter().any(|name| name == FEATURE))
-    }
-
-    /// Whether a game or an install of an instance is under way, in this or in
-    /// another process.
-    fn is_busy(&self) -> bool {
+    /// Whether this process has a game or an install, also one that its files
+    /// couldn't tell of.
+    fn has_a_job(&self) -> bool {
         let jobs: Vec<_> = lock(&self.inner.jobs).values().cloned().collect();
         jobs.iter()
             .any(|job| *lock(&job.state) != InstanceState::Idle)
-            || is_busy(&self.inner.instances)
     }
 
     fn answer(&self) -> Option<Answer> {
@@ -215,6 +234,7 @@ mod tests {
             host.get_account_info().await.unwrap();
             assert_eq!(is_shown(&host), shows, "{features:?}");
             assert_eq!(is_shown(&start(&fixture)), shows, "{features:?}");
+            assert_eq!(host.options().shows_launcher(), shows, "{features:?}");
             account.delete();
         }
         assert_eq!(told(&mut events), [true, false, true]);

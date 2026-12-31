@@ -6,12 +6,12 @@ use std::ffi::OsString;
 
 use anyhow::{Result, bail};
 use clap::{
-    CommandFactory as _, FromArgMatches as _,
-    error::{ContextKind, ContextValue},
+    Arg, ArgAction, CommandFactory as _, FromArgMatches as _,
+    error::{ContextKind, ContextValue, ErrorKind},
 };
 use quadrant_host::QuadrantHost;
 
-use crate::{Cli, GlobalArgs, build_host, data_folder};
+use crate::{Cli, GlobalArgs, host_options};
 
 const COMMANDS: [&str; 2] = ["minecraft", "instance"];
 
@@ -29,18 +29,18 @@ pub async fn require(host: &QuadrantHost) -> Result<()> {
 /// What to print for `words` that clap couldn't make a command of, most often
 /// because they ask for help.
 pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error> {
+    if error.kind() == ErrorKind::DisplayVersion {
+        return Ok(error);
+    }
     let (command, global) = understood(words)?;
-    let is_ours = command.is_some_and(|name| COMMANDS.contains(&name.as_str()));
-    let is_there = data_folder(global.data_dir.clone()).is_ok_and(|dir| dir.is_dir());
-    // Help for the rest asks nobody, and makes no data folder.
-    let is_shown = if is_ours || is_there {
-        let host = build_host(global.data_dir, global.api_url, global.keyring_service)?;
-        if is_ours {
-            tokio::runtime::Runtime::new()?.block_on(require(&host))?;
-        }
-        host.launcher().is_shown()
+    let options = host_options(global.data_dir, global.api_url, global.keyring_service);
+    let is_shown = if command.is_some_and(|name| COMMANDS.contains(&name.as_str())) {
+        let host = QuadrantHost::new(options?)?;
+        tokio::runtime::Runtime::new()?.block_on(require(&host))?;
+        true
     } else {
-        false
+        // Help for the rest needs nothing and nobody.
+        options.is_ok_and(|options| options.shows_launcher())
     };
     if is_shown {
         let again = with_the_commands().try_get_matches_from(words);
@@ -62,10 +62,16 @@ pub fn explain(mut error: clap::Error, words: &[OsString]) -> Result<clap::Error
 
 /// The command and the options that `words` name, as far as they make sense.
 fn understood(words: &[OsString]) -> Result<(Option<String>, GlobalArgs)> {
-    let is_help = |word: &OsString| ["help", "--help", "-h"].iter().any(|help| word == help);
+    // clap's own flags would end this with the help or the version, wherever
+    // they are, as in `-vh`.
+    let help = Arg::new("help").short('h').long("help").global(true);
     let matches = Cli::command()
+        .disable_help_flag(true)
+        .disable_help_subcommand(true)
+        .disable_version_flag(true)
+        .arg(help.action(ArgAction::Count))
         .ignore_errors(true)
-        .try_get_matches_from(words.iter().filter(|word| !is_help(word)))?;
+        .try_get_matches_from(words.iter().filter(|word| *word != "help"))?;
     let command = matches.subcommand_name().map(str::to_string);
     Ok((command, GlobalArgs::from_arg_matches(&matches)?))
 }

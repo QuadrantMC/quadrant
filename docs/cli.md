@@ -112,7 +112,7 @@ Locations are `minecraft`, `prism:<instance>` or, for whoever has the [launcher]
 
 ### Instances
 
-`instance` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way.
+`instance` and `minecraft` are for the Quadrant IDs that Quadrant's launcher was turned on for, which happens step by step. For anybody else they aren't in the help, and calling one, for its own help too, ends with an error that says so. Before one of them runs, `quadrantmc` asks the server whether it was turned on, unless the server said within the last hour that it was. Without a connection, the last answer counts. A command always works while a game or an install is under way, whichever Quadrant process started it. The rest of the help asks nobody: it goes by the last answer.
 
 An instance is a game folder of Quadrant's own with a Minecraft version, a mod loader and its options. Commands take its id or its name.
 

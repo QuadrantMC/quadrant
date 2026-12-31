@@ -251,7 +251,7 @@ async fn run(cli: Cli) -> Result<()> {
     } = cli.global;
     let out = Output { json, quiet };
     let ctx = Ctx {
-        host: build_host(data_dir, api_url, keyring_service)?,
+        host: QuadrantHost::new(host_options(data_dir, api_url, keyring_service)?)?,
         out,
     };
     let report = dispatch(cli.command, &ctx).await?;
@@ -297,11 +297,11 @@ fn data_folder(chosen: Option<PathBuf>) -> Result<PathBuf> {
     Ok(data.join(APP_IDENTIFIER))
 }
 
-fn build_host(
+fn host_options(
     data_dir: Option<PathBuf>,
     api_url: Option<String>,
     keyring_service: Option<String>,
-) -> Result<QuadrantHost> {
+) -> Result<QuadrantHostOptions> {
     let mut options = QuadrantHostOptions::new(
         data_folder(data_dir)?,
         option_env!("QUADRANT_OAUTH2_CLIENT_ID").unwrap_or_default(),
@@ -312,7 +312,7 @@ fn build_host(
     if let Some(keyring_service) = keyring_service {
         options.keyring_service_name = keyring_service;
     }
-    QuadrantHost::new(options)
+    Ok(options)
 }
 
 #[cfg(test)]
