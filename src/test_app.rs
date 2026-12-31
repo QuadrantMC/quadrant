@@ -37,6 +37,7 @@ static STAND_IN: LazyLock<MockServer> = LazyLock::new(|| {
         "QUADRANT_TEST_PRISM_META_BASE",
         "QUADRANT_TEST_MINECRAFT_API_BASE",
         "QUADRANT_TEST_LAUNCHER_BASE",
+        "QUADRANT_TEST_MCLOGS_API_BASE",
         "QUADRANT_API_BASE_URL",
     ] {
         unsafe { std::env::set_var(base, server.base_url()) };

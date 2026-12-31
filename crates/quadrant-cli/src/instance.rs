@@ -3,6 +3,7 @@
 mod choices;
 mod export;
 mod folder;
+mod logs;
 mod performance;
 mod play;
 mod show;
@@ -113,16 +114,24 @@ pub enum InstanceCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Print what the last game of an instance printed.
-    Logs {
+    /// Print the log of an instance's last game, or of an older one.
+    Logs(logs::LogsArgs),
+    /// Say why an instance's game crashed, as far as its log and its crash
+    /// report tell.
+    Crash {
         instance: String,
-        /// Only this many lines from the end.
-        #[arg(long, short = 'n', value_name = "N")]
-        lines: Option<usize>,
-        /// Print the instance's folder instead, where the game's own logs are
-        /// in `logs` and `crash-reports`.
-        #[arg(long)]
-        folder: bool,
+        /// This log or crash report, by its name in `instance logs --list`.
+        #[arg(long, value_name = "NAME")]
+        run: Option<String>,
+    },
+    /// Put a log on mclo.gs, a free site for Minecraft logs, and print the link.
+    ShareLog(logs::ShareArgs),
+    /// List the logs that were shared from this computer.
+    SharedLogs,
+    /// Delete a shared log from mclo.gs.
+    UnshareLog {
+        /// Its link or the end of that.
+        log: String,
     },
 }
 
@@ -243,24 +252,11 @@ pub async fn run(command: InstanceCommand, ctx: &Ctx) -> Result<Report> {
             launcher.stop(&id, how).await?;
             Ok(Report::message(format!("{id} doesn't run.")))
         }
-        InstanceCommand::Logs {
-            instance,
-            lines,
-            folder,
-        } => {
-            let id = find(launcher, &instance)?;
-            if folder {
-                let folder = launcher.game_folder(&id)?;
-                return Report::new(&folder, |folder| folder.display().to_string());
-            }
-            let mut log = launcher.log(&id)?;
-            let extra = log.len().saturating_sub(lines.unwrap_or(usize::MAX));
-            log.drain(..extra);
-            Report::new(&log, |log| {
-                let lines: Vec<_> = log.iter().map(show::indented).collect();
-                lines.join("\n")
-            })
-        }
+        InstanceCommand::Logs(args) => logs::print(args, launcher).await,
+        InstanceCommand::Crash { instance, run } => logs::crash(&instance, run, launcher).await,
+        InstanceCommand::ShareLog(args) => logs::share(args, ctx).await,
+        InstanceCommand::SharedLogs => logs::shared(launcher),
+        InstanceCommand::UnshareLog { log } => logs::unshare(&log, launcher).await,
     }
 }
 

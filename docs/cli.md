@@ -163,7 +163,13 @@ quadrantmc instance play --modpack NAME [--new] [--world WORLD | --server ADDRES
 quadrantmc instance bind MODPACK ID
 quadrantmc instance unbind MODPACK
 quadrantmc instance stop ID [--force]
-quadrantmc instance logs ID [-n LINES | --folder]
+quadrantmc instance logs ID [--run NAME] [--errors] [--search TEXT] [-n LINES]
+quadrantmc instance logs ID --list
+quadrantmc instance logs ID --folder
+quadrantmc instance crash ID [--run NAME]
+quadrantmc instance share-log ID [--run NAME] [--no-report] [--preview | --yes]
+quadrantmc instance shared-logs
+quadrantmc instance unshare-log LINK
 quadrantmc instance recordings ID
 quadrantmc instance profile ID visualvm|jprofiler
 quadrantmc instance shortcut ID [--menu]
@@ -185,6 +191,12 @@ The arguments and commands can have `$NAME` or `${NAME}` in them for `INST_NAME`
 `play` refuses, before it downloads anything, a Java that was chosen and can't run the Minecraft version. `--any-java` starts it all the same. `--record` has Java's Flight Recorder write down what the game does with its time and memory; `recordings` lists the files, which JDK Mission Control opens. `profile` opens VisualVM or JProfiler on the game that runs, once `launcherVisualvm` or `launcherJprofiler` in the settings says where it is.
 
 `shortcut` puts a shortcut on the desktop, or with `--menu` among the system's programs, which has the app play the instance. `folder` says where the instances are and moves all of them. On another drive it copies and compares them first and keeps the old ones in `instances-old-1`; Ctrl+C before that is done leaves everything as it was. While one of them runs it refuses.
+
+`logs` prints what the last game that Quadrant started printed. `--list` names everything else there is to read, the newest first: the game's own logs, packed ones too, its crash reports and Java's. `--run` takes one of those names, here and in the commands below. `--errors` leaves only errors and their stack traces, `--search` only lines with a text, and `-n` only the end of what is left. Of a log over 25 MB, the middle is left out.
+
+`crash` says what it finds in the log and the crash report: the reasons that the game or Java names itself, such as too little memory, another Java, a mod that is missing or is there twice, or the graphics driver, each with what to do about it (`causes` in JSON, with a `nextStep`), and the mods that are named in the crash (`suspects`). A suspect often is the cause but not always.
+
+`share-log` puts a log and the crash report that belongs to it on [mclo.gs](https://mclo.gs), where anyone with the link can read it, and prints the link. It asks first, unless `--yes` is given. Before anything is sent, your sign-in, your player name and ID, the user name in paths, IP addresses, the addresses of servers and e-mail addresses are taken out on this computer. Chat messages and the names of other players stay. `--preview` prints exactly what would be sent and sends nothing. The site takes 25,000 lines and 10 MB, so a longer log loses its middle, and it deletes a log 90 days after somebody last read it. `shared-logs` lists what was shared from this computer, and `unshare-log` deletes one from the site, which only works from here.
 
 Playing needs the Minecraft account that is connected in the app. If its sign-in has a password that this computer doesn't know yet, unlock it in the app or pass it on stdin with `--password-stdin`. When Mojang's or Quadrant's servers can't be reached, whoever has played on this computer before plays offline. `--demo` needs no account. Minecraft has it since 1.6.
 

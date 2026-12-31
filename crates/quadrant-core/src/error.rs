@@ -103,10 +103,13 @@ pub enum ErrorCode {
     ProfilerFailed,
     GameNotRunning,
     ShortcutUnavailable,
+    LogMissing,
+    /// The site for logs didn't take one, or didn't delete it.
+    LogShareRefused,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 90] = [
+    pub const ALL: [ErrorCode; 92] = [
         Self::ThirdPartyDownloadDisabled,
         Self::DownloadRefused,
         Self::InvalidRequest,
@@ -197,6 +200,8 @@ impl ErrorCode {
         Self::ProfilerFailed,
         Self::GameNotRunning,
         Self::ShortcutUnavailable,
+        Self::LogMissing,
+        Self::LogShareRefused,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -291,6 +296,8 @@ impl ErrorCode {
             Self::ProfilerFailed => "errorProfilerFailed",
             Self::GameNotRunning => "errorGameNotRunning",
             Self::ShortcutUnavailable => "errorShortcutUnavailable",
+            Self::LogMissing => "errorLogMissing",
+            Self::LogShareRefused => "errorLogShareRefused",
         }
     }
 

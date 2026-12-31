@@ -1,6 +1,7 @@
 //! Whole games, with a script for Java and a stand-in for Mojang.
 
 mod files;
+mod logs;
 
 use std::{fs, os::unix::fs::PermissionsExt as _, time::Duration};
 
@@ -546,6 +547,18 @@ async fn only_the_game_itself_gets_the_access_token() {
     let files = run.map(|file| fs::read_to_string(file.unwrap().path()).unwrap());
     let kept = files.collect::<String>() + &printed(&games.launcher) + &told;
     assert!(!kept.contains(&token), "{kept}");
+
+    // Nor do those who get to read a shared log hear who played.
+    let own = games.launcher.game_folder("a").unwrap().join("logs");
+    let uuid = games.minecraft.known_players()[0].1;
+    fs::write(
+        own.join("old.log"),
+        format!("{name} is {uuid}, or {}", uuid.simple()),
+    )
+    .unwrap();
+    let preview = games.launcher.preview_share("a", "old.log", true).await;
+    let preview = preview.unwrap();
+    assert_eq!(preview.text(), "<player> is <player id>, or <player id>\n");
 
     // The session is only in memory, so after a restart it takes the network.
     fake.cloud().microsoft_down = true;

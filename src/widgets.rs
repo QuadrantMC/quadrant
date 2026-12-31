@@ -17,6 +17,10 @@ mod badge;
 mod button;
 mod empty;
 mod heading;
+// The Log tab of an instance is not on it yet; the harness shows a part of it.
+#[cfg(feature = "launcher")]
+#[allow(dead_code)]
+mod log_text;
 mod panel;
 mod picker;
 mod progress;
@@ -29,6 +33,9 @@ pub use button::{
 };
 pub use empty::empty_state;
 pub use heading::heading;
+#[cfg(feature = "launcher")]
+#[cfg_attr(not(feature = "screenshot"), allow(unused_imports))]
+pub use log_text::LogText;
 pub use panel::{fold_arrow, panel, warning_box, warning_note};
 pub use picker::{Choice, Picker};
 pub use progress::{circular_progress, progress_bar, spinner};

@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod command;
+pub mod crash;
 pub mod export_parts;
 pub mod files;
 pub mod graphics;
@@ -23,6 +24,7 @@ pub mod java;
 pub mod library;
 pub mod loaders;
 pub mod log_config;
+pub mod logs;
 pub mod manifest;
 pub mod natives;
 pub(crate) mod nbt;
@@ -34,6 +36,7 @@ pub mod recording;
 pub mod rules;
 pub mod screenshots;
 pub mod servers;
+pub mod share;
 pub mod shared;
 pub mod sources;
 pub mod to_prism;

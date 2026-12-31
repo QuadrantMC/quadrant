@@ -21,6 +21,7 @@ mod data_packs;
 mod from_prism;
 mod gate;
 mod hooks;
+mod logs;
 mod moving;
 mod others;
 mod output;
@@ -31,6 +32,7 @@ mod record;
 mod run;
 mod screenshots;
 mod servers;
+mod shared_logs;
 mod shortcut;
 mod slot;
 #[cfg(all(test, unix))]
@@ -71,9 +73,11 @@ use crate::{config_store::ConfigStore, events::Events, minecraft::Minecraft};
 
 pub use copying::GiveUp;
 pub use from_prism::{Imported, PrismChoice};
+pub use logs::LAST_RUN;
 pub(crate) use moving::instances;
 pub use performance::Profiler;
 pub use play::{PlayError, PlayOptions};
+pub use shared_logs::SharedLog;
 pub use shortcut::{AppStart, PLAY, Place};
 pub use slot::Stop;
 pub use to_prism::Exported;
@@ -453,7 +457,8 @@ impl Launcher {
         graphics_cards::list().await
     }
 
-    /// The newest report of a crash there is, however old.
+    /// The newest report of a crash there is, however old. [`Self::runs`] has
+    /// all of them.
     pub fn crash_report(&self, id: &str) -> Result<Option<PathBuf>> {
         let folder = self.game_folder(id)?;
         Ok(run::crash_report(&folder, SystemTime::UNIX_EPOCH))
