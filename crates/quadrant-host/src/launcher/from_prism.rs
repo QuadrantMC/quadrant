@@ -75,6 +75,7 @@ impl Launcher {
     /// One that fails doesn't keep the others from being copied. Those that
     /// were copied before it is given up stay.
     pub async fn import_prism(&self, ids: Vec<String>, give_up: GiveUp) -> Result<Imported> {
+        self.require_quadrant_id()?;
         let copying = self.copying(&give_up);
         let launcher = self.clone();
         let import = move || {
@@ -97,6 +98,7 @@ impl Launcher {
         archive: PathBuf,
         give_up: GiveUp,
     ) -> Result<Instance> {
+        self.require_quadrant_id()?;
         let copying = self.copying(&give_up);
         let launcher = self.clone();
         let import = move || {
@@ -112,6 +114,7 @@ impl Launcher {
     /// Copies the instance of Prism Launcher in `folder`, which can be anywhere.
     /// Tells how far it is as [`Self::import_prism`] does.
     pub async fn import_prism_folder(&self, folder: PathBuf, give_up: GiveUp) -> Result<Instance> {
+        self.require_quadrant_id()?;
         let copying = self.copying(&give_up);
         let launcher = self.clone();
         let import = move || {

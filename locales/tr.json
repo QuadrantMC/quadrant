@@ -224,6 +224,7 @@
   "errorDiskFull": "Diskte yeterli boş alan yok. Biraz yer açıp tekrar deneyin.",
   "errorNoMinecraftFolder": "Quadrant, Minecraft klasörünüzü bulamadı. Ayarlardan belirtin.",
   "errorSignedOut": "Oturumunuz kapalı. Quadrant ID ile giriş yapıp tekrar deneyin.",
+  "errorQuadrantIdNeeded": "Bunun için bir Quadrant ID gerekli. Önce giriş yapın.",
   "errorBusy": "Quadrant hâlâ başka bir işle meşgul. İşlem bitince tekrar deneyin.",
   "errorCloudSyncNewer": "O modpack'in buluttaki kopyası, bu bilgisayardakinden daha yeni.",
   "errorUnreadableCloudModpack": "Quadrant bu modpack'in buluttaki kopyasındaki modları okuyamıyor. Quadrant'ı güncelleyin ya da modpack'i, bulunduğu bir bilgisayardan yeniden senkronize edin.",

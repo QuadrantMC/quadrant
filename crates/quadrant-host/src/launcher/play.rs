@@ -145,9 +145,10 @@ impl Launcher {
     /// before it. Returns when the game's process runs, which goes on by
     /// itself. Dropping the future or [`Self::stop`] cancels all of it.
     ///
-    /// The Minecraft account is looked at first, so that nothing is downloaded
-    /// for somebody who can't play.
+    /// The Quadrant ID and the Minecraft account are looked at first, so that
+    /// nothing is downloaded for somebody who can't play.
     pub async fn play(&self, id: &str, options: PlayOptions) -> Result<RunningGame> {
+        self.require_quadrant_id()?;
         let mut slot = self.claim(id).await?;
         self.now_installing(&mut slot)?;
         let job = slot.job.clone();
@@ -169,6 +170,7 @@ impl Launcher {
     /// Installs what the instance needs without starting it. [`Check::Full`]
     /// also replaces files that something has changed.
     pub async fn install(&self, id: &str, check: Check) -> Result<()> {
+        self.require_quadrant_id()?;
         let mut slot = self.claim(id).await?;
         self.now_installing(&mut slot)?;
         let job = slot.job.clone();

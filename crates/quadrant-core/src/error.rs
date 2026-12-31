@@ -58,6 +58,9 @@ error_codes! {
     DiskFull => "errorDiskFull",
     NoMinecraftFolder => "errorNoMinecraftFolder",
     SignedOut => "errorSignedOut",
+    /// Everybody has the launcher, but only a Quadrant ID can play and make
+    /// instances, and nobody is signed in.
+    QuadrantIdNeeded => "errorQuadrantIdNeeded",
     Busy => "errorBusy",
     PrismInstanceMissing => "errorPrismInstanceMissing",
     PrismInstanceUnreadable => "errorPrismInstanceUnreadable",
