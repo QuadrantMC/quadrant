@@ -59,7 +59,13 @@ impl Progress {
             }
             _ => None,
         });
-        lacking.collect()
+        let mut found: Vec<(&ModRepair, Lack)> = Vec::new();
+        for (repair, lack) in lacking {
+            if !found.iter().any(|(it, _)| it.key() == repair.key()) {
+                found.push((repair, lack));
+            }
+        }
+        found
     }
 
     fn is_gone(&self, jar: &Jar) -> bool {
@@ -78,7 +84,7 @@ impl Progress {
     pub fn offers(&self, fixes: &[Fix]) -> Vec<Fix> {
         let mut repairs: Vec<&ModRepair> = Vec::new();
         for repair in fixes.iter().filter_map(Fix::repair) {
-            if !repairs.contains(&repair) {
+            if !repairs.iter().any(|it| it.key() == repair.key()) {
                 repairs.push(repair);
             }
         }
@@ -102,7 +108,11 @@ impl Progress {
                 continue;
             };
             match &self.outcome(repair) {
-                Some(Outcome::Lacks(lack)) => offers.extend(repair.instead(*lack, are_several)),
+                Some(Outcome::Lacks(lack)) => {
+                    let is_gone = repair.jar().is_some_and(|jar| self.is_gone(&jar));
+                    let instead = repair.instead(*lack, are_several).into_iter();
+                    offers.extend(instead.filter(|fix| !is_gone || fix.jar().is_some()));
+                }
                 Some(Outcome::Done) if !are_several => offers.push(fix.clone()),
                 None if !are_several && left.contains(repair) => offers.push(fix.clone()),
                 _ => {}
@@ -133,10 +143,17 @@ impl Progress {
             shown.push(fix);
             shown.extend(delete);
         }
-        // What is off isn't in the way any more, so it makes room for the rest.
-        shown.sort_by_key(|fix| {
-            fix.jar()
-                .is_some_and(|jar| self.turned_off.contains_key(jar))
+        // What is off isn't in the way any more, so it makes room for the rest,
+        // and so does what of several only leads to another page.
+        shown.sort_by_key(|fix| match fix {
+            Fix::FindMod { .. } | Fix::OtherVersion { .. } if are_several => 1,
+            _ if fix
+                .jar()
+                .is_some_and(|jar| self.turned_off.contains_key(jar)) =>
+            {
+                2
+            }
+            _ => 0,
         });
         shown.truncate(MOST);
         shown
@@ -145,6 +162,8 @@ impl Progress {
 
 #[cfg(test)]
 mod tests {
+    use quadrant_core::launcher::repair::Game;
+
     use super::*;
 
     fn jar(file: &str) -> Jar {
@@ -158,8 +177,10 @@ mod tests {
         Fix::Repair(ModRepair {
             pack: "Alpha".into(),
             name: name.into(),
-            minecraft: "1.21.1".into(),
-            loader: None,
+            game: Game {
+                minecraft: "1.21.1".into(),
+                loader: None,
+            },
             repair,
             link: None,
         })
@@ -206,6 +227,28 @@ mod tests {
         progress.deleted.insert(jar("iris.jar"));
         assert_eq!(progress.offers(&fixes), []);
         assert!(progress.lacking(&fixes).is_empty());
+    }
+
+    #[test]
+    fn a_mod_that_two_causes_name_differently_is_repaired_once() {
+        let file = "create.jar".to_string();
+        let again = repair("create", Repair::Change { file: file.clone() });
+        let fixes = [repair("Create", Repair::Change { file }), again];
+        let mut progress = Progress::default();
+        assert_eq!(progress.offers(&fixes), fixes[..1]);
+        ended(&mut progress, &fixes[0], Outcome::Lacks(Lack::NoneFits));
+        assert_eq!(progress.lacking(&fixes).len(), 1);
+    }
+
+    #[test]
+    fn every_mod_that_is_on_can_be_turned_off() {
+        let mut progress = Progress::default();
+        let mut fixes: Vec<_> = ["a", "b", "c", "d"].map(install).to_vec();
+        fixes.push(change("e"));
+        for fix in &fixes {
+            ended(&mut progress, fix, Outcome::Lacks(Lack::NoneFits));
+        }
+        assert_eq!(progress.offers(&fixes)[0], off("e"));
     }
 
     #[test]

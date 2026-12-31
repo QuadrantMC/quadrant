@@ -11,10 +11,10 @@ use quadrant_core::{
         instance::{InstanceLoader, LoaderVersion},
         options::InstanceOptions,
         platform::{suggested_memory, total_memory},
-        repair::{Lack, Repair},
+        repair::{Game, Lack, Repair},
     },
     links::ModLink,
-    models::{JavaChoice, JavaVendor, ModLoader},
+    models::{JavaChoice, JavaVendor},
     modpacks::{items::PackItem, needs::RelatedMod},
 };
 use quadrant_host::{QuadrantHost, launcher::InstanceInfo};
@@ -79,8 +79,7 @@ pub struct ModRepair {
     pub pack: String,
     pub name: String,
     /// The game it is for.
-    pub minecraft: String,
-    pub loader: Option<ModLoader>,
+    pub game: Game,
     pub repair: Repair,
     /// Its page, for one that is there.
     pub link: Option<ModLink>,
@@ -218,8 +217,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
             Some(_) => Fix::Repair(ModRepair {
                 pack,
                 name,
-                minecraft: self.info.instance.minecraft_version.clone(),
-                loader: self.info.instance.loader.as_ref().map(|loader| loader.kind),
+                game: self.game(),
                 repair: Repair::Change {
                     file: file.to_string(),
                 },
@@ -227,6 +225,14 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
             }),
             None => Fix::FindMod { pack, name },
         })
+    }
+
+    fn game(&self) -> Game {
+        let instance = &self.info.instance;
+        Game {
+            minecraft: instance.minecraft_version.clone(),
+            loader: instance.loader.as_ref().map(|loader| loader.kind),
+        }
     }
 
     /// What helps mods that aren't for the game's version.
@@ -273,8 +279,7 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 Fix::Repair(ModRepair {
                     pack,
                     name: name.clone(),
-                    minecraft: self.info.instance.minecraft_version.clone(),
-                    loader: self.info.instance.loader.as_ref().map(|loader| loader.kind),
+                    game: self.game(),
                     repair: Repair::Install { id: id.clone() },
                     link: None,
                 })
@@ -285,9 +290,10 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                 return self.fix_for_game(needed_by, crash);
             }
             (NextStep::ChangeModVersion { id, file }, kind) => {
+                // Forge's log only has ids.
                 let name = match kind {
-                    CauseKind::WrongVersion { name, .. } => name,
-                    _ => id,
+                    CauseKind::WrongVersion { name, .. } if name != id => name,
+                    _ => crash.name_of(id),
                 };
                 let file = file.as_deref();
                 let change = file.and_then(|file| self.change(file, name));

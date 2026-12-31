@@ -120,9 +120,13 @@ impl Pack {
     }
 
     async fn find(&self, repair: Repair, tried: &[&str]) -> Remedy {
+        let runs_on = Game {
+            minecraft: "1.20.1".into(),
+            loader: Some(ModLoader::Quilt),
+        };
         let pack = PackDir::open(&self.mc_folder, "alpha").unwrap();
         let tried: Vec<_> = tried.iter().map(|it| it.to_string()).collect();
-        find(&repair, None, &tried, &pack, false).await.unwrap()
+        find(&repair, &runs_on, &tried, &pack, false).await.unwrap()
     }
 }
 
@@ -261,4 +265,25 @@ async fn a_version_that_may_only_be_downloaded_by_hand_is_named_as_such() {
     });
     let found = pack.find(change("lib"), &[]).await;
     assert_eq!(found, Remedy::None(Lack::Barred));
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_pack_that_names_no_game_gets_mods_for_the_one_it_ran_in() {
+    let pack = Pack::with(&[("lib", "1", jar("lib", "1", json!({})))]).await;
+    let manifest = pack.mc_folder.join("modpacks/alpha/modConfigV2.json");
+    let mut stated: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    stated["version"] = json!("-");
+    stated["modLoader"] = json!(ModLoader::Unknown);
+    std::fs::write(manifest, stated.to_string()).unwrap();
+    pack.project(
+        "lib",
+        vec![
+            listed("3", "1.21.1", jar("lib", "3", json!({}))),
+            listed("2", "1.20.1", jar("lib", "2", json!({}))),
+        ],
+    );
+    let found = taken(pack.find(change("lib"), &[]).await);
+    assert_eq!(found.1, "2");
 }

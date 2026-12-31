@@ -13,7 +13,7 @@ use crate::{
     download::get_file,
     error::ErrorCode,
     install::{FileChoice, ProjectRef, plan::Wish},
-    models::{InstalledMod, InstalledModpack, ModLoader, ModType},
+    models::{InstalledMod, InstalledModpack, ModLoader, ModType, stated_version},
     modpacks::{
         items::{PackItem, entry_of_file},
         needs::{Fit, PackNeeds, Wanted},
@@ -24,6 +24,13 @@ use crate::{
 
 /// How many files of a project are looked into.
 const MAX_LOOKS: usize = 10;
+
+/// The game that crashed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    pub minecraft: String,
+    pub loader: Option<ModLoader>,
+}
 
 /// Something to do about a mod.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -67,19 +74,26 @@ pub enum Lack {
     Barred,
 }
 
-/// Finds out how to do `repair` in `pack`, whose game has the loader `runs_on`,
-/// which counts if the pack names none. The files with the ids in `tried`
+/// Finds out how to do `repair` in `pack`. What the pack doesn't say of its game
+/// is as `runs_on` has it. The files with the ids in `tried`
 /// didn't help. Changes nothing.
 pub async fn find(
     repair: &Repair,
-    runs_on: Option<ModLoader>,
+    runs_on: &Game,
     tried: &[String],
     pack: &PackDir,
     prereleases: bool,
 ) -> Result<Remedy> {
     let mut manifest = pack.manifest()?.ok_or(ErrorCode::ModpackMissing)?;
-    if let (ModLoader::Unknown, Some(loader)) = (manifest.mod_loader, runs_on) {
-        manifest.mod_loader = loader;
+    if stated_version(&manifest.version).is_none() {
+        manifest.version.clone_from(&runs_on.minecraft);
+    }
+    if let (ModLoader::Unknown, Some(loader)) = (manifest.mod_loader, runs_on.loader) {
+        manifest.mod_loader = match loader {
+            // It runs those too, and few mods are listed for Quilt.
+            ModLoader::Quilt => ModLoader::Fabric,
+            loader => loader,
+        };
     }
     let search = Search {
         manifest,

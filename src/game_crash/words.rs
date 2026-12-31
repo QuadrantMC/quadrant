@@ -69,10 +69,10 @@ pub fn lack(repair: &ModRepair, lack: Lack) -> SharedString {
         (Lack::Barred, _) => "crashLackBarred",
         (_, Repair::Install { .. }) => "crashLackToInstall",
     };
-    let loader = repair.loader.map(|loader| loader.to_string());
+    let loader = repair.game.loader.map(|loader| loader.to_string());
     let args = [
         ("name", repair.name.as_str()),
-        ("minecraft", &repair.minecraft),
+        ("minecraft", &repair.game.minecraft),
         ("loader", loader.as_deref().unwrap_or("Minecraft")),
     ];
     t_with(key, &args)

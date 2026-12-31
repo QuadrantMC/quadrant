@@ -110,11 +110,11 @@ impl ops::Op for Op {
     async fn perform(self, host: QuadrantHost) -> anyhow::Result<Done> {
         match self {
             Self::Repair { repairs, tried } => {
-                let Some(ModRepair { pack, loader, .. }) = repairs.first() else {
+                let Some(ModRepair { pack, game, .. }) = repairs.first() else {
                     return Ok(Done::Repaired(Vec::new()));
                 };
                 let all: Vec<_> = repairs.iter().map(|it| it.repair.clone()).collect();
-                let mut done = host.repair_mods(pack, &all, *loader, &tried).await;
+                let mut done = host.repair_mods(pack, &all, game, &tried).await;
                 if let [_] = repairs.as_slice()
                     && let Some(only) = done.pop()
                 {

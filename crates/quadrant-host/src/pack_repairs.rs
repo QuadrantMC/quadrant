@@ -3,8 +3,7 @@
 use quadrant_core::{
     Result,
     install::plan::InstallPlan,
-    launcher::repair::{self, Lack, Remedy, Repair},
-    models::ModLoader,
+    launcher::repair::{self, Game, Lack, Remedy, Repair},
     modpacks::items::PackItem,
     settings,
 };
@@ -32,7 +31,7 @@ impl QuadrantHost {
         &self,
         modpack: &str,
         repairs: &[Repair],
-        runs_on: Option<ModLoader>,
+        runs_on: &Game,
         tried: &[String],
     ) -> Vec<Result<Repaired>> {
         let mut done = Vec::new();
@@ -43,24 +42,27 @@ impl QuadrantHost {
         // The version that one of them had until now may have been what no
         // version of another worked with.
         let is_installed = |it: &Result<_>| matches!(it, Ok(Repaired::Installed { .. }));
-        if done.iter().any(is_installed) {
+        let mut goes_on = done.iter().any(is_installed);
+        while goes_on {
+            goes_on = false;
             for (repair, done) in repairs.iter().zip(&mut done) {
                 if matches!(done, Ok(Repaired::Lacks(Lack::NoneFits))) {
                     *done = self.repair_mod(modpack, repair, runs_on, tried).await;
+                    goes_on |= is_installed(done);
                 }
             }
         }
         done
     }
 
-    /// Does `repair` in the pack, whose game has the loader `runs_on`, without
-    /// the files with the ids in `tried`.
+    /// Does `repair` in the pack, whose game is `runs_on`, without the
+    /// files with the ids in `tried`.
     /// [`repair::find`] says where it takes mods from.
     pub async fn repair_mod(
         &self,
         modpack: &str,
         repair: &Repair,
-        runs_on: Option<ModLoader>,
+        runs_on: &Game,
         tried: &[String],
     ) -> Result<Repaired> {
         self.require_stopped(modpack)?;
@@ -147,6 +149,13 @@ mod tests {
         }))
     }
 
+    fn game() -> Game {
+        Game {
+            minecraft: "1.21.1".into(),
+            loader: None,
+        }
+    }
+
     fn change(file: &str) -> Repair {
         Repair::Change { file: file.into() }
     }
@@ -163,7 +172,9 @@ mod tests {
 
         let mut all_tried: Vec<String> = Vec::new();
         for (now, next) in [("a.jar", "a2"), ("a2.jar", "a1")] {
-            let repaired = host.repair_mod(PACK, &change(now), None, &all_tried).await;
+            let repaired = host
+                .repair_mod(PACK, &change(now), &game(), &all_tried)
+                .await;
             let Repaired::Installed {
                 version, replaced, ..
             } = repaired.unwrap()
@@ -176,7 +187,8 @@ mod tests {
             all_tried.extend(replaced);
         }
         let repair = change("a1.jar");
-        let last = host.repair_mod(PACK, &repair, None, &all_tried);
+        let game = game();
+        let last = host.repair_mod(PACK, &repair, &game, &all_tried);
         let last = last.await.unwrap();
         assert!(matches!(last, Repaired::Lacks(Lack::NoneFits)));
         assert!(folders.pack_file("a1.jar").is_file(), "it stays as it was");
@@ -184,24 +196,29 @@ mod tests {
 
     #[tokio::test]
     async fn mods_that_only_work_together_are_changed_in_any_order() {
-        for order in [["sky.jar", "looks.jar"], ["looks.jar", "sky.jar"]] {
+        // Each needs the one before it, of the same age.
+        const CHAIN: [&str; 3] = ["a", "b", "c"];
+        for order in [["a", "b", "c"], ["c", "b", "a"], ["b", "c", "a"]] {
             let fixture = Fixture::new();
             fixture.accept_pushes();
             let (host, folders) = (&fixture.host, &fixture.folders);
-            folders.write_pack(&["sky", "looks"].map(named_mod));
-            let looks = |version, sky| mod_jar("looks", version, json!({ "sky": sky }));
-            let sky = |version| mod_jar("sky", version, json!({}));
-            std::fs::write(folders.pack_file("sky.jar"), sky("1.0.0")).unwrap();
-            std::fs::write(folders.pack_file("looks.jar"), looks("1.0.0", "<2")).unwrap();
-            project(&fixture, "sky", &[("sky2", sky("2.0.0"))]).await;
-            project(&fixture, "looks", &[("looks2", looks("2.0.0", ">=2"))]).await;
-
-            let done = host.repair_mods(PACK, &order.map(change), None, &[]).await;
-            for done in done {
-                assert!(matches!(done, Ok(Repaired::Installed { .. })), "{order:?}");
+            folders.write_pack(&CHAIN.map(named_mod));
+            for (nth, id) in CHAIN.into_iter().enumerate() {
+                let needs = |range: &str| match nth.checked_sub(1) {
+                    Some(before) => json!({ CHAIN[before]: range }),
+                    None => json!({}),
+                };
+                let old = mod_jar(id, "1.0.0", needs("<2"));
+                std::fs::write(folders.pack_file(&format!("{id}.jar")), old).unwrap();
+                let new = mod_jar(id, "2.0.0", needs(">=2"));
+                project(&fixture, id, &[(&format!("{id}2"), new)]).await;
             }
-            assert!(folders.pack_file("sky2.jar").is_file());
-            assert!(folders.pack_file("looks2.jar").is_file());
+            let repairs = order.map(|id| change(&format!("{id}.jar")));
+            let done = host.repair_mods(PACK, &repairs, &game(), &[]).await;
+            for (id, done) in order.iter().zip(done) {
+                assert!(matches!(done, Ok(Repaired::Installed { .. })), "{order:?}");
+                assert!(folders.pack_file(&format!("{id}2.jar")).is_file());
+            }
         }
     }
 }
