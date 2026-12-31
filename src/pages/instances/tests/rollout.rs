@@ -12,7 +12,7 @@ fn release(cx: &mut TestAppContext) -> App<QuadrantApp> {
         QuadrantApp::new(Route::Instances, window, cx)
     });
     app.has_pack("Pack");
-    test_app::make_survival(&mut app.cx);
+    test_app::make_survival(&app.host());
     app
 }
 
@@ -125,4 +125,39 @@ fn a_question_that_is_not_the_launchers_stays_open(cx: &mut TestAppContext) {
     app.click("cancel");
     assert!(!app.dialog_open());
     assert_eq!(*answers.borrow(), ["cancelled"]);
+}
+
+#[gpui::test]
+fn a_question_of_the_launcher_goes_with_it(cx: &mut TestAppContext) {
+    let token = "rollout-own-question";
+    let mut app = release(cx);
+    let mut account = sign_in(&mut app, token, &["launcher"]);
+    app.wait_shown("rail-instances");
+    let answers = std::rc::Rc::<std::cell::RefCell<Vec<&str>>>::default();
+    let ask = |app: &mut App<QuadrantApp>| {
+        app.cx.update(|window, cx| {
+            let (confirmed, cancelled) = (answers.clone(), answers.clone());
+            Ask::new("Play", "Play")
+                .of_launcher()
+                .on_cancel(move |_, _| cancelled.borrow_mut().push("cancelled"))
+                .open(
+                    text("With what?"),
+                    move |_, _| confirmed.borrow_mut().push("confirmed"),
+                    window,
+                    cx,
+                );
+        });
+        app.dialog_open()
+    };
+    assert!(ask(&mut app));
+    app.click("confirm");
+    assert!(ask(&mut app));
+
+    account.delete();
+    sign_in(&mut app, token, &[]);
+    app.wait("the end of it", |app| !app.shows("rail-instances"));
+    assert!(!app.dialog_open());
+    // The first one was answered already.
+    assert_eq!(*answers.borrow(), ["confirmed", "cancelled"]);
+    assert!(!ask(&mut app), "it could be asked for just before");
 }

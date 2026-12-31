@@ -129,7 +129,7 @@ pub fn open(pack: String, purpose: Purpose, window: &mut Window, cx: &mut App) {
         Purpose::Play => ("playModpackTitle", "play"),
         Purpose::Bind => ("bindModpackTitle", "bindModpackConfirm"),
     };
-    let ask = Ask::new(t_with(title, &[("name", &pack)]), t(confirm));
+    let ask = Ask::new(t_with(title, &[("name", &pack)]), t(confirm)).of_launcher();
     let form: Entity<Chooser> = cx.new(|cx| Chooser::new(pack, purpose, window, cx));
     let shown = form.clone();
     ask.open(

@@ -79,12 +79,14 @@ pub fn no_player(error: &MinecraftError, id: String, window: &mut Window, cx: &m
             .child(t("playDemoHint"))
             .child(h_flex().child(demo))
     };
-    Ask::new(t("playConnectTitle"), t("playOpenAccount")).open(
-        body,
-        |window, cx| app::go_to(Route::Account, window, cx),
-        window,
-        cx,
-    );
+    Ask::new(t("playConnectTitle"), t("playOpenAccount"))
+        .of_launcher()
+        .open(
+            body,
+            |window, cx| app::go_to(Route::Account, window, cx),
+            window,
+            cx,
+        );
 }
 
 /// Plays the modpack `pack` with the instance `to`, or with a new one. `always`

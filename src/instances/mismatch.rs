@@ -85,12 +85,9 @@ pub fn ask(
             .children(older.then(older_warning))
             .child(h_flex().child(button))
     };
-    Ask::new(t("modpackOtherGameTitle"), t("modpackTakeGame")).open(
-        body,
-        move |window, cx| then(true, window, cx),
-        window,
-        cx,
-    );
+    Ask::new(t("modpackOtherGameTitle"), t("modpackTakeGame"))
+        .of_launcher()
+        .open(body, move |window, cx| then(true, window, cx), window, cx);
 }
 
 /// Makes the instance what its modpack needs.

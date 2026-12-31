@@ -64,7 +64,7 @@ pub fn rename(instance: &Instance, window: &mut Window, cx: &mut App) {
         let id = id.clone();
         Instances::change(Op::Edit { id, change }, cx);
     };
-    let ask = Ask::new(t("renameInstance"), t("rename"));
+    let ask = Ask::new(t("renameInstance"), t("rename")).of_launcher();
     ask_name(ask, instance.name.clone(), rename, window, cx);
 }
 
@@ -76,7 +76,7 @@ pub fn duplicate(instance: &Instance, window: &mut Window, cx: &mut App) {
     };
     let name = t_with("copyOf", &[("name", &instance.name)]);
     let name = name.chars().take(MAX_NAME).collect();
-    let ask = Ask::new(t("duplicateInstance"), t("duplicate"));
+    let ask = Ask::new(t("duplicateInstance"), t("duplicate")).of_launcher();
     ask_name(ask, name, duplicate, window, cx);
 }
 
@@ -136,14 +136,16 @@ fn ask_delete(
             .child(t("deleteInstanceText"))
             .children(stays.map(ui::hint))
     };
-    Ask::destructive(title, t("deleteInstance")).open(
-        body,
-        move |_, cx| {
-            InFlight::start(Op::Delete(id), cx);
-        },
-        window,
-        cx,
-    );
+    Ask::destructive(title, t("deleteInstance"))
+        .of_launcher()
+        .open(
+            body,
+            move |_, cx| {
+                InFlight::start(Op::Delete(id), cx);
+            },
+            window,
+            cx,
+        );
 }
 
 /// Gives the instance the modpack `pack`. When that is made for another game,

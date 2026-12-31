@@ -20,6 +20,7 @@ use gpui_component::{
 
 use crate::{
     i18n::t,
+    launcher,
     theme::{self, Tone},
     widgets,
 };
@@ -41,7 +42,10 @@ pub struct Ask {
     title: SharedString,
     confirm: SharedString,
     destructive: bool,
-    on_cancel: OnCancel,
+    of_launcher: bool,
+    /// Taken by the first answer: until the next frame a second press still
+    /// reaches the closed dialog, and must not close the one that followed.
+    on_cancel: Rc<Cell<Option<OnCancel>>>,
 }
 
 impl Ask {
@@ -51,7 +55,8 @@ impl Ask {
             title: title.into(),
             confirm: confirm.into(),
             destructive: false,
-            on_cancel: Box::new(|_, _| {}),
+            of_launcher: false,
+            on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
     }
 
@@ -66,9 +71,18 @@ impl Ask {
 
     /// Runs `on_cancel` once the dialog is closed any other way than by
     /// confirming it.
-    pub fn on_cancel(mut self, on_cancel: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
-        self.on_cancel = Box::new(on_cancel);
+    pub fn on_cancel(self, on_cancel: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.on_cancel.set(Some(Box::new(on_cancel)));
         self
+    }
+
+    /// About something of the launcher, so it is only open while that is shown.
+    #[cfg(feature = "launcher")]
+    pub fn of_launcher(self) -> Self {
+        Self {
+            of_launcher: true,
+            ..self
+        }
     }
 
     /// Opens the dialog around `body`. Confirming closes it before
@@ -81,11 +95,13 @@ impl Ask {
         cx: &mut App,
     ) {
         let on_confirm = Cell::new(Some(on_confirm));
+        let on_cancel = self.on_cancel.clone();
         self.open_form(
             body,
             |_| Ready::Yes,
             move |id, window, cx| {
                 if let Some(on_confirm) = on_confirm.take() {
+                    on_cancel.take();
                     window.close_dialog_by_id(id, cx);
                     on_confirm(window, cx);
                 }
@@ -106,11 +122,21 @@ impl Ask {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.of_launcher && !launcher::is_shown(cx) {
+            return;
+        }
         let ready = Rc::new(ready);
-        // Taken by the first answer: until the next frame a second press still
-        // reaches the closed dialog, and must not close the one that followed.
-        let on_cancel = Rc::new(Cell::new(Some(self.on_cancel)));
+        let on_cancel = self.on_cancel.clone();
         let id = Rc::new(Cell::new(None));
+        let end = self.of_launcher.then(|| {
+            let (id, on_cancel) = (id.clone(), on_cancel.clone());
+            launcher::on_hidden(window, cx, move |window, cx| {
+                if let (Some(id), Some(on_cancel)) = (id.get(), on_cancel.take()) {
+                    window.close_dialog_by_id(id, cx);
+                    on_cancel(window, cx);
+                }
+            })
+        });
         let confirm = Rc::new({
             let (id, ready) = (id.clone(), ready.clone());
             move |window: &mut Window, cx: &mut App| {
@@ -122,6 +148,8 @@ impl Ask {
             }
         });
         let opened = window.open_dialog(cx, move |dialog, window, cx| {
+            // Lives as long as the dialog.
+            let _ = &end;
             let tone = if self.destructive {
                 Tone::Alert
             } else {
