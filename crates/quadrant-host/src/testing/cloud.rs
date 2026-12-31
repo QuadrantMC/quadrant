@@ -196,11 +196,17 @@ impl Fixture {
             when.method(GET)
                 .path("/account/info/get")
                 .header("authorization", format!("Bearer {token}"));
-            then.status(200).json_body(json!({
-                "id": token, "name": "Me", "login": "me", "email": "",
-                "quadrant_sync_limit": 3, "quadrant_share_limit": 5,
-                "features": features,
-            }));
+            then.status(200)
+                .json_body(Self::account_info(token, features));
+        })
+    }
+
+    #[cfg(feature = "launcher")]
+    pub(crate) fn account_info(id: &str, features: &[&str]) -> Value {
+        json!({
+            "id": id, "name": "Me", "login": "me", "email": "",
+            "quadrant_sync_limit": 3, "quadrant_share_limit": 5,
+            "features": features,
         })
     }
 

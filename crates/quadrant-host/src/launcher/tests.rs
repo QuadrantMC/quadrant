@@ -687,7 +687,7 @@ async fn a_rollback_waits_for_the_game_that_runs() {
     let hidden = release(&games);
     assert!(!hidden.is_shown());
     let granted = ["launcher".to_string()];
-    hidden.keep_answer(None, &granted, || true).unwrap();
+    hidden.keep_answer(None, 0, &granted, || true).unwrap();
     games.launcher = release(&games);
     assert!(games.launcher.is_shown());
     games.demo().await.unwrap();
