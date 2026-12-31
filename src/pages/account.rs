@@ -127,7 +127,7 @@ impl AccountPage {
         }
         #[cfg(feature = "launcher")]
         if let Some((_, minecraft)) = &self.minecraft {
-            minecraft.update(cx, |minecraft, cx| minecraft.refresh(cx));
+            minecraft.update(cx, |minecraft, cx| minecraft.reopen(cx));
         }
         #[cfg(feature = "launcher")]
         if let Part::Skins(skins) = &self.part {

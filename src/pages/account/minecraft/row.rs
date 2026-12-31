@@ -61,7 +61,9 @@ fn head(shown: &Shown) -> Div {
         .rounded(theme::radius_tile())
         .bg(p.surface);
     match &shown.head {
-        Some(head) => place.child(head.element().size_full().rounded(theme::radius_tile())),
+        Some(head) => place
+            .debug_selector(|| "minecraft-head".into())
+            .child(head.element().size_full().rounded(theme::radius_tile())),
         None => place.child(Icon::new(MdIcon::Person).size_6().text_color(p.text_muted)),
     }
 }

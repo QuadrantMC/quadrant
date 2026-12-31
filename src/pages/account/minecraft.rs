@@ -19,7 +19,7 @@ pub mod skins;
 #[cfg(test)]
 pub mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     App, Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
@@ -83,6 +83,18 @@ struct Shown {
     head: Option<Picture>,
 }
 
+impl Shown {
+    /// Whether their skin can be asked for without the user having to do
+    /// something about the account first.
+    fn can_be_seen(&self) -> bool {
+        let connection = &self.account.connection;
+        self.head.is_none()
+            && connection.uuid.is_some()
+            && !connection.needs_reconnect
+            && !self.account.password_needed
+    }
+}
+
 /// What the server and this computer say of the accounts.
 enum Accounts {
     /// The server doesn't offer Minecraft accounts. What is connected can only
@@ -123,6 +135,17 @@ impl Accounts {
         } else {
             Self::Off(accounts)
         })
+    }
+
+    /// Shows `head` for a player who has none yet.
+    fn show_head(&mut self, id: ConnectionId, head: Picture) {
+        if let Self::On { accounts, .. } = self
+            && let Some(shown) = accounts
+                .iter_mut()
+                .find(|shown| shown.account.connection.id == id)
+        {
+            shown.head.get_or_insert(head);
+        }
     }
 
     fn all(&self) -> &[Shown] {
@@ -196,6 +219,8 @@ pub struct MinecraftSection {
     refresh_failed: Option<SharedString>,
     /// The newest reading; replacing it drops a stale answer.
     reading: Task<()>,
+    /// Whose skin was asked for since the page was opened.
+    asked_for: HashSet<ConnectionId>,
     connecting: Option<Connecting>,
     refusal: Option<Refusal>,
     /// What is wrong with those that are connected.
@@ -224,12 +249,19 @@ impl MinecraftSection {
             accounts: Loadable::Loading,
             refresh_failed: None,
             reading: Task::ready(()),
+            asked_for: HashSet::new(),
             connecting: None,
             refusal: None,
             problems: HashMap::new(),
         };
         section.refresh(cx);
         section
+    }
+
+    /// Reads everything again as the page is opened again.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        self.asked_for.clear();
+        self.refresh(cx);
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -239,10 +271,43 @@ impl MinecraftSection {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.show(result, cx);
+                this.look_at_players(cx);
                 cx.notify();
             });
         });
         cx.notify();
+    }
+
+    /// Asks for the skins of the players this computer hasn't seen yet, such
+    /// as one who was connected on another.
+    fn look_at_players(&mut self, cx: &mut Context<Self>) {
+        let Loadable::Ready(Accounts::On { accounts, .. }) = &self.accounts else {
+            return;
+        };
+        let unseen = accounts.iter().filter(|shown| shown.can_be_seen());
+        for id in unseen.map(|shown| shown.account.connection.id) {
+            if !self.asked_for.insert(id) {
+                continue;
+            }
+            // Nobody waits for it: the page is of use without a picture.
+            let looking = Backend::global(cx).start(cx, move |host| async move {
+                let head = host.minecraft().see_head(id).await?;
+                Ok(head.map(|head| Picture::new(&head, HEAD_SCALE)))
+            });
+            cx.spawn(async move |this, cx| {
+                let head = match looking.await {
+                    Ok(head) => head,
+                    Err(error) => return log::warn!("Couldn't see a player's skin: {error:#}"),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if let (Some(head), Loadable::Ready(accounts)) = (head, &mut this.accounts) {
+                        accounts.show_head(id, head);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     fn replace(&mut self, accounts: Loadable<Accounts>, cx: &mut App) {

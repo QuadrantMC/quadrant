@@ -112,6 +112,21 @@ fn seen(app: &App, file: &str) -> SkinRef {
 }
 
 #[gpui::test]
+fn the_head_of_a_player_this_computer_never_saw_is_looked_up(cx: &mut TestAppContext) {
+    let profile = serve_minecraft("faces");
+    let connected = connection("server", Some("Notch"));
+    let (mut app, _) = App::open("faces", (200, on(connected)), cx);
+    app.wait_shown("minecraft-head");
+    assert_eq!(names(&app), ["Skin"], "it is kept for the next time");
+
+    let asked = profile.calls();
+    app.page.update(&mut app.cx, |page, cx| page.revalidate(cx));
+    app.wait_shown("minecraft-head");
+    app.cx.run_until_parked();
+    assert_eq!(profile.calls(), asked, "it is known now");
+}
+
+#[gpui::test]
 fn a_skin_is_put_on_with_a_cape(cx: &mut TestAppContext) {
     serve_minecraft("wears");
     let mut app = open("wears", "server", cx);

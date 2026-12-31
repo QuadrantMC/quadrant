@@ -69,6 +69,23 @@ async fn what_a_player_wears_is_kept_when_they_are_connected() {
 }
 
 #[tokio::test]
+async fn a_player_connected_elsewhere_is_seen_when_their_head_is_asked_for() {
+    let setup = dressed(Some(1)).await;
+    let minecraft = setup.minecraft();
+    let player = uuid(NOTCH);
+    let seen = minecraft.head(player);
+    // As on a computer that has never met them.
+    minecraft.skins().forget_players().unwrap();
+    assert!(minecraft.head(player).is_none());
+    assert_eq!(minecraft.see_head(setup.id()).await.unwrap(), seen);
+    assert_eq!(minecraft.head(player), seen, "it is kept");
+
+    let setup = dressed(None).await;
+    let head = setup.minecraft().see_head(setup.id()).await.unwrap();
+    assert_eq!(head, None);
+}
+
+#[tokio::test]
 async fn an_outfit_changes_only_what_is_different() {
     let setup = dressed(Some(1)).await;
     let minecraft = setup.minecraft();
