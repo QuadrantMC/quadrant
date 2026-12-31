@@ -313,6 +313,22 @@ Which file is installed is one rule for installs, updates and the CLI: the newes
 
 Installing a mod plans first. What its file needs comes along without a question, also from the other provider, as far as the modpack doesn't have it; what the modpack has turned off is turned on. The install page shows this, with what goes well with the mod to tick and what it doesn't work with. Of several updates, those that can't be had are left out and named, and the others are installed. Before a mod is turned off or deleted, the modpack's jars say which others need it.
 
+### Files from this computer
+
+Files can be dropped anywhere on the window or picked with `Ctrl+O` (`Cmd+O` on a Mac). They go to the modpack or instance whose page is open, and where none is, the user picks one. `src/pages/add_files.rs` asks and `local_files` in quadrant-core adds.
+
+- What a file is comes from what is in it (`identify`). Its name says nothing: a world, a resource pack and a modpack are all `.zip`.
+- One mod that Modrinth or CurseForge has and that fits is added at once. Everything else is listed first, with what each file becomes. One that doesn't fit the modpack, or that would be there twice, starts unticked.
+- A modpack and an instance exported from Prism Launcher become a new one, whatever page is open.
+- Worlds and data packs need an instance that isn't running. While the launcher is hidden they are only named.
+- An open dialog keeps files out, except for the one that lists what an imported modpack misses, which takes them itself.
+
+### Exports
+
+`src/pages/export.rs` asks what a modpack or an instance is exported for. For Modrinth and CurseForge, `pack_export::plan` in quadrant-core says beforehand which files can be links. A file that only the other site has can't be one, and whoever publishes a copy needs its author's permission, so it stays out unless the user puts it in. A site that doesn't answer fails the plan, since the export would have copies of what could be links.
+
+There is one export at a time. What was at the place it writes to stays until the new file is whole.
+
 ## What was deleted
 
 A deleted modpack, resource pack, shader, instance, world, screenshot or data pack is moved into `.quadrant-deleted`, which is in the Minecraft folder, in Prism Launcher's folder of instances, and in `instances` in the data folder. That is always the same drive, so it takes a moment however large it is. `<id>.json` says what it was and where, and the folder `<id>` has it. `crates/quadrant-core/src/recently_deleted.rs` does this, and the host's `recently_deleted.rs` looks through all of them.
