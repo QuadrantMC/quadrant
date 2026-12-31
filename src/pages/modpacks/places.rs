@@ -7,7 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex, window_paddings};
 use quadrant_core::{launcher::places::Place, models::LocalModpack};
 
 use super::{
@@ -239,8 +239,10 @@ fn items(
     }
     groups.retain(|group| !group.is_empty());
     let line = || div().h(px(1.)).mx_3().my_2().bg(theme::palette().divider);
-    // The panel keeps clear of the window's edges.
-    let room = window.viewport_size().height - px(48.);
+    // The panel, whose padding is around this, keeps clear of the window's edges.
+    let edges = window_paddings(window);
+    let around = edges.top + edges.bottom + rems(2.).to_pixels(window.rem_size());
+    let room = window.viewport_size().height - around;
     div()
         .id("places")
         .flex()
