@@ -199,7 +199,13 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         .when_some(taken, |button, taken| button.tooltip(taken))
         .when(off.is_none(), |button| {
             let (subject, prism) = (subject.clone(), prism.clone());
-            button.on_click(move |_, window, cx| press(&main, &subject, &prism, window, cx))
+            button.on_click(move |event, window, cx| {
+                // The first press of a double click can have put another entry
+                // under the pointer.
+                if event.click_count() < 2 {
+                    press(&main, &subject, &prism, window, cx);
+                }
+            })
         });
     let arrow = widgets::filled(
         SharedString::from(format!("where:{:?}", subject.shown())),

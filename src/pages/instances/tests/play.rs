@@ -45,6 +45,44 @@ impl App {
     }
 }
 
+impl App {
+    /// Has the modpacks "Alpha" and "Beta", which are played with the instance
+    /// `Survival`. It has the mods of Beta.
+    pub(super) fn shares(&mut self, options: InstanceOptions) -> String {
+        let id = self.make("Survival", options);
+        for pack in ["Alpha", "Beta"] {
+            self.has_pack(pack);
+            let bound = self.host().launcher().bind_modpack(pack, Some(&id));
+            bound.unwrap();
+        }
+        self.apply(&id, "Beta", false);
+        id
+    }
+
+    /// The modpack whose mods the instance has.
+    pub(super) fn runs(&mut self, id: &str) -> Option<String> {
+        self.host().launcher().get(id).unwrap().modpack
+    }
+
+    /// The instance that the modpack is played with.
+    fn played_with(&mut self, pack: &str) -> Option<String> {
+        self.cx.update(|_, cx| {
+            let instances = Instances::global(cx);
+            let info = instances.read(cx).played_with(pack);
+            info.map(|info| info.instance.id().to_string())
+        })
+    }
+
+    fn wait_idle(&mut self) {
+        self.wait("the ops", |app| {
+            app.cx.update(|_, cx| {
+                let is_known = Instances::global(cx).read(cx).is_known();
+                is_known && !InFlight::<Op>::is_any(cx, |_| true)
+            })
+        });
+    }
+}
+
 /// Every folder in which a game could have its worlds.
 pub(super) fn folders(app: &App) -> Vec<String> {
     let folders = std::fs::read_dir(app.dir.path().join("data/instances")).unwrap();
@@ -187,6 +225,31 @@ fn what_runs_a_modpacks_mods_is_played_without_taking_its_worlds(cx: &mut TestAp
     app.wait("both", |app| app.shows("entry-1") && !app.shows("entry-2"));
     app.try_playing("play-pack-1");
     assert_eq!(app.bound("Pack"), ["Second"]);
+}
+
+/// What was under the pointer can have gone elsewhere since.
+#[gpui::test]
+fn the_second_press_of_a_double_click_starts_nothing(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.has_pack("Pack");
+    app.wait_shown("play-pack-0");
+    let position = app.cx.debug_bounds("play-pack-0").unwrap().center();
+    let button = gpui::MouseButton::Left;
+    app.cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button,
+        click_count: 2,
+        ..Default::default()
+    });
+    app.cx.simulate_event(gpui::MouseUpEvent {
+        position,
+        button,
+        click_count: 2,
+        ..Default::default()
+    });
+    app.wait_idle();
+    assert!(!app.dialog_open());
+    assert!(app.bound("Pack").is_empty());
 }
 
 #[gpui::test]
