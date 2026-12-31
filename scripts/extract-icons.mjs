@@ -81,6 +81,7 @@ const icons = {
   stop: "MdStop",
   build: "MdBuild",
   "cloud-off": "MdCloudOff",
+  dns: "MdDns",
   "fiber-manual-record": "MdFiberManualRecord",
   "push-pin": "MdPushPin",
   speed: "MdSpeed",

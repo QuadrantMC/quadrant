@@ -126,7 +126,9 @@ pub fn no_player(
         MinecraftError::NotConnected => t("playConnectText"),
         _ => said,
     };
-    let is_gone = matches!(error, MinecraftError::AccountGone);
+    // One that was chosen for this start alone says nothing of the others.
+    let is_own = how.player.account.is_none();
+    let is_gone = is_own && matches!(error, MinecraftError::AccountGone);
     let body = move |_: &mut Window, cx: &mut App| {
         let default = is_gone.then(|| {
             let (label, id, how) = (t("playDefaultAccount"), id.clone(), how.clone());
