@@ -194,7 +194,7 @@ impl Cards {
                 entry(
                     "menu-edit",
                     "versionAndLoaderMenu",
-                    MdIcon::Build,
+                    MdIcon::SportsEsports,
                     move |window, cx| form::edit(as_it_is_now(&modpack, cx), window, cx),
                 )
                 .disabled(broken)

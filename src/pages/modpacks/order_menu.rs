@@ -10,7 +10,7 @@ use gpui_component::{
 };
 use quadrant_core::entries::order::Order;
 
-use super::{list::ModpackList, menu};
+use super::{groups, list::ModpackList, menu};
 use crate::{
     arrangement::Arrangement,
     assets::MdIcon,
@@ -62,25 +62,37 @@ pub fn button(cx: &mut Context<ModpackList>) -> impl IntoElement + use<> {
         let menu = offered.fold(menu, |menu, each| {
             let (name, label, icon) = look(each, is_shown);
             let choose = move |_: &mut _, cx: &mut _| Arrangement::set_order(each, cx);
-            menu.item(menu::entry(name, label, icon, choose).checked(each == order))
+            menu.item(ticked(
+                menu::entry(name, label, icon, choose),
+                each == order,
+            ))
         });
-        let groups = Arrangement::global(cx).read(cx).groups().clone();
+        let shows_groups = Arrangement::global(cx).read(cx).groups().shown;
         let menu = menu.separator();
-        let menu = match groups.is_empty() {
+        let menu = match groups::in_use(cx).is_empty() {
             true => menu,
-            false => menu.item(
-                menu::described(
+            false => {
+                let toggle = menu::described(
                     "show-groups",
                     "showGroups",
                     "showGroupsHint",
                     MdIcon::Folder,
                     |_, cx| Arrangement::change_groups(cx, |groups| groups.shown = !groups.shown),
-                )
-                .checked(groups.shown),
-            ),
+                );
+                menu.item(ticked(toggle, shows_groups))
+            }
         };
         menu.item(deleted_entry(&list, cx))
     })
+}
+
+/// `item` with a tick in place of its icon if it is what the list has.
+fn ticked(item: PopupMenuItem, is_on: bool) -> PopupMenuItem {
+    if is_on {
+        item.checked(true).icon(Icon::new(MdIcon::Check))
+    } else {
+        item
+    }
 }
 
 /// Opens what was recently deleted, and says how much that is. It is counted

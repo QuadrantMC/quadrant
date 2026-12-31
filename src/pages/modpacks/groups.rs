@@ -1,7 +1,7 @@
 //! The groups of the list: their headings, which fold, and the dialogs that put
 //! an entry in one and rename one.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use gpui::{
     Anchor, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
@@ -17,12 +17,15 @@ use gpui_component::{
 };
 use quadrant_core::entries::{EntryKey, groups::group_name};
 
+#[cfg(feature = "launcher")]
+use super::list::own_entries;
 use super::{list::ModpackList, menu};
 use crate::{
     arrangement::Arrangement,
     assets::MdIcon,
     dialog::{self, Ask, Ready},
     i18n::{t, t_with},
+    local_packs::LocalPacks,
     pages::pack_ui::{muted, text_input},
     snackbar::{self, Action, SnackbarKind},
     theme::{self, Tone},
@@ -120,6 +123,30 @@ fn remove(name: SharedString, cx: &mut App) {
     snackbar::offer(cx, SnackbarKind::Neutral, text, vec![undo]);
 }
 
+/// The groups that something in the list is in. What was deleted keeps its own
+/// for when it comes back.
+pub fn in_use(cx: &mut App) -> Vec<String> {
+    let groups = Arrangement::global(cx).read(cx).groups().clone();
+    let packs = LocalPacks::global(cx);
+    let packs = packs
+        .read(cx)
+        .listed()
+        .map(|pack| EntryKey::pack(&pack.name));
+    let keys: Vec<_> = packs.collect();
+    #[cfg(feature = "launcher")]
+    let keys = {
+        let own = own_entries(cx).into_iter();
+        keys.into_iter()
+            .chain(own.map(|info| EntryKey::own(info.instance.id())))
+    };
+    let used: HashSet<_> = keys
+        .into_iter()
+        .filter_map(|key| groups.of(&key).map(str::to_string))
+        .collect();
+    let names = groups.names().filter(|name| used.contains(*name));
+    names.map(str::to_string).collect()
+}
+
 fn name_input(name: &str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
     cx.new(|cx| {
         InputState::new(window, cx)
@@ -183,8 +210,9 @@ struct Chooser {
 
 impl Chooser {
     fn new(key: &EntryKey, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let groups = Arrangement::global(cx).read(cx).groups().clone();
-        let chosen = match groups.of(key) {
+        let groups = in_use(cx);
+        let arrangement = Arrangement::global(cx);
+        let chosen = match arrangement.read(cx).groups().of(key) {
             Some(group) => Chosen::Group(group.to_string()),
             None if groups.is_empty() => Chosen::New,
             None => Chosen::None,
@@ -197,7 +225,7 @@ impl Chooser {
         })
         .detach();
         Self {
-            groups: groups.names().map(str::to_string).collect(),
+            groups,
             chosen,
             name,
             scroll: ScrollHandle::new(),
@@ -254,7 +282,8 @@ impl Render for Chooser {
         let new = self.choice("choose-new-group".into(), t("newGroup"), Chosen::New, cx);
         choices.push(new.into_any_element());
         let name = (self.chosen == Chosen::New).then(|| name_field(&self.name).mt_2());
-        let choices = v_flex().children(choices).children(name);
+        let choices = v_flex().mx(rems(-0.5)).children(choices);
+        let choices = v_flex().child(choices).children(name);
         dialog::scrolling("groups", &self.scroll, dialog::room(window), choices)
     }
 }

@@ -844,8 +844,9 @@ impl ModpackList {
             .child(
                 div()
                     .flex_1()
-                    .flex_basis(rems(12.))
+                    .flex_basis(rems(10.))
                     .min_w_0()
+                    .debug_selector(|| "search".into())
                     .child(pill(Input::new(&self.search).appearance(false)).px_4()),
             )
             .child(order_menu::button(cx))
@@ -988,6 +989,12 @@ fn add_groups(
         let group = key(place).and_then(|key| groups.of(&key));
         of_group.entry(group).or_default().push(place);
     }
+    if !of_group.keys().any(Option::is_some) {
+        // Nothing else to tell them from.
+        let places = of_group.into_values().flatten();
+        rows.extend(places.map(Row::Pack));
+        return;
+    }
     for group in groups.names().map(Some).chain([None]) {
         let Some(places) = of_group.remove(&group) else {
             continue;
@@ -1006,7 +1013,7 @@ fn add_groups(
 
 /// The instances without a modpack.
 #[cfg(feature = "launcher")]
-fn own_entries(cx: &mut App) -> Vec<InstanceInfo> {
+pub(super) fn own_entries(cx: &mut App) -> Vec<InstanceInfo> {
     let instances = Instances::global(cx);
     let instances = instances.read(cx);
     let own = instances.entries().iter().filter_map(|entry| match entry {
@@ -1170,14 +1177,14 @@ mod tests {
         };
 
         let (first, state) = show(0);
-        assert_eq!(first, "Pack 00");
+        assert_eq!(first, "pack:Pack 00");
         let place = ListOffset {
             item_ix: 8,
             offset_in_item: px(30.),
         };
         state.scroll_to(place);
         let (first, state) = show(12);
-        assert_eq!(first, "Pack 12", "the applied one comes first");
+        assert_eq!(first, "pack:Pack 12", "the applied one comes first");
         let after = state.logical_scroll_top();
         assert_eq!(after.item_ix, place.item_ix);
         assert_eq!(after.offset_in_item, place.offset_in_item);
