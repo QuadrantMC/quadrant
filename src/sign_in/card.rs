@@ -115,12 +115,17 @@ pub fn to_play(name: &str, cx: &mut App) -> Button {
     button(name, "signInToPlay", Tone::Control, cx)
 }
 
-/// Asks to sign in, instead of doing what needs a Quadrant ID.
-pub fn ask(window: &mut Window, cx: &mut App) {
+/// Whether what the user wants needs a Quadrant ID first, which it then asks
+/// for instead.
+pub fn asks_first(window: &mut Window, cx: &mut App) -> bool {
+    if !launcher::needs_sign_in(cx) {
+        return false;
+    }
     let body = dialog::text(t("playFromQuadrantText"));
     Ask::new(t("playFromQuadrant"), t("signIn"))
         .of_launcher()
         .open(body, |_, cx| SignIn::start(cx), window, cx);
+    true
 }
 
 #[cfg(test)]
@@ -178,7 +183,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx, mut of_all) =
             test_app::open_to_everybody("fewer", dir.path(), cx, |_, cx| Page::new(cx));
-        cx.update(ask);
+        assert!(cx.update(asks_first));
         test_app::wait_for(&mut cx, "the question", |cx| shows("confirm", cx));
 
         of_all.delete();
@@ -214,7 +219,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, mut cx, _of_all) =
             test_app::open_to_everybody("asks", dir.path(), cx, |_, cx| Page::new(cx));
-        cx.update(ask);
+        assert!(cx.update(asks_first));
         test_app::wait_for(&mut cx, "the question", |cx| shows("confirm", cx));
         test_app::at_rest(&mut cx);
         test_app::press_keys("enter", &mut cx);

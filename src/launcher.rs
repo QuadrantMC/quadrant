@@ -59,8 +59,9 @@ pub fn can_play(cx: &App) -> bool {
 /// Whether everybody has the launcher and nobody is signed in. It is shown
 /// then, but the host refuses to play, not even a demo, and to make an
 /// instance. So such a button is a `sign_in::to_play`, or isn't there, and what
-/// else would do it asks with `sign_in::ask`. Applying a modpack to Minecraft
-/// Launcher is the main thing to do then, whatever the user has chosen.
+/// else would do it begins with `sign_in::asks_first`. Applying a modpack to
+/// Minecraft Launcher is the main thing to do then, unless the user has chosen
+/// Prism Launcher.
 #[cfg(feature = "launcher")]
 pub fn needs_sign_in(cx: &App) -> bool {
     cx.try_global::<Shown>()

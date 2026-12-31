@@ -4,8 +4,8 @@
 //! While the launcher waits for a Quadrant ID
 //! ([`launcher::needs_sign_in`](crate::launcher::needs_sign_in)), a page shows
 //! the [`SignInCard`] over what it lists, [`to_play`] stands where a Play button
-//! would be the only one, and what would play or make an instance asks with
-//! [`ask`] instead.
+//! would be the only one, and what else plays or makes an instance begins with
+//! [`asks_first`].
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription, Task};
 use quadrant_host::sign_in::{AnswerPages, PORTS, SignInError};
@@ -24,8 +24,8 @@ use crate::{
 #[cfg_attr(not(test), expect(dead_code))]
 mod card;
 #[cfg(feature = "launcher")]
-#[cfg_attr(not(test), expect(unused_imports))]
-pub use card::{SignInCard, ask, to_play};
+#[expect(unused_imports)]
+pub use card::{SignInCard, asks_first, to_play};
 
 const REGISTER_URL: &str = "https://mrquantumoff.dev/account/register";
 
