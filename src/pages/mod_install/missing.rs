@@ -128,10 +128,14 @@ impl MissingFiles {
             let _ = this.update(cx, |this, cx| {
                 this.is_looking = false;
                 match result {
-                    Ok(keys) if keys.is_empty() && asked => {
-                        snackbar::show(cx, SnackbarKind::Neutral, t("missingNotFound"));
+                    Ok(looked) => {
+                        this.added(&looked.taken);
+                        if let Some(error) = looked.refused {
+                            snackbar::show(cx, SnackbarKind::Error, describe(error));
+                        } else if looked.taken.is_empty() && asked {
+                            snackbar::show(cx, SnackbarKind::Neutral, t("missingNotFound"));
+                        }
                     }
-                    Ok(keys) => this.added(&keys),
                     Err(error) => snackbar::show(cx, SnackbarKind::Error, describe(error)),
                 }
                 cx.notify();

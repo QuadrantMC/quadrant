@@ -217,6 +217,7 @@ fn open_with<V: Render>(
         host.set_config_value("colorTheme", theme.into()).unwrap();
     }
     let services = Services::new(host).unwrap();
+    leave_the_last(cx);
     cx.update(|cx| services.install(cx));
     let mut view = None;
     let window = cx.add_window(|window, cx| {
@@ -226,6 +227,22 @@ fn open_with<V: Render>(
     });
     let cx = VisualTestContext::from_window(window.into(), cx);
     (view.unwrap(), cx)
+}
+
+/// Ends the app this test opened before, whose stores could give the next one
+/// answers of its own folders.
+fn leave_the_last(cx: &mut TestAppContext) {
+    let windows = cx.windows();
+    if windows.is_empty() {
+        return;
+    }
+    for window in windows {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    cx.update(|cx| {
+        cx.clear_globals();
+        gpui::SystemWindowTabController::init(cx);
+    });
 }
 
 /// A test app whose text is as wide as the real app draws it, for tests of

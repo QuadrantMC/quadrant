@@ -98,6 +98,9 @@ pub fn ask_add(games: Vec<ContentLocation>, window: &mut Window, cx: &mut App) {
 
 /// Adds the files at `paths` to the only game, or to those that are picked.
 pub fn add(paths: Vec<PathBuf>, games: &[ContentLocation], window: &mut Window, cx: &mut App) {
+    if games.is_empty() {
+        return snackbar::show(cx, SnackbarKind::Error, t("errorNoGameYet"));
+    }
     let title = t_count("packsAddTitle", paths.len(), &[]);
     let choices: Vec<_> = games.iter().map(|it| (rank(it), Choice::of(it))).collect();
     let add = move |to| Op::Add {

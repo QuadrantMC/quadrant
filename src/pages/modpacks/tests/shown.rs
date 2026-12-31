@@ -220,6 +220,8 @@ fn the_arrow_keys_go_through_the_places(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (_, mut cx) = open(dir.path(), cx);
     press("where-1", &mut cx);
+    // They come once the instances are read, and Prism's.
+    wait_shown(&mut cx, "play-recorded");
     wait_shown(&mut cx, "place-prism-survival");
     // The third one is the last, and then the first comes again.
     press_keys("down down down down down", &mut cx);

@@ -90,6 +90,7 @@ pub fn does(
     let (mut place, pack) = match subject {
         Subject::Pack(pack) => (
             place.unwrap_or_else(|| match instances.place(&pack.name) {
+                _ if launcher::is_only(cx) => Place::Quadrant,
                 Place::Quadrant if launcher::needs_sign_in(cx) => Place::Minecraft,
                 place => place,
             }),
@@ -208,7 +209,8 @@ pub fn split(subject: &Subject, at: At, prism: &Entity<PrismMenus>, cx: &mut App
         _ => None,
     };
     // An open menu stays, since it would come back by itself with its arrow.
-    let has_menu = prism.read(cx).is_open(&subject.shown()) || places::has_menu(subject, &main, cx);
+    let has_menu =
+        prism.read(cx).is_open(&subject.shown()) || places::has_menu(subject, &main, off, cx);
     let button: Button = button
         .when(has_menu, |button| button.pr_3().rounded_r(px(0.)))
         .map(widgets::disabled_when(off == Some(Off::Unable)))

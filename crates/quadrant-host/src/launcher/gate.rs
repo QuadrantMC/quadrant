@@ -13,7 +13,7 @@ use quadrant_core::{
     events::{HostEvent, LauncherAccess},
     launcher::instance::{Instance, InstanceList, Instances},
     ports::{EventSink as _, SettingsStore as _},
-    settings::{INSTANCES_FOLDER, Setting, Values},
+    settings::{INSTANCES_FOLDER, LAUNCHER_ONLY, Setting, Values},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -164,6 +164,29 @@ impl Launcher {
         }
     }
 
+    /// Whether the user only plays in Quadrant, so that there is no other
+    /// launcher. Until Quadrant can start a game the setting has no effect: the
+    /// others are the only way to play a modpack then.
+    pub fn is_only(&self) -> bool {
+        self.inner.is_only.load(Ordering::Relaxed)
+    }
+
+    /// Finds out [`Self::is_only`] as the settings are now, which another process
+    /// can have changed, and tells if that changed.
+    pub(crate) fn decide_only(&self) -> Result<bool> {
+        let access = lock(&self.inner.access);
+        let wanted = self.inner.config.get(&LAUNCHER_ONLY)?;
+        Ok(self.set_only(*access, wanted))
+    }
+
+    fn set_only(&self, access: LauncherAccess, wanted: bool) -> bool {
+        let now = wanted && access == LauncherAccess::Shown;
+        if self.inner.is_only.swap(now, Ordering::Relaxed) != now {
+            self.inner.events.publish(HostEvent::LauncherOnly(now));
+        }
+        now
+    }
+
     /// The instances, for what lists them beside other game folders.
     pub(crate) fn shown_instances(&self) -> Option<&Instances> {
         self.is_shown().then_some(&self.inner.instances)
@@ -185,6 +208,7 @@ impl Launcher {
         if std::mem::replace(&mut *access, now) != now {
             self.inner.events.publish(HostEvent::LauncherShown(now));
         }
+        self.set_only(now, LAUNCHER_ONLY.read(&values));
         drop(access);
         if is_others {
             self.decide_again();

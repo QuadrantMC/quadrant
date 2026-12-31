@@ -19,18 +19,33 @@ pub(crate) struct Root {
     /// Whether it belongs to Quadrant's own instances.
     #[cfg_attr(not(feature = "launcher"), expect(dead_code))]
     is_launcher: bool,
+    /// Whether only the modpacks in it count, since the game that keeps its
+    /// packs beside them is no place.
+    only_modpacks: bool,
+}
+
+impl Root {
+    fn has(&self, kind: DeletedKind) -> bool {
+        kind == DeletedKind::Modpack || !self.only_modpacks
+    }
 }
 
 impl QuadrantHost {
     /// Everything that can be put back, the latest first. What was deleted from
-    /// Prism's or Quadrant's own instances is only there while those are.
+    /// a game is only there while that game is.
     ///
     /// The first time after something large was deleted this takes a while, to
     /// count its size.
     pub async fn recently_deleted(&self) -> Result<Vec<DeletedItem>> {
         let roots = self.deleted_roots()?;
         let listed = tokio::task::spawn_blocking(move || {
-            let mut items: Vec<_> = roots.iter().flat_map(|root| root.deleted.list()).collect();
+            let mut items: Vec<_> = roots
+                .iter()
+                .flat_map(|root| {
+                    let items = root.deleted.list().into_iter();
+                    items.filter(|item| root.has(item.kind))
+                })
+                .collect();
             items.sort_by_key(|item| std::cmp::Reverse(item.deleted));
             items
         });
@@ -112,11 +127,13 @@ impl QuadrantHost {
         let root = |deleted, is_launcher| Root {
             deleted,
             is_launcher,
+            only_modpacks: false,
         };
-        let mut roots = vec![root(
-            RecentlyDeleted::of(&self.get_minecraft_folder()?),
-            false,
-        )];
+        let mut roots = vec![Root {
+            deleted: RecentlyDeleted::of(&self.get_minecraft_folder()?),
+            is_launcher: false,
+            only_modpacks: !self.other_launchers()?.minecraft,
+        }];
         #[cfg(feature = "launcher")]
         if let Some(instances) = self.inner.launcher.shown_instances() {
             match instances.recently_deleted() {
@@ -134,7 +151,7 @@ impl QuadrantHost {
     fn find_deleted(&self, id: &str) -> Result<(Root, DeletedKind, String)> {
         let found = self.deleted_roots()?.into_iter().find_map(|root| {
             let (kind, folder) = root.deleted.find_origin(id)?;
-            Some((root, kind, folder))
+            root.has(kind).then_some((root, kind, folder))
         });
         Ok(found.ok_or(ErrorCode::DeletedMissing)?)
     }

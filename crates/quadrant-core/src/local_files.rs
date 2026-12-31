@@ -32,7 +32,8 @@ use already::{in_games, in_pack, same_jar};
 pub struct AddTarget {
     /// The modpack that mods go into.
     pub pack: Option<PackDir>,
-    /// The folders of the games that resource packs and shaders go into.
+    /// The folders of the games that resource packs and shaders go into. Without
+    /// one these can't be added.
     pub games: Vec<GameDir>,
 }
 
@@ -403,7 +404,7 @@ impl FoundFile {
 
 fn add_content(file: &FoundFile, kind: ContentKind, games: &[GameDir]) -> Result<Added> {
     if games.is_empty() {
-        return Err(ErrorCode::InvalidRequest.into());
+        return Err(ErrorCode::NoGameYet.into());
     }
     let name = file.own_name();
     let mut file_name = name.clone();

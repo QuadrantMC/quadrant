@@ -46,11 +46,11 @@ macro_rules! pages {
 
 impl Stage {
     pages! {
+        account: Account(AccountPage),
         settings: Settings(SettingsPage),
         modpacks: Modpacks(ModpacksPage),
         current_modpack: CurrentModpack(CurrentModpackPage),
         installed_content: InstalledContent(InstalledContentPage),
-        account: Account(AccountPage),
     }
 
     /// Puts the window back as a run opens it.

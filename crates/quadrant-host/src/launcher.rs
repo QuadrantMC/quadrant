@@ -173,6 +173,9 @@ struct Inner {
     always_shown: bool,
     /// What [`Launcher::decide`] last decided.
     access: Mutex<LauncherAccess>,
+    /// What [`Launcher::decide_only`] last decided. It changes while `access` is
+    /// held.
+    is_only: AtomicBool,
     /// Whether it is about to decide again.
     decides_again: AtomicBool,
 }
@@ -205,6 +208,7 @@ impl Launcher {
                 cleaned: Once::new(),
                 always_shown: gate::names_it(development_features),
                 access: Mutex::default(),
+                is_only: AtomicBool::default(),
                 decides_again: AtomicBool::default(),
             }),
         };

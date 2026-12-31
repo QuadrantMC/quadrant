@@ -77,7 +77,7 @@ quadrantmc modpack folder [--open]
 
 Settings, resource packs and shaders of an imported modpack belong in a game's folder. Whoever has the [launcher](#instances) gets an instance for it that has them, with the modpack's version and loader; `--memory` sets how much memory it gets, otherwise what the modpack asks for, and never more than three quarters of what the computer has. For anybody else they are left out, and the command says how many there were.
 
-Some authors on CurseForge don't let other apps download their files. Quadrant then looks for the same file on Modrinth, by its hash. The files it finds nowhere are listed with their pages, for you to download them in the browser. `missing` lists them again. `--look` takes every one of them that is in a folder, such as your downloads, and `--take` a single file. A file is only taken when its hash is the expected one, whatever it is called. `--leave-out` stops asking for the rest.
+Some authors on CurseForge don't let other apps download their files. Quadrant then looks for the same file on Modrinth, by its hash. The files it finds nowhere are listed with their pages, for you to download them in the browser. `missing` lists them again. `--look` takes every one of them that is in a folder, such as your downloads, and `--take` a single file. A file is only taken when its hash is the expected one, whatever it is called. `--leave-out` stops asking for the rest, unless `--look` found one that can't be taken.
 
 `add-file` copies mods, resource packs and shaders into the modpack, or into the games that play it, and leaves the files where they are. It says of each what it is, whether it is made for another loader or Minecraft version, and what is there already. One that Modrinth or CurseForge has is listed in the modpack like any other mod; the rest stay on this computer, without updates, and aren't shared. `--dry-run` only looks. The command exits with status 1 when a file couldn't be added.
 
@@ -145,6 +145,8 @@ quadrantmc prism detach INSTANCE
 ```
 
 Locations are `minecraft`, `prism:<instance>` or, for whoever has the [launcher](#instances), `instance:<id>`. Prism support is on by default; turn it off with `settings set prismLauncher false`.
+
+Whoever has the [launcher](#instances) can play in Quadrant alone, with `settings set launcherOnly true`. Then `minecraft` and `prism:<instance>` are no locations, `prism` lists nothing, and `modpack apply` and `modpack clear` are refused. What was applied stays applied, and `settings set launcherOnly false` brings everything back. `instance import` still reads the instances of Prism Launcher.
 
 `off` keeps a pack where it is and hides it from the game; if the game starts meanwhile, it forgets that the pack was chosen. `updates` finds out by what is in the files which project each belongs to, and which have a newer file for the Minecraft version of the location. For the Minecraft folder that is the version of the applied modpack, or any without one. `update` installs those, or only the ones named, and the game's own settings and those of Iris and OptiFine name the new file. `rules` decides about one pack: `--lock` keeps it as it is, and `--prereleases` says whether it gets alphas and betas, which otherwise the settings do. Nothing in an `instance:` location changes while its game runs.
 

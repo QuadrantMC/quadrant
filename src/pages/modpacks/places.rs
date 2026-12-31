@@ -21,6 +21,7 @@ use crate::{
     dialog,
     i18n::{t, t_with},
     instances::{Instances, entries::Main},
+    launcher,
     local_packs::LocalPacks,
     ops::{InFlight, Op as _},
     pages::{
@@ -274,10 +275,11 @@ impl Item {
 }
 
 /// Whether there is anything in the menu of `subject`, whose main button does
-/// `main`.
-pub fn has_menu(subject: &Subject, main: &Main, cx: &mut App) -> bool {
+/// `main` unless it is `off`.
+pub fn has_menu(subject: &Subject, main: &Main, off: Option<Off>, cx: &mut App) -> bool {
     match (subject, main) {
-        (Subject::Pack(_), _) | (_, Main::Play { .. }) => true,
+        (Subject::Pack(_), _) if !launcher::is_only(cx) => true,
+        (_, Main::Play { .. }) => off != Some(Off::Unable),
         (_, Main::Stop(_)) => {
             let instances = Instances::global(cx);
             !instances.read(cx).profilers().is_empty()
@@ -301,7 +303,9 @@ fn items(
         Main::Apply(_) | Main::Applied(_) => vec![vec![quadrant(menus, subject, window, cx)]],
         _ => Vec::new(),
     };
-    if let Subject::Pack(pack) = subject {
+    if let Subject::Pack(pack) = subject
+        && !launcher::is_only(cx)
+    {
         let packs = LocalPacks::global(cx);
         let pack = packs.read(cx).named(&pack.name).unwrap_or(pack).clone();
         let mut places = vec![minecraft(menus, &pack, window, cx)];

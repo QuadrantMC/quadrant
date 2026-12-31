@@ -156,10 +156,12 @@ impl Backend {
         self.host.pictures()
     }
 
-    /// For [`crate::launcher`]. The host has it in memory, so nothing waits.
+    /// For [`crate::launcher`]: what there is of it, and whether there is no
+    /// other. The host has it in memory, so nothing waits.
     #[cfg(feature = "launcher")]
-    pub fn launcher_access(&self) -> LauncherAccess {
-        self.host.launcher().access()
+    pub fn launcher_access(&self) -> (LauncherAccess, bool) {
+        let launcher = self.host.launcher();
+        (launcher.access(), launcher.is_only())
     }
 
     /// Has the host stop copying instances.

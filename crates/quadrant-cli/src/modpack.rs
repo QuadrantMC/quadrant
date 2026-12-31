@@ -20,6 +20,7 @@ use crate::{
     deleted::way_back,
     output::{Report, confirm, date, table},
     pack_files::{self, AddFileArgs, ExportArgs, FileOptions, InstallPackArgs, MissingArgs},
+    prism::require_others,
     updates::updates,
 };
 
@@ -226,6 +227,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             })
         }
         ModpackCommand::Apply { name } => {
+            require_others(host)?;
             if find_modpack(host, &name).await?.is_applied {
                 return Ok(Report::message(format!("{name} is already applied.")));
             }
@@ -233,6 +235,7 @@ pub async fn run(command: ModpackCommand, ctx: &Ctx) -> Result<Report> {
             Ok(Report::message(format!("Applied {name}.")))
         }
         ModpackCommand::Clear => {
+            require_others(host)?;
             explain_apply(ctx, host.clear_applied_modpack().await)?;
             Ok(Report::message("Cleared the mods folder."))
         }

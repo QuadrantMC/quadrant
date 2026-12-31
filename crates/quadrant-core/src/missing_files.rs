@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Result,
+    Error, Result,
     archive::relative,
     error::ErrorCode,
     fs::{Hashes, hash_file, is_portable_file_name, write_file_atomically},
@@ -53,11 +53,21 @@ pub async fn list(mc_folder: &Path, modpack: &str) -> Result<Vec<MissingFile>> {
     describe(&read(&PackDir::open(mc_folder, modpack)?.path())).await
 }
 
+/// What came of looking for missing files in a folder.
+#[derive(Debug, Default)]
+pub struct LookedInto {
+    /// The keys of those that the pack has now.
+    pub taken: Vec<String>,
+    /// Why the first of those that were found can't be taken.
+    pub refused: Option<Error>,
+}
+
 /// Takes `file` for the one of `wanted` that it is, and returns that one's key.
 /// A mod goes into the pack, where no entry lists it, and anything else into
 /// each of `games`. The file itself stays where it is.
 ///
-/// Fails with [`ErrorCode::WrongFile`] when it is none of them.
+/// Fails with [`ErrorCode::WrongFile`] when it is none of them, and with
+/// [`ErrorCode::NoGameYet`] when it needs a game and there is none.
 pub fn take(
     mc_folder: &Path,
     modpack: &str,
@@ -79,22 +89,27 @@ pub fn look_into(
     wanted: &[MissingFile],
     folder: &Path,
     games: &[GameDir],
-) -> Result<Vec<String>> {
+) -> Result<LookedInto> {
     let pack = PackDir::open(mc_folder, modpack)?;
-    let mut taken = Vec::new();
+    let mut looked = LookedInto::default();
     for entry in std::fs::read_dir(folder)?.flatten() {
         let file = entry.path();
         match recognize(wanted, &file) {
-            Ok(Some((found, hashes))) if !taken.contains(&found.key) => {
-                put(&pack, found, &file, &hashes, games)?;
-                taken.push(found.key.clone());
+            Ok(Some((found, hashes))) if !looked.taken.contains(&found.key) => {
+                match put(&pack, found, &file, &hashes, games) {
+                    Ok(()) => looked.taken.push(found.key.clone()),
+                    Err(error) => {
+                        log::warn!("Can't take {}: {error:#}", file.display());
+                        looked.refused.get_or_insert(error);
+                    }
+                }
             }
             Ok(_) => {}
             // Another program may just be downloading it.
             Err(error) => log::warn!("Can't look at {}: {error:#}", file.display()),
         }
     }
-    Ok(taken)
+    Ok(looked)
 }
 
 /// Stops asking for the files with these keys.
@@ -157,7 +172,7 @@ fn put(
         put_copy(file, &pack.path().join(within), &name, &hashes.sha512)?;
     } else {
         if games.is_empty() {
-            return Err(ErrorCode::InvalidRequest.into());
+            return Err(ErrorCode::NoGameYet.into());
         }
         for game in games {
             put_copy(file, &game.root().join(&within), &name, &hashes.sha512)?;
@@ -217,7 +232,9 @@ mod tests {
         std::fs::write(downloads.join("a (1).jar"), "right").unwrap();
         std::fs::write(downloads.join("other.zip"), "pack").unwrap();
         let games = [GameDir::minecraft(&mc_folder)];
-        let mut taken = look_into(&mc_folder, "alpha", &wanted, &downloads, &games).unwrap();
+        let looked = look_into(&mc_folder, "alpha", &wanted, &downloads, &games).unwrap();
+        assert!(looked.refused.is_none());
+        let mut taken = looked.taken;
         taken.sort();
         assert_eq!(taken, ["mods/a.jar", "resourcepacks/r.zip"]);
         assert_eq!(std::fs::read(pack.join("a.jar")).unwrap(), b"right");

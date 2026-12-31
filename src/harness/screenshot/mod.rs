@@ -23,6 +23,8 @@ mod game_settings;
 mod hit_test;
 mod installed_content;
 #[cfg(feature = "launcher")]
+mod launcher_only;
+#[cfg(feature = "launcher")]
 mod list;
 #[cfg(feature = "launcher")]
 mod log_tab;
@@ -137,6 +139,9 @@ enum Scene {
     /// launcher.
     #[cfg(feature = "launcher")]
     SignIn,
+    /// The pages without the other launchers, and the switch for it.
+    #[cfg(feature = "launcher")]
+    LauncherOnly,
     /// Quadrant Sync and Quadrant Share on the list of modpacks.
     Cloud,
     /// Frames from the page transitions.
@@ -198,6 +203,8 @@ impl Scene {
         Scene::Screenshots,
         #[cfg(feature = "launcher")]
         Scene::SignIn,
+        #[cfg(feature = "launcher")]
+        Scene::LauncherOnly,
         Scene::Cloud,
         Scene::Motion,
         Scene::Buttons,
@@ -250,6 +257,8 @@ impl Scene {
             Scene::Screenshots => "screenshots",
             #[cfg(feature = "launcher")]
             Scene::SignIn => "sign-in",
+            #[cfg(feature = "launcher")]
+            Scene::LauncherOnly => "launcher-only",
             Scene::Cloud => "cloud",
             Scene::Motion => "motion",
             Scene::Buttons => "buttons",
@@ -276,6 +285,7 @@ impl Scene {
                 | Scene::Worlds
                 | Scene::Screenshots
                 | Scene::SignIn
+                | Scene::LauncherOnly
         );
         #[cfg(not(feature = "launcher"))]
         false
@@ -340,6 +350,8 @@ impl Scene {
             Scene::Screenshots => entry_tabs::screenshots(stage, camera).await,
             #[cfg(feature = "launcher")]
             Scene::SignIn => sign_in::to_play(stage, camera).await,
+            #[cfg(feature = "launcher")]
+            Scene::LauncherOnly => launcher_only::pages(stage, camera).await,
             Scene::Cloud => account::cloud(stage, camera).await,
             Scene::Motion => motion::transitions(stage, camera).await,
             Scene::Buttons => motion::buttons(stage, camera).await,

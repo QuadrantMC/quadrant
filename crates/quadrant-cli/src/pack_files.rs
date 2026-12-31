@@ -305,6 +305,7 @@ pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
     let modpack = request.modpack;
     let mut missing = host.missing_files(&modpack).await?;
     let mut taken = Vec::new();
+    let mut refused = None;
     for file in request.files {
         let shown = file.display().to_string();
         let key = host
@@ -315,13 +316,15 @@ pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
         taken.push(key);
     }
     if let Some(folder) = request.look {
-        let found = host
+        let looked = host
             .look_for_missing_files(modpack.clone(), missing.clone(), folder)
             .await?;
-        missing.retain(|file| !found.contains(&file.key));
-        taken.extend(found);
+        missing.retain(|file| !looked.taken.contains(&file.key));
+        taken.extend(looked.taken);
+        refused = looked.refused;
     }
-    if request.leave_out {
+    // What was refused is there, so nobody gives it up yet.
+    if request.leave_out && refused.is_none() {
         let keys: Vec<_> = missing.iter().map(|file| file.key.clone()).collect();
         host.leave_out_missing_files(&modpack, &keys)?;
         missing.clear();
@@ -339,6 +342,7 @@ pub async fn missing(ctx: &Ctx, request: MissingArgs) -> Result<Report> {
         });
         lines.join("\n")
     })
+    .map(|report| report.failing_with(refused))
 }
 
 /// What `modpack missing` prints.
@@ -698,6 +702,50 @@ mod tests {
             "notes.txt  unknown  can't be added to a modpack"
         );
         assert!(ctx.out.print(report).is_err());
+    }
+
+    /// The resource pack has no game to go to.
+    #[cfg(feature = "launcher")]
+    #[tokio::test]
+    async fn what_was_taken_is_told_when_another_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_with_pack(dir.path()).await;
+        ctx.host
+            .set_config_value("launcherOnly", true.into())
+            .unwrap();
+        let missing = |path: &str, sha1: &str| {
+            serde_json::json!({
+                "from": "elsewhere", "path": path, "size": 1, "isOptional": false, "sha1": sha1,
+            })
+        };
+        let missing = serde_json::json!([
+            missing(
+                "resourcepacks/a.zip",
+                "86f7e437faa5a7fce15d1ddcb9eaeaea377667b8"
+            ),
+            missing("mods/b.jar", "e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98"),
+        ]);
+        let pack = ctx
+            .host
+            .get_minecraft_folder()
+            .unwrap()
+            .join("modpacks/Pack");
+        std::fs::write(pack.join(".quadrantMissing.json"), missing.to_string()).unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        std::fs::write(downloads.join("a.zip"), "a").unwrap();
+        std::fs::write(downloads.join("b.jar"), "b").unwrap();
+
+        let request = MissingArgs {
+            modpack: "Pack".to_string(),
+            files: Vec::new(),
+            look: Some(downloads),
+            leave_out: true,
+        };
+        let report = super::missing(&ctx, request).await.unwrap();
+        assert_eq!(json(&report)["taken"], serde_json::json!(["mods/b.jar"]));
+        assert!(ctx.out.print(report).is_err());
+        assert_eq!(ctx.host.count_missing_files("Pack").unwrap(), 1);
     }
 
     #[test]

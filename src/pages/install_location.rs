@@ -1,7 +1,7 @@
 //! The "Install to" picker for resource packs and shaders on the Search and
-//! mod install pages. A pack can go to the Minecraft folder or to a Prism
-//! Launcher instance; the picker shows only when there is more than one,
-//! which takes the Prism Launcher setting and a Prism Launcher install.
+//! mod install pages. A pack can go to the Minecraft folder, to a Prism
+//! Launcher instance or to one of Quadrant's own; the picker shows only when
+//! there is something else than the Minecraft folder.
 
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::select::{SearchableVec, Select, SelectState};
@@ -36,7 +36,17 @@ pub fn option_label(location: &ContentLocation) -> SharedString {
     }
 }
 
-/// The location the install page starts on. A single location is not a
+/// Whether the host has to be told which of `locations` is meant. By itself it
+/// takes the Minecraft folder.
+fn is_choice(locations: &[ContentLocation]) -> bool {
+    match locations {
+        [] => false,
+        [only] => only.kind != ContentLocationKind::Minecraft,
+        _ => true,
+    }
+}
+
+/// The location the install page starts on. The Minecraft folder alone is not a
 /// choice, so nothing is sent. With a target modpack, following it stays the
 /// default; without one, the first location. The opener's choice wins while
 /// that location is still listed.
@@ -46,7 +56,8 @@ pub fn initial_location(
     opener: Option<&str>,
 ) -> Option<String> {
     let opened = opener.and_then(|id| locations.iter().find(|location| location.id == id));
-    let fallback = (locations.len() > 1 && !has_target).then(|| &locations[0]);
+    let fallback = locations.first();
+    let fallback = fallback.filter(|_| is_choice(locations) && !has_target);
     opened.or(fallback).map(|location| location.id.clone())
 }
 
@@ -163,7 +174,7 @@ impl LocationPicker {
     /// [`Self::selected`], while there is something to choose from.
     pub fn choice(&self, cx: &App) -> Option<Option<String>> {
         let choice = || self.select.read(cx).selected_value().cloned().flatten();
-        (self.locations.len() > 1).then(choice)
+        is_choice(&self.locations).then(choice)
     }
 
     /// Picks as the user does.
@@ -174,9 +185,9 @@ impl LocationPicker {
         });
     }
 
-    /// The select, while there is more than one location to choose from.
+    /// The select, while there is something to choose from.
     pub fn select(&self) -> Option<Select<SearchableVec<Choice<Option<String>>>>> {
-        (self.locations.len() > 1).then(|| Select::new(&self.select))
+        is_choice(&self.locations).then(|| Select::new(&self.select))
     }
 }
 
@@ -267,7 +278,12 @@ mod tests {
         assert_eq!(
             initial_location(&locations[..1], false, None),
             None,
-            "one location is no choice"
+            "the host takes the Minecraft folder by itself"
+        );
+        assert_eq!(
+            initial_location(&locations[1..], false, None).as_deref(),
+            Some("prism:survival"),
+            "but no other"
         );
     }
 }
