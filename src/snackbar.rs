@@ -307,7 +307,9 @@ impl Shown {
                 .debug_selector(|| format!("snackbar-{}", action.name))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.expire(generation, cx);
-                    press(window, cx);
+                    let press = press.clone();
+                    // It may show a snackbar, and this one is being updated.
+                    window.defer(cx, move |window, cx| press(window, cx));
                 }))
         });
         let actions = (!self.actions.is_empty())
@@ -585,7 +587,10 @@ mod tests {
         let done = Rc::new(std::cell::Cell::new(0));
         let undo = done.clone();
         cx.update(|_, cx| {
-            let undo = Action::new("cancel", move |_, _| undo.set(undo.get() + 1));
+            let undo = Action::new("cancel", move |_, cx| {
+                undo.set(undo.get() + 1);
+                show(cx, SnackbarKind::Success, "Back");
+            });
             offer(cx, SnackbarKind::Deleted, "Gone", vec![undo]);
         });
         at_rest(cx);
@@ -594,7 +599,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| text(cx)), Some("Gone".into()));
         let button = cx.debug_bounds("snackbar-cancel").unwrap().center();
         cx.simulate_click(button, Modifiers::default());
-        assert_eq!(cx.update(|_, cx| text(cx)), None);
+        assert_eq!(cx.update(|_, cx| text(cx)), Some("Back".into()));
         assert_eq!(done.get(), 1);
         assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);
     }
