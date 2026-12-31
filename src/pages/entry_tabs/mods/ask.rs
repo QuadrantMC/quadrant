@@ -2,8 +2,8 @@
 //! with them, and before they are deleted.
 
 use gpui::{
-    Context, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    Context, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity,
+    Window, div,
 };
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use quadrant_core::modpacks::{
@@ -13,7 +13,7 @@ use quadrant_core::modpacks::{
 
 use super::{ModsTab, text};
 use crate::{
-    dialog::{self, Ask},
+    dialog::Ask,
     i18n::{t, t_count, t_with},
     snackbar::{self, SnackbarKind},
     theme::Tone,
@@ -122,13 +122,10 @@ fn with_others(
 ) {
     let tab: WeakEntity<ModsTab> = cx.weak_entity();
     let (kept, alone) = ((tab.clone(), turned.clone()), (tab.clone(), turned.clone()));
-    let body = move |_: &mut Window, _: &mut gpui::App| {
+    let body = move |_: &mut Window, cx: &mut gpui::App| {
         let (tab, turned) = alone.clone();
-        let only = widgets::block_button("only-these", Tone::Control, words.only.clone(), None)
-            .w_auto()
+        let only = widgets::pill_button("only-these", Tone::Control, words.only.clone(), None, cx)
             .max_w_full()
-            .px_4()
-            .min_h_10()
             .debug_selector(|| "only-these".into())
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
@@ -164,7 +161,12 @@ pub fn delete(
     cx: &mut Context<ModsTab>,
 ) {
     let names = tab.names(&deleted);
-    let mut says = Vec::new();
+    let mut says: Vec<SharedString> = Vec::new();
+    if deleted.len() > 1 {
+        let all = text::names(names.iter().map(|name| name.as_ref()));
+        says.push(format!("{all}.").into());
+    }
+    says.push(t_count("modsDeleteText", deleted.len(), &[]));
     if !needing.is_empty() {
         says.push(t_count(
             if deleted.len() == 1 {
@@ -176,14 +178,9 @@ pub fn delete(
             &[("names", &related(&needing))],
         ));
     }
-    if deleted.len() > 1 {
-        let all = text::names(names.iter().map(|name| name.as_ref()));
-        says.push(format!("{all}.").into());
-    }
-    says.push(t_count("modsDeleteText", deleted.len(), &[]));
     let tab = cx.weak_entity();
     Ask::destructive(of("deleteMods", &names), t("delete")).open(
-        dialog::text(says.join(" ")),
+        move |_, _| v_flex().gap_2().children(says.iter().cloned()),
         move |_, cx| {
             let _ = tab.update(cx, |tab, cx| tab.delete_now(deleted, cx));
         },

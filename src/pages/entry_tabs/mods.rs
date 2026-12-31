@@ -68,7 +68,7 @@ use unlisted::Unlisted;
 use updates::Updates;
 
 /// About one row, for the scrollbar until rows are measured.
-const ROW_HINT: gpui::Pixels = px(76.);
+const ROW_HINT: gpui::Pixels = px(80.);
 
 /// What the tab shows.
 enum Shown {
@@ -261,6 +261,9 @@ impl ModsTab {
             if let Some(selection) = &mut self.selection {
                 selection.retain(|item| rows::has(pack, item));
             }
+            if pack.mods.is_empty() && pack.unlisted.is_empty() {
+                self.selection = None;
+            }
             self.updates.keep_due(pack);
             self.unlisted.keep_there(pack);
             let entries = pack.mods.iter();
@@ -351,7 +354,7 @@ impl ModsTab {
             }
             // What is offered depends on them.
             (Change::Rules(_), Ok(_)) if self.updates.were_checked() => {
-                self.check_again(ended.op.items.clone(), cx);
+                self.check(Some(ended.op.items.clone()), cx);
             }
             _ => {}
         }
@@ -465,7 +468,20 @@ impl ModsTab {
         Some(progress.download.clamp(0, 100) as u8)
     }
 
+    /// Whether the files must stay as they are, which it then says: a dialog can
+    /// be open since before the game was started.
+    fn refuses(&self, cx: &mut App) -> bool {
+        let played = self.is_played(cx);
+        if played {
+            snackbar::show(cx, SnackbarKind::Warning, t("modsWhilePlaying"));
+        }
+        played
+    }
+
     fn start(&self, items: Vec<PackItem>, change: Change, cx: &mut App) -> bool {
+        if !matches!(change, Change::Rules(_)) && self.refuses(cx) {
+            return false;
+        }
         let op = PackOp {
             modpack: self.name.clone(),
             items,
@@ -626,7 +642,7 @@ impl Render for ModsTab {
         }
         let parts = match self.shown {
             Shown::Mods => self.mod_parts(cx),
-            Shown::Updates => self.update_parts(cx),
+            Shown::Updates => self.update_parts(),
             Shown::Uploads => Vec::new(),
         };
         let (bar, body): (AnyElement, AnyElement) = match (&self.shown, &self.uploads) {
@@ -644,7 +660,7 @@ impl Render for ModsTab {
                 self.list.show(&mut self.parts, parts);
                 let rows = list(
                     self.list.state.clone(),
-                    cx.processor(|this, ix, window, cx| this.render_part(ix, window, cx)),
+                    cx.processor(|this, ix, _, cx| this.render_part(ix, cx)),
                 );
                 let bar = match self.shown {
                     Shown::Updates => self.updates_bar(cx),

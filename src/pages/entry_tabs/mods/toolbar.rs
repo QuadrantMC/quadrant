@@ -3,8 +3,8 @@
 
 use gpui::{
     Anchor, AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, rems,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled,
+    div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{Icon, h_flex, input::Input, menu::DropdownMenu as _, tooltip::Tooltip};
 use quadrant_core::modpacks::items::{PackItem, RulesChange};
@@ -25,22 +25,22 @@ impl ModsTab {
         if self.selection.is_some() {
             return self.selection_bar(cx);
         }
-        let changeable = self.is_changeable();
+        // What there is to do without mods is in the empty list.
+        if self.rows.is_empty() {
+            return div().into_any_element();
+        }
         let bar = h_flex().flex_wrap().gap_2().px_4().pb_4();
         bar.child(self.search_field(cx))
-            .when(changeable, |this| {
-                this.when(!self.rows.is_empty(), |this| {
-                    this.child(self.updates_button(cx)).child(
-                        widgets::pill_button("select", Tone::Control, t("select"), None, cx)
-                            .debug_selector(|| "select".into())
-                            .map(widgets::disabled_when(!self.is_selectable()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.selection = Some(Vec::new());
-                                cx.notify();
-                            })),
-                    )
-                })
-                .child(self.add_button(cx))
+            .when(self.is_changeable(), |this| {
+                let select = widgets::pill_button("select", Tone::Control, t("select"), None, cx)
+                    .debug_selector(|| "select".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.selection = Some(Vec::new());
+                        cx.notify();
+                    }));
+                this.child(self.updates_button(cx))
+                    .child(select)
+                    .child(self.add_button(cx))
             })
             .into_any_element()
     }
@@ -103,7 +103,7 @@ impl ModsTab {
     }
 
     /// The main thing to do here, with the other way to do it beside it.
-    fn add_button(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn add_button(&self, cx: &mut Context<Self>) -> gpui::Div {
         let name = self.name.clone();
         let more = widgets::filled("add-from", Tone::Positive, cx)
             .debug_selector(|| "add-from".into())
@@ -146,7 +146,7 @@ impl ModsTab {
             .iter()
             .map(|&place| self.rows[place].item.clone())
             .collect();
-        let all = every.iter().all(|item| selection.contains(item));
+        let all = !every.is_empty() && every.iter().all(|item| selection.contains(item));
         let frozen = self.is_frozen(cx) || picked.iter().any(|row| self.is_busy(&row.item, cx));
         let nothing = picked.is_empty();
         let on = !picked.iter().any(|row| self.is_on(row));
@@ -160,25 +160,26 @@ impl ModsTab {
                 .iter()
                 .all(|row| row.listed.is_none() || row.state.locked);
         let count = t_count("modsSelected", picked.len(), &[]);
-        let button = |name: &'static str, label, icon: Option<MdIcon>, cx: &App| {
-            widgets::small_pill_button(name, Tone::Control, label, None, cx)
+        let button = |name: &'static str, tone, label, cx: &App| {
+            widgets::small_pill_button(name, tone, label, None, cx)
                 .debug_selector(move || name.into())
-                .when_some(icon, |this, icon| this.icon(Icon::new(icon).size_4()))
         };
-        let select_all = button(
-            "select-all",
-            t(if all {
-                "selectNone"
-            } else {
-                "installedContentSelectAll"
-            }),
-            None,
-            cx,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.selection = Some(if all { Vec::new() } else { every.clone() });
-            cx.notify();
-        }));
+        let state = match (all, picked.is_empty()) {
+            (true, _) => Toggled::True,
+            (false, true) => Toggled::False,
+            (false, false) => Toggled::Mixed,
+        };
+        // Over the ticks of the rows.
+        let select_all = widgets::tick_row("select-all", t("installedContentSelectAll"), state)
+            .debug_selector(|| "select-all".into())
+            .w_auto()
+            .ml_4()
+            .mr_auto()
+            .child(div().font_weight(FontWeight::EXTRA_BOLD).child(count))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selection = Some(if all { Vec::new() } else { every.clone() });
+                cx.notify();
+            }));
         let switched: Vec<_> = picked
             .iter()
             .filter(|row| self.is_on(row) != on && !row.is_missing())
@@ -186,8 +187,8 @@ impl ModsTab {
             .collect();
         let switch = button(
             "selected-switch",
+            Tone::Control,
             t(if on { "turnOn" } else { "turnOff" }),
-            None,
             cx,
         )
         .map(widgets::disabled_when(frozen || switched.is_empty()))
@@ -195,7 +196,7 @@ impl ModsTab {
             this.switch(switched.clone(), on, window, cx);
         }));
         let updated = listed.clone();
-        let update = button("selected-update", t("update"), Some(MdIcon::Update), cx)
+        let update = button("selected-update", Tone::Control, t("update"), cx)
             .map(widgets::disabled_when(listed.is_empty() || locked))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_updates(Some(updated.clone()), cx);
@@ -203,8 +204,8 @@ impl ModsTab {
         let no_items = listed.is_empty();
         let lock = button(
             "selected-lock",
+            Tone::Control,
             t(if locked { "allowUpdates" } else { "noUpdates" }),
-            Some(MdIcon::Lock),
             cx,
         )
         .map(widgets::disabled_when(no_items))
@@ -216,35 +217,25 @@ impl ModsTab {
             this.set_rules(listed.clone(), rules, cx);
         }));
         let deleted = selection.clone();
-        let delete =
-            widgets::small_pill_button("selected-delete", Tone::Destructive, t("delete"), None, cx)
-                .debug_selector(|| "selected-delete".into())
-                .icon(Icon::new(MdIcon::Delete).size_4())
-                .map(widgets::disabled_when(frozen || nothing))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.delete(deleted.clone(), window, cx);
-                }));
-        let done =
-            widgets::small_pill_button("selected-done", Tone::Primary, t("missingDone"), None, cx)
-                .debug_selector(|| "selected-done".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.selection = None;
-                    cx.notify();
-                }));
+        let delete = button("selected-delete", Tone::Destructive, t("delete"), cx)
+            .map(widgets::disabled_when(frozen || nothing))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.delete(deleted.clone(), window, cx);
+            }));
+        let done = button("selected-done", Tone::Primary, t("missingDone"), cx).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.selection = None;
+                cx.notify();
+            }),
+        );
         h_flex()
             .debug_selector(|| "selection-bar".into())
             .flex_wrap()
             .gap_2()
             .px_4()
             .pb_4()
-            .child(
-                div()
-                    .mr_auto()
-                    .pr_2()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(count),
-            )
-            .children([select_all, switch, update, lock, delete, done])
+            .child(select_all)
+            .children([switch, update, lock, delete, done])
             .into_any_element()
     }
 

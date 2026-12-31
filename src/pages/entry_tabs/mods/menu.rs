@@ -41,7 +41,6 @@ const PRERELEASES: [(PrereleaseChoice, &str, &str); 3] = [
 pub(super) fn button(
     tab: &ModsTab,
     row: &ModRow,
-    _: &Window,
     cx: &mut Context<ModsTab>,
 ) -> impl IntoElement + use<> {
     let selector = format!("more-{}", row.name);

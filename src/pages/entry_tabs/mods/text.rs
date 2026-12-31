@@ -26,6 +26,19 @@ pub fn names<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     }
 }
 
+/// `version` of a mod without the Minecraft version at its end, which is the
+/// modpack's anyway: "0.8.14" for "0.8.14+mc1.21.1".
+pub fn short_version(version: &str, minecraft: &str) -> SharedString {
+    let short = version.rsplit_once(['+', '-']).filter(|(number, end)| {
+        let game = end.strip_prefix("mc").unwrap_or(end);
+        !number.is_empty() && game.contains('.') && minecraft.starts_with(game)
+    });
+    short
+        .map_or(version, |(number, _)| number)
+        .to_string()
+        .into()
+}
+
 /// The words for an error whose key or words the host wrote down.
 pub fn reason(reason: &str) -> SharedString {
     describe(anyhow::anyhow!(reason.to_string()))
@@ -81,6 +94,23 @@ mod tests {
         assert_eq!(names(all[..2].iter().copied()), "A and B");
         assert_eq!(names(all[..5].iter().copied()), "A, B, C, D and E");
         assert_eq!(names(all), "A, B, C, D and 3 more");
+    }
+
+    #[test]
+    fn a_version_goes_without_the_minecraft_version_of_the_modpack() {
+        for (version, short) in [
+            ("0.8.14+mc1.21.1", "0.8.14"),
+            ("0.103.0+1.21.1", "0.103.0"),
+            ("5.2.4.1+mc1.21", "5.2.4.1"),
+            ("1.12.0-mc1.21.1", "1.12.0"),
+            // Says something: it's for another one, or a build.
+            ("0.8.14+mc1.21.4", "0.8.14+mc1.21.4"),
+            ("1.8.14-beta.1", "1.8.14-beta.1"),
+            ("2.0-1", "2.0-1"),
+            ("1.21.1", "1.21.1"),
+        ] {
+            assert_eq!(short_version(version, "1.21.1"), short);
+        }
     }
 
     #[test]

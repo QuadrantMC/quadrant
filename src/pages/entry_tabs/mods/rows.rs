@@ -4,7 +4,7 @@ use std::{cmp::Reverse, path::PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     accesskit::{Role, Toggled},
     div,
     prelude::FluentBuilder as _,
@@ -16,7 +16,7 @@ use quadrant_core::{
     modpacks::{items::PackItem, needs::PackNeeds},
 };
 
-use super::{ModsTab, New, Shown, menu};
+use super::{ModsTab, New, menu, text};
 use crate::{
     assets::MdIcon,
     i18n::{t, t_count, t_with},
@@ -145,7 +145,9 @@ pub fn rows(pack: Option<&LocalModpack>, needs: Option<&PackNeeds>, cx: &mut App
         Some(match needs.jar_of(item) {
             None => Jar::Missing,
             Some(jar) => Jar::There {
-                version: jar.version.map(|version| version.to_string().into()),
+                version: jar
+                    .version
+                    .map(|version| text::short_version(version, &pack.version)),
                 path: jar.path.to_path_buf(),
             },
         })
@@ -255,22 +257,17 @@ impl ModsTab {
 
     /// The part of the list at `ix`, in its slice of the panel that the rows
     /// sit on.
-    pub(super) fn render_part(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_part(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(part) = self.parts.get(ix).copied() else {
             return div().into_any_element();
         };
         let before = ix.checked_sub(1).and_then(|ix| self.parts.get(ix));
         let after = self.parts.get(ix + 1);
         let content = match part {
-            Part::Mod(place) => self.render_mod(place, window, cx),
+            Part::Mod(place) => self.render_mod(place, cx),
             Part::UnlistedHead => self.render_unlisted_head(cx),
             Part::Update(part) => {
-                let slice = self.render_update_part(part, window, cx);
+                let slice = self.render_update_part(part, cx);
                 let slice = in_panel(slice, before, part.panel(), after);
                 return self.come(slice, New::Updates);
             }
@@ -284,7 +281,8 @@ impl ModsTab {
             Part::Sync => return above(div().children(self.sync_panel.clone())),
             Part::Nothing => {
                 let empty =
-                    widgets::empty_state(MdIcon::Extension, t("noModsYet"), t("noModsYetHint"));
+                    widgets::empty_state(MdIcon::Extension, t("noModsYet"), t("noModsYetHint"))
+                        .child(self.add_button(cx).mt_5());
                 return self.come(div().px_4().child(empty), New::Mods);
             }
             Part::NoMatch => return above(self.render_no_match(cx)),
@@ -325,7 +323,7 @@ impl ModsTab {
             )
     }
 
-    fn render_mod(&self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_mod(&self, place: usize, cx: &mut Context<Self>) -> Div {
         let row = &self.rows[place];
         let selecting = self.selection.as_ref();
         let is_selected = selecting.is_some_and(|selection| selection.contains(&row.item));
@@ -359,7 +357,7 @@ impl ModsTab {
             .child(self.render_about(row, self.is_on(row), self.badges(row, cx), line, cx))
             .children(self.render_proposals(row, cx))
             .child(self.render_switch(row, cx))
-            .child(menu::button(self, row, window, cx));
+            .child(menu::button(self, row, cx));
         div().child(card)
     }
 
@@ -499,11 +497,6 @@ impl ModsTab {
             }
             cx.notify();
         }
-    }
-
-    /// Whether the list shows and has something to select.
-    pub(super) fn is_selectable(&self) -> bool {
-        matches!(self.shown, Shown::Mods) && !self.rows.is_empty()
     }
 }
 

@@ -42,6 +42,8 @@ pub struct Ask {
     title: SharedString,
     confirm: SharedString,
     destructive: bool,
+    /// Whether there is only something to read, and so nothing to cancel.
+    reading: bool,
     of_launcher: bool,
     /// Taken by the first answer: until the next frame a second press still
     /// reaches the closed dialog, and must not close the one that followed.
@@ -55,6 +57,7 @@ impl Ask {
             title: title.into(),
             confirm: confirm.into(),
             destructive: false,
+            reading: false,
             of_launcher: false,
             on_cancel: Rc::new(Cell::new(Some(Box::new(|_, _| {})))),
         }
@@ -66,6 +69,14 @@ impl Ask {
         Self {
             destructive: true,
             ..Self::new(title, confirm)
+        }
+    }
+
+    /// With something to read, which every way to close the dialog leaves.
+    pub fn reading(title: impl Into<SharedString>) -> Self {
+        Self {
+            reading: true,
+            ..Self::new(title, t("missingDone"))
         }
     }
 
@@ -203,7 +214,7 @@ impl Ask {
                     footer
                         .justify_start()
                         .child(confirm_button)
-                        .child(cancel_button)
+                        .children((!self.reading).then_some(cancel_button))
                 })
         });
         id.set(Some(opened));

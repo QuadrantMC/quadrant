@@ -6,6 +6,7 @@
 use std::{
     io::{Cursor, Write as _},
     path::Path,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -41,7 +42,7 @@ const LARGE: &str = "Everything at once";
 
 /// The project's id, its Fabric id, the id of the file, the file, its version
 /// and what it needs.
-const MODS: [(&str, &str, &str, &str, &str, &[&str]); 7] = [
+const MODS: [(&str, &str, &str, &str, &str, &[&str]); 8] = [
     (
         "P7dR8mSH",
         "fabric-api",
@@ -97,6 +98,15 @@ const MODS: [(&str, &str, &str, &str, &str, &[&str]); 7] = [
         "ferritecore-7.0.0-fabric.jar",
         "7.0.0",
         &[],
+    ),
+    // What is newer is a beta.
+    (
+        "9eGKb6K1",
+        "voicechat",
+        "VS5X7jZd",
+        "voicechat-fabric-1.21.1-2.6.22.jar",
+        "1.21.1-2.6.22",
+        &["fabric-api"],
     ),
 ];
 
@@ -223,7 +233,7 @@ async fn make(host: QuadrantHost) -> Result<()> {
     )?;
     host.set_mod_rules(
         PACK,
-        &[listed("YL57xq9U")],
+        &[listed("9eGKb6K1")],
         RulesChange {
             prereleases: Some(PrereleaseChoice::Always),
             ..RulesChange::default()
@@ -294,6 +304,8 @@ pub async fn tab(stage: &Stage, camera: &Camera) -> Result<()> {
     in_frame(stage, PACK, async |tab| {
         let base = stage.update(|_, cx| Prefs::global(cx).clone())?;
         shoot(stage, camera, &tab, "").await?;
+        #[cfg(feature = "launcher")]
+        while_playing(stage, camera).await?;
         stage.resize(SMALLEST)?;
         for (name, prefs) in looks(&base) {
             apply(stage, prefs)?;
@@ -316,6 +328,59 @@ pub async fn tab(stage: &Stage, camera: &Camera) -> Result<()> {
         .await?;
     }
     Ok(())
+}
+
+/// The tab while the game runs that has the modpack.
+#[cfg(feature = "launcher")]
+async fn while_playing(stage: &Stage, camera: &Camera) -> Result<()> {
+    use quadrant_core::{
+        events::{PlayingAs, RunningGame},
+        launcher::{instance::NewInstance, options::InstanceOptions},
+    };
+    use quadrant_host::launcher::InstanceState;
+
+    use crate::instances::Instances;
+
+    let game = NewInstance {
+        name: PACK.into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let made = stage.update(|_, cx| {
+        Backend::global(cx).run(cx, |host| async move {
+            let launcher = host.launcher();
+            launcher.create(game)?;
+            let made = launcher.list()?;
+            for info in &made.instances {
+                launcher.delete(info.instance.id()).await?;
+            }
+            Ok(made)
+        })
+    })?;
+    let mut infos = made.await?;
+    for info in &mut infos.instances {
+        info.modpack = Some(PACK.into());
+        info.state = InstanceState::Running {
+            game: RunningGame {
+                started: chrono::Utc::now(),
+                player: PlayingAs::Player {
+                    name: "Alex".into(),
+                },
+                minecraft_version: "1.21.1".into(),
+                loader: None,
+                java: 21,
+            },
+        };
+    }
+    let show = |infos| {
+        stage.update(|_, cx| {
+            Instances::global(cx).update(cx, |instances, cx| instances.preview(infos, cx))
+        })
+    };
+    show(infos)?;
+    camera.take(stage, "mods-tab/playing.png").await?;
+    show(Default::default())
 }
 
 /// The looks besides the default one.
@@ -353,7 +418,7 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     let menu = stage.update(|window, _| {
         let rem = window.rem_size();
         let width = window.viewport_size().width;
-        point(width - rems(3.4) * rem, rems(15.6) * rem)
+        point(width - rems(4.9) * rem, rems(17.6) * rem)
     })?;
     stage.press(menu, 1)?;
     stage.draw()?;
@@ -395,10 +460,16 @@ async fn shoot(stage: &Stage, camera: &Camera, tab: &Entity<ModsTab>, suffix: &s
     press(Press::Updates)?;
     if suffix.is_empty() {
         stage.draw()?;
+        stage.timer(Duration::from_millis(300)).await;
         camera.take_now(stage, &picture("updates-checking"))?;
     }
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, &picture("updates")).await?;
+    if ["", "-uk"].contains(&suffix) {
+        stage.resize_height(1400.)?;
+        camera.take(stage, &picture("updates-all")).await?;
+        stage.resize(if suffix.is_empty() { WINDOW } else { SMALLEST })?;
+    }
     press(Press::News("Sodium"))?;
     stage.timer(NETWORK_SETTLE).await;
     camera.take(stage, &picture("updates-news")).await?;

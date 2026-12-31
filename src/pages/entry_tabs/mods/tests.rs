@@ -80,7 +80,17 @@ fn is_on(dir: &Path, id: &str) -> bool {
 }
 
 fn open(dir: &Path, cx: &mut TestAppContext) -> (Entity<ModsTab>, VisualTestContext) {
-    let (tab, mut cx) = test_app::open(dir, cx, |window, cx| ModsTab::new(PACK.into(), window, cx));
+    open_showing(&[], dir, cx)
+}
+
+fn open_showing(
+    features: &[&str],
+    dir: &Path,
+    cx: &mut TestAppContext,
+) -> (Entity<ModsTab>, VisualTestContext) {
+    let (tab, mut cx) = test_app::open_showing(features, dir, cx, |window, cx| {
+        ModsTab::new(PACK.into(), window, cx)
+    });
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
     wait_for(&mut cx, "the jars to be read", |cx| {
@@ -413,4 +423,57 @@ fn a_change_that_fails_leaves_the_switch_as_it_was(cx: &mut TestAppContext) {
         cx.update(|_, cx| snackbar::text(cx).is_some())
     });
     tab.read_with(&cx, |tab, _| assert!(tab.switching.0.is_empty()));
+}
+
+#[cfg(feature = "launcher")]
+#[gpui::test]
+fn nothing_changes_the_files_of_a_game_that_runs(cx: &mut TestAppContext) {
+    use quadrant_core::{
+        events::{HostEvent, InstanceChange, InstanceEvent},
+        launcher::{instance::NewInstance, options::InstanceOptions},
+        models::{InstallProgress, Step, Transfer},
+    };
+
+    use crate::{backend::Backend, events, instances::Instances};
+
+    let dir = tempfile::tempdir().unwrap();
+    write_pack(dir.path());
+    let (tab, mut cx) = open_showing(&["launcher"], dir.path(), cx);
+    let launcher = cx.update(|_, cx| Backend::global(cx).host().launcher().clone());
+    let game = NewInstance {
+        name: "Survival".into(),
+        minecraft_version: "1.21.1".into(),
+        loader: None,
+        options: InstanceOptions::default(),
+    };
+    let id = launcher.create(game).unwrap().id().to_string();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(launcher.apply_modpack(&id, PACK, false))
+        .unwrap();
+    let instances = cx.update(|_, cx| Instances::global(cx));
+    instances.update(&mut cx, |instances, cx| instances.refresh(cx));
+    wait_for(&mut cx, "the instance", |cx| {
+        instances.read_with(cx, |it, _| it.of_modpack(PACK).is_some())
+    });
+
+    // Asked before the game was started, answered after it.
+    click(&mut cx, "switch-Sodium");
+    test_app::at_rest(&mut cx);
+    // Play gets what the game needs first.
+    let started = InstanceEvent {
+        instance: id,
+        change: InstanceChange::Installing(InstallProgress {
+            step: Step::Assets,
+            transfer: Transfer::default(),
+        }),
+    };
+    events::report(HostEvent::Instance(started), &mut cx);
+    click(&mut cx, "confirm");
+    wait_until_idle(&tab, &mut cx);
+    click(&mut cx, "switch-Lithium");
+    wait_until_idle(&tab, &mut cx);
+    for id in ["sodium", "iris", "lithium"] {
+        assert!(is_on(dir.path(), id), "{id}");
+    }
 }

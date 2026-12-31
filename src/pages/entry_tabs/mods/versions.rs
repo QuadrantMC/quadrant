@@ -63,6 +63,7 @@ pub fn open(tab: &mut ModsTab, item: &PackItem, window: &mut Window, cx: &mut Co
     let entry = listed.entry.clone();
     let versions = cx.new(|cx| Versions::new(pack, entry, cx));
     let (shown, asked, confirmed) = (versions.clone(), versions.clone(), versions);
+    let tab = cx.weak_entity();
     Ask::new(title, t("packInstall")).open_form(
         move |_, _| shown.clone(),
         move |cx| match asked.read(cx).picked {
@@ -70,7 +71,8 @@ pub fn open(tab: &mut ModsTab, item: &PackItem, window: &mut Window, cx: &mut Co
             None => Ready::No,
         },
         move |id, window, cx| {
-            if let Some(op) = confirmed.read(cx).install() {
+            let refuses = tab.update(cx, |tab, cx| tab.refuses(cx)).unwrap_or(true);
+            if let Some(op) = confirmed.read(cx).install().filter(|_| !refuses) {
                 window.close_dialog_by_id(id, cx);
                 InFlight::start(op, cx);
             }

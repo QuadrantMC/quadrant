@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use futures::FutureExt as _;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task,
     accesskit::{Role, Toggled},
     div,
     prelude::FluentBuilder as _,
@@ -301,14 +301,9 @@ impl ModsTab {
         self.check(None, cx);
     }
 
-    /// Looks again for updates of `items`.
-    pub(super) fn check_again(&mut self, items: Vec<PackItem>, cx: &mut Context<Self>) {
-        self.check(Some(items), cx);
-    }
-
     /// Looks for updates of `items`, or of all. What an unfinished check was
     /// after is looked for again with them.
-    fn check(&mut self, items: Option<Vec<PackItem>>, cx: &mut Context<Self>) {
+    pub(super) fn check(&mut self, items: Option<Vec<PackItem>>, cx: &mut Context<Self>) {
         let Some(pack) = self.pack.clone() else {
             return;
         };
@@ -353,7 +348,7 @@ impl ModsTab {
         }
     }
 
-    pub(super) fn update_parts(&self, _: &App) -> Vec<rows::Part> {
+    pub(super) fn update_parts(&self) -> Vec<rows::Part> {
         let updates = &self.updates;
         let mut parts = vec![Part::Prereleases];
         if updates.error.is_some() {
@@ -384,12 +379,7 @@ impl ModsTab {
         parts.into_iter().map(rows::Part::Update).collect()
     }
 
-    pub(super) fn render_update_part(
-        &self,
-        part: Part,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn render_update_part(&self, part: Part, cx: &mut Context<Self>) -> Div {
         let checked = |place: usize| self.updates.found().get(place);
         let with_row = |place: usize| {
             let checked = checked(place)?;
