@@ -33,18 +33,36 @@ use tokio::time::timeout;
 use crate::{QuadrantHost, config_store::ConfigStore};
 
 impl QuadrantHost {
+    /// The modpacks in the Minecraft folder. None of them is applied while
+    /// Minecraft Launcher is none of [`Self::other_launchers`].
     pub async fn get_modpacks(&self, hide_free: bool) -> Result<Vec<LocalModpack>> {
-        get_modpacks(&self.get_minecraft_folder()?, hide_free).await
+        let mut modpacks = get_modpacks(&self.get_minecraft_folder()?, hide_free).await?;
+        if !self.other_launchers()?.minecraft {
+            for modpack in &mut modpacks {
+                modpack.is_applied = false;
+            }
+        }
+        Ok(modpacks)
     }
 
-    /// The modpack `name`, or `ModpackMissing`.
+    /// The modpack `name` as [`Self::get_modpacks`] has it, or `ModpackMissing`.
     pub async fn get_modpack(&self, name: &str) -> Result<LocalModpack> {
-        require_modpack(&self.inner.config_store, name).await
+        let mut modpack = require_modpack(&self.inner.config_store, name).await?;
+        modpack.is_applied &= self.other_launchers()?.minecraft;
+        Ok(modpack)
     }
 
-    /// See [`summarize_modpacks`].
+    /// See [`summarize_modpacks`]. None is applied while [`Self::get_modpacks`]
+    /// has none that is.
     pub fn summarize_modpacks(&self) -> Result<Vec<PackSummary>> {
-        summarize_modpacks(&self.get_minecraft_folder()?)
+        let mut packs = summarize_modpacks(&self.get_minecraft_folder()?)?;
+        if !self.other_launchers()?.minecraft {
+            for pack in &mut packs {
+                pack.is_applied = false;
+            }
+            packs.sort_by_cached_key(|pack| pack.name.to_lowercase());
+        }
+        Ok(packs)
     }
 
     pub async fn create_modpack(
@@ -174,7 +192,10 @@ impl QuadrantHost {
         replaced_by_install(&self.get_minecraft_folder()?, name, cloud_id)
     }
 
+    /// Applies a modpack for Minecraft Launcher, or fails with `LauncherOnly`
+    /// while that is none of [`Self::other_launchers`].
     pub fn frontend_apply_modpack(&self, name: String) -> Result<()> {
+        self.inner.places.require_others()?;
         apply_modpack(&self.get_minecraft_folder()?, &name)
     }
 
@@ -182,6 +203,7 @@ impl QuadrantHost {
     /// are. The version is only a label, so the pack has none when the
     /// connection is down or slow.
     pub async fn clear_applied_modpack(&self) -> Result<()> {
+        self.inner.places.require_others()?;
         let versions = timeout(Duration::from_secs(3), get_versions())
             .await
             .unwrap_or_else(|late| Err(late.into()))

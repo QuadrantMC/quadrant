@@ -12,22 +12,23 @@ use quadrant_core::{
     settings,
 };
 
-use crate::{config_store::ConfigStore, modpacks::require_modpack};
+use crate::{config_store::ConfigStore, modpacks::require_modpack, places::Places};
 
 /// The Prism Launcher on this computer, if the settings let Quadrant use it.
 #[derive(Clone)]
 pub(crate) struct PrismLauncher {
     config: ConfigStore,
+    places: Places,
 }
 
 impl PrismLauncher {
-    pub(crate) fn new(config: ConfigStore) -> Self {
-        Self { config }
+    pub(crate) fn new(config: ConfigStore, places: Places) -> Self {
+        Self { config, places }
     }
 
-    /// The instances folder whatever the setting says, for keeping links
+    /// The instances folder whatever the settings say, for keeping links
     /// Quadrant already made from going stale. A modpack renamed or deleted
-    /// while the feature is off must still not leave an instance pointing at a
+    /// while Prism is no place for one must still not leave an instance pointing at a
     /// folder that is not there.
     pub(crate) fn instances_dir_for_maintenance(&self) -> Result<Option<PathBuf>> {
         let override_dir = self
@@ -38,20 +39,31 @@ impl PrismLauncher {
         Ok(prism::find_data_dir(override_dir).map(|data_dir| prism::instances_dir(&data_dir)))
     }
 
-    /// The instances folder for callers that list, or `None` when the feature
-    /// is off or Prism is not installed where Quadrant can see it. The single
+    /// The instances folder for callers that list, or `None` when Prism is none
+    /// of the other launchers or Prism is not installed where Quadrant can see it. The single
     /// gate every read-only Prism path goes through.
     pub(crate) fn instances_dir(&self) -> Result<Option<PathBuf>> {
-        if !self.config.get(&settings::PRISM_LAUNCHER)? {
+        if !self.places.others()?.prism {
             return Ok(None);
         }
         self.instances_dir_for_maintenance()
     }
 
+    /// [`Self::instances_dir`] for what copies instances out of it, which the
+    /// user can start while they only play in Quadrant too.
+    #[cfg(feature = "launcher")]
+    pub(crate) fn instances_dir_for_import(&self) -> Result<Option<PathBuf>> {
+        if self.places.is_launcher_only()? {
+            return self.instances_dir_for_maintenance();
+        }
+        self.instances_dir()
+    }
+
     /// The folder of an instance to act on. A disabled feature and a missing
     /// Prism install are different errors.
     pub(crate) fn instance_dir(&self, instance_id: &str) -> Result<PathBuf> {
-        if !self.config.get(&settings::PRISM_LAUNCHER)? {
+        self.places.require_others()?;
+        if !self.places.others()?.prism {
             return Err(ErrorCode::Forbidden.into());
         }
         let instances_dir = self

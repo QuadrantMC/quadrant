@@ -223,6 +223,7 @@
   "errorNoMinecraftFolder": "Quadrant couldn't find your Minecraft folder. Set it in the settings.",
   "errorSignedOut": "You're signed out. Sign in to Quadrant ID and try again.",
   "errorQuadrantIdNeeded": "This needs a Quadrant ID. Sign in first.",
+  "errorLauncherOnly": "This needs Minecraft Launcher or Prism Launcher, but you only play in Quadrant. You can change that in the settings.",
   "errorBusy": "Quadrant is still busy with something else. Wait for it to finish and try again.",
   "errorCloudSyncNewer": "The cloud copy of that modpack is newer than the one on this computer.",
   "errorUnreadableCloudModpack": "Quadrant can't read the mods in this modpack's cloud copy. Update Quadrant, or sync the modpack again from a computer that has it.",

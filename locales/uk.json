@@ -223,6 +223,7 @@
   "errorNoMinecraftFolder": "Quadrant не знайшов вашу теку Minecraft. Вкажіть її в налаштуваннях.",
   "errorSignedOut": "Ви не увійшли. Увійдіть у Quadrant ID та спробуйте ще раз.",
   "errorQuadrantIdNeeded": "Для цього потрібен Quadrant ID. Спочатку увійдіть.",
+  "errorLauncherOnly": "Для цього потрібен Minecraft Launcher або Prism Launcher, але ви граєте лише у Quadrant. Це можна змінити в налаштуваннях.",
   "errorBusy": "Quadrant досі зайнятий іншою справою. Дочекайтеся завершення та спробуйте ще раз.",
   "errorCloudSyncNewer": "Хмарна копія цього модпака новіша за ту, що на цьому комп'ютері.",
   "errorUnreadableCloudModpack": "Quadrant не може прочитати моди в хмарній копії цього модпака. Оновіть Quadrant або синхронізуйте модпак ще раз із комп'ютера, на якому він є.",

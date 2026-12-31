@@ -22,6 +22,7 @@ mod pack_files;
 mod pack_mods;
 mod pack_pushes;
 mod pack_updates;
+mod places;
 mod prism;
 mod recently_deleted;
 mod session;
@@ -59,6 +60,7 @@ use uuid::Uuid;
 pub use keyring::KeyringSecretStore;
 pub use pack_files::MadePack;
 pub use pack_mods::{CheckedMod, UpdateOffer};
+pub use places::OtherLaunchers;
 pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;
@@ -68,6 +70,7 @@ use keyring::Account;
 use notifications::Notifications;
 use pack_pushes::PackPushes;
 use pack_updates::PackUpdates;
+use places::Places;
 use prism::PrismLauncher;
 use session::Session;
 #[cfg(feature = "launcher")]
@@ -139,6 +142,7 @@ pub struct QuadrantHost {
 struct QuadrantHostInner {
     options: QuadrantHostOptions,
     config_store: ConfigStore,
+    places: Places,
     prism: PrismLauncher,
     content: InstalledContent,
     pushes: Arc<PackPushes>,
@@ -186,7 +190,6 @@ impl QuadrantHost {
         let events = Events::new();
         // Names this process to the API, which doesn't notify it of its own pushes.
         let connection_id = Uuid::now_v7().to_string();
-        let prism = PrismLauncher::new(config_store.clone());
         let pushes = Arc::new(PackPushes::new(
             account.clone(),
             config_store.clone(),
@@ -224,15 +227,23 @@ impl QuadrantHost {
             minecraft.clone(),
             &options.features,
         );
+        let places = Places::new(
+            config_store.clone(),
+            #[cfg(feature = "launcher")]
+            launcher.clone(),
+        );
+        let prism = PrismLauncher::new(config_store.clone(), places.clone());
 
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
                 content: InstalledContent::new(
                     config_store.clone(),
+                    places.clone(),
                     prism.clone(),
                     #[cfg(feature = "launcher")]
                     launcher.clone(),
                 ),
+                places,
                 prism,
                 pushes,
                 session: Arc::new(Session::new(
@@ -402,14 +413,21 @@ impl QuadrantHost {
         quadrant_core::cache::init_cache(self.setting(&settings::CACHE_KEEP_ALIVE)?).await
     }
 
-    /// Lists Prism instances, or nothing when the feature is off or Prism is
-    /// not installed.
+    /// The other launchers there are as the settings and
+    /// [`Self::shows_launcher`] are now.
+    pub fn other_launchers(&self) -> Result<OtherLaunchers> {
+        self.inner.places.others()
+    }
+
+    /// Lists Prism instances, or nothing when Prism is none of
+    /// [`Self::other_launchers`] or not installed.
     pub fn get_prism_instances(&self) -> Result<Vec<PrismInstance>> {
         self.inner.prism.instances()
     }
 
-    /// Fails with `Forbidden` while the `prismLauncher` setting is off, as does
-    /// everything else that acts on an instance.
+    /// Fails with `Forbidden` while the `prismLauncher` setting is off and with
+    /// `LauncherOnly` while the user only plays in Quadrant, as does everything
+    /// else that acts on an instance.
     pub async fn apply_modpack_to_prism_instance(
         &self,
         name: String,
@@ -430,8 +448,8 @@ impl QuadrantHost {
     }
 
     /// Every place installed resource packs and shader packs can live: the
-    /// Minecraft folder, one location per Prism instance while the
-    /// `prismLauncher` setting is on, and one per instance of Quadrant's own
+    /// Minecraft folder and one location per Prism instance while those are
+    /// among [`Self::other_launchers`], and one per instance of Quadrant's own
     /// while the launcher is shown.
     ///
     /// With `include_files` false the pack folders are never read, which is

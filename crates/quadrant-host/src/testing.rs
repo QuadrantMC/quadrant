@@ -96,7 +96,7 @@ impl Folders {
     }
 
     pub(crate) fn prism(&self) -> PrismLauncher {
-        PrismLauncher::new(self.config.clone())
+        self.host().inner.prism.clone()
     }
 
     pub(crate) fn content(&self) -> InstalledContent {
