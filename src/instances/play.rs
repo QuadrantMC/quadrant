@@ -16,7 +16,7 @@ use quadrant_host::{
     minecraft::NoPlayer,
 };
 
-use super::{Instances, Op, Outcome, mismatch};
+use super::{Change, Instances, Op, Outcome, mismatch};
 use crate::{
     app,
     assets::MdIcon,
@@ -77,7 +77,18 @@ pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut Ap
         MinecraftError::NotConnected => t("playConnectText"),
         _ => said,
     };
+    let is_gone = matches!(error, MinecraftError::AccountGone);
     let body = move |_: &mut Window, cx: &mut App| {
+        let default = is_gone.then(|| {
+            let (label, id) = (t("playDefaultAccount"), id.clone());
+            let default = widgets::pill_button("play-default", Tone::Control, label, None, cx)
+                .debug_selector(|| "play-default".into())
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    play_as_default(id.clone(), window, cx);
+                });
+            h_flex().child(default)
+        });
         let id = id.clone();
         let demo = widgets::pill_button("play-demo", Tone::Control, t("playDemo"), None, cx)
             .debug_selector(|| "play-demo".into())
@@ -88,6 +99,7 @@ pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut Ap
         v_flex()
             .gap_4()
             .child(text.clone())
+            .children(default)
             .child(t("playDemoHint"))
             .child(h_flex().child(demo))
     };
@@ -99,6 +111,21 @@ pub fn no_player(nobody: &NoPlayer, id: String, window: &mut Window, cx: &mut Ap
             window,
             cx,
         );
+}
+
+/// Has the default account play the instance from now on, and starts it.
+fn play_as_default(id: String, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let change = Op::Edit {
+        id: id.clone(),
+        change: Change::DefaultAccount,
+    };
+    let then = move |result: &Result<Outcome, SharedString>, cx: &mut App| {
+        if result.is_ok() {
+            let _ = handle.update(cx, |_, window, cx| play(id, false, window, cx));
+        }
+    };
+    InFlight::start_then(change, then, cx);
 }
 
 /// Plays the modpack `pack` with the instance `to`, or with a new one. `always`

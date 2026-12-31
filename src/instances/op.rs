@@ -30,6 +30,8 @@ pub enum Change {
         minecraft_version: String,
         loader: Option<InstanceLoader>,
     },
+    /// The default Minecraft account plays it, instead of one of its own.
+    DefaultAccount,
     /// One group of the options, as it is in these.
     Options(Group, Box<InstanceOptions>),
 }
@@ -228,6 +230,7 @@ impl ops::Op for Op {
                         instance.minecraft_version = minecraft_version;
                         instance.loader = loader;
                     }
+                    Change::DefaultAccount => instance.account = None,
                     Change::Options(group, options) => group.copy(&options, &mut instance.options),
                 })?;
             }
