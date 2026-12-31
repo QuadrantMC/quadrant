@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled,
     div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, input::Input, tooltip::Tooltip};
+use gpui_component::{Icon, h_flex, input::Input};
 use quadrant_core::modpacks::items::{PackItem, RulesChange};
 
 use super::{ModsTab, Shown};
@@ -16,7 +16,7 @@ use crate::{
     i18n::{t, t_count},
     ops,
     pages::{Target, add_files, modpacks::menu::entry, search::logic::ContentType},
-    theme::{self, Colors, Tone},
+    theme::{self, Tone},
     widgets::{self, Button, Round},
 };
 
@@ -48,27 +48,13 @@ impl ModsTab {
     fn search_field(&self, cx: &mut Context<Self>) -> gpui::Div {
         let p = theme::palette();
         let is_empty = self.search.read(cx).value().is_empty();
-        let clear = Colors {
-            hover_label: p.text_bright,
-            ..Colors::new(p.control_hover.alpha(0.), p.control_hover, p.text_muted)
-        };
         let input = Input::new(&self.search)
             .appearance(false)
             .aria_label(self.search_name())
             .prefix(Icon::new(MdIcon::Search).size_4().text_color(p.text_muted))
             .when(!is_empty, |this| {
                 this.suffix(
-                    div()
-                        .id("clear-find")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_7()
-                        .rounded(theme::radius_pill())
-                        .cursor_pointer()
-                        .map(|this| widgets::glow(this, clear))
-                        .tooltip(|window, cx| Tooltip::new(t("clearSearch")).build(window, cx))
-                        .child(Icon::new(MdIcon::Close).size_4())
+                    widgets::clear_search("clear-find")
                         .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
                 )
             })
