@@ -64,7 +64,7 @@ impl ops::Op for Op {
     fn ended(&self, result: &Result<Option<SharedLog>, SharedString>, cx: &mut App) {
         match (self, result) {
             (_, Err(error)) => snackbar::show(cx, SnackbarKind::Error, error.clone()),
-            (Self::Share { .. }, Ok(Some(log))) => hand_over(log, cx),
+            (Self::Share { .. }, Ok(Some(log))) => hand_over(&log.url, &log.id, cx),
             (Self::Unshare(_), Ok(_)) => {
                 snackbar::show(cx, SnackbarKind::Success, t("sharedLogDeleted"))
             }
@@ -75,15 +75,15 @@ impl ops::Op for Op {
 }
 
 /// Copies the link of a log that was shared just now and says so.
-fn hand_over(log: &SharedLog, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(log.url.clone()));
+pub(super) fn hand_over(url: &str, id: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
     let snack = Snack {
         kind: SnackbarKind::Success,
-        message: Message::Text(t_with("logLinkCopied", &[("link", &short(&log.url))])),
+        message: Message::Text(t_with("logLinkCopied", &[("link", &short(url))])),
         timeout: LINK_STAYS,
         remember: true,
     };
-    let (url, id) = (log.url.clone(), log.id.clone());
+    let (url, id) = (url.to_string(), id.to_string());
     let offers = vec![
         Offer::new(t("openLink"), move |_, cx| web::open_external(&url, cx)),
         Offer::new(t("deleteFromSite"), move |_, cx| {

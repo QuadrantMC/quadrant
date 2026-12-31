@@ -5,10 +5,14 @@
 //! says is read once; the lines a running game prints meanwhile are added.
 
 mod op;
+#[cfg(feature = "screenshot")]
+mod preview;
 mod recordings;
 mod runs;
 mod share;
 mod shared;
+#[cfg(test)]
+mod tests;
 
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
@@ -290,7 +294,12 @@ impl LogTab {
                 this.lines = Loadable::from_result(lines.map(|mut lines| {
                     append(&mut lines, &meanwhile);
                     let count = lines.len();
-                    this.text.update(cx, |text, cx| text.show(lines, cx));
+                    // A report says at its start what happened.
+                    let is_report = this.shown_run().is_some_and(|run| run.is_report());
+                    this.text.update(cx, |text, cx| match is_report {
+                        true => text.show_start(lines, cx),
+                        false => text.show(lines, cx),
+                    });
                     count
                 }));
                 cx.notify();
@@ -384,20 +393,19 @@ impl LogTab {
         .px_4()
         .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.toggle_errors(cx)));
-        let share =
-            widgets::wide_button("share-log", Tone::Primary, t("shareLog"), MdIcon::Share, cx)
-                .debug_selector(|| "share-log".into())
-                .h_10()
-                .map(widgets::disabled_when(run.is_none() || !has_lines))
-                .on_click({
-                    let (id, run) = (self.id.clone(), run.clone());
-                    move |_, window, cx| {
-                        if let Some(run) = &run {
-                            let has_report = run.report.is_some();
-                            share::open(id.clone(), run.name.clone(), has_report, window, cx);
-                        }
+        let share = widgets::small_pill_button("share-log", Tone::Primary, t("shareLog"), None, cx)
+            .debug_selector(|| "share-log".into())
+            .h_10()
+            .map(widgets::disabled_when(run.is_none() || !has_lines))
+            .on_click({
+                let (id, run) = (self.id.clone(), run.clone());
+                move |_, window, cx| {
+                    if let Some(run) = &run {
+                        let has_report = run.report.is_some();
+                        share::open(id.clone(), run.name.clone(), has_report, window, cx);
                     }
-                });
+                }
+            });
         h_flex()
             .flex_wrap()
             .gap_2()
@@ -406,7 +414,7 @@ impl LogTab {
                 div()
                     .debug_selector(|| "search-log".into())
                     .flex_1()
-                    .min_w(rems(10.))
+                    .min_w(rems(8.))
                     .child(search),
             )
             .child(errors)
@@ -545,7 +553,8 @@ impl LogTab {
                 .debug_selector(|| "no-errors".into())
                 .into_any_element();
         }
-        let newest = (!text.is_following()).then(|| {
+        let is_report = self.shown_run().is_some_and(|run| run.is_report());
+        let newest = (!text.is_following() && !is_report).then(|| {
             let icon = Some(MdIcon::ExpandMore);
             let button =
                 widgets::small_pill_button("follow-log", Tone::Control, t("followLog"), icon, cx)
@@ -600,15 +609,18 @@ impl Render for LogTab {
             self.offer_runs(window, cx);
         }
         v_flex()
+            .id("log-tab")
             .debug_selector(|| "log-tab".into())
             .size_full()
             .gap_3()
+            // For a low window, where the note leaves the log too little.
+            .overflow_y_scroll()
             .child(self.render_bar(cx))
             .children(self.note.as_ref().map(|note| note.view.clone()))
             .child(
                 v_flex()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(rems(12.))
                     .py_2()
                     .gap_1()
                     .overflow_hidden()

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, Utc};
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
     SharedString, Styled as _, Subscription, Window, div, rems,
 };
 use gpui_component::{
@@ -95,6 +95,12 @@ impl SelectItem for Row {
             (RunKind::CrashReport, _) => t("runCrashReport"),
             (RunKind::JavaCrash, _) => t("runJavaCrash"),
         }
+    }
+
+    /// Shorter, since the note under it says that the run crashed.
+    fn display_title(&self) -> Option<AnyElement> {
+        (self.run.kind == RunKind::Last && self.fate == Fate::Crashed)
+            .then(|| t("runLast").into_any_element())
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
@@ -198,10 +204,12 @@ impl RunPicker {
             .accessibility_label(t("runs"))
             .placeholder(t("runNone"))
             .menu_width(rems(18.));
-        div()
-            .w(rems(13.))
-            .flex_shrink_0()
-            .child(theme::field(select).h_10().rounded(theme::radius_pill()))
+        div().w(rems(11.)).flex_shrink_0().child(
+            theme::field(select)
+                .font_weight(FontWeight::BOLD)
+                .h_10()
+                .rounded(theme::radius_pill()),
+        )
     }
 }
 

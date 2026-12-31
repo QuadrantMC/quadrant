@@ -8,6 +8,8 @@
 mod fix;
 mod note;
 mod op;
+#[cfg(test)]
+mod tests;
 mod words;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};

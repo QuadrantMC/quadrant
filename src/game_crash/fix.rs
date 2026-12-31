@@ -166,9 +166,14 @@ impl<F: Fn(&str) -> Option<(String, Option<ModLink>)>> Can<'_, F> {
                     })
                 })
             }
-            (NextStep::TurnOffOne { files }, _) => {
-                let off = files.iter().filter_map(|file| self.without(file, None));
-                return off.collect();
+            (NextStep::TurnOffOne { files }, kind) => {
+                // Two of the same name are told apart by their files.
+                let is_twice = matches!(kind, CauseKind::DuplicateMod { .. });
+                let name = |file| is_twice.then_some(file);
+                let off = files.iter().map(String::as_str);
+                return off
+                    .filter_map(|file| self.without(file, name(file)))
+                    .collect();
             }
             (NextStep::MoreMemory, _) => more_memory(self.max_memory, self.total_memory),
             (NextStep::LessMemory, _) => less_memory(self.max_memory),

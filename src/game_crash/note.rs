@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, rems,
 };
@@ -60,7 +60,7 @@ impl CrashNote {
         })
     }
 
-    fn render_words(&self, cx: &App) -> impl IntoElement + use<> {
+    fn render_words(&self, cx: &App) -> Div {
         let (headline, details) = match self.crashes.read(cx).found(&self.id) {
             Some(found) => (
                 words::headline(&found.explanation).unwrap_or_else(|| t("crashNoReason")),
@@ -174,15 +174,22 @@ impl Render for CrashNote {
             .children(self.render_first(cx))
             .children(fixes)
             .children(info.as_ref().map(|info| self.render_play(info, cx)));
-        v_flex()
+        let words = self.render_words(cx);
+        let note = v_flex()
             .debug_selector(|| "crash-note".into())
             .w_full()
-            .p_4()
-            .gap_3()
-            .rounded(theme::radius_card())
-            .map(theme::card)
-            .bg(theme::palette().surface)
-            .child(self.render_words(cx))
-            .child(buttons)
+            .gap_3();
+        let bg = theme::palette().surface;
+        let note = match self.place {
+            // The entry around it is a card already.
+            Place::List => note.child(words.px_4().py_3().rounded(theme::radius_tile()).bg(bg)),
+            Place::Log { .. } => note
+                .p_4()
+                .rounded(theme::radius_card())
+                .map(theme::card)
+                .bg(bg)
+                .child(words),
+        };
+        note.child(buttons)
     }
 }

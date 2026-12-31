@@ -101,6 +101,22 @@ pub fn make_survival(host: &QuadrantHost) {
     host.launcher().create(survival).unwrap();
 }
 
+/// Leaves what the last game of the instance `id` printed, and the report
+/// `crash-1.txt` if it crashed with one. Returns the game's folder.
+#[cfg(feature = "launcher")]
+pub fn leave_game(host: &QuadrantHost, id: &str, log: &str, report: Option<&str>) -> PathBuf {
+    let game = host.launcher().game_folder(id).unwrap();
+    let write = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(game.with_file_name("run").join("output.log"), log);
+    if let Some(report) = report {
+        write(game.join("crash-reports/crash-1.txt"), report);
+    }
+    game
+}
+
 /// To hold in a test that waits for a browser's answer: the ports an answer
 /// may come to are few.
 pub fn browser_ports() -> MutexGuard<'static, ()> {

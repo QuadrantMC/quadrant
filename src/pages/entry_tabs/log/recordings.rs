@@ -8,14 +8,14 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, rems,
 };
-use gpui_component::{WindowExt as _, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use quadrant_core::launcher::recording::Recorded;
 
 use super::{op::Op, runs::when};
 use crate::{
     assets::MdIcon,
     backend::Backend,
-    dialog::{Ask, Ready, text},
+    dialog::{Ask, text},
     i18n::{t, t_with},
     loadable::{Loadable, Reload},
     ops::{Ended, InFlight},
@@ -26,15 +26,12 @@ use crate::{
 
 pub fn open(id: String, window: &mut Window, cx: &mut App) {
     let list = cx.new(|cx| Recordings::new(id, cx));
-    Ask::new(t("recordings"), t("missingDone"))
-        .of_launcher()
-        .open_form(
-            move |_, _| list.clone(),
-            |_| Ready::Yes,
-            |id, window, cx| window.close_dialog_by_id(id, cx),
-            window,
-            cx,
-        );
+    Ask::reading(t("recordings")).of_launcher().open(
+        move |_, _| list.clone(),
+        |_, _| {},
+        window,
+        cx,
+    );
 }
 
 pub struct Recordings {

@@ -102,7 +102,7 @@ impl ShareForm {
             let read = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.preview = Loadable::from_result(read.map(|(preview, lines)| {
-                    this.text.update(cx, |text, cx| text.show(lines, cx));
+                    this.text.update(cx, |text, cx| text.show_start(lines, cx));
                     preview
                 }));
                 cx.notify();
@@ -122,7 +122,10 @@ impl ShareForm {
 
     fn render_sent(&self, window: &Window) -> impl IntoElement + use<> {
         let p = theme::palette();
-        let height = (rems(15.) * window.rem_size()).min(window.viewport_size().height * 0.28);
+        // The rest of the dialog has to fit the window as well.
+        let rem = window.rem_size();
+        let free = window.viewport_size().height - rems(31.) * rem;
+        let height = free.max(rems(6.) * rem).min(rems(15.) * rem);
         let about = match &self.preview {
             Loadable::Ready(preview) => {
                 let facts = preview.facts().iter();
