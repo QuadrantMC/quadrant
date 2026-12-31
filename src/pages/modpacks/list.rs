@@ -12,14 +12,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Styled as _, Window, div, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     GlobalState, Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::DropdownMenu as _,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -806,7 +805,7 @@ impl ModpackList {
         let clears = self.local.read(cx).applied().is_none() && !launcher::is_only(cx);
         let more = menu::button("list-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "list-menu".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 let list = list.clone();
                 menu.item(menu::entry(
                     "menu-open-folder",

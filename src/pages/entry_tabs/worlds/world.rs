@@ -1,10 +1,10 @@
 //! The worlds of the list, and what is done to one.
 
 use gpui::{
-    Anchor, App, Context, Div, InteractiveElement as _, ObjectFit, ParentElement as _,
-    PathPromptOptions, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
+    App, Context, Div, InteractiveElement as _, ObjectFit, ParentElement as _, PathPromptOptions,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _};
+use gpui_component::{Icon, h_flex};
 use quadrant_core::{
     error::ErrorCode,
     launcher::{
@@ -166,7 +166,7 @@ impl Worlds {
         .loading(imports)
         .map(widgets::disabled_when(busy && !imports));
         let id = self.id.clone();
-        let import = import.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let import = import.with_menu(move |menu, _, _| {
             let (zip, folder) = (id.clone(), id.clone());
             menu.item(ui::entry(
                 "import-zip",
@@ -229,7 +229,7 @@ impl Worlds {
             move || format!("more-world-{folder}")
         });
         let (view, id, of_menu) = (cx.weak_entity(), self.id.clone(), world.clone());
-        let more = more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let more = more.with_menu(move |menu, _, _| {
             let world = of_menu.clone();
             let act = |press: fn(String, &World, &mut Window, &mut App)| {
                 let (id, world) = (id.clone(), world.clone());

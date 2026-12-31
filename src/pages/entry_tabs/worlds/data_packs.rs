@@ -4,12 +4,12 @@
 use std::{collections::HashMap, path::Path};
 
 use gpui::{
-    Anchor, AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Role, div, list,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::{Icon, h_flex, menu::DropdownMenu as _, scroll::ScrollableElement as _};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _};
 use quadrant_core::{
     content::ContentFile,
     error::ErrorCode,
@@ -328,7 +328,7 @@ impl DataPacks {
         .loading(adds)
         .map(widgets::disabled_when(busy && !adds));
         let view = cx.entity();
-        let add = add.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let add = add.with_menu(move |menu, _, _| {
             let (found, picked) = (view.clone(), view.clone());
             menu.item(ui::entry(
                 "data-pack-search",
@@ -522,7 +522,7 @@ impl DataPacks {
                 rules: Rules { locked, ..*rules },
             })
         });
-        more.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        more.with_menu(move |menu, _, _| {
             let delete = delete.clone();
             menu.when_some(project.clone().zip(rule.clone()), |menu, (known, rule)| {
                 let (project, rules) = known;

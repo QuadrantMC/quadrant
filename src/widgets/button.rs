@@ -21,7 +21,6 @@ use gpui_component::{
     Disableable, Icon, Selectable,
     button::{self, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
     h_flex,
-    menu::DropdownMenu,
 };
 
 #[cfg(feature = "launcher")]
@@ -154,8 +153,6 @@ impl Selectable for Button {
         self.base.is_open()
     }
 }
-
-impl DropdownMenu for Button {}
 
 impl RenderOnce for Button {
     fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {

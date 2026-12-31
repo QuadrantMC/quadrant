@@ -20,15 +20,14 @@ mod tests;
 use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
     rems,
 };
 use gpui_component::{
     Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::DropdownMenu as _,
     v_flex,
 };
 use quadrant_core::{
@@ -547,7 +546,7 @@ impl LogTab {
         let id = self.id.clone();
         menu_button("log-menu", Tone::Control, None, false, cx)
             .debug_selector(|| "log-menu".into())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .with_menu(move |menu, _, _| {
                 let run = run.clone();
                 let (of_folder, of_recordings) = (id.clone(), id.clone());
                 menu.item(entry(
