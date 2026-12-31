@@ -183,9 +183,10 @@ impl ExportForm {
         let rows: Vec<_> = parts
             .map(|(ix, choice)| self.render_row(ix, choice, cx))
             .collect();
-        // The heading and the buttons stay in a small window.
+        // The heading, what is lost and the buttons stay in a small window.
         let rem = window.rem_size();
-        let room = window.viewport_size().height - rems(22.).to_pixels(rem);
+        let around = rems(22. + 5. * choices.loses.len() as f32).to_pixels(rem);
+        let room = window.viewport_size().height - around;
         let rows = v_flex()
             .id("export-parts")
             .debug_selector(|| "export-parts".into())

@@ -209,7 +209,7 @@ async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()
     import(PrismImport::toggle)?;
     stage.timer(Duration::from_secs(1)).await;
     let small = stage.update(|window, _| window.viewport_size())?;
-    stage.resize(size(small.width, px(2600.)))?;
+    stage.resize(size(small.width, px(3000.)))?;
     import(|import, cx| import.preview(None, cx))?;
     camera
         .take(stage, &format!("settings-prism-import{suffix}.png"))
