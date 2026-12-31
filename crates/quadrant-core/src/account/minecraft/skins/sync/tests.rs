@@ -289,3 +289,43 @@ async fn a_skin_with_the_longest_name_arrives() {
     }
     got.assert_calls(1);
 }
+
+/// `quadrantmc` syncs a skin while the app waits for the account's list, which
+/// doesn't have it yet.
+#[tokio::test]
+async fn what_another_process_links_meanwhile_stays_linked() {
+    let api = Api::start();
+    let (_dir, skins) = linked(&api).await;
+    skins.add("New", &image(2), None).unwrap();
+    let other = skins.clone();
+    let mut list = api.mock(|when, then| {
+        when.method(GET).path("/quadrant/skins");
+        then.respond_with(move |_| {
+            let there = serde_json::from_value(skin(2, "New")).unwrap();
+            let link = |index: &mut Index| {
+                let link = Link::new(&there, "New.png");
+                index.cloud.links.insert(there.id.clone(), link);
+                Ok(())
+            };
+            other.edit_index(link).unwrap();
+            let nothing = json!({ "account_id": "user-1", "limit": 3, "skins": [] });
+            HttpMockResponse::builder()
+                .status(200)
+                .body(nothing.to_string())
+                .build()
+        });
+    });
+    // The one that was known before is gone, and that counts.
+    assert_eq!(sync(&skins).await.unwrap().files, ["New.png"]);
+    list.delete();
+
+    // So deleting it deletes the account's too.
+    delete(&skins, "New.png");
+    serve_list(&api, "user-1", json!([skin(2, "New")]));
+    let deleted = api.mock(|when, then| {
+        when.method(DELETE).path(at(&image(2)));
+        then.status(204);
+    });
+    sync(&skins).await.unwrap();
+    deleted.assert();
+}

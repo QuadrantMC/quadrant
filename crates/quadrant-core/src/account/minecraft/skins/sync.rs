@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::mem::discriminant;
+use std::{collections::BTreeSet, mem::discriminant};
 
 use super::{
     super::{
@@ -47,14 +47,16 @@ impl Skins {
     /// that is signed in. Once it isn't, this fails with
     /// [`ErrorCode::SignedOut`] and keeps nothing.
     ///
-    /// One at a time is enough: two at once do no harm, but can leave something
-    /// to the next one.
+    /// One at a time is enough: another process can sync meanwhile, which can
+    /// only leave something to the next sync.
     pub async fn sync<S: SecretStore>(
         &self,
         account: &AccountClient<S>,
         change: SyncChange,
         is_current: impl FnOnce() -> bool + Send + 'static,
     ) -> Result<SyncedSkins, SkinSyncError> {
+        // Before the list, which doesn't have what others link after it was read.
+        let known = self.remembered().await?;
         let CloudSkins {
             account_id,
             limit,
@@ -65,6 +67,7 @@ impl Skins {
             skins: self,
             account,
             account_id,
+            known,
         };
         match change {
             SyncChange::Nothing => {}
@@ -88,6 +91,14 @@ impl Skins {
             }
         }
         Ok(sync.bring_in_line(there, limit).await?)
+    }
+
+    /// Every skin that a sync has to do with and that the account may not have.
+    async fn remembered(&self) -> Result<BTreeSet<SkinId>> {
+        let skins = self.clone();
+        let index = tokio::task::spawn_blocking(move || skins.index()).await??;
+        let Cloud { links, removed, .. } = index.cloud;
+        Ok(links.into_keys().chain(removed).collect())
     }
 
     /// Remembers whose skins these are from now on. What is remembered of
@@ -159,6 +170,8 @@ struct Syncing<'a, S> {
     skins: &'a Skins,
     account: &'a AccountClient<S>,
     account_id: String,
+    /// What was remembered before the account was asked for its list.
+    known: BTreeSet<SkinId>,
 }
 
 impl<S: SecretStore> Syncing<'_, S> {
@@ -262,7 +275,8 @@ impl<S: SecretStore> Syncing<'_, S> {
                 }
                 Ok(())
             }
-            Step::Forget(id) => self.forget(id).await,
+            Step::Forget(id) if self.known.contains(&id) => self.forget(id).await,
+            Step::Forget(_) => Ok(()),
             Step::Download(there) => self.download(there).await,
             Step::Link { .. } | Step::Take { .. } | Step::Send { .. } => {
                 match self.settle(step).await? {
