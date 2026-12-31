@@ -1,8 +1,8 @@
 //! What is in an instance's game folder, changed while nothing plays.
 
 use quadrant_core::{
-    content::ContentFile, launcher::servers::ServerRow, loose::rules::LooseRules,
-    models::ModSource, recently_deleted::DeletedKind,
+    content::ContentFile, launcher::servers::ServerRow, models::ModSource,
+    recently_deleted::DeletedKind, rules::Rules,
 };
 
 use super::*;
@@ -231,9 +231,9 @@ async fn data_packs_belong_to_one_world() {
         .await
         .unwrap();
     assert_eq!(packs().await, [("More.zip".to_string(), false)]);
-    let locked = LooseRules {
+    let locked = Rules {
         locked: true,
-        ..LooseRules::default()
+        ..Rules::default()
     };
     launcher
         .set_data_pack_rules("a", "Home", (&ModSource::Modrinth, "more"), locked)

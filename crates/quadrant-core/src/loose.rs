@@ -1,12 +1,9 @@
 //! Resource packs, shaders and data packs: files that no manifest lists.
 //!
 //! Where one comes from is found out by its hashes when somebody asks, with
-//! [`look_up`], which also finds a newer file. [`rules`] keeps what was decided
-//! about one. Putting the newer file in the place of the old one is up to
+//! [`look_up`], which also finds a newer file. Putting the newer file in the place of the old one is up to
 //! [`content`](crate::content) and the launcher's worlds, because other files
 //! name them.
-
-pub mod rules;
 
 use std::{
     collections::HashMap,
@@ -25,7 +22,7 @@ use crate::{
     download::{get_file, safe_download_file_name},
     error::ErrorCode,
     events::{HostEvent, ModProgress, ModStage, Progress},
-    fs::{Hashes, hash_file, is_single_path_component},
+    fs::{Hashes, hash_file, is_single_path_component, lock_file},
     install::count_installed,
     models::{ModSource, ModType},
     on_off::{DiskFile, find_file},
@@ -34,14 +31,12 @@ use crate::{
         FileQuery, IdentifiedMod, ProjectFile, Provider, ReleaseType, UnknownJar,
         curseforge_fingerprint::compute_hash, identify_jars,
     },
-    settings::Setting,
+    rules::{Rules, RulesFile},
+    settings,
     twins::enabled_providers,
 };
-use rules::{LooseRules, rules_in};
 
-/// Whether prereleases are offered of what has no rule of its own.
-static PRERELEASES: Setting<bool> = Setting::new("modPrereleases", || false);
-
+const RULES_LOCK: &str = ".quadrantPack.json.lock";
 /// The largest file that is looked up. It is read as a whole for that.
 const MAX_FILE: u64 = 1024 * 1024 * 1024;
 /// How many projects are asked about at once.
@@ -87,7 +82,7 @@ pub struct LooseFile {
     pub(crate) sha512: String,
     /// `None` if no provider has exactly this file.
     pub project: Option<LooseProject>,
-    pub rules: LooseRules,
+    pub rules: Rules,
     /// Always `None` for a locked one.
     pub update: Option<LooseUpdate>,
 }
@@ -109,11 +104,6 @@ pub struct WantedFiles<'a> {
     pub minecraft: Option<&'a str>,
 }
 
-/// Whether the settings want prereleases of whatever has no rule of its own.
-pub(crate) fn offers_prereleases(settings: &impl SettingsStore) -> Result<bool> {
-    settings.get(&PRERELEASES)
-}
-
 /// Finds out which projects the files of `folder` belong to, by what is in them,
 /// and whether those have newer ones. A folder that was unzipped is nobody's.
 pub async fn look_up(
@@ -123,7 +113,7 @@ pub async fn look_up(
     settings: &impl SettingsStore,
 ) -> Result<LooseFiles> {
     let providers = enabled_providers(&settings.entries()?);
-    let prereleases = offers_prereleases(settings)?;
+    let prereleases = settings.get(&settings::MOD_PRERELEASES)?;
     let own_folder = folder.to_path_buf();
     let names = file_names.clone();
     let unknown = tokio::task::spawn_blocking(move || {
@@ -138,7 +128,7 @@ pub async fn look_up(
     if let Some(error) = &found.modrinth_error {
         log::warn!("Modrinth could not identify the files: {error:#}");
     }
-    let all_rules = rules_in(folder);
+    let all_rules = RulesFile::read(folder);
     let checks = file_names.into_iter().map(|file_name| {
         let preferred = providers.iter().find_map(|provider| {
             found.mods.iter().find(|it| {
@@ -152,7 +142,7 @@ pub async fn look_up(
                     file_name,
                     sha512: String::new(),
                     project: None,
-                    rules: LooseRules::default(),
+                    rules: Rules::default(),
                     update: None,
                 };
                 return (file, true);
@@ -191,6 +181,15 @@ pub async fn look_up(
         files: checked.into_iter().map(|(file, _)| file).collect(),
         provider_check_failed: has_failed,
     })
+}
+
+/// Decides about the project with this id, whichever of its files `folder` has.
+pub(crate) fn set_rules(folder: &Path, source: &ModSource, id: &str, rules: Rules) -> Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let _lock = lock_file(&folder.join(RULES_LOCK))?;
+    let mut file = RulesFile::read(folder);
+    file.set(source, id, rules);
+    file.write(folder)
 }
 
 impl LooseFile {
@@ -233,7 +232,7 @@ async fn describe(found: &IdentifiedMod) -> Option<LooseProject> {
 async fn find_update(
     found: &IdentifiedMod,
     wanted: WantedFiles<'_>,
-    rules: LooseRules,
+    rules: Rules,
     prereleases: bool,
 ) -> Result<Option<LooseUpdate>> {
     let entry = &found.installed_mod;
@@ -371,11 +370,10 @@ fn read_unknown(folder: &Path, file_name: String) -> Option<UnknownJar> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        models::ModLoader,
+        models::{ModLoader, PrereleaseChoice},
         test_support::{MemorySettings, ProviderServer},
     };
     use httpmock::Method::{GET, POST};
-    use rules::{PrereleaseChoice, set_rules};
     use serde_json::json;
 
     pub fn file(id: &str, day: u32, release_type: ReleaseType) -> ProjectFile {
@@ -499,7 +497,7 @@ pub(crate) mod tests {
         assert_eq!(faithful.update.as_ref().unwrap().file_id, "new");
         assert!(found.files[1..].iter().all(|file| file.project.is_none()));
 
-        let rule = |locked, prereleases| LooseRules {
+        let rule = |locked, prereleases| Rules {
             locked,
             prereleases,
         };

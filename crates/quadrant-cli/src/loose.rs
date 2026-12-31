@@ -4,11 +4,9 @@
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, ValueEnum};
 use quadrant_core::{
-    loose::{
-        LooseFile, LooseFiles,
-        rules::{LooseRules, PrereleaseChoice},
-    },
-    models::ModSource,
+    loose::{LooseFile, LooseFiles},
+    models::{ModSource, PrereleaseChoice},
+    rules::Rules,
 };
 
 use crate::{
@@ -42,10 +40,7 @@ pub enum Prereleases {
 
 impl RuleArgs {
     /// The project of a file and what is decided about it from now on.
-    pub fn decide<'a>(
-        &self,
-        file: &'a LooseFile,
-    ) -> Result<((&'a ModSource, &'a str), LooseRules)> {
+    pub fn decide<'a>(&self, file: &'a LooseFile) -> Result<((&'a ModSource, &'a str), Rules)> {
         let project = file.project.as_ref();
         let project = project.ok_or_else(|| {
             anyhow!(
@@ -56,7 +51,7 @@ impl RuleArgs {
         Ok(((&project.source, &project.id), self.change(file.rules)))
     }
 
-    fn change(&self, mut rules: LooseRules) -> LooseRules {
+    fn change(&self, mut rules: Rules) -> Rules {
         rules.locked = (rules.locked || self.lock) && !self.unlock;
         if let Some(chosen) = self.prereleases {
             rules.prereleases = match chosen {
@@ -69,7 +64,7 @@ impl RuleArgs {
     }
 }
 
-pub fn describe_rules(file_name: &str, rules: LooseRules) -> String {
+pub fn describe_rules(file_name: &str, rules: Rules) -> String {
     let updates = match (rules.locked, rules.prereleases) {
         (true, _) => "gets no updates",
         (false, PrereleaseChoice::AsInSettings) => "gets updates",
@@ -179,7 +174,7 @@ mod tests {
 
     #[test]
     fn only_what_is_named_is_decided_anew() {
-        let mut rules = LooseRules::default();
+        let mut rules = Rules::default();
         for (words, expected) in [
             (&["--prereleases", "always"][..], "alphas and betas too"),
             (&["--lock"], "gets no updates"),

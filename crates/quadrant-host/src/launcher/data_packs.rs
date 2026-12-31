@@ -8,9 +8,10 @@ use quadrant_core::{
     content::ContentFile,
     install::ProjectRef,
     launcher::worlds::data_packs::DataPacks,
-    loose::{LooseFile, LooseFiles, rules::LooseRules},
+    loose::{LooseFile, LooseFiles},
     models::ModSource,
     recently_deleted::DeletedItem,
+    rules::Rules,
 };
 
 use super::{Launcher, worlds::Held};
@@ -101,7 +102,7 @@ impl Launcher {
         id: &str,
         world: &str,
         project: (&ModSource, &str),
-        rules: LooseRules,
+        rules: Rules,
     ) -> Result<()> {
         let (source, project) = project;
         DataPacks::of(&self.game_folder(id)?, world)?.set_rules(source, project, rules)

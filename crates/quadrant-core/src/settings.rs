@@ -243,7 +243,7 @@ settings! {
     /// Whether the update check also lists the mods it finds nothing for.
     SHOW_UNUPGRADEABLE_MODS: bool = Setting::new("showUnupgradeableMods", || false).synced();
     /// Whether betas and alphas are offered like releases. What a pack's
-    /// [`rules`](crate::pack_dir::ModRules) say about one mod counts first.
+    /// [`rules`](crate::rules) say about one mod counts first.
     MOD_PRERELEASES: bool = Setting::new("modPrereleases", || false).synced();
     /// The page of the Tauri app's older versions, by its place in the rail.
     LAST_PAGE: i64 = Setting::new("lastPage", || 0)

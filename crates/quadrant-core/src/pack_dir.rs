@@ -21,8 +21,6 @@ use std::{
 
 pub(crate) mod rules;
 
-pub use rules::ModRules;
-
 pub(crate) const MANIFEST: &str = "modConfigV2.json";
 /// The manifest of packs last saved before `modConfigV2.json`.
 pub(crate) const LEGACY_MANIFEST: &str = "modConfig.json";

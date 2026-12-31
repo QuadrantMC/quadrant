@@ -1569,7 +1569,7 @@ mod tests {
                 "on.jar"
             ]
         );
-        assert_eq!(pack.rules().len(), 1);
+        assert_eq!(pack.rules().ids().count(), 1);
     }
 
     #[tokio::test]
@@ -1592,7 +1592,7 @@ mod tests {
             jars_of(&mc_folder),
             ["kept.jar", "mine.jar.disabled", "new.jar", "on.jar"]
         );
-        assert!(pack.rules().is_empty());
+        assert_eq!(pack.rules().ids().count(), 0);
     }
 
     #[tokio::test]
@@ -1610,6 +1610,6 @@ mod tests {
 
         std::fs::remove_dir(pack.path().join("new.jar")).unwrap();
         assert_eq!(jars_of(&mc_folder), before);
-        assert_eq!(pack.rules().len(), 1);
+        assert_eq!(pack.rules().ids().count(), 1);
     }
 }

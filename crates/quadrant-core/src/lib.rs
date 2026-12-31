@@ -19,7 +19,6 @@
 //! - [`proxy`]: the proxy that requests go out through
 //! - [`http`]: the HTTP clients and the address of the Quadrant API
 //! - [`cache`]: the downloads kept for the next install of the same file
-//! - [`on_off`]: files that are turned off, by their names
 //! - [`archive`]: zip archives that nobody vouches for, read, unpacked and written
 //!
 //! What the rest and its hosts talk to each other with:
@@ -33,6 +32,7 @@
 //! What is on disk, and what is on the web:
 //!
 //! - [`on_off`]: files that are turned off by their name, and where a file is now
+//! - [`rules`]: which updates of a mod or pack the user wants to be offered
 //! - [`identify`]: what a file is that somebody picked or dropped
 //! - [`pack_dir`]: one modpack's folder, manifest and sync metadata on disk
 //! - [`recently_deleted`]: what was deleted, kept for 30 days to be put back
@@ -160,6 +160,7 @@ pub mod providers;
 pub mod proxy;
 pub mod recently_deleted;
 pub mod rss;
+pub mod rules;
 pub mod search;
 pub mod settings;
 pub mod telemetry;

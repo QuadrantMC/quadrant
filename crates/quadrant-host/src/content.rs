@@ -18,11 +18,12 @@ use quadrant_core::{
     error::ErrorCode,
     game_dir::{ContentKind, GameDir},
     install::InstallTarget,
-    loose::{LooseFile, LooseFiles, rules::LooseRules},
+    loose::{LooseFile, LooseFiles},
     models::{ModSource, ModType, stated_version},
     pack_dir::PackDir,
     prism,
     recently_deleted::{DeletedFrom, DeletedItem},
+    rules::Rules,
 };
 
 #[cfg(feature = "launcher")]
@@ -378,7 +379,7 @@ impl QuadrantHost {
         location: &str,
         mod_type: ModType,
         project: (&ModSource, &str),
-        rules: LooseRules,
+        rules: Rules,
     ) -> Result<()> {
         let (source, project) = project;
         let game_dir = self.inner.content.game_dir(location)?;

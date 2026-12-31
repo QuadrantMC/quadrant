@@ -17,15 +17,14 @@ use crate::{
     fs::{hash_file, is_portable_file_name},
     game_dir::ContentKind,
     install::copy_into_place,
-    loose::{
-        self, LooseFile, LooseFiles, WantedFiles,
-        rules::{LooseRules, set_rules},
-    },
+    loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
     models::{ModSource, ModType},
     on_off::{find_file, read_name},
     ports::{EventSink, SettingsStore},
     providers::Provider,
     recently_deleted::{DeletedFrom, DeletedItem, DeletedKind},
+    rules::Rules,
+    settings,
 };
 
 /// The data packs of one world.
@@ -126,7 +125,7 @@ impl DataPacks {
             None => {
                 let minecraft = Some(minecraft.to_string());
                 let files = loose::files_of(provider, id, ModType::DataPack, minecraft).await?;
-                let newest = loose::pick(&files, loose::offers_prereleases(settings)?);
+                let newest = loose::pick(&files, settings.get(&settings::MOD_PRERELEASES)?);
                 Some(newest.ok_or(ErrorCode::NoVersion)?.id.clone())
             }
         };
@@ -182,7 +181,7 @@ impl DataPacks {
     }
 
     /// Decides what is offered for the project with this id.
-    pub fn set_rules(&self, source: &ModSource, id: &str, rules: LooseRules) -> Result<()> {
+    pub fn set_rules(&self, source: &ModSource, id: &str, rules: Rules) -> Result<()> {
         set_rules(&self.folder, source, id, rules)
     }
 

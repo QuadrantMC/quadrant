@@ -11,13 +11,11 @@ use crate::{
     },
     game_dir::{ContentKind, GameDir},
     install::copy_into_place,
-    loose::{
-        self, LooseFile, LooseFiles, WantedFiles,
-        rules::{LooseRules, set_rules},
-    },
+    loose::{self, LooseFile, LooseFiles, WantedFiles, set_rules},
     models::ModSource,
     on_off::{find_file, off_name, read_name},
     ports::{EventSink, SettingsStore},
+    rules::Rules,
 };
 
 use super::game_settings::follow_rename;
@@ -66,7 +64,7 @@ pub fn set_content_rules(
     kind: ContentKind,
     source: &ModSource,
     id: &str,
-    rules: LooseRules,
+    rules: Rules,
 ) -> Result<()> {
     set_rules(&game_dir.content_folder(kind), source, id, rules)
 }

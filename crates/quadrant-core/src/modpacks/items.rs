@@ -14,7 +14,7 @@ use crate::{
     models::{InstalledMod, InstalledModpack, ModSource, PrereleaseChoice},
     modpacks::jars::{pack_jars, unlisted},
     on_off::{entry_file, find_file, read_name, switch_file},
-    pack_dir::{PackDir, rules::rules_for},
+    pack_dir::PackDir,
 };
 
 /// One of the mods in a pack's folder.
@@ -146,11 +146,10 @@ pub fn set_rules(pack: &PackDir, items: &[PackItem], change: RulesChange) -> Res
     let mut rules = pack.rules();
     for item in items {
         let entry = listed(&manifest, item)?;
-        let mut changed = rules_for(&rules, entry);
+        let mut changed = rules.of(&entry.source, &entry.id);
         changed.locked = change.locked.unwrap_or(changed.locked);
         changed.prereleases = change.prereleases.unwrap_or(changed.prereleases);
-        rules.retain(|rules| !(rules.id == entry.id && rules.source == entry.source));
-        rules.push(changed);
+        rules.set(&entry.source, &entry.id, changed);
     }
     pack.write_rules(&lock, rules, &manifest.mods)
 }
@@ -328,7 +327,7 @@ mod tests {
 
         assert_eq!(files(&mc_folder), ["c.jar"]);
         assert_eq!(read_manifest(&mc_folder, "alpha").mods, [entry("c")]);
-        let left: Vec<_> = pack.rules().into_iter().map(|rules| rules.id).collect();
+        let left: Vec<_> = pack.rules().ids().map(String::from).collect();
         assert_eq!(left, ["c"]);
     }
 
@@ -366,7 +365,7 @@ mod tests {
 
         let none = change(Some(false), Some(PrereleaseChoice::AsInSettings));
         set_rules(&pack, &items, none).unwrap();
-        assert!(pack.rules().is_empty());
+        assert_eq!(pack.rules().ids().count(), 0);
     }
 
     #[test]

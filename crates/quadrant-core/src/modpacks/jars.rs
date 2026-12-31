@@ -14,7 +14,7 @@ use crate::{
     jar::has_jar_extension,
     models::{InstalledMod, ModSource, ModState},
     on_off::{entry_file, read_name},
-    pack_dir::{PackDir, rules::rules_for},
+    pack_dir::PackDir,
 };
 
 /// A jar in a pack's folder.
@@ -71,10 +71,10 @@ pub(crate) fn mod_states(pack: &PackDir, mods: &[InstalledMod]) -> Vec<ModState>
     let (folder, rules) = (pack.path(), pack.rules());
     mods.iter()
         .filter_map(|entry| {
-            let rules = rules_for(&rules, entry);
+            let rules = rules.of(&entry.source, &entry.id);
             let state = ModState {
-                source: rules.source,
-                id: rules.id,
+                source: entry.source.clone(),
+                id: entry.id.clone(),
                 is_off: entry_file(&folder, entry).is_some_and(|file| !file.is_on),
                 locked: rules.locked,
                 prereleases: rules.prereleases,
