@@ -10,7 +10,7 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Rgba, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, rems,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
@@ -322,7 +322,7 @@ impl Shown {
             .left_8()
             .max_w(max_width)
             .child(
-                v_flex()
+                h_flex()
                     .gap_3()
                     .child(
                         h_flex()
@@ -600,8 +600,10 @@ mod tests {
         cx.executor().advance_clock(TIMEOUT);
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| text(cx)), Some("Gone".into()));
-        let button = cx.debug_bounds("snackbar-cancel").unwrap().center();
-        cx.simulate_click(button, Modifiers::default());
+        let button = cx.debug_bounds("snackbar-cancel").unwrap();
+        let clear = cx.debug_bounds("snackbar-clear-1").unwrap();
+        assert!(clear.left() > button.right() && clear.top() < button.bottom());
+        cx.simulate_click(button.center(), Modifiers::default());
         assert_eq!(cx.update(|_, cx| text(cx)), Some("Back".into()));
         assert_eq!(done.get(), 1);
         assert_eq!(page.read_with(cx, |page, _| page.clicks), 0);
