@@ -110,6 +110,8 @@ enum Ping {
 pub struct Worlds {
     /// The instance's.
     id: String,
+    /// The modpack that is played with it on this page.
+    pack: Option<String>,
     instances: Entity<Instances>,
     game: Loadable<Game>,
     reading: Reload,
@@ -150,6 +152,7 @@ impl Worlds {
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id,
+            pack: None,
             instances,
             game: Loadable::Idle,
             reading: Reload::default(),
@@ -164,6 +167,13 @@ impl Worlds {
         };
         this.read(cx);
         this
+    }
+
+    /// On the page of the modpack `pack` if it has one, whose mods the worlds are
+    /// played with.
+    pub fn of(mut self, pack: Option<String>) -> Self {
+        self.pack = pack;
+        self
     }
 
     /// Has the list end with `whose`, which says who else has these worlds.
