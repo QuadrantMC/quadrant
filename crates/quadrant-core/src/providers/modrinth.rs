@@ -17,8 +17,10 @@ use super::{
 };
 
 mod listing;
+mod published;
 
 pub(super) use listing::files;
+pub(super) use published::{projects, published};
 
 pub(super) const API: Api = Api {
     base: "https://api.modrinth.com",
@@ -98,13 +100,13 @@ impl Record {
         }
     }
 
-    /// The project as something Quadrant can install, which a modpack or a
-    /// plugin isn't.
+    /// The project as something Quadrant can install, which a plugin isn't.
     fn into_installable(self) -> Result<Project> {
         let mod_type = match self.project_type.as_str() {
             "mod" => ModType::Mod,
             "resourcepack" => ModType::ResourcePack,
             "shader" => ModType::ShaderPack,
+            "modpack" => ModType::Modpack,
             _ => return Err(ErrorCode::UnsupportedDownload.into()),
         };
         Ok(self.into_project(mod_type))
@@ -258,6 +260,7 @@ pub(super) async fn dependencies(id: &str) -> Result<Vec<Project>> {
         .projects
         .into_iter()
         .filter_map(|record| record.into_installable().ok())
+        .filter(|project| project.mod_type != ModType::Modpack)
         .collect())
 }
 
@@ -273,6 +276,10 @@ impl Version {
         let files = self.files.0;
         let primary = files.iter().find(|file| file.primary);
         primary.or(files.first()).cloned().map(Into::into)
+    }
+
+    fn file_with(&self, sha1: &str) -> Option<&File> {
+        self.files.0.iter().find(|file| file.hashes.sha1 == sha1)
     }
 }
 
@@ -370,38 +377,36 @@ pub(super) async fn file(id: &str, version_id: &str) -> Result<UniversalModFile>
     Ok(version.main_file().ok_or(ErrorCode::NoVersion)?)
 }
 
-/// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
-/// the files of projects that are no longer public.
-pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
-    log::info!("Identifying {} file(s) on Modrinth", jars.len());
-    let hashes: Vec<&str> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
-    let versions: HashMap<String, Version> = API
+/// The versions of public projects that have a file with one of these SHA-1s.
+async fn public_versions(hashes: &[&str]) -> Result<HashMap<String, Version>> {
+    let mut versions: HashMap<String, Version> = API
         .post(
             "/v2/version_files",
             &json!({ "hashes": hashes, "algorithm": "sha1" }),
         )
         .await?;
-
     let project_ids: HashSet<&str> = versions
         .values()
         .map(|version| version.project_id.as_str())
         .collect();
     let public = public_projects(&project_ids).await?;
+    versions.retain(|_, version| public.contains(&version.project_id));
+    Ok(versions)
+}
+
+/// Looks every jar up in one `POST /v2/version_files` by its SHA-1, and ignores
+/// the files of projects that are no longer public.
+pub(super) async fn identify(jars: &[UnknownJar]) -> Result<Vec<IdentifiedMod>> {
+    log::info!("Identifying {} file(s) on Modrinth", jars.len());
+    let hashes: Vec<&str> = jars.iter().map(|jar| jar.sha1.as_str()).collect();
+    let versions = public_versions(&hashes).await?;
 
     let mut mods = Vec::new();
     for jar in jars {
-        let Some(identifier) = versions
-            .get(&jar.sha1)
-            .filter(|version| public.contains(&version.project_id))
-        else {
+        let Some(identifier) = versions.get(&jar.sha1) else {
             continue;
         };
-        let Some(file) = identifier
-            .files
-            .0
-            .iter()
-            .find(|file| file.hashes.sha1 == jar.sha1)
-        else {
+        let Some(file) = identifier.file_with(&jar.sha1) else {
             continue;
         };
         mods.push(IdentifiedMod {

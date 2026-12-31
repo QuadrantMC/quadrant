@@ -1,12 +1,16 @@
 //! What the mod providers know: projects, their files, and whose a jar is.
 
+use std::path::Path;
+
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Result,
     error::ErrorCode,
+    fs::Hashes,
     http,
+    jar::is_jar,
     models::{InstalledMod, ModLoader, ModSource, ModType, UniversalModFile},
 };
 
@@ -14,9 +18,14 @@ mod curseforge;
 pub(crate) mod curseforge_fingerprint;
 mod files;
 mod modrinth;
+mod pack_files;
 mod provider;
 
 pub use files::{FilePage, FileQuery, ProjectFile, ReleaseType};
+pub use pack_files::FileRef;
+pub(crate) use pack_files::{
+    NamedFile, Published, curseforge_files, modrinth_projects, on_curseforge, on_modrinth,
+};
 pub use provider::Provider;
 
 /// What is known of a mod, a resource pack or a shader pack: its provider's
@@ -309,8 +318,8 @@ pub(crate) async fn identify_jars(
     found
 }
 
-/// A `.jar` in a pack folder that no manifest entry installs, with the hashes the
-/// providers identify files by.
+/// A file nobody has said the origin of, such as a `.jar` in a pack folder that
+/// no manifest entry installs, with the hashes the providers identify files by.
 pub(crate) struct UnknownJar {
     pub file_name: String,
     pub size: u64,
@@ -319,6 +328,29 @@ pub(crate) struct UnknownJar {
     pub sha1: String,
     pub sha512: String,
     pub fingerprint: u32,
+}
+
+/// The largest file that is read as a whole for its fingerprint.
+const MAX_IDENTIFIED: u64 = 2 * 1024 * 1024 * 1024;
+
+impl UnknownJar {
+    /// Reads and hashes the file at `path`, which `file_name` stands for in the
+    /// answers.
+    pub fn read(path: &Path, file_name: String) -> std::io::Result<Self> {
+        if std::fs::metadata(path)?.len() > MAX_IDENTIFIED {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        let contents = std::fs::read(path)?;
+        let Hashes { sha1, sha512 } = Hashes::of(&contents);
+        Ok(Self {
+            size: contents.len() as u64,
+            is_jar: is_jar(path),
+            sha1,
+            sha512,
+            fingerprint: curseforge_fingerprint::compute_hash(&contents),
+            file_name,
+        })
+    }
 }
 
 #[cfg(test)]

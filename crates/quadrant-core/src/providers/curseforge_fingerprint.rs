@@ -1,6 +1,9 @@
 //! The jars CurseForge knows, which it finds by a fingerprint of their bytes.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use moka::future::Cache as MokaCache;
 use once_cell::sync::Lazy;
@@ -8,7 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    IdentifiedMod, UnknownJar,
+    FileRef, IdentifiedMod, UnknownJar,
     curseforge::{API, Answer, MINECRAFT_ID, ModFile, projects},
 };
 use crate::{
@@ -31,19 +34,7 @@ static CURSEFORGE_FINGERPRINT_CACHE: Lazy<MokaCache<String, Vec<ModFile>>> = Laz
 /// them.
 pub(super) async fn identify(jars: &[UnknownJar]) -> Result<(Vec<IdentifiedMod>, Vec<String>)> {
     log::info!("Identifying {} file(s) on CurseForge", jars.len());
-    let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
-    let cache_key = fingerprint_cache_key(&fingerprints);
-
-    let files = match CURSEFORGE_FINGERPRINT_CACHE.get(&cache_key).await {
-        Some(files) => files,
-        None => {
-            let files = public_files(&fingerprints).await?;
-            CURSEFORGE_FINGERPRINT_CACHE
-                .insert(cache_key, files.clone())
-                .await;
-            files
-        }
-    };
+    let files = files_like(jars).await?;
 
     let mut mods = Vec::new();
     let mut barred = Vec::new();
@@ -71,6 +62,43 @@ pub(super) async fn identify(jars: &[UnknownJar]) -> Result<(Vec<IdentifiedMod>,
         }
     }
     Ok((mods, barred))
+}
+
+/// The files with the fingerprints of `jars`, which can be the same for
+/// different files.
+async fn files_like(jars: &[UnknownJar]) -> Result<Vec<ModFile>> {
+    let fingerprints: Vec<u32> = jars.iter().map(|jar| jar.fingerprint).collect();
+    let cache_key = fingerprint_cache_key(&fingerprints);
+
+    match CURSEFORGE_FINGERPRINT_CACHE.get(&cache_key).await {
+        Some(files) => Ok(files),
+        None => {
+            let files = public_files(&fingerprints).await?;
+            CURSEFORGE_FINGERPRINT_CACHE
+                .insert(cache_key, files.clone())
+                .await;
+            Ok(files)
+        }
+    }
+}
+
+/// The numbers that CurseForge has for those of `jars` that it publishes, by
+/// their SHA-1. The author of one may bar other apps from downloading it.
+pub(super) async fn numbers_of(jars: &[UnknownJar]) -> Result<HashMap<String, FileRef>> {
+    let mut found = HashMap::new();
+    for file in files_like(jars).await? {
+        let Some(sha1) = file.sha1().map(str::to_string) else {
+            continue;
+        };
+        if jars.iter().any(|jar| jar.sha1 == sha1) {
+            let numbers = FileRef {
+                project: file.mod_id,
+                file: file.id,
+            };
+            found.insert(sha1, numbers);
+        }
+    }
+    Ok(found)
 }
 
 /// The files with these fingerprints that a public project holds. CurseForge

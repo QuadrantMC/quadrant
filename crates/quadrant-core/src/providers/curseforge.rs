@@ -17,6 +17,10 @@ use super::{
     files::{FILES_PER_PAGE, known_loaders},
 };
 
+mod named;
+
+pub(super) use named::named_files;
+
 pub(super) const API: Api = Api {
     base: "https://api.curseforge.com",
     test_base: "QUADRANT_TEST_CURSEFORGE_API_BASE",
@@ -122,7 +126,7 @@ impl From<Record> for Project {
 #[derive(Clone, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ModFile {
-    id: u64,
+    pub id: u64,
     pub mod_id: u64,
     pub is_available: bool,
     file_name: String,
