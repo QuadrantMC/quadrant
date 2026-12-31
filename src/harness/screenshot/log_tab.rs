@@ -409,10 +409,13 @@ async fn states(
     stage.update(|_, cx| game_crash::tell(id.to_string(), PACK.to_string(), cx))?;
     in_list(stage, id)?;
     camera.take(stage, &picture("list")).await?;
-    // The first button opens the log, the one after it turns the mod off.
-    stage.press_keys("tab tab enter")?;
+    // The first button opens the log, the one after it changes the mod's
+    // version and the third turns it off.
+    stage.press_keys("tab tab tab enter")?;
     camera.take(stage, &picture("needed-by")).await?;
     stage.close_dialogs().await?;
+    stage.update(|_, cx| game_crash::preview_lack(&CrashId::last(id), cx))?;
+    camera.take(stage, &picture("no-version")).await?;
     // The message goes before the next picture.
     stage.timer(Duration::from_secs(12)).await;
     stage.draw()

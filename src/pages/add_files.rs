@@ -27,7 +27,7 @@ use crate::{
     ops::{Ended, InFlight},
     pages::{dialog_choice, target::Target},
     snackbar::{self, SnackbarKind},
-    theme::{self, mix},
+    theme::{self, Tone, mix},
     widgets,
 };
 
@@ -310,9 +310,15 @@ impl Render for AddFiles {
                     .children(self.veil.hint.clone())
                     .when(is_looking, |this| {
                         this.child(
-                            widgets::cancel_button("files-cancel", t("cancel"), cx)
-                                .debug_selector(|| "files-cancel".into())
-                                .on_click(cx.listener(|this, _, window, cx| this.end(window, cx))),
+                            widgets::pill_button(
+                                "files-cancel",
+                                Tone::Neutral,
+                                t("cancel"),
+                                None,
+                                cx,
+                            )
+                            .debug_selector(|| "files-cancel".into())
+                            .on_click(cx.listener(|this, _, window, cx| this.end(window, cx))),
                         )
                     }),
             );

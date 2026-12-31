@@ -96,8 +96,6 @@ pub(super) struct Parts {
     /// The button that plays it or puts it where it is played. The large card
     /// has none while the launcher is hidden.
     pub main: Option<AnyElement>,
-    /// The button for how its game starts, if the large card has one.
-    pub settings: Option<AnyElement>,
     /// What its game or the install of it does.
     pub activity: Option<AnyElement>,
 }
@@ -203,10 +201,10 @@ impl Cards {
         let at = At::OnTop(place);
         let parts = self.parts(at, modpack, cx);
         let is_shown = parts.main.is_some();
-        let mods = {
+        let details = {
             let modpack = modpack.clone();
-            widgets::pill_button("see-mods", Tone::Primary, t("seeMods"), None, cx)
-                .debug_selector(|| "see-mods".into())
+            widgets::pill_button("see-details", Tone::Primary, t("seeDetails"), None, cx)
+                .debug_selector(|| "see-details".into())
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenMods::Local(modpack.clone()))))
         };
         let runs_in = (!is_shown && changeable(modpack))
@@ -249,8 +247,7 @@ impl Cards {
             .child(
                 large_buttons()
                     .children(parts.main)
-                    .child(mods)
-                    .children(parts.settings)
+                    .child(details)
                     .children(self.newer_copy(place, modpack, cloud, cx))
                     .children(self.first_sync(place, modpack, cloud, cx))
                     .children(runs_in)
@@ -289,7 +286,6 @@ impl Cards {
             facts: local_facts(modpack),
             lines: line.into_iter().collect(),
             main,
-            settings: None,
             activity: None,
         }
     }

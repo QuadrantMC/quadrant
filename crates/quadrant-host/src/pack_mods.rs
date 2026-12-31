@@ -193,7 +193,7 @@ impl QuadrantHost {
         changelogs_since(entry, offered, &target_of(modpack, entry, setting)).await
     }
 
-    fn pack_dir(&self, modpack: &str) -> Result<PackDir> {
+    pub(crate) fn pack_dir(&self, modpack: &str) -> Result<PackDir> {
         PackDir::open(&self.get_minecraft_folder()?, modpack)
     }
 

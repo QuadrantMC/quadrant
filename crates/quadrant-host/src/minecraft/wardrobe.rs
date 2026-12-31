@@ -51,6 +51,16 @@ impl Minecraft {
         Some(self.skins.worn_by(player)?.image.head())
     }
 
+    /// [`Self::head`] of the connected player, whose skin is asked for first.
+    /// `None` for one who wears none of their own.
+    pub async fn see_head(&self, id: ConnectionId) -> Result<Option<Picture>> {
+        let (id, session) = self.session_at(id).await?;
+        let sign_in = self.kept.sign_in();
+        let look = self.mirror(&session).look().await;
+        let skin = self.worn_skin(&self.heed(sign_in, id, look)?).await?;
+        Ok(skin.map(|skin| skin.image.head()))
+    }
+
     /// Asks Minecraft what the player wears. A skin that isn't in the library
     /// yet is added to it.
     pub async fn wardrobe(&self, id: ConnectionId) -> Result<Wardrobe> {

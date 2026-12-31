@@ -26,9 +26,16 @@ const MAX_DEPTH: usize = 3;
 pub(super) struct JarMod {
     name: Option<String>,
     pub version: Option<String>,
-    /// Lowercase ids, those of the jars inside it too.
+    /// The lowercase ids that the jar itself has.
+    #[cfg(feature = "launcher")]
+    pub own: Vec<String>,
+    /// Those and what the jars inside it have.
     pub brings: Vec<String>,
     pub needs: Vec<Need>,
+    /// Which versions it asks for of what it needs, by lowercase ids. The game
+    /// is one of them.
+    #[cfg(feature = "launcher")]
+    pub versions: Vec<(String, Vec<crate::jar::about::Range>)>,
 }
 
 /// Something a mod needs: one of these ids.
@@ -85,8 +92,15 @@ impl JarMod {
 impl From<About> for JarMod {
     fn from(about: About) -> Self {
         let ids = about.mods.iter().map(|it| &it.id).chain(&about.provides);
+        let own: Vec<_> = ids.map(|id| id.to_lowercase()).collect();
         Self {
-            brings: ids.map(|id| id.to_lowercase()).collect(),
+            brings: own.clone(),
+            #[cfg(feature = "launcher")]
+            own,
+            #[cfg(feature = "launcher")]
+            versions: (about.versions.into_iter())
+                .map(|(id, ranges)| (id.to_lowercase(), ranges))
+                .collect(),
             name: about.mods.first().and_then(|it| it.name.clone()),
             version: about.mods.first().and_then(|it| it.version.clone()),
             needs: about.needs.into_iter().filter_map(Need::new).collect(),

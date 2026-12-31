@@ -13,9 +13,10 @@ use quadrant_host::launcher::{InstanceInfo, InstanceState};
 use super::{
     CrashId, Crashes,
     fix::Fix,
+    offers::Outcome,
     op::Op,
     open_log,
-    words::{self, Detail},
+    words::{self, Detail, NAMED},
 };
 use crate::{
     assets::MdIcon,
@@ -75,13 +76,22 @@ impl CrashNote {
     }
 
     fn render_words(&self, cx: &App) -> Div {
-        let (headline, details) = match self.crashes.read(cx).found(&self.id) {
+        let crashes = self.crashes.read(cx);
+        let (headline, mut details) = match crashes.found(&self.id) {
             Some(found) => (
                 words::headline(&found.explanation).unwrap_or_else(|| t("crashNoReason")),
                 words::details(&found.explanation),
             ),
             None => (t("crashLooking"), Vec::new()),
         };
+        if let Some(found) = crashes.found(&self.id) {
+            let lacking = crashes
+                .progress
+                .lacking(&found.fixes)
+                .into_iter()
+                .take(NAMED);
+            details.extend(lacking.map(|(repair, lack)| Detail::Ours(words::lack(repair, lack))));
+        }
         let details = details.into_iter().map(|line| {
             // What a mod or the game says can be of any length.
             let shown = div().text_color(theme::palette().text_muted).line_clamp(2);
@@ -125,22 +135,29 @@ impl CrashNote {
             widgets::small_pill_button(("fix", nth), Tone::Control, label, icon, cx)
                 .debug_selector(move || format!("fix-{nth}"))
         };
-        if let Fix::TurnOff { jar, name } = fix {
-            let crashes = self.crashes.read(cx);
-            let runs = InFlight::<Op>::is_any(cx, |op| op.jar() == jar);
-            let label = match crashes.turned_off(jar) {
-                Some(_) => t_with("crashTurnOn", &[("name", name)]),
-                None => fix.label(),
+        if let Some(pack) = fix.pack() {
+            let progress = &self.crashes.read(cx).progress;
+            let turn_on = match fix {
+                Fix::TurnOff { jar, name } => {
+                    progress.turned_off.get(jar).map(|items| Op::TurnOn {
+                        jar: jar.clone(),
+                        name: name.clone(),
+                        items: items.clone(),
+                    })
+                }
+                _ => None,
             };
-            let turn_on = crashes.turned_off(jar).map(|items| Op::TurnOn {
-                jar: jar.clone(),
-                name: name.clone(),
-                items: items.clone(),
-            });
+            let label = match &turn_on {
+                Some(Op::TurnOn { name, .. }) => t_with("crashTurnOn", &[("name", name)]),
+                _ => fix.label(),
+            };
+            let is_done = fix.repair().and_then(|it| progress.outcome(it)) == Some(Outcome::Done);
+            let runs = InFlight::<Op>::is_any(cx, |op| op.is_of(fix));
+            let waits = InFlight::<Op>::is_any(cx, |op| op.pack() == pack);
             let (fix, info) = (fix.clone(), info.clone());
-            return button(label, None)
+            return button(label, is_done.then_some(MdIcon::Check))
                 .loading(runs)
-                .map(widgets::disabled_when(!is_idle || runs))
+                .map(widgets::disabled_when(!is_idle || waits || is_done))
                 .on_click(move |_, window, cx| match &turn_on {
                     Some(op) => {
                         InFlight::start(op.clone(), cx);
@@ -176,15 +193,18 @@ impl CrashNote {
 impl Render for CrashNote {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let info = self.instances.read(cx).get(&self.id.instance).cloned();
-        let found = self.crashes.read(cx).found(&self.id).cloned();
-        let fixes = found
-            .iter()
-            .flat_map(|found| found.fixes.iter().enumerate());
-        let fixes = info.iter().flat_map(|info| {
-            let fixes = fixes.clone();
-            fixes.map(|(nth, fix)| self.render_fix(nth, fix, info, cx))
-        });
-        let fixes: Vec<_> = fixes.collect();
+        let crashes = self.crashes.read(cx);
+        let found = crashes.found(&self.id);
+        let offers = found.map(|found| crashes.progress.offers(&found.fixes));
+        let fixes: Vec<_> = match (&info, offers) {
+            (Some(info), Some(offers)) => {
+                let offers = offers.iter().enumerate();
+                offers
+                    .map(|(nth, fix)| self.render_fix(nth, fix, info, cx))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let play = match self.place {
             Place::List => None,
             Place::Log { .. } => info.as_ref().map(|info| self.render_play(info, cx)),

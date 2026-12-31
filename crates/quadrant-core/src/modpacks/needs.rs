@@ -20,8 +20,12 @@ use crate::{
     pack_dir::{PackDir, files::pack_files},
 };
 
+#[cfg(feature = "launcher")]
+mod fit;
 mod jar_mod;
 
+#[cfg(feature = "launcher")]
+pub(crate) use fit::{Fit, Wanted};
 use jar_mod::{JarMod, Need, read_jar};
 
 /// A mod of the pack that has to do with another one.

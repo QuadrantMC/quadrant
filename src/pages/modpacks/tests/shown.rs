@@ -432,17 +432,28 @@ fn an_open_page_stays_as_its_modpack_is_renamed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_large_card_opens_how_its_game_starts(cx: &mut TestAppContext) {
+fn the_large_card_opens_the_mods_and_its_menu_how_the_game_starts(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let (_, mut cx) = open(dir.path(), cx);
+    let (page, mut cx) = open(dir.path(), cx);
     go("where-0", "place-minecraft", &mut cx);
     wait_shown(&mut cx, "applied-0");
-    let button = "open-game-settings";
-    assert!(!is_shown(button, &mut cx), "Quadrant doesn't start it");
     play_with_plain("Pack", &mut cx);
-    wait_shown(&mut cx, button);
+    wait_shown(&mut cx, "see-details");
     at_rest(&mut cx);
-    press(button, &mut cx);
+    press("see-details", &mut cx);
+    at_rest(&mut cx);
+    wait_shown(&mut cx, "tabMods");
+    assert_eq!(
+        page.read_with(&cx, |page, cx| page.title(cx)),
+        Some("Pack".into())
+    );
+    assert!(!is_shown("no-worlds", &mut cx) && !is_shown("follow-java", &mut cx));
+
+    press("back", &mut cx);
+    at_rest(&mut cx);
+    press("more-0", &mut cx);
+    at_rest(&mut cx);
+    press("menu-game-settings", &mut cx);
     at_rest(&mut cx);
     wait_shown(&mut cx, "follow-java");
 }
@@ -529,17 +540,11 @@ fn the_buttons_of_an_entry_stay_on_its_card() {
         play_with_plain(long, &mut cx);
         let long = applied(long);
         show_local(vec![long, (*local("Other", None)).clone()], &mut cx);
-        wait_shown(&mut cx, "open-game-settings");
+        wait_shown(&mut cx, "see-details");
         for (card, buttons) in [
             (
                 "on-top",
-                vec![
-                    "play-pack-0",
-                    "where-0",
-                    "see-mods",
-                    "open-game-settings",
-                    "more-0",
-                ],
+                vec!["play-pack-0", "where-0", "see-details", "more-0"],
             ),
             ("entry-1", vec!["play-pack-1", "where-1", "more-1"]),
             ("pack-2", vec!["play-pack-2", "where-2", "more-2"]),

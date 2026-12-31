@@ -132,7 +132,6 @@ impl Cards {
             _ => None,
         };
         let plays = instances.played_with(name);
-        let has_settings = plays.is_some() && matches!(at, At::OnTop(_));
         // Another modpack that shares the instance may have been played last.
         let plays = plays.filter(|info| info.modpack.as_ref() == Some(name));
         let last = instances.last_played(name);
@@ -154,7 +153,6 @@ impl Cards {
             facts,
             lines: applied.into_iter().chain(shared).collect(),
             main: Some(main.into_any_element()),
-            settings: has_settings.then(|| settings_button(Shown::Local(name.clone()), cx)),
             activity: activity.or(crash),
         }
     }
@@ -191,10 +189,6 @@ impl Cards {
             ),
             lines: runs.into_iter().collect(),
             main: Some(main.into_any_element()),
-            settings: matches!(at, At::OnTop(_)).then(|| {
-                let shown = Shown::Own(info.instance.id().to_string());
-                settings_button(shown, cx)
-            }),
             activity: activity.or(crash),
         }
     }
@@ -214,9 +208,10 @@ impl Cards {
         let open = move || OpenMods::Entry(shown.clone(), Tab::Worlds);
         if large {
             let details_of = open.clone();
-            let details = widgets::pill_button("open-entry", Tone::Primary, t("details"), None, cx)
-                .debug_selector(|| "open-entry".into())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(details_of())));
+            let details =
+                widgets::pill_button("open-entry", Tone::Primary, t("seeDetails"), None, cx)
+                    .debug_selector(|| "open-entry".into())
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(details_of())));
             let about = pack_ui::about(name, parts.facts, [], parts.lines);
             let icon = entry_icon(&EntryKey::own(id), name, Size::Large, cx);
             let card = large_card()
@@ -226,7 +221,6 @@ impl Cards {
                     large_buttons()
                         .children(parts.main)
                         .child(details)
-                        .children(parts.settings)
                         .child(menu),
                 );
             let card = opens(card.id("large-card"), name, cx, open);
@@ -282,15 +276,4 @@ impl Cards {
             activity: parts.activity,
         }
     }
-}
-
-/// Opens how the game of the entry `shown` starts.
-fn settings_button(shown: Shown, cx: &mut Context<ModpackList>) -> AnyElement {
-    let label = t("gameSettings");
-    widgets::pill_button("open-game-settings", Tone::Neutral, label, None, cx)
-        .debug_selector(|| "open-game-settings".into())
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.emit(OpenMods::Entry(shown.clone(), Tab::GameSettings));
-        }))
-        .into_any_element()
 }
