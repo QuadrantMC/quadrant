@@ -244,7 +244,7 @@ impl Ask {
                         .text_lg()
                         .font_weight(FontWeight::BOLD),
                 )
-                .child(div().min_w_0().text_sm().child(body(window, cx)))
+                .child(div().min_w_0().pt_1().text_sm().child(body(window, cx)))
                 // `true` would close the dialog and go on to `on_close`.
                 .on_ok(move |_, window, cx| {
                     entered(window, cx);
