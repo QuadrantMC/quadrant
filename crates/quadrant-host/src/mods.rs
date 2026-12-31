@@ -38,7 +38,7 @@ impl QuadrantHost {
         }
         install(project, file, target, &inner.config_store, &inner.events).await?;
         if let Some(modpack) = changed {
-            inner.pushes.push_change(&modpack).await;
+            self.modpack_changed(&modpack).await;
         }
         Ok(())
     }
@@ -55,14 +55,14 @@ impl QuadrantHost {
 
     pub async fn register_mod(&self, mod_: InstalledMod, modpack: String) -> Result<()> {
         register_mod(&self.get_minecraft_folder()?, &modpack, mod_).await?;
-        self.inner.pushes.push_change(&modpack).await;
+        self.modpack_changed(&modpack).await;
         Ok(())
     }
 
     pub async fn delete_mod(&self, modpack_name: String, mod_id: String) -> Result<()> {
         self.require_stopped(&modpack_name)?;
         delete_mod(&self.get_minecraft_folder()?, &modpack_name, &mod_id)?;
-        self.inner.pushes.push_change(&modpack_name).await;
+        self.modpack_changed(&modpack_name).await;
         Ok(())
     }
 
@@ -106,9 +106,7 @@ impl QuadrantHost {
         match outcome {
             UploadOutcome::Uploaded { .. }
             | UploadOutcome::AlreadyOwned { .. }
-            | UploadOutcome::ReferencedExisting { .. } => {
-                self.inner.pushes.push_change(&modpack).await
-            }
+            | UploadOutcome::ReferencedExisting { .. } => self.modpack_changed(&modpack).await,
             UploadOutcome::ExistingCopyAvailable { .. }
             | UploadOutcome::Refused { .. }
             | UploadOutcome::AlreadyInPack { .. } => {}

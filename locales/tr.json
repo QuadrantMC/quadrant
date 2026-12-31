@@ -341,6 +341,7 @@
   "deleteForGoodText": "Bundan sonra geri alınamaz.",
   "deleteForGoodInstanceText": "Bundan sonra ne o ne de daha önce ondan silinenler geri alınabilir.",
   "errorContentMissing": "O paket artık o klasörde değil.",
+  "errorContentOfModpack": "Bu, modpack'e ait. Onu modpack'te değiştirin.",
   "launchAtLogin": "Oturum açılışında tepside başlat",
   "allModsUpToDate": "Tüm modlar güncel.",
   "modsUpdated_one": "{{count}} mod güncellendi",

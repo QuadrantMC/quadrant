@@ -292,6 +292,7 @@ fn file(name: &str, size: u64) -> ContentFile {
         modified: 1_789_829_160_000,
         is_directory: false,
         is_on: !name.starts_with("Faithful"),
+        is_of_modpack: false,
     }
 }
 

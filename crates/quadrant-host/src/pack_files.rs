@@ -129,8 +129,11 @@ impl QuadrantHost {
     ) -> Result<String> {
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_for(&modpack)?;
-        let take = move || missing_files::take(&mc_folder, &modpack, &wanted, &file, &games);
-        tokio::task::spawn_blocking(take).await?
+        let name = modpack.clone();
+        let take = move || missing_files::take(&mc_folder, &name, &wanted, &file, &games);
+        let taken = tokio::task::spawn_blocking(take).await?;
+        self.inner.content.refresh(&modpack).await;
+        taken
     }
 
     /// Takes what `folder` has of `wanted`, and returns the keys of these. See
@@ -143,8 +146,11 @@ impl QuadrantHost {
     ) -> Result<Vec<String>> {
         let mc_folder = self.get_minecraft_folder()?;
         let games = self.inner.content.games_for(&modpack)?;
-        let look = move || missing_files::look_into(&mc_folder, &modpack, &wanted, &folder, &games);
-        tokio::task::spawn_blocking(look).await?
+        let name = modpack.clone();
+        let look = move || missing_files::look_into(&mc_folder, &name, &wanted, &folder, &games);
+        let taken = tokio::task::spawn_blocking(look).await?;
+        self.inner.content.refresh(&modpack).await;
+        taken
     }
 
     /// Stops asking for the files with these keys.
@@ -185,8 +191,11 @@ impl QuadrantHost {
         let is_changed = added
             .iter()
             .any(|file| file.result.as_ref().is_ok_and(|added| added.is_listed));
-        if let Some(modpack) = modpack.filter(|_| is_changed) {
-            self.inner.pushes.push_change(modpack).await;
+        if let Some(modpack) = modpack {
+            self.inner.content.refresh(modpack).await;
+            if is_changed {
+                self.inner.pushes.push_change(modpack).await;
+            }
         }
         Ok(added)
     }

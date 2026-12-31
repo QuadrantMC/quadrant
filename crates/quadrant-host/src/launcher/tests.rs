@@ -425,6 +425,48 @@ async fn the_mods_of_a_modpack_that_is_played_stay_as_they_are() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_modpacks_resource_packs_are_there_and_on_before_its_game_starts() {
+    let mut games = Games::new();
+    let has = |names: &[&str]| games.folders.write_resource_packs(names);
+    has(&["Look.zip"]);
+    let launcher = games.launcher.clone();
+    launcher.apply_modpack("a", PACK, false).await.unwrap();
+    let game = launcher.game_folder("a").unwrap();
+    let options = || fs::read_to_string(game.join("options.txt")).unwrap_or_default();
+    let is_there = |name: &str| game.join("resourcepacks").join(name).is_file();
+    assert!(is_there("Look.zip"));
+    assert_eq!(options(), "");
+
+    games.does("wait");
+    games.demo().await.unwrap();
+    games.until_printed("ready").await;
+    assert_eq!(options(), "resourcePacks:[\"file/Look.zip\"]\n");
+
+    // Nothing of a game that runs changes, whoever changed the modpack.
+    fs::write(game.join("resourcepacks/Both.zip"), "the player's").unwrap();
+    has(&["Look.zip", "New.zip", "Both.zip"]);
+    let content = games.folders.content();
+    content.refresh(PACK).await;
+    assert!(!is_there("New.zip"));
+    let deleted = games.folders.host().delete_modpack(PACK.to_string()).await;
+    assert_eq!(code(deleted), "errorInstanceRunning");
+    launcher.stop("a", Stop::Politely).await.unwrap();
+    games.end().await;
+    content.refresh(PACK).await;
+    assert!(is_there("New.zip"));
+    assert_eq!(options(), "resourcePacks:[\"file/Look.zip\"]\n");
+
+    // The player turned the first one off.
+    fs::write(game.join("options.txt"), "resourcePacks:[]\n").unwrap();
+    games.does("quick");
+    games.demo().await.unwrap();
+    games.end().await;
+    assert_eq!(options(), "resourcePacks:[\"file/New.zip\"]\n");
+    let kept_out = "The game has another resourcepacks/Both.zip than its modpack";
+    assert!(printed(&launcher).contains(kept_out));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_game_from_another_process_is_no_crash() {
     let mut games = Games::new();
     games.does("wait");

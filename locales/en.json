@@ -341,6 +341,7 @@
   "deleteForGoodText": "It can't be put back after that.",
   "deleteForGoodInstanceText": "It can't be put back after that, and neither can what was deleted from it before.",
   "errorContentMissing": "That pack is no longer in that folder.",
+  "errorContentOfModpack": "That one belongs to the modpack. Change it there.",
   "launchAtLogin": "Launch at login, in the tray",
   "allModsUpToDate": "Every mod is up to date.",
   "modsUpdated_one": "{{count}} mod updated",

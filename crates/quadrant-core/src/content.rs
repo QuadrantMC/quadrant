@@ -47,6 +47,9 @@ pub struct ContentFile {
     pub is_directory: bool,
     /// Whether the game loads it if it is chosen there.
     pub is_on: bool,
+    /// Whether it is there for the modpack that is applied, which is where it is
+    /// updated and deleted.
+    pub is_of_modpack: bool,
 }
 
 /// Which launcher owns a content location.
@@ -162,6 +165,7 @@ pub fn list_content_files(dir: &Path, kind: ContentKind) -> Vec<ContentFile> {
                 modified: modified_millis(&metadata),
                 is_directory,
                 is_on,
+                is_of_modpack: false,
             })
         })
         .collect();
@@ -195,7 +199,14 @@ pub fn content_location(
     name: &str,
     game_dir: &GameDir,
 ) -> ContentLocation {
-    location(id, kind, name, game_dir, list_content_files)
+    location(id, kind, name, game_dir, |folder, kind| {
+        let mut files = list_content_files(folder, kind);
+        let of_modpack = game_dir.content_of_modpack(kind);
+        for file in &mut files {
+            file.is_of_modpack = of_modpack.contains(&file.file_name);
+        }
+        files
+    })
 }
 
 /// The same location without reading the pack folders at all: every section is
@@ -280,7 +291,8 @@ fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
     Ok((source, metadata.is_dir()))
 }
 
-/// Moves the named packs of a folder to what was recently deleted.
+/// Moves the named packs of a game to what was recently deleted. One that is a
+/// modpack's fails, since the modpack would only bring it back.
 ///
 /// Every name is resolved before anything is removed, so a bad name anywhere in
 /// the batch leaves the folder untouched. A name that is already gone is
@@ -288,10 +300,15 @@ fn resolve_pack(from_dir: &Path, file_name: &str) -> Result<(PathBuf, bool)> {
 /// on the same folder instead of erroring on what the first run removed.
 pub fn delete_content_files(
     from: &DeletedFrom,
+    game_dir: &GameDir,
     kind: ContentKind,
-    dir: &Path,
     file_names: &[String],
 ) -> Result<Vec<DeletedItem>> {
+    let dir = &game_dir.content_folder(kind);
+    let of_modpack = game_dir.content_of_modpack(kind);
+    if file_names.iter().any(|name| of_modpack.contains(name)) {
+        return Err(ErrorCode::ContentOfModpack.into());
+    }
     let packs = file_names
         .iter()
         .map(|file_name| resolve_pack_to_delete(dir, file_name))
@@ -384,7 +401,9 @@ mod tests {
     /// How many went.
     fn delete(dir: &Path, file_names: &[String]) -> Result<usize> {
         let from = DeletedFrom::minecraft(dir.parent().unwrap());
-        let deleted = delete_content_files(&from, ContentKind::ResourcePack, dir, file_names)?;
+        let game = GameDir::minecraft(dir.parent().unwrap());
+        assert_eq!(game.content_folder(ContentKind::ResourcePack), dir);
+        let deleted = delete_content_files(&from, &game, ContentKind::ResourcePack, file_names)?;
         assert_eq!(
             deleted.len(),
             deleted

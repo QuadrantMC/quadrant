@@ -95,6 +95,7 @@ impl QuadrantHost {
     /// Moves a modpack to what was recently deleted, from where
     /// [`Self::restore_deleted`] brings it back. Its cloud copy stays.
     pub fn move_modpack_to_deleted(&self, name: &str) -> Result<DeletedItem> {
+        self.require_stopped(name)?;
         #[cfg(feature = "launcher")]
         let places = ModpackPlaces {
             instances: self.inner.launcher.running_pack(name),
@@ -138,13 +139,16 @@ impl QuadrantHost {
     }
 
     pub async fn install_modpack(&self, mod_config: InstalledModpack) -> Result<()> {
+        let name = mod_config.name.clone();
         install_modpack(
             &self.get_minecraft_folder()?,
             mod_config,
             &self.inner.config_store,
             &self.inner.events,
         )
-        .await
+        .await?;
+        self.inner.content.refresh(&name).await;
+        Ok(())
     }
 
     /// Installs a cloud pack and links it to its cloud copy, as one change. A
@@ -163,6 +167,7 @@ impl QuadrantHost {
             &self.inner.events,
         )
         .await?;
+        self.inner.content.refresh(&name).await;
         if installed == CloudInstall::Mended {
             self.inner.pushes.push_change(&name).await;
         }

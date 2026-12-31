@@ -63,6 +63,7 @@ pub use quadrant_core::error::{ErrorCode, user_facing};
 
 use config_store::ConfigStore;
 use content::InstalledContent;
+pub use content::KeptOut;
 use events::Events;
 use keyring::Account;
 use notifications::Notifications;
@@ -193,20 +194,6 @@ impl QuadrantHost {
             events.clone(),
             connection_id.clone(),
         ));
-        let notifications = Arc::new(Notifications::new(
-            account.clone(),
-            config_store.clone(),
-            events.clone(),
-            PackUpdates::new(
-                account.clone(),
-                config_store.clone(),
-                events.clone(),
-                pushes.clone(),
-            ),
-            options.user_agent.clone(),
-            connection_id,
-        ));
-
         #[cfg(feature = "launcher")]
         let minecraft = Arc::new(Minecraft::new(
             account.clone(),
@@ -225,14 +212,30 @@ impl QuadrantHost {
             &options.features,
         );
 
+        let content = InstalledContent::new(
+            config_store.clone(),
+            prism.clone(),
+            #[cfg(feature = "launcher")]
+            launcher.clone(),
+        );
+        let notifications = Arc::new(Notifications::new(
+            account.clone(),
+            config_store.clone(),
+            events.clone(),
+            PackUpdates::new(
+                account.clone(),
+                config_store.clone(),
+                events.clone(),
+                pushes.clone(),
+                content.clone(),
+            ),
+            options.user_agent.clone(),
+            connection_id,
+        ));
+
         Ok(Self {
             inner: Arc::new(QuadrantHostInner {
-                content: InstalledContent::new(
-                    config_store.clone(),
-                    prism.clone(),
-                    #[cfg(feature = "launcher")]
-                    launcher.clone(),
-                ),
+                content,
                 prism,
                 pushes,
                 session: Arc::new(Session::new(

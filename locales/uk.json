@@ -363,6 +363,7 @@
   "deleteForGoodText": "Після цього повернути його не можна.",
   "deleteForGoodInstanceText": "Після цього не можна буде повернути ні його, ні те, що було видалено з нього раніше.",
   "errorContentMissing": "Цього набору більше немає в тій теці.",
+  "errorContentOfModpack": "Це належить модпаку. Змініть його там.",
   "launchAtLogin": "Запускати під час входу, у треї",
   "allModsUpToDate": "Усі моди оновлені.",
   "modsUpdated_one": "Оновлено {{count}} мод",

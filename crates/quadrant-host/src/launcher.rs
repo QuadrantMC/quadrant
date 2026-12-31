@@ -55,6 +55,7 @@ use quadrant_core::{
     Result,
     error::ErrorCode,
     events::{InstanceChange, InstanceEvent, LauncherAccess, RunningGame},
+    game_dir::GameDir,
     game_dir::StrayMods,
     launcher::{
         graphics_cards,
@@ -356,7 +357,11 @@ impl Launcher {
 
     /// The folder the game runs in.
     pub fn game_folder(&self, id: &str) -> Result<PathBuf> {
-        Ok(self.inner.instances.game_dir(id)?.root().to_path_buf())
+        Ok(self.game_dir(id)?.root().to_path_buf())
+    }
+
+    pub(crate) fn game_dir(&self, id: &str) -> Result<GameDir> {
+        self.inner.instances.game_dir(id)
     }
 
     /// Makes the instance run a modpack, and with `take_game` also the modpack's
