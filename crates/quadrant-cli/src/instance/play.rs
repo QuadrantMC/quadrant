@@ -10,6 +10,7 @@ use quadrant_core::{
         secret::{Password, PasswordRefusal},
     },
     events::{GameEnd, HostEvent, InstanceChange, PlayingAs, RunningGame},
+    launcher::java::WrongJava,
 };
 use quadrant_host::launcher::{Launcher, PlayError, PlayOptions, Stop};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -39,6 +40,13 @@ pub struct PlayArgs {
     /// Play the demo, which the game itself limits. It needs no account.
     #[arg(long)]
     demo: bool,
+    /// Start with the chosen Java although it can't run the Minecraft version.
+    #[arg(long)]
+    any_java: bool,
+    /// Have Java record what the game does with its time and memory, for JDK
+    /// Mission Control.
+    #[arg(long)]
+    record: bool,
     /// Return when the game has started and leave it running. What it prints
     /// and a command after it are lost then.
     #[arg(long)]
@@ -64,7 +72,11 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
         })?;
         ctx.host.minecraft().unlock(password).await?;
     }
-    let options = PlayOptions { demo: args.demo };
+    let options = PlayOptions {
+        demo: args.demo,
+        any_java: args.any_java,
+        record: args.record,
+    };
     let events = ctx.host.subscribe_events();
     let started = {
         let _progress = ctx.out.track_progress(&ctx.host);
@@ -73,7 +85,7 @@ pub async fn run(args: PlayArgs, ctx: &Ctx) -> Result<Report> {
             _ = tokio::signal::ctrl_c() => Err(PlayError::Cancelled),
         }
     };
-    let game = started.map_err(in_words)?;
+    let game = started.map_err(|error| in_words(error, &id))?;
     ctx.out.note(describe(&game));
     if args.detach {
         let log = launcher.game_folder(&id)?.join("logs").join("latest.log");
@@ -111,7 +123,7 @@ pub(super) async fn chosen(args: &PlayArgs, launcher: &Launcher) -> Result<Strin
     Ok(id)
 }
 
-fn in_words(error: PlayError) -> anyhow::Error {
+fn in_words(error: PlayError, id: &str) -> anyhow::Error {
     match error {
         PlayError::Account(MinecraftError::NotConnected) => anyhow!(
             "no Minecraft account is connected; connect one in the Quadrant app, or add --demo to try the game's demo"
@@ -119,6 +131,17 @@ fn in_words(error: PlayError) -> anyhow::Error {
         PlayError::Account(MinecraftError::PasswordRequired) => anyhow!(
             "the Minecraft password is needed on this computer; unlock the account in the Quadrant app, or pass the password with --password-stdin"
         ),
+        PlayError::WrongJava(WrongJava {
+            minecraft_version,
+            needed,
+            chosen,
+        }) => {
+            // What was made for 8 breaks on every later one.
+            let later = if needed > 8 { " or later" } else { "" };
+            anyhow!(
+                "Minecraft {minecraft_version} needs Java {needed}{later}, and Java {chosen} was chosen for it; `quadrantmc instance set {id} --java auto` has Quadrant choose, and --any-java tries it all the same"
+            )
+        }
         error => error.into(),
     }
 }

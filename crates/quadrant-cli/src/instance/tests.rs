@@ -187,3 +187,47 @@ async fn what_never_ran_has_no_log_and_stops_at_once() {
     std::fs::write(world.join("level.dat"), "").unwrap();
     assert!(show::losses(&folder).contains("(Home)"));
 }
+
+#[tokio::test]
+async fn all_instances_move_to_another_folder_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    let before = json(&ctx, "folder").await["folder"].clone();
+    let to = dir.path().join("elsewhere");
+    let line = format!("folder {}", to.display());
+    assert!(failure(&ctx, &line).await.contains("--yes"));
+    assert_eq!(json(&ctx, "folder").await["folder"], before);
+
+    let moved = json(&ctx, &format!("{line} --yes")).await;
+    assert_eq!(moved["folder"], to.to_str().unwrap());
+    assert!(to.join(&id).is_dir());
+    assert!(text(&ctx, "show isles").await.contains("elsewhere"));
+    let inside = format!("folder {} --yes", to.join(&id).display());
+    failure(&ctx, &inside).await;
+
+    let moved = json(&ctx, "folder --reset --yes").await;
+    assert_eq!(moved["folder"], before);
+    assert!(typed("folder here --reset").is_err());
+}
+
+#[tokio::test]
+async fn a_game_can_get_the_fast_card_and_be_looked_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::in_dir(dir.path());
+    let id = existing(&ctx, "Isles");
+    let card = || {
+        let instance = ctx.host.launcher().get(&id).unwrap().instance;
+        instance.options.graphics_card
+    };
+    json(&ctx, "set isles --graphics-card fast").await;
+    assert_eq!(card(), Some(quadrant_core::models::GraphicsCard::Fast));
+    json(&ctx, "set isles --unset graphics-card").await;
+    assert_eq!(card(), None);
+    assert!(typed("set isles --graphics-card second").is_err());
+
+    assert!(text(&ctx, "recordings isles").await.contains("--record"));
+    let failed = failure(&ctx, "profile isles visualvm").await;
+    assert!(failed.contains("errorProfilerMissing"), "{failed}");
+    assert!(typed("profile isles word").is_err());
+}

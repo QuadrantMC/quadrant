@@ -61,6 +61,10 @@ pub async fn run(command: SettingsCommand, ctx: &Ctx) -> Result<Report> {
                 // withdraw telemetry leaves the setting as it was.
                 ctx.require_api_key()?;
             }
+            #[cfg(feature = "launcher")]
+            if key == settings::INSTANCES_FOLDER.key {
+                bail!("`quadrantmc instance folder` changes it, which moves the instances too");
+            }
             let value = if FOLDER_KEYS.contains(&key.as_str()) {
                 folder_setting(Path::new(&value))?.into()
             } else {
