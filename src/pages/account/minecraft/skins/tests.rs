@@ -260,7 +260,7 @@ fn the_library_can_change_while_a_skin_is_put_on(cx: &mut TestAppContext) {
     assert!(start(&mut app, "Skin.png"));
 
     // What is picked meanwhile stays picked.
-    app.click("skin-1");
+    app.click_meanwhile("skin-1");
     assert!(wears(&mut app), "it takes a while");
     wait_idle(&mut app);
     app.wait("the other skin", |app| {
@@ -288,7 +288,7 @@ fn a_skin_that_is_being_put_on_is_renamed_afterwards(cx: &mut TestAppContext) {
     app.cx.update(|_, cx| {
         page.update(cx, |page, cx| page.wear(cx));
     });
-    app.click("confirm");
+    app.click_meanwhile("confirm");
     app.wait_shown("skin-name");
     wait_idle(&mut app);
     app.click("confirm");

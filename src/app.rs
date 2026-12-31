@@ -56,10 +56,8 @@ pub fn last_page(host: &QuadrantHost) -> Route {
 
 /// Saves `route` as the page to open next time, as the rail does.
 fn remember_page(route: Route, cx: &App) {
-    Backend::global(cx).run_logged(cx, "save the last page", move |host| async move {
-        host.change_settings(|values| {
-            settings::LAST_PAGE_NAME.write(values, Some(route.name().to_string()))
-        })
+    Backend::global(cx).save(cx, "save the last page", move |values| {
+        settings::LAST_PAGE_NAME.write(values, Some(route.name().to_string()))
     });
 }
 

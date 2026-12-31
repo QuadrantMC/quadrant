@@ -331,7 +331,11 @@ fn modpacks_that_cant_be_read_again_stay_with_their_buttons(cx: &mut TestAppCont
     });
     wait_shown(&mut cx, "packs-failed");
     assert!(is_shown("play-pack-0", &mut cx) && is_shown("play-pack-1", &mut cx));
-    press("retry", &mut cx);
+    wait_for(&mut cx, "the host", crate::test_app::has_answers);
+    let retry = cx.debug_bounds("retry").unwrap().center();
+    // At once with the press, as any other read would do it too.
+    cx.update(|_, cx| LocalPacks::global(cx).update(cx, |packs, _| packs.stop_making_up()));
+    crate::test_app::press_at(retry, &mut cx);
     wait_for(&mut cx, "the modpacks", |cx| !is_shown("packs-failed", cx));
     assert!(is_shown("play-pack-0", &mut cx));
 }

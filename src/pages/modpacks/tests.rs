@@ -12,7 +12,10 @@ use quadrant_core::{
 };
 
 use super::{review::Review, *};
-use crate::{minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session};
+use crate::{
+    minecraft_versions::MinecraftVersions, mod_catalog::ModCatalog, session::Session,
+    test_app::show_local,
+};
 
 mod arranged;
 #[cfg(feature = "launcher")]
@@ -228,25 +231,17 @@ fn show_cloud(
     cx.run_until_parked();
 }
 
+#[track_caller]
 fn press(button: &'static str, cx: &mut gpui::VisualTestContext) {
-    let at = cx.debug_bounds(button).expect(button).center();
-    cx.simulate_click(at, Default::default());
-    cx.run_until_parked();
+    crate::test_app::press(cx, button);
 }
 
 /// Presses `entry` in the ⋯ menu of the pack `more` belongs to.
+#[track_caller]
 fn pick(more: &'static str, entry: &'static str, cx: &mut gpui::VisualTestContext) {
     press(more, cx);
     press(entry, cx);
     assert!(cx.debug_bounds(entry).is_none(), "the menu stayed open");
-}
-
-/// Shows `packs` in place of the modpacks on this computer.
-fn show_local(packs: Vec<LocalModpack>, cx: &mut gpui::VisualTestContext) {
-    cx.update(|_, cx| {
-        LocalPacks::global(cx).update(cx, |local, cx| local.found(Ok(packs), cx));
-    });
-    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -486,6 +481,7 @@ fn enter_opens_the_row_that_has_the_focus(cx: &mut gpui::TestAppContext) {
 
 /// Presses `button` and returns what runs, before any of it can end.
 fn starts(button: &'static str, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    crate::test_app::wait_for(cx, "the host", crate::test_app::has_answers);
     let at = cx.debug_bounds(button).expect(button).center();
     cx.update(|window, cx| {
         click(at, window, cx);
@@ -1145,9 +1141,7 @@ fn a_shared_pack_finds_nothing_only_once_its_providers_answered(cx: &mut gpui::T
 
 fn press_replace(cx: &mut gpui::VisualTestContext) {
     crate::test_app::wait_for(cx, "the question", asks);
-    let button = cx.debug_bounds("confirm").unwrap().center();
-    cx.simulate_click(button, Default::default());
-    cx.run_until_parked();
+    press("confirm", cx);
 }
 
 #[gpui::test]

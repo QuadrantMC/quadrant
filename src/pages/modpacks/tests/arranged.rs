@@ -10,6 +10,7 @@ use quadrant_core::entries::{
     EntryKey,
     groups::Groups,
     icons::{Icon, Icons},
+    order::Order,
 };
 
 use super::*;
@@ -171,7 +172,7 @@ fn the_chosen_order_is_kept(cx: &mut TestAppContext) {
 
     choose_order("order-name", &mut cx);
     wait_for(&mut cx, "the choice", |cx| {
-        saved(cx, |values| values.contains_key("entryOrder"))
+        saved(cx, Order::read) == Order::Name
     });
     let (page, mut cx) = again(dir.path(), &mut cx);
     show_local(

@@ -1,4 +1,4 @@
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{cell::Cell, future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::ensure;
 use gpui::{
@@ -8,25 +8,37 @@ use gpui::{
 use quadrant_core::events::HostEvent;
 #[cfg(feature = "launcher")]
 use quadrant_core::events::LauncherAccess;
+use quadrant_core::settings::Values;
 use quadrant_host::QuadrantHost;
 
 use crate::remote_images::is_trusted;
 use tokio::{
     runtime::{Handle, Runtime},
-    sync::broadcast,
+    sync::{broadcast, oneshot},
 };
 
 /// The Quadrant host and the tokio runtime it runs on, shared by every view.
 pub struct Backend {
     host: QuadrantHost,
     runtime: Runtime,
+    /// Closes once the last change of the settings was made.
+    changed: Cell<oneshot::Receiver<()>>,
+    /// Held by each answer that is still awaited.
+    #[cfg(test)]
+    awaited: Arc<()>,
 }
 
 impl Global for Backend {}
 
 impl Backend {
     pub fn new(host: QuadrantHost, runtime: Runtime) -> Self {
-        Self { host, runtime }
+        Self {
+            host,
+            runtime,
+            changed: Cell::new(oneshot::channel().1),
+            #[cfg(test)]
+            awaited: Arc::default(),
+        }
     }
 
     pub fn global(cx: &App) -> &Self {
@@ -39,11 +51,40 @@ impl Backend {
         self.host.clone()
     }
 
+    /// Whether the app has every answer it asked for with [`Self::run`].
+    #[cfg(test)]
+    pub fn has_answered(&self) -> bool {
+        Arc::strong_count(&self.awaited) == 1
+    }
+
     /// Runs `f` on the tokio runtime and hands its result back as a gpui task.
     ///
-    /// This is the only place gpui code meets tokio. Dropping the returned task
+    /// This is the only way from gpui code to tokio. Dropping the returned task
     /// stops waiting for the result but does not cancel the host call.
     pub fn run<T, Fut>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(QuadrantHost) -> Fut,
+    ) -> Task<anyhow::Result<T>>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let answer = self.start(cx, f);
+        #[cfg(test)]
+        let answer = cx.background_executor().spawn({
+            let awaited = self.awaited.clone();
+            async move {
+                let _awaited = awaited;
+                answer.await
+            }
+        });
+        answer
+    }
+
+    /// [`Self::run`] for what the user is asked for in the browser meanwhile, and
+    /// for what nobody waits for.
+    pub fn start<T, Fut>(
         &self,
         cx: &App,
         f: impl FnOnce(QuadrantHost) -> Fut,
@@ -56,7 +97,34 @@ impl Backend {
         cx.background_executor().spawn(async move { job.await? })
     }
 
-    /// Runs a save or a background job nobody waits for. A failure (a
+    /// Changes the settings after every change that was asked for here before,
+    /// since the runtime would make them in any order.
+    pub fn change_settings(
+        &self,
+        cx: &App,
+        change: impl FnOnce(&mut Values) + Send + 'static,
+    ) -> Task<anyhow::Result<()>> {
+        let (done, changed) = oneshot::channel();
+        let before = self.changed.replace(changed);
+        self.run(cx, |host| async move {
+            let _done: oneshot::Sender<()> = done;
+            let _ = before.await;
+            host.change_settings(change)
+        })
+    }
+
+    /// [`Self::change_settings`] for a change nobody waits for. See
+    /// [`Self::run_logged`].
+    pub fn save(
+        &self,
+        cx: &App,
+        what: &'static str,
+        change: impl FnOnce(&mut Values) + Send + 'static,
+    ) {
+        Self::log_failure(cx, what, self.change_settings(cx, change));
+    }
+
+    /// Runs a background job nobody waits for. A failure (a
     /// `config.json` the Tauri app holds locked, a read-only folder) is
     /// logged as `Couldn't {what}` instead of being lost with the dropped
     /// task.
@@ -64,7 +132,10 @@ impl Backend {
     where
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        let task = self.run(cx, f);
+        Self::log_failure(cx, what, self.start(cx, f));
+    }
+
+    fn log_failure(cx: &App, what: &'static str, task: Task<anyhow::Result<()>>) {
         cx.spawn(async move |_| {
             if let Err(error) = task.await {
                 log::warn!("Couldn't {what}: {error:#}");
