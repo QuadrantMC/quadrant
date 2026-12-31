@@ -2,12 +2,17 @@
 //! from the real servers. No game is installed or started: what one would tell
 //! of itself is made up.
 
+use std::time::Duration;
+
 use anyhow::{Context as _, Result};
 use chrono::Utc;
-use gpui::{AppContext as _, px, size};
+use gpui::{AppContext as _, Context, px, size};
 use quadrant_core::{
     account::minecraft::MinecraftError,
-    events::{HostEvent, InstanceChange, InstanceEvent, PlayingAs, RunningGame, RunningLoader},
+    events::{
+        HostEvent, ImportProgress, InstanceChange, InstanceEvent, PlayingAs, RunningGame,
+        RunningLoader,
+    },
     launcher::{
         instance::{Instance, InstanceLoader, LoaderVersion, NewInstance},
         options::InstanceOptions,
@@ -29,7 +34,7 @@ use crate::{
     events::HostEvents,
     i18n::Locale,
     instances::{Instances, play},
-    pages::{ChooseFor, InstanceTab as Tab, choose_instance},
+    pages::{ChooseFor, InstanceTab as Tab, PrismImport, choose_instance},
     prefs::Prefs,
     route::Route,
 };
@@ -146,6 +151,13 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .take(stage, &format!("instance-delete{suffix}.png"))
         .await?;
     stage.close_dialogs().await?;
+    let first = &made.instances[0].instance;
+    stage.instances(|page, window, cx| page.preview_export(first, window, cx))?;
+    stage.timer(Duration::from_secs(1)).await;
+    camera
+        .take(stage, &format!("instance-export{suffix}.png"))
+        .await?;
+    stage.close_dialogs().await?;
     stage.update(|window, cx| {
         choose_instance(
             crate::harness::stage::BETA_PACK.into(),
@@ -184,7 +196,40 @@ async fn details(stage: &Stage, camera: &Camera, made: &InstanceInfos, suffix: &
         .await?;
     stage.resize(small)?;
     stage.settings(|page, window, cx| page.preview_launcher_defaults(window, cx))?;
+    prism_import(stage, camera, suffix).await?;
     stage.show(Route::Instances)
+}
+
+/// The list of Prism Launcher's instances in the settings, and its import.
+async fn prism_import(stage: &Stage, camera: &Camera, suffix: &str) -> Result<()> {
+    stage.show(Route::Settings)?;
+    let import = |change: fn(&mut PrismImport, &mut Context<PrismImport>)| {
+        stage.settings(move |page, _, cx| page.prism_import_view().update(cx, change))
+    };
+    import(PrismImport::toggle)?;
+    stage.timer(Duration::from_secs(1)).await;
+    let small = stage.update(|window, _| window.viewport_size())?;
+    stage.resize(size(small.width, px(2600.)))?;
+    import(|import, cx| import.preview(None, cx))?;
+    camera
+        .take(stage, &format!("settings-prism-import{suffix}.png"))
+        .await?;
+    import(|import, cx| {
+        let progress = ImportProgress {
+            name: "Survival".into(),
+            bytes_done: 1_290_000_000,
+            bytes: 3_400_000_000,
+        };
+        import.preview(Some(progress), cx)
+    })?;
+    camera
+        .take(stage, &format!("settings-prism-importing{suffix}.png"))
+        .await?;
+    import(|import, cx| {
+        import.preview(None, cx);
+        import.toggle(cx);
+    })?;
+    stage.resize(small)
 }
 
 async fn on_host<T: Send + 'static, Fut>(

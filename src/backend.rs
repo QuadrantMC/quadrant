@@ -83,6 +83,12 @@ impl Backend {
         self.host.shows_launcher()
     }
 
+    /// Has the host stop copying instances.
+    #[cfg(feature = "launcher")]
+    pub fn give_up_copies(&self) {
+        self.host.launcher().give_up_copies();
+    }
+
     /// The client gpui's `img(url)` downloads remote images with. It runs
     /// each request on this runtime, as `run` does.
     pub fn http_client(&self) -> Arc<dyn HttpClient> {

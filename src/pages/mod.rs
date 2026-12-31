@@ -25,10 +25,10 @@ pub use account::minecraft::{MinecraftSection, Preview as MinecraftPreview};
 pub use current_modpack::{ChooseModpack, CurrentModpackPage};
 pub use install_location::is_pack;
 pub use installed_content::InstalledContentPage;
-#[cfg(all(feature = "launcher", feature = "screenshot"))]
-pub use instances::Tab as InstanceTab;
 #[cfg(feature = "launcher")]
 pub use instances::{ChooseFor, InstancesPage, choose_instance};
+#[cfg(all(feature = "launcher", feature = "screenshot"))]
+pub use instances::{Tab as InstanceTab, prism_import::PrismImport};
 #[cfg(feature = "screenshot")]
 pub use mod_install::OpenedFrom;
 pub use modpacks::{ModpacksPage, is_installing};

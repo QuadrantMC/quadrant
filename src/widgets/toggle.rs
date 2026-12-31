@@ -1,16 +1,22 @@
 //! What is either on or off.
 
 use gpui::{
-    Div, ElementId, InteractiveElement as _, ParentElement as _, Rems, Rgba, Stateful, Styled,
-    Transformation, div, prelude::FluentBuilder as _, px, rems, size,
+    Div, ElementId, InteractiveElement as _, MouseButton, ParentElement as _, Rems, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Transformation,
+    accesskit::{Role, Toggled},
+    div,
+    prelude::FluentBuilder as _,
+    px, rems, size,
 };
-use gpui_component::Icon;
+use gpui_component::{Icon, h_flex};
 
 use crate::{
     assets::MdIcon,
     motion,
-    theme::{self, mix},
+    theme::{self, Colors, mix},
 };
+
+use super::{Glow, glow};
 
 /// An on/off switch: an `h-8 w-16` slate-700 track that turns emerald-800 when
 /// on, with a `size-8` slate-300 thumb that slides across.
@@ -39,6 +45,30 @@ pub fn setting_switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
                 )
             })
         }))
+}
+
+/// A checkbox before what the caller adds. Its `on_click` is for a press on any
+/// of it, and for Space.
+pub fn tick_row(id: impl Into<ElementId>, label: SharedString, state: Toggled) -> Glow {
+    let p = theme::palette();
+    let row = h_flex()
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(state)
+        .tab_index(0)
+        .focus_visible(|row| row.bg(p.control))
+        .w_full()
+        .flex_shrink_0()
+        .gap_3()
+        .px_2()
+        .py_2()
+        .rounded(theme::radius(0.5))
+        .cursor_pointer()
+        // A press doesn't move the focus, which would scroll the list.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+    let colors = Colors::new(p.control.alpha(0.), p.control, p.text);
+    glow(row, colors).child(checkbox("tick", state == Toggled::True))
 }
 
 /// A `w-5 h-5` checkbox, emerald-600 when checked.

@@ -27,11 +27,13 @@ use crate::{
 };
 
 mod group;
+mod import;
 pub mod mismatch;
 mod op;
 pub mod play;
 
 pub use group::Group;
+pub use import::Import;
 pub use op::{Change, Op, Outcome};
 
 pub struct Instances {

@@ -4,7 +4,7 @@ use gpui::{Anchor, App, InteractiveElement as _, IntoElement, SharedString};
 use gpui_component::menu::DropdownMenu as _;
 use quadrant_host::launcher::{InstanceInfo, InstanceState};
 
-use super::dialogs;
+use super::{dialogs, export};
 use crate::{
     assets::MdIcon,
     backend::Backend,
@@ -24,7 +24,15 @@ pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
         );
         does && op.instance() == Some(&id)
     });
-    let idle = info.state == InstanceState::Idle;
+    let exporting = InFlight::<Op>::global(cx);
+    let mut exporting = exporting.read(cx).iter();
+    let exporting = exporting.find_map(|op| match op {
+        Op::Export {
+            id: other, give_up, ..
+        } if *other == id => Some(give_up.clone()),
+        _ => None,
+    });
+    let idle = info.state == InstanceState::Idle && exporting.is_none();
     let selector = format!("more-{id}");
     let button = menu_button(
         SharedString::from(selector.clone()),
@@ -39,7 +47,9 @@ pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
         let instance = info.instance.clone();
         let demo = id.clone();
         let (folder, repair) = (id.clone(), id.clone());
-        let (renamed, copied, deleted) = (instance.clone(), instance.clone(), instance);
+        let (renamed, copied) = (instance.clone(), instance.clone());
+        let (exported, deleted) = (instance.clone(), instance);
+        let exporting = exporting.clone();
         menu.item(
             entry(
                 "menu-demo",
@@ -76,6 +86,18 @@ pub fn button(info: &InstanceInfo, cx: &mut App) -> impl IntoElement + use<> {
             })
             .disabled(!idle),
         )
+        .item(match exporting {
+            Some(give_up) => entry("menu-export", "cancelExport", MdIcon::Close, move |_, _| {
+                give_up.now()
+            }),
+            None => entry(
+                "menu-export",
+                "exportForPrism",
+                MdIcon::Archive,
+                move |window, cx| export::open(&exported, window, cx),
+            )
+            .disabled(!idle),
+        })
         .separator()
         .item({
             let pack = info.modpack.clone();

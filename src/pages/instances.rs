@@ -27,6 +27,7 @@ mod create;
 pub mod defaults;
 mod details;
 mod dialogs;
+mod export;
 mod game;
 mod list;
 mod log_view;
@@ -34,6 +35,7 @@ mod menu;
 mod options;
 #[cfg(feature = "screenshot")]
 mod preview;
+pub mod prism_import;
 #[cfg(test)]
 mod tests;
 mod ui;

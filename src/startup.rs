@@ -97,6 +97,13 @@ impl Services {
         app::bind_zoom_keys(cx);
         snackbar::install(cx);
         notifications::install(cx);
+        // The process ends only once they do.
+        #[cfg(feature = "launcher")]
+        cx.on_app_quit(|cx| {
+            Backend::global(cx).give_up_copies();
+            async {}
+        })
+        .detach();
         // Shown, it can be for a game that another process started. Reading the
         // instances has the host watch for its end.
         #[cfg(feature = "launcher")]
